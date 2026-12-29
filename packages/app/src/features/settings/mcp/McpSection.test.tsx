@@ -1,18 +1,28 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
+import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { enrolledDaemonId } from '../../../bridge/daemons';
-import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_EMPTY_PROJECT_ID,
+    FIXTURE_PERSONAL_PROJECT_ID,
+    FIXTURE_PROJECT_ID,
+} from '../../../daemon/fixtureData';
 import { FixtureTransport } from '../../../daemon/fixtureTransport';
 import { overrideTransport } from '../../../daemon/testing';
 import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
 import { RootStore, RootStoreProvider } from '../../../stores';
+import { Backends } from '../../backends/backendsStore';
+import { CLOUD_IN, mockBackends, mockDaemon, ok, TEAM_BACKEND } from '../../backends/testing';
+import { buttonNamed, press, settle } from '../../remote/testing';
 import { McpSection } from './McpSection';
 
-import type { McpCatalog } from '@clowdy/protocol';
+import type { BackendMcpServer, BackendMcpServerInput, McpCatalog, McpServerEntry } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 vi.mock('@clowdy/components/Select', async () => {
@@ -30,9 +40,14 @@ vi.mock('@clowdy/components/Select', async () => {
             ),
     };
 });
-vi.mock('@clowdy/components/List', async () => {
+vi.mock('@clowdy/components/List', async importOriginal => {
+    const actual = await importOriginal<typeof import('@clowdy/components/List')>();
     const { createElement } = await import('react');
-    return { ListBoxItem: (props: any) => createElement('option', { value: props.id, key: props.id }, props.text) };
+    return {
+        ...actual,
+        ListBoxItem: (props: any) =>
+            createElement('option', { value: props.id, key: props.id }, props.text ?? props.children),
+    };
 });
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -40,6 +55,7 @@ vi.mock('@clowdy/components/List', async () => {
 let container: HTMLDivElement;
 let reactRoot: Root;
 let store: RootStore;
+let stopBackends: (() => void) | undefined;
 
 const flush = () =>
     act(async () => {
@@ -83,6 +99,113 @@ async function open(overrides: Partial<Transport> = {}, base = new FixtureTransp
     );
 }
 
+const sharedServer = (patch: Partial<BackendMcpServer> = {}): BackendMcpServer => ({
+    id: 'shared-http',
+    teamId: 'team',
+    spaceId: 'space',
+    name: 'shared-tools',
+    transport: 'http',
+    enabled: true,
+    url: 'https://tools.example/mcp',
+    headerNames: [],
+    hasBearerToken: false,
+    access: { mode: 'all', userIds: [] },
+    canUse: true,
+    canManage: true,
+    accountEnabled: true,
+    createdByUserId: 'user_max',
+    createdAt: 1,
+    updatedAt: 1,
+    ...patch,
+});
+
+async function openShared(
+    admin: boolean,
+    servers: BackendMcpServer[],
+    entries: McpServerEntry[] = [],
+    multipleBackends = false
+) {
+    const data = createFixtureData();
+    data.mcpServers = entries;
+    const base = new FixtureTransport({ data });
+    const events: string[] = [];
+    const saved: BackendMcpServerInput[] = [];
+    const preferences: boolean[] = [];
+    const patches: BackendMcpServerInput[] = [];
+    const bridge = mockBackends(multipleBackends ? [CLOUD_IN, TEAM_BACKEND] : [CLOUD_IN], {
+        ...(multipleBackends
+            ? {
+                  'GET /v1/spaces': ok([]),
+                  'GET /v1/organizations': (request: { connectionId: string }) =>
+                      ok(
+                          request.connectionId === CLOUD_IN.id
+                              ? [{ id: 'team', name: 'Studio', shortId: 'studio', personal: false, role: 'admin' }]
+                              : []
+                      ),
+              }
+            : {}),
+        'GET /v1/machines': ok([]),
+        'GET /v1/teams': ok([]),
+        'GET /v1/organizations/team/mcp': () => ok({ servers }),
+        'PATCH /v1/organizations/team/mcp/shared-http': request => {
+            const input = request.body as BackendMcpServerInput;
+            patches.push(input);
+            servers[0] = { ...servers[0]!, ...input, access: servers[0]!.access };
+            return ok(servers[0]);
+        },
+        'GET /v1/members?teamId=team': ok({ users: [], memberships: [] }),
+        'POST /v1/organizations/team/mcp': request => {
+            const input = request.body as BackendMcpServerInput;
+            saved.push(input);
+            events.push('shared-created');
+            const server = sharedServer({
+                ...input,
+                id: 'created-shared',
+                spaceId: input.spaceId ?? null,
+                access: { mode: input.access?.mode ?? 'all', userIds: input.access?.userIds ?? [] },
+            });
+            servers.push(server);
+            return ok(server);
+        },
+        'PUT /v1/organizations/team/mcp/shared-http/account-preference': request => {
+            const enabled = (request.body as { enabled: boolean }).enabled;
+            preferences.push(enabled);
+            servers[0] = { ...servers[0]!, accountEnabled: enabled };
+            return ok(servers[0]);
+        },
+    });
+    const backends = new Backends();
+    const started = backends.start(bridge, mockDaemon().transport);
+    stopBackends = started.stop;
+    await started.loaded;
+    const command = vi.spyOn(base, 'command');
+    command.mockImplementation(async input => {
+        if (input.type === 'mcp.remove') events.push('local-removed');
+        return FixtureTransport.prototype.command.call(base, input);
+    });
+    store = new RootStore(base, { backends, storage: { getItem: () => null, setItem: () => {} } });
+    await store.load();
+    if (multipleBackends) await store.refreshSharedSpaces(true);
+    act(() => {
+        store.organizations = [
+            { id: 'team', name: 'Studio', shortId: 'studio', personal: false, role: admin ? 'admin' : 'member' },
+        ];
+        store.recordDirectorySpaces(CLOUD_IN.backendId!, [{ id: 'space', teamId: 'team', name: 'Design' }]);
+        runInAction(() => {
+            store.primarySession!.spaceLinks = [
+                { projectId: FIXTURE_PROJECT_ID, backendId: CLOUD_IN.backendId!, spaceId: 'space' },
+            ];
+        });
+        reactRoot.render(
+            <RootStoreProvider value={store}>
+                <McpSection />
+            </RootStoreProvider>
+        );
+    });
+    await settle();
+    return { base, servers, saved, patches, preferences, events, command, bridge, backends };
+}
+
 beforeEach(() => {
     container = document.createElement('div');
     document.body.append(container);
@@ -97,6 +220,8 @@ afterEach(async () => {
     act(() => reactRoot.unmount());
     container.remove();
     store?.dispose();
+    stopBackends?.();
+    stopBackends = undefined;
     delete (window as { desktop?: unknown }).desktop;
     document.body.innerHTML = '';
 });
@@ -611,5 +736,227 @@ describe('McpSection', () => {
         await flush();
 
         expect(container.textContent).toContain('Requires authorization');
+    });
+
+    it('selects organization-wide MCPs separately from Global and Space MCPs', async () => {
+        await openShared(true, [
+            sharedServer({ id: 'org-tools', spaceId: null, name: 'organization-tools' }),
+            sharedServer(),
+        ]);
+        expect([...container.querySelectorAll('option')].map(option => option.value)).toEqual([
+            'global',
+            'org:team',
+            FIXTURE_PERSONAL_PROJECT_ID,
+            FIXTURE_PROJECT_ID,
+            FIXTURE_EMPTY_PROJECT_ID,
+        ]);
+        await select('org:team');
+        await settle();
+        expect(container.querySelector('[aria-label="Edit organization-tools"]')).not.toBeNull();
+        expect(container.textContent).not.toContain(m.org_mcp_shared_with({ organization: 'Studio' }));
+        expect(container.querySelector('[aria-label="Edit shared-tools"]')).toBeNull();
+        await select(FIXTURE_PROJECT_ID);
+        await settle();
+        expect(container.querySelector('[aria-label="Edit shared-tools"]')).not.toBeNull();
+        expect(container.textContent).toContain(m.org_mcp_inherited({ organization: 'Studio' }));
+        expect(container.querySelector('[aria-label="Edit organization-tools"]')).not.toBeNull();
+    });
+
+    it('lets a member use a shared Space MCP and sign in using its daemon identity', async () => {
+        const { base, preferences } = await openShared(
+            false,
+            [sharedServer({ canManage: false })],
+            [
+                {
+                    id: 'daemon-shared-http',
+                    name: 'shared-tools',
+                    transport: 'http',
+                    enabled: true,
+                    scope: 'project',
+                    projectId: FIXTURE_PROJECT_ID,
+                    url: 'https://tools.example/mcp',
+                    auth: { status: 'unauthorized' },
+                    shared: {
+                        backendId: CLOUD_IN.backendId!,
+                        teamId: 'team',
+                        serverId: 'shared-http',
+                        spaceId: 'space',
+                        level: 'space',
+                        canManage: false,
+                        accountEnabled: true,
+                    },
+                },
+            ]
+        );
+        const start = vi.spyOn(base, 'startMcpOAuth');
+        Object.assign(window, {
+            desktop: {
+                mcpOAuth: {
+                    begin: async () => ({
+                        sessionId: 'shared-session',
+                        redirectUri: 'http://127.0.0.1:43210/callback',
+                    }),
+                    complete: async ({ state }: { state: string }) => ({ state, code: 'shared-code' }),
+                    cancel: async () => undefined,
+                },
+            },
+        });
+        await select(FIXTURE_PROJECT_ID);
+        await settle();
+        expect(container.querySelectorAll(`[aria-label="${m.org_mcp_use_account()}: shared-tools"]`)).toHaveLength(1);
+        expect(container.querySelector('[aria-label="Edit shared-tools"]')).toBeNull();
+        expect(container.querySelector('[aria-label="Remove shared-tools"]')).toBeNull();
+        await act(async () =>
+            container
+                .querySelector<HTMLButtonElement>(
+                    `button[aria-label="${m.desktop_settings_mcp_sign_in_name({ name: 'shared-tools' })}"]`
+                )!
+                .click()
+        );
+        await settle();
+        expect(start).toHaveBeenCalledWith({
+            id: 'daemon-shared-http',
+            projectId: FIXTURE_PROJECT_ID,
+            redirectUri: 'http://127.0.0.1:43210/callback',
+        });
+        expect(
+            container.querySelector(`[aria-label="${m.desktop_settings_mcp_sign_out_name({ name: 'shared-tools' })}"]`)
+        ).not.toBeNull();
+        await act(async () =>
+            container
+                .querySelector<HTMLInputElement>(`input[aria-label="${m.org_mcp_use_account()}: shared-tools"]`)!
+                .click()
+        );
+        await settle();
+        expect(preferences).toEqual([false]);
+        expect(
+            container.querySelector<HTMLInputElement>(`input[aria-label="${m.org_mcp_use_account()}: shared-tools"]`)!
+                .checked
+        ).toBe(false);
+    });
+
+    it('creates a shared MCP in the selected organization Space', async () => {
+        const { saved, command } = await openShared(true, []);
+        await select(FIXTURE_PROJECT_ID);
+        await settle();
+        await press(buttonNamed(container, m.desktop_settings_mcp_add()));
+        await settle();
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        await act(async () => {
+            setInput(
+                dialog.querySelector<HTMLInputElement>(`input[aria-label="${m.desktop_settings_copy_name()}"]`)!,
+                'new-space-tools'
+            );
+            setInput(
+                dialog.querySelector<HTMLInputElement>(`input[aria-label="${m.desktop_settings_mcp_target()}"]`)!,
+                'https://tools.example/mcp'
+            );
+            const sharing = dialog.querySelector<HTMLSelectElement>(`select[aria-label="${m.org_mcp_sharing()}"]`)!;
+            sharing.value = 'shared';
+            sharing.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        await press(buttonNamed(dialog, m.desktop_settings_mcp_add_button()));
+        await settle();
+        expect(saved).toEqual([
+            expect.objectContaining({
+                name: 'new-space-tools',
+                transport: 'http',
+                spaceId: 'space',
+                access: { mode: 'all', userIds: [] },
+            }),
+        ]);
+        expect(command.mock.calls.filter(([input]) => input.type === 'mcp.upsert')).toEqual([]);
+        expect(container.querySelector('[aria-label="Edit new-space-tools"]')).not.toBeNull();
+    });
+
+    it('shares a local Space MCP before removing its device-only duplicate', async () => {
+        const { saved, events, command } = await openShared(
+            true,
+            [],
+            [
+                {
+                    id: 'local-space-tools',
+                    name: 'local-tools',
+                    transport: 'stdio',
+                    command: 'bunx',
+                    args: ['tools'],
+                    env: { API_KEY: 'local-secret' },
+                    enabled: true,
+                    scope: 'project',
+                    projectId: FIXTURE_PROJECT_ID,
+                },
+            ]
+        );
+        await select(FIXTURE_PROJECT_ID);
+        await settle();
+        await press(buttonNamed(container, m.org_mcp_share()));
+        await settle();
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        await press(buttonNamed(dialog, m.common_save()));
+        await settle();
+        expect(saved).toEqual([
+            expect.objectContaining({
+                name: 'local-tools',
+                transport: 'stdio',
+                command: 'bunx',
+                args: ['tools'],
+                env: { API_KEY: 'local-secret' },
+                spaceId: 'space',
+            }),
+        ]);
+        expect(events).toEqual(['shared-created', 'local-removed']);
+        expect(command).toHaveBeenCalledWith({
+            type: 'mcp.remove',
+            id: 'local-space-tools',
+            projectId: FIXTURE_PROJECT_ID,
+        });
+        expect(container.querySelectorAll('[aria-label="Edit local-tools"]')).toHaveLength(1);
+    });
+
+    it('keeps an inherited server organization-wide when editing it from a Space', async () => {
+        const { patches } = await openShared(true, [sharedServer({ spaceId: null })]);
+        await select(FIXTURE_PROJECT_ID);
+        await settle();
+        await act(async () =>
+            container
+                .querySelector<HTMLButtonElement>(
+                    `button[aria-label="${m.desktop_edit_name({ name: 'shared-tools' })}"]`
+                )!
+                .click()
+        );
+        await settle();
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        await act(async () =>
+            setInput(
+                dialog.querySelector<HTMLInputElement>(`input[aria-label="${m.desktop_settings_copy_name()}"]`)!,
+                'renamed-org-tools'
+            )
+        );
+        await press(buttonNamed(dialog, m.common_save()));
+        await settle();
+        expect(patches).toEqual([expect.objectContaining({ name: 'renamed-org-tools', spaceId: null })]);
+    });
+
+    it('loads a selected organization from its own backend instead of the active backend', async () => {
+        const { bridge, backends } = await openShared(true, [sharedServer({ spaceId: null })], [], true);
+        expect(backends.activeRemote?.id).toBe(TEAM_BACKEND.id);
+        expect(store.connectionOfOrganization('team')?.id).toBe(CLOUD_IN.id);
+        await select('org:team');
+        await settle();
+        expect(bridge.request.mock.calls.filter(([request]) => request.path === '/v1/organizations/team/mcp')).toEqual([
+            [expect.objectContaining({ connectionId: CLOUD_IN.id, method: 'GET' })],
+        ]);
+        expect(
+            container.querySelector(`[aria-label="${m.desktop_edit_name({ name: 'shared-tools' })}"]`)
+        ).not.toBeNull();
+    });
+
+    it('does not offer organization creation controls to a member when the organization has no MCPs', async () => {
+        await openShared(false, []);
+        await select('org:team');
+        await settle();
+        expect(buttonNamed(container, m.desktop_settings_mcp_add())).toBeUndefined();
+        expect(container.querySelector('[role="grid"]')).toBeNull();
+        expect(container.textContent).toContain(m.org_mcp_member_empty());
     });
 });

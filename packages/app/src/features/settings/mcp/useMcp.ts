@@ -5,8 +5,17 @@ import { useCallback, useEffect, useState } from 'react';
 import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import { daemonAgentsState, daemonCommand, useTargetTransport } from '../../../stores/daemonScope';
+import { listOrganizationMcpServers } from '../../backends/backendActions';
+import { backends as defaultBackends } from '../../backends/backendsStore';
 
-import type { McpCatalog, McpProviderConfig, McpServerEntry, McpServerInput, Project } from '@clowdy/protocol';
+import type {
+    BackendMcpServer,
+    McpCatalog,
+    McpProviderConfig,
+    McpServerEntry,
+    McpServerInput,
+    Project,
+} from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 export type McpState =
@@ -231,5 +240,39 @@ export function useMcp(projects: readonly Project[]) {
         signIn,
         signOut,
         ensureProviderConfig,
+    };
+}
+
+/** A catalog belongs to one account and organization, never to a previous selection's response. */
+export function useOrganizationMcp(teamId: string | undefined, backendId: string | undefined) {
+    const root = useRootStore();
+    const backends = root.backends ?? defaultBackends;
+    const connection = backendId ? backends.connectionOfBackend(backendId) : undefined;
+    const [attempt, setAttempt] = useState(0);
+    const key = JSON.stringify([connection?.id, connection?.backendId, connection?.user?.id, teamId]);
+    const [result, setResult] = useState<{
+        key: string;
+        servers?: BackendMcpServer[];
+        error?: string;
+    }>();
+    useEffect(() => {
+        let current = true;
+        if (teamId && !connection) setResult({ key, error: m.org_mcp_load_failed() });
+        if (connection && teamId) {
+            listOrganizationMcpServers(backends, connection, teamId).then(
+                servers => current && setResult({ key, servers }),
+                error => current && setResult({ key, error: error instanceof Error ? error.message : String(error) })
+            );
+        }
+        return () => {
+            current = false;
+        };
+    }, [backends, connection, teamId, key, attempt]);
+    return {
+        backends,
+        connection,
+        servers: result?.key === key ? result.servers : undefined,
+        error: result?.key === key ? result.error : undefined,
+        reload: () => setAttempt(value => value + 1),
     };
 }

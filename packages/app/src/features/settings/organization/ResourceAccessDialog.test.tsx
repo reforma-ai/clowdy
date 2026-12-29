@@ -28,7 +28,7 @@ const loadMembers = async () => people;
 let container: HTMLDivElement;
 let root: Root;
 let value: ResourceAccessValue;
-function Fields({ initial }: { initial: ResourceAccessValue }) {
+function Fields({ initial, hideOwnerMode = false }: { initial: ResourceAccessValue; hideOwnerMode?: boolean }) {
     const [current, setCurrent] = useState(initial);
     value = current;
     return (
@@ -38,6 +38,7 @@ function Fields({ initial }: { initial: ResourceAccessValue }) {
             onChange={setCurrent}
             loadMembers={loadMembers}
             ownerUserId="owner"
+            hideOwnerMode={hideOwnerMode}
         />
     );
 }
@@ -51,6 +52,45 @@ afterEach(() => {
     container.remove();
 });
 describe('Resource access fields', () => {
+    it('offers three organization-owned access modes without an owner option', async () => {
+        act(() => root.render(<Fields initial={{ mode: 'all', userIds: [] }} hideOwnerMode />));
+        await press(container.querySelector('button'));
+        await settle();
+        expect([...document.querySelectorAll('[role="option"]')].map(item => item.textContent?.trim())).toEqual([
+            m.resource_access_admins(),
+            m.resource_access_all(),
+            m.resource_access_selected(),
+        ]);
+    });
+    it('keeps legacy owner mode visible until a different organization mode is selected', async () => {
+        act(() => root.render(<Fields initial={{ mode: 'owner', userIds: [] }} hideOwnerMode />));
+        expect(container.textContent).toContain(m.resource_access_owner());
+        await press(container.querySelector('button'));
+        await settle();
+        await press(
+            [...document.querySelectorAll('[role="option"]')].find(
+                item => item.textContent?.trim() === m.resource_access_admins()
+            )
+        );
+        expect(value.mode).toBe('admins');
+        await press(container.querySelector('button'));
+        await settle();
+        expect(
+            [...document.querySelectorAll('[role="option"]')].some(
+                item => item.textContent?.trim() === m.resource_access_owner()
+            )
+        ).toBe(false);
+    });
+    it('omits the owner note and allows every member to be selected for organization resources', async () => {
+        act(() => root.render(<Fields initial={{ mode: 'selected', userIds: [] }} hideOwnerMode />));
+        await settle();
+        expect(container.textContent).not.toContain(m.resource_access_owner_note());
+        const owner = named<HTMLInputElement>(container, 'input', 'Owner')!;
+        expect(owner.disabled).toBe(false);
+        expect(owner.checked).toBe(false);
+        await press(owner);
+        expect(value.userIds).toEqual(['owner']);
+    });
     it('lets administrators be selected independently while preserving owner access', async () => {
         act(() => root.render(<Fields initial={{ mode: 'selected', userIds: [] }} />));
         await settle();

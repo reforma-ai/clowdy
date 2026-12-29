@@ -23,6 +23,7 @@ import { useDraftField } from '../useDraftField';
 import { openCreateOrganizationDialog } from './createOrganization';
 import styles from './Organization.module.css';
 import { OrganizationDevices } from './OrganizationDevices';
+import { OrganizationMcpServers } from './OrganizationMcpServers';
 import { OrganizationPeople } from './OrganizationPeople';
 
 import type { BackendBrowserOrganization, BackendSpace } from '@clowdy/protocol';
@@ -132,6 +133,15 @@ export const OrganizationPage = observer(function OrganizationPage({
                                     teamId={organization.id}
                                     organizationName={organization.name}
                                     isAdmin={isAdmin}
+                                />
+                            )}
+                            {!organization.personal && (
+                                <OrganizationMcpServers
+                                    key={`mcp:${organization.id}`}
+                                    teamId={organization.id}
+                                    organizationName={organization.name}
+                                    isAdmin={isAdmin}
+                                    spaces={spaces}
                                 />
                             )}
                         </>
