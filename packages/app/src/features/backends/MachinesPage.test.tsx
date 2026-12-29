@@ -595,8 +595,12 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Linux server'));
         await settle();
-        const script = channel === 'dev' ? 'install-dev.sh' : 'install.sh';
-        expect(text(document.body)).toContain(`curl -fsSL https://reforma-ai.github.io/clowdy/${script} | bash`);
+        const install = [...document.body.querySelectorAll('*')].filter(
+            node => !node.children.length && text(node).includes('/clowdy/install')
+        );
+        expect(install.map(text)).toEqual([
+            `curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash${channel === 'dev' ? ' -s -- --channel dev' : ''}`,
+        ]);
         expect(text(document.body)).not.toContain('Skip if already installed');
         expect(text(document.body)).toContain('~/.local/bin/clowdy-server pair --code=K7QX-92MD');
         expect(text(document.body)).not.toContain('Waiting for connection…');

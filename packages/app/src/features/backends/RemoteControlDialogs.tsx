@@ -633,7 +633,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                         ) : (
                                             <CopyField
                                                 label={m.desktop_connections_install_server()}
-                                                value={`curl -fsSL https://reforma-ai.github.io/clowdy/${update?.channel === 'dev' ? 'install-dev.sh' : 'install.sh'} | bash`}
+                                                value={`curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash${update?.channel === 'dev' ? ' -s -- --channel dev' : ''}`}
                                             />
                                         )}
                                     </div>
