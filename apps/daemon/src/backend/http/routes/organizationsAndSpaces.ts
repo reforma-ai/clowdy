@@ -1,7 +1,8 @@
-import { backendSettingsSchema } from '@clowdy/protocol';
+import { backendSettingsSchema, PREFERENCE_NAME } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BackendError } from '../../errors';
+import { changePreferences, readPreferences } from '../../preferences';
 import { OWN_ORGANIZATION_LIMIT } from '../../publicAccounts';
 import {
     createOrganizationSchema,
@@ -63,6 +64,11 @@ const setMembershipSchema = z.strictObject({
 
 const spaceOrderSchema = z.strictObject({
     spaceIds: z.array(z.string().max(200)).max(2000),
+    onlyIfUnset: z.boolean().optional(),
+});
+
+const preferencesSchema = z.strictObject({
+    values: z.record(z.string().regex(PREFERENCE_NAME), z.unknown()),
     onlyIfUnset: z.boolean().optional(),
 });
 
@@ -201,6 +207,12 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             /^\/v1\/spaces\/([^/]+)\/github\/authorizations$/,
             ({ tx, actor, params: [space], body }) =>
                 github.authorize(tx, actor, space!, parseJson(body, authorizeGitHubSchema)),
+        ],
+        ['GET', /^\/v1\/preferences$/, ({ tx, actor }) => readPreferences(tx, store.backendId, actor)],
+        [
+            'PATCH',
+            /^\/v1\/preferences$/,
+            ({ tx, actor, body }) => changePreferences(tx, store.backendId, actor, parseJson(body, preferencesSchema)),
         ],
         ['GET', /^\/v1\/settings\/user$/, ({ tx, actor }) => settings.get(tx, actor, 'user')],
         [

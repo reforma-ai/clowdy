@@ -6,6 +6,7 @@ import { workerStoreFor } from '../backend/client';
 import { assertTaskCanStart, readTaskForChat, sameTaskSource, taskCacheScope } from '../backend/taskStart';
 import { cachedSpaceBranchPrefix, spaceBranchPrefix } from '../backend/worker/settings';
 import { recordActivity } from '../db/activity';
+import { readBranchPrefix } from '../db/appSettings';
 import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
 import { getRun, listActiveRuns, setRunWork } from '../db/runs';
 import { listWorkflowRuns } from '../db/workflowRuns';
@@ -462,9 +463,9 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
 
             const resolvedPrefix =
                 choice.mode === 'new' && choice.branchPrefix === undefined && choice.branchName === undefined
-                    ? backend
-                        ? cachedSpaceBranchPrefix(config.dataDir, project.id)
-                        : await spaceBranchPrefix(config.dataDir, project.id)
+                    ? ((backend
+                          ? cachedSpaceBranchPrefix(config.dataDir, project.id)
+                          : await spaceBranchPrefix(config.dataDir, project.id)) ?? readBranchPrefix(store.db))
                     : undefined;
             const resolvedCommand =
                 resolvedPrefix !== undefined && choice.mode === 'new'

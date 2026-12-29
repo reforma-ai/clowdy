@@ -487,14 +487,13 @@ export class WorkerStore {
                 const rows = this.db
                     .query('SELECT projectId FROM project_links WHERE backendId=? AND spaceId=? ORDER BY projectId')
                     .all(backendId, spaceId) as { projectId: string }[];
-                this.db.run(
-                    'INSERT OR REPLACE INTO released_projects SELECT projectId, ? FROM project_links WHERE backendId=? AND spaceId=?',
-                    [
-                        String(this.settingsOf(backendId, spaceId)?.values.archiveRetention ?? 'never'),
-                        backendId,
-                        spaceId,
-                    ]
-                );
+                const settings = this.settingsOf(backendId, spaceId);
+                // A retention nobody chose for the Space holds nothing back: this computer's own applies, as it did while the Space was there.
+                if (settings?.sources?.archiveRetention !== 'default')
+                    this.db.run(
+                        'INSERT OR REPLACE INTO released_projects SELECT projectId, ? FROM project_links WHERE backendId=? AND spaceId=?',
+                        [String(settings?.values.archiveRetention ?? 'never'), backendId, spaceId]
+                    );
                 for (const table of ['project_links', 'task_cache', 'local_task_chats'])
                     this.db.run(`DELETE FROM ${table} WHERE backendId=? AND spaceId=?`, [backendId, spaceId]);
                 for (const table of ['task_board_cache', 'memory_cache', 'settings_cache', 'worker_outbox'])

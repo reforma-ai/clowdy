@@ -31,7 +31,26 @@ export interface BackendResolvedSettings {
     team: BackendSettingsDocument;
     space: BackendSettingsDocument;
 }
+/** What a client keeps of the user's own preferences: a JSON value under a name. The backend reads none of them, so a client can add one without a new backend. */
+export type BackendPreferenceValues = Record<string, unknown>;
+/** The name of a preference, such as `side-panel-order`. */
+export const PREFERENCE_NAME = /^[a-z][a-z0-9-]{0,63}$/;
+export const PREFERENCE_LIMITS = { names: 200, bytes: 128 * 1024 } as const;
+export interface BackendPreferences {
+    values: BackendPreferenceValues;
+    /** Grows with every change, zero before the first one. */
+    revision: number;
+}
+export interface BackendPreferencesChange {
+    /** The changed ones only: the others keep what they have, so two devices never undo each other's changes. */
+    values: BackendPreferenceValues;
+    /** Leaves alone those that have a value already: how a device offers the choices it had before it knew the account's. */
+    onlyIfUnset?: boolean;
+}
 export interface BackendSettingsRoutes {
+    /** The caller's own preferences, for all their devices. Clients only. */
+    'GET /v1/preferences': { response: BackendPreferences };
+    'PATCH /v1/preferences': { body: BackendPreferencesChange; response: BackendPreferences };
     'GET /v1/settings/user': { response: BackendSettingsDocument };
     'PUT /v1/settings/user': { body: BackendSettingsDocument; response: BackendSettingsDocument };
     'GET /v1/teams/:team/settings': { response: BackendSettingsDocument };

@@ -106,11 +106,16 @@ Existing settings are classified as follows:
 
 | Scope | Settings |
 | --- | --- |
-| Device UI | Theme, scale, window/layout, navigation, composer drafts and notification presentation stay on the desktop |
-| Backend user, team policy, Space override | Branch prefix, PR attribution, delegation roles/model pool preferences and archive retention |
+| Device UI | Window and panel sizes, what is open, navigation, notifications and hardware choices stay in the app |
+| Personal preferences (`/v1/preferences`) | Theme, language, panel and list layout, chat and diff behavior, new chat defaults, and the agent and Git habits the app writes to each device: Autopilot profiles without permissions, delegation, worktree start, branch prefix, attribution, Sync after commit, archive retention |
+| Team policy, Space override | Branch prefix, PR attribution, delegation roles/model pool preferences and archive retention |
 | Worker configuration | Physical paths, clone mappings, thread/process/concurrency limits, installed providers/models, agent configuration, provider quota observations and per-machine model selection |
 | Worker security | Browser enablement/site access, filesystem/tool permissions and local credential use remain worker-local |
 | Private local state | Provider/GitHub tokens, backend memberships and pinned CAs, native provider sessions, recovery, retention sweep/emptying markers and event purge state |
+
+**Personal preferences** (`preferences.ts`). `GET /v1/preferences` answers `{ values, revision }` and `PATCH /v1/preferences` takes `{ values, onlyIfUnset? }` with the changed names only: the others keep what they have, so the latest change of each name wins and no revision is asked for. `onlyIfUnset` fills only the missing ones, which is how a device offers the choices it had before. The backend does not read the values, so a new preference needs no backend release. Clients only: a machine gets `403`. Limits are `PREFERENCE_LIMITS`. An older backend answers `404`, and each device then keeps its own. The app side is `packages/app/src/stores/accountPreferences.ts`.
+
+A value of `settings/resolved` whose source is `default` was chosen by nobody. It is no policy: the execution daemon then uses the choice of its own computer (`chosenSetting` in `worker/settings.ts`), which the app keeps equal to the person's preferences.
 
 Model IDs in a delegation pool express preferences; they do not install models, copy provider credentials or assert availability on another machine. Workers still select from their own provider inventory and quotas. Backend credentials are namespaced by backend and principal; worker pairing credentials remain one membership per backend in the private worker store. This stage adds no credential transfer or fallback between accounts.
 
