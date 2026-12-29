@@ -2425,7 +2425,10 @@ describe('Machines page', () => {
                 return ok({ ok: true });
             },
         });
-        await press(buttonNamed(container, m.device_sharing_organizations()));
+        expect(buttonNamed(container, m.device_sharing_organizations())).toBeUndefined();
+        await press(container.querySelector<HTMLButtonElement>(`button[aria-label="${OTHER.name} actions"]`));
+        await settle();
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="organizations"]'));
         await settle();
         const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         expect(buttonNamed(dialog, m.org_devices_access())).toBeUndefined();
@@ -2462,6 +2465,10 @@ describe('Machines page', () => {
                 attached = true;
                 return ok({ ...share, resourceType: 'machine', resourceId: OTHER.id, updatedAt: 1 });
             },
+            'DELETE /v1/organizations/team_a/resources/machine/machine_other/access': () => {
+                attached = false;
+                return ok({ ok: true });
+            },
         });
         daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as const }));
         const rootStore = new RootStore(daemon.transport, { backends: store() });
@@ -2473,7 +2480,12 @@ describe('Machines page', () => {
             )
         );
         await settle();
-        await press(buttonNamed(container, m.device_sharing_organizations()));
+        expect(buttonNamed(container, m.device_sharing_organizations())).toBeUndefined();
+        const row = () => container.querySelector<HTMLElement>(`[aria-label="${OTHER.name}"]`)!;
+        expect(row().textContent).not.toContain('Team A');
+        await press(container.querySelector<HTMLButtonElement>(`button[aria-label="${OTHER.name} actions"]`));
+        await settle();
+        await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="organizations"]'));
         await settle();
         const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
         expect(dialog.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
@@ -2481,6 +2493,11 @@ describe('Machines page', () => {
         await settle();
         expect(attached).toBe(true);
         expect(buttonNamed(dialog, m.org_devices_access())).toBeDefined();
+        expect(row().textContent).toContain(m.device_sharing_shared_with({ organizations: 'Team A' }));
+        await act(async () => dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+        await settle();
+        expect(attached).toBe(false);
+        expect(buttonNamed(dialog, m.org_devices_access())).toBeUndefined();
     });
 
     it('shows the account-scope tooltip when hovering the remote device switch', async () => {

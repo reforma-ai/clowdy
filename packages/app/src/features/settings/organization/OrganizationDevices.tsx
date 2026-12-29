@@ -174,7 +174,7 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                 </div>
             )}
             {machines?.length ? (
-                <SettingsLayout.Card divided={false}>
+                <SettingsLayout.Card divided={false} className={styles.deviceCard}>
                     <GridList
                         keyboardNavigationBehavior="tab"
                         dependencies={[pending, isAdmin]}

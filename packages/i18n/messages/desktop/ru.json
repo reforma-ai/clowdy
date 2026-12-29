@@ -4708,6 +4708,8 @@
     "device_sharing_enable_remote": "Включить удалённый доступ",
     "device_sharing_empty": "Ты не администрируешь ни одной организации",
     "device_sharing_none": "Нет общих организаций",
+    "device_sharing_not_shared": "Нет доступа",
+    "device_sharing_shared_with": "доступно в {organizations}",
     "device_sharing_shared": [
         {
             "declarations": ["input count", "local category = count: plural"],

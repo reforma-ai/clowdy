@@ -4547,6 +4547,8 @@
     "device_sharing_enable_remote": "Enable remote access",
     "device_sharing_empty": "You do not administer any organizations",
     "device_sharing_none": "Not shared with any organization",
+    "device_sharing_not_shared": "Not shared",
+    "device_sharing_shared_with": "shared with {organizations}",
     "device_sharing_shared": [
         {
             "declarations": ["input count", "local category = count: plural"],

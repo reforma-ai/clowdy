@@ -4550,6 +4550,8 @@
     "device_sharing_enable_remote": "Activar acceso remoto",
     "device_sharing_empty": "No administras ninguna organización",
     "device_sharing_none": "No se comparte con ninguna organización",
+    "device_sharing_not_shared": "Sin compartir",
+    "device_sharing_shared_with": "compartido con {organizations}",
     "device_sharing_shared": [
         {
             "declarations": ["input count", "local category = count: plural"],

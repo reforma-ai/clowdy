@@ -10,7 +10,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { EditPen, LinkBroken, More, Plug, Refresh, Trash } from '@clowdy/icons/14';
+import { Business, EditPen, LinkBroken, More, Plug, Refresh, Trash } from '@clowdy/icons/14';
 import { Download } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
 
@@ -55,6 +55,8 @@ export interface RemoteMachineSshRowProps {
     environment: RemoteEnvironment;
     status: RemoteStatus;
     paired?: PairedSshMachine;
+    sharedWithLabel?: string;
+    onShareOrganizations?: () => void;
     trailingActions?: ReactNode;
     cloudUpdate?: ServerUpdateRequest;
     cloudAutoUpdate?: ServerAutoUpdateRequest;
@@ -112,6 +114,8 @@ function RemoveMachineModal({
     bridge: RemoteBridge;
     environment: RemoteEnvironment;
     paired?: PairedSshMachine;
+    sharedWithLabel?: string;
+    onShareOrganizations?: () => void;
     trailingActions?: ReactNode;
     unpairTargets?: readonly PairedMachineRef[];
     canUninstall: boolean;
@@ -206,6 +210,8 @@ export function RemoteMachineSshRow({
     environment,
     status,
     paired,
+    sharedWithLabel,
+    onShareOrganizations,
     trailingActions,
     cloudAutoUpdate,
     cloudUpdate,
@@ -527,7 +533,9 @@ export function RemoteMachineSshRow({
         : sshConnected
           ? m.desktop_connections_connected_with_ssh_v0(address)
           : m.desktop_connections_ssh_address_v0(address);
-    const subtitle = [route, paired?.needsCode ? m.web_confirm_this_client() : undefined].filter(Boolean).join(', ');
+    const subtitle = [route, sharedWithLabel, paired?.needsCode ? m.web_confirm_this_client() : undefined]
+        .filter(Boolean)
+        .join(', ');
     const showNotInstalled = Boolean(
         needsInstallCheck && !installing && !isUninstalling && !checkingInstall && installChecked
     );
@@ -631,6 +639,7 @@ export function RemoteMachineSshRow({
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
                                     else if (key === 'auto-update') return;
+                                    else if (key === 'organizations') onShareOrganizations?.();
                                     else if (key === 'rename') rename();
                                     else if (key === 'edit') {
                                         openEnvironmentDialog({
@@ -703,6 +712,13 @@ export function RemoteMachineSshRow({
                                                 : `cloud:${cloudAutoUpdateKey ?? paired?.machine.id ?? environment.id}`
                                         }
                                         request={autoUpdate}
+                                    />
+                                )}
+                                {onShareOrganizations && (
+                                    <MenuItem
+                                        id="organizations"
+                                        text={m.device_sharing_organizations()}
+                                        icon={<Business />}
                                     />
                                 )}
                                 {canRename && <MenuItem id="rename" text={m.common_rename()} icon={<EditPen />} />}

@@ -3,12 +3,15 @@ import { ConfirmButton } from '@clowdy/components/ConfirmButton';
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Slot } from '@clowdy/components/Slot';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
+import { OrganizationIcon } from '../../shared/OrganizationIcon';
 import {
     openResourceAccessDialog,
     type ResourceAccessMembers,
@@ -91,128 +94,143 @@ export const ShareMachineDialog = observer(function ShareMachineDialog({
                 </div>
             )}
             {rows.length ? (
-                <GridList
-                    aria-label={m.device_sharing_organizations()}
-                    size="lg"
-                    keyboardNavigationBehavior="tab"
-                    items={rows}
-                    dependencies={[shares, pending]}
-                >
-                    {org => {
-                        const share = shares.find(item => item.teamId === org.id);
-                        const canManage = org.role === 'admin' && share?.canManage !== false;
-                        return (
-                            <GridListItem id={org.id} textValue={org.name}>
-                                <div className={styles.sharingRow}>
-                                    <div className={styles.sharingIdentity}>
-                                        <Text truncate>{org.name}</Text>
-                                        {share && (
-                                            <Text variant="xs" color="secondary">
-                                                {resourceAccessSummary(share.mode, share.userIds)}
-                                            </Text>
-                                        )}
-                                        {share && !canManage && (
-                                            <Text variant="xs" color="secondary">
-                                                {m.device_sharing_detach_only()}
-                                            </Text>
-                                        )}
-                                    </div>
-                                    <RowControls className={styles.sharingActions}>
-                                        {share && canManage && (
-                                            <Button
-                                                variant="bordered"
-                                                size="sm"
-                                                isDisabled={Boolean(pending)}
-                                                onPress={() =>
-                                                    openResourceAccessDialog({
-                                                        teamId: org.id,
-                                                        organizationName: org.name,
-                                                        resourceTitle: machine.name,
-                                                        resourceType: 'machine',
-                                                        resourceId: machine.id,
-                                                        initialMode: share.mode,
-                                                        initialUserIds: share.userIds,
-                                                        ownerUserId: machine.ownerUserId,
-                                                        loadMembers: () =>
-                                                            backends.request<ResourceAccessMembers>(
-                                                                connection.id,
-                                                                'GET',
-                                                                `/v1/members?teamId=${encodeURIComponent(org.id)}`
-                                                            ),
-                                                        onSave: input =>
-                                                            setResourceAccess(
-                                                                backends,
-                                                                connection,
-                                                                org.id,
-                                                                'machine',
-                                                                machine.id,
-                                                                input
-                                                            ),
-                                                        onDetach: () =>
-                                                            removeResourceAccess(
-                                                                backends,
-                                                                connection,
-                                                                org.id,
-                                                                'machine',
-                                                                machine.id
-                                                            ),
-                                                    })
-                                                }
-                                            >
-                                                {m.org_devices_access()}
-                                            </Button>
-                                        )}
-                                        {share ? (
-                                            <ConfirmButton
-                                                variant="bordered"
-                                                size="sm"
-                                                confirmVariant="filled"
-                                                confirmColor="danger"
-                                                confirmLabel={m.web_confirm_removal()}
-                                                isDisabled={Boolean(pending)}
-                                                onConfirm={() =>
-                                                    run(org.id, () =>
-                                                        removeResourceAccess(
-                                                            backends,
-                                                            connection,
-                                                            org.id,
-                                                            'machine',
-                                                            machine.id
-                                                        )
-                                                    )
-                                                }
-                                            >
-                                                {m.resource_access_detach()}
-                                            </ConfirmButton>
-                                        ) : (
-                                            <Switch
-                                                size="sm"
-                                                aria-label={m.device_sharing_toggle({ organization: org.name })}
-                                                isSelected={false}
-                                                isDisabled={Boolean(pending) || !canManage}
-                                                isPending={pending === org.id}
-                                                onChange={() =>
-                                                    void run(org.id, () =>
-                                                        setResourceAccess(
-                                                            backends,
-                                                            connection,
-                                                            org.id,
-                                                            'machine',
-                                                            machine.id,
-                                                            { mode: 'owner' }
-                                                        )
-                                                    )
-                                                }
-                                            />
-                                        )}
-                                    </RowControls>
-                                </div>
-                            </GridListItem>
-                        );
-                    }}
-                </GridList>
+                <SettingsLayout.Card divided={false} className={styles.sharingCard}>
+                    <GridList
+                        aria-label={m.device_sharing_organizations()}
+                        className={styles.sharingList}
+                        keyboardNavigationBehavior="tab"
+                        items={rows}
+                        dependencies={[shares, pending]}
+                    >
+                        {org => {
+                            const share = shares.find(item => item.teamId === org.id);
+                            const canManage = org.role === 'admin' && share?.canManage !== false;
+                            const description = share
+                                ? canManage
+                                    ? resourceAccessSummary(share.mode, share.userIds)
+                                    : `${resourceAccessSummary(share.mode, share.userIds)}, ${m.device_sharing_detach_only()}`
+                                : m.device_sharing_not_shared();
+                            return (
+                                <GridListItem id={org.id} textValue={org.name}>
+                                    <Slot as="div" slot="label">
+                                        <SettingsLayout.Row
+                                            className={styles.sharingRow}
+                                            icon={
+                                                <span className={styles.sharingOrgBadge}>
+                                                    <OrganizationIcon organization={org} size={14} />
+                                                </span>
+                                            }
+                                            title={org.name}
+                                            description={description}
+                                        >
+                                            <RowControls className={styles.sharingActions}>
+                                                {share && canManage && (
+                                                    <Button
+                                                        variant="filled"
+                                                        color="secondary"
+                                                        size="sm"
+                                                        isDisabled={Boolean(pending)}
+                                                        onPress={() =>
+                                                            openResourceAccessDialog({
+                                                                teamId: org.id,
+                                                                organizationName: org.name,
+                                                                resourceTitle: machine.name,
+                                                                resourceType: 'machine',
+                                                                resourceId: machine.id,
+                                                                initialMode: share.mode,
+                                                                initialUserIds: share.userIds,
+                                                                ownerUserId: machine.ownerUserId,
+                                                                loadMembers: () =>
+                                                                    backends.request<ResourceAccessMembers>(
+                                                                        connection.id,
+                                                                        'GET',
+                                                                        `/v1/members?teamId=${encodeURIComponent(org.id)}`
+                                                                    ),
+                                                                onSave: input =>
+                                                                    setResourceAccess(
+                                                                        backends,
+                                                                        connection,
+                                                                        org.id,
+                                                                        'machine',
+                                                                        machine.id,
+                                                                        input
+                                                                    ),
+                                                                onDetach: () =>
+                                                                    removeResourceAccess(
+                                                                        backends,
+                                                                        connection,
+                                                                        org.id,
+                                                                        'machine',
+                                                                        machine.id
+                                                                    ),
+                                                            })
+                                                        }
+                                                    >
+                                                        {m.org_devices_access()}
+                                                    </Button>
+                                                )}
+                                                {share && !canManage ? (
+                                                    <ConfirmButton
+                                                        variant="filled"
+                                                        color="secondary"
+                                                        size="sm"
+                                                        confirmVariant="filled"
+                                                        confirmColor="danger"
+                                                        confirmLabel={m.web_confirm_removal()}
+                                                        isDisabled={Boolean(pending)}
+                                                        onConfirm={() =>
+                                                            run(org.id, () =>
+                                                                removeResourceAccess(
+                                                                    backends,
+                                                                    connection,
+                                                                    org.id,
+                                                                    'machine',
+                                                                    machine.id
+                                                                )
+                                                            )
+                                                        }
+                                                    >
+                                                        {m.resource_access_detach()}
+                                                    </ConfirmButton>
+                                                ) : (
+                                                    <Switch
+                                                        size="sm"
+                                                        aria-label={m.device_sharing_toggle({ organization: org.name })}
+                                                        isSelected={Boolean(share)}
+                                                        isDisabled={Boolean(pending) || !canManage}
+                                                        isPending={pending === org.id}
+                                                        onChange={enabled =>
+                                                            void run(org.id, () =>
+                                                                enabled
+                                                                    ? setResourceAccess(
+                                                                          backends,
+                                                                          connection,
+                                                                          org.id,
+                                                                          'machine',
+                                                                          machine.id,
+                                                                          { mode: 'owner' }
+                                                                      )
+                                                                    : removeResourceAccess(
+                                                                          backends,
+                                                                          connection,
+                                                                          org.id,
+                                                                          'machine',
+                                                                          machine.id
+                                                                      )
+                                                            )
+                                                        }
+                                                    />
+                                                )}
+                                            </RowControls>
+                                        </SettingsLayout.Row>
+                                    </Slot>
+                                </GridListItem>
+                            );
+                        }}
+                    </GridList>
+                </SettingsLayout.Card>
             ) : (
-                <Text color="secondary">{m.device_sharing_empty()}</Text>
+                <SettingsLayout.EmptyCard label={m.device_sharing_empty()} />
             )}
             {error && (
                 <Text role="alert" color="danger" variant="sm">

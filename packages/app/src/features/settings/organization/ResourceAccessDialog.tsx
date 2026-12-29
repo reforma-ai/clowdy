@@ -7,6 +7,7 @@ import { GridList, GridListItem, ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -129,53 +130,55 @@ export function ResourceAccessFields({
                             {m.common_loading()}
                         </Text>
                     ) : members.length ? (
-                        <GridList
-                            keyboardNavigationBehavior="tab"
-                            dependencies={[value.userIds, isDisabled, ownerUserId]}
-                            aria-label={m.resource_access_selected()}
-                            className={styles.memberList}
-                            items={members}
-                        >
-                            {member => {
-                                const user = people.users.find(item => item.id === member.userId);
-                                const owner = member.userId === ownerUserId;
-                                return (
-                                    <GridListItem id={member.userId} textValue={user?.name ?? member.userId}>
-                                        <Slot as="div" slot="label">
-                                            <Checkbox
-                                                aria-label={user?.name ?? member.userId}
-                                                isDisabled={isDisabled || owner}
-                                                isSelected={owner || value.userIds.includes(member.userId)}
-                                                onChange={checked =>
-                                                    onChange({
-                                                        ...value,
-                                                        userIds: checked
-                                                            ? [...value.userIds, member.userId]
-                                                            : value.userIds.filter(id => id !== member.userId),
-                                                    })
-                                                }
-                                            >
-                                                <span className={styles.member}>
-                                                    <UserAvatar
-                                                        userId={member.userId}
-                                                        avatar={user?.avatar}
-                                                        size="sm"
-                                                    />
-                                                    <Text truncate>{user?.name ?? member.userId}</Text>
-                                                    {owner ? (
-                                                        <Chip size="xs">{m.resource_access_owner_badge()}</Chip>
-                                                    ) : (
-                                                        member.role === 'admin' && (
-                                                            <Chip size="xs">{m.resource_access_admin_badge()}</Chip>
-                                                        )
-                                                    )}
-                                                </span>
-                                            </Checkbox>
-                                        </Slot>
-                                    </GridListItem>
-                                );
-                            }}
-                        </GridList>
+                        <SettingsLayout.Card divided={false} className={styles.memberCard}>
+                            <GridList
+                                keyboardNavigationBehavior="tab"
+                                dependencies={[value.userIds, isDisabled, ownerUserId]}
+                                aria-label={m.resource_access_selected()}
+                                className={styles.memberList}
+                                items={members}
+                            >
+                                {member => {
+                                    const user = people.users.find(item => item.id === member.userId);
+                                    const owner = member.userId === ownerUserId;
+                                    return (
+                                        <GridListItem id={member.userId} textValue={user?.name ?? member.userId}>
+                                            <Slot as="div" slot="label">
+                                                <Checkbox
+                                                    aria-label={user?.name ?? member.userId}
+                                                    isDisabled={isDisabled || owner}
+                                                    isSelected={owner || value.userIds.includes(member.userId)}
+                                                    onChange={checked =>
+                                                        onChange({
+                                                            ...value,
+                                                            userIds: checked
+                                                                ? [...value.userIds, member.userId]
+                                                                : value.userIds.filter(id => id !== member.userId),
+                                                        })
+                                                    }
+                                                >
+                                                    <span className={styles.member}>
+                                                        <UserAvatar
+                                                            userId={member.userId}
+                                                            avatar={user?.avatar}
+                                                            size="sm"
+                                                        />
+                                                        <Text truncate>{user?.name ?? member.userId}</Text>
+                                                        {owner ? (
+                                                            <Chip size="xs">{m.resource_access_owner_badge()}</Chip>
+                                                        ) : (
+                                                            member.role === 'admin' && (
+                                                                <Chip size="xs">{m.resource_access_admin_badge()}</Chip>
+                                                            )
+                                                        )}
+                                                    </span>
+                                                </Checkbox>
+                                            </Slot>
+                                        </GridListItem>
+                                    );
+                                }}
+                            </GridList>
+                        </SettingsLayout.Card>
                     ) : (
                         <Text color="secondary">{m.resource_access_no_members()}</Text>
                     )}
