@@ -199,6 +199,9 @@ function newlyEnrolledLinuxMachine(
     if (candidates.length === 1) return candidates[0];
 }
 
+/** Between reads of what the backend supports, while they fail. */
+const TRUST_RETRY_MS = 5000;
+
 const ConnectMachineFlow = observer(function ConnectMachineFlow({
     store,
     connectionId,
@@ -223,6 +226,8 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
     const update = useUpdateStatus();
     const [wantsLegacyCodeOnLinux, setUseCodeOnLinux] = useState(false);
     const [trustBackend, setTrustBackend] = useState<{ key: string; supported: boolean }>();
+    const [trustRefusal, setTrustRefusal] = useState<{ key: string; reason: string }>();
+    const [trustAttempt, setTrustAttempt] = useState(0);
     const [code, setCode] = useState('');
     const codeRef = useRef('');
     const [connecting, setConnecting] = useState(false);
@@ -249,24 +254,33 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
     const useCodeOnLinux = wantsLegacyCodeOnLinux && trustSupported === false;
     const cloudDirectory = cloud ? store.directories.get(cloud.id) : undefined;
     const cloudMachines = cloudDirectory?.machines ?? [];
+    const trustFailure = trustSupported === undefined && trustRefusal?.key === trustKey ? trustRefusal.reason : '';
+    /** Why there is no command to pair with: it needs the code and what the backend supports. */
+    const linuxFailure = directFailure || trustFailure;
 
     useEffect(() => {
         if (!cloudConnected || !cloudId) return;
         let active = true;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         void store
             .request(cloudId, 'GET', '/v1/client-trust')
             .then(() => {
                 if (active) setTrustBackend({ key: trustKey, supported: true });
             })
             .catch(error => {
-                if (active && error instanceof BackendRequestError && error.status === 404) {
+                if (!active) return;
+                if (error instanceof BackendRequestError && error.status === 404) {
                     setTrustBackend({ key: trustKey, supported: false });
+                } else {
+                    setTrustRefusal({ key: trustKey, reason: reasonOf(error) });
+                    timer = setTimeout(() => setTrustAttempt(attempt => attempt + 1), TRUST_RETRY_MS);
                 }
             });
         return () => {
             active = false;
+            clearTimeout(timer);
         };
-    }, [store, cloudConnected, cloudId, trustKey]);
+    }, [store, cloudConnected, cloudId, trustKey, trustAttempt]);
 
     useEffect(() => {
         if (
@@ -672,8 +686,16 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                         size="xs"
                                                         // The first command shows its own progress in its field.
                                                         isPending={creatingDirect && directPairing !== undefined}
-                                                        isDisabled={!directPairing && !directFailure}
-                                                        onPress={() => void generateDirect()}
+                                                        isDisabled={!directPairing && !linuxFailure}
+                                                        onPress={() => {
+                                                            if (trustSupported === undefined) {
+                                                                setTrustRefusal(undefined);
+                                                                setTrustAttempt(attempt => attempt + 1);
+                                                                // The code is there: only the check is missing.
+                                                                if (directPairing) return;
+                                                            }
+                                                            void generateDirect();
+                                                        }}
                                                     >
                                                         <Refresh />
                                                         {m.desktop_pairing_guide_regenerate()}
@@ -695,18 +717,21 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                         <Text variant="xs" color="secondary" role="status">
                                                             {expiryLabel(directPairing.expiresAt, now)}
                                                         </Text>
+                                                        {directFailure && (
+                                                            <Text variant="xs" color="danger" role="alert">
+                                                                {directFailure}
+                                                            </Text>
+                                                        )}
                                                     </>
-                                                ) : creatingDirect || trustSupported === undefined ? (
+                                                ) : linuxFailure && !creatingDirect ? (
+                                                    <Text variant="xs" color="danger" role="alert">
+                                                        {linuxFailure}
+                                                    </Text>
+                                                ) : (
                                                     <PendingCopyField
                                                         label={m.desktop_pairing_guide_direct_pair_command()}
                                                         status={m.desktop_pairing_guide_preparing_command()}
                                                     />
-                                                ) : (
-                                                    directFailure && (
-                                                        <Text variant="xs" color="danger" role="alert">
-                                                            {directFailure}
-                                                        </Text>
-                                                    )
                                                 )}
                                             </div>
                                         )

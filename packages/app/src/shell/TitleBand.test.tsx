@@ -199,6 +199,43 @@ it('shows one approval request at a time and moves to the next when it is hidden
     }
 });
 
+it('reads the devices of a trusted client once, not with every change event of its connection', async () => {
+    const backends = new Backends();
+    const bridge = mockBackends([CLOUD_IN], {
+        'GET /v1/client-trust': ok({ id: 'desktop:trusted', trusted: true, requests: [], clients: [] }),
+        'GET /v1/machines': ok([]),
+        'GET /v1/teams': ok([]),
+    });
+    const reads = () => bridge.request.mock.calls.filter(([request]) => request.path === '/v1/machines').length;
+    const started = backends.start(bridge);
+    try {
+        await started.loaded;
+        store.dispose();
+        store = new RootStore(new FixtureTransport(), { storage, backends });
+        await store.load();
+        await draw();
+        await settle();
+        const before = reads();
+        expect(before).toBeGreaterThan(0);
+
+        for (let index = 0; index < 3; index++) {
+            await act(async () => bridge.send([{ ...CLOUD_IN }]));
+            await draw();
+            await settle();
+        }
+        expect(reads()).toBe(before);
+
+        await act(async () => bridge.send([{ ...CLOUD_IN, status: 'unreachable' }]));
+        await draw();
+        await act(async () => bridge.send([{ ...CLOUD_IN }]));
+        await draw();
+        await settle();
+        expect(reads()).toBe(before + 1);
+    } finally {
+        started.stop();
+    }
+});
+
 it('prompts a newly signed-in client to request and enter the account confirmation code', async () => {
     const backends = new Backends();
     const request = { id: 'one-request', clientId: 'desktop:new', name: 'My Mac', expiresAt: Date.now() + 60_000 };
