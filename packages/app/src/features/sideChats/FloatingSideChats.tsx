@@ -201,7 +201,7 @@ export const FloatingSideChats = observer(function FloatingSideChats() {
                     docked={false}
                     onDock={() => {
                         const { activeProject } = panelPlaceTarget(root, root.projectState(projectId), ui);
-                        store.rememberPanelTab(panelTabBeforeAsk(activeProject, ui));
+                        store.rememberPanelTab(panelTabBeforeAsk(root.ui, activeProject, ui));
                         store.setDocked(true);
                         ui.openSidePanelTab('sideChats');
                     }}

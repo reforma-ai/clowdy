@@ -311,7 +311,7 @@ describe('rail navigation', () => {
         expect(column()?.querySelector('[data-summary-content]')).not.toBeNull();
         await changeUi(() => ui().closeSidePanel());
         expect(column()).not.toBeNull();
-        expect(panelTabBeforeAsk(store.selectedProject, ui())).toBe('info');
+        expect(panelTabBeforeAsk(store.ui, store.selectedProject, ui())).toBe('info');
         await changeUi(() => ui().openChat(CHAT_ID));
         expect(column()).not.toBeNull();
         await changeUi(() => ui().closeSidePanel());
@@ -319,6 +319,30 @@ describe('rail navigation', () => {
         expect(column()).toBeNull();
         expect(button()).not.toBeNull();
     });
+    it('gives info a button instead of the place beside the chat in a narrow window', async () => {
+        await changeUi(() => {
+            ui().openChat(CHAT_ID);
+            ui().openSidePanelTab('terminal');
+            ui().closeSidePanel();
+            alwaysShowInfo.setEnabled(true);
+            store.ui.setWindowFitsHalf(false);
+        });
+        await render(<Frame chatId={CHAT_ID} />);
+        await settle();
+        expect(column()).toBeNull();
+        expect(panelTabBeforeAsk(store.ui, store.selectedProject, ui())).toBe('terminal');
+
+        await press(button()!);
+        expect(column()?.querySelector('[data-info-header]')).not.toBeNull();
+        await press(button()!);
+        expect(column()).toBeNull();
+
+        await changeUi(() => store.ui.setWindowFitsHalf(true));
+        expect(column()).not.toBeNull();
+        expect(button()).toBeNull();
+        expect(alwaysShowInfo.enabled).toBe(true);
+    });
+
     it('returns to Info after opening a change', async () => {
         await chatPage(FIXTURE_WORKSPACE_CHAT_ID);
         await vi.waitFor(() =>

@@ -1,5 +1,5 @@
 import { resolveSelection, visibleChats } from '../agents/agentTree';
-import { alwaysShowInfo } from './alwaysShowInfo';
+import { type InfoWindow, isInfoPinned } from './alwaysShowInfo';
 
 import type { ProjectState } from '../../stores/ProjectState';
 import type { RootStore } from '../../stores/RootStore';
@@ -32,6 +32,6 @@ export function panelPlaceTarget(
     return { binding, requestedUnavailableDaemonId, activeProject };
 }
 
-export function panelTabBeforeAsk(project: ProjectState | undefined, ui: ProjectUi): SidePanelTab {
-    return alwaysShowInfo.enabled && !ui.sidePanelOpen && hasInfoTarget(project, ui) ? 'info' : ui.sidePanelTab;
+export function panelTabBeforeAsk(window: InfoWindow, project: ProjectState | undefined, ui: ProjectUi): SidePanelTab {
+    return isInfoPinned(window) && !ui.sidePanelOpen && hasInfoTarget(project, ui) ? 'info' : ui.sidePanelTab;
 }

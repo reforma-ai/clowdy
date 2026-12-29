@@ -2061,7 +2061,7 @@ export class UiStore {
     readonly #projects = new Map<ProjectId, ProjectUi>();
     readonly #renamedDevices = new Map<string, string>();
     readonly #globalPanel: SidePanelState;
-    /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
+    /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, and for Info to stand there by itself (`isInfoPinned`), which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
     /** The window is a phone's: the list of chats, the chat and the tools are three views, one on show at a time, and some tools are not there. It follows the screen (`shell/AppShell.tsx`). */
     compact = isCompactScreen();
