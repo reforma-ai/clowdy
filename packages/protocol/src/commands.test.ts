@@ -1106,13 +1106,35 @@ describe('autopilot policies', () => {
         expect(defaultAutopilotPolicy('off').grillTimeoutMinutes).toBe(0);
         expect(defaultAutopilotPolicy('safe').grillTimeoutMinutes).toBe(10);
         expect(defaultAutopilotPolicy('full').grillTimeoutMinutes).toBe(10);
+        expect(defaultAutopilotPolicy('off').continueTasks).toBe(false);
+        expect(defaultAutopilotPolicy('safe').continueTasks).toBe(true);
+        expect(defaultAutopilotPolicy('full').continueTasks).toBe(true);
+        expect(defaultAutopilotPolicy('off').ciWake).toBe('off');
+        expect(defaultAutopilotPolicy('safe').ciWake).toBe('all');
+        expect(defaultAutopilotPolicy('full').ciWake).toBe('all');
         expect(defaultAutopilotPolicy('off').tests).toBe(true);
         expect(defaultAutopilotPolicy('safe').tests).toBe(true);
         expect(defaultAutopilotPolicy('full').tests).toBe(true);
         const customTimeoutSafe = applyAutopilotLevel(defaultAutopilotPolicy('off'), 'safe', {
-            safe: { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grillTimeoutMinutes: 12 },
+            safe: {
+                ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')),
+                grillTimeoutMinutes: 12,
+                continueTasks: false,
+                ciWake: 'failures',
+            },
         });
         expect(customTimeoutSafe.grillTimeoutMinutes).toBe(12);
+        expect(customTimeoutSafe.continueTasks).toBe(false);
+        expect(customTimeoutSafe.ciWake).toBe('failures');
+        const customManual = applyAutopilotLevel(defaultAutopilotPolicy('safe'), 'off', {
+            off: {
+                ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off')),
+                continueTasks: true,
+                ciWake: 'all',
+            },
+        });
+        expect(customManual.continueTasks).toBe(true);
+        expect(customManual.ciWake).toBe('all');
         const legacyProfileSafe = applyAutopilotLevel(defaultAutopilotPolicy('off'), 'safe', {
             safe: {
                 permissions: 'full',
@@ -1122,6 +1144,27 @@ describe('autopilot policies', () => {
             },
         });
         expect(legacyProfileSafe.grillTimeoutMinutes).toBe(10);
+        expect(legacyProfileSafe.continueTasks).toBe(true);
+        expect(legacyProfileSafe.ciWake).toBe('all');
+        const legacyProfileOff = applyAutopilotLevel(defaultAutopilotPolicy('safe'), 'off', {
+            off: {
+                permissions: 'auto',
+                grill: true,
+                review: { code: false, visual: false },
+                delivery: defaultAutopilotPolicy('off').delivery,
+            },
+        });
+        expect(legacyProfileOff.continueTasks).toBe(false);
+        expect(legacyProfileOff.ciWake).toBe('off');
+        const demotedToDefault = resolveAutopilotPolicy(defaultAutopilotPolicy('safe'), 'default');
+        expect(demotedToDefault.level).toBe('off');
+        expect(demotedToDefault.continueTasks).toBe(false);
+        expect(demotedToDefault.ciWake).toBe('off');
+        const demotedCustomCi = resolveAutopilotPolicy(
+            { ...defaultAutopilotPolicy('safe'), ciWake: 'failures' },
+            'default'
+        );
+        expect(demotedCustomCi.ciWake).toBe('failures');
         expect(
             commandSchema.safeParse({
                 requestId,

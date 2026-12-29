@@ -4,6 +4,8 @@ import {
     autopilotPermissionTier,
     BROWSER_DISABLED_MESSAGE,
     clampAutopilotPolicyForLevel,
+    defaultAutopilotCiWake,
+    defaultAutopilotContinueTasks,
     mainFolder,
     resolveAutopilotTriage,
 } from '@clowdy/protocol';
@@ -319,9 +321,20 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
                     `PR triage disabled; merge when ready is ${triage.mergeWhenReady ? 'enabled' : 'disabled — do not merge pull requests on your own unless the user explicitly asks'}.`
                 );
             }
-            lines.push(
-                'CI: Clowdy follows the checks of linked PRs and messages you when they end. End your turn instead of watching them.'
-            );
+            const ciWake = policy.ciWake ?? defaultAutopilotCiWake(policy.level);
+            if (ciWake === 'all') {
+                lines.push(
+                    'CI: Clowdy follows the checks of linked PRs and messages you when they end. End your turn instead of watching them.'
+                );
+            } else if (ciWake === 'failures') {
+                lines.push(
+                    'CI: Clowdy shows linked PR and push CI live and messages you automatically when checks fail. If you need to be woken when CI passes, hand it to `clowdy chat ci-follow <url>` and end your turn.'
+                );
+            } else {
+                lines.push(
+                    'CI: Unsolicited CI wakes are off for this mode (the live CI card still updates). Hand any run you need to wait for to `clowdy chat ci-follow <url>` and end your turn.'
+                );
+            }
             if (triage.mergeWhenReady) {
                 lines.push(
                     'Merge when ready: Clowdy never merges the PR itself. It messages you when a linked PR looks ready; then merge it yourself and follow what the merge starts (CI, deployments, releases, follow-up release PRs) to the end (orchestrate/references/git.md, Merging a pull request).'
@@ -330,6 +343,22 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
             return lines;
         }
     }
+}
+
+function ciPolicyLines(policy: AutopilotPolicy): string[] {
+    if (policy.delivery.mode === 'pr') return [];
+    const ciWake = policy.ciWake ?? defaultAutopilotCiWake(policy.level);
+    if (ciWake === 'off') {
+        return [
+            'CI: Unsolicited CI wakes are off for this mode (the live CI card still updates). Hand any run you need to wait for to `clowdy chat ci-follow <url>` and end your turn.',
+        ];
+    }
+    if (ciWake === 'failures') {
+        return [
+            'CI: Clowdy shows linked PR and push CI live and messages you automatically when checks fail. Hand any run whose pass you need to wait for to `clowdy chat ci-follow <url>` and end your turn.',
+        ];
+    }
+    return [];
 }
 
 function autopilotPolicyLines(
@@ -343,6 +372,7 @@ function autopilotPolicyLines(
         : undefined;
     if (mode === 'default' || effective?.level === 'off') {
         const grillEnabled = effective?.grill !== false;
+        const continueTasks = effective ? (effective.continueTasks ?? defaultAutopilotContinueTasks('off')) : false;
         const lines: string[] = [
             ...(grillEnabled
                 ? [
@@ -352,13 +382,19 @@ function autopilotPolicyLines(
                       'Grill is disabled: settle open decisions internally within the request instead of asking clarifying question rounds; stop only for what only the user can provide, and report consequential choices.',
                   ]),
             effective
-                ? 'Autopilot is Off: complete the current request, then wait for the user instead of picking up follow-up tasks automatically; do not open pull requests on your own, and honor the review and local delivery rules below (any manual push, PR, or merge request is a one-time action for that change only).'
+                ? continueTasks
+                    ? 'Autopilot is Off (open-task continuation enabled): continue open linked tasks that are not Blocked; do not open pull requests on your own, and honor the review and local delivery rules below (any manual push, PR, or merge request is a one-time action for that change only).'
+                    : 'Autopilot is Off: complete the current request, then wait for the user instead of picking up follow-up tasks automatically; do not open pull requests on your own, and honor the review and local delivery rules below (any manual push, PR, or merge request is a one-time action for that change only).'
                 : autoSync
                   ? 'Autopilot is Off: do not open pull requests or merge on your own. Commits automatically push to origin via Sync after commit settings unless skipped; a user request to push or merge manually is a one-time action for that change only.'
                   : 'Autopilot is Off: do not push, open pull requests, or merge on your own. A user request to push or merge is a one-time action for that change only, never permission for later turns.',
         ];
         if (effective) {
-            lines.push(...reviewPolicyLines(effective), ...deliveryPolicyLines(effective, autoSync));
+            lines.push(
+                ...reviewPolicyLines(effective),
+                ...deliveryPolicyLines(effective, autoSync),
+                ...ciPolicyLines(effective)
+            );
         }
         return lines;
     }
@@ -367,6 +403,7 @@ function autopilotPolicyLines(
     const isFullTier = effective ? autopilotPermissionTier(effective) === 'full' : false;
     const modeName = level === 'full' ? 'Full' : 'Safe';
     const grill = Boolean(effective?.grill);
+    const continueTasks = effective ? (effective.continueTasks ?? defaultAutopilotContinueTasks(level)) : true;
     const advisor = nativeSubagents ? 'advisor sub-agent' : 'advisor thread';
     const authority = isFullTier
         ? 'with full tool and delivery authority below.'
@@ -378,10 +415,19 @@ function autopilotPolicyLines(
         'Treat actionable suggestions and "can we..." questions as work too.',
         'Start substantial work with research: verify current behavior and constraints, reuse relevant research, use research agents for independent questions when useful, settle material decisions before planning.',
         'Before implementing a multi-stage plan, create or reuse a Clowdy task for the feature or epic and one child task per planned stage; link them to this chat and the plan, each delegated stage to its working chat, keep links and progress current, and reopen tasks and plan when resuming.',
+        ...(!continueTasks
+            ? [
+                  'Open-task continuation is off: Clowdy will not automatically nudge you about remaining open tasks after you finish a turn.',
+              ]
+            : []),
     ];
 
     if (effective) {
-        lines.push(...reviewPolicyLines(effective), ...deliveryPolicyLines(effective, autoSync));
+        lines.push(
+            ...reviewPolicyLines(effective),
+            ...deliveryPolicyLines(effective, autoSync),
+            ...ciPolicyLines(effective)
+        );
     }
 
     return lines;
@@ -389,12 +435,14 @@ function autopilotPolicyLines(
 
 /** What the policy lines of the system prompt depend on that the person can change for a chat, to tell whether the agent still knows the current ones. */
 export function autopilotPolicyKey(mode: ChatMode, policy: AutopilotPolicy, autoSync: boolean): string {
-    const { level, grill, tests, review, delivery } = clampAutopilotPolicyForLevel(
+    const { level, grill, continueTasks, ciWake, tests, review, delivery } = clampAutopilotPolicyForLevel(
         mode === 'default' ? { ...policy, level: 'off' } : policy
     );
     return JSON.stringify({
         level,
         grill,
+        continueTasks: continueTasks ?? defaultAutopilotContinueTasks(level),
+        ciWake: ciWake ?? defaultAutopilotCiWake(level),
         tests: tests !== false,
         review: [review.code, review.visual],
         delivery: delivery.mode,
