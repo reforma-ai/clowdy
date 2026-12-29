@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -181,7 +181,11 @@ it.each([
         act(() => root.unmount());
     };
     await act(async () => {
-        root.render(<App />);
+        root.render(
+            <StrictMode>
+                <App />
+            </StrictMode>
+        );
     });
     const press = async (name: string, within: ParentNode = document.body) => {
         const button = Array.from(within.querySelectorAll('button')).find(
