@@ -12,6 +12,7 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
 import { createWebBackendsBridge } from '../backends/webBackends';
 import { buttonNamed, press } from '../remote/testing';
+import * as squareIconModule from './projects/squareIcon';
 import { SettingsWindow } from './SettingsWindow';
 
 import type { WebAuthBridge } from '../../bridge/webAuth';
@@ -57,7 +58,14 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         archivedAt?: number;
         personal?: boolean;
     }>;
-    let orgsState: Array<{ id: string; shortId: string; name: string; role: 'admin' | 'member'; personal?: true }>;
+    let orgsState: Array<{
+        id: string;
+        shortId: string;
+        name: string;
+        role: 'admin' | 'member';
+        personal?: true;
+        iconUpdatedAt?: number | null;
+    }>;
     let onSignedOut: () => void;
     let onAccountChange: () => void;
     let orgRole: 'admin' | 'member';
@@ -165,6 +173,15 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                           orgsState = [...orgsState, created];
                           return created;
                       }
+                      if (path === 'organizations/update' && body) {
+                          const payload = body as { teamId: string; name: string };
+                          orgsState = orgsState.map(org =>
+                              org.id === payload.teamId ? { ...org, name: payload.name } : org
+                          );
+                          const updated = orgsState.find(org => org.id === payload.teamId);
+                          if (!updated) throw Object.assign(new Error('Not found'), { status: 404 });
+                          return updated;
+                      }
                       if (path === 'spaces' && body) {
                           const payload = body as { teamId: string; name: string };
                           const created = {
@@ -246,8 +263,32 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                         name: org.name,
                         role: idx === 0 ? orgRole : org.role,
                         createdAt: 1,
+                        ...(org.iconUpdatedAt !== undefined ? { iconUpdatedAt: org.iconUpdatedAt } : {}),
                     }))
                 );
+            }
+            const orgIconMatch = /^\/v1\/organizations\/([^/]+)\/icon$/.exec(url.pathname);
+            if (orgIconMatch) {
+                const teamId = decodeURIComponent(orgIconMatch[1]!);
+                if (init?.method === 'PUT') {
+                    const iconUpdatedAt = 1_700_000_000_000;
+                    orgsState = orgsState.map(org => (org.id === teamId ? { ...org, iconUpdatedAt } : org));
+                    requests.push({ path: url.pathname, body: { method: 'PUT' } });
+                    return Response.json({ iconUpdatedAt });
+                }
+                if (init?.method === 'DELETE') {
+                    orgsState = orgsState.map(org => (org.id === teamId ? { ...org, iconUpdatedAt: null } : org));
+                    requests.push({ path: url.pathname, body: { method: 'DELETE' } });
+                    return Response.json({ ok: true });
+                }
+                const org = orgsState.find(item => item.id === teamId);
+                if (org?.iconUpdatedAt != null) {
+                    return new Response(new Uint8Array([137, 80, 78, 71]), {
+                        status: 200,
+                        headers: { 'content-type': 'image/png' },
+                    });
+                }
+                return Response.json({ error: 'not_found' }, { status: 404 });
             }
             if (url.pathname === '/v1/spaces' && init?.method === 'POST') {
                 const body = JSON.parse(String(init.body)) as { teamId: string; name: string };
@@ -1188,5 +1229,99 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             expect(spacesState.find(s => s.id === 'spc_site')?.teamId).toBe('org_2');
             expect(root.activeOrganizationId).toBe('org_2');
         });
+    });
+
+    it('lets an organization admin rename the organization and upload or reset its favicon, while members see it read-only and Personal omits it', async () => {
+        await createFixture(true);
+        vi.spyOn(squareIconModule, 'squareIcon').mockResolvedValue('data:image/png;base64,iVBORw0KGgo=');
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:acme-icon');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+
+        orgsState = [
+            { id: 'org_1', shortId: 'org001', name: 'Acme', role: 'admin', iconUpdatedAt: null },
+            { id: 'org_2', shortId: 'org002', name: 'Globex', role: 'member', iconUpdatedAt: null },
+            { id: 'org_per', shortId: 'per001', name: 'Personal', role: 'admin', personal: true },
+        ];
+        await root.refreshSharedSpaces(true);
+        root.ui.openOrganizationSettings('org_1');
+        await renderSettings();
+
+        // Admin sees the Organization section at the top with editable Name input and icon upload slot.
+        const nameInput = container.querySelector<HTMLInputElement>(`input[aria-label="${m.web_organization_name()}"]`);
+        expect(nameInput).not.toBeNull();
+        expect(nameInput?.value).toBe('Acme');
+        expect(container.querySelector(`button[aria-label="${m.org_settings_choose_icon()}"]`)).not.toBeNull();
+        expect(container.querySelector(`button[aria-label="${m.org_settings_reset_icon()}"]`)).toBeNull();
+
+        // Rename on blur calls organizations/update and updates the breadcrumb & RootStore right away.
+        await act(async () => {
+            nameInput!.focus();
+            setInputValue(nameInput!, 'Acme Labs');
+            await flush();
+        });
+        await act(async () => {
+            nameInput!.blur();
+            await flush();
+            await flush();
+        });
+        expect(requests).toContainEqual({
+            path: 'organizations/update',
+            body: { teamId: 'org_1', name: 'Acme Labs' },
+        });
+        expect(container.querySelector('[aria-current="page"]')?.textContent).toBe('Acme Labs');
+        expect(root.organizations.find(org => org.id === 'org_1')?.name).toBe('Acme Labs');
+
+        // Upload an icon: sends PUT /v1/organizations/org_1/icon and exposes the reset button.
+        const fileInput = container.querySelector<HTMLInputElement>(
+            `input[aria-label="${m.org_settings_icon_file()}"]`
+        )!;
+        const file = new File([new Uint8Array([1, 2, 3])], 'logo.png', { type: 'image/png' });
+        Object.defineProperty(fileInput, 'files', { value: [file], configurable: true });
+        await act(async () => {
+            fileInput.dispatchEvent(new Event('change', { bubbles: true }));
+            await flush();
+            await flush();
+        });
+        await vi.waitFor(() => {
+            expect(requests).toContainEqual({ path: '/v1/organizations/org_1/icon', body: { method: 'PUT' } });
+            expect(container.querySelector(`button[aria-label="${m.org_settings_reset_icon()}"]`)).not.toBeNull();
+        });
+
+        // Reset the icon: sends DELETE /v1/organizations/org_1/icon and hides the reset button.
+        const resetBtn = container.querySelector<HTMLButtonElement>(
+            `button[aria-label="${m.org_settings_reset_icon()}"]`
+        )!;
+        await act(async () => {
+            resetBtn.click();
+            await flush();
+            await flush();
+        });
+        await vi.waitFor(() => {
+            expect(requests).toContainEqual({ path: '/v1/organizations/org_1/icon', body: { method: 'DELETE' } });
+            expect(container.querySelector(`button[aria-label="${m.org_settings_reset_icon()}"]`)).toBeNull();
+        });
+
+        // Regular member sees the read-only Name row without input or upload controls.
+        await act(async () => {
+            root.ui.openOrganizationSettings('org_2');
+            await flush();
+        });
+        expect(container.querySelector(`input[aria-label="${m.web_organization_name()}"]`)).toBeNull();
+        expect(container.querySelector(`button[aria-label="${m.org_settings_choose_icon()}"]`)).toBeNull();
+        const orgSection = [...container.querySelectorAll('section')].find(
+            section => section.querySelector('h2')?.textContent === m.desktop_connections_team()
+        );
+        expect(orgSection?.textContent).toContain('Globex');
+        expect(orgSection?.querySelector('[data-initial="G"]')).not.toBeNull();
+
+        // Personal organization omits the Organization editor section entirely.
+        await act(async () => {
+            root.ui.openOrganizationSettings('org_per');
+            await flush();
+        });
+        const personalOrgSection = [...container.querySelectorAll('section')].find(
+            section => section.querySelector('h2')?.textContent === m.desktop_connections_team()
+        );
+        expect(personalOrgSection).toBeUndefined();
     });
 });

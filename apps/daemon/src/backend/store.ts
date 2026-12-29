@@ -16,6 +16,7 @@ import {
     revokeClientTrustEntry,
 } from './store/credentials';
 import { deleteSpaceRecord } from './store/deleteSpace';
+import { deleteOrganizationIcon, readOrganizationIcon, writeOrganizationIcon } from './store/organizationIcons';
 import {
     createClientOrganization,
     createTeamOrganization,
@@ -24,6 +25,7 @@ import {
     listMemberships,
     listTeams,
     type MembershipChange,
+    renameOrganization,
     setTeamMembership,
 } from './store/organizations';
 import { deleteSpaceIcon, readSpaceIcon, writeSpaceIcon } from './store/spaceIcons';
@@ -243,6 +245,36 @@ export class BackendStore {
 
     browserOrganization(tx: BackendTransaction, team: BackendTeam): Promise<BackendBrowserOrganization> {
         return enrichBrowserOrganization(tx, team);
+    }
+
+    renameOrganization(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string,
+        name: string
+    ): Promise<BackendBrowserOrganization> {
+        return renameOrganization(tx, this.access, this.backendId, actor, teamId, name);
+    }
+
+    organizationIcon(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string
+    ): Promise<{ bytes: Uint8Array; mediaType: string; updatedAt: number } | null> {
+        return readOrganizationIcon(tx, this.access, this.backendId, actor, teamId);
+    }
+
+    setOrganizationIcon(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string,
+        input: { bytes: Uint8Array; mediaType: string | null | undefined }
+    ): Promise<{ iconUpdatedAt: number }> {
+        return writeOrganizationIcon(tx, this.access, this.backendId, actor, teamId, input);
+    }
+
+    clearOrganizationIcon(tx: BackendTransaction, actor: BackendPrincipal, teamId: string): Promise<void> {
+        return deleteOrganizationIcon(tx, this.access, this.backendId, actor, teamId);
     }
 
     setMembership(

@@ -35,6 +35,24 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
         );
     }, []);
 
+    /** Reflects an organization rename or icon change right away before the account is read again. */
+    const patch = useCallback(
+        (updated: Partial<BackendBrowserOrganization> & { id: string }) => {
+            setData(current =>
+                current
+                    ? {
+                          ...current,
+                          organizations: current.organizations.map(org =>
+                              org.id === updated.id ? { ...org, ...updated } : org
+                          ),
+                      }
+                    : current
+            );
+            root.patchOrganization(updated);
+        },
+        [root]
+    );
+
     useEffect(() => {
         setData(undefined);
     }, [webAuth, webAuth?.session.userId]);
@@ -60,6 +78,7 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
                 }
                 setData(result);
                 root.recordDirectorySpaces(webAuth.session.backendId, result.spaces);
+                root.recordDirectoryOrganizations(webAuth.session.backendId, result.organizations);
             })
             .catch(cause => {
                 if (generation !== epoch.current) return;
@@ -92,5 +111,6 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
         refreshing,
         reload,
         add,
+        patch,
     };
 }

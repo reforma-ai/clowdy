@@ -93,6 +93,10 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
         const payload = body as Record<string, unknown>;
         if (route === 'profile') return call('POST', '/v1/profile', payload);
         if (route === 'organizations') return call('POST', '/v1/organizations', payload);
+        if (route === 'organizations/update') {
+            const teamId = requireParam(payload.teamId, 'teamId');
+            return call('PATCH', `/v1/organizations/${encodeURIComponent(teamId)}`, { name: payload.name });
+        }
         if (route === 'spaces') return call('POST', '/v1/spaces', payload);
         if (route === 'spaces/update') {
             const spaceId = requireParam(payload.spaceId, 'spaceId');

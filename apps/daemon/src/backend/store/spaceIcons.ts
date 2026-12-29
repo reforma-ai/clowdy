@@ -18,7 +18,7 @@ const SPACE_ICON_MEDIA_TYPES = new Set([
     'image/vnd.microsoft.icon',
 ]);
 
-function normalizeIconMediaType(value: string | null | undefined): string {
+export function normalizeIconMediaType(value: string | null | undefined): string {
     const type = (value ?? '').split(';', 1)[0]?.trim().toLowerCase() ?? '';
     if (!SPACE_ICON_MEDIA_TYPES.has(type)) throw new BackendError('invalid', 'Unsupported icon format');
     return type === 'image/vnd.microsoft.icon' ? 'image/x-icon' : type;

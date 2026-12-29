@@ -182,8 +182,8 @@ export const isSpaceImportRoute = (method: string, pathname: string): boolean =>
 const isTaskAttachmentUploadRoute = (method: string, pathname: string): boolean =>
     method === 'POST' && /^\/v1\/spaces\/[^/]+\/tasks\/[^/]+\/attachments$/.test(pathname);
 
-const isSpaceIconUploadRoute = (method: string, pathname: string): boolean =>
-    method === 'PUT' && /^\/v1\/spaces\/[^/]+\/icon$/.test(pathname);
+const isIconUploadRoute = (method: string, pathname: string): boolean =>
+    method === 'PUT' && /^\/v1\/(?:spaces|organizations)\/[^/]+\/icon$/.test(pathname);
 
 export const isLargeBodyRoute = (method: string, pathname: string): boolean =>
     /^\/v1\/machines\/[^/]+\/daemon\/v1\//.test(pathname) ||
@@ -192,7 +192,7 @@ export const isLargeBodyRoute = (method: string, pathname: string): boolean =>
 export function bodyLimitForRoute(method: string, pathname: string): number {
     if (isSpaceImportRoute(method, pathname)) return MAX_IMPORT_JSON_BODY;
     if (isTaskAttachmentUploadRoute(method, pathname)) return MAX_ATTACHMENT_BYTES;
-    if (isSpaceIconUploadRoute(method, pathname)) return MAX_SPACE_ICON_BYTES;
+    if (isIconUploadRoute(method, pathname)) return MAX_SPACE_ICON_BYTES;
     return MAX_JSON_BODY;
 }
 

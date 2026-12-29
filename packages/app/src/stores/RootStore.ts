@@ -71,6 +71,7 @@ import { HiddenFoldersStore, toKeyList } from './hiddenFolders';
 import { LastDevicesStore } from './lastDevices';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
+import { OrganizationIconsStore } from './OrganizationIconsStore';
 import { OwnerIndex } from './OwnerIndex';
 import { ProjectIconsStore } from './ProjectIconsStore';
 import { ProjectState } from './ProjectState';
@@ -512,6 +513,17 @@ export class RootStore {
             if (organizations.some(org => org.id === id)) return connection;
         }
         return undefined;
+    }
+
+    /** The connection ID used to fetch an organization's uploaded icon. */
+    organizationIconConnectionId(teamId: string): string | undefined {
+        const fromShared = this.connectionOfOrganization(teamId);
+        if (fromShared) return fromShared.id;
+        if (this.webAuth) {
+            const webConn = this.#backends?.connectionOfBackend(this.webAuth.session.backendId);
+            if (webConn) return webConn.id;
+        }
+        return this.#backends?.activeRemote?.id ?? this.#backends?.connected[0]?.id;
     }
 
     /** Every accessible Space, including those outside the active organization. */
@@ -1268,7 +1280,18 @@ export class RootStore {
             for (const [id, connId] of invitationConnections) this.invitationConnections.set(id, connId);
         }
         const organizationsChanged = !sameJson(this.organizations, organizations);
-        if (organizationsChanged) this.organizations = organizations;
+        if (organizationsChanged) {
+            const nextById = new Map(organizations.map(org => [org.id, org]));
+            for (const before of this.organizations) {
+                if (before.iconUpdatedAt == null) continue;
+                const after = nextById.get(before.id);
+                if (!after || after.iconUpdatedAt == null) {
+                    const connId = this.organizationIconConnectionId(before.id);
+                    if (connId) this.organizationIcons.clear(connId, before.id);
+                }
+            }
+            this.organizations = organizations;
+        }
         if (!sameJson(this.pendingInvitations, pendingInvitations)) this.pendingInvitations = pendingInvitations;
         if ((spacesChanged || backendSpacesChanged) && this.enrolled.size > 0) this.activity.rehydratePeerReadStates();
 
@@ -1443,6 +1466,64 @@ export class RootStore {
         }
     }
 
+    /** Records directory organizations so updated names and icon versions reflect across the app right away. */
+    recordDirectoryOrganizations(backendId: string, organizations: readonly BackendBrowserOrganization[]): void {
+        if (!backendId || organizations.length === 0) return;
+        const byId = new Map(organizations.map(org => [org.id, org]));
+        const connectionId = this.#backends?.connectionOfBackend(backendId)?.id;
+        const mergeOrganization = (
+            org: BackendBrowserOrganization,
+            fresh: BackendBrowserOrganization
+        ): BackendBrowserOrganization => {
+            const merged: BackendBrowserOrganization = { ...org, ...fresh };
+            if (fresh.iconUpdatedAt == null) delete merged.iconUpdatedAt;
+            return merged;
+        };
+        let changed = false;
+        const next = this.organizations.map(org => {
+            const fresh = byId.get(org.id);
+            if (!fresh) return org;
+            if (org.iconUpdatedAt != null && fresh.iconUpdatedAt == null && connectionId) {
+                this.organizationIcons.clear(connectionId, org.id);
+            }
+            const merged = mergeOrganization(org, fresh);
+            if (!sameJson(org, merged)) changed = true;
+            return merged;
+        });
+        if (changed) this.organizations = next;
+        for (const read of this.#sharedReads.values()) {
+            if (read.connection.backendId !== backendId) continue;
+            read.organizations = read.organizations.map(org => {
+                const fresh = byId.get(org.id);
+                if (!fresh) return org;
+                if (org.iconUpdatedAt != null && fresh.iconUpdatedAt == null) {
+                    this.organizationIcons.clear(read.connection.id, org.id);
+                }
+                return mergeOrganization(org, fresh);
+            });
+        }
+    }
+
+    /** Patches a single organization locally after rename or icon update/reset before the background refresh finishes. */
+    patchOrganization(updated: Partial<BackendBrowserOrganization> & { id: string }): void {
+        if (updated.iconUpdatedAt === null) {
+            const connId = this.organizationIconConnectionId(updated.id);
+            if (connId) this.organizationIcons.clear(connId, updated.id);
+        }
+        let changed = false;
+        const next = this.organizations.map(org => {
+            if (org.id !== updated.id) return org;
+            const merged = { ...org, ...updated };
+            if (!sameJson(org, merged)) changed = true;
+            return merged;
+        });
+        if (changed) this.organizations = next;
+        for (const read of this.#sharedReads.values()) {
+            if (!read.organizations.some(org => org.id === updated.id)) continue;
+            read.organizations = read.organizations.map(org => (org.id === updated.id ? { ...org, ...updated } : org));
+        }
+    }
+
     #webAuthForInvitation(invitationId: string): WebAuthBridge | undefined {
         const connId = this.invitationConnections.get(invitationId);
         if (connId && this.#backends) {
@@ -1545,6 +1626,8 @@ export class RootStore {
     }
     /** The pictures the projects show in place of the folder icon. */
     readonly projectIcons: ProjectIconsStore;
+    /** The uploaded favicons organizations show across Settings and the Space switcher. */
+    readonly organizationIcons: OrganizationIconsStore;
     /** `git` and `gh` on the machine the daemon runs on, and the sign-in to GitHub, for Settings > Source control. Read when the page first asks. */
     get github(): GitHubStore {
         return this.primarySession?.github ?? this.#unavailableSession.github;
@@ -1806,6 +1889,9 @@ export class RootStore {
             projectId => this.transportFor({ projectId }),
             projectId => this.#externalProjectIcon(projectId)
         );
+        this.organizationIcons = new OrganizationIconsStore((connectionId, teamId) =>
+            this.#readOrganizationIcon(connectionId, teamId)
+        );
         makeAutoObservable<RootStore, 'transport' | 'webProjects' | 'webAgents' | 'pendingSelection'>(this, {
             pendingSelection: observableRef,
             transport: false,
@@ -1814,6 +1900,7 @@ export class RootStore {
             daemons: false,
             primarySession: false,
             projectIcons: false,
+            organizationIcons: false,
             browserSettings: false,
             memory: false,
             history: false,
@@ -4200,6 +4287,18 @@ export class RootStore {
         }
     }
 
+    async #readOrganizationIcon(connectionId: string, teamId: string): Promise<Blob | undefined> {
+        const backends = this.#backends;
+        if (!backends) return undefined;
+        try {
+            const res = await backends.readBinary(connectionId, `/v1/organizations/${encodeURIComponent(teamId)}/icon`);
+            return new Blob([res.bytes], { type: res.mediaType });
+        } catch (error) {
+            if (error instanceof BackendRequestError && error.status === 404) return undefined;
+            throw error;
+        }
+    }
+
     #externalProjectIcon(projectId: ProjectId) {
         const backends = this.#backends;
         if (!backends) return undefined;
@@ -5188,6 +5287,7 @@ export class RootStore {
         this.transport.close?.();
         if (this.computer !== this.transport) this.computer.close?.();
         this.history.dispose();
+        this.organizationIcons.dispose();
         this.#unavailableSession.dispose();
         this.#unsubscribeCommunication?.();
         clearTimeout(this.#communicationTimer);

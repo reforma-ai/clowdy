@@ -9,6 +9,7 @@ export {
     useChatStream,
     useOptionalProjectState,
     useOptionalRootStore,
+    useOrganizationIcon,
     useProjectIcon,
     useProjectState,
     useProjectUi,
@@ -17,6 +18,7 @@ export {
 } from './hooks';
 export { AgentModelList, ModelsStore } from './ModelsStore';
 export { NavHistory } from './NavHistory';
+export { OrganizationIconsStore } from './OrganizationIconsStore';
 export { ProjectIconsStore } from './ProjectIconsStore';
 export { ProjectState } from './ProjectState';
 export { RootStore } from './RootStore';
