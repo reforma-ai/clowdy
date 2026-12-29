@@ -7,7 +7,7 @@ import { gzipSync } from 'node:zlib';
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 
 import { type BundleManifest, MANIFEST_FILE, sha256, signManifest } from './bundleManifest';
-import { createOta, type RunningBundle } from './ota';
+import { createOta, type OtaOptions, type RunningBundle } from './ota';
 import { writeTar } from './tar';
 
 const keyPair = () =>
@@ -88,7 +88,13 @@ function machine({
             daemonVersion = version;
         },
         /** A new process of the app. */
-        launch: async (selection = { publicKey: release.publicKey, feed: FEED, bootstrapFeed: BOOTSTRAP }) => {
+        launch: async (
+            selection: Pick<OtaOptions, 'publicKey' | 'feed' | 'bootstrapFeed' | 'bootstrapPublicKey'> = {
+                publicKey: release.publicKey,
+                feed: FEED,
+                bootstrapFeed: BOOTSTRAP,
+            }
+        ) => {
             const ota = createOta({
                 updates,
                 dataDir,
@@ -1156,6 +1162,23 @@ describe('channel changes', () => {
         app.publish(501);
         expect(await running.ota.check()).toBe(501);
         expect((await app.launch()).bundle.version).toBe(501);
+    });
+
+    test('takes the bundle of its own shell release on Dev while the Dev feed is behind', async () => {
+        const app = machine();
+        const behind = { ...dev, bootstrapFeed: BOOTSTRAP, bootstrapPublicKey: release.publicKey };
+        app.publish(200, { source: DEV, key: stranger.privateKey });
+        await (await app.launch(behind)).ota.bootstrap(() => undefined);
+        const running = await app.launch(behind);
+        expect(running.bundle.version).toBe(200);
+        await running.ota.ready();
+
+        // Every shell release is signed with the Stable key.
+        app.publish(300, { source: BOOTSTRAP, key: stranger.privateKey });
+        expect(await running.ota.check()).toBeNull();
+        app.publish(300, { source: BOOTSTRAP });
+        expect(await running.ota.check()).toBe(300);
+        expect((await app.launch(behind)).bundle.version).toBe(300);
     });
 
     test('does not reuse a different channel cache entry with the same version', async () => {

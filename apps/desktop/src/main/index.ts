@@ -795,10 +795,11 @@ function start(): void {
             trustedPublicKeys: [stableRelease.otaPublicKey, devRelease.otaPublicKey].filter(Boolean),
             publicKey: release.otaPublicKey,
             feed: release.otaFeed,
-            bootstrapFeed:
-                release.channel === 'stable' && release.repo
-                    ? `https://github.com/${release.repo}/releases/download/v${app.getVersion()}`
-                    : '',
+            // The Nightly feed can stay behind a new shell, whose own release then has the only bundle made for it.
+            bootstrapFeed: stableRelease.repo
+                ? `https://github.com/${stableRelease.repo}/releases/download/v${app.getVersion()}`
+                : '',
+            bootstrapPublicKey: stableRelease.otaPublicKey,
             fetch: (url, init) => net.fetch(url, init),
             daemonVersion: async () => {
                 const context = currentContext();
@@ -1175,10 +1176,6 @@ function start(): void {
                         await ota.setChannel({
                             publicKey: next.otaPublicKey,
                             feed: next.otaFeed,
-                            bootstrapFeed:
-                                channel === 'stable' && next.repo
-                                    ? `https://github.com/${next.repo}/releases/download/v${app.getVersion()}`
-                                    : '',
                         });
                         release = next;
                         setPackageSource();
