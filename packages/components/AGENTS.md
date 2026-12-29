@@ -4,7 +4,7 @@ Clowdy's design system: React components on React Aria Components, styled with `
 
 ## Rules
 
-- **Import by subpath only:** `import { Button } from '@clowdy/components/Button'`. Each folder under `src/` with an `index.ts` is a subpath (`./*` in `package.json`), the lowercase `hooks`, `modals` and `codeLanguages` too; `utils` has none and is internal. Never import the root `@clowdy/components`: its barrel pulls TipTap, Shiki and Lottie into the bundle.
+- **Import by subpath only:** `import { Button } from '@clowdy/components/Button'`. Each folder under `src/` with an `index.ts` is a subpath (`./*` in `package.json`), the lowercase `hooks`, `modals` and `codeLanguages` too; `utils` has none and is internal. There is no root barrel: it would pull TipTap, Shiki and Lottie into the bundle.
 - **Extend, do not parallel.** A pattern the app repeats becomes a prop or a component here; an existing component gets the option (`PanelEmptyState` got `label`) instead of a second component beside it.
 - **CSS modules** wrap their rules in `@layer components` (app CSS stays unlayered, so it wins). Use tokens only: no raw colours, durations, z-index or shadows. Type through `@ruleset typography-*`, the focus ring through `@ruleset focus-ring`, screen-reader text through `@ruleset visually-hidden` (all need `@reference '@clowdy/styles/rulesets'`). Radii are squircles: `calc(var(--radius-X) * var(--squircle-radius-factor))` with `corner-shape: superellipse(var(--squircle-value))`.
 - **Customise a component through its props or its documented `--clowdy-*` variables**, never by out-ranking `[data-size][data-variant]` selectors from outside.
@@ -72,12 +72,11 @@ Feedback and status
 - `Breadcrumb` — `.Link`, `.Page`.
 - `Collapsible` — `CollapsibleTrigger`, `CollapsibleContent`, `CollapsibleMotionContent`, `useCollapsible`.
 - `SortableList` — pointer drag and keyboard arrow reordering on the handle.
-- `Table` family — React Aria table.
 - `DiffStat` — `+N −M`. `PathText` — a path cut at its start.
 - `Attachment` — `Attachments`, `Attachment`, `PreviewableAttachment`. `FileIcon` (+ `FileIconColorScheme`, which no one provides yet: icons use their dark variants). `FileDropOverlay`. `Image`.
 - `CodeHighlighter` — Shiki block. `codeLanguages` — `codeLanguage`, `codeHighlighter` for CodeMirror.
 
-Hooks (`@clowdy/components/hooks`): `useStickToBottom`, `useFileDrag`, `useFilePaste`, `useClickout`, `useControlledState`, `useDarkTheme`.
+Hooks (`@clowdy/components/hooks`): `useStickToBottom`, `useFileDrag`, `useFilePaste`, `useClickout`, `useDarkTheme`.
 
 ## Left out of the Reforma copy
 
