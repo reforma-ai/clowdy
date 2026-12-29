@@ -663,7 +663,7 @@ export function AgentList({
         const isCloning = spaceClones.isRunning(binding.project.id, folderId) || Boolean(setup?.cloning);
         // The personal Space makes its folder again by itself.
         const isGone = isFolderMissing(read) && !binding.project.personal;
-        return setup || isCloning || isGone ? { isCloning, isGone } : undefined;
+        return setup || isCloning || isGone ? { isCloning, isGone, hasFiles: Boolean(setup?.hasFiles) } : undefined;
     };
     /** Folders a device was never given, when the user has the Space on another one: nothing to fix there. One with chats keeps its place. */
     const awayFolders = (binding: DaemonProjectBinding & { state: ProjectState }): ReadonlySet<FolderId> => {
@@ -671,6 +671,7 @@ export function AgentList({
         const isElsewhere = bindings.some(
             other =>
                 other.daemonId !== binding.daemonId &&
+                other.status !== 'revoked' &&
                 !other.state?.backendOnly &&
                 !root.isRemovedDevice(other.daemonId) &&
                 hasFolderFiles(other, dataOf(other.daemonId).info)
@@ -686,7 +687,7 @@ export function AgentList({
             folders
                 .filter(({ id }) => {
                     const setup = needsSetup(binding, id);
-                    return setup && !setup.isCloning && !setup.isGone && !used.has(id);
+                    return setup && !setup.isCloning && !setup.isGone && !setup.hasFiles && !used.has(id);
                 })
                 .map(folder => folder.id)
         );
@@ -911,7 +912,9 @@ export function AgentList({
             loadedBindings.length === 1 ? SIMPLE_ARCHIVE_KEY : `${SIMPLE_ARCHIVE_KEY}:${daemonId}`;
         for (const device of loadedDevices) {
             if (device.archived.length === 0 || !device.state || !device.transport) continue;
-            device.entries.push({
+            // The folders that are not on the device stay last.
+            const end = device.entries.at(-1)?.kind === 'away' ? -1 : device.entries.length;
+            device.entries.splice(end, 0, {
                 kind: 'archive',
                 key: archiveKeyFor(device.daemonId),
                 chats: device.archived,
@@ -1299,7 +1302,9 @@ export function AgentList({
                     ? entry.group.folder.id
                     : entry.kind === 'worktree'
                       ? entry.card.folder.id
-                      : undefined;
+                      : entry.kind === 'away'
+                        ? entry.key
+                        : undefined;
             if (folderId === undefined) continue;
             if (previousFolderId !== undefined && previousFolderId !== folderId) folderBoundaries.add(entryKey(entry));
             previousFolderId = folderId;
@@ -1563,6 +1568,27 @@ export function AgentList({
                 );
             case 'away': {
                 const label = m.desktop_space_folders_away({ count: entry.count });
+                // Under folder headings it stands as one more of them, not as a chat of the last folder.
+                if (grouped || groupedByWorktree)
+                    return (
+                        <GridListItem
+                            key={entry.key}
+                            id={entry.key}
+                            text={label}
+                            plateless
+                            className={cn(styles.group, styles.setupFolder)}
+                            data-folder-boundary={folderBoundaries.has(entry.key) || undefined}
+                        >
+                            <span className={styles.groupTitle} data-list-highlight-target="">
+                                <span className={styles.groupIcon}>
+                                    <Folder aria-hidden="true" />
+                                </span>
+                                <span className={styles.worktreeTitle}>
+                                    <span className={cn(styles.title, styles.worktreeFolder)}>{label}</span>
+                                </span>
+                            </span>
+                        </GridListItem>
+                    );
                 return (
                     <GridListItem
                         key={entry.key}

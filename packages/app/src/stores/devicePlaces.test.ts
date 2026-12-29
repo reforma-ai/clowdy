@@ -1,3 +1,4 @@
+import { runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureData, FIXTURE_PROJECT_ID as PROJECT } from '../daemon/fixtureData';
@@ -87,16 +88,18 @@ describe('the device to work on in a Space', () => {
         expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe(SERVER);
     });
 
-    it('is the last one used, while that device can be used', () => {
-        expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe('local');
+    it('is for a new chat the last one used, while that device can be used', () => {
         root.rememberSpaceDevice(PROJECT, SERVER);
-        expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe(SERVER);
+        // A chat that is there to show comes first, and a draft without a device stays where it was.
+        expect(root.activePlaceBinding(PROJECT)?.daemonId).toBe('local');
+        expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe('local');
+        runInAction(() => root.projectBindings(PROJECT).forEach(({ state }) => state!.chats.clear()));
         expect(root.activePlaceBinding(PROJECT)?.daemonId).toBe(SERVER);
         root.applyWorkspaceStatus({ daemonId: SERVER, status: 'offline' });
-        expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe('local');
+        expect(root.activePlaceBinding(PROJECT)?.daemonId).toBe('local');
     });
 
-    it('is a device with the files of the Space before one that never got them', async () => {
+    it('is for a new chat a device with the files of the Space before one that never got them', async () => {
         const { transport, project } = root.projectBindings(PROJECT)[0]!;
         const [info] = await transport.getProjectsInfo(project.id);
         vi.spyOn(transport, 'getProjectsInfo').mockResolvedValue([
@@ -106,6 +109,6 @@ describe('the device to work on in a Space', () => {
             },
         ]);
         await projectsInfoOf(transport).refreshProject(project.id);
-        expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe(SERVER);
+        expect(root.newChatBinding(PROJECT)?.daemonId).toBe(SERVER);
     });
 });

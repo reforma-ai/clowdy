@@ -45,6 +45,9 @@ import type { FolderId } from '@clowdy/protocol';
  * Agents: the list of chats on the left, each with its threads below it, and beside it the selected one: a chat (a thread is one) with its
  * message box, a sub-agent of a chat on the same page with its box off, or the new-chat row.
  */
+/** How long a new chat waits to learn which device has the folders of the Space. */
+const FOLDERS_WAIT_MS = 2000;
+
 export function Screen() {
     const spaceProject = useProjectState();
     const ui = useProjectUi();
@@ -68,6 +71,8 @@ export function Screen() {
         message: string;
     } | null>(null);
     const pickAttemptRef = useRef(0);
+    /** The Space whose folders took too long to read: its new chat no longer waits for them. */
+    const [waitedForFolders, setWaitedForFolders] = useState<string | null>(null);
 
     const removedDraftDaemonId =
         ui.draft && ui.draftDaemonId && root.isRemovedDevice(ui.draftDaemonId) ? ui.draftDaemonId : undefined;
@@ -200,7 +205,7 @@ export function Screen() {
         async (
             choice: DaemonMachineChoice,
             overrideFolderId?: FolderId,
-            options?: { auto?: boolean; backendFolderId?: string }
+            options?: { auto?: boolean; backendFolderId?: string; remember?: boolean }
         ) => {
             if (!choice.isLocal && disableRemoteReason) return;
             const canUsePickedFolder = () => choice.daemonId === ui.draftDaemonId || !ui.draftHasAnnotations;
@@ -291,7 +296,8 @@ export function Screen() {
                     target.binding.project.id,
                     target.binding.transport
                 );
-                if (!options?.auto) root.rememberSpaceDevice(spaceProject.id, choice.daemonId);
+                if (!options?.auto && options?.remember !== false)
+                    root.rememberSpaceDevice(spaceProject.id, choice.daemonId);
             } catch (error) {
                 if (attempt !== pickAttemptRef.current) return;
                 setMachineError({
@@ -358,7 +364,11 @@ export function Screen() {
         if (ensuringMachine || machineError || !autoEnsureTarget) return;
         if (autoEnsureAttemptRef.current === autoEnsureAttemptKey) return;
         autoEnsureAttemptRef.current = autoEnsureAttemptKey;
-        void pickDraftDevice(autoEnsureTarget, undefined, ui.draft && ui.draftDaemonId ? undefined : { auto: true });
+        void pickDraftDevice(
+            autoEnsureTarget,
+            undefined,
+            ui.draft && ui.draftDaemonId ? { remember: false } : { auto: true }
+        );
     }, [
         spaceProject.id,
         ui.draft,
@@ -633,8 +643,14 @@ export function Screen() {
     );
     const areFoldersUnread =
         readyBindings.length > 1 &&
+        waitedForFolders !== spaceProject.id &&
         !root.lastSpaceDevice(spaceProject.id) &&
-        readyBindings.some(binding => !infoByDaemon.has(binding.daemonId));
+        readyBindings.some(({ daemonId, project }) => infoByDaemon.get(daemonId)?.projectId !== project.id);
+    useEffect(() => {
+        if (!areFoldersUnread) return;
+        const timer = setTimeout(() => setWaitedForFolders(spaceProject.id), FOLDERS_WAIT_MS);
+        return () => clearTimeout(timer);
+    }, [areFoldersUnread, spaceProject.id]);
     const deferOpenDraft =
         !ui.draft &&
         !ui.chatId &&

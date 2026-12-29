@@ -3194,15 +3194,24 @@ export class RootStore {
         );
     }
 
-    /** Where the Space is shown when nothing says on which device, such as a draft without one: the last one used, then a device that has its files, then one that has it loaded, then the first that has it, also while that is offline. */
+    /** Where the Space is shown when nothing says on which device, such as a draft without one: a device that has it loaded, then the first that has it, also while that is offline. */
     defaultPlaceBinding(uiProjectId: ProjectId): DaemonProjectBinding | undefined {
         const bindings = this.projectBindings(uiProjectId).filter(({ daemonId }) => !this.isRemovedDevice(daemonId));
-        const loaded = bindings.filter(({ state }) => state?.status === 'ready');
+        return bindings.find(({ state }) => state?.status === 'ready') ?? bindings[0];
+    }
+
+    /** Where a new chat starts when no place is open and there is no chat to show: the device used last, then one that has files of the Space, then the default one. */
+    newChatBinding(uiProjectId: ProjectId): DaemonProjectBinding | undefined {
         return (
             this.lastSpaceDevice(uiProjectId) ??
-            loaded.find(binding => binding.status === 'connected' && hasFolderFiles(binding)) ??
-            loaded[0] ??
-            bindings[0]
+            this.projectBindings(uiProjectId).find(
+                binding =>
+                    binding.status === 'connected' &&
+                    binding.state?.status === 'ready' &&
+                    !this.isRemovedDevice(binding.daemonId) &&
+                    hasFolderFiles(binding)
+            ) ??
+            this.defaultPlaceBinding(uiProjectId)
         );
     }
 
@@ -3266,14 +3275,12 @@ export class RootStore {
             const owner = bindings.find(binding => binding.state?.chats.has(ui.chatId!));
             if (owner) return owner;
         }
-        const last = this.lastSpaceDevice(uiProjectId);
-        if (last) return last;
         for (const binding of availableBindings) {
             if (binding.state && visibleChats([...binding.state.chats.values()], ui.chatOrder).length > 0) {
                 return binding;
             }
         }
-        return this.defaultPlaceBinding(uiProjectId);
+        return this.newChatBinding(uiProjectId);
     }
 
     /** Resolves the daemon binding shown in the SidePanel (`ui.sidePanelPlace` if explicitly opened, else the active chat/draft). */
