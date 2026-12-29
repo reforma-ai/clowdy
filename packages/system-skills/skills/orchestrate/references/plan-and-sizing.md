@@ -22,7 +22,7 @@ When preparing a multi-stage delivery plan, set up these links before implementa
 
 ## Keep the board useful
 
-Use the project's actual statuses. Move tracked work to In progress when started, Review when ready for review, Done after required checks and review. Failed verification: back to In progress. Cancel dropped work with a reason; record blockers and useful findings on the task. Update plan and dependencies when the work changes.
+Use the project's actual statuses. Park deferred ideas and future follow-up tasks outside the current run in Backlog (`--status backlog`) rather than To do so they stay out of work in flight and do not trigger Autopilot continuation. Move active tracked work to In progress when started, Review when ready for review, Done after required checks and review. Failed verification: back to In progress. Cancel dropped work with a reason; record blockers and useful findings on the task. Update plan and dependencies when the work changes.
 
 `clowdy task --help` lists commands. `clowdy task <command> --help` lists the options for the current space. Search existing tasks before starting tracked work when overlap is possible. Read the feature task's children when resuming to reuse existing stages even if they are closed.
 

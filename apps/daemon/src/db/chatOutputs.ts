@@ -58,6 +58,7 @@ interface ChatImageOutputRow {
     item_id: string;
     image_id: string;
     mime_type: ToolImageMime;
+    original: 0 | 1;
     title: string;
     folder_id: string | null;
     path: string | null;
@@ -74,6 +75,7 @@ const toImageOutput = (row: ChatImageOutputRow): ChatImageOutput => ({
         itemId: row.item_id,
         imageId: row.image_id,
         mimeType: row.mime_type,
+        ...(row.original === 1 && { original: true }),
         title: row.title,
     },
     ...(row.folder_id !== null && row.path !== null && { file: { folderId: row.folder_id, path: row.path } }),
@@ -83,7 +85,12 @@ const toImageOutput = (row: ChatImageOutputRow): ChatImageOutput => ({
 /** The generated images of a top-level chat, in the order they were made. */
 export function listChatImageOutputs(db: Database, chatId: string): ChatImageOutput[] {
     const rows = db
-        .query('SELECT * FROM chat_image_outputs WHERE chat_id = ? ORDER BY created_at, rowid')
+        .query(`
+            SELECT o.*, s.item_id IS NOT NULL AS original
+            FROM chat_image_outputs o
+            LEFT JOIN tool_image_sources s ON s.item_id = o.item_id AND s.image_id = o.image_id
+            WHERE o.chat_id = ? ORDER BY o.created_at, o.rowid
+        `)
         .all(chatId) as ChatImageOutputRow[];
 
     return rows.map(toImageOutput);

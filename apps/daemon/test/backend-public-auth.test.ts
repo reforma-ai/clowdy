@@ -659,10 +659,17 @@ test('signup code needs its initiating browser and expires without reserving the
         name: 'Person',
         password: PASSWORD,
     });
+    const cookie = started.response.headers.get('set-cookie')!;
+    expect(cookie).toContain('Max-Age=86400');
+    expect(rawDb(b.store).query('SELECT expiresAt - sentAt AS lifetime FROM pending_signups').get()).toEqual({
+        lifetime: 86_400_000,
+    });
     await flush();
+    expect(b.mail[0]!.text).toContain('24 hours');
+    expect(b.mail[0]!.html).toContain('24 hours');
     const code = /code is (\d{6})/.exec(b.mail[0]!.text)![1];
     expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
-    b.jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
+    b.jar.cookie = cookie.split(';')[0];
     rawDb(b.store).run('UPDATE pending_signups SET expiresAt=0');
     expect((await b.call('/auth/register/verify', { code })).status).toBe(409);
     expect((await b.signIn('expiry@example.test')).status).toBe(401);

@@ -1430,4 +1430,18 @@ export const MIGRATIONS: Migration[] = [
             db.run('ALTER TABLE runs ADD COLUMN auto_answer TEXT');
         },
     },
+    {
+        version: 83,
+        up(db) {
+            db.run(`CREATE TABLE tool_image_sources (
+                item_id TEXT NOT NULL REFERENCES stream_items(id) ON DELETE CASCADE,
+                image_id TEXT NOT NULL,
+                path TEXT NOT NULL,
+                root TEXT NOT NULL,
+                digest TEXT NOT NULL,
+                identity TEXT NOT NULL,
+                PRIMARY KEY (item_id, image_id)
+            )`);
+        },
+    },
 ];

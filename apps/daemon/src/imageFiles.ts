@@ -1,12 +1,14 @@
+import { createHash } from 'node:crypto';
 import { constants } from 'node:fs';
 import { lstat, open, readdir, realpath } from 'node:fs/promises';
 import { join } from 'node:path';
 import { MAX_TOOL_IMAGE_BYTES } from '@clowdy/protocol';
 
-import { prepareToolImages } from './db/toolImages';
 import { isBelow } from './fs/paths';
+import { safeImageDimensions } from './imageDimensions';
 
 import type { ToolImageData, ToolImageMime } from '@clowdy/protocol';
+import type { ToolImageSource } from './db/toolImages';
 
 const IMAGE_NAME = /\.(?:png|jpe?g|webp|gif)$/i;
 
@@ -29,11 +31,35 @@ export function imageMimeOf(bytes: Buffer): ToolImageMime | undefined {
 export const imageExtension = (mime: ToolImageMime): string =>
     ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' })[mime];
 
+/** Detect an unfinished file without decoding it. The caller has already checked its format and dimensions. */
+export function hasImagePayload(bytes: Buffer, mime: ToolImageMime): boolean {
+    switch (mime) {
+        case 'image/png': {
+            if (!bytes.subarray(-12).equals(Buffer.from('0000000049454e44ae426082', 'hex'))) return false;
+            let hasData = false;
+            for (let offset = 8; offset < bytes.length - 12; ) {
+                const length = bytes.readUInt32BE(offset);
+                const next = offset + 12 + length;
+                if (next > bytes.length - 12) return false;
+                if (length > 0 && bytes.toString('ascii', offset + 4, offset + 8) === 'IDAT') hasData = true;
+                offset = next;
+            }
+            return hasData;
+        }
+        case 'image/jpeg':
+            return bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9;
+        case 'image/gif':
+            return bytes.at(-1) === 0x3b;
+        case 'image/webp':
+            return bytes.readUInt32LE(4) + 8 === bytes.length;
+    }
+}
+
 /**
  * Reads an image from a path that is not to be trusted (a program reported it, or a model wrote it). It has to be a regular file that really lies below the folder `root`, of at most
  * `MAX_TOOL_IMAGE_BYTES`, whose bytes are an image; anything else is `undefined`.
  */
-export async function readImageFile(path: string, root: string): Promise<ToolImageData | undefined> {
+async function readImageBytes(path: string, root: string) {
     let handle: Awaited<ReturnType<typeof open>> | undefined;
 
     try {
@@ -44,23 +70,49 @@ export async function readImageFile(path: string, root: string): Promise<ToolIma
         // The path is real now, so a link here was put in its place meanwhile; a pipe must not hold the read.
         handle = await open(real, constants.O_RDONLY | (constants.O_NONBLOCK ?? 0) | (constants.O_NOFOLLOW ?? 0));
 
-        const stat = await handle.stat();
+        const stat = await handle.stat({ bigint: true });
 
-        if (!stat.isFile() || stat.size < 1 || stat.size > MAX_TOOL_IMAGE_BYTES) return undefined;
+        if (!stat.isFile() || stat.size < 1n || stat.size > BigInt(MAX_TOOL_IMAGE_BYTES)) return undefined;
 
-        const bytes = await handle.readFile();
-        const mimeType = imageMimeOf(bytes);
+        // A writer can grow the file after stat. Read at most the observed size plus one byte.
+        const size = Number(stat.size);
+        const buffer = Buffer.allocUnsafe(size + 1);
+        let offset = 0;
+        while (offset < buffer.length) {
+            const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+            if (!bytesRead) break;
+            offset += bytesRead;
+        }
+        if (offset !== size) return undefined;
+        const data = buffer.subarray(0, offset);
+        const mimeType = imageMimeOf(data);
 
-        if (!mimeType) return undefined;
+        if (!mimeType || !safeImageDimensions(data, mimeType)) return undefined;
 
-        const image = { mimeType, data: bytes.toString('base64') };
-
-        return prepareToolImages([image]) ? image : undefined;
+        return { mimeType, data, identity: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` };
     } catch {
         return undefined;
     } finally {
         await handle?.close().catch(() => undefined);
     }
+}
+
+export async function readImageFile(path: string, root: string): Promise<ToolImageData | undefined> {
+    const image = await readImageBytes(path, root);
+    return image && { mimeType: image.mimeType, data: image.data.toString('base64') };
+}
+
+/** Serve only the exact image the agent had access to when it shared this path. */
+export async function readImageSource({
+    path,
+    root,
+    digest,
+    identity,
+}: Omit<ToolImageSource, 'identity'> & { identity?: string }) {
+    const image = await readImageBytes(path, root);
+    if (!image || (identity !== undefined && image.identity !== identity)) return undefined;
+    if (createHash('sha256').update(image.data).digest('hex') !== digest) return undefined;
+    return image;
 }
 
 /** The image files directly in `folder`, oldest first. Links are not files here. A folder that is not there has none. */
