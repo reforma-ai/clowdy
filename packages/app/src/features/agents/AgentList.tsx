@@ -106,7 +106,7 @@ import {
     WORKING_SUMMARY_PREFIX,
     type WorkingSummaryRow,
 } from './agentTree';
-import { BranchPullRequestBadge } from './BranchPullRequestBadge';
+import { BranchPullRequestBadge, type LinkedChat } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';
 import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
@@ -1745,6 +1745,12 @@ export function AgentList({
                             isOpen={menuOpenId === chat.id}
                             onOpenChange={open => setMenuOpenId(open ? chat.id : null)}
                             transport={ownerBinding.transport}
+                            linked={
+                                // What its threads link is linked to the chat itself.
+                                chat.parentChatId
+                                    ? undefined
+                                    : { chat, headerKey: card && cardBranchKey(ownerInfo, card, ownerHistories) }
+                            }
                             branchKey={
                                 card &&
                                 (chat.workspace
@@ -2087,6 +2093,7 @@ function RowEnd({
     onOpenChange,
     transport,
     branchKey,
+    linked,
     showPullRequests,
     crossWorktree,
 }: {
@@ -2099,6 +2106,7 @@ function RowEnd({
     /** The device the chat is on. */
     transport: Transport;
     branchKey?: BranchPullRequestKey;
+    linked?: LinkedChat;
     showPullRequests: boolean;
     crossWorktree: boolean;
 }) {
@@ -2130,6 +2138,7 @@ function RowEnd({
                     <BranchPullRequestBadge
                         className={styles.pullRequests}
                         branchKey={branchKey}
+                        linked={linked}
                         visible
                         hoverOnly={!showPullRequests}
                         crossWorktree={crossWorktree}
