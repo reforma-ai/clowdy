@@ -133,6 +133,55 @@ describe('recent chats', () => {
         root.history.switchChat();
         expect(ui().chatId).toBe('c-1');
     });
+
+    it('switches back and forth between a New chat draft and another chat', () => {
+        ui().openChat('c-1');
+        ui().openChat('c-2');
+        ui().openDraft();
+        const draftId = ui().draftId!;
+        ui().openChat('c-3');
+
+        root.history.switchChat();
+        expect([ui().draft, ui().draftId]).toEqual([true, draftId]);
+
+        root.history.switchChat();
+        expect([ui().draft, ui().chatId]).toEqual([false, 'c-3']);
+    });
+
+    it('switches between two New chat drafts', () => {
+        ui().openDraft();
+        const first = ui().draftId!;
+        ui().openDraft([], 'fld_other');
+        const second = ui().draftId!;
+
+        root.history.switchChat();
+        expect([ui().draft, ui().draftId]).toEqual([true, first]);
+
+        root.history.switchChat();
+        expect([ui().draft, ui().draftId]).toEqual([true, second]);
+    });
+
+    it('does not offer a draft that was closed', () => {
+        ui().openDraft();
+        const draftId = ui().draftId!;
+        ui().openChat('c-2');
+        ui().newChatDrafts.remove(draftId);
+
+        expect(root.history.canSwitchChat).toBe(false);
+        root.history.switchChat();
+        expect([ui().draft, ui().chatId]).toEqual([false, 'c-2']);
+    });
+
+    it('keeps the previous chat after a draft is sent and replaced by a real chat', () => {
+        ui().openChat('c-1');
+        ui().openDraft();
+        const draftId = ui().draftId!;
+        ui().newChatDrafts.remove(draftId);
+        ui().openChat('c-3');
+
+        root.history.switchChat();
+        expect([ui().draft, ui().chatId]).toEqual([false, 'c-1']);
+    });
 });
 
 describe('returning after closing a draft', () => {
