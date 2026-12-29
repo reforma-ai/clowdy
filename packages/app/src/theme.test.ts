@@ -64,6 +64,21 @@ describe('theme', () => {
         expect(document.documentElement.classList.contains('dark')).toBe(true);
     });
 
+    it("keeps the phone's own bars at the color of the page", () => {
+        document.head.innerHTML =
+            '<meta name="theme-color" content="#000"><style>body { background-color: #f8f7f5 } .dark body { background-color: #242526 }</style>';
+        const bars = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]')!;
+
+        setTheme('light');
+        expect(bars.content).toBe(getComputedStyle(document.body).backgroundColor);
+        const light = bars.content;
+
+        setTheme('dark');
+        expect(bars.content).toBe(getComputedStyle(document.body).backgroundColor);
+        expect(bars.content).not.toBe(light);
+        document.head.innerHTML = '';
+    });
+
     it('falls back to the system appearance when the stored value is unknown or storage throws', () => {
         localStorage.setItem('clowdy:theme', 'sepia');
         initTheme();

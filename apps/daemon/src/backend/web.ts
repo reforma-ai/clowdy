@@ -23,6 +23,7 @@ const TYPES: Record<string, string> = {
     '.webp': 'image/webp',
     '.ico': 'image/x-icon',
     '.wasm': 'application/wasm',
+    '.webmanifest': 'application/manifest+json',
 };
 
 /** Names a page may load: hashed build output, no dot files, no traversal. */
@@ -55,6 +56,7 @@ const CONTENT_POLICY = [
     "connect-src 'self' ws: wss:",
     "frame-src 'self' blob:",
     "worker-src 'self' blob:",
+    "manifest-src 'self'",
     "media-src 'self' blob:",
     "base-uri 'none'",
     "form-action 'none'",

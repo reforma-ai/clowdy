@@ -27,6 +27,7 @@ function pages(): string {
     writeFileSync(join(folder, 'index.html'), INDEX);
     writeFileSync(join(folder, 'assets/index-a1.js'), 'console.log(1);');
     writeFileSync(join(folder, 'assets/style-b2.css'), 'body{}');
+    writeFileSync(join(folder, 'app.webmanifest'), '{}');
     writeFileSync(join(folder, 'assets/notes.txt'), 'not a page type');
     writeFileSync(join(folder, '.env'), 'SECRET=1');
     const outside = temporary('clowdy-web-outside-');
@@ -90,6 +91,13 @@ test('the backend serves its web pages to a browser without credentials and with
     expect(script.headers.get('content-type')).toBe('text/javascript; charset=utf-8');
     expect(script.headers.get('cache-control')).toBe('public, max-age=31536000, immutable');
     expect(await script.text()).toBe('console.log(1);');
+
+    // What a phone installs the app by. Under `default-src 'none'` the browser drops it without a word.
+    const manifest = await get('/app.webmanifest');
+    expect(manifest.status).toBe(200);
+    expect(manifest.headers.get('content-type')).toBe('application/manifest+json');
+    expect(manifest.headers.get('cache-control')).toBe('no-cache');
+    expect(policy).toContain("manifest-src 'self'");
 
     const head = await get('/assets/style-b2.css', { method: 'HEAD' });
     expect(head.status).toBe(200);

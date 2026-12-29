@@ -54,6 +54,19 @@ afterEach(() => {
     vi.unstubAllGlobals();
 });
 
+it('names the open space in the title of the window, and follows a switch', async () => {
+    const [first, second] = store.projects;
+
+    await act(async () => store.selectProject(first!.id));
+    await vi.waitFor(() => expect(document.title).toBe(`${first!.name} - Clowdy`));
+
+    await act(async () => store.selectProject(second!.id));
+    await vi.waitFor(() => expect(document.title).toBe(`${second!.name} - Clowdy`));
+
+    await act(async () => reactRoot.render(null));
+    expect(document.title).toBe('Clowdy');
+});
+
 const track = () => container.querySelector<HTMLElement>('[data-view]')!;
 const view = () => track().dataset.view;
 const press = (label: string, within: ParentNode = container) =>
