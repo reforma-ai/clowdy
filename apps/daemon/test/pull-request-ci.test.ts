@@ -55,6 +55,9 @@ const source: CiSource = {
     readRun: async () => {
         throw new Error('no run is read');
     },
+    readPush: async () => {
+        throw new Error('not here');
+    },
     activeRuns: async () => [],
     readChecks: () => {
         reads++;

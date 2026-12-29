@@ -860,6 +860,9 @@ describe('PrTriageService daemon integration', () => {
                         throw new Error('no run is followed');
                     },
                     readChecks: async (_place, link) => passingSnapshot(link.url, 'c1'),
+                    readPush: async () => {
+                        throw new Error('not here');
+                    },
                     activeRuns: async () => [],
                     rerunFailed: async () => {},
                     repoOf: async () => undefined,

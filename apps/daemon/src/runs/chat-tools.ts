@@ -550,7 +550,7 @@ export function chatCiTools({ ciRuns }: ToolDeps, run: Run): ToolDefinition[] {
                     .max(100)
                     .optional()
                     .describe(
-                        'What the user should read it as, such as "Release 1.4.0". The name of the workflow or pipeline by default'
+                        'What you call it, such as "Release 1.4.0", for the message you get. The user reads the name of the workflow or pipeline'
                     ),
             }),
             async ({ run: target, title }) => {

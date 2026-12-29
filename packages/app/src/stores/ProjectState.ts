@@ -39,6 +39,9 @@ export const UNRESOLVED_KEYS_LIMIT = 500;
 /** The most keys `ProjectState.taskOfKey` reads from the daemon at once: a long chat full of keys must not flood the daemon or hold up the window's own requests, so the rest wait their turn. */
 export const KEY_READS_AT_ONCE = 4;
 
+/** How long after a failed read the cards ask for the reports of sub-agents again. */
+export const CHILD_RESULTS_RETRY_MS = 5000;
+
 const chatLinkKey = (link: ChatTaskLink) => `${link.chatId}:${link.taskId}`;
 const runLinkKey = (link: RunTaskLink) => `${link.runId}:${link.taskId}:${link.relation}`;
 
@@ -132,6 +135,8 @@ export class ProjectState implements TaskHost {
     childResults = new Map<RunId, string>();
     /** The runs whose sub-agents' reports were asked for, with the snapshot that was held then. Plain. */
     readonly #childResultsRead = new Map<RunId, number>();
+    /** Counts the failed reads of `childResults` that are worth another try: the cards on the screen ask again when it changes. */
+    childResultsRetry = 0;
     /**
      * The archived tasks this window has read or seen archived, by id, in memory only: the snapshot leaves the archive out, and a mention, a dependency or the history
      * names an archived task by its id or its key. The ones read longest ago are let go past `ARCHIVED_MEMORY_LIMIT`, and a task that is restored or deleted is dropped
@@ -234,7 +239,7 @@ export class ProjectState implements TaskHost {
         }
     }
 
-    /** Reads what the sub-agents of a run reported, once per snapshot however many cards ask. A failed read is asked again by the next card or snapshot. */
+    /** Reads what the sub-agents of a run reported, once per snapshot however many cards ask. A read that a lost connection ended is asked again by the cards on the screen. */
     async readChildResults(parentRunId: RunId): Promise<void> {
         const reload = this.chatExtrasReload;
         if (this.#childResultsRead.get(parentRunId) === reload) return;
@@ -244,8 +249,11 @@ export class ProjectState implements TaskHost {
             runInAction(() => {
                 for (const [runId, result] of Object.entries(results)) this.childResults.set(runId, result);
             });
-        } catch {
-            if (this.#childResultsRead.get(parentRunId) === reload) this.#childResultsRead.delete(parentRunId);
+        } catch (error) {
+            if (this.#childResultsRead.get(parentRunId) !== reload) return;
+            this.#childResultsRead.delete(parentRunId);
+            const refused = error instanceof TransportError && error.status !== undefined && error.status < 500;
+            if (!refused) setTimeout(() => runInAction(() => this.childResultsRetry++), CHILD_RESULTS_RETRY_MS);
         }
     }
 

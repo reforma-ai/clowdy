@@ -4,6 +4,7 @@ import { defaultAutopilotPolicy, isCiFinished, preferencesFromAutopilotPolicy } 
 import { updateChatPullRequestTriage } from '../src/db/chatPullRequests';
 import { getChat } from '../src/db/chats';
 import { listCiRuns } from '../src/db/ciRuns';
+import { getProject } from '../src/db/projects';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../src/domain/chatPullRequests';
 import { createChat } from '../src/domain/chats';
 import { resultOf } from '../src/git/ciRuns';
@@ -58,6 +59,9 @@ describe('CiRuns', () => {
     let now: number;
     let run: CiSnapshot | Error;
     let pullRequest: CiSnapshot | Error;
+    let pushed: Partial<CiSnapshot> | Error;
+    /** What pushes before the last one came to, by their commits. */
+    const ended = new Map<string, Partial<CiSnapshot>>();
     let reads: number;
     let reran: number[][];
     let active: ActiveRun[];
@@ -75,6 +79,18 @@ describe('CiRuns', () => {
             reads++;
             if (pullRequest instanceof Error) throw pullRequest;
             return pullRequest;
+        },
+        readPush: async (_place, _repo, { commit, branch }) => {
+            reads++;
+            if (pushed instanceof Error) throw pushed;
+            return {
+                ...none(commit),
+                url: RUN_URL,
+                title: 'CI',
+                ...(ended.get(commit) ?? pushed),
+                commit,
+                push: { branch },
+            };
         },
         activeRuns: async (_place, repo, branch) => {
             asked.push(`${repo.host}/${repo.owner}/${repo.name} ${branch}`);
@@ -116,6 +132,7 @@ describe('CiRuns', () => {
         asked = [];
         run = snapshot('running');
         pullRequest = none('c1');
+        pushed = {};
         release = undefined;
         now = Date.now();
         h = await startHarness(
@@ -181,12 +198,295 @@ describe('CiRuns', () => {
             return id !== null && h.run(id).status === 'succeeded';
         }, 'the chat rests');
 
+    describe('a push from the chat', () => {
+        const git = (cwd: string, ...args: string[]) => {
+            const { exitCode, stdout, stderr } = Bun.spawnSync([
+                'git',
+                '-C',
+                cwd,
+                '-c',
+                'commit.gpgsign=false',
+                ...args,
+            ]);
+            if (exitCode !== 0) throw new Error(stderr.toString());
+            return stdout.toString().trim();
+        };
+        const pathOf = (chat: Chat) => getProject(h.store.db, chat.projectId)!.folders[0]!.path;
+
+        /** A repository whose `origin` is on GitHub by its address and pushes to a folder. */
+        function chatThatPushes(policy?: AutopilotPolicy): Chat {
+            const chat = chatWith(policy);
+            const path = pathOf(chat);
+            const remote = `${path}-remote.git`;
+
+            git(path, 'init', '--bare', '-q', remote);
+            git(path, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+            git(path, 'config', 'remote.origin.pushurl', remote);
+
+            return chat;
+        }
+
+        let calls = 0;
+
+        /** Runs `work` as a command of the chat's agent. */
+        function command(chat: Chat, text: string, background = false): { end: () => Promise<void> } {
+            const agentRun = { id: `run_${chat.id}`, chatId: chat.id } as Run;
+            const input = { command: text, ...(background && { run_in_background: true }) };
+            const call = { type: 'tool', toolCallId: `c${++calls}`, name: 'Bash', input } as const;
+            ci.noticeCall(agentRun, { ...call, state: 'running' });
+
+            return {
+                end: async () => {
+                    now = Math.max(now, Date.now());
+                    ci.noticeCall(agentRun, { ...call, state: 'done' });
+                    await Bun.sleep(150);
+                },
+            };
+        }
+
+        function deliver(path: string) {
+            git(path, '-c', 'user.name=a', '-c', 'user.email=a@b.c', 'commit', '-q', '--allow-empty', '-m', 'work');
+            git(path, 'push', '-q', 'origin', 'HEAD:refs/heads/next');
+        }
+
+        async function push(chat: Chat, text = 'git push origin next', meanwhile?: () => Promise<void>) {
+            const path = pathOf(chat);
+            now = Date.now();
+            const { end } = command(chat, text);
+            deliver(path);
+            await meanwhile?.();
+            await end();
+
+            return git(path, 'rev-parse', 'HEAD');
+        }
+
+        const records = (chat: Chat) => listCiRuns(h.store.db, chat.id);
+
+        test('shows the runs of its commit, also when a script pushed, and does not wake the agent when they pass', async () => {
+            const chat = chatThatPushes(defaultAutopilotPolicy('full'));
+            const commit = await push(chat, 'sh /tmp/deliver.sh');
+
+            expect(records(chat)).toMatchObject([{ watch: { push: { commit, branch: 'next' } } }]);
+            expect(shown(chat)).toEqual([]);
+
+            pushed = { title: 'Deploy', state: 'running', jobs: [job('1', 'running')], runIds: [7] };
+            await pass(5000);
+            expect(shown(chat)).toMatchObject([{ title: 'Deploy', state: 'running', afterPush: 'next', kind: 'run' }]);
+            expect(waitsForCi(h.store, chat, now)).toBe(false);
+
+            pushed = { title: 'Deploy', state: 'passed', jobs: [job('1', 'passed')], runIds: [7], finishedAt: now };
+            await pass(15_000);
+            await pass(60_000);
+            await pass(4 * 60_000);
+            expect(shown(chat)).toMatchObject([{ state: 'passed' }]);
+            expect(wakes).toEqual([]);
+
+            ci.personWrote(chat.id);
+            expect(shown(chat)).toEqual([]);
+            await pass(60_000);
+            expect(records(chat)).toEqual([]);
+        });
+
+        test.each(['off', 'safe'] as const)('wakes the agent when it failed, with Autopilot %s', async level => {
+            const chat = chatThatPushes(defaultAutopilotPolicy(level));
+            await push(chat);
+            const failed = [job('1', 'failed', { name: 'deploy', failure: ['no space left'] })];
+            pushed = { title: 'Deploy', state: 'failed', jobs: failed, runIds: [7], failedRunIds: [7] };
+            await pass(5000);
+            expect(shown(chat)).toMatchObject([{ state: 'failed', canRerun: true }]);
+            expect(wakes).toEqual([]);
+
+            await pass(31_000);
+            await waitFor(() => wakes.length === 1, 'the agent is told');
+            expect(wakes[0]).toContain('The CI that your push to “next” started (“Deploy”)');
+            expect(wakes[0]).toContain('no space left');
+            await rests(chat);
+            await pass(60_000);
+            expect(wakes).toHaveLength(1);
+        });
+
+        test('that starts nothing leaves nothing, and one that cannot be read is given up soon', async () => {
+            const chat = chatThatPushes();
+            await push(chat);
+            await pass(5000);
+            await pass(4 * 60_000);
+            expect(records(chat)).toEqual([]);
+
+            await push(chat);
+            pushed = new Error('no such host');
+            for (let i = 0; i < 8; i++) await pass(5 * 60_000);
+            expect(records(chat)).toEqual([]);
+        });
+
+        test('takes the place of the one before it, and an agent that pushed a fix does not hear of the old failure', async () => {
+            const chat = chatThatPushes();
+            const old = await push(chat);
+            pushed = { state: 'failed', jobs: [job('1', 'failed')], runIds: [7], failedRunIds: [7] };
+            ended.set(old, pushed);
+            await pass(5000);
+            // Journals have whole seconds.
+            await Bun.sleep(1100);
+            const fix = await push(chat);
+            pushed = { state: 'running', jobs: [job('2', 'running')], runIds: [8] };
+            await pass(31_000);
+
+            expect(records(chat)).toMatchObject([{ watch: { push: { commit: fix } } }]);
+            expect(shown(chat)).toMatchObject([{ state: 'running' }]);
+            expect(wakes).toEqual([]);
+        });
+
+        test('has the runs that the agent follows in its card, and tells of a failure once', async () => {
+            const chat = chatThatPushes();
+            await push(chat);
+            pushed = { state: 'running', jobs: [job('1', 'running')], runIds: [7] };
+            await pass(5000);
+            await ci.follow(chat.id, RUN_URL);
+            expect(shown(chat)).toMatchObject([{ afterPush: 'next' }]);
+
+            pushed = { state: 'failed', jobs: [job('1', 'failed', { failure: [] })], runIds: [7], failedRunIds: [7] };
+            run = snapshot('failed', { jobs: [job('1', 'failed', { failure: [] })] });
+            await pass(31_000);
+            await waitFor(() => wakes.length === 1, 'the agent is told');
+            await rests(chat);
+            await pass(60_000);
+            await pass(60_000);
+            expect(wakes).toHaveLength(1);
+        });
+
+        test('of a linked pull request is left to its checks', async () => {
+            const chat = chatThatPushes();
+            linkChatPullRequest(h.store, { chatId: chat.id, url: PR_URL, branch: 'next' });
+            const commit = await push(chat);
+            const failed = { state: 'failed' as const, jobs: [job('1', 'failed')], runIds: [7], failedRunIds: [7] };
+            pushed = failed;
+            pullRequest = checks('failed', { ...failed, commit, finishedAt: now + 1000 });
+            await pass(5000);
+            expect(shown(chat)).toMatchObject([{ kind: 'checks', url: PR_URL }]);
+            await pass(60_000);
+            await waitFor(() => wakes.length === 1, 'the agent is told');
+            expect(wakes[0]).toContain('your push to “next”');
+        });
+
+        test('of a linked pull request wakes the agent once in Autopilot, for the checks of that pull request', async () => {
+            const chat = chatThatPushes(defaultAutopilotPolicy('safe'));
+            linkChatPullRequest(h.store, { chatId: chat.id, url: PR_URL, branch: 'next' });
+            const commit = await push(chat);
+            const failed = { state: 'failed' as const, jobs: [job('1', 'failed')], runIds: [7], failedRunIds: [7] };
+            pushed = failed;
+            pullRequest = checks('failed', { ...failed, commit, finishedAt: now + 1000 });
+            await pass(5000);
+            await pass(60_000);
+            await waitFor(() => wakes.length === 1, 'the agent is told');
+            await rests(chat);
+            await pass(60_000);
+            await pass(60_000);
+            expect(wakes).toHaveLength(1);
+            expect(wakes[0]).toContain('The checks of');
+        });
+
+        test('is found when it went on in the background after its command', async () => {
+            const chat = chatThatPushes();
+            now = Date.now();
+            await command(chat, 'sh deliver.sh', true).end();
+            expect(records(chat)).toEqual([]);
+
+            // Journals have whole seconds, and this one is after the end of the command.
+            await Bun.sleep(2100);
+            deliver(pathOf(chat));
+            await pass(5000);
+            await Bun.sleep(150);
+            expect(records(chat)).toMatchObject([{ watch: { push: { branch: 'next' } } }]);
+        });
+
+        test('that brought nothing of the checkout, while another command ran, is of nobody', async () => {
+            const chat = chatThatPushes();
+            const path = pathOf(chat);
+            await push(chat);
+            const before = records(chat);
+
+            await Bun.sleep(1100);
+            now = Date.now();
+            const { end } = command(chat, 'bun test');
+            // The person pushes work of another branch that this checkout is not on.
+            const author = ['-c', 'user.name=a', '-c', 'user.email=a@b.c'];
+            const other = git(path, ...author, 'commit-tree', 'HEAD^{tree}', '-p', 'HEAD', '-m', 'theirs');
+            git(path, 'push', '-q', 'origin', `${other}:refs/heads/next`);
+            await end();
+            expect(records(chat).map(({ id }) => id)).toEqual(before.map(({ id }) => id));
+        });
+
+        test('that ended shows its runs again when the agent starts one again', async () => {
+            const chat = chatThatPushes();
+            await push(chat);
+            pushed = { state: 'passed', jobs: [job('1', 'passed')], runIds: [7], finishedAt: now };
+            await pass(5000);
+            await pass(10 * 60_000);
+            const before = reads;
+            await pass(60_000);
+            expect(reads).toBe(before);
+            expect(shown(chat)).toMatchObject([{ state: 'passed', afterPush: 'next' }]);
+
+            pushed = { state: 'running', jobs: [job('1', 'running')], runIds: [7] };
+            await ci.follow(chat.id, RUN_URL);
+            expect(shown(chat).some(({ state }) => state === 'running')).toBe(true);
+            await pass(5000);
+            expect(shown(chat)).toMatchObject([{ state: 'running', afterPush: 'next' }]);
+        });
+
+        test('is read before it is let go of, also after the computer slept', async () => {
+            const chat = chatThatPushes();
+            await push(chat);
+            pushed = { state: 'running', jobs: [job('1', 'running')], runIds: [7] };
+            await pass(8 * 60 * 60_000);
+            expect(shown(chat)).toMatchObject([{ state: 'running', afterPush: 'next' }]);
+        });
+
+        test('does not tell of a failure again that the agent heard of as that of its run', async () => {
+            const chat = chatThatPushes();
+            await push(chat);
+            pushed = { state: 'running', jobs: [job('1', 'running')], runIds: [7] };
+            await pass(5000);
+            await ci.follow(chat.id, RUN_URL);
+            const failed = [job('1', 'failed', { failure: [] })];
+            run = snapshot('failed', { jobs: failed });
+            await pass(16_000);
+            await waitFor(() => wakes.length === 1, 'the agent is told');
+            await rests(chat);
+
+            // The run goes with what the person writes, and its push is read to the end after that.
+            ci.personWrote(chat.id);
+            pushed = { state: 'failed', jobs: failed, runIds: [7], failedRunIds: [7] };
+            await pass(60_000);
+            await pass(60_000);
+            expect(wakes).toHaveLength(1);
+        });
+
+        test('is of the chat whose command made it', async () => {
+            const chat = chatThatPushes();
+            const project = getProject(h.store.db, chat.projectId)!;
+            const other = createChat(h.store, { projectId: project.id, title: 'Other', mode: 'default' });
+            const tests = command(other, 'bun test');
+            await push(chat);
+            await tests.end();
+            expect(records(chat)).toHaveLength(1);
+            expect(records(other)).toEqual([]);
+
+            // Two that push from one checkout at the same moment: nobody can tell.
+            await Bun.sleep(1100);
+            const same = command(other, 'git push');
+            await push(chat, 'git push', same.end);
+            expect(records(chat)).toHaveLength(1);
+            expect(records(other)).toEqual([]);
+        });
+    });
+
     describe('a run the agent follows', () => {
         test('shows its progress and tells the agent once how it ended, with Autopilot off too', async () => {
             const chat = chatWith();
 
             expect(await ci.follow(chat.id, RUN_URL, 'Release 1.0')).toMatchObject({ state: 'running', kind: 'run' });
-            expect(shown(chat)).toMatchObject([{ title: 'Release 1.0', state: 'running' }]);
+            // The person knows the workflow by its own name.
+            expect(shown(chat)).toMatchObject([{ title: 'Release', state: 'running' }]);
             expect(waitsForCi(h.store, chat, now)).toBe(true);
 
             await pass(1000);
@@ -205,7 +505,7 @@ describe('CiRuns', () => {
             });
             await pass(15_000);
             await waitFor(() => wakes.length === 1, 'the agent is told');
-            expect(wakes[0]).toContain('The CI run “Release 1.0” at commit c1 failed');
+            expect(wakes[0]).toContain('The CI run “Release” (“Release 1.0”) at commit c1 failed');
             expect(wakes[0]).toContain('- “test”, step “Run tests”');
             expect(wakes[0]).toContain('> expected 1 to be 2');
             expect(waitsForCi(h.store, chat, now)).toBe(false);
@@ -304,6 +604,43 @@ describe('CiRuns', () => {
             h.ok('chat.send', { chatId: chat.id, text: 'thanks' });
             expect(shown(chat)).toEqual([]);
             expect(listCiRuns(h.store.db, chat.id)).toEqual([]);
+        });
+
+        test('runs of one commit are one card, with the names of their workflows, and run again together', async () => {
+            const chat = chatWith();
+            const other = RUN_URL.replace('7', '8');
+            run = snapshot('failed', { title: 'CI', jobs: [job('1', 'failed', { name: 'build' })], finishedAt: 5 });
+            await ci.follow(chat.id, RUN_URL, 'Checks on main');
+            run = snapshot('running', { title: 'Front', url: other, runIds: [8], startedAt: 3 });
+            await ci.follow(chat.id, other, 'Release to the site');
+
+            const [card, ...more] = shown(chat);
+            expect(more).toEqual([]);
+            expect(card).toMatchObject({
+                title: 'CI, Front',
+                url: 'https://github.com/acme/app/commit/c1/checks',
+                state: 'running',
+                startedAt: 1,
+                jobs: [{ name: 'CI / build' }, { name: 'Front / job 1' }],
+            });
+            expect(new Set(card!.jobs.map(({ id }) => id)).size).toBe(2);
+            expect(card!.canRerun).toBeUndefined();
+
+            run = snapshot('failed', { title: 'Front', url: other, runIds: [8], failedRunIds: [8] });
+            await pass(15_000);
+            expect(shown(chat)).toMatchObject([{ id: card!.id, state: 'failed', canRerun: true }]);
+            await ci.rerun(chat.id, card!.id);
+            expect(reran).toEqual([[7], [8]]);
+            expect(shown(chat)).toMatchObject([{ state: 'running' }]);
+        });
+
+        test('runs of other commits have a card each', async () => {
+            const chat = chatWith();
+            await ci.follow(chat.id, RUN_URL);
+            run = snapshot('running', { url: RUN_URL.replace('7', '8'), runIds: [8], commit: 'c2' });
+            await ci.follow(chat.id, RUN_URL.replace('7', '8'));
+
+            expect(shown(chat)).toHaveLength(2);
         });
 
         test('starts failed jobs again, and tells of the new result only', async () => {
@@ -949,7 +1286,7 @@ describe('CiRuns', () => {
                 expect(reads).toBe(0);
             });
 
-            test('give way to a run of the merge that the agent follows, which it is told of', async () => {
+            test('stay one card when the agent follows a run of the merge, which it is told of', async () => {
                 const chat = chatWith();
                 link(chat);
                 pullRequest = ofMerge('running');
@@ -957,7 +1294,7 @@ describe('CiRuns', () => {
                 run = snapshot('running', { pullRequests: [12] });
 
                 expect(await ci.follow(chat.id, RUN_URL)).toMatchObject({ kind: 'run', url: RUN_URL });
-                expect(shown(chat)).toMatchObject([{ kind: 'run' }]);
+                expect(shown(chat)).toMatchObject([{ kind: 'checks', afterMerge: true }]);
 
                 run = snapshot('passed');
                 await pass(15_000);

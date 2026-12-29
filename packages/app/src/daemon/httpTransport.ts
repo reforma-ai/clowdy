@@ -303,6 +303,50 @@ function commandErrorCodeFor(status: number, error: Record<string, unknown>): Er
     }
 }
 
+/**
+ * Space snapshots a transport reads over HTTP at once. Each takes one of the 16 requests Cloud lets an account have open on a device
+ * (`MAX_ACTOR_REQUESTS`), which the sockets and terminals of all its windows share, and a reload asks for every loaded Space together.
+ */
+export const HTTP_SNAPSHOTS_AT_ONCE = 3;
+/** A snapshot over HTTP that brings nothing for this long hangs on a dead connection. Bytes that arrive slowly are not a stall. */
+export const HTTP_SNAPSHOT_STALL_MS = 30_000;
+
+/** Runs up to `limit` jobs at once, the others in the order they came. */
+function takeTurns(limit: number): <T>(job: () => Promise<T>) => Promise<T> {
+    const waiting: Array<() => void> = [];
+    let running = 0;
+    return async job => {
+        // A job that ends hands its place to the next one, so `running` stays as it is then.
+        if (running >= limit) await new Promise<void>(resolve => waiting.push(resolve));
+        else running++;
+        try {
+            return await job();
+        } finally {
+            const next = waiting.shift();
+            if (next) next();
+            else running--;
+        }
+    };
+}
+
+/** Its `signal` aborts once a wait between `begin` and `end` takes longer than `ms`. */
+function stallGuard(ms: number): { signal: AbortSignal; begin: () => void; end: () => void } {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const end = () => clearTimeout(timer);
+    return {
+        signal: controller.signal,
+        begin: () => {
+            end();
+            timer = setTimeout(
+                () => controller.abort(new TransportError('The answer of the daemon stopped arriving', 504)),
+                ms
+            );
+        },
+        end,
+    };
+}
+
 /** Track only pending reads. A slow consumer is not a stalled connection. */
 export function monitorBody(
     response: Response,
@@ -410,6 +454,7 @@ export class HttpTransport implements Transport {
     /** The bodies of the shared reads under way, by route (`#shared`). */
     readonly #underWay = new Map<string, { answer: Promise<unknown>; taken: boolean }>();
     #snapshotQuerySupported = true;
+    readonly #snapshotTurn = takeTurns(HTTP_SNAPSHOTS_AT_ONCE);
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
     readonly #files = new Set<WeakRef<HttpFileSystem>>();
@@ -587,6 +632,8 @@ export class HttpTransport implements Transport {
             signal?: AbortSignal;
             headers?: Record<string, string>;
             httpOnly?: boolean;
+            /** Over HTTP, gives up once nothing arrived for this long. */
+            stallMs?: number;
         } = {}
     ): Promise<{ status: number; body: unknown }> {
         if (method !== 'GET') this.#underWay.clear();
@@ -596,6 +643,9 @@ export class HttpTransport implements Transport {
         const socket = gitRead || lane === 'background' ? this.#background : this.#foreground;
         const serialized = options.body === undefined ? undefined : JSON.stringify(options.body);
         const http = async () => {
+            const stall = options.stallMs === undefined ? undefined : stallGuard(options.stallMs);
+            const signal = stall?.signal ?? options.signal;
+            stall?.begin();
             const response = await this.#fetch(this.#base + path, {
                 ...(method !== 'GET' && { method }),
                 headers: {
@@ -603,9 +653,10 @@ export class HttpTransport implements Transport {
                     ...(serialized !== undefined && { 'content-type': 'application/json' }),
                 },
                 ...(serialized !== undefined && { body: serialized }),
-                ...(options.signal && { signal: options.signal }),
-            });
-            const decoded = this.#body(response).json();
+                ...(signal && { signal }),
+            }).finally(stall?.end);
+            const body = this.#body(response);
+            const decoded = (stall ? monitorBody(body, stall.begin, stall.end) : body).json();
             const tolerant =
                 response.status >= 400 ||
                 response.status === 204 ||
@@ -693,6 +744,8 @@ export class HttpTransport implements Transport {
             signal?: AbortSignal;
             headers?: Record<string, string>;
             httpOnly?: boolean;
+            /** Over HTTP, gives up once nothing arrived for this long. */
+            stallMs?: number;
         } = {}
     ): Promise<T> {
         const answer = await this.#answer(method, path, options);
@@ -871,6 +924,10 @@ export class HttpTransport implements Transport {
         this.#foreground.wake();
         this.#background.wake();
         this.#visitSockets('wake');
+    }
+
+    get feedStopped(): boolean {
+        return this.#background.stopped;
     }
 
     #visitSockets(action: 'wake' | 'setToken' | 'close'): void {
@@ -1444,15 +1501,22 @@ export class HttpTransport implements Transport {
         const route = ROUTES.projectSnapshot(projectId);
         // The one answer that grows with a device's whole history: Cloud compresses it over HTTP, and on the socket it would hold back the feed and the
         // answers that show the connection lives.
-        const options = { httpOnly: this.#channel.kind === 'cloud-web' };
+        const read = (path: string): Promise<ProjectSnapshot> =>
+            this.#channel.kind === 'cloud-web'
+                ? this.#shared(path, () =>
+                      this.#snapshotTurn(() =>
+                          this.#rpc('GET', path, { httpOnly: true, stallMs: HTTP_SNAPSHOT_STALL_MS })
+                      )
+                  )
+                : this.#shared(path);
         const params = Object.entries(query ?? {}).flatMap(([name, value]) => (value ? [`${name}=1`] : []));
-        if (params.length === 0 || !this.#snapshotQuerySupported) return this.#shared(route, options);
+        if (params.length === 0 || !this.#snapshotQuerySupported) return read(route);
         try {
-            return await this.#shared(`${route}?${params.join('&')}`, options);
+            return await read(`${route}?${params.join('&')}`);
         } catch (error) {
             if (isUnknownRequest(error)) {
                 this.#snapshotQuerySupported = false;
-                return this.#shared(route, options);
+                return read(route);
             }
             throw error;
         }
@@ -2151,10 +2215,10 @@ export class HttpTransport implements Transport {
     }
 
     /** Share in-flight reads, giving each caller its own mutable decoded copy. The copy is only made for the second caller on: a big answer takes longer to copy than to parse. */
-    #shared<T>(route: string, options?: { httpOnly?: boolean }): Promise<T> {
+    #shared<T>(route: string, request = () => this.#rpc<unknown>('GET', route)): Promise<T> {
         let read = this.#underWay.get(route);
         if (!read) {
-            const pending = { answer: this.#rpc<unknown>('GET', route, options), taken: false };
+            const pending = { answer: request(), taken: false };
             read = pending;
             this.#underWay.set(route, pending);
             const forget = () => {

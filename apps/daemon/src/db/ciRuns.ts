@@ -6,6 +6,10 @@ import type { CiSnapshot } from '../git/ciRuns';
 export interface CiWatch {
     /** The workflow run that is followed; absent for the checks of a linked pull request. */
     run?: { repo: GitHubRepo; id: number };
+    /** The push of an agent of the chat whose runs are followed. */
+    push?: { repo: GitHubRepo; commit: string; branch: string; at: number };
+    /** The runs of the push whose failure the agent was told of already, from following them or from the pull request. */
+    heard?: number[];
     /** The name the agent gave it. */
     title?: string;
     /** The chats whose agents asked to follow it and are not told yet how it ended, and when they asked. */

@@ -11,6 +11,7 @@ import { ProjectProvider, RootStore, RootStoreProvider } from '../../stores';
 import { openEffects } from '../openWith';
 import { BranchPullRequestBadge } from './BranchPullRequestBadge';
 
+import type { GitPullRequestState } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -92,6 +93,106 @@ describe('the pull request of a branch in the chat list', () => {
         expect(card()?.textContent).toContain('5 of 7 done');
         expect(card()?.querySelectorAll('[data-job]')).toHaveLength(7);
         expect(badge().getAttribute('aria-describedby')).toBe(card()!.id);
+    });
+
+    describe('for a chat with a pull request of its own', () => {
+        const LINKED = 'https://github.com/acme/car-rental/pull/926';
+        const drawLinked = async (over: { branchKey?: boolean; header?: boolean } = {}) => {
+            const key = { projectId: FIXTURE_PROJECT_ID, folderId: 'fld_car_rental', branch: 'clowdy/ab12cd34' };
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ProjectProvider value={root.selectedProject!}>
+                            <PlaceTransportProvider value={transport}>
+                                <div role="row">
+                                    <Badge
+                                        branchKey={over.branchKey ? key : undefined}
+                                        linked={{
+                                            chat: { id: 'c-1', projectId: FIXTURE_PROJECT_ID },
+                                            headerKey: over.header ? key : undefined,
+                                        }}
+                                        visible
+                                        crossWorktree={false}
+                                    />
+                                </div>
+                            </PlaceTransportProvider>
+                        </ProjectProvider>
+                    </RootStoreProvider>
+                )
+            );
+            await wait(50);
+        };
+        const link = (url: string, state: GitPullRequestState = 'merged', stale?: true) =>
+            vi.spyOn(transport, 'getChatPullRequests').mockResolvedValue({
+                items: [
+                    {
+                        link: { id: 'l', projectId: FIXTURE_PROJECT_ID, chatId: 'c-1', number: 1, url, createdAt: 1 },
+                        pr: {
+                            number: 926,
+                            title: 'Polish',
+                            url,
+                            state,
+                            base: stale ? '' : 'main',
+                            head: 'x',
+                            updatedAt: 1,
+                        },
+                        ...(stale && { stale }),
+                    },
+                ],
+            });
+
+        it('shows it when the branch has none to show', async () => {
+            link(LINKED);
+            await drawLinked();
+            expect(badge().getAttribute('aria-label')).toBe('Merged PR #926');
+        });
+
+        it('shows the one of the branch first', async () => {
+            link(LINKED);
+            await drawLinked({ branchKey: true });
+            expect(badge().getAttribute('aria-label')).toBe('Open PR #128');
+        });
+
+        it('asks for it only once the branch is known, and not again for a row that comes back', async () => {
+            const read = link(LINKED);
+            let answer = () => {};
+            const known = transport.getGitBranchPullRequests.bind(transport);
+            const branches = vi.spyOn(transport, 'getGitBranchPullRequests').mockImplementation(async (...args) => {
+                await new Promise<void>(resolve => {
+                    answer = resolve;
+                });
+                return { ...(await known(...args)), pullRequests: [] };
+            });
+            await drawLinked({ branchKey: true });
+            expect(branches).toHaveBeenCalledTimes(1);
+            expect(read).not.toHaveBeenCalled();
+            expect(badge()).toBeNull();
+
+            answer();
+            await wait(50);
+            expect(badge().getAttribute('aria-label')).toBe('Merged PR #926');
+
+            await act(async () => reactRoot.render(null));
+            await drawLinked();
+            expect(badge().getAttribute('aria-label')).toBe('Merged PR #926');
+            expect(read).toHaveBeenCalledTimes(1);
+        });
+
+        it('leaves out the one that the header over it shows, one that was closed and one nobody could read', async () => {
+            link('https://github.com/acme/car-rental/pull/128', 'open');
+            await drawLinked({ header: true });
+            expect(badge()).toBeNull();
+
+            transport = new FixtureTransport({ data: createFixtureData() });
+            link(LINKED, 'closed');
+            await drawLinked();
+            expect(badge()).toBeNull();
+
+            transport = new FixtureTransport({ data: createFixtureData() });
+            link(LINKED, 'open', true);
+            await drawLinked();
+            expect(badge()).toBeNull();
+        });
     });
 
     it('opens the site from the icon and not from the card', async () => {

@@ -2,7 +2,13 @@ import { createServer } from 'node:http';
 import { PROTOCOL_HEADER, PROTOCOL_VERSION, terminalTokenProtocol } from '@clowdy/protocol';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { COMMUNICATION_DELAY_MS, HttpTransport, monitorBody } from './httpTransport';
+import {
+    COMMUNICATION_DELAY_MS,
+    HTTP_SNAPSHOT_STALL_MS,
+    HTTP_SNAPSHOTS_AT_ONCE,
+    HttpTransport,
+    monitorBody,
+} from './httpTransport';
 import { type ScriptedSocket, scriptedSockets, TestHttpTransport } from './testing';
 import { type CommunicationStatus, type FeedStatus, isUnknownRequest, TransportError } from './transport';
 
@@ -1660,6 +1666,79 @@ describe('HttpTransport over backend tunnel', () => {
             expect(paths).toEqual([light, '/v1/projects/p1/snapshot', '/v1/projects/p1/snapshot']);
         } finally {
             transport.close();
+        }
+    });
+
+    it('reads a few snapshots from Cloud at once, and gives up only on one that brings nothing', async () => {
+        vi.useFakeTimers();
+        const open = new Map<string, ReadableStreamDefaultController<Uint8Array>>();
+        const transport = new HttpTransport({
+            url: 'https://cloud.clowdy.app/v1/machines/m_1/daemon',
+            token: 'session-token-1',
+            isLocal: false,
+            backendTunnel: true,
+            fetch: (async (input: RequestInfo | URL, init?: RequestInit) => {
+                const id = String(input).split('/').at(-2)!;
+                const body = new ReadableStream<Uint8Array>({ start: controller => void open.set(id, controller) });
+                init!.signal!.addEventListener('abort', () => open.get(id)!.error(init!.signal!.reason));
+                return new Response(body);
+            }) as typeof fetch,
+        });
+        const say = (id: string, text: string) => open.get(id)!.enqueue(new TextEncoder().encode(text));
+        const ids = Array.from({ length: HTTP_SNAPSHOTS_AT_ONCE + 2 }, (_, index) => `p${index}`);
+        try {
+            const reads = ids.map(id =>
+                transport.getProjectSnapshot(id).catch((error: TransportError) => error.status)
+            );
+            await vi.advanceTimersByTimeAsync(0);
+            expect([...open.keys()]).toEqual(ids.slice(0, HTTP_SNAPSHOTS_AT_ONCE));
+
+            say('p0', '{"cursor":');
+            await vi.advanceTimersByTimeAsync(HTTP_SNAPSHOT_STALL_MS - 1);
+            say('p0', '7');
+            await vi.advanceTimersByTimeAsync(1);
+            // The two that said nothing are over, and the ones that waited took their places.
+            expect(await Promise.all(reads.slice(1, HTTP_SNAPSHOTS_AT_ONCE))).toEqual([504, 504]);
+            await vi.advanceTimersByTimeAsync(0);
+            expect([...open.keys()]).toEqual(ids);
+
+            say('p0', '}');
+            open.get('p0')!.close();
+            for (const id of ids.slice(HTTP_SNAPSHOTS_AT_ONCE)) {
+                say(id, '{"cursor":8}');
+                open.get(id)!.close();
+            }
+            expect(await Promise.all([reads[0], ...reads.slice(HTTP_SNAPSHOTS_AT_ONCE)])).toEqual([
+                { cursor: 7 },
+                { cursor: 8 },
+                { cursor: 8 },
+            ]);
+            expect(vi.getTimerCount()).toBe(0);
+        } finally {
+            transport.close();
+            vi.useRealTimers();
+        }
+    });
+
+    it('says that its feed stopped when the device refuses it, until the address changes', () => {
+        const { sockets, open } = scriptedSockets();
+        vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        const transport = new TestHttpTransport({ url: 'http://daemon', token: 'fixture', openSocket: open });
+        try {
+            transport.subscribe(
+                1,
+                () => undefined,
+                () => undefined
+            );
+            sockets[0]!.ready();
+            expect(transport.feedStopped).toBe(false);
+            sockets[0]!.onclose?.({ code: 1008, reason: 'Refused' });
+            expect(transport.feedStopped).toBe(true);
+            transport.setAddress({ url: 'http://daemon', token: 'next' });
+            expect(transport.feedStopped).toBe(false);
+        } finally {
+            transport.close();
+            vi.restoreAllMocks();
         }
     });
 

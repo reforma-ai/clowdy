@@ -7,8 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureData, FIXTURE_PROJECT_ID } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { TransportError } from '../daemon/transport';
 import { openRun } from '../features/chats/archiveChat';
 import { RootStore, RootStoreProvider } from '../stores';
+import { CHILD_RESULTS_RETRY_MS } from '../stores/ProjectState';
 import { StreamView } from './StreamView';
 
 import type { StreamItem, StreamItemBody, ThreadNotice } from '@clowdy/protocol';
@@ -182,6 +184,30 @@ describe("the card of an agent's own sub-agent", () => {
         await act(async () => opener()!.click());
         expect(opened).toHaveBeenCalledWith(child.id);
         expect(container.textContent).toContain('Task: unrelated');
+    });
+
+    it('asks for the report again when the connection was lost under the first read, and not when it was refused', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        try {
+            const reports = vi.spyOn(FixtureTransport.prototype, 'getChildResults');
+            reports.mockRejectedValueOnce(new TransportError('Lost the connection', 503));
+            await draw([{ ...fixtureCall('tc-agent-1'), output: undefined }]);
+            await expand();
+            const report = createFixtureData().runs.find(run => run.id === 'r-na-01')!.result!;
+            expect(text()).not.toContain(report);
+            await act(() => vi.advanceTimersByTimeAsync(CHILD_RESULTS_RETRY_MS));
+            await expand();
+            expect(text()).toContain(report);
+            expect(reports).toHaveBeenCalledTimes(2);
+
+            reports.mockRejectedValueOnce(new TransportError('No such run', 404));
+            await act(async () => void (await store.selectedProject!.load()));
+            await act(() => vi.advanceTimersByTimeAsync(CHILD_RESULTS_RETRY_MS * 3));
+            expect(reports).toHaveBeenCalledTimes(3);
+        } finally {
+            vi.useRealTimers();
+            vi.restoreAllMocks();
+        }
     });
 
     it('keeps the sub-agent card and its link when an image result cannot be displayed', async () => {

@@ -2673,6 +2673,8 @@
     "desktop_ci_fix_request": "Averigua por qué falló CI y corrígelo: {title}",
     "desktop_ci_fix_request_after_merge": "Averigua por qué falló CI tras la fusión y corrígelo: {title}",
     "desktop_ci_after_merge": "Tras la fusión",
+    "desktop_ci_after_push": "Tras el push a {branch}",
+    "desktop_ci_fix_request_after_push": "Averigua por qué falló la CI tras el push a {branch} y corrígelo: {title}",
     "desktop_ci_rerun_all": "Repetir",
     "desktop_ci_no_jobs": "No hay trabajos que mostrar",
     "desktop_ci_no_checks": "No hay comprobaciones",

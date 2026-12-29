@@ -91,6 +91,20 @@ Confirmed by the user.
 **Evidence:** commit `69942efb3`.
 **Not checked:** a re-run on real GitHub or GitLab, which needs the user's permission.
 
+## Stage 7: CI of a push, one card for a commit, pull request on the chat row
+
+**Stage tasks:** `CLO-1100`, `CLO-1101`, `CLO-1102`
+**Depends on:** Stages 5 and 6.
+
+- [x] Complete
+
+**Done when:** a chat that pushed shows the runs of that commit without a pull request, all runs of a commit are one card with the names of the site, and the row of a chat shows its linked pull request.
+**Decisions:** confirmed by the user: a failure after a push wakes the agent in Copilot and Autopilot, a success does not. The push is found in git's journal of the remote branch, since a script may have made it. When it cannot be told which chat pushed, no chat shows it. The push of a tag and a push from the app's own buttons are not covered. The name an agent gives a run is for its own message only.
+**Verify:** focused daemon and app tests, real pushes and runs read, screenshots in both themes and on a phone, independent review.
+**Commits:** `1dd560273` CI of a push and one card for a commit, `d23096a75` pull request on the chat row.
+**Evidence:** `ci-runs` 73, `ci-reader` with `gitlab-pipelines` 53, `pull-request-ci` with `pr-triage` 27 tests pass, as do the app's `ciRuns`, `changes` and `agents` folders and the tasks screen. Daemon and app typecheck and Biome are clean. Read from GitHub: the deploy of `f154f165a` and the four workflows of a commit in another repository, with the same jobs as its site. The journal is read in 2 ms. An independent review had 12 findings, all fixed.
+**Not checked:** the running app, which gets this once the branch is in `next`, a real failure that wakes an agent, and a push on a real GitLab.
+
 ## Review
 
 Two independent reviewers read the daemon and the card. All 25 findings are fixed. What the fixes settled:

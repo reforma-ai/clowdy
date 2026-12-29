@@ -20,7 +20,7 @@ interface GitDirs {
     common: string;
 }
 
-async function gitDirsOf(cwd: string): Promise<GitDirs | undefined> {
+export async function gitDirsOf(cwd: string): Promise<GitDirs | undefined> {
     const fast = await resolveGitDirsFast(cwd);
     if (fast) return { gitDir: fast.gitDir, common: fast.commonDir };
 

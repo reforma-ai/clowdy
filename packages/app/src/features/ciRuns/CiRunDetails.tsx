@@ -92,7 +92,7 @@ function ciSummary(run: CiRun): string {
     }
 }
 
-/** The same words in their colour. Of a pull request that is merged it says first that the runs are of the merge. */
+/** The same words in their colour. First it says what started the runs when that was a merge or a push. */
 export function CiRunSummary({
     run,
     withoutMerge,
@@ -103,11 +103,15 @@ export function CiRunSummary({
     withoutMerge?: boolean;
     className?: string;
 }) {
+    const cause = run.afterMerge
+        ? !withoutMerge && m.desktop_ci_after_merge()
+        : run.afterPush && m.desktop_ci_after_push({ branch: run.afterPush });
+
     return (
         <Text variant="xs" color={run.state === 'failed' ? 'danger' : 'secondary'} className={className}>
-            {run.afterMerge && !withoutMerge && (
-                <Text variant="xs" color="secondary" className={styles.afterMerge}>
-                    {m.desktop_ci_after_merge()}{' '}
+            {cause && (
+                <Text variant="xs" color="secondary" className={styles.cause} data-push={!run.afterMerge || undefined}>
+                    {cause}{' '}
                 </Text>
             )}
             {ciSummary(run)}

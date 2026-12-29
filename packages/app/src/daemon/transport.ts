@@ -232,6 +232,8 @@ export interface Transport {
     subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
     /** Reconnects dropped sockets and probes active ones after sleep or a network change. */
     wake?: () => void;
+    /** The device refused the feed's connection: neither `wake` nor `subscribe` brings it back, only a new address or token does. */
+    readonly feedStopped?: boolean;
     /** Updates the in-memory bearer token without dropping open sockets. */
     setToken?: (token: string) => void;
     /** Updates the target daemon address and bearer token after a move or restart. */
