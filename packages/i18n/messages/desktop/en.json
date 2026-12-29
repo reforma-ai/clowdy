@@ -2882,6 +2882,7 @@
     "desktop_settings_archive_unreadable_option": "The saved choice could not be read, so no chat is deleted. Pick a choice to replace it.",
     "desktop_settings_archive_retention_desc": "Archived chats and their files are deleted for good, but worktrees and branches stay",
     "desktop_settings_archive_retention_shared_desc": "Archived chats and their files are deleted for good on all your devices. Worktrees and branches stay.",
+    "desktop_settings_preference_not_synced": "A setting is too large to sync, so it stays on this device",
     "desktop_settings_task_retention_title": "Task retention and storage",
     "desktop_settings_task_retention_archive": "Archive closed tasks",
     "desktop_settings_task_retention_archive_detail": "Starts when a task moves to Done or Canceled",

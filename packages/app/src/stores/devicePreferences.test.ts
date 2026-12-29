@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 import { observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, expect, type Mock, test, vi } from 'vitest';
 
@@ -15,7 +16,7 @@ import type { CommandInput } from '../daemon/transport';
 
 const MINE = { connectionId: 'cloud', machineId: 'm_server' };
 const SHARED = { connectionId: 'cloud', machineId: 'm_shared' };
-const PROFILE = { grill: true, review: 'off', delivery: { mode: 'keep' } } as never;
+const PROFILE = { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe')), grill: true };
 
 let root: RootStore;
 let mac: FixtureTransport;
@@ -99,7 +100,9 @@ test('a choice goes to every connected device of the person, and to one that con
     arrives('devices-pull-request-attribution', false);
     arrives('devices-branch-prefix', 'max');
     arrives('devices-delegation', { review: [] });
-    await vi.waitFor(() => expect(sent(mac, 'settings.setDelegation')).toHaveLength(1));
+    await vi.waitFor(() =>
+        expect(sent(mac, 'settings.takePreferences')).toMatchObject([{ delegation: { review: [] } }])
+    );
     await vi.waitFor(async () => expect((await mac.getArchiveRetention()).value).toBe(7));
     expect(sent(mac, 'settings.setWorktreeStart')).toHaveLength(1);
     expect(branchPrefix.value).toBe('max');
@@ -109,7 +112,7 @@ test('a choice goes to every connected device of the person, and to one that con
         const { m_server: server } = servers;
         expect(sent(server!, 'settings.setWorktreeStart')).toMatchObject([{ value: 'base' }]);
         expect(sent(server!, 'settings.setBranchPrefix')).toMatchObject([{ prefix: 'max' }]);
-        expect(sent(server!, 'settings.setDelegation')).toMatchObject([{ settings: { review: [] } }]);
+        expect((await server!.getRootSnapshot()).delegation).toEqual({ review: [] });
         expect((await server!.getArchiveRetention()).value).toBe(7);
         expect((await server!.getGitAutoSync()).enabled).toBe(false);
         expect((await server!.getPullRequestAttribution()).enabled).toBe(false);
@@ -127,24 +130,34 @@ test('a device of someone else keeps its settings', async () => {
     expect(sent(servers.m_shared!, 'settings.setWorktreeStart')).toEqual([]);
 });
 
-test('permissions stay on their device', async () => {
+test('permissions stay on their device, also when the window has not heard of the latest', async () => {
     await root.openEnrolledDaemon(MINE);
-    const server = root.ownSessions.find(({ daemonId }) => daemonId !== 'local')!;
-    server.setAutopilotProfiles({ safe: { ...(PROFILE as object), permissions: 'ask' } } as never);
+    const server = servers.m_server!;
+    // Another client of the person made it stricter, and the feed of this window is behind.
+    await server.command({
+        type: 'settings.setAutopilotProfiles',
+        requestId: 'elsewhere',
+        profiles: { safe: { ...PROFILE, permissions: 'ask' } } as never,
+    });
+    const session = root.ownSessions.find(({ daemonId }) => daemonId !== 'local')!;
+    session.setAutopilotProfiles({ safe: { ...PROFILE, permissions: 'full' } } as never);
     start();
     preferences.choose(
         'autopilotProfiles',
-        { safe: { ...(PROFILE as object), grill: false, permissions: 'full' } } as never,
+        { safe: { ...PROFILE, grill: false, permissions: 'full' } } as never,
         root.primarySession
     );
     expect(localStorage.getItem('clowdy:devices-autopilot-profiles')).not.toContain('permissions');
+    await vi.waitFor(async () =>
+        expect((await server.getRootSnapshot()).autopilotProfiles).toMatchObject({
+            safe: { grill: false, permissions: 'ask' },
+        })
+    );
     await vi.waitFor(() =>
-        expect(sent(servers.m_server!, 'settings.setAutopilotProfiles')).toMatchObject([
-            { profiles: { safe: { grill: false, permissions: 'ask' } } },
-        ])
+        expect(session.autopilotProfiles).toMatchObject({ safe: { grill: false, permissions: 'ask' } })
     );
     // The device it was chosen on has it already.
-    expect(sent(mac, 'settings.setAutopilotProfiles')).toEqual([]);
+    expect(sent(mac, 'settings.takePreferences')).toEqual([]);
 });
 
 test('a refusal does not hold back the rest, and is tried again with the next choice', async () => {
@@ -173,4 +186,11 @@ test('without an account in sync every device keeps its own', async () => {
     arrives('devices-worktree-start', 'base');
     await settle();
     expect(sent(mac, 'settings.setWorktreeStart')).toEqual([]);
+});
+
+test('an Autopilot profile saved in the app becomes the choice for every device', async () => {
+    await root.saveAutopilotProfiles({ safe: PROFILE });
+    expect(JSON.parse(localStorage.getItem('clowdy:devices-autopilot-profiles')!)).toMatchObject({
+        safe: { grill: true },
+    });
 });

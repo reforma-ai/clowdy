@@ -2883,6 +2883,7 @@
     "desktop_settings_archive_unreadable_option": "No se pudo leer la opción guardada. Elige otra opción para activar la eliminación de chats.",
     "desktop_settings_archive_retention_desc": "Los chats archivados y sus archivos se eliminan definitivamente. Se conservan los Worktrees y las ramas.",
     "desktop_settings_archive_retention_shared_desc": "Los chats archivados y sus archivos se eliminan definitivamente en todos tus dispositivos. Se conservan los Worktrees y las ramas.",
+    "desktop_settings_preference_not_synced": "Un ajuste es demasiado grande para sincronizarlo y se queda en este dispositivo",
     "desktop_settings_task_retention_title": "Conservación y almacenamiento de tareas",
     "desktop_settings_task_retention_archive": "Archivar tareas cerradas",
     "desktop_settings_task_retention_archive_detail": "El plazo empieza cuando una tarea se completa o se cancela",

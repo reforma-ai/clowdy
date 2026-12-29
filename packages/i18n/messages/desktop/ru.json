@@ -2956,6 +2956,7 @@
     "desktop_settings_archive_unreadable_option": "Не удалось прочитать сохранённую настройку. Чаты не удаляются. Выберите новый вариант.",
     "desktop_settings_archive_retention_desc": "Архивные чаты и их файлы удаляются безвозвратно. Worktrees и ветки сохраняются.",
     "desktop_settings_archive_retention_shared_desc": "Архивные чаты и их файлы удаляются безвозвратно на всех ваших устройствах. Worktrees и ветки сохраняются.",
+    "desktop_settings_preference_not_synced": "Настройка слишком большая для синхронизации, поэтому остаётся на этом устройстве",
     "desktop_settings_task_retention_title": "Хранение задач и вложений",
     "desktop_settings_task_retention_archive": "Архивировать закрытые задачи",
     "desktop_settings_task_retention_archive_detail": "Срок начинается с перехода задачи в статус «Готово» или «Отменено»",

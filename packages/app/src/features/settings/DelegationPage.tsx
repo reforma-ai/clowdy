@@ -21,6 +21,7 @@ import {
     isLegacyDelegationRole,
     removeDelegationRole,
 } from '@clowdy/protocol';
+import { toJS } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -409,6 +410,16 @@ export const DelegationPage = observer(function DelegationPage() {
             live = false;
         };
     }, [transport]);
+
+    // The account's settings reach the device while the page is open. An edit under way is newer.
+    const delivered = root.sessionForTransport(transport)?.delegation;
+    useEffect(() => {
+        if (!delivered || !current.current || current.current !== confirmed.current) return;
+        const taken = toJS(delivered);
+        current.current = taken;
+        confirmed.current = taken;
+        setSettings(taken);
+    }, [delivered]);
 
     useEffect(() => {
         if (!settings) return;

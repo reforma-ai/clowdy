@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { autorun, observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
 import { BackendRequestError } from '../features/backends/backendsStore';
@@ -16,19 +17,23 @@ import type { Backends } from '../features/backends/backendsStore';
 function account(values: Record<string, unknown> = {}) {
     const server = {
         values,
+        revision: 1,
+        refuses: undefined as ((values: Record<string, unknown>) => boolean) | undefined,
         failure: undefined as number | undefined,
         changes: [] as BackendPreferencesChange[],
         hold: undefined as Promise<void> | undefined,
     };
     const request = vi.fn(async (_id: string, method: string, _path: string, body?: BackendPreferencesChange) => {
         if (server.failure !== undefined) throw new BackendRequestError('refused', server.failure);
-        const answer = (): BackendPreferences => structuredClone({ values: server.values, revision: 1 });
+        const answer = (): BackendPreferences => structuredClone({ values: server.values, revision: server.revision });
         if (method === 'GET') {
             const read = answer();
             await server.hold;
             return read;
         }
+        if (server.refuses?.(body!.values)) throw new BackendRequestError('refused', 400);
         server.changes.push(body!);
+        server.revision++;
         server.values = body!.onlyIfUnset
             ? { ...body!.values, ...server.values }
             : { ...server.values, ...body!.values };
@@ -37,18 +42,28 @@ function account(values: Record<string, unknown> = {}) {
     return { server, request };
 }
 
-function backendsOf(request: unknown, userId = 'max'): Backends {
-    return {
+type Connection = { id: string; backendId: string; status: string; user: { id: string; name: string } };
+const connection = (backendId = 'backend', userId = 'max', status = 'connected'): Connection => ({
+    id: backendId,
+    backendId,
+    status,
+    user: { id: userId, name: 'Max' },
+});
+function backendsOf(request: unknown, connections: Connection[]): Backends {
+    return observable({
         loaded: true,
-        activeRemote: { id: 'cloud', backendId: 'backend', status: 'connected', user: { id: userId, name: 'Max' } },
+        connections,
+        get activeRemote() {
+            return this.connections.find(({ status }) => status === 'connected');
+        },
         request,
-    } as unknown as Backends;
+    }) as unknown as Backends;
 }
 
 const stops: (() => void)[] = [];
-function start(request: unknown, userId?: string) {
+function start(request: unknown, userId?: string, backends = backendsOf(request, [connection('backend', userId)])) {
     const preferences = new AccountPreferences();
-    stops.push(preferences.start(backendsOf(request, userId)));
+    stops.push(preferences.start(backends));
     return preferences;
 }
 const stop = () => {
@@ -159,10 +174,10 @@ test('an older backend and a refused choice leave each device its own', async ()
     server.failure = undefined;
     await preferences.sync();
     expect(preferences.syncedAccount).toBe('backend:max');
-    server.failure = 400;
+    server.refuses = () => true;
     setLocaleChoice('ru');
     await vi.advanceTimersByTimeAsync(400);
-    server.failure = undefined;
+    server.refuses = undefined;
     server.changes = [];
     // The refused one no longer holds the rest back.
     closeWithLastTab.setEnabled(true);
@@ -195,4 +210,109 @@ test('another window of the app shows the change at once', () => {
 test('the look of the window stays on its device: colors, the Space switcher and the side rails', () => {
     const names = followedPreferences().map(({ name }) => name);
     for (const own of ['theme', 'space-switcher-mode', 'side-panel-labels']) expect(names).not.toContain(own);
+});
+
+test('an account that is away is waited for, and another signed in to does not take its place', async () => {
+    const mine = account({ 'close-panel-with-last-tab': true });
+    const cloud = account({ 'close-panel-with-last-tab': true, locale: 'ru' });
+    const request = (id: string, ...rest: [string, string, BackendPreferencesChange?]) =>
+        (id === 'mine' ? mine : cloud).request(id, ...rest);
+    const backends = backendsOf(request, [connection('mine'), connection('cloud')]);
+    const preferences = start(request, undefined, backends);
+    await preferences.sync();
+    expect(preferences.syncedAccount).toBe('mine:max');
+    const set = (index: number, status: string) =>
+        runInAction(() => {
+            (backends.connections[index] as { status: string }).status = status;
+        });
+
+    set(0, 'unreachable');
+    expect(preferences.isSynced).toBe(false);
+    closeWithLastTab.setEnabled(false);
+    await vi.advanceTimersByTimeAsync(1000);
+    expect(cloud.request).not.toHaveBeenCalled();
+    set(0, 'starting');
+    await preferences.sync();
+    expect(cloud.request).not.toHaveBeenCalled();
+
+    set(0, 'connected');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(preferences.isSynced).toBe(true);
+    expect(mine.server.values['close-panel-with-last-tab']).toBe(false);
+
+    // Signed out of it, the person means the other one.
+    set(0, 'signedOut');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(preferences.syncedAccount).toBe('cloud:max');
+    expect(getLocaleChoice()).toBe('ru');
+});
+
+test('a choice the account refuses stays here, and the ones sent with it arrive', async () => {
+    const { server, request } = account({ 'close-panel-with-last-tab': true, 'new-chat-engine': 'claude' });
+    const preferences = start(request);
+    await preferences.sync();
+    server.refuses = values => 'close-panel-with-last-tab' in values;
+    closeWithLastTab.setEnabled(false);
+    newChatDefaults.setEngine('codex');
+    await vi.advanceTimersByTimeAsync(400);
+    expect(server.values).toMatchObject({ 'close-panel-with-last-tab': true, 'new-chat-engine': 'codex' });
+    await preferences.sync();
+    expect(closeWithLastTab.enabled).toBe(false);
+
+    server.refuses = undefined;
+    closeWithLastTab.setEnabled(true);
+    closeWithLastTab.setEnabled(false);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(server.values['close-panel-with-last-tab']).toBe(false);
+});
+
+test('a refused first choice does not keep the device out of sync', async () => {
+    const { server, request } = account();
+    server.refuses = values => 'close-panel-with-last-tab' in values;
+    closeWithLastTab.setEnabled(false);
+    newChatDefaults.setEngine('codex');
+    const preferences = start(request);
+    await preferences.sync();
+    expect(preferences.isSynced).toBe(true);
+    expect(server.values).toMatchObject({ 'new-chat-engine': 'codex' });
+});
+
+test('after an older backend learns to keep preferences, a device still only fills the gaps', async () => {
+    const { server, request } = account({ 'close-panel-with-last-tab': true });
+    server.failure = 404;
+    const preferences = start(request);
+    await preferences.sync();
+    closeWithLastTab.setEnabled(false);
+    await vi.advanceTimersByTimeAsync(400);
+    server.failure = undefined;
+    await preferences.sync();
+    expect(server.values['close-panel-with-last-tab']).toBe(true);
+    expect(closeWithLastTab.enabled).toBe(true);
+});
+
+test('an answer older than what another window took is not used', async () => {
+    const { server, request } = account({ 'close-panel-with-last-tab': true });
+    const preferences = start(request);
+    await preferences.sync();
+    let release = () => {};
+    server.hold = new Promise(resolve => {
+        release = resolve;
+    });
+    const reading = preferences.sync();
+    // The other window changes it meanwhile.
+    server.values = { 'close-panel-with-last-tab': false };
+    server.revision = 5;
+    localStorage.setItem('clowdy:close-panel-with-last-tab', 'false');
+    localStorage.setItem(
+        'clowdy:account-preferences',
+        JSON.stringify({ account: 'backend:max', waiting: [], refused: [], revision: 5 })
+    );
+    closeWithLastTab.reload();
+    const seen: boolean[] = [];
+    const stopSeeing = autorun(() => seen.push(closeWithLastTab.enabled));
+    release();
+    server.hold = undefined;
+    await reading;
+    stopSeeing();
+    expect(seen).toEqual([false]);
 });

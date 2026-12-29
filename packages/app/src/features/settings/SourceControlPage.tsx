@@ -8,6 +8,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
+import { reaction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -78,8 +79,11 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
         };
         load();
         window.addEventListener('focus', load);
+        // The account's choice can reach the device while the page is open.
+        const stopFollowing = reaction(() => devicePreferences.delivered, load);
         return () => {
             active = false;
+            stopFollowing();
             window.removeEventListener('focus', load);
         };
     }, [autoSync, transport]);
@@ -248,7 +252,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
     );
 });
 
-/** Settings > Source control: what belongs to the chosen device, and below it the preferences of this window, which hold for every device. */
+/** Settings > Source control: what the chosen device acts on, and below it the preferences of the person that only the app uses. */
 export const SourceControlPage = observer(function SourceControlPage() {
     return (
         <SettingsLayout.Page>

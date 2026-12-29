@@ -584,6 +584,7 @@ describe('ordinary workspace command admission', () => {
             { requestId: 'set-memory-val', type: 'settings.setMemory', enabled: true },
             { requestId: 'set-wt-start-1', type: 'settings.setWorktreeStart', value: 'base' },
             { requestId: 'set-autopilot1', type: 'settings.setAutopilotProfiles', profiles: {} },
+            { requestId: 'take-preferences', type: 'settings.takePreferences', autopilotProfiles: {} },
         ]) {
             const raw = JSON.stringify(cmd);
             expect(validateBackendWorkspaceJsonBody('workspace-command', raw, true)).toEqual({

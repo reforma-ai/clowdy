@@ -1206,6 +1206,31 @@ describe('granular Autopilot policies', () => {
         ]);
     });
 
+    test("takes the person's profiles and roles, and keeps its own permissions and restrictions", async () => {
+        const { h } = await setup(stopsWith([]));
+        const safe = preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe'));
+        const review = { id: 'review', label: 'Review', description: 'Reads' };
+        h.ok('settings.setAutopilotProfiles', { profiles: { safe: { ...safe, grill: true, permissions: 'ask' } } });
+        h.ok('settings.setDelegation', { settings: { profiles: [{ ...review, deny: { claude: ['shell'] } }] } });
+
+        h.ok('settings.takePreferences', {
+            autopilotProfiles: { safe: { ...safe, grill: false, permissions: 'full' } },
+            delegation: { reduceUsageAt: 70, profiles: [review] },
+        });
+        const snapshot = rootSnapshot(h.daemon.services.store);
+        expect(snapshot.autopilotProfiles?.safe).toMatchObject({ grill: false, permissions: 'ask' });
+        expect(snapshot.delegation).toEqual({
+            reduceUsageAt: 70,
+            profiles: [{ ...review, deny: { claude: ['shell'] } }],
+        });
+        // One of the two leaves the other as it is.
+        h.ok('settings.takePreferences', { delegation: {} });
+        expect(rootSnapshot(h.daemon.services.store).autopilotProfiles?.safe).toMatchObject({
+            grill: false,
+            permissions: 'ask',
+        });
+    });
+
     test('persists settings.setAutopilotProfiles in daemon snapshot and applies them to new chat runs', async () => {
         const seen: Array<{ permissionPreset?: string; hasApprove: boolean }> = [];
         const { h, project } = await setup(

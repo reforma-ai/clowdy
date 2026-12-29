@@ -45,15 +45,16 @@ interface DevicePreference<T> {
     read: (root: RootStore, session: DaemonSession) => Promise<T | undefined> | T | undefined;
     /** Throws when the device does not take it. */
     write: (root: RootStore, session: DaemonSession, value: T) => Promise<unknown>;
-    /** The value as this device should have it. */
-    fit?: (value: T, own: T | undefined) => T;
+    /** The daemon puts it together with what it has, so it is sent without a look at that. */
+    isMerged?: boolean;
     /** The part that may leave the device. */
     share?: (value: T) => T;
 }
 
-async function command(root: RootStore, session: DaemonSession, input: CommandInput): Promise<void> {
+async function command(root: RootStore, session: DaemonSession, input: CommandInput): Promise<unknown> {
     const result = await root.commandFor(session.gatedTransport, input);
     if (!result.ok) throw new Error(result.error.message);
+    return result.data;
 }
 
 const levelsOf = (profiles: Profiles) => Object.keys(profiles) as AutopilotLevel[];
@@ -68,36 +69,30 @@ export function withoutPermissions(profiles: Profiles): Profiles {
     return shared;
 }
 
-/** The account's profiles with the permissions this device has. */
-export function withOwnPermissions(profiles: Profiles, own: Profiles = {}): Profiles {
-    const fitted: Profiles = { ...own };
-    for (const level of levelsOf(profiles)) {
-        const { permissions: _, ...rest } = profiles[level]!;
-        const permissions = own[level]?.permissions;
-        fitted[level] = { ...rest, ...(permissions !== undefined && { permissions }) };
-    }
-    return fitted;
-}
-
 const PREFERENCES: { [K in Name]: DevicePreference<DevicePreferenceValues[K]> } = {
     delegation: {
         key: 'clowdy:devices-delegation',
         unset: {},
         read: (_root, session) => toJS(session.delegation),
-        write: async (root, session, settings) => {
-            await command(root, session, { type: 'settings.setDelegation', settings });
-            session.setDelegation(settings);
+        write: async (root, session, delegation) => {
+            const taken = (await command(root, session, { type: 'settings.takePreferences', delegation })) as {
+                delegation?: DelegationSettings;
+            };
+            session.setDelegation(taken.delegation ?? delegation);
         },
+        isMerged: true,
     },
     autopilotProfiles: {
         key: 'clowdy:devices-autopilot-profiles',
         unset: {},
         read: (_root, session) => toJS(session.autopilotProfiles),
-        write: async (root, session, profiles) => {
-            await command(root, session, { type: 'settings.setAutopilotProfiles', profiles });
-            session.setAutopilotProfiles(profiles);
+        write: async (root, session, autopilotProfiles) => {
+            const taken = (await command(root, session, { type: 'settings.takePreferences', autopilotProfiles })) as {
+                autopilotProfiles?: Profiles;
+            };
+            if (taken.autopilotProfiles) session.setAutopilotProfiles(taken.autopilotProfiles);
         },
-        fit: withOwnPermissions,
+        isMerged: true,
         share: withoutPermissions,
     },
     worktreeStart: {
@@ -156,10 +151,12 @@ const preferenceOf = (name: Name) => PREFERENCES[name] as DevicePreference<unkno
  */
 export class DevicePreferences {
     values: { [K in Name]?: DevicePreferenceValues[K] } = {};
+    /** Counts what devices took from the account: a view that asks its device by itself asks again. */
+    delivered = 0;
     readonly #account: Pick<AccountPreferences, 'isSynced' | 'syncedAccount' | 'sync'>;
     /** What each device took since the app started: one that drops and comes back is not asked again, and one changed by hand is not fought with. */
     readonly #taken = new Map<string, Map<Name, unknown>>();
-    readonly #working = new Set<string>();
+    readonly #working = new Set<DaemonSession>();
     /** The account this computer has given its choices to. */
     #offeredTo: string | undefined;
     #root: RootStore | undefined;
@@ -230,8 +227,8 @@ export class DevicePreferences {
     /** One device at a time takes one value at a time, always the latest. What it refuses waits for its next connection or the next choice. */
     async #deliverTo(session: DaemonSession): Promise<void> {
         const { daemonId } = session;
-        if (this.#working.has(daemonId)) return;
-        this.#working.add(daemonId);
+        if (this.#working.has(session)) return;
+        this.#working.add(session);
         const refused = new Map<Name, unknown>();
         try {
             for (;;) {
@@ -245,18 +242,22 @@ export class DevicePreferences {
                 if (!name) return;
 
                 const value = toJS(this.values[name]);
-                const { read, write, fit } = preferenceOf(name);
+                const { read, write, isMerged } = preferenceOf(name);
                 try {
-                    const own = await Promise.resolve(read(root, session)).catch(() => undefined);
-                    const fitted = fit ? fit(value, own) : value;
-                    if (own === undefined || !isSame(own, fitted)) await write(root, session, fitted);
+                    const own = isMerged
+                        ? undefined
+                        : await Promise.resolve(read(root, session)).catch(() => undefined);
+                    if (own === undefined || !isSame(own, value)) await write(root, session, value);
                     this.#took(session, name, value);
+                    runInAction(() => {
+                        this.delivered++;
+                    });
                 } catch {
                     refused.set(name, value);
                 }
             }
         } finally {
-            this.#working.delete(daemonId);
+            this.#working.delete(session);
         }
     }
 

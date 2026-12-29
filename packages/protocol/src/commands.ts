@@ -15,6 +15,7 @@ import {
 } from './domain';
 import { MCP_SERVER_NAME, MCP_TRANSPORTS, RESERVED_MCP_SERVER_NAME } from './mcp';
 
+import type { AutopilotLevelProfiles } from './domain';
 import type { MessageDescriptor } from './messages';
 
 export { MCP_SERVER_NAME };
@@ -542,6 +543,40 @@ export function deniedClaudeTools(deny: ToolDenyRecord | undefined): string[] {
         for (const tool of category.tools) names.add(tool);
     }
     return [...names].sort();
+}
+
+/**
+ * The delegation settings of the person's account as a device takes them. What a role is denied on the device stays denied there: a choice made elsewhere can add
+ * a restriction and never lifts one.
+ */
+export function takeDelegation(own: DelegationSettings, shared: DelegationSettings): DelegationSettings {
+    const profiles = [...(shared.profiles ?? [])];
+    for (const { id, deny } of own.profiles ?? []) {
+        if (!deny) continue;
+        const index = profiles.findIndex(profile => profile.id === id);
+        const builtin = BUILTIN_DELEGATION_ROLES.find(role => role.id === id);
+        // A role of the person's own that the account does not have is gone, and its restriction with it.
+        const profile = profiles[index] ?? (builtin && { id, label: builtin.label, description: builtin.description });
+        if (!profile) continue;
+        const taken = { ...profile, deny: mergeToolDeny(deny, profile.deny) as DelegationToolDeny };
+        if (index >= 0) profiles[index] = taken;
+        else profiles.push(taken);
+    }
+    return { ...shared, ...(profiles.length > 0 && { profiles }) };
+}
+
+/** The Autopilot profiles of the person's account as a device takes them: what an agent may do without asking is the device's own, whatever comes with them. */
+export function takeAutopilotProfiles(
+    own: Partial<AutopilotLevelProfiles>,
+    shared: Partial<AutopilotLevelProfiles>
+): Partial<AutopilotLevelProfiles> {
+    const taken = { ...own };
+    for (const level of Object.keys(shared) as (keyof AutopilotLevelProfiles)[]) {
+        const { permissions: _, ...rest } = shared[level]!;
+        const permissions = own[level]?.permissions;
+        taken[level] = { ...rest, ...(permissions !== undefined && { permissions }) };
+    }
+    return taken;
 }
 
 /** The tool names a denial removes: every tool of each denied category, and each denied tool. */
@@ -1331,6 +1366,13 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     z.object({ ...base, type: z.literal('settings.setWorktreeStart'), value: z.enum(['checkout', 'base']) }),
     z.object({ ...base, type: z.literal('settings.setAutopilotProfiles'), profiles: autopilotLevelProfilesSchema }),
+    /** Takes the person's choices from their account. The daemon keeps its own permissions and restrictions (`takeAutopilotProfiles`, `takeDelegation`). */
+    z.object({
+        ...base,
+        type: z.literal('settings.takePreferences'),
+        delegation: delegationSettingsSchema.optional(),
+        autopilotProfiles: autopilotLevelProfilesSchema.optional(),
+    }),
 
     /* Skills */
     /** Switches a user skill on or off for every run. `name` is the entry's name from `GET /v1/skills` (`user:deploy`). */

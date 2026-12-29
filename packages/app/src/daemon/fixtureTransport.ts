@@ -35,6 +35,8 @@ import {
     STOPPED_TOOL,
     syncedComposerDocHasContent,
     syncedComposerDocText,
+    takeAutopilotProfiles,
+    takeDelegation,
     turnScopeTrees,
     worktreeNamesUpdateSchema,
     writesCommitMessages,
@@ -5072,6 +5074,17 @@ export class FixtureTransport implements Transport {
                     })
                 );
                 return ok({ profiles: structuredClone(this.#autopilotProfiles) });
+            case 'settings.takePreferences': {
+                if (command.delegation) this.#delegation = takeDelegation(this.#delegation, command.delegation);
+                if (command.autopilotProfiles)
+                    this.#autopilotProfiles = normalizeAutopilotProfiles(
+                        takeAutopilotProfiles(this.#autopilotProfiles, command.autopilotProfiles)
+                    );
+                return ok({
+                    ...(command.delegation && { delegation: structuredClone(this.#delegation) }),
+                    ...(command.autopilotProfiles && { autopilotProfiles: structuredClone(this.#autopilotProfiles) }),
+                });
+            }
             case 'settings.setBranchPrefix':
                 return ok({ prefix: branchPrefixOf(command.prefix) });
             case 'settings.setMemory':

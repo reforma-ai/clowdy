@@ -51,6 +51,8 @@ export function ArchiveRetentionRow() {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string>();
 
+    // The account's choice can reach the device while the row is shown.
+    const { delivered } = devicePreferences;
     useEffect(() => {
         let cancelled = false;
         void transport.getArchiveRetention().then(
@@ -66,7 +68,7 @@ export function ArchiveRetentionRow() {
         return () => {
             cancelled = true;
         };
-    }, [transport]);
+    }, [transport, delivered]);
 
     /** Stores the choice and shows the one the daemon answers with. Throws when the daemon refuses. */
     async function save(next: ArchiveRetention) {

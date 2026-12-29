@@ -89,7 +89,11 @@ export async function initLocale(): Promise<void> {
 }
 
 // Every start writes the language in use, so a kept `system` may be no choice: it is not offered to an account that has none.
-followPreferences([LOCALE_KEY], () => setLocaleChoice(readStoredLocale() ?? 'system'), {
-    isText: true,
-    isOffered: value => value !== 'system',
-});
+followPreferences(
+    [LOCALE_KEY],
+    () => {
+        const next = readStoredLocale() ?? 'system';
+        if (next !== getLocaleChoice()) setLocaleChoice(next);
+    },
+    { isText: true, isOffered: value => value !== 'system' }
+);

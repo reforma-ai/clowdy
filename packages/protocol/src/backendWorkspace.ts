@@ -121,6 +121,8 @@ const OWNER_COMMAND_2 = { access: 'owner', since: 2 } as const;
 const MEMBER_COMMAND_2 = { access: 'member', since: 2 } as const;
 /** Admitted since contract revision 3. */
 const OWNER_COMMAND_3 = { access: 'owner', since: 3 } as const;
+/** Admitted since contract revision 4. */
+const OWNER_COMMAND_4 = { access: 'owner', since: 4 } as const;
 const localOnlyCommand = (reason: string) => ({ access: 'local-only', reason }) as const;
 
 const RETIRED_TASKS_REASON = 'Tasks are managed by the collaboration backend';
@@ -216,6 +218,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'settings.setMemory': OWNER_COMMAND_2,
     'settings.setWorktreeStart': OWNER_COMMAND_2,
     'settings.setAutopilotProfiles': OWNER_COMMAND_2,
+    'settings.takePreferences': OWNER_COMMAND_4,
 
     // Skills
     'skills.setEnabled': OWNER_COMMAND,

@@ -1,7 +1,10 @@
+import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, reaction, runInAction } from 'mobx';
 
 import { accountKey } from '../features/backends/backendCache';
 import { BackendRequestError } from '../features/backends/backendsStore';
+import { isConnected } from '../features/backends/backendsView';
 import { personalHomeOf } from '../features/memory/memoryDelivery';
 import {
     chosenPreference,
@@ -29,14 +32,23 @@ interface AccountState {
     account?: string;
     /** Names chosen here that the account does not have yet. */
     waiting: string[];
+    /** Names chosen here that the account refused. The choice stays on this device, and the next one of that name is sent again. */
+    refused: string[];
+    /** The latest state of the account that was taken here. */
+    revision?: number;
 }
 
 function readState(): AccountState {
     const stored = readStored(browserStorage(), STATE_KEY);
-    const { account, waiting } = (stored && typeof stored === 'object' ? stored : {}) as Partial<AccountState>;
+    const { account, waiting, refused, revision } = (
+        stored && typeof stored === 'object' ? stored : {}
+    ) as Partial<AccountState>;
+    const names = (value: unknown) => (Array.isArray(value) ? value.filter(name => typeof name === 'string') : []);
     return {
         ...(typeof account === 'string' && { account }),
-        waiting: Array.isArray(waiting) ? waiting.filter(name => typeof name === 'string') : [],
+        waiting: names(waiting),
+        refused: names(refused),
+        ...(typeof revision === 'number' && { revision }),
     };
 }
 
@@ -54,10 +66,17 @@ function sorted(value: unknown): unknown {
     );
 }
 
+/** The account will never take what it was sent: it is not a preference it knows how to keep, or there is no room for it. */
+const isRefusal = (error: unknown) =>
+    error instanceof BackendRequestError && (error.status === 400 || error.status === 413);
+
 /**
  * Keeps the followed preferences (`followedPreferences.ts`) the same on every device of the account. The latest choice of each wins. The first device gives the
  * account the choices it has, and the next ones take them. A choice the account could not be told of waits, also over a restart. An older backend answers 404:
  * every device then keeps its own.
+ *
+ * A person can be signed in to several backends. The account stays the one the preferences are of until they sign out of it: while it is away nothing is taken from
+ * another, whose older values would replace them on every device.
  */
 export class AccountPreferences {
     /** The account whose preferences this device has read since it started. */
@@ -65,6 +84,8 @@ export class AccountPreferences {
     #backends: Backends | undefined;
     #running: Promise<void> | undefined;
     #again = false;
+    /** Names chosen since the last request to an account that was not asked before. */
+    readonly #chosenMeanwhile = new Set<string>();
     #timer: ReturnType<typeof setTimeout> | undefined;
 
     constructor() {
@@ -73,8 +94,8 @@ export class AccountPreferences {
 
     /** The account in use is the one whose preferences are here. */
     get isSynced(): boolean {
-        const home = this.syncedAccount !== undefined && this.#backends && personalHomeOf(this.#backends);
-        return Boolean(home) && accountOf(home as BackendConnection) === this.syncedAccount;
+        const home = this.syncedAccount === undefined ? undefined : this.#home();
+        return home !== undefined && accountOf(home) === this.syncedAccount;
     }
 
     start(backends: Backends): () => void {
@@ -90,7 +111,7 @@ export class AccountPreferences {
             onPreferenceChosen(preference => this.#chosen(preference)),
             reaction(
                 () => {
-                    const home = personalHomeOf(backends);
+                    const home = this.#home();
                     return home && accountOf(home);
                 },
                 account => {
@@ -119,16 +140,15 @@ export class AccountPreferences {
         }
 
         const run = async () => {
-            try {
-                do {
-                    this.#again = false;
+            do {
+                this.#again = false;
+                try {
                     await this.#syncOnce();
-                } while (this.#again);
-            } catch {
-                // Out of reach or refused: the window's next read tries again.
-            } finally {
-                this.#running = undefined;
-            }
+                } catch {
+                    // Out of reach: the window's next read tries again.
+                }
+            } while (this.#again);
+            this.#running = undefined;
         };
 
         this.#running = run();
@@ -136,57 +156,124 @@ export class AccountPreferences {
         return this.#running;
     }
 
+    /** The connection to the account of the preferences, while it answers. */
+    #home(): BackendConnection | undefined {
+        const backends = this.#backends;
+        // One that is starting may be the account's: which it is shows in a moment.
+        if (!backends?.loaded || backends.connections.some(({ status }) => status === 'starting')) return undefined;
+        const { account } = readState();
+        if (account !== undefined) {
+            const kept = backends.connections.find(connection => accountOf(connection) === account);
+            if (kept && isConnected(kept)) return kept;
+            // Away, or out of reach before it said whose it is.
+            if (backends.connections.some(each => each.status === 'unreachable' && (each === kept || !accountOf(each))))
+                return undefined;
+        }
+        return personalHomeOf(backends);
+    }
+
     #chosen({ name }: FollowedPreference): void {
+        this.#chosenMeanwhile.add(name);
         const state = readState();
         // Without an account so far, the first sync offers every choice made here.
         if (!state.account) return;
-        if (!state.waiting.includes(name)) writeState({ ...state, waiting: [...state.waiting, name] });
+        writeState({
+            ...state,
+            waiting: [...new Set([...state.waiting, name])],
+            refused: state.refused.filter(each => each !== name),
+        });
 
         clearTimeout(this.#timer);
         this.#timer = setTimeout(() => void this.sync(), SEND_DELAY_MS);
     }
 
     async #syncOnce(): Promise<void> {
-        const home = this.#backends && personalHomeOf(this.#backends);
+        const home = this.#home();
         const account = home && accountOf(home);
         if (!home || !account) return;
 
-        // What waits for another account is not this one's to have.
-        if (readState().account !== account) writeState({ account, waiting: [] });
-
         const byName = new Map(followedPreferences().map(preference => [preference.name, preference]));
-        const { waiting } = readState();
-        const sent = this.#valuesOf(waiting, byName);
-        const names = Object.keys(sent);
-        // One whose choice is gone from this device has nothing to say.
-        this.#settle(waiting.filter(name => byName.has(name) && !Object.hasOwn(sent, name)));
-        let answer: BackendPreferences;
-        try {
-            answer = await this.#ask(home, names.length > 0 ? { values: sent } : undefined);
-        } catch (error) {
-            // The account will never take these, so they must not hold back the others.
-            if (names.length > 0 && error instanceof BackendRequestError && error.status === 400) this.#settle(names);
-            throw error;
-        }
+        const before = readState();
+        // What waits for another account is not this one's to have.
+        const isKnown = before.account === account;
+        const sent = isKnown ? this.#valuesOf(before.waiting, byName) : {};
+        this.#chosenMeanwhile.clear();
+        const { answer, refused } = await this.#send(home, sent);
         if (!this.#isStill(account)) return;
-        // One chosen again meanwhile still waits.
-        this.#settle(names.filter(name => isSame(chosenPreference(byName.get(name)!), sent[name])));
+
+        const state = readState();
+        if (state.account !== account) {
+            // Kept only now: a backend that cannot keep preferences must still get them as the first ones once it can.
+            writeState({ account, waiting: [...this.#chosenMeanwhile], refused: [], revision: answer.revision });
+        } else if (state.revision !== before.revision && answer.revision < (state.revision ?? 0)) {
+            // Another window took a newer state while this answer was on its way.
+            this.#again = true;
+            return;
+        } else {
+            const isSettled = (name: string) =>
+                Object.hasOwn(sent, name)
+                    ? isSame(chosenPreference(byName.get(name)!), sent[name]) // One chosen again meanwhile still waits.
+                    : byName.has(name) && chosenPreference(byName.get(name)!) === undefined;
+            writeState({
+                account,
+                waiting: state.waiting.filter(name => !isSettled(name)),
+                refused: [...new Set([...state.refused, ...refused.filter(isSettled)])],
+                revision: answer.revision,
+            });
+        }
         this.#take(answer, byName);
 
         const missing = this.#valuesOf(
             [...byName].flatMap(([name, preference]) =>
-                Object.hasOwn(answer.values, name) || !preference.isOffered(chosenPreference(preference)) ? [] : name
+                Object.hasOwn(answer.values, name) ||
+                readState().refused.includes(name) ||
+                !preference.isOffered(chosenPreference(preference))
+                    ? []
+                    : name
             ),
             byName
         );
+        let isRefused = refused.length > 0;
         if (Object.keys(missing).length > 0) {
-            const filled = await this.#ask(home, { values: missing, onlyIfUnset: true });
+            const filled = await this.#send(home, missing, true);
             if (!this.#isStill(account)) return;
-            this.#take(filled, byName);
+            if (filled.refused.length > 0) {
+                const kept = readState();
+                writeState({ ...kept, refused: [...new Set([...kept.refused, ...filled.refused])] });
+                isRefused = true;
+            }
+            this.#take(filled.answer, byName);
         }
+        if (isRefused) toast.warning({ message: m.desktop_settings_preference_not_synced() });
         runInAction(() => {
             this.syncedAccount = account;
         });
+    }
+
+    /** Asks for the preferences, giving `values` first. When they are refused together, each is sent alone, so one does not hold back the others. */
+    async #send(
+        home: BackendConnection,
+        values: Record<string, unknown>,
+        onlyIfUnset = false
+    ): Promise<{ answer: BackendPreferences; refused: string[] }> {
+        const names = Object.keys(values);
+        if (names.length === 0) return { answer: await this.#ask(home), refused: [] };
+        try {
+            const answer = await this.#ask(home, { values, ...(onlyIfUnset && { onlyIfUnset }) });
+            return { answer, refused: [] };
+        } catch (error) {
+            if (!isRefusal(error)) throw error;
+        }
+        if (names.length === 1) return { answer: await this.#ask(home), refused: names };
+
+        const refused: string[] = [];
+        let answer: BackendPreferences | undefined;
+        for (const name of names) {
+            const one = await this.#send(home, { [name]: values[name] }, onlyIfUnset);
+            answer = one.answer;
+            refused.push(...one.refused);
+        }
+        return { answer: answer!, refused };
     }
 
     #ask(home: BackendConnection, change?: BackendPreferencesChange): Promise<BackendPreferences> {
@@ -200,8 +287,8 @@ export class AccountPreferences {
 
     /** The person may have signed out or in to another account while the backend answered. */
     #isStill(account: string): boolean {
-        const home = this.#backends && personalHomeOf(this.#backends);
-        return home !== undefined && accountOf(home) === account && readState().account === account;
+        const home = this.#home();
+        return home !== undefined && accountOf(home) === account;
     }
 
     #valuesOf(names: readonly string[], byName: ReadonlyMap<string, FollowedPreference>): Record<string, unknown> {
@@ -214,17 +301,13 @@ export class AccountPreferences {
         return values;
     }
 
-    #settle(names: readonly string[]): void {
-        const state = readState();
-        writeState({ ...state, waiting: state.waiting.filter(name => !names.includes(name)) });
-    }
-
     #take({ values }: BackendPreferences, byName: ReadonlyMap<string, FollowedPreference>): void {
-        const { waiting } = readState();
+        const { waiting, refused } = readState();
+        const own = new Set([...waiting, ...refused]);
         runInAction(() => {
             for (const [name, value] of Object.entries(values)) {
                 const preference = byName.get(name);
-                if (!preference || waiting.includes(name) || isSame(chosenPreference(preference), value)) continue;
+                if (!preference || own.has(name) || isSame(chosenPreference(preference), value)) continue;
                 takePreference(preference, value);
             }
         });
