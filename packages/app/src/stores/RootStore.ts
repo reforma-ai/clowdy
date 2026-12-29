@@ -5028,7 +5028,7 @@ export class RootStore {
                     const status = this.daemons.entryOf(peer.daemonId)?.status;
                     if (status === 'connected') return;
                     // A device that is reconnecting right now keeps its Spaces for another spell: a flap does not drop them.
-                    if (status === 'connecting' || this.isEnrolledDaemonConnecting(peer.daemonId)) {
+                    if (status === 'connecting' || this.isEnrolledDaemonConnecting(peer.daemonId) || peer.resuming) {
                         peer.offlineStaleTimer = setTimeout(expire, ENROLLED_OFFLINE_STALE_MS);
                         return;
                     }
@@ -5045,9 +5045,9 @@ export class RootStore {
                 if (!resumable) this.activity.dropPeer(peer.daemonId);
             });
         } else if (payload.status === 'connected') {
-            if (this.#resumePeer(peer)) return;
             clearTimeout(peer.offlineStaleTimer);
             peer.offlineStaleTimer = undefined;
+            if (this.#resumePeer(peer)) return;
             peer.offlineStale = false;
             if (peer.phase !== 'ready') {
                 void this.#reloadSession(peer as DaemonSession);

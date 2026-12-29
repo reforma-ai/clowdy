@@ -1046,4 +1046,30 @@ describe('RootStore device recovery', () => {
             root.dispose();
         }
     });
+
+    it('clears the offline-stale expiry timer immediately when reconnecting into feed catch-up', async () => {
+        const { root, peer, feeds, holdFeeds } = await setup();
+        try {
+            const shown = root.activity.chats.size;
+            expect(shown).toBeGreaterThan(0);
+            holdFeeds(true);
+
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'offline' });
+            await vi.advanceTimersByTimeAsync(ENROLLED_OFFLINE_STALE_MS - 1000);
+            expect(peer.offlineStale).toBe(false);
+
+            root.applyWorkspaceStatus({ daemonId: peer.daemonId, status: 'connected' });
+            await settle();
+
+            // Crossing the original 30 s deadline while catch-up is still in flight must not wipe Space states.
+            await vi.advanceTimersByTimeAsync(2000);
+            expect([peer.offlineStale, peer.states.size > 0]).toEqual([false, true]);
+
+            feeds.at(-1)!('connected');
+            await settle();
+            expect([peer.phase, peer.offlineStale, root.activity.chats.size]).toEqual(['ready', false, shown]);
+        } finally {
+            root.dispose();
+        }
+    });
 });

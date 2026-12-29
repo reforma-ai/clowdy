@@ -183,6 +183,8 @@ export interface BackendServiceDeps {
     wait?: (ms: number, signal: AbortSignal) => Promise<void>;
     /** Delay before rechecking an unreachable non-SSH backend (default 60s). */
     reconnectIntervalMs?: number;
+    /** Interval between bounded `/v1/identity` rechecks for an already-connected workspace (default 60s). */
+    workspaceIdentityRecheckMs?: number;
     /** Persists discovered remote backend machine IDs for connected SSH hosts. */
     onSshRemoteMachineIds?: (environmentId: string, bindings: Record<string, string>) => Promise<void> | void;
     /** The SSH connection saved for an enrolled machine (`RemoteService.browserRoute`). Without it only eligible Cloud routes can browse. */
@@ -260,6 +262,7 @@ interface SshDaemonEntry {
 /** Longest a credential change waits for a workspace's backend session to close. */
 const WORKSPACE_STOP_WAIT_MS = 3000;
 const RECONNECT_INTERVAL_MS = 60_000;
+const WORKSPACE_IDENTITY_RECHECK_MS = 60_000;
 const OTHER_ENROLLMENT = 'The SSH connection leads to a device with another enrollment';
 const BROWSER_BINDING_TIMEOUT_MS = 4000;
 const BROWSER_BINDING_MAX_BYTES = 128 * 1024;
@@ -315,6 +318,7 @@ export class BackendService implements BackendsBridge {
     readonly #openBrowser: NonNullable<BackendServiceDeps['openBrowser']>;
     readonly #wait: BackendServiceDeps['wait'];
     readonly #reconnectIntervalMs: number;
+    readonly #workspaceIdentityRecheckMs: number;
     readonly #onSshRemoteMachineIds?: BackendServiceDeps['onSshRemoteMachineIds'];
     readonly #sshBrowserRoute?: BackendServiceDeps['sshBrowserRoute'];
     readonly #cloudBrowserEnabled: boolean;
@@ -353,6 +357,7 @@ export class BackendService implements BackendsBridge {
         openBrowser = () => Promise.reject(new Error("Couldn't open the browser")),
         wait,
         reconnectIntervalMs = RECONNECT_INTERVAL_MS,
+        workspaceIdentityRecheckMs = WORKSPACE_IDENTITY_RECHECK_MS,
         onSshRemoteMachineIds,
         sshBrowserRoute,
         cloudBrowserEnabled = process.platform === 'darwin',
@@ -389,6 +394,7 @@ export class BackendService implements BackendsBridge {
         this.#openBrowser = openBrowser;
         this.#wait = wait;
         this.#reconnectIntervalMs = reconnectIntervalMs;
+        this.#workspaceIdentityRecheckMs = workspaceIdentityRecheckMs;
         this.#onSshRemoteMachineIds = onSshRemoteMachineIds;
         this.#sshBrowserRoute = sshBrowserRoute;
         this.#cloudBrowserEnabled = cloudBrowserEnabled;
@@ -702,7 +708,11 @@ export class BackendService implements BackendsBridge {
                       workspace?: { access?: unknown };
                   })
                 : undefined;
-            if (!machine || machine.id !== machineId || machine.workspace?.access !== 'owner')
+            if (
+                !machine ||
+                machine.id !== machineId ||
+                (machine.workspace?.access !== 'owner' && machine.workspace?.access !== 'member')
+            )
                 throw new BackendInputError('Workspace access is unavailable');
             const selected = {
                 connectionId,
@@ -1319,6 +1329,8 @@ export class BackendService implements BackendsBridge {
             if (this.#workspaceVersions.get(key) !== version)
                 throw new BackendInputError('The workspace context changed');
         };
+        const identityRecheckMs = this.#workspaceIdentityRecheckMs;
+        let lastIdentityCheckAt = 0;
         const epoch = this.#workspaceEpochs.get(selected.connectionId);
         await stopping;
         return this.#concurrent(async () => {
@@ -1351,29 +1363,52 @@ export class BackendService implements BackendsBridge {
                         this.#log('A workspace status listener failed');
                     }
                 },
-                resolve: async () => {
+                resolve: async (_selection, context) => {
                     assertCurrent();
                     const stored = this.#remote(selected.connectionId);
                     const resolved = await this.#target(selected.connectionId);
                     assertCurrent();
                     if ('failure' in resolved) {
                         if (resolved.failure.status === 401 || resolved.failure.status === 403) return undefined;
+                        if (
+                            !resolved.failure.ok &&
+                            (resolved.failure.status === 429 || resolved.failure.error === BACKEND_BUSY)
+                        ) {
+                            throw new WorkspaceTransientError(resolved.failure.message ?? 'Backend busy');
+                        }
                         throw new BackendInputError('The workspace backend is unavailable');
                     }
-                    const identity = await this.#identity(resolved.target, 'control').catch(error => {
-                        if (error instanceof BackendCheckError && error.status === 'unauthorized') return undefined;
-                        throw error;
-                    });
-                    assertCurrent();
-                    if (!identity) return undefined;
-                    if (
-                        identity.backendId !== selected.backendId ||
-                        identity.principal.kind !== 'client' ||
-                        identity.principal.userId !== selected.userId
-                    ) {
-                        this.#blocked.add(selected.connectionId);
-                        this.#disconnect(selected.connectionId);
-                        throw new BackendInputError('Backend or account identity changed');
+                    // Initial connect checks /v1/identity; periodic rechecks skip extra rate-limited calls within the bounded window while tunneled health proves reachability.
+                    const shouldVerifyIdentity =
+                        !context?.recheck || Date.now() - lastIdentityCheckAt >= identityRecheckMs;
+                    if (shouldVerifyIdentity) {
+                        const lane = context?.recheck ? 'background' : 'control';
+                        let identityTransient = false;
+                        const identity = await this.#identity(resolved.target, lane).catch(error => {
+                            if (error instanceof BackendCheckError && error.status === 'unauthorized') return undefined;
+                            if (error instanceof BackendLimitedError || error instanceof BackendBusyError) {
+                                if (context?.recheck) {
+                                    identityTransient = true;
+                                    return undefined;
+                                }
+                                throw new WorkspaceTransientError(error.message);
+                            }
+                            throw error;
+                        });
+                        assertCurrent();
+                        if (!identityTransient) {
+                            if (!identity) return undefined;
+                            if (
+                                identity.backendId !== selected.backendId ||
+                                identity.principal.kind !== 'client' ||
+                                identity.principal.userId !== selected.userId
+                            ) {
+                                this.#blocked.add(selected.connectionId);
+                                this.#disconnect(selected.connectionId);
+                                throw new BackendInputError('Backend or account identity changed');
+                            }
+                            lastIdentityCheckAt = Date.now();
+                        }
                     }
                     const current = this.#remote(selected.connectionId);
                     if (
@@ -2878,6 +2913,11 @@ class BackendLimitedError extends BackendCheckError {
 
 /** The check was refused before it was sent: its lane's queue is full. Not a verdict on the backend. */
 class BackendBusyError extends Error {}
+
+/** Rate-limit or queue saturation during a workspace target resolution: keep an already-connected target alive. */
+class WorkspaceTransientError extends Error {
+    readonly transient = true;
+}
 
 function failureOf(error: unknown): { status: BackendConnectionStatus; detail: string } {
     return error instanceof BackendCheckError
