@@ -1,4 +1,5 @@
 import { THEMES, type Theme } from '@clowdy/constants';
+import { COMPACT_SCREEN_QUERY } from '@clowdy/lib/compactScreen';
 
 const THEME_KEY = 'clowdy:theme';
 
@@ -14,12 +15,20 @@ function readStoredTheme(): Theme {
     }
 }
 
+/** A phone paints its own bars, over and under an installed web app, in `theme-color`: the page's background, so they look like one piece with it. */
+function paintSystemBars(): void {
+    const meta = document.querySelector<HTMLMetaElement>('meta[name="theme-color"]');
+
+    if (meta) meta.content = getComputedStyle(document.body).backgroundColor;
+}
+
 /** `.dark` on `<html>` switches the design tokens; `system` follows the OS appearance. */
 function apply(): void {
     const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
 
     document.documentElement.classList.toggle('dark', dark);
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
+    paintSystemBars();
 }
 
 export function getTheme(): Theme {
@@ -45,5 +54,7 @@ export function initTheme(): void {
     theme = readStoredTheme();
     apply();
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', apply);
+    // The background of a phone is not the one of a wide screen, and a tablet window can become either.
+    matchMedia(COMPACT_SCREEN_QUERY).addEventListener('change', paintSystemBars);
     void window.desktop?.setThemeSource(theme);
 }
