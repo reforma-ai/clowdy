@@ -9,6 +9,7 @@ import { useState } from 'react';
 import { displayError } from '../../shared/i18nDaemon';
 import { useRootStore } from '../../stores';
 import { daemonCommand, daemonWorktreeStart, useTargetTransport } from '../../stores/daemonScope';
+import { devicePreferences } from '../../stores/devicePreferences';
 
 import type { WorktreeStart } from '@clowdy/protocol';
 
@@ -41,8 +42,10 @@ export const WorktreeStartRow = observer(function WorktreeStartRow() {
         setSaving(true);
         try {
             const result = await daemonCommand(root, transport, { type: 'settings.setWorktreeStart', value });
-            if (result.ok) session?.setWorktreeStart(value, revision);
-            else toast.error({ message: displayError(result.error) });
+            if (result.ok) {
+                session?.setWorktreeStart(value, revision);
+                devicePreferences.choose('worktreeStart', value, session);
+            } else toast.error({ message: displayError(result.error) });
         } catch {
             toast.error({ message: m.desktop_settings_worktree_start_save_failed() });
         } finally {

@@ -3,7 +3,7 @@ import { getEventListeners } from 'node:events';
 import { existsSync } from 'node:fs';
 
 import { setDelegationSnapshot } from '../src/db/appSettings';
-import { getChat, upsertChat } from '../src/db/chats';
+import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { upsertRun } from '../src/db/runs';
 import { getWorkflowRun, insertWorkflowRun, upsertWorkflowCall } from '../src/db/workflowRuns';

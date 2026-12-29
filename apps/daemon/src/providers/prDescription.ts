@@ -4,7 +4,6 @@ import { runProgram } from '../process/run';
 import { PROVIDERS } from './builtin';
 import { PullRequestDescriptionError } from './descriptionError';
 
-import type { PullRequestDescriptionFailure } from './descriptionError';
 import type { GenerateTarget } from './recipe';
 import type { Provider } from './types';
 

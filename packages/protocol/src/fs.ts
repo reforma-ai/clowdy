@@ -127,13 +127,6 @@ export const MAX_FS_SEARCH_MATCHES = 2000;
 export const MAX_FS_SEARCH_LINES_PER_FILE = 100;
 export const MAX_FS_QUERY_LENGTH = 1000;
 
-export interface FsLocation {
-    folderId: FolderId;
-    /** The worktree of the folder the path is in, in place of the folder's own checkout. */
-    workspaceId?: WorkspaceId;
-    path: string;
-}
-
 export interface DirectoryEntry {
     name: string;
     path: string;

@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { type RootStore, RootStoreProvider } from '../../stores';
+import { busyEnter } from './busyEnter';
 import { Composer } from './Composer';
 import { annotationsOf } from './composerAnnotations';
 import { filesOf } from './composerFiles';
@@ -384,6 +385,77 @@ describe('the queue in the composer', () => {
         expect(filesOf(chat.id)).toEqual([
             expect.objectContaining({ name: 'notes.txt', status: 'ready', attachment: notes }),
         ]);
+    });
+
+    describe('the place of an edited message', () => {
+        const three = () => [
+            queued('q-0', 'Steer', { mode: 'steer' }),
+            queued('q-1', 'One'),
+            queued('q-2', 'Two'),
+            queued('q-3', 'Three'),
+        ];
+        const edit = (label: string) => act(async () => buttonIn(rowOf(label), 'Edit')!.click());
+        const type = (text: string) =>
+            act(async () => {
+                (
+                    container.querySelector<HTMLElement>('[contenteditable="true"]') as HTMLElement & { editor: Editor }
+                ).editor.commands.setContent(text);
+            });
+        const send = () => act(async () => buttonIn(container, 'Send')!.click());
+        const sends = () => sent.filter(command => command.type === 'chat.send');
+
+        beforeEach(() => busyEnter.setMode('queue'));
+        afterEach(() => busyEnter.setMode('steer'));
+
+        it('goes with the message when it is sent, and not with the one after it', async () => {
+            await mount(chatWith(three()));
+            await edit('Two');
+            await send();
+            expect(sends()).toMatchObject([{ text: 'Two', mode: 'queue', queueAfter: ['q-0', 'q-1'] }]);
+
+            await type('Something new');
+            await send();
+            expect(sends()[1]).toMatchObject({ text: 'Something new' });
+            expect(sends()[1]).not.toHaveProperty('queueAfter');
+        });
+
+        it('stays when the box is cleared to write the message anew, and goes when the chat is left with an empty box', async () => {
+            const chat = chatWith(three());
+
+            await mount(chat);
+            await edit('Two');
+            await type('');
+            await type('Rewritten');
+            await send();
+            expect(sends()[0]).toMatchObject({ text: 'Rewritten', queueAfter: ['q-0', 'q-1'] });
+
+            await edit('Three');
+            await type('');
+            await mount(chatWith([]));
+            await mount(chat);
+            await type('Much later');
+            await send();
+            expect(sends()[1]).toMatchObject({ text: 'Much later' });
+            expect(sends()[1]).not.toHaveProperty('queueAfter');
+        });
+
+        it('comes back with the message when the send is refused', async () => {
+            const chat = chatWith(three());
+            const refusal: CommandResult = {
+                ok: false,
+                requestId: 'request-1',
+                error: { code: 'unavailable', message: 'Not now' },
+            };
+
+            await mount(chat);
+            await edit('Two');
+            await mount(chat, 'running', refusal);
+            await send();
+            await mount(chat);
+            await send();
+
+            expect(sends()).toMatchObject([{ queueAfter: ['q-0', 'q-1'] }, { queueAfter: ['q-0', 'q-1'] }]);
+        });
     });
 
     it('restores a queued reply and its source when editing', async () => {

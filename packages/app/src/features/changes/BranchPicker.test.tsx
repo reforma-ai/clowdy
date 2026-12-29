@@ -99,10 +99,6 @@ const popover = () => document.querySelector<HTMLElement>('[data-modal-clickout-
 const search = () => document.querySelector<HTMLInputElement>('input[placeholder="Filter branches"]')!;
 const rows = () => [...document.querySelectorAll<HTMLElement>('[role="option"][data-key]')];
 const row = (name: string) => rows().find(candidate => candidate.dataset.key === name)!;
-const headings = () =>
-    [...document.querySelectorAll('[role="listbox"] header, [role="listbox"] [role="presentation"] > div')].map(
-        heading => heading.textContent
-    );
 const alert = () => document.querySelector('[role="alert"]');
 const fieldNamed = (label: string) => document.querySelector<HTMLInputElement>(`input[aria-label="${label}"]`)!;
 const buttonOf = (text: string) =>

@@ -679,3 +679,17 @@ it('persists the parent-provider preference without changing the role pools', as
         expect((await transport.getRootSnapshot()).delegation?.preferParentProvider).toBe(false)
     );
 });
+
+it('shows what reached the device while it is open, and adds an edit to that', async () => {
+    const toggle = () =>
+        container.querySelector<HTMLInputElement>('input[aria-label="Prefer same provider as parent chat"]')!;
+    await vi.waitFor(() => expect(toggle()).not.toBeNull());
+    await act(async () => store.primarySession!.setDelegation({ preferParentProvider: true, reduceUsageAt: 60 }));
+    expect(toggle().checked).toBe(true);
+    await act(async () => toggle().click());
+    const saved = { preferParentProvider: false, reduceUsageAt: 60 };
+    await vi.waitFor(async () => expect((await transport.getRootSnapshot()).delegation).toEqual(saved));
+    await vi.waitFor(() =>
+        expect(JSON.parse(localStorage.getItem('clowdy:devices-delegation') ?? 'null')).toEqual(saved)
+    );
+});

@@ -366,20 +366,6 @@ it('selects canonical machine authority', async () => {
     await expect(f.service.selectWorkspace(f.selection.connectionId, '../other')).rejects.toThrow();
 });
 
-it('notifies backend mutation invalidation without recursing for ordinary stops', async () => {
-    const f = await fixture();
-    const invalidated: string[] = [];
-    f.service.onWorkspaceInvalidated(id => {
-        invalidated.push(id);
-        void f.service.stopWorkspace(id);
-    });
-    await f.service.openWorkspace(f.selection);
-    await f.service.stopWorkspace(f.selection.connectionId);
-    expect(invalidated).toEqual([]);
-    await f.service.signOut(f.selection.connectionId);
-    expect(invalidated).toContain(f.selection.connectionId);
-});
-
 async function readMachine(workspace: Awaited<ReturnType<BackendService['openWorkspace']>>) {
     const address = workspace.address!;
     const response = await fetch(`${address.url}/v1/health`, {

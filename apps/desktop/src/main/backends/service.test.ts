@@ -14,7 +14,7 @@ import { ConnectionStore } from './store';
 import type { Socket } from 'node:net';
 import type { BackendConnection } from '../../shared/backends';
 import type { DaemonCall } from '../localProcess';
-import type { SecureStorage } from '../remote/directSecrets';
+import type { SecureStorage } from './secrets';
 
 const CLIENT = `client_${'abcdefghij'.repeat(3)}`;
 const ADMIN = `admin_${'abcdefghij'.repeat(3)}`;
@@ -537,6 +537,18 @@ describe('BackendService', () => {
             expect(await instance.retry(id)).toMatchObject({ status: 'unauthorized' });
         }
     );
+
+    test('a check past the request limit says so instead of doubting the address', async () => {
+        const remote = await backend();
+        const { instance } = await service();
+        const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+        const message = 'Too many requests. Try again in a minute.';
+
+        remote.answer = { status: 429, body: { error: 'rate_limited', message } };
+        expect(await instance.retry(id)).toMatchObject({ status: 'unreachable', detail: message });
+        remote.answer = undefined;
+        expect(await instance.retry(id)).toMatchObject({ status: 'connected' });
+    });
 
     test('a request on an unknown connection, a bad method or a refused path throws before anything is sent', async () => {
         const remote = await backend();
@@ -1297,6 +1309,41 @@ test('keeps an active remote connection connected when a single request fails wi
 
         const completed = await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces/s1/large' });
         expect(completed).toMatchObject({ ok: false, status: 0, error: 'completed_outcome' });
+        expect((await instance.list()).find(c => c.id === id)?.status).toBe('connected');
+    } finally {
+        instance.dispose();
+    }
+});
+
+test('keeps a connection whose check after a failed request is only over the request limit', async () => {
+    const store = new ConnectionStore(dir);
+    await store.load();
+    let limited = false;
+    const instance = new BackendService({
+        store,
+        secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
+        daemon: async () => fakeDaemon().call,
+        wait: async () => undefined,
+        call: async (_target, request) => {
+            if (request.path !== '/v1/identity')
+                return { ok: false, status: 0, error: 'unknown_outcome', message: 'The connection closed' };
+            if (limited) return { ok: false, status: 429, error: 'rate_limited' };
+            return {
+                ok: true,
+                status: 200,
+                body: {
+                    backendId: 'b_live',
+                    protocol: 1,
+                    principal: { kind: 'client', userId: 'u1' },
+                    user: { id: 'u1', name: 'Alice' },
+                },
+            };
+        },
+    });
+    try {
+        const { id } = await instance.addRemote({ name: 'Live', url: 'https://live.example', token: CLIENT });
+        limited = true;
+        await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' });
         expect((await instance.list()).find(c => c.id === id)?.status).toBe('connected');
     } finally {
         instance.dispose();

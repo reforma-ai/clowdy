@@ -28,7 +28,6 @@ import {
 } from './screenHarness';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
-import type { CommandResult } from '@clowdy/protocol';
 import type { CommandInput } from '../../daemon/transport';
 
 // `Modal` cannot load under the desktop's Vitest (decorators), and neither dialog is opened here: what is asked is read from the mock.

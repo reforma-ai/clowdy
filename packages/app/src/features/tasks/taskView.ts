@@ -5,7 +5,6 @@ import { isClosedCategory, isTerminalRunStatus } from '@clowdy/protocol';
 import { UNASSIGNED_ID } from './taskAssignees';
 
 import type {
-    Actor,
     Artifact,
     Chat,
     Run,
@@ -274,103 +273,6 @@ export function providerName(provider: string): string {
 }
 
 /* --------------------------------- Activity -------------------------------- */
-
-export interface Activity {
-    id: string;
-    at: number;
-    text: string;
-    /** More about the event: a run's report or error. */
-    detail?: string;
-    /** The run that did it, when a run did. */
-    run?: Run;
-}
-
-const FINISHED_TEXT = {
-    succeeded: m.desktop_task_activity_agent_finished,
-    failed: m.desktop_task_activity_agent_failed,
-    cancelled: m.desktop_task_activity_agent_cancelled,
-    interrupted: m.desktop_task_activity_agent_interrupted,
-};
-
-function finishedMessage(run: Run, nameOf: RunNamer): string | undefined {
-    switch (run.status) {
-        case 'succeeded':
-        case 'failed':
-        case 'cancelled':
-        case 'interrupted':
-            return FINISHED_TEXT[run.status]({ name: nameOf(run) });
-        default:
-            return undefined;
-    }
-}
-
-function createdText(actor: Actor, creator: Run | undefined, nameOf: RunNamer): string {
-    switch (actor.kind) {
-        case 'user':
-            return m.desktop_workspace_you_created_the_task_text();
-        case 'run':
-            return creator
-                ? m.desktop_task_activity_agent_created({ name: nameOf(creator) })
-                : m.desktop_task_activity_unknown_agent_created();
-        case 'provider':
-            return m.desktop_task_activity_imported({ name: providerName(actor.provider) });
-    }
-}
-
-/**
- * What happened to the task, newest first, derived from the task and the runs on it.
- */
-export function taskActivity(
-    task: Task,
-    taskRuns: readonly Run[],
-    runsById: ReadonlyMap<RunId, Run>,
-    nameOf: RunNamer,
-    limit = 5
-): Activity[] {
-    const activity: Activity[] = [];
-    const creator = task.createdBy.kind === 'run' ? runsById.get(task.createdBy.runId) : undefined;
-
-    activity.push({
-        id: 'created',
-        at: task.createdAt,
-        text: createdText(task.createdBy, creator, nameOf),
-        run: creator,
-    });
-
-    if (task.updatedAt - task.createdAt > 1000)
-        activity.push({ id: 'updated', at: task.updatedAt, text: m.desktop_task_updated() });
-
-    for (const run of taskRuns) {
-        if (run.startedAt === undefined) {
-            activity.push({
-                id: `${run.id}:queued`,
-                at: run.createdAt,
-                text: m.desktop_task_activity_agent_waiting({ name: nameOf(run) }),
-                run,
-            });
-        } else {
-            activity.push({
-                id: `${run.id}:started`,
-                at: run.startedAt,
-                text: m.desktop_task_activity_agent_started({ name: nameOf(run) }),
-                run,
-            });
-        }
-
-        const finished = run.finishedAt !== undefined ? finishedMessage(run, nameOf) : undefined;
-        if (run.finishedAt !== undefined && finished !== undefined) {
-            activity.push({
-                id: `${run.id}:finished`,
-                at: run.finishedAt,
-                text: finished,
-                detail: run.error ?? run.result,
-                run,
-            });
-        }
-    }
-
-    return activity.sort((a, b) => b.at - a.at).slice(0, limit);
-}
 
 /** `just now`, `2 minutes ago`, `yesterday`, then the date once it is a week old. */
 export function formatAgo(at: number, now: number): string {

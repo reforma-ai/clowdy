@@ -74,6 +74,7 @@ export function SidePanelRail({ showMascot = true }: { showMascot?: boolean }) {
                             if (root.selectedProjectUi)
                                 sideChats.rememberPanelTab(
                                     panelTabBeforeAsk(
+                                        root.ui,
                                         panelPlaceTarget(root, root.selectedProject, root.selectedProjectUi)
                                             .activeProject,
                                         root.selectedProjectUi

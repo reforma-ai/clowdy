@@ -1,5 +1,6 @@
 import { makeAutoObservable } from 'mobx';
 
+import { followPreferences } from '../../stores/followedPreferences';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
 import type { AutopilotLevel, ChatMode } from '@clowdy/protocol';
@@ -16,21 +17,26 @@ const MODES: readonly ChatMode[] = ['autopilot', 'default'];
 const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
 
 /**
- * What a new chat starts with (Settings > Chat > New chats), a preference of this computer: an agent and an Autopilot level, each
+ * What a new chat starts with (Settings > Chat > New chats), a preference of the person: an agent and an Autopilot level, each
  * nothing for "Last used", where the last chat left off. The daemon never sees it; the message box applies it to the chats the person starts.
  */
 export class NewChatDefaults {
     engine: string | undefined;
     mode: ChatMode | undefined;
     autopilotLevel: AutopilotLevel | undefined;
-    worktree: NewChatWorktree;
+    worktree: NewChatWorktree = 'current';
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage: KeyValueStorage | undefined) {
         this.#storage = storage;
-        const engine = readStored(storage, ENGINE_KEY);
-        const mode = readStored(storage, MODE_KEY);
-        const level = readStored(storage, LEVEL_KEY);
+        this.reload();
+        makeAutoObservable(this);
+    }
+
+    reload(): void {
+        const engine = readStored(this.#storage, ENGINE_KEY);
+        const mode = readStored(this.#storage, MODE_KEY);
+        const level = readStored(this.#storage, LEVEL_KEY);
 
         this.engine = typeof engine === 'string' && engine !== '' ? engine : undefined;
         const parsedLevel = LEVELS.find(choice => choice === level);
@@ -40,8 +46,7 @@ export class NewChatDefaults {
             parsedLevel ?? (parsedMode === 'default' ? 'off' : parsedMode === 'autopilot' ? 'safe' : undefined);
         this.mode =
             this.autopilotLevel === undefined ? parsedMode : this.autopilotLevel === 'off' ? 'default' : 'autopilot';
-        this.worktree = WORKTREES.find(choice => choice === readStored(storage, WORKTREE_KEY)) ?? 'current';
-        makeAutoObservable(this);
+        this.worktree = WORKTREES.find(choice => choice === readStored(this.#storage, WORKTREE_KEY)) ?? 'current';
     }
 
     setEngine(engine: string | undefined): void {
@@ -70,6 +75,7 @@ export class NewChatDefaults {
 }
 
 export const newChatDefaults = new NewChatDefaults(browserStorage());
+followPreferences([ENGINE_KEY, MODE_KEY, LEVEL_KEY, WORKTREE_KEY], () => newChatDefaults.reload());
 
 /** The app-wide choice; omitted fields let the composer use the last choice on this computer. */
 export function startingChoice(app: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel }): {

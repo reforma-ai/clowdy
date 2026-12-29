@@ -8,6 +8,7 @@ import { useState } from 'react';
 
 import { ProjectIcon } from '../../shared/ProjectIcon';
 import { useRootStore } from '../../stores';
+import { devicePreferences } from '../../stores/devicePreferences';
 import { FolderWorktreesList } from '../worktrees';
 import { DeviceSettingsSection } from './SettingsDaemonScope';
 import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
@@ -59,7 +60,7 @@ export const WorktreesPage = observer(function WorktreesPage({
         >
             <WorktreeDefaultsCard />
 
-            <DeviceSettingsSection>
+            <DeviceSettingsSection isShared={devicePreferences.isShared}>
                 <WorktreeStartRow />
             </DeviceSettingsSection>
 

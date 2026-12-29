@@ -48,8 +48,6 @@ export interface BackendConnection {
     url: string;
     /** The backend's own id, once it answered `GET /v1/identity`; null before. */
     backendId: BackendId | null;
-    /** Verified local process advertisement for remote enrollment; never the private endpoint */
-    networkUrl?: string;
     /** The member this computer acts as on that backend; null before the first answer. */
     user: BackendUser | null;
     /** PEM of a pinned self-signed certificate authority, when the person gave one. Not a secret. */
@@ -246,7 +244,3 @@ export const CLOUD_BACKEND_CONNECTION_ID = 'cloud';
 
 /** Display name for the built-in Clowdy Cloud connection. */
 export const CLOUD_BACKEND_NAME = 'Clowdy Cloud';
-
-/** The built-in connection (Clowdy Cloud) cannot be removed or renamed and hides its address in the UI. */
-export const isBuiltinConnection = (connection: Pick<BackendConnection, 'id' | 'builtin'>): boolean =>
-    Boolean(connection.builtin) || connection.id === CLOUD_BACKEND_CONNECTION_ID;

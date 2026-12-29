@@ -175,21 +175,6 @@ export async function readRefsSnapshot(folder: string): Promise<RefsSnapshot> {
     return parseRefsSnapshot(read.ok ? read.stdout : '', false);
 }
 
-/** The branches in the output of `git for-each-ref --format=%(refname) refs/heads refs/remotes`: the local ones and each remote's, without a remote's `HEAD`, in git's order. */
-export function parseBranches(output: string): GitBranch[] {
-    const branches: GitBranch[] = [];
-
-    for (const ref of output.split('\n')) {
-        if (ref.startsWith('refs/heads/')) {
-            branches.push({ name: ref.slice('refs/heads/'.length), remote: false });
-        } else if (ref.startsWith('refs/remotes/') && !/^refs\/remotes\/[^/]+\/HEAD$/.test(ref)) {
-            branches.push({ name: ref.slice('refs/remotes/'.length), remote: true });
-        }
-    }
-
-    return branches;
-}
-
 /**
  * The first of what `origin/HEAD` names, `origin/main`, `origin/master`, a local `main` and a local `master` that the repository has as a branch, else the branch that is
  * checked out (a short hash on a detached HEAD), which an unborn branch is not: it has nothing to start from. Nothing in a repository with no commit.

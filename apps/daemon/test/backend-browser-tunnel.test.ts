@@ -15,7 +15,7 @@ import { type BrowserTunnelError, BrowserTunnelMux } from '@clowdy/protocol/brow
 
 import { BackendAuth } from '../src/backend/auth';
 import { BackendClientTrust } from '../src/backend/clientTrust';
-import { checkBrowserTunnelEndpoint, collectProtectedLoopbackPorts } from '../src/backend/worker/browserEgress';
+import { checkBrowserTunnelEndpoint } from '../src/backend/worker/browserEgress';
 import { type BrowserTunnelPolicyOptions, openBrowserTunnel } from '../src/backend/worker/browserTunnel';
 import { WorkerStore } from '../src/backend/worker/store';
 import { tunnelFrame, tunnelFrames } from '../src/backend/workspace/socket';

@@ -53,11 +53,6 @@ export function unitSmoothstep(progress: number) {
     return clamped * clamped * (3 - 2 * clamped);
 }
 
-/** 0 at the field's own edge, 1 once `fadePx` inside it. */
-export function edgeStrength(x: number, y: number, width: number, height: number) {
-    return unitSmoothstep(Math.min(x, y, width - x, height - y) / DOT_FIELD.edge.fadePx);
-}
-
 /** How long this cell keeps its figure after the cursor stops growing it. Stable per cell, so pieces differ. */
 export function pointerHoldMs(column: number, row: number) {
     const { holdMs, spread } = DOT_FIELD.pointer.linger;

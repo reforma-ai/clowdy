@@ -1021,12 +1021,6 @@ export class NewChatDrafts {
         }
     }
 
-    updateAttachments(id: string, attachments: readonly Attachment[]): void {
-        this.drafts = this.drafts.map(draft => (draft.id === id ? { ...draft, attachments } : draft));
-        this.persist();
-        this.#scheduleSync(id, { immediate: true });
-    }
-
     updateFiles(id: string, files: readonly DraftFile[]): boolean {
         const previous = this.get(id);
         if (!previous) return false;

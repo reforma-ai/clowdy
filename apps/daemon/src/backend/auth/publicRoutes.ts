@@ -1,5 +1,4 @@
 import { type BackendAuth, verifySessionCsrf } from '../auth';
-import { digest } from '../crypto';
 import { BackendError } from '../errors';
 import { AUTH_RATE_ACCOUNT_LIMIT, type BackendAuthRateLimiter } from '../http/rateLimit';
 import { type JsonObject, parseJson } from '../http/validation';

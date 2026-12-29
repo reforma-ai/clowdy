@@ -84,7 +84,6 @@ import { setComposerCollapsed, useComposerCollapsed } from './composerCollapse';
 import { createDocBox, shownDoc } from './composerDocBox';
 import {
     draftOf,
-    dropDraft,
     isDoc,
     messageOf,
     moveDraftToNote,
@@ -133,7 +132,7 @@ import { useDictationTarget } from './dictation/useDictationTarget';
 import { isDraftSending, pendingDraftSend, setDraftSending, useDraftSending } from './draftSending';
 import { flushComposerDraft, notifyComposerDraftChanged, setComposerDraftFocused } from './draftSync';
 import { visibleEditorContext } from './editorContext';
-import { existingState, transitionExisting } from './existingChatJournal';
+import { existingState, transitionExisting, updateExisting } from './existingChatJournal';
 import { idleContextPreference } from './idleContextPreference';
 import { MentionChip } from './MentionChip';
 import { ModelPicker } from './ModelPicker';
@@ -977,6 +976,7 @@ export function Composer({
                     ...current,
                     pending: undefined,
                     ...(result.ok && pending.command.sessionHandoff && { sessionHandoff: undefined }),
+                    ...(!result.ok && { queuePlace: pending.queuePlace }),
                     doc: restoredDoc,
                     files,
                     reply,
@@ -1145,6 +1145,8 @@ export function Composer({
         if (chat && !editMode) {
             if (isDraftSending(key)) return;
             const reply = replyQuoteOf(key);
+            const mode = model.handoff ? ('handoff' as const) : sendMode(busyEnter.mode, mod);
+            const { queuePlace } = existingState(key);
             const command = {
                 type: 'chat.send' as const,
                 requestId: crypto.randomUUID(),
@@ -1156,7 +1158,9 @@ export function Composer({
                 }),
                 ...(heldAnnotations.length && { annotations: structuredClone([...heldAnnotations]) }),
                 ...(annotationRevision !== undefined && { annotationRevision }),
-                mode: model.handoff ? ('handoff' as const) : sendMode(busyEnter.mode, mod),
+                mode,
+                // A steer sent as a next turn, or the other way round, has no place among the messages of its new kind.
+                ...(queuePlace?.mode === mode && { queueAfter: [...queuePlace.after] }),
                 ...(model.handoff && { sessionHandoff: model.handoff }),
                 ...(chat.orchestratorRunId &&
                     !model.handoff &&
@@ -1175,11 +1179,13 @@ export function Composer({
                     files: [],
                     annotations: annotationRevision === undefined ? [] : heldAnnotations,
                     reply: undefined,
+                    queuePlace: undefined,
                     pending: {
                         command,
                         doc: from,
                         files: held,
                         reply,
+                        queuePlace,
                         annotations: structuredClone([...heldAnnotations]),
                     },
                 })
@@ -1618,6 +1624,7 @@ export function Composer({
                     files,
                     annotations,
                     reply: restoresReply ? item.reply : state.reply,
+                    queuePlace: pending.place,
                 })
             )
                 return;
@@ -1639,6 +1646,13 @@ export function Composer({
         if (chat && !editMode && existingState(key).pendingQueueEdit) void recoverQueuedEdit(key);
     }, [key, chat?.id, editMode]);
 
+    // A box emptied to write the message anew keeps the place; one left empty gave it up, so a later message does not go ahead of the others.
+    useEffect(() => {
+        if (!chat || editMode) return;
+        const { queuePlace, doc, files } = existingState(key);
+        if (queuePlace && files.length === 0 && !messageOf(doc)) updateExisting(key, { queuePlace: undefined });
+    }, [key, chat?.id, editMode]);
+
     const editQueued = (item: QueuedMessage) => {
         if (!chat || editMode || isDraftSending(key) || checkingKeys.current.has(key)) return;
         const state = existingState(key);
@@ -1656,7 +1670,11 @@ export function Composer({
             itemId: item.id,
             keepFiles: true,
         };
-        if (!transitionExisting(key, { ...state, pendingQueueEdit: { command, item: structuredClone(item) } })) return;
+        const queue = chat.queue ?? [];
+        const ids = queue.map(entry => entry.id);
+        const place = { mode: item.mode, after: ids.slice(0, Math.max(0, ids.indexOf(item.id))) };
+        const pendingQueueEdit = { command, item: structuredClone(item), place };
+        if (!transitionExisting(key, { ...state, pendingQueueEdit })) return;
         syncAnnotations();
         void recoverQueuedEdit(key);
     };

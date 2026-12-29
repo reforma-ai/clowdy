@@ -93,16 +93,6 @@ function isPermissionDenied(error: unknown): boolean {
     );
 }
 
-export async function safariAccessDenied(cookiePath: string): Promise<boolean> {
-    try {
-        const handle = await open(cookiePath, 'r');
-        await handle.close();
-        return false;
-    } catch (error) {
-        return isPermissionDenied(error);
-    }
-}
-
 export async function readSafariCookies(cookiePath: string): Promise<ImportedCookie[]> {
     try {
         const handle = await open(cookiePath, 'r');

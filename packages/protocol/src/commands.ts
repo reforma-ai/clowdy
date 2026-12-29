@@ -15,6 +15,7 @@ import {
 } from './domain';
 import { MCP_SERVER_NAME, MCP_TRANSPORTS, RESERVED_MCP_SERVER_NAME } from './mcp';
 
+import type { AutopilotLevelProfiles } from './domain';
 import type { MessageDescriptor } from './messages';
 
 export { MCP_SERVER_NAME };
@@ -303,7 +304,6 @@ export const delegationAgentContextSchema = z
         mcpServers: z.array(z.string().regex(MCP_SERVER_NAME)).max(100).optional(),
     })
     .strict();
-export type DelegationAgentContext = z.infer<typeof delegationAgentContextSchema>;
 /** Legacy context choices by agent id (`claude`, `codex`); an agent not named keeps its own configuration. */
 export const delegationContextSchema = z
     .record(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/), delegationAgentContextSchema)
@@ -542,6 +542,40 @@ export function deniedClaudeTools(deny: ToolDenyRecord | undefined): string[] {
         for (const tool of category.tools) names.add(tool);
     }
     return [...names].sort();
+}
+
+/**
+ * The delegation settings of the person's account as a device takes them. What a role is denied on the device stays denied there: a choice made elsewhere can add
+ * a restriction and never lifts one.
+ */
+export function takeDelegation(own: DelegationSettings, shared: DelegationSettings): DelegationSettings {
+    const profiles = [...(shared.profiles ?? [])];
+    for (const { id, deny } of own.profiles ?? []) {
+        if (!deny) continue;
+        const index = profiles.findIndex(profile => profile.id === id);
+        const builtin = BUILTIN_DELEGATION_ROLES.find(role => role.id === id);
+        // A role of the person's own that the account does not have is gone, and its restriction with it.
+        const profile = profiles[index] ?? (builtin && { id, label: builtin.label, description: builtin.description });
+        if (!profile) continue;
+        const taken = { ...profile, deny: mergeToolDeny(deny, profile.deny) as DelegationToolDeny };
+        if (index >= 0) profiles[index] = taken;
+        else profiles.push(taken);
+    }
+    return { ...shared, ...(profiles.length > 0 && { profiles }) };
+}
+
+/** The Autopilot profiles of the person's account as a device takes them: what an agent may do without asking is the device's own, whatever comes with them. */
+export function takeAutopilotProfiles(
+    own: Partial<AutopilotLevelProfiles>,
+    shared: Partial<AutopilotLevelProfiles>
+): Partial<AutopilotLevelProfiles> {
+    const taken = { ...own };
+    for (const level of Object.keys(shared) as (keyof AutopilotLevelProfiles)[]) {
+        const { permissions: _, ...rest } = shared[level]!;
+        const permissions = own[level]?.permissions;
+        taken[level] = { ...rest, ...(permissions !== undefined && { permissions }) };
+    }
+    return taken;
 }
 
 /** The tool names a denial removes: every tool of each denied category, and each denied tool. */
@@ -929,6 +963,8 @@ export const commandSchema = z.discriminatedUnion('type', [
      * `text` may be empty when `attachmentIds` (files uploaded to the chat's project, not sent yet) name at least one file. A chat at rest (no orchestrator yet,
      * a finished one, or one waiting for background work) gets the message at once, whatever `mode` says. A busy orchestrator gets it later: `mode` puts it in the
      * chat's queue as a steer of the running turn or as a next turn (`queue` when left out), and it shows in the stream once the agent has it.
+     * `queueAfter` gives a queued message the person took out to edit its place back: the ids of the messages that stood before it. It goes right after the
+     * last of them that waits among its own kind, or first there when none does; without it the message goes to the end.
      * `handoff` starts a fresh provider session in a finished chat and requires a destination.
      */
     z
@@ -941,6 +977,7 @@ export const commandSchema = z.discriminatedUnion('type', [
             annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS).optional(),
             annotationRevision: z.number().int().nonnegative().optional(),
             mode: queuedMode.or(z.literal('handoff')).optional(),
+            queueAfter: z.array(z.string()).max(1000).optional(),
             sessionHandoff: z
                 .object({
                     engine,
@@ -1328,6 +1365,13 @@ export const commandSchema = z.discriminatedUnion('type', [
     }),
     z.object({ ...base, type: z.literal('settings.setWorktreeStart'), value: z.enum(['checkout', 'base']) }),
     z.object({ ...base, type: z.literal('settings.setAutopilotProfiles'), profiles: autopilotLevelProfilesSchema }),
+    /** Takes the person's choices from their account. The daemon keeps its own permissions and restrictions (`takeAutopilotProfiles`, `takeDelegation`). */
+    z.object({
+        ...base,
+        type: z.literal('settings.takePreferences'),
+        delegation: delegationSettingsSchema.optional(),
+        autopilotProfiles: autopilotLevelProfilesSchema.optional(),
+    }),
 
     /* Skills */
     /** Switches a user skill on or off for every run. `name` is the entry's name from `GET /v1/skills` (`user:deploy`). */

@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { displayError } from '../../shared/i18nDaemon';
-import { useProjectState, useRootStore } from '../../stores';
+import { useProjectState } from '../../stores';
 import { type GitPlaceKey, gitFactsOf } from '../changes/gitFacts';
 import { useBranchSwitch } from '../changes/useBranchSwitch';
 import { chatsWorkingInCheckout, type MainBranchBlock, mainBranchBlock } from './mainBranch';
@@ -45,7 +45,6 @@ export function useMainBranch(
     folderId: FolderId,
     choice: ChatWorkspaceChoice | undefined
 ): MainBranch {
-    const root = useRootStore();
     const transport = usePlaceTransport({ projectId });
     const { chats, runs, project } = useProjectState();
     const key: GitPlaceKey = { projectId, folderId };

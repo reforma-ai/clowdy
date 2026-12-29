@@ -112,10 +112,6 @@ export class BrowserSnapshot {
         }
     }
 
-    resetBaseline(): void {
-        this.#previous = undefined;
-    }
-
     resolve(ref: number): { generation: number; backendNodeId: number; session?: string } | undefined {
         return this.#issued.get(ref);
     }

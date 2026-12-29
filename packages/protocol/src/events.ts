@@ -156,8 +156,6 @@ export type EventData =
     | { type: 'worktreeNames.upserted'; worktreeNames: WorktreeNamesDocument }
     | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string; textMessage?: MessageDescriptor };
 
-export type EventType = EventData['type'];
-
 /** `GET /v1/events` frame names. */
 export const SSE_EVENT = 'clowdy';
 

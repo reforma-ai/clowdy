@@ -36,6 +36,7 @@ let secrets: BackendSecrets;
 let failRollback: boolean;
 let proxyOnly: boolean;
 let revoked: boolean;
+let limited: boolean;
 class FaultStore extends ConnectionStore {
     override save(connection: Parameters<ConnectionStore['save']>[0]): Promise<void> {
         return failSave ? Promise.reject(new Error('Disposable store write failure')) : super.save(connection);
@@ -62,6 +63,7 @@ beforeEach(async () => {
     failRollback = false;
     proxyOnly = false;
     revoked = false;
+    limited = false;
     beforeAnswer = async () => undefined;
     runner = {
         run: async program =>
@@ -80,6 +82,11 @@ beforeEach(async () => {
             const server = createServer(async (request, response) => {
                 await beforeAnswer(request.url!);
                 if (request.headers.authorization) seen.push(request.url!);
+                if (limited) {
+                    response.writeHead(429, { 'content-type': 'application/json' });
+                    response.end(JSON.stringify({ error: 'rate_limited', message: 'Too many requests' }));
+                    return;
+                }
                 response.writeHead(
                     !revoked &&
                         (request.headers.authorization === `Bearer ${token}` ||
@@ -164,6 +171,18 @@ test('verified SSH add, reconnect and removal keep stable identity and close tun
     await expect(tunnels.open('new', input().ssh, input().url)).resolves.toMatch(/^http:\/\/127.0.0.1:/);
     service.dispose();
     await expect(tunnels.open('new', input().ssh, input().url)).rejects.toThrow();
+});
+
+test('a request past the limit is answered as one and leaves the SSH connection connected', async () => {
+    const connection = await add();
+    limited = true;
+    expect(await service.request({ connectionId: connection.id, method: 'GET', path: '/v1/spaces' })).toMatchObject({
+        ok: false,
+        status: 429,
+        error: 'rate_limited',
+    });
+    expect((await service.list())[0]).toMatchObject({ status: 'connected' });
+    expect(await service.retry(connection.id)).toMatchObject({ status: 'unreachable', detail: 'Too many requests' });
 });
 
 test.each(['backend', 'account'])(

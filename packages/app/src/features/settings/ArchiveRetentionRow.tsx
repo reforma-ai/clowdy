@@ -8,7 +8,9 @@ import { errorMessage } from '@clowdy/lib';
 import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 import { useEffect, useState } from 'react';
 
+import { useRootStore } from '../../stores';
 import { useTargetTransport } from '../../stores/daemonScope';
+import { devicePreferences } from '../../stores/devicePreferences';
 import { settingReadError } from './settingReadError';
 
 import type { ArchiveRetention } from '@clowdy/protocol';
@@ -41,6 +43,7 @@ function deletionNotice(chats: number, days: number): string {
  * It is a row only: `ChatPage` puts it among the device settings.
  */
 export function ArchiveRetentionRow() {
+    const root = useRootStore();
     const transport = useTargetTransport();
     const [value, setValue] = useState<ArchiveRetention>();
     /** What the daemon stored is no choice it knows: it deletes nothing, shows Never, and the next choice replaces it. */
@@ -48,6 +51,8 @@ export function ArchiveRetentionRow() {
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string>();
 
+    // The account's choice can reach the device while the row is shown.
+    const { delivered } = devicePreferences;
     useEffect(() => {
         let cancelled = false;
         void transport.getArchiveRetention().then(
@@ -63,17 +68,36 @@ export function ArchiveRetentionRow() {
         return () => {
             cancelled = true;
         };
-    }, [transport]);
+    }, [transport, delivered]);
 
     /** Stores the choice and shows the one the daemon answers with. Throws when the daemon refuses. */
     async function save(next: ArchiveRetention) {
         setBusy(true);
         try {
-            setValue((await transport.setArchiveRetention(next)).value);
+            const saved = (await transport.setArchiveRetention(next)).value;
+            setValue(saved);
+            devicePreferences.choose('archiveRetention', saved, root.sessionForTransport(transport));
             setUnreadable(false);
         } finally {
             setBusy(false);
         }
+    }
+
+    /** The choice goes to the person's other devices too, so what it deletes there counts. One that cannot say takes the choice all the same. */
+    async function chatsOfOthers(next: ArchiveRetention): Promise<number> {
+        if (!devicePreferences.isShared) return 0;
+        const session = root.sessionForTransport(transport);
+        const counts = await Promise.all(
+            root.ownSessions
+                .filter(other => other !== session)
+                .map(other =>
+                    other.gatedTransport.previewArchiveRetention(next).then(
+                        ({ chats }) => chats,
+                        () => 0
+                    )
+                )
+        );
+        return counts.reduce((sum, count) => sum + count, 0);
     }
 
     async function choose(next: ArchiveRetention) {
@@ -83,7 +107,7 @@ export function ArchiveRetentionRow() {
         if (next !== 'never') {
             setBusy(true);
             try {
-                chats = (await transport.previewArchiveRetention(next)).chats;
+                chats = (await transport.previewArchiveRetention(next)).chats + (await chatsOfOthers(next));
             } catch (failure) {
                 toast.error({ title: m.desktop_settings_archive_preview_failed(), message: errorMessage(failure) });
                 return;
@@ -120,7 +144,9 @@ export function ArchiveRetentionRow() {
                 error ??
                 (unreadable
                     ? m.desktop_settings_archive_unreadable_option()
-                    : m.desktop_settings_archive_retention_desc())
+                    : devicePreferences.isShared
+                      ? m.desktop_settings_archive_retention_shared_desc()
+                      : m.desktop_settings_archive_retention_desc())
             }
         >
             <Select

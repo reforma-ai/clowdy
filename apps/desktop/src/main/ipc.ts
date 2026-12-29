@@ -11,9 +11,6 @@ import {
     type ClipboardFile,
     type DesktopBridge,
     type DesktopNotification,
-    type FindOptions,
-    type FindRect,
-    type FindResult,
     IPC_CHANNELS,
     type OpenApps,
     TEST_NOTIFICATION_ID,
@@ -388,15 +385,6 @@ export function registerIpc(
             });
     });
 
-    ipcMain.handle(IPC_CHANNELS.resolveDaemon, async (event, daemonId: unknown) => {
-        assertTrustedSender(event, trustedOrigin);
-        if (daemonId !== undefined && !isValidDaemonId(daemonId)) throw new Error('Invalid daemon identifier');
-        const resolved = await getDaemon(daemonId);
-        return resolved
-            ? { daemonId: resolved.daemonId ?? 'local', url: resolved.url, token: resolved.token }
-            : undefined;
-    });
-
     ipcMain.handle(IPC_CHANNELS.titlePointer, event => {
         assertTrustedSender(event, trustedOrigin);
         const window = BrowserWindow.fromWebContents(event.sender);
@@ -646,17 +634,6 @@ export function registerIpc(
             speech.service,
             speech.requestMicrophone
         );
-
-    ipcMain.handle(IPC_CHANNELS.findInPage, (event, text: unknown, options: unknown) => {
-        assertTrustedSender(event, trustedOrigin);
-
-        return findInPage(event.sender, text, options);
-    });
-
-    ipcMain.handle(IPC_CHANNELS.stopFind, event => {
-        assertTrustedSender(event, trustedOrigin);
-        event.sender.stopFindInPage('clearSelection');
-    });
 }
 
 /**
@@ -738,84 +715,5 @@ function registerRemoteIpc(ipcMain: Pick<IpcMain, 'handle'>, trustedOrigin: stri
     ipcMain.handle(REMOTE_CHANNELS.uninstall, (event, id: unknown, purge: unknown) => {
         assertTrustedSender(event, trustedOrigin);
         return remote.uninstall(id, purge);
-    });
-}
-
-/** How long a search may run before the page gives up on a result that never arrives. */
-const FIND_TIMEOUT_MS = 5000;
-
-interface FoundInPage {
-    requestId: number;
-    matches: number;
-    activeMatchOrdinal: number;
-    selectionArea?: Partial<FindRect>;
-    finalUpdate: boolean;
-}
-
-/** The slice of `WebContents` the search uses. */
-interface FindTarget {
-    findInPage: (text: string, options: FindOptions) => number;
-    stopFindInPage: (action: 'clearSelection' | 'keepSelection' | 'activateSelection') => void;
-    on: (event: 'found-in-page', listener: (event: unknown, result: FoundInPage) => void) => void;
-    removeListener: (event: 'found-in-page', listener: (event: unknown, result: FoundInPage) => void) => void;
-}
-
-function selectionArea(value: Partial<FindRect> | undefined): FindRect | undefined {
-    if (!value) return undefined;
-
-    const { x, y, width, height } = value;
-
-    if (typeof x !== 'number' || typeof y !== 'number' || typeof width !== 'number' || typeof height !== 'number')
-        return undefined;
-
-    if (![x, y, width, height].every(Number.isFinite)) return undefined;
-
-    return { x, y, width, height };
-}
-
-function findOptions(value: unknown): FindOptions {
-    if (typeof value !== 'object' || value === null) throw new Error('Bad find options');
-
-    const { forward, findNext } = value as { forward?: unknown; findNext?: unknown };
-
-    if (typeof forward !== 'boolean' || typeof findNext !== 'boolean') throw new Error('Bad find options');
-
-    return { forward, findNext };
-}
-
-/**
- * Chromium's own search of the text drawn in the window. The count arrives on `found-in-page` once the pass is done.
- * An empty query is refused: `findInPage` cannot take one, and clearing is `stopFindInPage`.
- */
-function findInPage(contents: FindTarget, text: unknown, options: unknown): Promise<FindResult> {
-    if (typeof text !== 'string' || text.length === 0) throw new Error('Empty find');
-
-    const parsed = findOptions(options);
-    const requestId = contents.findInPage(text, parsed);
-
-    return new Promise(resolve => {
-        let settled = false;
-        const finish = (result: FindResult) => {
-            if (settled) return;
-
-            settled = true;
-            clearTimeout(timer);
-            contents.removeListener('found-in-page', onFound);
-            resolve(result);
-        };
-        const onFound = (_event: unknown, result: FoundInPage) => {
-            if (result.requestId !== requestId || !result.finalUpdate) return;
-
-            const area = selectionArea(result.selectionArea);
-
-            finish({
-                matches: Number.isInteger(result.matches) ? result.matches : 0,
-                activeMatchOrdinal: Number.isInteger(result.activeMatchOrdinal) ? result.activeMatchOrdinal : 0,
-                ...(area ? { selectionArea: area } : {}),
-            });
-        };
-        const timer = setTimeout(() => finish({ matches: 0, activeMatchOrdinal: 0 }), FIND_TIMEOUT_MS);
-
-        contents.on('found-in-page', onFound);
     });
 }

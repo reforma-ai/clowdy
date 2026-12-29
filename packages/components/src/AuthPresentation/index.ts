@@ -146,7 +146,7 @@ export function animateAuthPresentation(
     const observer = new ResizeObserver(resize);
     observer.observe(canvas);
     const theme = new MutationObserver(restart);
-    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
+    theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     motion.addEventListener('change', restart);
     colorScheme.addEventListener('change', restart);
     document.addEventListener('visibilitychange', restart);

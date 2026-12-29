@@ -219,6 +219,7 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
     'settings.setMemory': { type: 'settings.setMemory', enabled: true },
     'settings.setWorktreeStart': { type: 'settings.setWorktreeStart', value: 'base' },
     'settings.setAutopilotProfiles': { type: 'settings.setAutopilotProfiles', profiles: {} },
+    'settings.takePreferences': { type: 'settings.takePreferences', delegation: {}, autopilotProfiles: {} },
     'skills.setEnabled': { type: 'skills.setEnabled', name: 'user:deploy', enabled: true },
     'mcp.upsert': {
         type: 'mcp.upsert',

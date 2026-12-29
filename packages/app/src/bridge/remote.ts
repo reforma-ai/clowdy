@@ -36,7 +36,7 @@ export interface RemoteEnvironment {
 }
 
 /** What the person fills in. */
-export type RemoteEnvironmentInput = Omit<RemoteEnvironment, 'id'> & { id?: string; token?: string };
+export type RemoteEnvironmentInput = Omit<RemoteEnvironment, 'id'> & { id?: string };
 
 /** Why a connection is not up. The message beside it says what the person can do. */
 export type RemoteFailure =

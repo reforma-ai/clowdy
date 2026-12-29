@@ -88,6 +88,9 @@ describe('CiRuns', () => {
         expect(container.textContent).toContain('4 of 6 done');
         expect(container.textContent).toContain('Build the app');
         expect(container.textContent).toContain('After macos');
+        // The jobs spin, the header does not.
+        expect(container.querySelector('button[aria-expanded] [role="status"]')).toBeNull();
+        expect(container.querySelector('[role="row"] [role="status"]')).not.toBeNull();
         expect(button('Fix with the agent')).toBeUndefined();
         expect(button('Re-run failed')).toBeUndefined();
 

@@ -2,7 +2,6 @@ import { describe, expect, it, vi } from 'vitest';
 
 import { FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
-import { HttpTransport } from './httpTransport';
 import { TestHttpTransport } from './testing';
 import { TransportError } from './transport';
 

@@ -28,7 +28,7 @@ import { sendMessage } from './messages';
 import type {
     AutopilotLevelProfiles,
     AutopilotPolicy,
-    BackendTaskBoard,
+    AutopilotReason,
     Chat,
     ChatPullRequestLink,
     GitChecks,
@@ -85,7 +85,7 @@ export type TriageDecision =
     /** `fingerprint` is kept when what the agent was told no longer holds. */
     | { action: 'noop'; fingerprint?: string }
     | { action: 'pause'; reason: string; fingerprint: string }
-    | { action: 'wake'; fingerprint: string; nextCycles: number; prompt: string };
+    | { action: 'wake'; fingerprint: string; nextCycles: number; prompt: string; reason: AutopilotReason };
 
 interface ParsedFingerprint {
     headCommit: string;
@@ -206,13 +206,9 @@ export function buildMergePrompt(link: ChatPullRequestLink, details: PullRequest
             ? `glab mr merge ${details.number} --auto-merge=false --yes${commit ? ` --sha ${commit}` : ''}`
             : `gh pr merge ${link.url} --merge${commit ? ` --match-head-commit ${commit}` : ''}`;
     return [
-        `${link.url} (PR #${details.number}, branch ${details.head || link.branch || 'unknown'} -> ${details.base || 'base'}) looks ready to merge${commit ? ` at ${commit}` : ''}: no conflicts, no failing or pending checks, and no open review comments that this chat handles.`,
-        'Merge when ready is on for this chat, which is the user’s permission to merge this PR. Clowdy does not merge it: do it yourself, then see it through (orchestrate/references/git.md, Merging a pull request).',
-        '1. Read the PR and its comments as they are now, and hold the merge if one asks for it. Make sure the checks you expect have run, and wait for any that have not started. If it holds commits you do not know, review them and correct the description before you merge.',
-        `2. Merge it the way the project’s rules say, pinned to the commit you checked: \`${command}\` (or \`--squash\`, \`--rebase\`). Never bypass branch protection or a required approval. If the merge is refused, report why and stop.`,
-        '3. Find what the merge started (workflow runs or the pipeline of the merge commit, deployments, releases, published packages) and hand its runs to `clowdy chat ci-follow <run url>`: you get a message when each one ends. Investigate a failure and fix it with a new PR, or report it.',
-        '4. Do the project’s other steps after a merge. When a release needs another PR, such as the version PR of Changesets, link it with `chat_pr_link` and take it through the same steps. Leave a step that is the user’s to them and say so.',
-        'Finish with what was merged, what ran after it and how it ended.',
+        `${link.url} (PR #${details.number}, branch ${details.head || link.branch || 'unknown'} -> ${details.base || 'base'}) looks ready to merge${commit ? ` at ${commit}` : ''}.`,
+        'Merge when ready is on for this chat, which is the user’s permission to merge it. Do it yourself, by the steps of orchestrate/references/git.md, Merging a pull request: read the PR and its comments again and hold the merge if one asks for it, merge, then follow what the merge starts and report how it ended.',
+        `Merge the way the project’s rules say, pinned to that commit: \`${command}\` (or \`--squash\`, \`--rebase\`). Never bypass branch protection or a required approval.`,
     ].join('\n');
 }
 
@@ -251,6 +247,7 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
         return { action: 'skip' };
     }
 
+    const pullRequest = { number: details.number, ...(link.provider === 'gitlab' && { provider: link.provider }) };
     const prev = parseTriageFingerprint(link.triageFingerprint);
     const filteredComments = filterTriageComments(details.comments, policy.delivery.triage, {
         autoReply: triage.autoReply,
@@ -291,6 +288,7 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
             fingerprint,
             nextCycles: cycles + 1,
             prompt: buildTriagePrompt({ link, details, filteredComments: promptComments, policy, toldReady }),
+            reason: { kind: 'triage', ...pullRequest, conflicts: hasConflicts, comments: promptComments.length > 0 },
         };
     }
 
@@ -320,6 +318,7 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
             fingerprint: triageFingerprintOf({ ...details, mergeable: 'mergeable' }, filteredComments, true),
             nextCycles: cycles + 1,
             prompt: buildMergePrompt(link, details),
+            reason: { kind: 'merge', ...pullRequest },
         };
     }
 
@@ -483,7 +482,7 @@ export class PrTriageService {
                 sendMessage(this.deps, freshChat.id, {
                     text: decision.prompt,
                     mode: 'queue',
-                    from: { kind: 'autopilot' },
+                    from: { kind: 'autopilot', reason: decision.reason },
                 });
                 updateChatPullRequestTriage(store.db, freshLink.id, {
                     cycles: decision.nextCycles,
@@ -552,7 +551,7 @@ export class PrTriageService {
     }
 
     #isChatBusy(chat: Chat): boolean {
-        const { store, runs } = this.deps;
+        const { runs } = this.deps;
         const run: Run | undefined = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
         if (run && !isTerminalRunStatus(run.status)) return true;
         if (queueOf(chat).length > 0 || chat.queuePaused !== undefined) return true;

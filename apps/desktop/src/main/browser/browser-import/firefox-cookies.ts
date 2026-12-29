@@ -71,16 +71,6 @@ export function readFirefoxCookieDatabase(database: DatabaseSync): ImportedCooki
     });
 }
 
-export async function readFirefoxCookies(cookieDatabasePath: string): Promise<ImportedCookie[]> {
-    try {
-        return await withCookieDatabaseSnapshot(cookieDatabasePath, readFirefoxCookieDatabase);
-    } catch (error) {
-        throw new BrowserImportError('readFailed', `Could not read Firefox cookies at ${cookieDatabasePath}`, {
-            cause: error,
-        });
-    }
-}
-
 /** Keep cookies from Firefox containers out of the ordinary browser session. */
 export async function readFirefoxCookieData(cookieDatabasePath: string): Promise<CookieReadResult> {
     try {

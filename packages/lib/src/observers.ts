@@ -1,7 +1,5 @@
 type Callback<TArgs extends any[], TReturn> = (...args: TArgs) => TReturn | Promise<TReturn>;
 
-export type IObservable<T = any> = T & ObservableInterface;
-
 /**
  * Observable interface
  */
@@ -144,21 +142,4 @@ export function makeObservable<T extends object>(instance: T): T & ObservableInt
     });
 
     return instance as T & ObservableInterface;
-}
-
-/**
- * Extend this when you don't need another base class; otherwise use makeObservable(instance).
- */
-export abstract class Observable<TArgs extends any[] = any[], TReturn = any>
-    implements ObservableInterface<TArgs, TReturn>
-{
-    declare on: ObservableInterface<TArgs, TReturn>['on'];
-    declare one: ObservableInterface<TArgs, TReturn>['one'];
-    declare off: ObservableInterface<TArgs, TReturn>['off'];
-    declare emit: ObservableInterface<TArgs, TReturn>['emit'];
-    declare clear: ObservableInterface<TArgs, TReturn>['clear'];
-
-    constructor() {
-        makeObservable(this);
-    }
 }

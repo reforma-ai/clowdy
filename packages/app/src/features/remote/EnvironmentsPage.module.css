@@ -1,6 +1,0 @@
-/* One card for each environment, a gap apart. */
-.list {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-lg);
-}

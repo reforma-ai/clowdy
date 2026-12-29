@@ -22,7 +22,6 @@ export const BACKEND_PROTOCOL_VERSION = 1;
 export const DEFAULT_CLOUD_BACKEND_URL = 'https://cloud.clowdy.app';
 /** HTTP header carrying an optional client-generated idempotency key for retried write requests. */
 export const BACKEND_IDEMPOTENCY_KEY_HEADER = 'idempotency-key';
-export const BACKEND_IDEMPOTENCY_KEY_MAX_LENGTH = 128;
 /** Safe bounded ASCII token (e.g. UUID or prefixed operation ID, 1..128 chars). */
 export const BACKEND_IDEMPOTENCY_KEY_PATTERN = /^[A-Za-z0-9._:-]{1,128}$/;
 
@@ -398,7 +397,6 @@ export type BackendTaskReference =
           title?: string;
       };
 
-export type BackendTaskOutput = BackendTaskReference;
 /** A machine-qualified place where the task's work lives. */
 export interface BackendTaskLocation extends BackendExecutionRef {
     id: string;

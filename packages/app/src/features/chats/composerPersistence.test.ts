@@ -192,6 +192,36 @@ describe('chat draft persistence', () => {
         expect([reloaded.draftOf(question), reloaded.messageOf(reloaded.draftOf('chat'))]).toEqual([note, '']);
     });
 
+    it('moves the place in the queue with the words of an edited message', async () => {
+        const drafts = await import('./composerDrafts');
+        const { existingState, updateExisting } = await import('./existingChatJournal');
+        const queuePlace = { mode: 'queue' as const, after: ['q-1'] };
+        const note = 'question:chat:round:';
+
+        drafts.saveDraft('chat', plainTextToDoc('Edited'));
+        updateExisting('chat', { queuePlace });
+        expect(drafts.moveDraftToNote('chat', note)).toBe(true);
+        expect([existingState('chat').queuePlace, existingState(note).queuePlace]).toEqual([undefined, queuePlace]);
+
+        expect(drafts.restoreQuestionDraft(note, 'chat')).toBe(true);
+        expect([existingState('chat').queuePlace, existingState(note).queuePlace]).toEqual([queuePlace, undefined]);
+    });
+
+    it('gives up the place in the queue when another device takes the draft, not when its own clear comes back', async () => {
+        const drafts = await import('./composerDrafts');
+        const { composerDraftSync } = await import('./draftSync');
+        const { existingState, updateExisting } = await import('./existingChatJournal');
+        const queuePlace = { mode: 'queue' as const, after: ['q-1'] };
+
+        updateExisting('chat', { doc: drafts.draftOf('chat'), queuePlace });
+        composerDraftSync.applyRemoteDelete('chat', 'local', 'p1');
+        expect(existingState('chat').queuePlace).toEqual(queuePlace);
+
+        updateExisting('chat', { doc: plainTextToDoc('Edited') });
+        composerDraftSync.applyRemoteDelete('chat', 'local', 'p1');
+        expect(existingState('chat').queuePlace).toBeUndefined();
+    });
+
     it('keeps the saved comment draft when a later write fails', async () => {
         const { annotationDraftOf, setAnnotationDraft } = await import('./composerAnnotations');
         expect(setAnnotationDraft('chat-comments', { annotations: [], annotationEdit: { text: 'saved' } })).toBe(true);

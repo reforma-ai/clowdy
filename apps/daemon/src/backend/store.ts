@@ -175,10 +175,6 @@ export class BackendStore {
         return assertTeamMemberPrincipal(tx, this.access, this.backendId, actor, teamId);
     }
 
-    isMember(tx: BackendTransaction, teamId: string, userId: string): Promise<boolean> {
-        return this.access.isMember(tx, teamId, userId);
-    }
-
     // --- Users ---
 
     preferredLocale(tx: BackendTransaction, userId: string): Promise<MailLocale | undefined> {

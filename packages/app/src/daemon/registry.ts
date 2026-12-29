@@ -152,11 +152,6 @@ export class DaemonRegistry {
         return this.sessions.get(transport ? (this.daemonIdOf(transport) ?? '') : this.primaryId);
     }
 
-    register(entry: DaemonEntry): DaemonEntry {
-        this.entries.set(entry.daemonId, entry);
-        return entry;
-    }
-
     /** Opens or reuses an enrolled daemon connection through the main-process loopback proxy without leaking raw backend credentials. */
     openEnrolled({
         connectionId,

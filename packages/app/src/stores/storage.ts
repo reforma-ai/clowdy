@@ -1,3 +1,5 @@
+import { preferenceWritten } from './followedPreferences';
+
 /** The part of `Storage` the stores use. */
 export interface KeyValueStorage {
     getItem: (key: string) => string | null;
@@ -27,7 +29,11 @@ export function readStored(storage: KeyValueStorage | undefined, key: string): u
 
 export function writeStored(storage: KeyValueStorage | undefined, key: string, value: unknown): void {
     try {
-        storage?.setItem(key, JSON.stringify(value));
+        const text = JSON.stringify(value);
+        const isChange = storage?.getItem(key) !== text;
+
+        storage?.setItem(key, text);
+        if (isChange && storage === browserStorage()) preferenceWritten(key);
     } catch {
         // Storage is a convenience: a full or blocked one must not break the app.
     }

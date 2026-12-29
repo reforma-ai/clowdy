@@ -3,6 +3,8 @@ import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_
 import type {
     BackendActor,
     BackendMachineView,
+    BackendPreferences,
+    BackendPreferencesChange,
     BackendResolvedSettings,
     BackendSettingsDocument,
     BackendSettingsScope,
@@ -502,6 +504,7 @@ export function fixtureBackends(search = ''): BackendsBridge {
     const memories = new Map<string, ReturnType<typeof fixtureMemory>>();
     const boards = new Map<string, ReturnType<typeof fixtureBoard>>();
     const documents = new Map<string, BackendSettingsDocument>();
+    const preferences = new Map<string, BackendPreferences>();
     const doc = (id: string, scope: BackendSettingsScope): BackendSettingsDocument =>
         documents.get(`${id}:${scope}`) ?? { values: {}, revision: 0 };
     const isSignedOut = new URLSearchParams(search).has('signedOut');
@@ -548,6 +551,17 @@ export function fixtureBackends(search = ''): BackendsBridge {
             return answer(saved);
         }
         if (scope && method === 'GET') return answer(doc(connectionId, scope));
+        if (path === '/v1/preferences') {
+            const kept = preferences.get(connectionId) ?? { values: {}, revision: 0 };
+            if (method === 'GET') return answer(structuredClone(kept));
+            const { values, onlyIfUnset } = body as BackendPreferencesChange;
+            const next = {
+                values: onlyIfUnset ? { ...values, ...kept.values } : { ...kept.values, ...values },
+                revision: kept.revision + 1,
+            };
+            preferences.set(connectionId, next);
+            return answer(structuredClone(next));
+        }
         if (method === 'GET' && path === '/v1/machines') return answer(MACHINES);
         if (method === 'GET' && path === '/v1/teams') return answer([TEAM]);
         if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);

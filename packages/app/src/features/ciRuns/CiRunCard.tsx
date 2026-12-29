@@ -1,9 +1,10 @@
 import { Collapsible, CollapsibleMotionContent, CollapsibleTrigger } from '@clowdy/components/Collapsible';
+import { Text } from '@clowdy/components/Text';
 import { useState } from 'react';
 
 import { ComposerBanner, ComposerBannerHeader } from '../chats/ComposerBanner';
 import styles from './CiRunCard.module.css';
-import { CiLinkButton, CiRunDetails, CiRunSummary, CiStateIcon } from './CiRunDetails';
+import { CiLinkButton, CiRunDetails, CiRunIcon, CiRunSummary, CiRunTitle, causeOf } from './CiRunDetails';
 import { cardViewOf, rememberCardView } from './ciRunMemory';
 
 import type { ChatCiRun } from '@clowdy/protocol';
@@ -21,6 +22,8 @@ export function CiRunCard({
     onRerun?: () => Promise<unknown>;
 }) {
     const settled = run.state === 'passed' || run.state === 'cancelled';
+    const cause = causeOf(run);
+    const isPullRequest = run.kind === 'checks';
     const [view, setView] = useState(() => cardViewOf(run.id));
     const change = (next: Partial<typeof view>) => {
         const changed = { ...view, ...next };
@@ -38,21 +41,31 @@ export function CiRunCard({
                         <>
                             <CollapsibleTrigger asChild>
                                 <ComposerBannerHeader
-                                    icon={<CiStateIcon state={run.state} />}
+                                    icon={<CiRunIcon run={run} isPullRequest={isPullRequest} />}
                                     expanded={state.isExpanded}
-                                    summary={<CiRunSummary run={run} />}
+                                    summary={
+                                        <>
+                                            {cause && (
+                                                <Text variant="xs" color="secondary" className={styles.cause}>
+                                                    {cause}
+                                                </Text>
+                                            )}
+                                            <CiRunSummary run={run} besideMark />
+                                        </>
+                                    }
                                     action={
-                                        <CiLinkButton
-                                            url={run.url}
-                                            title={run.title}
-                                            isPullRequest={run.kind === 'checks'}
-                                        />
+                                        <CiLinkButton url={run.url} title={run.title} isPullRequest={isPullRequest} />
                                     }
                                 >
-                                    {run.title}
+                                    <CiRunTitle run={run}>{run.title}</CiRunTitle>
                                 </ComposerBannerHeader>
                             </CollapsibleTrigger>
                             <CollapsibleMotionContent>
+                                {cause && (
+                                    <Text variant="xs" color="secondary" className={styles.causeLine}>
+                                        {cause}
+                                    </Text>
+                                )}
                                 <CiRunDetails
                                     run={run}
                                     openJobs={view.jobs}

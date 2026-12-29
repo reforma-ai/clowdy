@@ -9,7 +9,7 @@ import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { getProject } from '../src/db/projects';
 import { getRunWork } from '../src/db/runs';
-import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../src/db/workspaces';
+import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
 import { beginChatChange, readRepository, WORKSPACE_TOOL } from '../src/domain/workspaces';
 import { codexWindows } from '../src/providers/codex/account';

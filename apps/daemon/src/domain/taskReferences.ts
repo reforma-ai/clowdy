@@ -147,13 +147,6 @@ export function checkReferences(
     return [...kept.values()];
 }
 
-/** Whether two lists hold the same files, folders and URLs, with the same titles, in the same order. */
-export const sameReferences = (left: readonly TaskReference[] = [], right: readonly TaskReference[] = []) =>
-    left.length === right.length &&
-    left.every(
-        (reference, index) => sameReference(reference, right[index]!) && titleOf(reference) === titleOf(right[index]!)
-    );
-
 /** A folder of the space, or the checkout of one a chat works in, that a full path may lie in. */
 interface Root {
     folderId: string;

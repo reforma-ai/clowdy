@@ -84,18 +84,6 @@ async function ensurePersonalSpace(
 }
 
 /**
- * Makes this computer a machine of the backend, and the backend's Personal Space of the account the one the daemon's personal project works with. Safe to repeat:
- * the backend answers the Space it already has. Answers whether the project was linked now.
- */
-export async function setUpPersonalSpace(
-    backends: Backends,
-    connection: BackendConnection,
-    project: Pick<Project, 'id' | 'name'>
-): Promise<boolean> {
-    return (await ensurePersonalSpace(backends, connection, project)) === 'linked';
-}
-
-/**
  * Sets up the Personal Space when an account signs in (or switches back from another account), and tries again while it fails. `onLinked` runs after the project got its link;
  * `onFailure` once for an account attempt, when the backend refuses rather than is away. Returns the function that stops it.
  */

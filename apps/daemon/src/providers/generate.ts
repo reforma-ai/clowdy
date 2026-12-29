@@ -8,7 +8,7 @@ import type { GenerateTarget, Recipe } from './recipe';
 import type { Provider } from './types';
 
 // What the provider modules import from `recipe.ts` (not from here: see the note there) is also what the rest of the daemon takes from this file.
-export { GenerateFailure, runRecipe } from './recipe';
+export { GenerateFailure } from './recipe';
 
 export type { CleanupContext, GenerateTarget, PrepareContext, Prepared, Recipe } from './recipe';
 

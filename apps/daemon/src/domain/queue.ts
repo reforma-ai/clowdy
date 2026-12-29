@@ -26,6 +26,18 @@ export function placeQueued(queue: readonly QueuedMessage[], item: QueuedMessage
 }
 
 /**
+ * The place, among the messages of its own kind, of a message that stood after the messages `after` until the person took it out to edit it: right after
+ * the last of them that waits there, or first when none does, since what is left came later.
+ */
+export function indexAfter(
+    queue: readonly QueuedMessage[],
+    mode: QueuedMessage['mode'],
+    after: readonly string[]
+): number {
+    return queue.filter(entry => entry.mode === mode).findLastIndex(entry => after.includes(entry.id)) + 1;
+}
+
+/**
  * The queue of an orchestrator that came to rest: the steers its turn did not take become the next turns, ahead of the others and in their own order,
  * so the next turn starts with them and the row offers Send now again.
  */

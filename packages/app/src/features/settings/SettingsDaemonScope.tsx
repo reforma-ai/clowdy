@@ -86,11 +86,22 @@ export const SettingsDaemonScope = observer(function SettingsDaemonScope({
 });
 
 /** The rows of a page that belong to a device, apart from the preferences of this window and under the picker of the device they act on. */
-export function DeviceSettingsSection({ children }: { children: ReactNode }) {
+export function DeviceSettingsSection({
+    children,
+    isShared,
+}: {
+    children: ReactNode;
+    /** Every row in it goes from the chosen device to the person's others. */
+    isShared?: boolean;
+}) {
     return (
         <SettingsLayout.Section
-            title={m.desktop_settings_device_section()}
-            description={m.desktop_settings_device_section_description()}
+            title={isShared ? m.desktop_settings_window_section() : m.desktop_settings_device_section()}
+            description={
+                isShared
+                    ? m.desktop_settings_window_section_description()
+                    : m.desktop_settings_device_section_description()
+            }
             action={<MachineHeaderSelect />}
         >
             <SettingsDaemonScope isPart>

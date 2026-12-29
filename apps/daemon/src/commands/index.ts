@@ -1,3 +1,5 @@
+import { takeAutopilotProfiles, takeDelegation } from '@clowdy/protocol';
+
 import {
     type ActorContext,
     actorKey,
@@ -9,6 +11,8 @@ import {
     LOCAL_OWNER_ACTOR,
 } from '../actor';
 import {
+    readAutopilotProfiles,
+    readDelegation,
     writeAutopilotProfiles,
     writeBranchPrefix,
     writeDelegation,
@@ -31,11 +35,19 @@ import { runHandlers } from './run';
 import { skillsHandlers } from './skills';
 import { workspaceAsyncHandlers, workspaceHandlers } from './workspace';
 
-import type { Command, CommandResult } from '@clowdy/protocol';
+import type { AutopilotLevelProfiles, Command, CommandResult } from '@clowdy/protocol';
 import type { Store } from '../store';
 import type { AsyncHandlers, CommandOf, Handlers, Services, SometimesAsyncCommandType } from './context';
 
 export type { Services } from './context';
+
+function saveAutopilotProfiles(store: Store, profiles: Partial<AutopilotLevelProfiles>) {
+    const saved = writeAutopilotProfiles(store.db, profiles);
+    for (const project of listProjects(store.db)) {
+        store.emit(project.id, { type: 'settings.autopilotProfiles.changed', profiles: saved });
+    }
+    return saved;
+}
 
 const handlers: Handlers = {
     'settings.setWorkflowConcurrency': ({ store }, { value }) => ({ value: writeWorkflowConcurrency(store.db, value) }),
@@ -55,13 +67,20 @@ const handlers: Handlers = {
         }
         return { value: saved };
     },
-    'settings.setAutopilotProfiles': ({ store }, { profiles }) => {
-        const saved = writeAutopilotProfiles(store.db, profiles);
-        for (const project of listProjects(store.db)) {
-            store.emit(project.id, { type: 'settings.autopilotProfiles.changed', profiles: saved });
-        }
-        return { profiles: saved };
-    },
+    'settings.setAutopilotProfiles': ({ store }, { profiles }) => ({
+        profiles: saveAutopilotProfiles(store, profiles),
+    }),
+    'settings.takePreferences': ({ store }, { delegation, autopilotProfiles }) => ({
+        ...(delegation && {
+            delegation: writeDelegation(store.db, takeDelegation(readDelegation(store.db), delegation)),
+        }),
+        ...(autopilotProfiles && {
+            autopilotProfiles: saveAutopilotProfiles(
+                store,
+                takeAutopilotProfiles(readAutopilotProfiles(store.db), autopilotProfiles)
+            ),
+        }),
+    }),
     ...projectHandlers,
     ...chatHandlers,
     ...runHandlers,

@@ -4,18 +4,24 @@ import { isValidSyncedComposerDoc, syncedComposerDocHasContent } from '@clowdy/p
 import { browserStorage, readStored } from '../../stores/storage';
 import { saveDraftStorage } from './draftStorage';
 
-import type { BrowserAnnotation, Command, QueuedMessage } from '@clowdy/protocol';
+import type { BrowserAnnotation, Command, QueuedMessage, QueuedMessageMode } from '@clowdy/protocol';
 import type { ReplyMessage } from '../../stream/MessageActions';
 import type { DraftFile } from './composerFiles';
 import type { ModelChoice } from './modelSelection';
 
 type Send = Extract<Command, { type: 'chat.send' }>;
+/** Where a queued message stood when the person took it out to edit it: its kind, and every message before it (a steer its turn did not take becomes a next turn). */
+export interface QueuePlace {
+    mode: QueuedMessageMode;
+    after: readonly string[];
+}
 export interface PendingSend {
     command: Send;
     doc: ComposerDoc;
     files: readonly DraftFile[];
     annotations?: readonly BrowserAnnotation[];
     reply?: ReplyMessage;
+    queuePlace?: QueuePlace;
 }
 interface State {
     doc: ComposerDoc;
@@ -26,7 +32,13 @@ interface State {
     pending?: PendingSend;
     /** A cross-provider model choice to apply with the next message from this draft. */
     sessionHandoff?: { from: string; choice: ModelChoice };
-    pendingQueueEdit?: { command: Extract<Command, { type: 'chat.removeQueued' }>; item: QueuedMessage };
+    pendingQueueEdit?: {
+        command: Extract<Command, { type: 'chat.removeQueued' }>;
+        item: QueuedMessage;
+        place?: QueuePlace;
+    };
+    /** The draft was a queued message: sending it puts it back in its place. */
+    queuePlace?: QueuePlace;
     reply?: ReplyMessage;
 }
 const states = new Map<string, State>();

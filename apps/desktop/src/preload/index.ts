@@ -410,7 +410,6 @@ const desktop: DesktopBridge = {
     remote,
     backends,
     speech,
-    resolveDaemon: daemonId => invokePlain(IPC_CHANNELS.resolveDaemon, daemonId),
     onDaemonChange: listener => {
         const handler = (_event: unknown, address: unknown) => {
             if (
@@ -460,8 +459,6 @@ const desktop: DesktopBridge = {
 
         return () => void ipcRenderer.removeListener(IPC_CHANNELS.updateStatus, handler);
     },
-    findInPage: (text, options) => ipcRenderer.invoke(IPC_CHANNELS.findInPage, text, options),
-    stopFind: () => ipcRenderer.invoke(IPC_CHANNELS.stopFind),
     onFindCommand: listener => {
         const handler = (_event: unknown, command: unknown) => {
             if (command === 'open' || command === 'next' || command === 'previous') listener(command as FindCommand);

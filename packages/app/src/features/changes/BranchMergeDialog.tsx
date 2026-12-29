@@ -10,7 +10,7 @@ import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { AiStar, AttentionCircle, Check, ChevronDown, Merge, MergeBase, MergeInto } from '@clowdy/icons/14';
+import { AiStar, AttentionCircle, Check, ChevronDown, MergeBase, MergeInto } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';

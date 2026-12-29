@@ -1,6 +1,7 @@
 import { SIDEBAR_MIN_WIDTH } from '@clowdy/file-manager/layout';
 import { makeAutoObservable } from 'mobx';
 
+import { followPreferences } from '../../stores/followedPreferences';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
 /** The edge the person drags between the editor and the file tree: how narrow the tree can be, and the width it opens at. */
@@ -32,6 +33,11 @@ export class TreeLayout {
         makeAutoObservable<TreeLayout, 'storage'>(this, { storage: false });
     }
 
+    /** Takes the choice about hidden files again. The rest is a matter of this window. */
+    reload(): void {
+        this.showHidden = readStored(this.storage, HIDDEN_KEY) === true;
+    }
+
     toggle(): void {
         this.open = !this.open;
         writeStored(this.storage, OPEN_KEY, this.open);
@@ -48,5 +54,6 @@ export class TreeLayout {
     }
 }
 
-/** The tree's layout of this window, kept in this computer's storage. */
+/** The tree's layout of this window, kept in this computer's storage. The hidden files follow the person. */
 export const treeLayout = new TreeLayout(browserStorage());
+followPreferences([HIDDEN_KEY], () => treeLayout.reload());

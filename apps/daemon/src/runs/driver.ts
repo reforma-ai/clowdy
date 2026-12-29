@@ -105,7 +105,7 @@ import type { Store } from '../store';
 import type { LimitSignal } from './limits';
 import type { PromptChat, PromptWorkspace } from './prompts';
 import type { RunService } from './service';
-import type { AskQuestionPayload, ToolDeps } from './tool-kit';
+import type { AskQuestionPayload } from './tool-kit';
 
 /** A run that fails this many times in a row on passing engine errors (overload, rate limit) is failed for good. */
 const MAX_TRANSIENT_FAILURES = 4;

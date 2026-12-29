@@ -1,13 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import {
-    calendarDayDiff,
-    DEFAULT_DATETIME_MASK,
-    formatChatDayLabel,
-    formatDate,
-    formatRelativeDate,
-    toDate,
-} from '../src/date';
+import { calendarDayDiff, DEFAULT_DATETIME_MASK, formatDate, formatRelativeDate, toDate } from '../src/date';
 
 describe('formatDate', () => {
     const date = new Date(2026, 5, 17, 10, 0, 0);
@@ -32,30 +25,6 @@ describe('formatDate', () => {
     it('returns null for invalid values', () => {
         expect(formatDate(undefined)).toBeNull();
         expect(formatDate('not-a-date')).toBeNull();
-    });
-});
-
-describe('formatChatDayLabel', () => {
-    const now = new Date(2026, 6, 22, 18, 0, 0);
-
-    it('returns Today for the same calendar day', () => {
-        expect(formatChatDayLabel(new Date(2026, 6, 22, 1, 0, 0), now)).toBe('Today');
-    });
-
-    it('returns Yesterday for the previous calendar day', () => {
-        expect(formatChatDayLabel(new Date(2026, 6, 21, 23, 0, 0), now)).toBe('Yesterday');
-    });
-
-    it('returns weekday and date within the same year', () => {
-        expect(formatChatDayLabel(new Date(2026, 6, 20, 12, 0, 0), now)).toBe('Mon, Jul 20');
-    });
-
-    it('includes the year for other years', () => {
-        expect(formatChatDayLabel(new Date(2025, 6, 20, 12, 0, 0), now)).toBe('Jul 20, 2025');
-    });
-
-    it('returns null for invalid values', () => {
-        expect(formatChatDayLabel('not-a-date')).toBeNull();
     });
 });
 

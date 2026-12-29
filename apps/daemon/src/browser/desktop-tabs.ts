@@ -192,10 +192,6 @@ export class DesktopTabs {
         this.optionalTimeoutMs = options.optionalTimeoutMs ?? DEFAULT_OPTIONAL_TIMEOUT_MS;
     }
 
-    get connected(): boolean {
-        return this.#connection !== undefined && !this.#stopped;
-    }
-
     get #idleState(): 'closed' | 'none' {
         return this.platform === 'darwin' || this.platform === 'win32' ? 'closed' : 'none';
     }

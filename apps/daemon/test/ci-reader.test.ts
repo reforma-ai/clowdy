@@ -360,6 +360,7 @@ describe('the checks of a pull request', () => {
                 pullRequest([on('pull_request', 1)], {
                     state: 'MERGED',
                     mergedAt,
+                    baseRefName: 'main',
                     mergeCommit: { oid, statusCheckRollup: { contexts: { nodes } } },
                 }),
                 now + later
@@ -369,8 +370,8 @@ describe('the checks of a pull request', () => {
             const run = merged([on('schedule', 2, 'FAILURE'), on('pull_request', 3, 'FAILURE'), on('push', 4)]);
 
             expect(run).toMatchObject({ closed: true, state: 'passed', commit: 'abc', runIds: [4] });
-            expect(run?.merge).toEqual({ commit: 'merge', at: now });
-            expect(ciRunOf(run!)).toMatchObject({ afterMerge: true });
+            expect(run?.merge).toEqual({ commit: 'merge', at: now, branch: 'main' });
+            expect(ciRunOf(run!)).toMatchObject({ afterMerge: true, mergedInto: 'main' });
         });
 
         test('are its own until the merge starts some, which is expected for a while', () => {

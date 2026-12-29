@@ -256,45 +256,6 @@ function assertCurrentConnection(store: Backends, connection: BackendConnection)
         throw new Error('Backend connection changed');
 }
 
-/** Select an authorized existing Space without enrolling or granting a remote machine. */
-export async function selectAuthorizedSpace(
-    store: Backends,
-    projectId: string,
-    choice: LinkChoice
-): Promise<LinkResult> {
-    const { connection, space } = choice;
-    try {
-        await store.refreshWorker();
-        const backendId = connection.backendId;
-        const membership = membershipOn(store.worker.memberships, backendId ?? null);
-        if (!backendId || !membership || store.workerFailed || !store.transport)
-            throw new Error('This computer is not paired with that backend');
-        if (!('id' in space)) throw new Error('Choose an existing authorized Space');
-        assertCurrentConnection(store, connection);
-        const spaces = await store.request<BackendSpace[]>(connection.id, 'GET', '/v1/spaces');
-        if (!spaces.some(item => item.id === space.id))
-            throw new Error('This computer does not have access to that Space');
-        assertCurrentConnection(store, connection);
-        if (
-            store.worker.links.some(
-                link => link.projectId !== projectId && link.backendId === backendId && link.spaceId === space.id
-            )
-        )
-            throw new Error('That Space is already linked to another local Space');
-        await store.transport.linkProjectToBackend(projectId, { backendId, spaceId: space.id });
-        await store.refreshWorker();
-        return { ok: true };
-    } catch (error) {
-        return {
-            ok: false,
-            step: 'link',
-            get message() {
-                return reasonOf(error);
-            },
-        };
-    }
-}
-
 /** The Space (its ID) an account made for a project that a device then could not add, and that could not be deleted either: the next project of that device takes it, so that trying again never makes a second. */
 const unusedSpaces = new WeakMap<Backends, Map<string, Map<Transport | undefined, string>>>();
 
@@ -465,22 +426,6 @@ export async function prepareRemoteSpace(
         pairThisComputer(store, connection)
     );
 }
-
-/** The Spaces the member may use on a backend, and the teams a new one could belong to. */
-export async function readSpaceChoices(
-    store: Backends,
-    connection: BackendConnection
-): Promise<{ spaces: BackendSpace[]; teams: BackendTeam[] }> {
-    const [spaces, teams] = await Promise.all([
-        store.request<BackendSpace[]>(connection.id, 'GET', '/v1/spaces'),
-        store.request<BackendTeam[]>(connection.id, 'GET', '/v1/teams'),
-    ]);
-
-    return { spaces, teams };
-}
-
-export const teamName = (teams: readonly BackendTeam[], id: string): string =>
-    teams.find(team => team.id === id)?.name ?? m.desktop_connections_unknown_team();
 
 async function setRemoteControl(store: Backends, connection: BackendConnection, machineId: string, enabled: boolean) {
     assertCurrentConnection(store, connection);

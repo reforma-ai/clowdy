@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PERSONAL_PROJECT_ID, FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
-import { HttpTransport } from './httpTransport';
 import { TestHttpTransport } from './testing';
 
 import type { ClowdyEvent } from '@clowdy/protocol';

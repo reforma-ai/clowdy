@@ -205,7 +205,9 @@ In the remote execution preview, connect to a Linux machine over managed SSH or 
 
 Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Cloud & Devices**, over SSH or an authorized Cloud connection (awaiting release integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package; source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
 
-Each device keeps its own agents, memory, worktree and storage settings. Choose the device in **Settings** and change them as you do for this computer (awaiting integration).
+Each device keeps its own agents, permissions, limits, memory and storage settings. Choose the device in **Settings** and change them as you do for this computer (awaiting integration).
+
+Your own preferences follow your account to every device: panel order, language, chat and diff behavior, Autopilot profiles, delegation and Git habits (awaiting integration). The color theme, the Space switcher and the side rails stay on each device, so a tablet and a computer can look different.
 
 The web version works on a phone too (awaiting integration): swipe with two fingers, or use the buttons at the top, to move between your chats, the open chat and its tools. Review and commit changes, manage tasks and read files. Terminal, Browser and Ask need a larger screen.
 

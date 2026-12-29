@@ -6,6 +6,13 @@ body {
     background: var(--color-background);
 }
 
+/* On a phone the views have the whole screen, so the page behind them has their color. The system's bars take it from here (`packages/app/src/theme.ts`). */
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+    body {
+        background: var(--color-surface);
+    }
+}
+
 /* The page is an app: two fingers slide its views and do not zoom it. Safari on iOS zooms whatever the viewport tag says, and follows this. */
 @media (pointer: coarse) {
     html {

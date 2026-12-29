@@ -11,7 +11,6 @@ import type {
     ChatTaskLink,
     ClowdyEvent,
     EventData,
-    FolderId,
     Project,
     ProjectFolder,
     ProjectId,

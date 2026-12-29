@@ -146,12 +146,6 @@ export class ActivityStore {
         const source = this.#sources.get(this.primaryId);
         if (source) source.chatCompletions = value;
     }
-    get readSyncSupported(): boolean {
-        return this.readSyncSupportedForDaemon(this.primaryId);
-    }
-    get draftSyncSupported(): boolean {
-        return this.draftSyncSupportedForDaemon(this.primaryId);
-    }
     loaded = false;
     get cursor(): number {
         return this.#sources.get(this.primaryId)?.cursor ?? 0;

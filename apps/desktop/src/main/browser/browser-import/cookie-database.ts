@@ -88,17 +88,3 @@ export async function withCookieDatabaseSnapshot<T>(
         await rm(directory, { recursive: true, force: true });
     }
 }
-
-export function countRows(path: string, query: string): number | undefined {
-    try {
-        const database = openReadOnlyDatabase(path);
-        try {
-            const row = database.prepare(query).get() as { count?: unknown } | undefined;
-            return typeof row?.count === 'number' ? row.count : undefined;
-        } finally {
-            database.close();
-        }
-    } catch {
-        return undefined;
-    }
-}

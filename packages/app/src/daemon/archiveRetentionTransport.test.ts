@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 
 import { createFixtureData } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
-import { HttpTransport } from './httpTransport';
 import { TestHttpTransport } from './testing';
 
 import type { Chat } from '@clowdy/protocol';

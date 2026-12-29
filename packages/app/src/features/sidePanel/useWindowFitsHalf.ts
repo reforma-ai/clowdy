@@ -1,4 +1,4 @@
-import { autorun } from 'mobx';
+import { autorun, runInAction } from 'mobx';
 import { useLayoutEffect } from 'react';
 
 import { useRootStore } from '../../stores';
@@ -28,17 +28,18 @@ export function useWindowFitsHalf(): void {
         const compactWithRail = window.matchMedia(
             `(min-width: ${COMPACT_HALF_MIN_WINDOW_WIDTH + COMPACT_SIDE_RAIL_WIDTH}px)`
         );
-        const sync = () =>
-            root.ui.setWindowFitsHalf(
-                (spaceSwitcher.mode === 'rail'
+        const sync = () => {
+            const query =
+                spaceSwitcher.mode === 'rail'
                     ? railLabels.shown
                         ? wideWithRail
                         : compactWithRail
                     : railLabels.shown
                       ? wide
-                      : compact
-                ).matches
-            );
+                      : compact;
+
+            runInAction(() => root.ui.setWindowFitsHalf(query.matches));
+        };
 
         const stop = autorun(sync);
         wide.addEventListener('change', sync);

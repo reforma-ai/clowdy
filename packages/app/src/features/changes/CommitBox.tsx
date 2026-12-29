@@ -13,7 +13,6 @@ import { Textarea } from '@clowdy/components/Textarea';
 import * as m from '@clowdy/i18n/messages';
 import { AiStar, Refresh, Undo } from '@clowdy/icons/14';
 import { commitMessageAgent, writesCommitMessages } from '@clowdy/protocol';
-import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useState } from 'react';
 
@@ -30,7 +29,7 @@ import { openDiscardDialog, openDiscardFilesDialog } from './DiscardDialog';
 import { discardChanges, discardFiles } from './discardChanges';
 import { discardableFiles } from './discardRules';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
-import { gitFactsOf, placeRef } from './gitFacts';
+import { gitFactsOf } from './gitFacts';
 import { binarySizeLabel } from './gitSummary';
 import { useRemoteActions } from './useRemoteActions';
 

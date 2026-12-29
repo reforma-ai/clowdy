@@ -1,6 +1,5 @@
 import { folderNames, mainFolder } from '@clowdy/protocol';
 
-import { parseEnrolledDaemonId } from '../../bridge/daemons';
 import { deviceOrder } from '../backends/deviceOrder';
 import { isRunActive } from '../chats/chatRun';
 import {
@@ -8,7 +7,6 @@ import {
     asksThePerson,
     chatDotTone,
     groupFolderOf,
-    isActiveThread,
     nativeAgentsByRoot,
     orchestratorOf,
     type ThreadsActivity,

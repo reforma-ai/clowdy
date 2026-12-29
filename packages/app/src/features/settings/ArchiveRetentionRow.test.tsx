@@ -6,11 +6,13 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TransportError } from '../../daemon/transport';
+import { RootStoreProvider } from '../../stores';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
 import { named } from './accessibleName';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type { ArchiveRetention } from '@clowdy/protocol';
+import type { RootStore } from '../../stores';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,12 +21,16 @@ const transport = vi.hoisted(() => ({
     setArchiveRetention: vi.fn(),
     previewArchiveRetention: vi.fn(),
 }));
+const preferences = vi.hoisted(() => ({ isShared: false, choose: vi.fn() }));
 const toasts = vi.hoisted(() => ({ error: vi.fn() }));
 vi.mock('../../stores/daemonScope', () => ({ useTargetTransport: () => transport }));
+vi.mock('../../stores/devicePreferences', () => ({ devicePreferences: preferences }));
 vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
 const TITLE = 'Delete archived chats';
+const session = { gatedTransport: transport };
+const store = { ownSessions: [session] as unknown[], sessionForTransport: () => session };
 let container: HTMLDivElement;
 let root: Root;
 
@@ -53,6 +59,15 @@ const choose = async (label: string) => {
 };
 const lastConfirm = () => vi.mocked(openConfirmModal).mock.calls.at(-1)![0] as OpenConfirmModalOptions;
 
+const render = () =>
+    act(async () =>
+        root.render(
+            <RootStoreProvider value={store as unknown as RootStore}>
+                <ArchiveRetentionRow />
+            </RootStoreProvider>
+        )
+    );
+
 /** Opens the page with the daemon holding `value`, and a preview that finds `chats` chats for any other choice. */
 async function open(value: ArchiveRetention = 30, chats = 0, unreadable?: boolean) {
     transport.getArchiveRetention.mockResolvedValue(unreadable ? { value, unreadable } : { value });
@@ -61,13 +76,16 @@ async function open(value: ArchiveRetention = 30, chats = 0, unreadable?: boolea
     container = document.createElement('div');
     document.body.append(container);
     root = createRoot(container);
-    await act(async () => root.render(<ArchiveRetentionRow />));
+    await render();
     await settle();
 }
 
 beforeEach(() => {
     vi.mocked(openConfirmModal).mockReset();
     toasts.error.mockReset();
+    preferences.choose.mockReset();
+    preferences.isShared = false;
+    store.ownSessions = [session];
     for (const method of Object.values(transport)) method.mockReset();
 });
 
@@ -86,6 +104,21 @@ describe('Settings > Chat > Archived chats', () => {
         );
         expect(shown()).toContain('After 7 days');
         expect(select().disabled).toBe(false);
+    });
+
+    it('counts the chats of the other devices the choice goes to', async () => {
+        const away = { gatedTransport: { previewArchiveRetention: vi.fn().mockRejectedValue(new Error('away')) } };
+        const other = { gatedTransport: { previewArchiveRetention: vi.fn(async () => ({ value: 7, chats: 3 })) } };
+        preferences.isShared = true;
+        store.ownSessions = [session, other, away];
+        await open(30, 2);
+        expect(container.textContent).toContain('on all your devices');
+
+        await choose('After 7 days');
+        expect(lastConfirm().confirmLabel).toContain('5');
+        expect(preferences.choose).not.toHaveBeenCalled();
+        await act(async () => lastConfirm().onConfirm());
+        expect(preferences.choose).toHaveBeenCalledWith('archiveRetention', 7, session);
     });
 
     it('shows another choice when the daemon holds one', async () => {
@@ -119,7 +152,7 @@ describe('Settings > Chat > Archived chats', () => {
         container = document.createElement('div');
         document.body.append(container);
         root = createRoot(container);
-        await act(async () => root.render(<ArchiveRetentionRow />));
+        await render();
         await settle();
 
         expect(container.textContent).toContain("Couldn't load this setting");
@@ -133,7 +166,7 @@ describe('Settings > Chat > Archived chats', () => {
         container = document.createElement('div');
         document.body.append(container);
         root = createRoot(container);
-        await act(async () => root.render(<ArchiveRetentionRow />));
+        await render();
 
         expect(select().disabled).toBe(true);
     });

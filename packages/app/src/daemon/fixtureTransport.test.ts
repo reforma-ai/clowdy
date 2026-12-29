@@ -583,6 +583,20 @@ describe('FixtureTransport', () => {
             expect((await chatOf(transport, 'c-1')).queue).toBeUndefined();
         });
 
+        it('puts an edited message back in its place', async () => {
+            const { transport } = await connected();
+
+            for (const text of ['one', 'two', 'three'])
+                await transport.command({ type: 'chat.send', chatId: 'c-1', text });
+
+            const queue = (await chatOf(transport, 'c-1')).queue!;
+
+            await transport.command({ type: 'chat.removeQueued', chatId: 'c-1', itemId: queue[1].id, keepFiles: true });
+            await transport.command({ type: 'chat.send', chatId: 'c-1', text: 'edited', queueAfter: [queue[0].id] });
+
+            expect((await chatOf(transport, 'c-1')).queue?.map(item => item.text)).toEqual(['one', 'edited', 'three']);
+        });
+
         it('moves a message among its own kind and removes one', async () => {
             const { transport } = await connected();
 

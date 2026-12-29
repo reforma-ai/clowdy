@@ -12,6 +12,8 @@ import {
     mergeContextPolicy,
     mergeToolDeny,
     removeDelegationRole,
+    takeAutopilotProfiles,
+    takeDelegation,
 } from './commands';
 import {
     applyAutopilotLevel,
@@ -1287,5 +1289,44 @@ describe('autopilot policies', () => {
         // An older version may have stored a triage of CI alone, which asks for nothing any more.
         const ciOnly = { enabled: true, ci: true, autoReply: false, mergeWhenReady: false };
         expect(resolveAutopilotTriage(ciOnly)).toMatchObject({ enabled: false, conflicts: false, bots: false });
+    });
+});
+
+describe("the person's choices as a device takes them", () => {
+    const role = (id: string, deny?: object) => ({ id, label: id, description: '', ...(deny && { deny }) }) as never;
+
+    test('a restriction of a role is added and never lifted', () => {
+        const own = {
+            profiles: [
+                role('review', { claude: ['shell'] }),
+                role('code', { categories: ['tasks'] }),
+                role('gone', { claude: ['web'] }),
+            ],
+        };
+        const shared = { reduceUsageAt: 70, profiles: [role('review', { claude: ['edits'] }), role('new')] };
+        const taken = takeDelegation(own, shared);
+        expect(taken.reduceUsageAt).toBe(70);
+        expect(taken.profiles?.map(({ id, deny }) => [id, deny])).toEqual([
+            ['review', { claude: ['edits', 'shell'] }],
+            ['new', undefined],
+            ['code', { categories: ['tasks'] }],
+        ]);
+        expect(takeDelegation({}, {})).toEqual({});
+    });
+
+    test('permissions are the ones of the device', () => {
+        const profile = { grill: true, review: 'off', delivery: { mode: 'keep' } } as never as object;
+        const taken = takeAutopilotProfiles(
+            { safe: { ...profile, permissions: 'ask' }, off: profile } as never,
+            {
+                safe: { ...profile, grill: false, permissions: 'full' },
+                full: { ...profile, permissions: 'full' },
+            } as never
+        );
+        expect(taken).toEqual({
+            safe: { ...profile, grill: false, permissions: 'ask' },
+            off: profile,
+            full: profile,
+        } as never);
     });
 });

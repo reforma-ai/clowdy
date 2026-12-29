@@ -126,11 +126,6 @@ export function labelRefusal(options: AgentOptions): string | undefined {
     return undefined;
 }
 
-/** Why a call is refused before a worker is asked for, or `undefined` (the bounds the sandbox leaves to the service). */
-export function refusalOf(prompt: string, options: AgentOptions): string | undefined {
-    return promptRefusal(prompt) ?? labelRefusal(options);
-}
-
 /** The options of a call as they are stored: what was asked for, and the agent it resolved to. */
 export function storedOptions(
     options: AgentOptions,

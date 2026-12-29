@@ -12,12 +12,7 @@ import {
 import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { isDraftSending, pendingDraftSend } from '../features/chats/draftSending';
 import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
-import {
-    hasAnnotationDraftContent,
-    hasDeviceDraftContent,
-    type NewChatDraftSync,
-    NewChatDrafts,
-} from './NewChatDrafts';
+import { hasAnnotationDraftContent, type NewChatDraftSync, NewChatDrafts } from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 import { TaskComposerDraft } from './TaskComposerDraft';
 import { type RevealTasks, revealTask } from './taskReveal';
@@ -1349,10 +1344,6 @@ export class ProjectUi {
         return Boolean(this.draftId && hasAnnotationDraftContent(this.newChatDrafts.get(this.draftId)));
     }
 
-    get draftDeviceHasContent(): boolean {
-        return Boolean(this.draftId && hasDeviceDraftContent(this.newChatDrafts.get(this.draftId)));
-    }
-
     /**
      * Changes the folder the new-chat page is for, `null` for the main folder. Only with that page open: the folder is no part of any other place. Another folder is another
      * repository, so what was chosen for the first (its base branch, its worktree) goes back to Project checkout.
@@ -2061,7 +2052,7 @@ export class UiStore {
     readonly #projects = new Map<ProjectId, ProjectUi>();
     readonly #renamedDevices = new Map<string, string>();
     readonly #globalPanel: SidePanelState;
-    /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
+    /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, and for Info to stand there by itself (`isInfoPinned`), which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
     /** The window is a phone's: the list of chats, the chat and the tools are three views, one on show at a time, and some tools are not there. It follows the screen (`shell/AppShell.tsx`). */
     compact = isCompactScreen();

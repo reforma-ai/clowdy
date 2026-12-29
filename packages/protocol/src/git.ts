@@ -54,7 +54,7 @@
  *                                         in progress (unless `conclude` finishes a merge that has no conflict left), a file with merge conflicts and a commit git refuses (a hook that fails, no signature, no identity) are `conflict`
  *                                         with git's first `fatal:` or `error:` line, else the first problem a hook marked (`✖`), else the first line of its output that is not progress (`[STARTED]`), as the message and, for a signing key that cannot be used, `details.hint`
  *                                         (`GitErrorDetails`); a commit that did not end in time is `unavailable`.
- * POST /v1/projects/:id/git/message   -> GitMessage. Body `GitMessageRequest`: the ticked `paths`. The first line of a Conventional Commits message for them, written by
+ * POST /v1/projects/:id/git/message   -> GitMessage. Body `folderId`, `workspaceId?` and the ticked `paths`. The first line of a Conventional Commits message for them, written by
  *                                         the agent the person turned `Commit messages` on for, in a run of its own with no tools: Codex when it is on and signed in,
  *                                         else (or when its run fails or does not end in time) Claude Code, asked once. Nothing runs unless this is called.
  *                                         `Couldn't write the message` when no agent is on and signed in, or every one that is fails or does not end in time
@@ -1137,14 +1137,6 @@ export interface GitDiscardResult {
     discarded: GitDiscardedFile[];
     /** What the person is told besides: the line of their `post-checkout` hook, which failed (or did not end in time) after the files were put back. Every file is discarded all the same. */
     warning?: string;
-}
-
-/** The body of `POST /v1/projects/:id/git/message`. */
-export interface GitMessageRequest {
-    folderId: string;
-    workspaceId?: string;
-    /** The files that are about to be committed. */
-    paths: string[];
 }
 
 /** A commit message the daemon had an agent write: one line, a Conventional Commits subject of at most 72 characters. */

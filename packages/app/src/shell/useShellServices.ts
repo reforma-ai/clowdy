@@ -1,3 +1,4 @@
+import { autorun } from 'mobx';
 import { useEffect } from 'react';
 
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
@@ -6,7 +7,9 @@ import { useRootStore } from '../stores';
 import { shellCommands } from './shellCommands';
 import { spaceSwitch } from './spaceSwitch';
 
-/** What the window does whichever shell it has: the app's keys and commands, and the fade between spaces. The shell calls it once. */
+const APP_NAME = 'Clowdy';
+
+/** What the window does whichever shell it has: the app's keys and commands, the fade between spaces, and the title with the name of the open one. The shell calls it once. */
 export function useShellServices(): void {
     const root = useRootStore();
 
@@ -14,6 +17,19 @@ export function useShellServices(): void {
     useEffect(() => {
         root.setSpaceSwitch(spaceSwitch);
         return () => root.setSpaceSwitch(undefined);
+    }, [root]);
+    useEffect(() => {
+        const stop = autorun(() => {
+            const space = root.selectedProject?.project?.name;
+
+            document.title = space ? `${space} - ${APP_NAME}` : APP_NAME;
+        });
+
+        return () => {
+            stop();
+            // The pages without a shell, such as the web sign-in.
+            document.title = APP_NAME;
+        };
     }, [root]);
     useCommands('app', shellCommands(root));
     useCommands(

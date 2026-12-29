@@ -180,7 +180,7 @@ export function shellCommands(root: ShellCommandsRoot): ScopedCommand[] {
                 if (store.docked) {
                     const ui = root.ui.forProject(root.selectedProjectId);
                     store.rememberPanelTab(
-                        panelTabBeforeAsk(root.activePlaceBinding(root.selectedProjectId)?.state, ui)
+                        panelTabBeforeAsk(root.ui, root.activePlaceBinding(root.selectedProjectId)?.state, ui)
                     );
                     ui.toggleSidePanelTab('sideChats');
                 } else store.toggle();

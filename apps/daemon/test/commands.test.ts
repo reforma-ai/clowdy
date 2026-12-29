@@ -1,11 +1,8 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LOCAL_TASK_ASSIGNEE_ID } from '@clowdy/protocol';
 
 import { cleanTempDirs, git, Harness, makeRepo, startHarness, tempDir } from './helpers';
-
-import type { ProjectSnapshot, TaskDetail } from '@clowdy/protocol';
 
 afterAll(cleanTempDirs);
 

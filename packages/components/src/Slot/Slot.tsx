@@ -21,10 +21,6 @@ function toPredicate(filter: SlotFilter): (slot: string) => boolean {
 
 export const SlotContext = createContext<ContextValue<any, HTMLElement>>({});
 
-export function useSlotContext<T>(slot?: string | null): T | null | undefined {
-    return useSlottedContext(SlotContext, slot) as T | null | undefined;
-}
-
 /**
  * React 19 adapter for RAC's useContextProps. Merges props (including ref) from SlotContext.
  * Slots must include DEFAULT_SLOT for components used without an explicit slot.

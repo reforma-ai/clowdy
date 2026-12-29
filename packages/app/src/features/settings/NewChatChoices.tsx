@@ -9,7 +9,7 @@ import { daemonAgentsState } from '../../stores/daemonScope';
 import { isUsableProvider, providerAgents } from './providers/providerView';
 import { selectedSettingsTransport } from './SettingsDaemonScope';
 
-import type { AutopilotLevel, ChatMode } from '@clowdy/protocol';
+import type { AutopilotLevel } from '@clowdy/protocol';
 
 const LEVELS: ReadonlyArray<{ id: AutopilotLevel; label: () => string }> = [
     { id: 'off', label: () => m.desktop_autopilot_manual() },
@@ -100,10 +100,4 @@ export function autopilotLevelOf(key: string): AutopilotLevel | undefined {
     if (key === 'autopilot') return 'safe';
     if (key === 'default') return 'off';
     return LEVELS.find(choice => choice.id === key)?.id;
-}
-
-/** The legacy mode a choice names, or nothing for "Last used". */
-export function modeOf(key: string): ChatMode | undefined {
-    const level = autopilotLevelOf(key);
-    return level === undefined ? undefined : level === 'off' ? 'default' : 'autopilot';
 }

@@ -1,0 +1,15 @@
+meta {
+  name: Get Preferences
+  type: http
+  seq: 18
+}
+
+get {
+  url: {{baseUrl}}/v1/preferences
+  body: none
+  auth: inherit
+}
+
+docs {
+Client principal only. The caller's own preferences for all their devices, by name, and the revision.
+}

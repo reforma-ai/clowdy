@@ -5,7 +5,7 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { PickerList, PickerPopover } from '../../shared/PickerPopover';
+import { PickerList } from '../../shared/PickerPopover';
 import styles from './BranchPicker.module.css';
 import { baseDisplayName } from './baseName';
 import { type BranchListing, branchOptions } from './branchChoices';
@@ -68,45 +68,6 @@ export const ComparisonBaseContent = observer(function ComparisonBaseContent({
         </div>
     );
 });
-
-export function ComparisonBasePicker({
-    facts,
-    selected,
-    anchor,
-    onClose,
-    onPick,
-}: {
-    facts: PlaceFacts;
-    selected?: string;
-    anchor: Element | null;
-    onClose: () => void;
-    onPick: (base: string) => void;
-}) {
-    return (
-        <PickerPopover
-            anchor={anchor}
-            aria-label={m.desktop_workspace_comparison_base()}
-            options={[]}
-            onPick={() => {}}
-            onClose={onClose}
-            content={
-                <div
-                    onKeyDown={event => {
-                        if (event.key !== 'Escape') return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                        onClose();
-                        requestAnimationFrame(() => {
-                            if (anchor instanceof HTMLElement && anchor.isConnected) anchor.focus();
-                        });
-                    }}
-                >
-                    <ComparisonBaseContent facts={facts} selected={selected} onPick={onPick} />
-                </div>
-            }
-        />
-    );
-}
 
 function ComparisonList({
     listing,

@@ -26,14 +26,7 @@ import { isVersionAheadOf } from '@clowdy/lib/semver';
 import { PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { validateReleaseSource } from '../../daemon/server/auto-update-setting';
-import {
-    type BundleManifest,
-    MANIFEST_FILE,
-    openManifest,
-    parseManifest,
-    sha256,
-    signManifest,
-} from '../src/main/bundleManifest';
+import { MANIFEST_FILE, openManifest, parseManifest, sha256, signManifest } from '../src/main/bundleManifest';
 import { readTar, tarSize } from '../src/main/tar';
 import {
     createPrerelease,

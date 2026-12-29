@@ -5,6 +5,7 @@ import * as m from '@clowdy/i18n/messages';
 import { branchPrefixProblem, DEFAULT_BRANCH_PREFIX } from '@clowdy/protocol';
 import { useState } from 'react';
 
+import { devicePreferences } from '../../stores/devicePreferences';
 import { branchPrefix } from '../chats/branchPrefix';
 
 /**
@@ -41,7 +42,7 @@ export function BranchPrefixRow() {
                 value={draft ?? branchPrefix.value}
                 onChange={text => {
                     setDraft(text);
-                    branchPrefix.setValue(text);
+                    if (!branchPrefix.setValue(text)) devicePreferences.choose('branchPrefix', branchPrefix.value);
                 }}
                 onBlur={() => {
                     if (!problem) setDraft(undefined);

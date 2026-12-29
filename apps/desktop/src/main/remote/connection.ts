@@ -155,8 +155,6 @@ export class RemoteConnection {
     #published?: DaemonAddress;
     #adopted?: Adopted;
     #adoptedAt = 0;
-    /** Set when the daemon on the host was restarted since the window last saw it connected. */
-    #daemonRestarted = false;
     #attempts = 0;
     #epoch = 0;
     #stopped = false;
@@ -204,16 +202,6 @@ export class RemoteConnection {
                 return proxy;
             },
         };
-    }
-
-    /** The proxy belongs to the current adopted carrier. A reconnect must obtain a new one. */
-    openBrowserProxy(signal: AbortSignal = this.#abort.signal): Promise<BrowserProxy> | undefined {
-        return this.browserCarrier?.openProxy(signal);
-    }
-
-    /** Whether the daemon on the host was restarted during this connection, which interrupted the runs that were in progress. */
-    get daemonRestarted(): boolean {
-        return this.#daemonRestarted;
     }
 
     /** Cuts short any pending reconnect backoff after OS sleep or a network change. */
@@ -644,7 +632,6 @@ export class RemoteConnection {
 
     /** Takes a connected attempt over: its tunnel is the one watched now, and the window is told when the address is another. */
     #adopt(adopted: Adopted): void {
-        const previous = this.#adopted?.info;
         const address: DaemonAddress = {
             url: `http://127.0.0.1:${adopted.localPort}`,
             token: adopted.info.token,
@@ -652,11 +639,6 @@ export class RemoteConnection {
         const moved =
             this.#published !== undefined &&
             (this.#published.url !== address.url || this.#published.token !== address.token);
-        const restarted =
-            previous !== undefined &&
-            (previous.pid !== adopted.info.pid || previous.startedAt !== adopted.info.startedAt);
-
-        if (restarted) this.#daemonRestarted = true;
 
         this.#adopted = adopted;
         this.#adoptedAt = this.deps.now();
