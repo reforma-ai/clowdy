@@ -11,7 +11,7 @@ import { consentUrl, DesktopSignIn } from './signIn';
 import { ConnectionStore } from './store';
 
 import type { DaemonCall } from '../localProcess';
-import type { SecureStorage } from '../remote/directSecrets';
+import type { SecureStorage } from './secrets';
 
 const ISSUED = `issued_${'abcdefghij'.repeat(4)}`;
 const ISSUED_AGAIN = `again_${'abcdefghij'.repeat(4)}`;

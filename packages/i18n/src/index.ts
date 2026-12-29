@@ -18,7 +18,3 @@ export function formatRelativeTime(
 export function formatList(values: Iterable<string>, options?: Intl.ListFormatOptions, locale = getLocale()) {
     return new Intl.ListFormat(locale, options).format(values);
 }
-
-export function selectPlural(value: number, options?: Intl.PluralRulesOptions, locale = getLocale()) {
-    return new Intl.PluralRules(locale, options).select(value);
-}

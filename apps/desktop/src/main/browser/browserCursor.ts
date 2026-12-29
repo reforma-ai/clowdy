@@ -128,7 +128,6 @@ function installCursor(key: string) {
                 { duration: 180 }
             );
         },
-        promote,
         dispose() {
             observer?.disconnect();
             document.removeEventListener('beforetoggle', changed, true);
@@ -278,10 +277,6 @@ export class BrowserCursor {
     async setVisible(value: boolean): Promise<void> {
         await this.call('visible', [value]);
         this.visible = value;
-    }
-
-    async promote(): Promise<void> {
-        await this.call('promote', []);
     }
 
     async click(): Promise<void> {

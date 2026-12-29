@@ -287,7 +287,6 @@ export interface WorkspaceContext {
 export class BackendService implements BackendsBridge {
     readonly #tunnels?: BackendTunnels;
     readonly #blocked = new Set<string>();
-    readonly #workspaceInvalidations = new Set<(id: string) => void>();
     readonly #workspaces = new Map<string | symbol, WorkspaceConnection>();
     readonly #workspaceOwners = new Map<string | symbol, string>();
     readonly #workspaceVersions = new Map<string | symbol, object>();
@@ -659,23 +658,6 @@ export class BackendService implements BackendsBridge {
         void this.#signIn?.flow.cancel();
         this.#tunnels?.dispose();
         this.#pool.dispose();
-    }
-
-    onWorkspaceInvalidated(listener: (connectionId: string) => void): () => void {
-        this.#workspaceInvalidations.add(listener);
-        return () => {
-            this.#workspaceInvalidations.delete(listener);
-        };
-    }
-
-    #invalidateWorkspace(id: string): void {
-        for (const listener of this.#workspaceInvalidations) {
-            try {
-                listener(id);
-            } catch {
-                this.#log('A workspace invalidation listener failed');
-            }
-        }
     }
 
     async selectWorkspace(connectionId: string, machineId: string, signal?: AbortSignal): Promise<WorkspaceSelection> {
@@ -1499,7 +1481,6 @@ export class BackendService implements BackendsBridge {
 
     #workspaceMutation<T>(id: string | undefined, operation: () => Promise<T>): Promise<T> {
         if (!id) return this.#exclusive(operation);
-        this.#invalidateWorkspace(id);
         this.#workspaceMutations.set(id, (this.#workspaceMutations.get(id) ?? 0) + 1);
         const stopping = this.#stopWorkspaceBounded(id);
         // Reserve the credential queue now so a later request cannot pass a pending edit, removal, or sign-out.
@@ -2127,7 +2108,6 @@ export class BackendService implements BackendsBridge {
 
     /** Ends a saved connection's transport: its SSH tunnel and its kept-alive sockets. */
     #disconnect(id: string): void {
-        this.#invalidateWorkspace(id);
         void this.stopWorkspace(id);
         this.#tunnels?.close(id);
         this.#pool.close(id);
@@ -2268,7 +2248,6 @@ export class BackendService implements BackendsBridge {
         if (!stored.ssh) this.#blocked.delete(stored.id);
         this.#tokens.set(stored.id, signed.token);
         // Sockets opened for the replaced credential end with it.
-        this.#invalidateWorkspace(stored.id);
         await this.#stopWorkspaceBounded(stored.id);
         this.#pool.close(stored.id);
         this.#entries.set(stored.id, {

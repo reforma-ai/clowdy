@@ -6,13 +6,11 @@ const LOOPBACK_HOSTS = new Set(['127.0.0.1', 'localhost', '::1', '[::1]']);
 const DEFAULT_HANDSHAKE_TIMEOUT_MS = 12_000;
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 25_000;
 export const DEFAULT_HEARTBEAT_TIMEOUT_MS = 10_000;
-const MAX_ERROR_BODY_BYTES = 16 * 1024;
 
 export class CloudSocketError extends Error {
     constructor(
         message: string,
-        readonly statusCode?: number,
-        readonly body?: string
+        readonly statusCode?: number
     ) {
         super(message);
         this.name = 'CloudSocketError';
@@ -97,24 +95,13 @@ export async function openCloudSocket<T>(
         lifetime.addEventListener('abort', onAbort, { once: true });
 
         ws.once('unexpected-response', (_req, res) => {
-            const chunks: Buffer[] = [];
-            let total = 0;
-            const refuse = (body?: string) =>
+            const refuse = () =>
                 finish(
-                    new CloudSocketError(
-                        `The backend refused the device channel (${res.statusCode})`,
-                        res.statusCode,
-                        body
-                    )
+                    new CloudSocketError(`The backend refused the device channel (${res.statusCode})`, res.statusCode)
                 );
-            res.on('data', (chunk: Buffer) => {
-                if (total >= MAX_ERROR_BODY_BYTES) return;
-                const take = chunk.subarray(0, MAX_ERROR_BODY_BYTES - total);
-                chunks.push(take);
-                total += take.byteLength;
-            });
-            res.on('end', () => refuse(Buffer.concat(chunks).toString('utf8')));
-            res.on('error', () => refuse());
+            res.resume();
+            res.on('end', refuse);
+            res.on('error', refuse);
         });
         ws.once('error', error => finish(new CloudSocketError(error.message)));
         ws.once('open', () =>

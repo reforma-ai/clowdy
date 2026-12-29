@@ -2,7 +2,7 @@ import { afterAll, expect, test } from 'bun:test';
 import { BROWSER_ACTION_TYPES, BROWSER_CONTRACT_VERSION, BROWSER_ERROR } from '@clowdy/protocol';
 
 import { BrowserBroker } from '../src/browser/broker';
-import { approveBrowserContext, BrowserRepl } from '../src/browser/repl';
+import { BrowserRepl } from '../src/browser/repl';
 import { listItems } from '../src/db/items';
 import { appendItem } from '../src/domain/items';
 import { cleanTempDirs, GateEngine, gateEngines, startHarness, waitFor } from './helpers';
@@ -440,64 +440,6 @@ test('a selected file grants only that document, not another file reached by an 
     } finally {
         await h.stop();
     }
-});
-
-test('every frame origin requires permission, and opaque and embedded local documents are refused', async () => {
-    const context = {
-        generation: '00000000-0000-4000-8000-000000000001',
-        complete: true,
-        top: { kind: 'site' as const, origin: 'https://a.test', generation: '00000000-0000-4000-8000-000000000002' },
-        frames: [
-            { kind: 'site' as const, origin: 'https://b.test', generation: '00000000-0000-4000-8000-000000000003' },
-        ],
-    };
-    const seen: string[] = [];
-    const allowA = async (origin: string) => {
-        seen.push(origin);
-        return origin === 'https://a.test';
-    };
-    expect(await approveBrowserContext(context, allowA)).toBe(false);
-    expect(seen).toEqual(['https://a.test', 'https://b.test']);
-    expect(
-        await approveBrowserContext(
-            { ...context, frames: [{ kind: 'opaque', generation: '00000000-0000-4000-8000-000000000004' }] },
-            async () => true
-        )
-    ).toBe(false);
-    expect(
-        await approveBrowserContext(
-            { ...context, frames: [{ kind: 'local-file', generation: '00000000-0000-4000-8000-000000000005' }] },
-            async () => true
-        )
-    ).toBe(false);
-});
-
-test('a local top-level document must match the explicitly selected generation', async () => {
-    const context = {
-        generation: '00000000-0000-4000-8000-000000000001',
-        complete: true,
-        top: { kind: 'local-file' as const, generation: '00000000-0000-4000-8000-000000000006' },
-        frames: [],
-    };
-    expect(await approveBrowserContext(context, async () => true, '00000000-0000-4000-8000-000000000006')).toBe(true);
-    expect(await approveBrowserContext(context, async () => true, '00000000-0000-4000-8000-000000000007')).toBe(false);
-});
-
-test('an incomplete frame inventory cannot authorize a page even if its origin is allowed', async () => {
-    const context = {
-        generation: '00000000-0000-4000-8000-000000000001',
-        complete: false,
-        top: { kind: 'site' as const, origin: 'https://a.test', generation: '00000000-0000-4000-8000-000000000006' },
-        frames: [],
-    };
-    let prompted = false;
-    expect(
-        await approveBrowserContext(context, async () => {
-            prompted = true;
-            return true;
-        })
-    ).toBe(false);
-    expect(prompted).toBe(false);
 });
 
 test('an incomplete probe still permits approved top-level actions in the alpha', async () => {

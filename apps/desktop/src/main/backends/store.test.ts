@@ -7,7 +7,7 @@ import { isBackendConnectionId } from './ids';
 import { BACKEND_TOKEN, BackendSecrets } from './secrets';
 import { ConnectionStore, type StoredConnection } from './store';
 
-import type { SecureStorage } from '../remote/directSecrets';
+import type { SecureStorage } from './secrets';
 
 let dir: string;
 

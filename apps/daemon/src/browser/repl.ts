@@ -3,7 +3,6 @@ import {
     BROWSER_ERROR,
     BROWSER_VIEWPORT_LIMITS,
     browserActionSchema,
-    browserContextSchema,
     browserTabInventorySchema,
     MAX_ATTACHMENTS_PER_MESSAGE,
     safeBrowserError,
@@ -434,24 +433,6 @@ export class BrowserReplError extends Error {
 
 /** The sandbox actions that never touch the built-in browser: what `computer_js` keeps when the browser is turned off. */
 const BROWSER_FREE_ACTIONS = new Set(['cuaEmitImage', 'native', 'wait']);
-
-/** Authorize every document whose content an action could expose, never an opaque or embedded file document. */
-export async function approveBrowserContext(
-    context: BrowserContext,
-    authorize: (origin: string) => Promise<boolean>,
-    selectedFileGeneration?: string
-): Promise<boolean> {
-    const parsed = browserContextSchema.safeParse(context);
-    if (!parsed.success || !parsed.data.complete) return false;
-    const { top, frames } = parsed.data;
-    if (top.kind === 'opaque' || (top.kind === 'local-file' && top.generation !== selectedFileGeneration)) return false;
-    if (frames.some(frame => frame.kind !== 'site')) return false;
-    const sites = new Set<string>();
-    if (top.kind === 'site') sites.add(top.origin);
-    for (const frame of frames) if (frame.kind === 'site') sites.add(frame.origin);
-    for (const origin of sites) if (!(await authorize(origin))) return false;
-    return true;
-}
 
 /** Per-run state: the broker remains the authority for lease ownership. */
 export class BrowserRepl {

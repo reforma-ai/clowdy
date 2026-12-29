@@ -750,7 +750,6 @@ describe('keeping the connection', () => {
         expect(connection.address).toEqual({ url: `http://127.0.0.1:${port}`, token: TOKEN });
         expect(addresses).toEqual([]);
         expect(statuses.at(-1)).toEqual({ state: 'connected', serverVersion: '1.2.3', protocol: PROTOCOL_VERSION });
-        expect(connection.daemonRestarted).toBe(false);
     });
 
     test('while the tunnel is down its port is held for the window, and given to ssh only for the next tunnel', async () => {
@@ -877,7 +876,6 @@ describe('keeping the connection', () => {
         expect(addresses).toEqual([{ url: `http://127.0.0.1:${port}`, token: NEW_TOKEN }]);
         expect(connection.status).toMatchObject({ state: 'connected' });
         expect(connection.status).not.toHaveProperty('notice');
-        expect(connection.daemonRestarted).toBe(true);
         expect(host.liveTunnels).toHaveLength(1);
     });
 
@@ -895,7 +893,6 @@ describe('keeping the connection', () => {
 
         expect(connection.status).toMatchObject({ state: 'connected' });
         expect(connection.status).not.toHaveProperty('notice');
-        expect(connection.daemonRestarted).toBe(true);
     });
 
     test('a daemon that stops answering for three checks is lost, and the reason says it may be restarting', async () => {

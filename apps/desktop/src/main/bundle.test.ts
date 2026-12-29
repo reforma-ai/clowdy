@@ -8,33 +8,17 @@ import {
     installBun,
     installedRipgrep,
     installedRtk,
-    installOwnBundle,
-    parseBundleInfo,
     pruneBunCopies,
     RG_VERSION_FILE,
     RTK_VERSION_FILE,
     updatesDir,
 } from './bundle';
 
-const BUNDLE = { version: 412, minShell: '0.1.0', protocol: 1 };
-
-describe('parseBundleInfo', () => {
-    test('reads a bundle.json', () => {
-        expect(parseBundleInfo(JSON.stringify(BUNDLE))).toEqual(BUNDLE);
-    });
-
-    test('refuses one that does not describe a bundle', () => {
-        expect(() => parseBundleInfo(JSON.stringify({ ...BUNDLE, version: 0 }))).toThrow();
-        expect(() => parseBundleInfo(JSON.stringify({ ...BUNDLE, minShell: 1 }))).toThrow();
-        expect(() => parseBundleInfo(JSON.stringify({ version: 1, minShell: '0.1.0' }))).toThrow();
-    });
-});
-
 test('updatesDir sits beside the daemon data folder', () => {
     expect(updatesDir(path.join('/data', 'Clowdy', 'daemon'))).toBe(path.join('/data', 'Clowdy', 'updates'));
 });
 
-describe('installBun and installOwnBundle', () => {
+describe('installBun', () => {
     let root: string;
     let resources: string;
     let updates: string;
@@ -44,67 +28,52 @@ describe('installBun and installOwnBundle', () => {
         resources = path.join(root, 'Resources');
         updates = path.join(root, 'updates');
         await mkdir(path.join(resources, 'bun'), { recursive: true });
-        await mkdir(path.join(resources, 'bundle/daemon'), { recursive: true });
-        await mkdir(path.join(resources, 'bundle/system-skills'), { recursive: true });
         await writeFile(path.join(resources, 'bun/bun'), 'bun');
         await writeFile(path.join(resources, 'bun/VERSION'), '1.4.4\n');
-        await writeFile(path.join(resources, 'bundle/daemon/main.js'), 'daemon');
     });
 
     afterEach(async () => {
         await rm(root, { recursive: true, force: true });
     });
 
-    const installRuntime = async ({ platform, arch }: { platform: NodeJS.Platform; arch: string }) =>
-        bundleRuntime(
-            await installBun({ resources, updates, platform, arch }),
-            await installOwnBundle({ resources, updates, version: BUNDLE.version })
-        );
+    const install = () => installBun({ resources, updates, platform: 'darwin', arch: 'arm64' });
 
-    test('runs the daemon from copies outside the install folder', async () => {
-        const runtime = await installRuntime({ platform: 'darwin', arch: 'arm64' });
+    test('copies Bun outside the install folder', async () => {
+        const bun = await install();
 
-        expect(runtime).toEqual({
-            bun: path.join(updates, 'bun/1.4.4-arm64/bun'),
-            entry: path.join(updates, 'bundles/412/daemon/main.js'),
-            skillsDir: path.join(updates, 'bundles/412/system-skills'),
-        });
-        expect(await readFile(runtime.entry, 'utf8')).toBe('daemon');
+        expect(bun).toBe(path.join(updates, 'bun/1.4.4-arm64/bun'));
+        expect(await readFile(bun, 'utf8')).toBe('bun');
 
         // Windows has no executable bit.
-        if (process.platform !== 'win32') expect((await stat(runtime.bun)).mode & 0o111).not.toBe(0);
+        if (process.platform !== 'win32') expect((await stat(bun)).mode & 0o111).not.toBe(0);
     });
 
-    test('reuses copies that exist, so a running daemon keeps its files', async () => {
-        await installRuntime({ platform: 'darwin', arch: 'arm64' });
-        await writeFile(path.join(resources, 'bundle/daemon/main.js'), 'changed');
+    test('reuses a copy that exists, so a running daemon keeps its files', async () => {
+        await install();
+        await writeFile(path.join(resources, 'bun/bun'), 'changed');
 
-        const runtime = await installRuntime({ platform: 'darwin', arch: 'arm64' });
-
-        expect(await readFile(runtime.entry, 'utf8')).toBe('daemon');
+        expect(await readFile(await install(), 'utf8')).toBe('bun');
     });
 
     // An unreadable file stops the copy halfway; root reads it anyway, and Windows has no such mode.
     test.skipIf(process.platform === 'win32' || process.getuid?.() === 0)(
         'leaves no partial copy behind when copying fails, so the next start copies again',
         async () => {
-            await writeFile(path.join(resources, 'bundle/daemon/unreadable.js'), '', { mode: 0o000 });
+            await writeFile(path.join(resources, 'bun/unreadable'), '', { mode: 0o000 });
 
-            await expect(installRuntime({ platform: 'darwin', arch: 'arm64' })).rejects.toThrow();
-            expect(await readdir(path.join(updates, 'bundles'))).toEqual([]);
+            await expect(install()).rejects.toThrow();
+            expect(await readdir(path.join(updates, 'bun'))).toEqual([]);
 
-            await rm(path.join(resources, 'bundle/daemon/unreadable.js'));
+            await rm(path.join(resources, 'bun/unreadable'));
 
-            const runtime = await installRuntime({ platform: 'darwin', arch: 'arm64' });
-
-            expect(await readFile(runtime.entry, 'utf8')).toBe('daemon');
+            expect(await readFile(await install(), 'utf8')).toBe('bun');
         }
     );
 
     test('names bun.exe on Windows', async () => {
         await writeFile(path.join(resources, 'bun/bun.exe'), 'bun');
 
-        expect((await installRuntime({ platform: 'win32', arch: 'x64' })).bun).toBe(
+        expect(await installBun({ resources, updates, platform: 'win32', arch: 'x64' })).toBe(
             path.join(updates, 'bun/1.4.4-x64/bun.exe')
         );
     });

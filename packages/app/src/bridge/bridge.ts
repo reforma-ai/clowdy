@@ -79,8 +79,6 @@ export const IPC_CHANNELS = {
     saveMarkdown: 'desktop:save-markdown',
     /** Synchronous (`sendSync`): the preload needs the answer before the page's scripts run. */
     getDaemon: 'desktop:get-daemon',
-    /** Renderer to main: look up a currently known daemon endpoint by id without exposing backend credentials. */
-    resolveDaemon: 'desktop:resolve-daemon',
     /** Main to renderer: a daemon's loopback address or token changed (local restart or tunnel reconnect). */
     daemonChanged: 'desktop:daemon-changed',
     /** Main to renderer: the computer resumed from sleep. */
@@ -95,10 +93,6 @@ export const IPC_CHANNELS = {
     updateStatus: 'desktop:update-status',
     /** Renderer to main: replace an old daemon now, though agent runs are in progress. */
     replaceDaemon: 'desktop:replace-daemon',
-    /** Renderer to main: search the text Chromium has drawn in this window. */
-    findInPage: 'desktop:find-in-page',
-    /** Renderer to main: drop the highlights of that search. */
-    stopFind: 'desktop:stop-find',
     /** Main to renderer: the Edit menu's Find, Find Next or Find Previous. */
     findCommand: 'desktop:find-command',
     /** Renderer to main: which editors and file managers this computer has. */
@@ -216,28 +210,6 @@ export interface PasteItem {
 
 /** What the Edit menu asked the page to do. */
 export type FindCommand = 'open' | 'next' | 'previous';
-
-/** Viewport pixels of the active match, the same space as `getBoundingClientRect`. */
-export interface FindRect {
-    x: number;
-    y: number;
-    width: number;
-    height: number;
-}
-
-/** How many matches Chromium found, and which one is current. `activeMatchOrdinal` counts from 1. */
-export interface FindResult {
-    matches: number;
-    activeMatchOrdinal: number;
-    /** Where the active match is drawn, when Chromium reported it. */
-    selectionArea?: FindRect;
-}
-
-/** `findNext` starts a session (a new query). A follow-up moves through it, `forward` saying which way. */
-export interface FindOptions {
-    forward: boolean;
-    findNext: boolean;
-}
 
 /** AppKit phase bit flags: began 1, stationary 2, changed 4, ended 8, cancelled 16, mayBegin 32. Zero means no phase. */
 export interface NativeScrollEvent {
@@ -451,8 +423,6 @@ export interface DesktopBridge {
         token: string;
         daemonId?: string;
     };
-    /** Resolves the current loopback endpoint of a local, SSH, or open enrolled daemon. */
-    resolveDaemon?: (daemonId?: string) => Promise<{ daemonId: string; url: string; token: string } | undefined>;
     /** Called when a daemon's loopback address or token changes (dev/OTA restart or tunnel reconnect). Returns unsubscribe. */
     onDaemonChange: (listener: (daemon: { daemonId?: string; url: string; token: string }) => void) => () => void;
     /** Called when the operating system wakes from sleep. Returns unsubscribe. */
@@ -491,10 +461,6 @@ export interface DesktopBridge {
     restartToUpdate: () => Promise<void>;
     /** Replaces an old daemon now: the agent runs in progress stop, and continue when they are sent a message. */
     replaceDaemon: () => Promise<void>;
-    /** Searches the text drawn in this window. Rejects an empty query: clear the highlights with `stopFind` instead. */
-    findInPage: (text: string, options: FindOptions) => Promise<FindResult>;
-    /** Clears the highlights of `findInPage`. */
-    stopFind: () => Promise<void>;
     /** The Edit menu's Find commands. Returns a function that stops listening. */
     onFindCommand: (listener: (command: FindCommand) => void) => () => void;
     /** The editors and file managers this computer has, read each time it is asked: a program may be installed while the app runs. */
