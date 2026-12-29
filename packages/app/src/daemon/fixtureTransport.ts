@@ -674,6 +674,7 @@ export class FixtureTransport implements Transport {
                         engine,
                         status,
                         awaitingUser,
+                        autoAnswer,
                         finishedAt,
                         workPlan,
                     }) => ({
@@ -687,6 +688,7 @@ export class FixtureTransport implements Transport {
                         engine,
                         status,
                         awaitingUser,
+                        autoAnswer,
                         finishedAt,
                         ...(keepWorkPlanIds.has(id) && workPlan && { workPlan }),
                     })
@@ -4929,6 +4931,8 @@ export class FixtureTransport implements Transport {
                 if (item.body.autoAnswerAt !== undefined) {
                     const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
                     this.#saveItem(run, { ...item, body: rest });
+                    delete run.autoAnswer;
+                    this.#saveRun(run);
                 }
                 return ok({ runId: command.runId });
             }
@@ -6263,6 +6267,7 @@ export class FixtureTransport implements Transport {
         run.statusReason = undefined;
         // A run that ended has nothing open in the background: stopping it ends that work too.
         delete run.background;
+        delete run.autoAnswer;
         run.finishedAt = Date.now();
         this.#saveRun(run);
 

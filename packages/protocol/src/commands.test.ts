@@ -1104,8 +1104,8 @@ describe('autopilot policies', () => {
         expect(defaultAutopilotPolicy('safe').grill).toBe(true);
         expect(defaultAutopilotPolicy('full').grill).toBe(false);
         expect(defaultAutopilotPolicy('off').grillTimeoutMinutes).toBe(0);
-        expect(defaultAutopilotPolicy('safe').grillTimeoutMinutes).toBe(5);
-        expect(defaultAutopilotPolicy('full').grillTimeoutMinutes).toBe(5);
+        expect(defaultAutopilotPolicy('safe').grillTimeoutMinutes).toBe(10);
+        expect(defaultAutopilotPolicy('full').grillTimeoutMinutes).toBe(10);
         expect(defaultAutopilotPolicy('off').tests).toBe(true);
         expect(defaultAutopilotPolicy('safe').tests).toBe(true);
         expect(defaultAutopilotPolicy('full').tests).toBe(true);
@@ -1121,7 +1121,7 @@ describe('autopilot policies', () => {
                 delivery: defaultAutopilotPolicy('safe').delivery,
             },
         });
-        expect(legacyProfileSafe.grillTimeoutMinutes).toBe(5);
+        expect(legacyProfileSafe.grillTimeoutMinutes).toBe(10);
         expect(
             commandSchema.safeParse({
                 requestId,

@@ -1423,4 +1423,11 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 82,
+        up(db) {
+            // The countdown of the run's open question, JSON (see `Run.autoAnswer`).
+            db.run('ALTER TABLE runs ADD COLUMN auto_answer TEXT');
+        },
+    },
 ];

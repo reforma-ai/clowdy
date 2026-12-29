@@ -13,7 +13,7 @@ import {
     visibleChats,
 } from './agentTree';
 
-import type { Chat, FolderId, ProjectFolder, Run } from '@clowdy/protocol';
+import type { AutoAnswerCountdown, Chat, FolderId, ProjectFolder, Run } from '@clowdy/protocol';
 import type { StatusTone } from '../../shared';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
 import type { DaemonMachineChoice, DaemonProjectBinding } from '../../stores/RootStore';
@@ -25,6 +25,8 @@ export interface HiddenFolderChat {
     chat: Chat;
     run: Run | undefined;
     threads: ThreadsActivity | undefined;
+    /** The countdown that ends first among the threads that ask. */
+    threadsAutoAnswer: AutoAnswerCountdown | undefined;
     agentsInside: number;
     unread: boolean;
     tone: StatusTone | undefined;
@@ -136,9 +138,14 @@ export function chatActivityOf({
     const run = orchestratorOf(chat, state.runs);
     const below = state.threadsBelow(chat.id);
     const agentsInside = agentsWorkingInside(chat, below, state.runs, agentsOf);
-    const threads: ThreadsActivity | undefined = below.some(
-        thread => thread.archivedAt === undefined && asksThePerson(thread, state.runs)
-    )
+    const asking = below.filter(thread => thread.archivedAt === undefined && asksThePerson(thread, state.runs));
+    const threadsAutoAnswer = asking
+        .flatMap(thread => orchestratorOf(thread, state.runs)?.autoAnswer ?? [])
+        .reduce<AutoAnswerCountdown | undefined>(
+            (first, next) => (first && first.at <= next.at ? first : next),
+            undefined
+        );
+    const threads: ThreadsActivity | undefined = asking.length
         ? 'asking'
         : agentsInside > 0 ||
             chat.workPending === true ||
@@ -155,7 +162,7 @@ export function chatActivityOf({
         agentsOf(chat).some(
             agent => agent.archivedAt === undefined && isRunActive(agent) && agent.status === 'running'
         );
-    return { chat, run, threads, agentsInside, unread, tone, isLive };
+    return { chat, run, threads, threadsAutoAnswer, agentsInside, unread, tone, isLive };
 }
 
 function higherTone(current: StatusTone | undefined, candidate: StatusTone | undefined): StatusTone | undefined {

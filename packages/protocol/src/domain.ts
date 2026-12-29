@@ -168,7 +168,7 @@ export function defaultAutopilotPermissions(level: AutopilotLevel): GlobalPermis
 }
 
 export function defaultAutopilotGrillTimeoutMinutes(level: AutopilotLevel): number {
-    return level === 'off' ? 0 : 5;
+    return level === 'off' ? 0 : 10;
 }
 
 function normalizeGrillTimeoutMinutes(minutes: number | undefined, level: AutopilotLevel): number {
@@ -269,7 +269,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             lastActiveLevel: 'full',
             permissions: 'full',
             grill: false,
-            grillTimeoutMinutes: 5,
+            grillTimeoutMinutes: 10,
             tests: true,
             review: { code: true, visual: true },
             delivery: {
@@ -293,7 +293,7 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             lastActiveLevel: 'safe',
             permissions: 'full',
             grill: true,
-            grillTimeoutMinutes: 5,
+            grillTimeoutMinutes: 10,
             tests: true,
             review: { code: true, visual: true },
             delivery: {
@@ -1592,11 +1592,19 @@ export interface Run {
      * `shownRunStatus`.
      */
     awaitingUser?: boolean;
+    /** The countdown of the run's open question. Absent when it waits for as long as it takes, and once the person began to answer. */
+    autoAnswer?: AutoAnswerCountdown;
     createdAt: number;
     startedAt?: number;
     /** Start of the current or last completed uninterrupted period of work, including waits. Cleared when a finished run is queued again. */
     activeSince?: number;
     finishedAt?: number;
+}
+
+/** When a question began to wait and when it answers itself, in epoch ms. */
+export interface AutoAnswerCountdown {
+    from: number;
+    at: number;
 }
 
 /** How full the agent's context window was at its latest report, in tokens. Only agents that report it have one (Claude and Codex do, Cursor does not). */

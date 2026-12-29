@@ -44,6 +44,32 @@ describe('chat activity status', () => {
         expect(markup).toContain(`aria-label="${label}"`);
     });
 
+    it('draws the time left of a question that will answer itself, the own one before that of a thread', () => {
+        const countdown = (minutes: number) => ({
+            from: Date.now() - 60_000,
+            at: Date.now() + minutes * 60_000 - 1000,
+        });
+        const asking = (own: Partial<Run>, thread?: Run['autoAnswer']) =>
+            renderToStaticMarkup(
+                <ChatStatus
+                    run={{ ...run(), ...own }}
+                    threads={thread && 'asking'}
+                    threadsAutoAnswer={thread}
+                    className="status"
+                />
+            );
+
+        const own = asking({ status: 'waiting_user', autoAnswer: countdown(3) }, countdown(1.5));
+        expect(own).toContain('aria-label="Waiting for you, Auto-answer in 3 minutes"');
+        expect(own).toContain('--auto-answer-left:74.');
+
+        expect(asking({ status: 'running' }, countdown(3))).toContain(
+            'aria-label="A thread is waiting for you, Auto-answer in 3 minutes"'
+        );
+        // A request for permission waits for as long as it takes.
+        expect(asking({ status: 'waiting_user' }, countdown(3))).toContain('aria-label="Waiting for you"');
+    });
+
     it.each(['command', 'task', 'subagent'] as const)('shows background work for a %s', kind => {
         const markup = renderToStaticMarkup(<ChatStatus run={run([{ id: 'item', kind, title: 'Work' }])} />);
 

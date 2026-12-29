@@ -739,7 +739,7 @@ describe('AutopilotToggle', () => {
         const modal = document.body.querySelector('[role="dialog"]')!;
         const timeoutInput = () =>
             modal.querySelector<HTMLInputElement>('input[aria-label="Auto-answer after, minutes"]');
-        expect(timeoutInput()?.value).toBe('5');
+        expect(timeoutInput()?.value).toBe('10');
 
         await act(async () => {
             const input = timeoutInput()!;
@@ -772,11 +772,11 @@ describe('AutopilotToggle', () => {
         await clickCheckbox('Grill');
         expect(timeoutInput()).toBeNull();
 
-        // Autopilot defaults to Grill off (timeout hidden); enabling Grill reveals the 5-minute default.
+        // Autopilot defaults to Grill off (timeout hidden); enabling Grill reveals the 10-minute default.
         await clickButton('Autopilot', true);
         expect(timeoutInput()).toBeNull();
         await clickCheckbox('Grill');
-        expect(timeoutInput()?.value).toBe('5');
+        expect(timeoutInput()?.value).toBe('10');
     });
 
     it('shows space scope notice, saves only space overrides per tab, and confirms Apply to all spaces for the active tab', async () => {

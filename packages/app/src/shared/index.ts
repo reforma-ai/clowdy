@@ -1,4 +1,5 @@
 export { AgentChip, type AgentChipProps } from './AgentChip';
+export { AutoAnswerDot, autoAnswerCountdown } from './AutoAnswerDot';
 export { RunStatusPill, type RunStatusPillProps } from './RunStatusPill';
 export { RUN_STATUS_VIEW, type RunStatusView, type StatusTone } from './runStatus';
 export { ScreenLayout, ScreenLayoutContext } from './ScreenLayout';

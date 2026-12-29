@@ -4,7 +4,16 @@ import { type ActorContext, sqlChatOwnerCondition } from '../actor';
 import { clean, parseJson, toJson } from './json';
 
 import type { Database } from 'bun:sqlite';
-import type { BackgroundItem, Run, RunContext, RunOrigin, RunRole, RunUsage, WorkPlan } from '@clowdy/protocol';
+import type {
+    AutoAnswerCountdown,
+    BackgroundItem,
+    Run,
+    RunContext,
+    RunOrigin,
+    RunRole,
+    RunUsage,
+    WorkPlan,
+} from '@clowdy/protocol';
 
 interface RunRow {
     id: string;
@@ -17,6 +26,7 @@ interface RunRow {
     parent_tool_call_id: string | null;
     can_stop_alone: number | null;
     awaiting_user: number | null;
+    auto_answer: string | null;
     name: string;
     summary: string;
     status: Run['status'];
@@ -72,6 +82,7 @@ const toRun = (row: RunRow): Run =>
             parentToolCallId: row.parent_tool_call_id,
             canStopAlone: row.can_stop_alone === 1 ? true : null,
             awaitingUser: row.awaiting_user === 1 ? true : null,
+            autoAnswer: parseJson<AutoAnswerCountdown>(row.auto_answer),
             name: row.name,
             summary: row.summary,
             status: row.status,
@@ -178,13 +189,13 @@ export function upsertRun(db: Database, run: Run): void {
     db.query(`
         INSERT INTO runs (id, project_id, parent_run_id, root_run_id, chat_id, role, origin, parent_tool_call_id, can_stop_alone, awaiting_user, name, summary, status,
             status_reason, usage_limit_until, engine, model, effort, fast, session_id, worktree, result, error, failure_code, usage, context, background, archived_at, created_at, started_at, active_since,
-            finished_at, work_plan)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            finished_at, work_plan, auto_answer)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(id) DO UPDATE SET summary = excluded.summary, status = excluded.status, status_reason = excluded.status_reason, usage_limit_until = excluded.usage_limit_until,
             engine = excluded.engine, model = excluded.model, effort = excluded.effort, fast = excluded.fast, session_id = excluded.session_id, worktree = excluded.worktree, result = excluded.result,
             error = excluded.error, failure_code = excluded.failure_code, usage = excluded.usage, context = excluded.context, background = excluded.background,
             awaiting_user = excluded.awaiting_user, started_at = excluded.started_at, active_since = excluded.active_since, finished_at = excluded.finished_at,
-            work_plan = excluded.work_plan
+            work_plan = excluded.work_plan, auto_answer = excluded.auto_answer
     `).run(
         run.id,
         run.projectId,
@@ -218,7 +229,8 @@ export function upsertRun(db: Database, run: Run): void {
         run.startedAt ?? null,
         run.activeSince ?? null,
         run.finishedAt ?? null,
-        toJson(run.workPlan)
+        toJson(run.workPlan),
+        toJson(run.autoAnswer)
     );
 }
 
@@ -254,7 +266,7 @@ export function runsStartedAfter(db: Database, runId: string, toolCallIds: reado
 
 /** Clears what the runs had open to the person: at startup nothing is, since the sessions that asked are gone. */
 export function clearAwaitingUser(db: Database): void {
-    db.run('UPDATE runs SET awaiting_user = NULL WHERE awaiting_user IS NOT NULL');
+    db.run('UPDATE runs SET awaiting_user = NULL, auto_answer = NULL WHERE awaiting_user IS NOT NULL');
 }
 
 export function listActiveRuns(db: Database): Run[] {

@@ -1743,7 +1743,7 @@ export function AgentList({
         const ownerAgentsOf = (target: Chat): readonly Run[] =>
             (target.orchestratorRunId !== undefined && ownerAgentsByRoot.get(target.orchestratorRunId)) || NO_RUNS;
         const chatCompletions = root.activity.chatCompletionsForDaemon(ownerBinding.daemonId);
-        const { run, agentsInside, threads, unread } = chatActivityOf({
+        const { run, agentsInside, threads, threadsAutoAnswer, unread } = chatActivityOf({
             chat,
             state: ownerState,
             agentsOf: ownerAgentsOf,
@@ -1774,6 +1774,7 @@ export function AgentList({
             <ChatStatus
                 run={run}
                 threads={threads}
+                threadsAutoAnswer={threadsAutoAnswer}
                 agentsInside={agentsInside}
                 draft={draft}
                 unread={unread}

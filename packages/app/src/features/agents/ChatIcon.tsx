@@ -3,6 +3,7 @@ import { BoltBordered, Edit } from '@clowdy/icons/12';
 import { shownRunStatus } from '@clowdy/protocol';
 
 import {
+    AutoAnswerDot,
     RUN_STATUS_VIEW,
     StatusDot,
     showsWorkProgressForTone,
@@ -16,7 +17,7 @@ import { AgentMark } from './AgentMark';
 import { chatDotTone, type ThreadsActivity } from './agentTree';
 import styles from './ChatIcon.module.css';
 
-import type { Chat, Run } from '@clowdy/protocol';
+import type { AutoAnswerCountdown, Chat, Run } from '@clowdy/protocol';
 
 /**
  * The provider's mark once the chat has started, or a speech bubble. The status goes on the icon unless the row shows it separately.
@@ -42,7 +43,7 @@ export function ChatIcon({
     return (
         <span className={styles.icon}>
             {icon}
-            <ChatStatus run={run} threads={threads} unread={unread} className={styles.dot} />
+            <ChatStatus run={run} threads={threads} unread={unread} countdown={false} className={styles.dot} />
         </span>
     );
 }
@@ -50,6 +51,8 @@ export function ChatIcon({
 export function ChatStatus({
     run,
     threads,
+    threadsAutoAnswer,
+    countdown = true,
     className,
     draft = false,
     unread = false,
@@ -58,6 +61,10 @@ export function ChatStatus({
 }: {
     run: Run | undefined;
     threads?: ThreadsActivity;
+    /** The countdown of a thread's question, for a chat that asks nothing itself. */
+    threadsAutoAnswer?: AutoAnswerCountdown;
+    /** Whether a question that will answer itself shows the time it has left. */
+    countdown?: boolean;
     /** How many agents work inside the chat, for the icon's label when `threads` says some do (`agentsWorkingInside`). */
     agentsInside?: number;
     className?: string;
@@ -99,6 +106,10 @@ export function ChatStatus({
                 : 'A thread is waiting for you';
     const preferCurrentStep = tone === 'success' && !showAgents;
     const label = progress ? workProgressLabel(baseLabel, progress, preferCurrentStep) : baseLabel;
+    const autoAnswer = countdown && tone === 'accent' ? (own ? own.autoAnswer : threadsAutoAnswer) : undefined;
+
+    if (autoAnswer)
+        return <AutoAnswerDot autoAnswer={autoAnswer} label={label} placement="right" className={className} />;
 
     return (
         <WorkProgressTooltip label={label} plan={progress ? run?.workPlan : undefined} placement="right">
