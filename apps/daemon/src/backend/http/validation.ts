@@ -1,4 +1,4 @@
-import { BACKEND_RESOURCE_ACCESS_MODES } from '@clowdy/protocol';
+import { BACKEND_RESOURCE_ACCESS_MODES, MCP_TRANSPORTS } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BackendError } from '../errors';
@@ -187,4 +187,36 @@ export const resourceAccessModeSchema = z.enum(BACKEND_RESOURCE_ACCESS_MODES);
 export const resourceAccessInputSchema = z.strictObject({
     mode: resourceAccessModeSchema,
     userIds: z.array(z.string().min(1)).max(1000).optional(),
+});
+
+const mcpSecretRecordSchema = z.record(z.string(), z.union([z.string(), z.null()]));
+
+export const createMcpServerSchema = z.strictObject({
+    spaceId: z.string().min(1).max(200).nullable().optional(),
+    name: z.string(),
+    transport: z.enum(MCP_TRANSPORTS),
+    enabled: z.boolean().optional(),
+    command: z.string().optional(),
+    args: z.array(z.string()).max(128).optional(),
+    env: mcpSecretRecordSchema.optional(),
+    url: z.string().optional(),
+    headers: mcpSecretRecordSchema.optional(),
+    access: resourceAccessInputSchema.optional(),
+});
+
+export const patchMcpServerSchema = z.strictObject({
+    spaceId: z.string().min(1).max(200).nullable().optional(),
+    name: z.string().optional(),
+    transport: z.enum(MCP_TRANSPORTS).optional(),
+    enabled: z.boolean().optional(),
+    command: z.string().optional(),
+    args: z.array(z.string()).max(128).optional(),
+    env: mcpSecretRecordSchema.optional(),
+    url: z.string().optional(),
+    headers: mcpSecretRecordSchema.optional(),
+    access: resourceAccessInputSchema.optional(),
+});
+
+export const mcpAccountPreferenceSchema = z.strictObject({
+    enabled: z.boolean(),
 });

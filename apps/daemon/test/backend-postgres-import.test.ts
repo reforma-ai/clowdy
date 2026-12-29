@@ -155,7 +155,9 @@ postgres('PostgreSQL snapshot import', () => {
         await sql`INSERT INTO session_metadata (id,"userAgent",name,"updatedAt") VALUES ('desktop','Clowdy','Laptop',123)`;
         await sql`UPDATE clowdy_postgres_schema SET version=43`;
         await migratePostgres(sql);
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 44n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
         expect(Array.from(await sql`SELECT * FROM session_metadata`)).toEqual([
             { id: 'desktop', userAgent: 'Clowdy', name: 'Laptop', updatedAt: 123n, platform: null, machineId: null },
         ]);

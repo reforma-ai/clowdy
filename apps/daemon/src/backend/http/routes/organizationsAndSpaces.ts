@@ -5,10 +5,13 @@ import { BackendError } from '../../errors';
 import { changePreferences, readPreferences } from '../../preferences';
 import { OWN_ORGANIZATION_LIMIT } from '../../publicAccounts';
 import {
+    createMcpServerSchema,
     createOrganizationSchema,
     emptyBodySchema,
     issueInvitationSchema,
+    mcpAccountPreferenceSchema,
     parseJson,
+    patchMcpServerSchema,
     resourceAccessInputSchema,
     revokeInvitationSchema,
     roleSchema,
@@ -107,6 +110,7 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
         profiles,
         settings,
         memory,
+        mcp,
         tunnel,
         hub,
     } = services;
@@ -338,6 +342,58 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             /^\/v1\/organizations\/([^/]+)\/machines$/,
             ({ tx, actor, machines, credentialId, params: [teamId] }) =>
                 machines.listOrganization(tx, actor, teamId!, hub.online, credentialId),
+        ],
+        [
+            'GET',
+            /^\/v1\/organizations\/([^/]+)\/mcp$/,
+            ({ tx, actor, params: [teamId], query }) => {
+                const spaceId = query.has('spaceId') ? query.get('spaceId') : undefined;
+                if (spaceId !== undefined && !spaceId) throw new BackendError('invalid', 'Space ID is not valid');
+                return mcp.listForTeam(tx, actor, teamId!, spaceId ? { spaceId } : undefined);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/organizations\/([^/]+)\/mcp$/,
+            async ({ tx, actor, params: [teamId], body }) => {
+                await store.assertTeamAdmin(tx, actor, teamId!);
+                const input = parseJson(body, createMcpServerSchema);
+                return mcp.create(tx, actor, teamId!, input);
+            },
+        ],
+        [
+            'PATCH',
+            /^\/v1\/organizations\/([^/]+)\/mcp\/([^/]+)$/,
+            async ({ tx, actor, params: [teamId, serverId], body }) => {
+                await store.assertTeamAdmin(tx, actor, teamId!);
+                const patch = parseJson(body, patchMcpServerSchema);
+                return mcp.update(tx, actor, teamId!, serverId!, patch);
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/organizations\/([^/]+)\/mcp\/([^/]+)$/,
+            ({ tx, actor, params: [teamId, serverId] }) => mcp.remove(tx, actor, teamId!, serverId!),
+        ],
+        [
+            'PUT',
+            /^\/v1\/organizations\/([^/]+)\/mcp\/([^/]+)\/account-preference$/,
+            async ({ tx, actor, params: [teamId, serverId], body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                await store.assertTeam(tx, actor, teamId!);
+                const { enabled } = parseJson(body, mcpAccountPreferenceSchema);
+                return mcp.setAccountPreference(tx, actor, teamId!, serverId!, enabled);
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/mcp$/,
+            ({ tx, actor, params: [spaceId], execution }) => mcp.listForSpace(tx, actor, spaceId!, execution),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/mcp\/runtime$/,
+            ({ tx, actor, params: [spaceId], execution }) => mcp.runtimeForSpace(tx, actor, spaceId!, execution),
         ],
         [
             'GET',

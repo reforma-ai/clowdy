@@ -59,6 +59,12 @@ async function findActiveMachineOwner(tx: BackendTransaction, machineId: string)
     return row?.ownerUserId ?? null;
 }
 
+async function findMcpServerInTeam(tx: BackendTransaction, teamId: string, serverId: string): Promise<boolean> {
+    return Boolean(
+        await queryOne(tx, 'SELECT 1 FROM organization_mcp_servers WHERE id=$1 AND "teamId"=$2', [serverId, teamId])
+    );
+}
+
 async function readSelectedUserIds(
     tx: BackendTransaction,
     teamId: string,
@@ -119,6 +125,8 @@ export class BackendResourceAccess {
         if (!row) throw new BackendError('not_found', 'Resource access not found');
         if (type === 'machine' && !(await findActiveMachineOwner(tx, resourceId)))
             throw new BackendError('not_found', 'Machine not found');
+        if (type === 'mcp' && !(await findMcpServerInTeam(tx, teamId, resourceId)))
+            throw new BackendError('not_found', 'MCP server not found');
 
         const userIds = row.mode === 'selected' ? await readSelectedUserIds(tx, teamId, type, resourceId) : [];
         return {
@@ -175,6 +183,9 @@ export class BackendResourceAccess {
                 if (actor.kind === 'client' && ownerUserId !== actor.userId)
                     throw new BackendError('not_found', 'Machine not found');
             }
+        } else if (type === 'mcp') {
+            if (!(await findMcpServerInTeam(tx, teamId, resourceId)))
+                throw new BackendError('not_found', 'MCP server not found');
         }
 
         const uniqueUserIds = input.mode === 'selected' ? [...new Set(input.userIds ?? [])].sort() : [];
@@ -252,6 +263,12 @@ export class BackendResourceAccess {
             throw new BackendError('forbidden');
         }
 
+        if (type === 'mcp') {
+            if (!(await findMcpServerInTeam(tx, teamId, resourceId)))
+                throw new BackendError('not_found', 'MCP server not found');
+            throw new BackendError('invalid', 'Delete the MCP server instead');
+        }
+
         const existing = await queryOne<AccessRow>(
             tx,
             'SELECT "teamId", "resourceType", "resourceId", mode, "updatedAt" FROM organization_resource_access WHERE "teamId"=$1 AND "resourceType"=$2 AND "resourceId"=$3',
@@ -298,6 +315,7 @@ export class BackendResourceAccess {
             resolvedOwnerUserId = await findActiveMachineOwner(tx, resourceId);
             if (!resolvedOwnerUserId) return false;
         }
+        if (resourceType === 'mcp' && !(await findMcpServerInTeam(tx, teamId, resourceId))) return false;
         if (resolvedOwnerUserId !== null && !(await isActiveUser(tx, resolvedOwnerUserId))) return false;
 
         const isOwner = resolvedOwnerUserId !== null && userId === resolvedOwnerUserId;

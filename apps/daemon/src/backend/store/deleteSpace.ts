@@ -8,6 +8,7 @@ import type { BackendPrincipal } from '@clowdy/protocol';
 import type { BackendAccess } from '../access';
 import type { BackendAttachmentQuota } from '../attachmentQuota';
 import type { BackendTransaction } from '../database';
+import type { BackendResourceAccess } from '../resourceAccess';
 
 const TASKS = 'SELECT id FROM tasks WHERE "spaceId"=$1';
 
@@ -41,6 +42,7 @@ const ROWS = [
         'space_icons',
         'github_grants',
         'membership_spaces',
+        'organization_mcp_servers',
     ].map(table => `${table} WHERE "spaceId"=$1`),
     `scoped_settings WHERE "subjectId"=$1 OR (scope='space-transfer' AND value=$1)`,
     `memory_notes WHERE scope='space' AND "subjectId"=$1`,
@@ -57,7 +59,8 @@ export async function deleteSpaceRecord(
     attachmentQuota: BackendAttachmentQuota,
     backendId: string,
     actor: BackendPrincipal,
-    spaceId: string
+    spaceId: string,
+    resourceAccess?: BackendResourceAccess
 ): Promise<{ attachmentIds: string[] }> {
     const space = await readSpace(tx, access, backendId, actor, spaceId);
     await assertTeamAdminPrincipal(tx, access, backendId, actor, space.teamId);
@@ -76,6 +79,21 @@ export async function deleteSpaceRecord(
     );
     await tx.execute('DELETE FROM idempotency_keys WHERE scope=$1', [`space:${spaceId}`]);
     await forgetInInvitations(tx, space.teamId, spaceId);
+    const spaceMcpServers = await queryAll<{ id: string }>(
+        tx,
+        'SELECT id FROM organization_mcp_servers WHERE "spaceId"=$1',
+        [spaceId]
+    );
+    for (const server of spaceMcpServers) {
+        if (resourceAccess) {
+            await resourceAccess.removeResourceEverywhere(tx, 'mcp', server.id);
+        } else {
+            await tx.execute(
+                'DELETE FROM organization_resource_access WHERE "resourceType"=\'mcp\' AND "resourceId"=$1',
+                [server.id]
+            );
+        }
+    }
     for (const rows of ROWS) await tx.execute(`DELETE FROM ${rows}`, [spaceId]);
 
     await recordAuditEvent(tx, actor, 'space.deleted', space.teamId, null, { spaceId, name: space.name });

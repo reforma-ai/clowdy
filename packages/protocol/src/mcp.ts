@@ -1,3 +1,11 @@
+import type {
+    BackendResourceAccessInput,
+    BackendResourceAccessMode,
+    BackendSpaceId,
+    BackendTeamId,
+    BackendUserId,
+} from './backend';
+
 /** Transport protocols Clowdy can configure for an MCP server passed through ACP. */
 export const MCP_TRANSPORTS = ['stdio', 'http'] as const;
 export type McpTransport = (typeof MCP_TRANSPORTS)[number];
@@ -44,6 +52,79 @@ export interface McpServerEntry extends McpServerConfig {
     folderName?: string;
     /** Current OAuth / authorization probe state for `http` servers without static `Authorization` headers. */
     auth?: McpServerAuthState;
+    /** Present when this server is shared via an organization or Space on a collaboration backend. */
+    shared?: McpServerSharedMeta;
+}
+
+/** Write-only metadata for an organization-wide or Space-shared MCP server stored on a collaboration backend. */
+export interface BackendMcpServer {
+    id: string;
+    teamId: BackendTeamId;
+    spaceId: BackendSpaceId | null;
+    name: string;
+    transport: McpTransport;
+    enabled: boolean;
+    command?: string;
+    args?: string[];
+    envKeys?: string[];
+    url?: string;
+    headerNames?: string[];
+    hasBearerToken?: boolean;
+    access: {
+        mode: BackendResourceAccessMode;
+        userIds: BackendUserId[];
+    };
+    canUse: boolean;
+    canManage: boolean;
+    accountEnabled: boolean;
+    createdByUserId: BackendUserId;
+    createdAt: number;
+    updatedAt: number;
+}
+
+/** Input payload when creating or updating a backend-shared MCP server. */
+export interface BackendMcpServerInput {
+    spaceId?: BackendSpaceId | null;
+    name: string;
+    transport: McpTransport;
+    enabled?: boolean;
+    command?: string;
+    args?: string[];
+    /** Omitted preserves existing env on update; record replaces env where `null` preserves that key's saved value. */
+    env?: Record<string, string | null>;
+    url?: string;
+    /** Omitted preserves existing headers on update; record replaces headers where `null` preserves that header's saved value. */
+    headers?: Record<string, string | null>;
+    access?: BackendResourceAccessInput;
+}
+
+export type BackendMcpServerPatch = Partial<BackendMcpServerInput>;
+
+/** Decrypted runtime MCP server configuration returned to authorized worker daemons only. */
+export interface BackendRuntimeMcpServer extends McpServerConfig {
+    teamId: BackendTeamId;
+    spaceId: BackendSpaceId | null;
+    level: 'organization' | 'space';
+    hasStaticAuth?: boolean;
+}
+
+/** Shared-origin metadata attached to an `McpServerEntry` in the daemon's merged catalog. */
+export interface McpServerSharedMeta {
+    backendId: string;
+    teamId: string;
+    teamName?: string;
+    spaceId: string | null;
+    serverId: string;
+    level: 'organization' | 'space';
+    canManage: boolean;
+    accountEnabled: boolean;
+    hasBearerToken?: boolean;
+    headerNames?: string[];
+    envKeys?: string[];
+    access?: {
+        mode: BackendResourceAccessMode;
+        userIds: string[];
+    };
 }
 
 /** Input payload when creating or updating a Clowdy-managed MCP server. */
