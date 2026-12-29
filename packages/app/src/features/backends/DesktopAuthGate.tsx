@@ -102,7 +102,7 @@ function AuthPage({
                         <h1 className="auth-heading">{title}</h1>
                         <div className="auth-caption">{caption}</div>
                     </header>
-                    <div className={styles.actions}>{children}</div>
+                    {children}
                 </div>
             </div>
             <div className="auth-presentation" aria-hidden="true">
@@ -116,22 +116,25 @@ function AuthPage({
 function ContinueWithoutAccount({ disabled, onContinue }: { disabled?: boolean; onContinue: () => void }) {
     const descriptionId = useId();
     return (
-        <div className={styles.local}>
-            <Button
-                aria-describedby={descriptionId}
-                variant="bordered"
-                color="secondary"
-                size="lg"
-                fullWidth
-                isDisabled={disabled}
-                onPress={onContinue}
-            >
-                {m.desktop_connections_gate_continue_locally()}
-            </Button>
-            <Text id={descriptionId} variant="sm" color="secondary">
-                {m.desktop_connections_gate_local_limits()}
-            </Text>
-        </div>
+        <>
+            <div className="auth-divider">{m.desktop_connections_gate_or()}</div>
+            <div className={styles.actions}>
+                <Button
+                    aria-describedby={descriptionId}
+                    variant="bordered"
+                    color="secondary"
+                    size="lg"
+                    fullWidth
+                    isDisabled={disabled}
+                    onPress={onContinue}
+                >
+                    {m.desktop_connections_gate_continue_locally()}
+                </Button>
+                <Text id={descriptionId} className={styles.limits} variant="sm" color="secondary">
+                    {m.desktop_connections_gate_local_limits()}
+                </Text>
+            </div>
+        </>
     );
 }
 
@@ -254,33 +257,29 @@ const SignInPage = observer(function SignInPage({
                 </PopoverTrigger>
             }
         >
-            <SignInButton
-                signingIn={signingIn}
-                verificationCode={pending?.verificationCode}
-                loopback={pending?.loopback}
-                disabled={!target}
-                label={
-                    isCloud || !target
-                        ? m.desktop_connections_sign_in_with_browser()
-                        : m.desktop_connections_sign_in_to_v0({ v0: connectionName(target) })
-                }
-                size="lg"
-                fullWidth
-                onSignIn={() => target && void signIn({ connectionId: target.id })}
-                onCancelSignIn={cancel}
-            />
-            {signingIn && pending && !pending.loopback ? (
-                <SignInWaiting code={pending.verificationCode} />
-            ) : (
-                <Text variant="sm" color="secondary">
-                    {m.desktop_connections_gate_hint()}
-                </Text>
-            )}
-            {failure !== undefined && !signingIn && (
-                <Text variant="sm" color="danger" role="alert">
-                    {reasonOf(failure)}
-                </Text>
-            )}
+            <div className={styles.actions}>
+                <SignInButton
+                    signingIn={signingIn}
+                    verificationCode={pending?.verificationCode}
+                    loopback={pending?.loopback}
+                    disabled={!target}
+                    label={
+                        isCloud || !target
+                            ? m.desktop_connections_sign_in_with_browser()
+                            : m.desktop_connections_sign_in_to_v0({ v0: connectionName(target) })
+                    }
+                    size="lg"
+                    fullWidth
+                    onSignIn={() => target && void signIn({ connectionId: target.id })}
+                    onCancelSignIn={cancel}
+                />
+                {signingIn && pending && !pending.loopback && <SignInWaiting code={pending.verificationCode} />}
+                {failure !== undefined && !signingIn && (
+                    <Text variant="sm" color="danger" role="alert">
+                        {reasonOf(failure)}
+                    </Text>
+                )}
+            </div>
             <ContinueWithoutAccount disabled={signingIn} onContinue={onContinue} />
         </AuthPage>
     );
