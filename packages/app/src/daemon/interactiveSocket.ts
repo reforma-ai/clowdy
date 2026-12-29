@@ -81,6 +81,8 @@ export interface InteractiveSocketOptions {
 }
 
 export const SOCKET_RECONNECT_MIN_MS = 500;
+/** Retries at the first delay before it doubles: a daemon or a backend that restarts is back within a few seconds. */
+export const SOCKET_QUICK_RETRIES = 4;
 export const SOCKET_RECONNECT_MAX_MS = 10_000;
 /**
  * Silence on a socket with open work for this long sends a probe; the daemon sends no heartbeat of its own. Kept long: a slow tunnel or a busy
@@ -216,7 +218,8 @@ export class InteractiveSocket {
     #fatal: TransportError | undefined;
     #closed = false;
     #counter = 0;
-    #backoff = SOCKET_RECONNECT_MIN_MS;
+    /** Retries since the session last worked, which set the wait before the next one (`#nextDelay`). */
+    #retries = 0;
     #reconnect: ReturnType<typeof setTimeout> | undefined;
     #liveness: ReturnType<typeof setInterval> | undefined;
     #opening: ReturnType<typeof setTimeout> | undefined;
@@ -361,7 +364,7 @@ export class InteractiveSocket {
         this.#fatal = undefined;
         this.#hasConnected = false;
         this.#authRefreshedThisFailure = false;
-        this.#backoff = SOCKET_RECONNECT_MIN_MS;
+        this.#retries = 0;
         this.#drop(1000, 'The daemon moved');
         if (this.#queue.length > 0 || this.#subscriptions.size > 0) this.#connect(true);
     }
@@ -374,7 +377,7 @@ export class InteractiveSocket {
         this.#authRefreshedThisFailure = false;
         this.#fatal = undefined;
         if (!this.#socket && (this.#queue.length > 0 || this.#subscriptions.size > 0)) {
-            this.#backoff = SOCKET_RECONNECT_MIN_MS;
+            this.#retries = 0;
             this.#connect(true);
         }
     }
@@ -385,7 +388,7 @@ export class InteractiveSocket {
         if (!this.#socket) {
             this.#wakePending = false;
             if (this.#queue.length > 0 || this.#subscriptions.size > 0) {
-                this.#backoff = SOCKET_RECONNECT_MIN_MS;
+                this.#retries = 0;
                 this.#connect(true);
             }
             return;
@@ -548,7 +551,7 @@ export class InteractiveSocket {
                 }
                 subscription.live = true;
                 subscription.sentAt = undefined;
-                this.#backoff = SOCKET_RECONNECT_MIN_MS;
+                this.#retries = 0;
                 return subscription.onStatus('connected', frame.itemsSkipped);
             }
             case 'event': {
@@ -586,7 +589,7 @@ export class InteractiveSocket {
         this.#wakePending = false;
         this.#hasConnected = true;
         this.#authRefreshedThisFailure = false;
-        this.#backoff = SOCKET_RECONNECT_MIN_MS;
+        this.#retries = 0;
         clearTimeout(this.#opening);
         this.#opening = undefined;
         this.#limits = limits;
@@ -696,8 +699,7 @@ export class InteractiveSocket {
             subscription.retry = undefined;
             if (this.#subscriptions.get(subscription.id) === subscription && this.#ready)
                 this.#sendSubscribe(subscription);
-        }, this.#backoff);
-        this.#backoff = Math.min(this.#backoff * 2, SOCKET_RECONNECT_MAX_MS);
+        }, this.#nextDelay());
     }
 
     /** The socket closed, or was given up on. */
@@ -754,6 +756,7 @@ export class InteractiveSocket {
             return this.#scheduleReconnect();
         }
         const generation = this.#generation;
+        const failedAt = this.#now();
         void diagnose()
             .catch(() => undefined)
             .then(async status => {
@@ -767,7 +770,7 @@ export class InteractiveSocket {
                     this.#refreshingAuth = false;
                     if (this.#closed || this.#socket || generation !== this.#generation) return;
                     if (refreshed) {
-                        this.#backoff = SOCKET_RECONNECT_MIN_MS;
+                        this.#retries = 0;
                         this.#scheduleReconnect();
                         return;
                     }
@@ -783,11 +786,17 @@ export class InteractiveSocket {
                     return;
                 }
                 unreachable();
-                this.#scheduleReconnect();
+                this.#scheduleReconnect(this.#now() - failedAt);
             });
     }
 
-    #scheduleReconnect(): void {
+    #nextDelay(): number {
+        const doublings = Math.max(0, ++this.#retries - SOCKET_QUICK_RETRIES);
+        return Math.min(SOCKET_RECONNECT_MIN_MS * 2 ** doublings, SOCKET_RECONNECT_MAX_MS);
+    }
+
+    /** `waited` is the part of the delay that has passed already. */
+    #scheduleReconnect(waited = 0): void {
         if (this.#closed || this.#fatal || this.#reconnect !== undefined) return;
         if (this.#queue.length === 0 && this.#subscriptions.size === 0) {
             this.#wakePending = false;
@@ -795,16 +804,17 @@ export class InteractiveSocket {
         }
         if (this.#wakePending) {
             this.#wakePending = false;
-            this.#backoff = SOCKET_RECONNECT_MIN_MS;
+            this.#retries = 0;
             this.#connect(true);
             return;
         }
-        const delay = this.#backoff;
-        this.#backoff = Math.min(this.#backoff * 2, SOCKET_RECONNECT_MAX_MS);
-        this.#reconnect = setTimeout(() => {
-            this.#reconnect = undefined;
-            this.#connect(false);
-        }, delay);
+        this.#reconnect = setTimeout(
+            () => {
+                this.#reconnect = undefined;
+                this.#connect(false);
+            },
+            Math.max(0, this.#nextDelay() - Math.max(0, waited))
+        );
     }
 
     /** No more attempts until `reset`: what waits fails with `error`. */
