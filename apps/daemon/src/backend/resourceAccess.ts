@@ -173,7 +173,7 @@ export class BackendResourceAccess {
             if (!existing) {
                 if (!(await isActiveUser(tx, ownerUserId))) throw new BackendError('not_found', 'Machine not found');
                 if (actor.kind === 'client' && ownerUserId !== actor.userId)
-                    throw new BackendError('forbidden', 'Only the device owner can add it to an organization');
+                    throw new BackendError('not_found', 'Machine not found');
             }
         }
 

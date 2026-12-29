@@ -68,7 +68,15 @@ export async function executeSpaceGitHub(
         if (!native || native.ownerUserId !== actor.userId) throw new BackendError('not_found');
         if (native.machineId !== selection.machineId) throw new BackendError('forbidden');
         // Git runs on the machine, so the client needs the approval that every other remote access to it needs.
-        await machines.authorizeWorkspace(tx, actor, selection.machineId, await store.credentialId(tx, bearer));
+        const auth = await machines.authorizeWorkspace(
+            tx,
+            actor,
+            selection.machineId,
+            await store.credentialId(tx, bearer)
+        );
+        const { space } = await store.spaceFor(tx, actor, spaceId);
+        if (auth.access !== 'owner' && (auth.usableTeamIds === 'all' || !auth.usableTeamIds.includes(space.teamId)))
+            throw new BackendError('not_found');
         const folder = (await tasks.folders(tx, actor, spaceId)).find(folder => folder.id === folderId);
         const remote = folder?.git?.url;
         const repository = remote && isGitHubComRemote(remote) && parseRemote(remote);
@@ -159,8 +167,10 @@ export async function handleWorkerGitHubDeleteOrigin(
             kind: 'client',
             userId: actorUserId,
         };
-        await machines.authorizeWorkspace(tx, clientActor, currentWorker.machineId);
-        await store.spaceFor(tx, currentWorker, spaceId);
+        const auth = await machines.authorizeWorkspace(tx, clientActor, currentWorker.machineId);
+        const { space } = await store.spaceFor(tx, currentWorker, spaceId);
+        if (auth.access !== 'owner' && (auth.usableTeamIds === 'all' || !auth.usableTeamIds.includes(space.teamId)))
+            throw new BackendError('not_found');
         const folder = (await tasks.folders(tx, clientActor, spaceId)).find(f => f.id === folderId);
         const parsedRemote = folder?.git?.url && isGitHubComRemote(folder.git.url) ? parseRemote(folder.git.url) : null;
         if (!parsedRemote || `${parsedRemote.owner}/${parsedRemote.name}`.toLowerCase() !== rawRepo)

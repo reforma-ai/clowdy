@@ -6,6 +6,7 @@ import {
 } from '@clowdy/protocol';
 
 import { BackendClientTrust } from '../src/backend/clientTrust';
+import { BackendGitHub } from '../src/backend/github';
 import { BackendMachines } from '../src/backend/machines';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
@@ -17,12 +18,14 @@ import { openFolder } from './fs-helpers';
 import { cleanTempDirs, tempDir, waitFor } from './helpers';
 
 import type { BackendMachineView, BackendOrganizationMachineView, BackendResourceAccessMode } from '@clowdy/protocol';
+import type { TeamGitHubIssuer } from '../src/backend/github';
+import type { BackendServeOptions } from '../src/backend/server';
 import type { TunnelPeer } from '../src/backend/workspace/authorization';
 
 afterAll(cleanTempDirs);
 afterEach(closeFixtures);
 
-async function sharedFixture() {
+async function sharedFixture(options: BackendServeOptions = {}) {
     const store = await BackendStore.openSqlite(tempDir('backend-shared-machines-'));
     cleanup.push(() => store.close());
     const machines = new BackendMachines(store);
@@ -71,7 +74,7 @@ async function sharedFixture() {
             paired,
         };
     });
-    const server = startBackend(store, 0);
+    const server = startBackend(store, { ...options, port: 0 });
     cleanup.push(() => server.stop(true));
     async function call<T = Record<string, unknown>>(token: string, method: string, path: string, body?: unknown) {
         const response = await fetch(`${server.url}/v1/${path}`, {
@@ -651,4 +654,149 @@ describe('shared workspace tunnel isolation and revocation', () => {
             await waitFor(() => closed, 'interactive revoked after policy mutation', 2000);
         }
     );
+});
+
+describe('shared machine GitHub and durable request boundaries', () => {
+    async function githubFixture() {
+        let minted = 0;
+        const issuer: TeamGitHubIssuer = {
+            async withToken(_request, use) {
+                minted++;
+                return use('fixture-token');
+            },
+        };
+        const f = await sharedFixture({ githubIssuer: issuer });
+        const github = new BackendGitHub(f.store);
+        const tasks = new BackendTasks(f.store);
+        await f.share(f.orgA.id);
+        await f.share(f.orgB.id);
+        const setup = await f.store.db.write(async tx => {
+            await github.bindInstallation(tx, f.admin.principal, 1, f.orgA.id);
+            await github.bindInstallation(tx, f.admin.principal, 2, f.orgB.id);
+            const config = { repository: 'org/repo', repositoryId: 1, operations: ['fetch', 'push'], revision: 0 };
+            await github.put(tx, f.alice.credential.principal, f.spaceA.id, { ...config, installationId: 1 });
+            await github.put(tx, f.alice.credential.principal, f.spaceB.id, { ...config, installationId: 2 });
+            const folderA = await tasks.createFolder(tx, f.alice.credential.principal, f.spaceA.id, {
+                name: 'A',
+                gitUrl: 'https://github.com/org/repo.git',
+            });
+            const folderB = await tasks.createFolder(tx, f.alice.credential.principal, f.spaceB.id, {
+                name: 'B',
+                gitUrl: 'https://github.com/org/repo.git',
+            });
+            await tasks.registerMachineChat(tx, f.worker, f.spaceA.id, 'github-a', {}, { ownerUserId: f.bob.user.id });
+            await tasks.registerMachineChat(tx, f.worker, f.spaceB.id, 'github-b', {}, { ownerUserId: f.bob.user.id });
+            return { folderA, folderB };
+        });
+        return { ...f, ...setup, github, minted: () => minted };
+    }
+
+    test('GitHub authorization and consumption reject a member outside the machine sharing organizations', async () => {
+        const f = await githubFixture();
+        const selection = { identity: 'team', repository: 'org/repo', machineId: f.machine.id, operation: 'fetch' };
+        const stale = await f.store.db.write(tx =>
+            f.github.authorize(tx, f.bob.credential.principal, f.spaceB.id, selection)
+        );
+        await f.store.db.write(tx =>
+            f.store.resourceAccess.removeAccess(tx, f.alice.credential.principal, f.orgB.id, 'machine', f.machine.id)
+        );
+        await expect(
+            f.store.db.write(tx => f.github.authorize(tx, f.bob.credential.principal, f.spaceB.id, selection))
+        ).rejects.toMatchObject({ code: 'forbidden' });
+        const issuer: TeamGitHubIssuer = {
+            async withToken(_request, use) {
+                return use('fixture-token');
+            },
+        };
+        await expect(f.github.execute(f.worker, stale.authorization, issuer, async () => 'ran')).rejects.toMatchObject({
+            code: 'forbidden',
+        });
+        const allowed = await f.store.db.write(tx =>
+            f.github.authorize(tx, f.bob.credential.principal, f.spaceA.id, selection)
+        );
+        expect(await f.github.execute(f.worker, allowed.authorization, issuer, async () => 'allowed')).toBe('allowed');
+    });
+
+    test('GitHub execute refuses a preexisting chat outside the sharing organization before minting credentials', async () => {
+        const f = await githubFixture();
+        await confirmFixtureClient(f, f.bob.credential.token);
+        await f.store.db.write(tx =>
+            f.store.resourceAccess.removeAccess(tx, f.alice.credential.principal, f.orgB.id, 'machine', f.machine.id)
+        );
+        const selection = { identity: 'team', repository: 'org/repo', machineId: f.machine.id, operation: 'fetch' };
+        const denied = await f.call(f.bob.credential.token, 'POST', `spaces/${f.spaceB.id}/github/execute`, {
+            ...selection,
+            chatId: 'github-b',
+            folderId: f.folderB.id,
+        });
+        expect(denied.status).toBe(404);
+        const allowed = await f.call(f.bob.credential.token, 'POST', `spaces/${f.spaceA.id}/github/execute`, {
+            ...selection,
+            chatId: 'github-a',
+            folderId: f.folderA.id,
+        });
+        expect(allowed.status).toBe(409);
+        expect(f.minted()).toBe(0);
+    });
+
+    test('worker origin deletion rejects an acting member outside the machine sharing organization', async () => {
+        const f = await githubFixture();
+        await f.store.db.write(tx =>
+            f.store.resourceAccess.removeAccess(tx, f.alice.credential.principal, f.orgB.id, 'machine', f.machine.id)
+        );
+        const body = {
+            actorUserId: f.bob.user.id,
+            operationId: 'remove-operation',
+            journalId: 'remove-journal',
+            fingerprint: 'a'.repeat(64),
+            repository: 'org/repo',
+            origin: { branch: 'feature', commit: 'b'.repeat(40), url: 'https://github.com/org/repo.git' },
+        };
+        const denied = await f.call(f.paired.credential.token, 'POST', 'worker/github/delete-origin', {
+            ...body,
+            spaceId: f.spaceB.id,
+            folderId: f.folderB.id,
+        });
+        expect(denied.status).toBe(404);
+        const allowed = await f.call(f.paired.credential.token, 'POST', 'worker/github/delete-origin', {
+            ...body,
+            spaceId: f.spaceA.id,
+            folderId: f.folderA.id,
+        });
+        expect(allowed.status).toBe(409);
+        expect(f.minted()).toBe(0);
+    });
+
+    test('durable requests reject cross-organization Spaces and stop queued delivery after detach', async () => {
+        const f = await sharedFixture();
+        await f.store.db.write(tx =>
+            f.machines.hello(tx, f.machine.id, {
+                type: 'hello',
+                platform: 'linux',
+                arch: 'x64',
+                capabilities: { version: '1', ops: ['machine.ping'] },
+            })
+        );
+        await f.share(f.orgA.id);
+        const path = `machines/${f.machine.id}/requests`;
+        const denied = await f.call(f.bob.credential.token, 'POST', path, {
+            requestId: 'cross-org',
+            op: 'machine.ping',
+            payload: {},
+            spaceId: f.spaceB.id,
+        });
+        expect(denied.status).toBe(404);
+        const allowed = await f.call(f.bob.credential.token, 'POST', path, {
+            requestId: 'allowed-org',
+            op: 'machine.ping',
+            payload: {},
+            spaceId: f.spaceA.id,
+        });
+        expect(allowed.status).toBe(200);
+        await f.store.db.write(tx =>
+            f.store.resourceAccess.removeAccess(tx, f.alice.credential.principal, f.orgA.id, 'machine', f.machine.id)
+        );
+        await f.share(f.orgB.id);
+        expect(await f.store.db.write(tx => f.machines.outgoing(tx, f.machine.id))).toEqual([]);
+    });
 });

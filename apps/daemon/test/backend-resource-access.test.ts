@@ -206,6 +206,28 @@ describe('BackendResourceAccess service', () => {
         expect(remainingMemberRows).toEqual([]);
     });
 
+    test('initial attachment does not disclose foreign machine IDs', async () => {
+        const f = await createFixture();
+        const server = startBackend(f.store, 0);
+        cleanup.push(() => server.stop(true));
+        const attach = async (id: string) => {
+            const response = await fetch(`${server.url}/v1/organizations/${f.orgA.id}/resources/machine/${id}/access`, {
+                method: 'PUT',
+                headers: {
+                    authorization: `Bearer ${f.carol.credential.token}`,
+                    'content-type': 'application/json',
+                    'x-clowdy-backend-protocol': '1',
+                },
+                body: JSON.stringify({ mode: 'owner' }),
+            });
+            return { status: response.status, body: await response.json() };
+        };
+        const foreign = await attach(f.aliceMachine.id);
+        const missing = await attach('missing-machine');
+        expect(foreign.status).toBe(404);
+        expect(foreign).toEqual(missing);
+    });
+
     test('enforces initial attach, update, detach, Personal org, and member validation rules', async () => {
         const f = await createFixture();
         const ra = f.store.resourceAccess;
@@ -226,7 +248,7 @@ describe('BackendResourceAccess service', () => {
                     mode: 'owner',
                 })
             )
-        ).rejects.toMatchObject({ code: 'forbidden' });
+        ).rejects.toMatchObject({ code: 'not_found' });
 
         // Non-admin member Bob cannot attach his own machine to Org A.
         await expect(
@@ -445,7 +467,7 @@ describe('HTTP /v1/organizations/:teamId/resources/:resourceType/:resourceId/acc
         expect((await call('GET', route, f.bob.credential.token)).status).toBe(403);
 
         // Non-owner admin Carol cannot initially attach Alice's machine.
-        expect((await call('PUT', route, f.carol.credential.token, { mode: 'owner' })).status).toBe(403);
+        expect((await call('PUT', route, f.carol.credential.token, { mode: 'owner' })).status).toBe(404);
 
         // Extra unknown body property is rejected by strict Zod schema.
         expect(
