@@ -4,7 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-29
 
-- Your settings follow your account. Side panel order and Info blocks, language, chat, chat list, diff and new chat preferences are the same on every device you sign in to, and so are Autopilot profiles, delegation, worktree start, branch prefix, attribution, Sync after commit and when archived chats are deleted. A device that was offline catches up when it connects. The color theme, the Space switcher and the side rails stay on each device, as do Autopilot permissions, sign-ins, paths and limits (awaiting integration).
+- Your settings follow your account. Side panel order and Info blocks, language, chat, chat list, diff and new chat preferences are the same on every device you sign in to, and so are Autopilot profiles, delegation, worktree start, branch prefix, attribution, Sync after commit and when archived chats are deleted. A device that was offline catches up when it connects. The color theme, the Space switcher and the side rails stay on each device, as do Autopilot permissions, sign-ins, paths and limits.
 
 ## 2026-12-28
 
