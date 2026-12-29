@@ -25,6 +25,7 @@ import {
     mockBackends,
     mockDaemon,
     ok,
+    refused,
     TEAM_BACKEND,
 } from './testing';
 
@@ -595,8 +596,12 @@ describe('Machines page', () => {
 
         await press(buttonNamed(document.body, 'Linux server'));
         await settle();
-        const script = channel === 'dev' ? 'install-dev.sh' : 'install.sh';
-        expect(text(document.body)).toContain(`curl -fsSL https://reforma-ai.github.io/clowdy/${script} | bash`);
+        const install = [...document.body.querySelectorAll('*')].filter(
+            node => !node.children.length && text(node).includes('/clowdy/install')
+        );
+        expect(install.map(text)).toEqual([
+            `curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash${channel === 'dev' ? ' -s -- --channel dev' : ''}`,
+        ]);
         expect(text(document.body)).not.toContain('Skip if already installed');
         expect(text(document.body)).toContain('~/.local/bin/clowdy-server pair --code=K7QX-92MD');
         expect(text(document.body)).not.toContain('Waiting for connection…');
@@ -672,6 +677,39 @@ describe('Machines page', () => {
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         expect(toasts.success).not.toHaveBeenCalled();
         expect(text(container.querySelector('[role="listitem"] [aria-label="Build box"]'))).toContain('Build box');
+    });
+
+    it('says why the Linux command could not be prepared and prepares it on Regenerate', async () => {
+        const message = 'Too many requests. Try again in a minute.';
+        let trust = refused('rate_limited', message, 429);
+        let pairing = trust;
+        await draw([CLOUD_IN], [MINE], [], {
+            'GET /v1/client-trust': () => trust,
+            'POST /v1/pairings': () => pairing,
+        });
+        act(() => openConnectMachineDialog({ store: store(), initialTab: 'linux' }));
+        await settle();
+        const dialog = () => document.body.querySelector('[role="dialog"]')!;
+        expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(message);
+
+        // The pairing code arrives, and only the check of what the backend supports is still refused.
+        trust = refused('busy', undefined, 0);
+        pairing = ok({ code: 'K7QX-92MD', expiresAt: Date.now() + 10 * 60_000 });
+        await press(buttonNamed(document.body, 'Regenerate'));
+        await settle();
+        expect(dialog().querySelector('[role="alert"]')?.textContent).toBe('The backend connection is busy, try again');
+
+        trust = ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] });
+        await press(buttonNamed(document.body, 'Regenerate'));
+        await settle();
+        expect(dialog().querySelector('[role="alert"]')).toBeNull();
+        expect(text(dialog())).toContain('clowdy-server pair --code=K7QX-92MD');
+
+        pairing = refused('rate_limited', message, 429);
+        await press(buttonNamed(document.body, 'Regenerate'));
+        await settle();
+        expect(dialog().querySelector('[role="alert"]')?.textContent).toBe(message);
+        expect(text(dialog())).toContain('clowdy-server pair --code=K7QX-92MD');
     });
 
     it('closes the Linux guide when an owned machine enrolls before the client can connect', async () => {
@@ -794,7 +832,8 @@ describe('Machines page', () => {
             let pending = true;
             let trusted = false;
             let checkingFailed = true;
-            await draw([CLOUD_IN], [MINE, OTHER], [], {
+            // An address of its own: the window remembers the answer for the same account and address.
+            await draw([{ ...CLOUD_IN, url: `https://${kind}.example` }], [MINE, OTHER], [], {
                 'GET /v1/client-trust': () =>
                     checkingFailed
                         ? { ok: false, status: 503, error: 'unavailable' }
@@ -2278,6 +2317,25 @@ describe('Machines page', () => {
         expect(container.querySelector('[role="listitem"] [aria-label="Docker 1"]')).not.toBeNull();
         resolveTrust?.(ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] }));
         await settle();
+    });
+
+    it('keeps trusted Cloud devices visible when a later check of the access fails', async () => {
+        const docker1 = machine({ id: 'machine_docker_1', name: 'Docker 1', platform: 'linux' });
+        let trust = ok({ id: 'desktop:current', trusted: true, requests: [], clients: [] });
+        await draw(
+            [CLOUD_IN],
+            [MINE, docker1],
+            [{ backendId: 'backend_other', url: 'u', machineId: 'machine_me', pinnedCa: false }],
+            { 'GET /v1/client-trust': () => trust }
+        );
+        trust = refused('rate_limited', 'Too many requests. Try again in a minute.', 429);
+        act(() => root.unmount());
+        root = createRoot(container);
+        act(() => root.render(<MachinesPage />));
+        await settle();
+
+        expect(container.querySelector('[role="listitem"] [aria-label="Docker 1"]')).not.toBeNull();
+        expect(text(container)).not.toContain(m.web_couldn_t_check_access_to_your_machines());
     });
 
     it('keeps paired SSH machineId order and avoids duplicate alias keys while Cloud is locked', async () => {

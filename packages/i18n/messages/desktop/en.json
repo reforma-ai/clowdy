@@ -1427,6 +1427,7 @@
     "desktop_connections_couldn_t_open_the_file_in_the_browser": "Couldn’t open the file in the browser",
     "desktop_connections_can_t_reach_the_backend": "Can't reach the backend",
     "desktop_connections_the_backend_does_not_know_it": "The backend does not know it",
+    "desktop_connections_the_backend_connection_is_busy": "The backend connection is busy, try again",
     "desktop_connections_places_of_a_shared_space_are_set_by_the_machines_that_work_on_it": "Places of a shared Space are set by the devices that work on it",
     "desktop_connections_this_computer_is_not_connected_to_the_backend_of_this_space": "This computer is not connected to the backend of this Space",
     "desktop_connections_couldn_t_start": "Couldn't start",

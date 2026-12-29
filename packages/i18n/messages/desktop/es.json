@@ -1421,6 +1421,7 @@
     "desktop_connections_couldn_t_open_the_file_in_the_browser": "No se pudo abrir el archivo en el navegador",
     "desktop_connections_can_t_reach_the_backend": "No se puede conectar al servidor",
     "desktop_connections_the_backend_does_not_know_it": "El servidor no lo reconoce",
+    "desktop_connections_the_backend_connection_is_busy": "La conexión con el servidor está ocupada, vuelve a intentarlo",
     "desktop_connections_places_of_a_shared_space_are_set_by_the_machines_that_work_on_it": "Las ubicaciones de un Space compartido dependen de los dispositivos que trabajan en él",
     "desktop_connections_this_computer_is_not_connected_to_the_backend_of_this_space": "Este equipo no está conectado al servidor de este Space",
     "desktop_connections_couldn_t_start": "No se pudo iniciar",

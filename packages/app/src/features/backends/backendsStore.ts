@@ -75,6 +75,9 @@ const REFUSALS: Record<string, string> = {
     get not_found() {
         return m.desktop_connections_the_backend_does_not_know_it();
     },
+    get busy() {
+        return m.desktop_connections_the_backend_connection_is_busy();
+    },
 };
 
 /**
@@ -396,7 +399,7 @@ export class Backends {
         if (!bridge?.readBinary) throw new BackendRequestError('Backends are unavailable', 0);
         const response: BackendBinaryResponse = await bridge.readBinary({ connectionId, method: 'GET', path });
         if (response.ok) return { mediaType: response.mediaType, bytes: response.bytes };
-        throw new BackendRequestError(response.message ?? REFUSALS[response.error] ?? response.error, response.status);
+        throw new BackendRequestError(response.message || REFUSALS[response.error] || response.error, response.status);
     }
 
     async #request<T>(request: BackendRequest): Promise<T> {
@@ -408,7 +411,7 @@ export class Backends {
 
         if (response.ok) return response.body;
 
-        throw new BackendRequestError(response.message ?? REFUSALS[response.error] ?? response.error, response.status);
+        throw new BackendRequestError(response.message || REFUSALS[response.error] || response.error, response.status);
     }
 }
 

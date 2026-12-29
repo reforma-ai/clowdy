@@ -83,7 +83,8 @@ export function MachineAccess({
 }) {
     const { status, failed, refresh } = useClientTrustStatus(store, connection.id);
 
-    const locked = failed || (status !== null && !status?.trusted);
+    // One read that failed does not take back a confirmation: the backend itself guards the machines.
+    const locked = !status?.trusted && (failed || status !== null);
     const matching = status?.requests.some(
         request => request.clientId === status.id && request.expiresAt > Date.now() && request.numberMatch?.number
     );
@@ -288,10 +289,12 @@ function ClientTrustControl({
     }, [onStatus, status]);
 
     // While the centered card owns the screen, retry the directory read on each successful trusted status until a workspace opens.
+    // By id: each change event of the connections brings a new object for the same connection, and a read may cause such an event.
     const confirmed = trusted && (centered ? status : floating);
     useEffect(() => {
-        if (confirmed) void store.refreshDirectory(connection);
-    }, [confirmed, connection, store]);
+        const current = confirmed ? store.connectionOf(connectionId) : undefined;
+        if (current) void store.refreshDirectory(current);
+    }, [confirmed, connectionId, store]);
 
     const pending = status?.requests.find(request => request.clientId === status.id && request.expiresAt > Date.now());
     const next = trusted

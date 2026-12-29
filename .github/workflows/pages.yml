@@ -1,5 +1,5 @@
 name: Publish install scripts
-# Stable installers and the Dev Linux entry point are served from GitHub Pages.
+# The installers are served from GitHub Pages. install.sh carries the Dev verification key for `--channel dev`.
 # Rules: apps/desktop/RELEASING.md (step 7).
 
 on:
@@ -35,15 +35,20 @@ jobs:
               env:
                   DEV_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
               run: |
+                  [ -n "$DEV_PUBLIC_KEY" ] || { echo '::error::Set the repository variable CLOWDY_DEV_OTA_PUBLIC_KEY'; exit 1; }
                   mkdir site
-                  cp scripts/install.sh scripts/install.ps1 site/
-                  if [ -n "$DEV_PUBLIC_KEY" ]; then
-                      {
-                          head -n 1 scripts/install.sh
-                          printf 'export CLOWDY_INSTALL_CHANNEL=dev\nexport CLOWDY_DEV_OTA_PUBLIC_KEY=%q\n' "$DEV_PUBLIC_KEY"
-                          tail -n +2 scripts/install.sh
-                      } > site/install-dev.sh
-                  fi
+                  cp scripts/install.ps1 site/
+                  {
+                      head -n 1 scripts/install.sh
+                      printf 'export CLOWDY_DEV_OTA_PUBLIC_KEY=%q\n' "$DEV_PUBLIC_KEY"
+                      tail -n +2 scripts/install.sh
+                  } > site/install.sh
+                  # Apps released before `--channel dev` show this address.
+                  {
+                      head -n 1 site/install.sh
+                      echo 'export CLOWDY_INSTALL_CHANNEL=dev'
+                      tail -n +2 site/install.sh
+                  } > site/install-dev.sh
             - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
               with:
                   path: site

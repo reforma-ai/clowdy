@@ -190,12 +190,14 @@ a shell release that did not come from `next`, merge `main` into `next` and publ
 until then the bundle of that release can have the higher number and lack work of `next`.
 
 The Linux server tab in Cloud & Devices uses the desktop's release channel for
-new installations. GitHub Pages publishes `install-dev.sh` from the same source
-as `install.sh`, with the repository's Dev public key embedded. Run the Pages
-workflow once after setting or rotating that key. The Dev installer needs Python 3
-and OpenSSL with Ed25519 support, and verifies the announcement, the per-version
-manifest and the archive before running a fresh install. Pairing is independent
-of the release channel. The Stable installation command remains `install.sh`.
+new installations: `install.sh`, with `--channel dev` for Nightly. GitHub Pages
+publishes the script with the repository's Dev public key embedded, and the run
+fails when the key is not set. Run the Pages workflow once after rotating the key.
+Pages also serves `install-dev.sh`, the address older apps show. A change of the
+script has to be on Pages (a push to `main`) before an app that relies on it.
+The Dev installer needs Python 3 and OpenSSL with Ed25519 support, and verifies
+the announcement, the per-version manifest and the archive before running a fresh
+install. Pairing is independent of the release channel.
 
 Future signed Stable and Dev bundles both use `git rev-list --count HEAD`, counting
 all reachable commits with a shallow-clone refusal. Do not rewrite older releases.
