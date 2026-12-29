@@ -56,6 +56,13 @@ async function identity(path: string) {
     return { dev: folder.dev, ino: folder.ino };
 }
 
+async function isMissing(path: string): Promise<boolean> {
+    return lstat(path).then(
+        () => false,
+        (error: NodeJS.ErrnoException) => error.code === 'ENOENT'
+    );
+}
+
 /** Keeps the response open while the native operation holds the daemon's folder reservations. */
 async function readReservedEdit(response: Response) {
     const reader = response.body?.getReader();
@@ -210,6 +217,8 @@ export async function prepareSpaceFolderRemoval(
             })
     );
     const targets = checked.filter(target => target !== undefined);
+    const missing = new Set<string>();
+    for (const { id, path } of removed) if (await isMissing(path)) missing.add(id);
     const eligibleIds = new Set(targets.map(({ folder }) => folder.id));
     /** What the daemon would refuse, found out before something that cannot be taken back. */
     const recheck = async (trash: boolean) => {
@@ -251,6 +260,7 @@ export async function prepareSpaceFolderRemoval(
                 path: folder.path,
                 worktrees: target?.children.map(({ path }) => path) ?? [],
                 canTrash: target !== undefined,
+                ...(missing.has(folder.id) && { isMissing: true }),
             };
         }),
         apply: async (trash, before) => {

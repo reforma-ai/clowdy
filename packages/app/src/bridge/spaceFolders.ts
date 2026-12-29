@@ -22,6 +22,8 @@ export interface DeletedSpaceFolder {
     worktrees: readonly string[];
     /** Whether it can go to Trash. Another Space may use it, or Clowdy could not check it. */
     canTrash: boolean;
+    /** Nothing is at its path any more, so there is nothing to move or to keep. */
+    isMissing?: boolean;
 }
 
 export interface SpaceDeletionChoice {
