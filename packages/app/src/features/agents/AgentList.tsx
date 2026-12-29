@@ -114,7 +114,6 @@ import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
 import { SubagentMenu } from './SubagentMenu';
-import { spaceSwitcher } from './spaceSwitcherPreference';
 import { syncingDevices } from './syncingDevices';
 import { useChatListOrder } from './useChatListOrder';
 import { EMPTY_BINDING_DATA, type SpaceBindingData } from './useSpaceBindingsData';
@@ -1880,10 +1879,7 @@ export function AgentList({
     return (
         <div className={styles.list}>
             {/* A phone has the spaces to pick from over the list (`ProjectSidebar`), so the title is the name alone. */}
-            <SidebarHeading
-                title={compact || spaceSwitcher.modeIn(root.ui) === 'rail' ? project.project.name : <ProjectSelect />}
-                className={styles.heading}
-            >
+            <SidebarHeading title={compact ? project.project.name : <ProjectSelect />} className={styles.heading}>
                 <ProjectMenu size={compact ? 'md' : 'sm'} />
             </SidebarHeading>
 
