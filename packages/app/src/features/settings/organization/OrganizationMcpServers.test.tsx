@@ -23,7 +23,6 @@ let stop: () => void;
 let saved: BackendMcpServerInput[];
 let patches: BackendMcpServerPatch[];
 let accessSaves: unknown[];
-let preferences: boolean[];
 let deletions: number;
 const shared = (overrides: Partial<BackendMcpServer> = {}): BackendMcpServer => ({
     id: 'linear',
@@ -65,12 +64,6 @@ async function draw(isAdmin: boolean, servers: BackendMcpServer[], web = false) 
             const input = request.body as BackendMcpServerPatch;
             patches.push(input);
             servers[0] = { ...servers[0]!, ...input, access: servers[0]!.access };
-            return ok(servers[0]);
-        },
-        'PUT /v1/organizations/team/mcp/linear/account-preference': (request: { body?: unknown }) => {
-            const { enabled } = request.body as { enabled: boolean };
-            preferences.push(enabled);
-            servers[0] = { ...servers[0]!, accountEnabled: enabled };
             return ok(servers[0]);
         },
         'PUT /v1/organizations/team/resources/mcp/linear/access': (request: { body?: unknown }) => {
@@ -148,7 +141,6 @@ beforeEach(() => {
     saved = [];
     patches = [];
     accessSaves = [];
-    preferences = [];
     deletions = 0;
 });
 afterEach(async () => {
@@ -283,7 +275,7 @@ describe('Organization MCP servers', () => {
         expect(deletions).toBe(1);
         expect(container.textContent).toContain(m.org_mcp_empty());
     });
-    it('lets members control personal use without management actions', async () => {
+    it('shows accessible servers to members without management or account switches', async () => {
         await draw(false, [
             shared({ canManage: false, spaceId: 'space' }),
             shared({ id: 'hidden', name: 'Hidden', canUse: false }),
@@ -294,19 +286,12 @@ describe('Organization MCP servers', () => {
         expect(buttonNamed(container, m.desktop_settings_copy_edit())).toBeUndefined();
         expect(buttonNamed(container, m.org_devices_access())).toBeUndefined();
         expect(buttonNamed(container, m.desktop_remove_named_action({ name: 'Linear' }))).toBeUndefined();
-        const toggle = container.querySelector<HTMLInputElement>('input[role="switch"]')!;
-        expect(toggle.checked).toBe(true);
-        await press(toggle);
-        await settle();
-        expect(preferences).toEqual([false]);
-        expect(toggle.checked).toBe(false);
+        expect(container.querySelector('input[role="switch"]')).toBeNull();
     });
     it('uses the authenticated backend in the web app', async () => {
         await draw(false, [shared({ canManage: false })], true);
         expect(container.textContent).toContain('Linear');
-        await press(container.querySelector('input[role="switch"]'));
-        await settle();
-        expect(preferences).toEqual([false]);
+        expect(container.querySelector('input[role="switch"]')).toBeNull();
     });
     it('shows the member empty state without administration', async () => {
         await draw(false, []);

@@ -4,7 +4,6 @@ import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
-import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Trash } from '@clowdy/icons/14';
@@ -16,12 +15,10 @@ import {
     createOrganizationMcpServer,
     deleteOrganizationMcpServer,
     listOrganizationMcpServers,
-    setAccountMcpPreference,
     setResourceAccess,
     updateOrganizationMcpServer,
 } from '../../backends/backendActions';
 import { backends as defaultBackends } from '../../backends/backendsStore';
-import { reasonOf } from '../../remote/remoteActions';
 import { openOrganizationMcpDialog } from '../mcp/OrganizationMcpDialog';
 import { formatCommandLine } from '../providers/commandLine';
 import styles from './Organization.module.css';
@@ -47,7 +44,6 @@ export const OrganizationMcpServers = observer(function OrganizationMcpServers({
     const connection = (webAuth && backends.connectionOfBackend(webAuth.session.backendId)) ?? backends.activeRemote;
     const [servers, setServers] = useState<BackendMcpServer[]>();
     const [error, setError] = useState('');
-    const [pending, setPending] = useState<string>();
     const generation = useRef(0);
     const load = useCallback(async () => {
         const current = ++generation.current;
@@ -67,7 +63,6 @@ export const OrganizationMcpServers = observer(function OrganizationMcpServers({
     }, [backends, connection, teamId]);
     useEffect(() => {
         setServers(undefined);
-        setPending(undefined);
         void load();
         return () => {
             ++generation.current;
@@ -128,22 +123,6 @@ export const OrganizationMcpServers = observer(function OrganizationMcpServers({
             },
         });
     };
-    const toggle = async (server: BackendMcpServer, enabled: boolean) => {
-        if (!connection || pending) return;
-        setPending(server.id);
-        const current = generation.current;
-        try {
-            await setAccountMcpPreference(backends, connection, teamId, server.id, enabled);
-            if (current !== generation.current) return;
-            setServers(items =>
-                items?.map(item => (item.id === server.id ? { ...item, accountEnabled: enabled } : item))
-            );
-        } catch (cause) {
-            if (current === generation.current) setError(reasonOf(cause));
-        } finally {
-            if (current === generation.current) setPending(undefined);
-        }
-    };
     const add =
         isAdmin && connection ? (
             <Button variant="filled" color="contrast" size="sm" onPress={() => edit()}>
@@ -167,7 +146,7 @@ export const OrganizationMcpServers = observer(function OrganizationMcpServers({
                 <SettingsLayout.Card divided={false} className={styles.deviceCard}>
                     <GridList
                         keyboardNavigationBehavior="tab"
-                        dependencies={[pending, isAdmin, spaces]}
+                        dependencies={[isAdmin, spaces]}
                         aria-label={m.org_mcp_title()}
                         className={styles.deviceList}
                         items={visible}
@@ -213,41 +192,29 @@ export const OrganizationMcpServers = observer(function OrganizationMcpServers({
                                             </Text>
                                         }
                                     >
-                                        <RowControls className={styles.deviceActions}>
-                                            {server.canUse && (
-                                                <Switch
-                                                    aria-label={`${m.org_mcp_use_account()}: ${server.name}`}
-                                                    isSelected={server.accountEnabled}
-                                                    isDisabled={Boolean(pending)}
-                                                    onChange={enabled => void toggle(server, enabled)}
+                                        {isAdmin && (
+                                            <RowControls className={styles.deviceActions}>
+                                                <Button variant="bordered" size="sm" onPress={() => access(server)}>
+                                                    {m.org_devices_access()}
+                                                </Button>
+                                                <Button variant="bordered" size="sm" onPress={() => edit(server)}>
+                                                    {m.desktop_settings_copy_edit()}
+                                                </Button>
+                                                <Button
+                                                    variant="filling"
+                                                    color="danger"
+                                                    size="sm"
+                                                    iconOnly
+                                                    tooltip={m.common_remove()}
+                                                    aria-label={m.desktop_remove_named_action({
+                                                        name: server.name,
+                                                    })}
+                                                    onPress={() => remove(server)}
                                                 >
-                                                    {m.org_mcp_use_account()}
-                                                </Switch>
-                                            )}
-                                            {isAdmin && (
-                                                <>
-                                                    <Button variant="bordered" size="sm" onPress={() => access(server)}>
-                                                        {m.org_devices_access()}
-                                                    </Button>
-                                                    <Button variant="bordered" size="sm" onPress={() => edit(server)}>
-                                                        {m.desktop_settings_copy_edit()}
-                                                    </Button>
-                                                    <Button
-                                                        variant="filling"
-                                                        color="danger"
-                                                        size="sm"
-                                                        iconOnly
-                                                        tooltip={m.common_remove()}
-                                                        aria-label={m.desktop_remove_named_action({
-                                                            name: server.name,
-                                                        })}
-                                                        onPress={() => remove(server)}
-                                                    >
-                                                        <Trash aria-hidden />
-                                                    </Button>
-                                                </>
-                                            )}
-                                        </RowControls>
+                                                    <Trash aria-hidden />
+                                                </Button>
+                                            </RowControls>
+                                        )}
                                     </SettingsLayout.Row>
                                 </Slot>
                             </GridListItem>
