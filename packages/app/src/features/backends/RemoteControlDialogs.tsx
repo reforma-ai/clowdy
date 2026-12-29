@@ -3,7 +3,6 @@ import { CodeInput } from '@clowdy/components/CodeInput';
 import { FormField } from '@clowdy/components/FormField';
 import { useModalContext, useModalTitleId } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
-import { Spinner } from '@clowdy/components/Spinner';
 import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
@@ -15,7 +14,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
 import { useNow } from '../../shared/useNow';
 import { useUpdateStatus } from '../../shared/useUpdateStatus';
-import { CopyField } from '../remote/CopyField';
+import { CopyField, PendingCopyField } from '../remote/CopyField';
 import { EnvironmentFormFields, SetupGuide, useEnvironmentForm } from '../remote/EnvironmentDialog';
 import { reasonOf } from '../remote/remoteActions';
 import { thisComputerName } from '../remote/remoteView';
@@ -625,7 +624,10 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                             {m.desktop_pairing_guide_linux_step_install()}
                                         </Text>
                                         {update === undefined ? (
-                                            <Spinner size="xs" aria-label={m.desktop_settings_checking()} />
+                                            <PendingCopyField
+                                                label={m.desktop_connections_install_server()}
+                                                status={m.desktop_pairing_guide_preparing_command()}
+                                            />
                                         ) : update === null && window.desktop?.setReleaseChannel ? (
                                             <Text variant="sm" color="secondary">
                                                 {m.desktop_connections_could_not_read_release_channel()}
@@ -668,7 +670,9 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                         variant="filling"
                                                         color="secondary"
                                                         size="xs"
-                                                        isPending={creatingDirect}
+                                                        // The first command shows its own progress in its field.
+                                                        isPending={creatingDirect && directPairing !== undefined}
+                                                        isDisabled={!directPairing && !directFailure}
                                                         onPress={() => void generateDirect()}
                                                     >
                                                         <Refresh />
@@ -693,12 +697,10 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                         </Text>
                                                     </>
                                                 ) : creatingDirect || trustSupported === undefined ? (
-                                                    <div className={styles.guideLoading}>
-                                                        <Spinner size="xs" aria-hidden="true" />
-                                                        <Text variant="xs" color="secondary">
-                                                            {m.desktop_pairing_guide_preparing_command()}
-                                                        </Text>
-                                                    </div>
+                                                    <PendingCopyField
+                                                        label={m.desktop_pairing_guide_direct_pair_command()}
+                                                        status={m.desktop_pairing_guide_preparing_command()}
+                                                    />
                                                 ) : (
                                                     directFailure && (
                                                         <Text variant="xs" color="danger" role="alert">
