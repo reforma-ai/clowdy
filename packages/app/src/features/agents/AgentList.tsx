@@ -75,6 +75,7 @@ import { isFolderMissing } from '../settings/projects/projectView';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { ProviderIcon } from '../settings/providers/ProviderIcon';
 import { isSideChat } from '../sideChats/sideChatsStore';
+import { hasFolderFiles } from '../spaceFolders/folderPresence';
 import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { spaceClones } from '../spaceFolders/spaceClones';
 import { spacePlacementsOf } from '../spaceFolders/spacePlacement';
@@ -135,6 +136,7 @@ const LINKED_THREAD_PREFIX = '@linked-thread:';
 const ARCHIVE_PREFIX = '@archive:';
 const DRAFT_PREFIX = '@draft:';
 const SETUP_PREFIX = '@setup:';
+const AWAY_PREFIX = '@away:';
 const SIMPLE_ARCHIVE_KEY = '@simple';
 const groupKey = (folderId: FolderId, daemonId?: string) =>
     daemonId ? `${GROUP_PREFIX}${folderId}@${encodeURIComponent(daemonId)}` : `${GROUP_PREFIX}${folderId}`;
@@ -155,7 +157,9 @@ type ListEntry =
       }
     | { kind: 'empty'; key: string; folderId: FolderId; daemonId?: string; projectState: ProjectState }
     /** In a list without folder headings: a folder of the Space that is not ready on this computer. */
-    | { kind: 'setup'; key: string; name: string; isCloning: boolean; binding: DaemonProjectBinding }
+    | { kind: 'setup'; key: string; name: string; isCloning: boolean; isGone: boolean; binding: DaemonProjectBinding }
+    /** The folders that were never set up on a device, in one row, when another device has the Space. */
+    | { kind: 'away'; key: string; count: number; binding: DaemonProjectBinding }
     | {
           kind: 'archive';
           key: string;
@@ -659,7 +663,34 @@ export function AgentList({
         const isCloning = spaceClones.isRunning(binding.project.id, folderId) || Boolean(setup?.cloning);
         // The personal Space makes its folder again by itself.
         const isGone = isFolderMissing(read) && !binding.project.personal;
-        return setup || isCloning || isGone ? { isCloning } : undefined;
+        return setup || isCloning || isGone ? { isCloning, isGone, hasFiles: Boolean(setup?.hasFiles) } : undefined;
+    };
+    /** Folders a device was never given, when the user has the Space on another one: nothing to fix there. One with chats keeps its place. */
+    const awayFolders = (binding: DaemonProjectBinding & { state: ProjectState }): ReadonlySet<FolderId> => {
+        const { folders } = binding.project;
+        const isElsewhere = bindings.some(
+            other =>
+                other.daemonId !== binding.daemonId &&
+                other.status !== 'revoked' &&
+                !other.state?.backendOnly &&
+                !root.isRemovedDevice(other.daemonId) &&
+                hasFolderFiles(other, dataOf(other.daemonId).info)
+        );
+        if (!isElsewhere || project.project.personal) return new Set();
+        const used = new Set([
+            ...visibleChats([...binding.state.chats.values()], ui.chatOrder).map(chat =>
+                groupFolderOf(binding.state.chats, folders, chat.id)
+            ),
+            ...draftItems.filter(draft => bindingOfDraft(draft) === binding).map(draftFolder),
+        ]);
+        return new Set(
+            folders
+                .filter(({ id }) => {
+                    const setup = needsSetup(binding, id);
+                    return setup && !setup.isCloning && !setup.isGone && !setup.hasFiles && !used.has(id);
+                })
+                .map(folder => folder.id)
+        );
     };
     const loadedDevices: DeviceSection[] = [];
     const deviceDrafts = new Set<NewChatDraft>();
@@ -669,6 +700,8 @@ export function AgentList({
         const bState = binding.state;
         const bFolders = bState.project.folders;
         const hiddenIds = hiddenByDaemon.get(binding.daemonId) ?? new Set<FolderId>();
+        const awayIds = awayFolders(binding);
+        const awayCount = [...awayIds].filter(id => !hiddenIds.has(id)).length;
         const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
         const visibleBChats =
             hiddenIds.size > 0
@@ -690,13 +723,14 @@ export function AgentList({
             ? cards.filter(
                   card =>
                       card.daemonId === binding.daemonId &&
+                      !(card.main && awayIds.has(card.folder.id)) &&
                       (card.main ||
                           visibleBDrafts.some(draft => additionalDraftKey(draft) === card.key) ||
                           card.roots.length > 0 ||
                           showUnusedWorktrees)
               )
             : [];
-        const bGroups = groups.filter(item => item.binding === binding);
+        const bGroups = groups.filter(item => item.binding === binding && !awayIds.has(item.group.folder.id));
         const bArchived: (Chat & { archivedAt: number })[] = [];
         const bArchivedByFolder = new Map<string, (Chat & { archivedAt: number })[]>();
         for (const chat of bState.chats.values()) {
@@ -715,7 +749,8 @@ export function AgentList({
             !visibleBDrafts.length &&
             (allFoldersHiddenOnDevice || !bArchived.length) &&
             !bShownCards.length &&
-            !bGroups.length
+            !bGroups.length &&
+            !awayCount
         )
             continue;
 
@@ -816,7 +851,7 @@ export function AgentList({
             const names = folderNames(bFolders);
             bEntries = [
                 ...bFolders.flatMap((folder, index) => {
-                    if (hiddenIds.has(folder.id)) return [];
+                    if (hiddenIds.has(folder.id) || awayIds.has(folder.id)) return [];
                     const setup = needsSetup(binding, folder.id);
                     return setup
                         ? [
@@ -826,6 +861,7 @@ export function AgentList({
                                   binding,
                                   name: names[index] ?? folder.path,
                                   isCloning: setup.isCloning,
+                                  isGone: setup.isGone,
                               },
                           ]
                         : [];
@@ -834,6 +870,14 @@ export function AgentList({
                 ...simpleRowEntries,
             ];
         }
+
+        if (awayCount)
+            bEntries.push({
+                kind: 'away',
+                key: `${AWAY_PREFIX}${encodeURIComponent(binding.daemonId)}`,
+                count: awayCount,
+                binding,
+            });
 
         loadedDevices.push({
             daemonId: binding.daemonId,
@@ -868,7 +912,9 @@ export function AgentList({
             loadedBindings.length === 1 ? SIMPLE_ARCHIVE_KEY : `${SIMPLE_ARCHIVE_KEY}:${daemonId}`;
         for (const device of loadedDevices) {
             if (device.archived.length === 0 || !device.state || !device.transport) continue;
-            device.entries.push({
+            // The folders that are not on the device stay last.
+            const end = device.entries.at(-1)?.kind === 'away' ? -1 : device.entries.length;
+            device.entries.splice(end, 0, {
                 kind: 'archive',
                 key: archiveKeyFor(device.daemonId),
                 chats: device.archived,
@@ -1202,11 +1248,12 @@ export function AgentList({
                         binding: loadedBindings.find(({ daemonId }) => daemonId === entry.card.daemonId),
                     }
                   : undefined;
-        if (entry?.kind === 'setup' || (place?.binding && needsSetup(place.binding, place.folderId))) {
+        const setupEntry = entry?.kind === 'setup' || entry?.kind === 'away' ? entry : undefined;
+        if (setupEntry || (place?.binding && needsSetup(place.binding, place.folderId))) {
             openSpaceFoldersDialog({
                 root,
                 project: project.project,
-                initialDaemonId: entry?.kind === 'setup' ? entry.binding.daemonId : place?.binding?.daemonId,
+                initialDaemonId: (setupEntry ?? place)?.binding?.daemonId,
             });
             return;
         }
@@ -1255,7 +1302,9 @@ export function AgentList({
                     ? entry.group.folder.id
                     : entry.kind === 'worktree'
                       ? entry.card.folder.id
-                      : undefined;
+                      : entry.kind === 'away'
+                        ? entry.key
+                        : undefined;
             if (folderId === undefined) continue;
             if (previousFolderId !== undefined && previousFolderId !== folderId) folderBoundaries.add(entryKey(entry));
             previousFolderId = folderId;
@@ -1511,11 +1560,48 @@ export function AgentList({
                         }
                         icon={entry.isCloning ? <Spinner size="xxs" aria-hidden="true" /> : <Folder />}
                         className={cn(styles.chatRow, styles.setupFolder)}
+                        data-missing={entry.isGone || undefined}
                         data-depth={0}
                     >
                         <span className={styles.title}>{entry.name}</span>
                     </GridListItem>
                 );
+            case 'away': {
+                const label = m.desktop_space_folders_away({ count: entry.count });
+                // Under folder headings it stands as one more of them, not as a chat of the last folder.
+                if (grouped || groupedByWorktree)
+                    return (
+                        <GridListItem
+                            key={entry.key}
+                            id={entry.key}
+                            text={label}
+                            plateless
+                            className={cn(styles.group, styles.setupFolder)}
+                            data-folder-boundary={folderBoundaries.has(entry.key) || undefined}
+                        >
+                            <span className={styles.groupTitle} data-list-highlight-target="">
+                                <span className={styles.groupIcon}>
+                                    <Folder aria-hidden="true" />
+                                </span>
+                                <span className={styles.worktreeTitle}>
+                                    <span className={cn(styles.title, styles.worktreeFolder)}>{label}</span>
+                                </span>
+                            </span>
+                        </GridListItem>
+                    );
+                return (
+                    <GridListItem
+                        key={entry.key}
+                        id={entry.key}
+                        text={label}
+                        icon={<Folder />}
+                        className={cn(styles.chatRow, styles.setupFolder)}
+                        data-depth={0}
+                    >
+                        <span className={styles.title}>{label}</span>
+                    </GridListItem>
+                );
+            }
             case 'draft':
                 return renderDraft(entry.draft);
             case 'row':
@@ -1657,7 +1743,7 @@ export function AgentList({
         const ownerAgentsOf = (target: Chat): readonly Run[] =>
             (target.orchestratorRunId !== undefined && ownerAgentsByRoot.get(target.orchestratorRunId)) || NO_RUNS;
         const chatCompletions = root.activity.chatCompletionsForDaemon(ownerBinding.daemonId);
-        const { run, agentsInside, threads, unread } = chatActivityOf({
+        const { run, agentsInside, threads, threadsAutoAnswer, unread } = chatActivityOf({
             chat,
             state: ownerState,
             agentsOf: ownerAgentsOf,
@@ -1688,6 +1774,7 @@ export function AgentList({
             <ChatStatus
                 run={run}
                 threads={threads}
+                threadsAutoAnswer={threadsAutoAnswer}
                 agentsInside={agentsInside}
                 draft={draft}
                 unread={unread}

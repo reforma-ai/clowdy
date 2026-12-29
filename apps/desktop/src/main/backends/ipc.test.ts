@@ -48,6 +48,8 @@ describe('backends IPC', () => {
                 name !== 'workspaceStatus' &&
                 name !== 'remoteDevicesPausedChanged' &&
                 name !== 'remoteDevicesPaused' &&
+                name !== 'workPlace' &&
+                name !== 'setWorkPlace' &&
                 name !== 'setRemoteDevicesPaused'
         );
 

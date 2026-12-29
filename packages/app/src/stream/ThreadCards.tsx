@@ -11,6 +11,7 @@ import { type ReactNode, use, useId } from 'react';
 
 import { AgentMark } from '../features/agents/AgentMark';
 import { i18nDaemon } from '../shared/i18nDaemon';
+import { titleWhenCut } from '../shared/titleWhenCut';
 import { Clamp } from './Clamp';
 import { Markdown } from './Markdown';
 import { OutcomeMark } from './OutcomeMark';
@@ -56,7 +57,7 @@ function ChatName({ chatId, title }: { chatId: ChatId; title: string }) {
 
     if (!open) {
         return (
-            <span className={styles.messageTitleText} title={shown}>
+            <span className={styles.messageTitleText} onPointerEnter={titleWhenCut(shown)}>
                 {shown}
             </span>
         );
@@ -64,7 +65,7 @@ function ChatName({ chatId, title }: { chatId: ChatId; title: string }) {
 
     return (
         <Button variant="inline" size="unset" className={styles.link} onPress={open} truncate>
-            <span className={styles.messageTitleText} title={shown}>
+            <span className={styles.messageTitleText} onPointerEnter={titleWhenCut(shown)}>
                 {shown}
             </span>
         </Button>
@@ -140,18 +141,18 @@ function AgentCardHeader({
                         aria-describedby={running && activity ? activityId : undefined}
                         truncate
                     >
-                        <span className={styles.noticeTitleText} title={name}>
+                        <span className={styles.noticeTitleText} onPointerEnter={titleWhenCut(name)}>
                             {titleContent}
                         </span>
                     </Button>
                 ) : (
-                    <span className={styles.noticeTitle} title={name}>
+                    <span className={styles.noticeTitle} onPointerEnter={titleWhenCut(name)}>
                         {titleContent}
                     </span>
                 )}
                 {running ? (
                     activity && (
-                        <span id={activityId} className={styles.noticeActivity} title={activity}>
+                        <span id={activityId} className={styles.noticeActivity} onPointerEnter={titleWhenCut(activity)}>
                             {activity}
                         </span>
                     )

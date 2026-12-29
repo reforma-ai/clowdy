@@ -21,7 +21,12 @@ import { BACKEND_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@cl
 
 import { holdsServerInstallLock } from '../src/runs/processes';
 import { discoverAutoUpdate, downloadAutoUpdate } from './auto-update-download';
-import { installedReleaseSource, readAutoUpdateSetting, writeAutoUpdateSetting } from './auto-update-setting';
+import {
+    installedReleaseSource,
+    readAutoUpdateSetting,
+    readServerReleaseChannel,
+    writeAutoUpdateSetting,
+} from './auto-update-setting';
 import { renderAutoUpdateService, renderAutoUpdateTimer, renderBackendUnit, renderUnit } from './unit';
 
 import type { ServerUpdateOperation } from '@clowdy/protocol';
@@ -392,6 +397,12 @@ export async function main(argv: string[]): Promise<number> {
                 ? await writeAutoUpdateSetting(serverDir, choice === 'on')
                 : await readAutoUpdateSetting(serverDir);
             process.stdout.write(setting ? (setting.enabled ? 'on\n' : 'off\n') : 'unsupported\n');
+            return 0;
+        }
+        case 'release-channel': {
+            const [serverDir] = args;
+            if (!serverDir) break;
+            process.stdout.write(`${(await readServerReleaseChannel(serverDir))?.channel ?? 'unsupported'}\n`);
             return 0;
         }
         case 'server-update-discover': {

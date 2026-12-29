@@ -138,4 +138,25 @@ describe('attachment references', () => {
         ]);
         expect(messageOf(doc)).toBe('`cht_1` - working alongside `cht_missing` and `cht_blank`');
     });
+
+    it('restores known quote references as quote chips and leaves unknown ones as text', () => {
+        const quote = {
+            id: 'qt_1',
+            kind: 'terminal' as const,
+            label: 'zsh',
+            terminalId: 'trm_1',
+            from: 548,
+            to: 552,
+            text: 'error: Module not found',
+        };
+        const doc = restoreAttachmentReferences(
+            docOfMessage('Check `quote:qt_1` and `quote:missing`'),
+            [],
+            [],
+            undefined,
+            [quote]
+        );
+        expect(docMentions(doc)).toMatchObject([{ id: 'quote:qt_1', kind: 'quote', label: 'zsh (548-552)' }]);
+        expect(messageOf(doc)).toBe('Check `quote:qt_1` and `quote:missing`');
+    });
 });

@@ -18,6 +18,7 @@ import { daemonProjects } from '../../../stores/daemonScope';
 import { DevicePicker } from '../../backends/DevicePicker';
 import { deviceChoices, useDevice } from '../../backends/useDevice';
 import { projectsInfoOf } from '../../openWith/projectsInfoStore';
+import { canChangeRepository, openChangeRepository } from '../../spaceFolders/ChangeRepositoryDialog';
 import {
     SpaceFolderAction,
     SpaceFolderMenu,
@@ -342,13 +343,6 @@ const FolderEditorSession = observer(function FolderEditorSession({
     };
     // One that something else on the device clones is not for this window to start or to wait for.
     const isRunning = ({ projectId, folderId }: FolderClone) => spaceClones.isRunning(projectId, folderId);
-    const toClone = entries.flatMap(({ clone, view, row }) =>
-        clone && (isRunning(clone) || !(view?.setup?.hasFiles || view?.setup?.cloning || row?.candidates.length))
-            ? [clone]
-            : []
-    );
-    const isCloning = toClone.every(isRunning);
-    const isGitMissing = root.githubFor(transport).setup?.git?.installed === false;
     const emptyError =
         entries.length === 0 && setup?.error ? (
             <FolderListError text={setup.error} isDisabled={setup.busy} onRetry={() => void setup.load()} />
@@ -439,6 +433,11 @@ const FolderEditorSession = observer(function FolderEditorSession({
                                                   })
                                             : undefined
                                     }
+                                    onChangeRepository={
+                                        publishes && entry.row && canChangeRepository(entry.row.folder)
+                                            ? () => openChangeRepository(setup, entry.row!.folder)
+                                            : undefined
+                                    }
                                     onRemove={remove}
                                     isRemoveDisabled={isBusy}
                                 />
@@ -514,21 +513,6 @@ const FolderEditorSession = observer(function FolderEditorSession({
                     </FolderNotice>
                 )
             )}
-            {toClone.length > 1 && (
-                <Box direction="row" justify="end">
-                    <Button
-                        color="contrast"
-                        isPending={isCloning}
-                        isDisabled={pending || setup?.busy || isGitMissing}
-                        onPress={() => {
-                            setup?.forgetFailures();
-                            void spaceClones.cloneAll(toClone);
-                        }}
-                    >
-                        {m.desktop_space_folders_clone_all()}
-                    </Button>
-                </Box>
-            )}
         </PlaceTransportProvider>
     );
 });
@@ -547,9 +531,7 @@ function deviceWithSpace<T extends { daemonId: string }>(
 
 /** Whether the user belongs to the organization of the Space without administering it. An unknown role counts as an administrator: the server has the last word. */
 export function isMemberOnly(root: RootStore, { backendId, spaceId }: BackendScope): boolean {
-    const teamId = root.allSharedSpaces.find(
-        ({ connection, space }) => connection.backendId === backendId && space.id === spaceId
-    )?.space.teamId;
+    const teamId = root.organizationIdOfSpace({ backendId, spaceId });
     const role = root.organizations.find(organization => organization.id === teamId)?.role;
     return role !== undefined && role !== 'admin';
 }

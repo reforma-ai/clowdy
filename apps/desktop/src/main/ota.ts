@@ -23,7 +23,8 @@ const READY_TIMEOUT_MS = 30_000;
 const CLOCK_SLACK_MS = 2000;
 /** What the first launch of a shell version waits for before its first window: manifests, then downloads. */
 const CATCH_UP_MS = { manifest: 3000, install: 60_000 };
-/** Background downloads may be slow, but must eventually release the check and try the other source. */
+/** Background downloads may be slow, but must eventually release the check and try the other source. No window waits for them, so a slow network gets time for the manifest too. */
+const BACKGROUND_MANIFEST_MS = 30_000;
 const BACKGROUND_INSTALL_MS = 5 * 60_000;
 /** How many bundles whose daemon came up healthy `state.json` remembers. */
 const PROVEN_KEPT = 10;
@@ -122,6 +123,7 @@ export interface OtaOptions {
     log?: (message: string) => void;
     readyTimeoutMs?: number;
     catchUpMs?: typeof CATCH_UP_MS;
+    backgroundManifestMs?: number;
     backgroundInstallMs?: number;
 }
 
@@ -310,7 +312,7 @@ export function createOta(options: OtaOptions) {
                 onProgress: () => undefined,
                 announceOnLaunch: true,
                 wait: {
-                    manifest: (options.catchUpMs ?? CATCH_UP_MS).manifest,
+                    manifest: options.backgroundManifestMs ?? BACKGROUND_MANIFEST_MS,
                     install: options.backgroundInstallMs ?? BACKGROUND_INSTALL_MS,
                 },
             });

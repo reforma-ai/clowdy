@@ -163,7 +163,22 @@ const OrganizationSpaces = observer(function OrganizationSpaces({
     return (
         <SettingsLayout.Section title={m.desktop_conversation_spaces()}>
             {spaces.length === 0 ? (
-                <SettingsLayout.EmptyCard label={m.web_this_organization_has_no_spaces_yet()} />
+                <SettingsLayout.EmptyCard
+                    label={m.web_this_organization_has_no_spaces_yet()}
+                    description={canManage && m.web_create_a_space_or_move_one_here()}
+                    action={
+                        canManage && (
+                            <Button
+                                variant="filled"
+                                color="contrast"
+                                size="sm"
+                                onPress={() => root.ui.showSettingsPage('projects')}
+                            >
+                                {m.web_go_to_spaces()}
+                            </Button>
+                        )
+                    }
+                />
             ) : (
                 <SettingsLayout.Card as="ul" aria-label={m.desktop_conversation_spaces()}>
                     {spaces.map(space => {

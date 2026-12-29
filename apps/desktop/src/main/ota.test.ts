@@ -1055,6 +1055,22 @@ describe('catchUp', () => {
         expect((await firstLaunch(app)).installed).toBe(false);
     });
 
+    test('leaves a manifest that is too slow for the launch to the background check', async () => {
+        const app = machine({ catchUpMs: { manifest: 20, install: 60_000 } });
+        const serve = app.fetch.getMockImplementation()!;
+
+        app.publish(101);
+        app.fetch.mockImplementation(async (url, init) => {
+            if (url.endsWith('manifest.json')) await new Promise(resolve => setTimeout(resolve, 80));
+            return serve(url, init);
+        });
+
+        expect((await firstLaunch(app)).installed).toBe(false);
+
+        const { ota } = await app.launch();
+        await expect(ota.check()).resolves.toBe(101);
+    });
+
     test('gives up on a download that stalls, and leaves nothing behind', async () => {
         const app = machine({ catchUpMs: { manifest: 1000, install: 20 } });
         const serve = app.fetch.getMockImplementation()!;

@@ -16,6 +16,7 @@ import {
     writeAutopilotProfiles,
     writeBranchPrefix,
     writeDelegation,
+    writeLocalWork,
     writeMemorySettings,
     writeThreadLimit,
     writeWorktreeStart,
@@ -25,7 +26,7 @@ import { getRun } from '../db/runs';
 import { writeWorkflowConcurrency } from '../db/workflowSettings';
 import { getWorkspace } from '../db/workspaces';
 import { requireChat } from '../domain/chats';
-import { CommandError, errorMessage, notFound } from '../errors';
+import { CommandError, conflict, errorMessage, notFound } from '../errors';
 import { agentsHandlers } from './agents';
 import { chatAsyncHandlers, chatHandlers } from './chat';
 import { prepareChatMove, prepareChatMoveToNewWorktree } from './chatMove';
@@ -66,6 +67,12 @@ const handlers: Handlers = {
             store.emit(project.id, { type: 'settings.worktreeStart.changed', value: saved });
         }
         return { value: saved };
+    },
+    'settings.setLocalWork': ({ store, runs, terminals }, { enabled }) => {
+        if (!enabled && !runs.isIdle()) throw conflict('An agent is still working on this computer');
+        writeLocalWork(store.db, enabled);
+        if (!enabled) store.afterCommit(() => terminals.removeAll());
+        return { enabled };
     },
     'settings.setAutopilotProfiles': ({ store }, { profiles }) => ({
         profiles: saveAutopilotProfiles(store, profiles),

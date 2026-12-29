@@ -17,6 +17,7 @@ import { use, useState } from 'react';
 
 import { AgentMark } from '../features/agents/AgentMark';
 import { ActivityIndicator } from '../shared/ActivityIndicator';
+import { AutoAnswerDot } from '../shared/AutoAnswerDot';
 import { ProjectIcon } from '../shared/ProjectIcon';
 import { StatusDot } from '../shared/StatusDot';
 import { WorkProgressPill, WorkProgressTooltip } from '../shared/WorkProgressPill';
@@ -106,6 +107,8 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                                         />
                                     </span>
                                 </WorkProgressTooltip>
+                            ) : status.autoAnswer ? (
+                                <AutoAnswerDot autoAnswer={status.autoAnswer} label={status.label} placement="left" />
                             ) : (
                                 <span role="img" aria-label={status.label}>
                                     <StatusDot

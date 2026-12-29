@@ -3,7 +3,6 @@ import { CodeInput } from '@clowdy/components/CodeInput';
 import { FormField } from '@clowdy/components/FormField';
 import { useModalContext, useModalTitleId } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
-import { Spinner } from '@clowdy/components/Spinner';
 import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
@@ -15,7 +14,8 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
 import { useNow } from '../../shared/useNow';
 import { useUpdateStatus } from '../../shared/useUpdateStatus';
-import { CopyField } from '../remote/CopyField';
+import { devicePreferences } from '../../stores/devicePreferences';
+import { CopyField, PendingCopyField } from '../remote/CopyField';
 import { EnvironmentFormFields, SetupGuide, useEnvironmentForm } from '../remote/EnvironmentDialog';
 import { reasonOf } from '../remote/remoteActions';
 import { thisComputerName } from '../remote/remoteView';
@@ -200,6 +200,9 @@ function newlyEnrolledLinuxMachine(
     if (candidates.length === 1) return candidates[0];
 }
 
+/** Between reads of what the backend supports, while they fail. */
+const TRUST_RETRY_MS = 5000;
+
 const ConnectMachineFlow = observer(function ConnectMachineFlow({
     store,
     connectionId,
@@ -222,8 +225,12 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
               : 'ssh';
     const [activeTab, setActiveTab] = useState<ConnectTab>(defaultTab);
     const update = useUpdateStatus();
+    // The web app has no channel of its own: a new server starts on the account's.
+    const releaseChannel = update?.channel ?? devicePreferences.values.releaseChannel;
     const [wantsLegacyCodeOnLinux, setUseCodeOnLinux] = useState(false);
     const [trustBackend, setTrustBackend] = useState<{ key: string; supported: boolean }>();
+    const [trustRefusal, setTrustRefusal] = useState<{ key: string; reason: string }>();
+    const [trustAttempt, setTrustAttempt] = useState(0);
     const [code, setCode] = useState('');
     const codeRef = useRef('');
     const [connecting, setConnecting] = useState(false);
@@ -250,24 +257,33 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
     const useCodeOnLinux = wantsLegacyCodeOnLinux && trustSupported === false;
     const cloudDirectory = cloud ? store.directories.get(cloud.id) : undefined;
     const cloudMachines = cloudDirectory?.machines ?? [];
+    const trustFailure = trustSupported === undefined && trustRefusal?.key === trustKey ? trustRefusal.reason : '';
+    /** Why there is no command to pair with: it needs the code and what the backend supports. */
+    const linuxFailure = directFailure || trustFailure;
 
     useEffect(() => {
         if (!cloudConnected || !cloudId) return;
         let active = true;
+        let timer: ReturnType<typeof setTimeout> | undefined;
         void store
             .request(cloudId, 'GET', '/v1/client-trust')
             .then(() => {
                 if (active) setTrustBackend({ key: trustKey, supported: true });
             })
             .catch(error => {
-                if (active && error instanceof BackendRequestError && error.status === 404) {
+                if (!active) return;
+                if (error instanceof BackendRequestError && error.status === 404) {
                     setTrustBackend({ key: trustKey, supported: false });
+                } else {
+                    setTrustRefusal({ key: trustKey, reason: reasonOf(error) });
+                    timer = setTimeout(() => setTrustAttempt(attempt => attempt + 1), TRUST_RETRY_MS);
                 }
             });
         return () => {
             active = false;
+            clearTimeout(timer);
         };
-    }, [store, cloudConnected, cloudId, trustKey]);
+    }, [store, cloudConnected, cloudId, trustKey, trustAttempt]);
 
     useEffect(() => {
         if (
@@ -625,7 +641,10 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                             {m.desktop_pairing_guide_linux_step_install()}
                                         </Text>
                                         {update === undefined ? (
-                                            <Spinner size="xs" aria-label={m.desktop_settings_checking()} />
+                                            <PendingCopyField
+                                                label={m.desktop_connections_install_server()}
+                                                status={m.desktop_pairing_guide_preparing_command()}
+                                            />
                                         ) : update === null && window.desktop?.setReleaseChannel ? (
                                             <Text variant="sm" color="secondary">
                                                 {m.desktop_connections_could_not_read_release_channel()}
@@ -633,7 +652,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                         ) : (
                                             <CopyField
                                                 label={m.desktop_connections_install_server()}
-                                                value={`curl -fsSL https://reforma-ai.github.io/clowdy/${update?.channel === 'dev' ? 'install-dev.sh' : 'install.sh'} | bash`}
+                                                value={`curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash${releaseChannel === 'dev' ? ' -s -- --channel dev' : ''}`}
                                             />
                                         )}
                                     </div>
@@ -665,11 +684,19 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                         {m.desktop_pairing_guide_linux_step_pair()}
                                                     </Text>
                                                     <Button
-                                                        variant="filling"
-                                                        color="secondary"
                                                         size="xs"
-                                                        isPending={creatingDirect}
-                                                        onPress={() => void generateDirect()}
+                                                        // The first command shows its own progress in its field.
+                                                        isPending={creatingDirect && directPairing !== undefined}
+                                                        isDisabled={!directPairing && !linuxFailure}
+                                                        onPress={() => {
+                                                            if (trustSupported === undefined) {
+                                                                setTrustRefusal(undefined);
+                                                                setTrustAttempt(attempt => attempt + 1);
+                                                                // The code is there: only the check is missing.
+                                                                if (directPairing) return;
+                                                            }
+                                                            void generateDirect();
+                                                        }}
                                                     >
                                                         <Refresh />
                                                         {m.desktop_pairing_guide_regenerate()}
@@ -691,20 +718,21 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                         <Text variant="xs" color="secondary" role="status">
                                                             {expiryLabel(directPairing.expiresAt, now)}
                                                         </Text>
+                                                        {directFailure && (
+                                                            <Text variant="xs" color="danger" role="alert">
+                                                                {directFailure}
+                                                            </Text>
+                                                        )}
                                                     </>
-                                                ) : creatingDirect || trustSupported === undefined ? (
-                                                    <div className={styles.guideLoading}>
-                                                        <Spinner size="xs" aria-hidden="true" />
-                                                        <Text variant="xs" color="secondary">
-                                                            {m.desktop_pairing_guide_preparing_command()}
-                                                        </Text>
-                                                    </div>
+                                                ) : linuxFailure && !creatingDirect ? (
+                                                    <Text variant="xs" color="danger" role="alert">
+                                                        {linuxFailure}
+                                                    </Text>
                                                 ) : (
-                                                    directFailure && (
-                                                        <Text variant="xs" color="danger" role="alert">
-                                                            {directFailure}
-                                                        </Text>
-                                                    )
+                                                    <PendingCopyField
+                                                        label={m.desktop_pairing_guide_direct_pair_command()}
+                                                        status={m.desktop_pairing_guide_preparing_command()}
+                                                    />
                                                 )}
                                             </div>
                                         )

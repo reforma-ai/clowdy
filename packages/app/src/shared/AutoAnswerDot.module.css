@@ -1,0 +1,37 @@
+.ring {
+    position: relative;
+    display: grid;
+    flex-shrink: 0;
+    place-items: center;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}
+
+/* What is left of the time, from the top. Its end goes back to the top as the time runs out. */
+.ring::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    padding: 1.5px;
+    border-radius: var(--radius-full);
+    pointer-events: none;
+    background-image: conic-gradient(
+        from 0deg,
+        var(--color-accent) var(--auto-answer-left),
+        var(--color-secondary-muted-border) 0
+    );
+    mask:
+        linear-gradient(#000 0 0) content-box,
+        linear-gradient(#000 0 0);
+    mask-composite: exclude;
+}
+
+.tooltip {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+}
+
+.timeLeft {
+    opacity: var(--opacity-inactive);
+}

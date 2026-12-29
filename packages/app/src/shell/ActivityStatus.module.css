@@ -51,6 +51,11 @@
     height: var(--spacing-sm);
 }
 
+/* In line with the dot inside the ring of a question that counts down. */
+.end :is(.rowDot, .ring) {
+    margin-inline: var(--spacing-4);
+}
+
 .end .ring[data-tone='success'] {
     width: var(--spacing-sm);
     height: var(--spacing-sm);

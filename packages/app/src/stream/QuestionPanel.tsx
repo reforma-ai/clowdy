@@ -28,6 +28,7 @@ import {
 import { Focusable } from 'react-aria-components';
 import { flushSync } from 'react-dom';
 
+import { autoAnswerCountdown } from '../shared/AutoAnswerDot';
 import { isPicture } from '../shared/pictures';
 import { AskOptionMarker } from './AskOptionMarker';
 import { Markdown } from './Markdown';
@@ -1144,14 +1145,6 @@ export function CancelledQuestionOptions({ question, itemId }: { question: Quest
 }
 
 /** Whole minutes, and seconds only in the last one. */
-function autoAnswerCountdown(remainingMs: number): string {
-    const seconds = Math.max(0, Math.ceil(remainingMs / 1000));
-
-    return seconds > 60
-        ? m.desktop_question_auto_answer_in_minutes({ count: Math.ceil(seconds / 60) })
-        : m.desktop_question_auto_answer_in_seconds({ count: seconds });
-}
-
 function noop() {}
 
 function findScrollContainer(element: HTMLElement | null): HTMLElement | null {

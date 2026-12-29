@@ -7,6 +7,7 @@ import { Input } from '@clowdy/components/Input';
 import { Modal } from '@clowdy/components/Modal';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Server } from '@clowdy/icons/14';
@@ -25,6 +26,7 @@ import { SignInButton } from './CloudSignInHero';
 import styles from './DesktopAuthGate.module.css';
 import { SignInWaiting } from './SignInWaiting';
 import { useSignInPending } from './useSignInPending';
+import { changeWorkPlace } from './workPlace';
 
 import type { BackendConnection } from '../../bridge/backends';
 
@@ -46,9 +48,9 @@ export function authGateOf(backends: Backends): AuthGate | undefined {
 export const DesktopAuthGate = observer(function DesktopAuthGate({ children }: { children: ReactNode }) {
     const root = useRootStore();
     const { backends } = root;
-    const gate = backends && !root.cloudOnly && !root.isUsingLocalWorkspace ? authGateOf(backends) : undefined;
+    const gate = backends && !root.isWebPage && !root.isUsingLocalWorkspace ? authGateOf(backends) : undefined;
     const isClosed = gate === 'signIn' || gate === 'failed';
-    const signedIn = !root.cloudOnly && backends?.hasSignedInAccount === true;
+    const signedIn = !root.isWebPage && backends?.hasSignedInAccount === true;
     const wasSignedIn = useRef(signedIn);
 
     useEffect(() => {
@@ -65,7 +67,14 @@ export const DesktopAuthGate = observer(function DesktopAuthGate({ children }: {
 
     if (gate === 'loading') return <ScreenLoader fullScreen />;
 
-    const continueLocally = () => root.continueWithoutAccount();
+    const continueLocally = () => {
+        root.continueWithoutAccount();
+        // Without an account there is only this computer. While it is off, it has to come back.
+        if (root.cloudOnly && backends.bridge)
+            void changeWorkPlace(root, backends.bridge, 'all').catch(error =>
+                toast.error({ title: m.desktop_work_place_failed(), message: reasonOf(error) })
+            );
+    };
     return gate === 'failed' ? (
         <ReadingFailed onContinue={continueLocally} />
     ) : (
@@ -102,7 +111,7 @@ function AuthPage({
                         <h1 className="auth-heading">{title}</h1>
                         <div className="auth-caption">{caption}</div>
                     </header>
-                    <div className={styles.actions}>{children}</div>
+                    {children}
                 </div>
             </div>
             <div className="auth-presentation" aria-hidden="true">
@@ -116,22 +125,25 @@ function AuthPage({
 function ContinueWithoutAccount({ disabled, onContinue }: { disabled?: boolean; onContinue: () => void }) {
     const descriptionId = useId();
     return (
-        <div className={styles.local}>
-            <Button
-                aria-describedby={descriptionId}
-                variant="bordered"
-                color="secondary"
-                size="lg"
-                fullWidth
-                isDisabled={disabled}
-                onPress={onContinue}
-            >
-                {m.desktop_connections_gate_continue_locally()}
-            </Button>
-            <Text id={descriptionId} variant="sm" color="secondary">
-                {m.desktop_connections_gate_local_limits()}
-            </Text>
-        </div>
+        <>
+            <div className="auth-divider">{m.desktop_connections_gate_or()}</div>
+            <div className={styles.actions}>
+                <Button
+                    aria-describedby={descriptionId}
+                    variant="bordered"
+                    color="secondary"
+                    size="lg"
+                    fullWidth
+                    isDisabled={disabled}
+                    onPress={onContinue}
+                >
+                    {m.desktop_connections_gate_continue_locally()}
+                </Button>
+                <Text id={descriptionId} className={styles.limits} variant="sm" color="secondary">
+                    {m.desktop_connections_gate_local_limits()}
+                </Text>
+            </div>
+        </>
     );
 }
 
@@ -254,33 +266,29 @@ const SignInPage = observer(function SignInPage({
                 </PopoverTrigger>
             }
         >
-            <SignInButton
-                signingIn={signingIn}
-                verificationCode={pending?.verificationCode}
-                loopback={pending?.loopback}
-                disabled={!target}
-                label={
-                    isCloud || !target
-                        ? m.desktop_connections_sign_in_with_browser()
-                        : m.desktop_connections_sign_in_to_v0({ v0: connectionName(target) })
-                }
-                size="lg"
-                fullWidth
-                onSignIn={() => target && void signIn({ connectionId: target.id })}
-                onCancelSignIn={cancel}
-            />
-            {signingIn && pending && !pending.loopback ? (
-                <SignInWaiting code={pending.verificationCode} />
-            ) : (
-                <Text variant="sm" color="secondary">
-                    {m.desktop_connections_gate_hint()}
-                </Text>
-            )}
-            {failure !== undefined && !signingIn && (
-                <Text variant="sm" color="danger" role="alert">
-                    {reasonOf(failure)}
-                </Text>
-            )}
+            <div className={styles.actions}>
+                <SignInButton
+                    signingIn={signingIn}
+                    verificationCode={pending?.verificationCode}
+                    loopback={pending?.loopback}
+                    disabled={!target}
+                    label={
+                        isCloud || !target
+                            ? m.desktop_connections_sign_in_with_browser()
+                            : m.desktop_connections_sign_in_to_v0({ v0: connectionName(target) })
+                    }
+                    size="lg"
+                    fullWidth
+                    onSignIn={() => target && void signIn({ connectionId: target.id })}
+                    onCancelSignIn={cancel}
+                />
+                {signingIn && pending && !pending.loopback && <SignInWaiting code={pending.verificationCode} />}
+                {failure !== undefined && !signingIn && (
+                    <Text variant="sm" color="danger" role="alert">
+                        {reasonOf(failure)}
+                    </Text>
+                )}
+            </div>
             <ContinueWithoutAccount disabled={signingIn} onContinue={onContinue} />
         </AuthPage>
     );

@@ -170,6 +170,9 @@ describe('CiRuns', () => {
 
     function chatWith(policy: AutopilotPolicy = defaultAutopilotPolicy('off')): Chat {
         const project = h.openRepo();
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: { [policy.level]: preferencesFromAutopilotPolicy(policy) },
+        });
 
         return createChat(h.store, {
             projectId: project.id,
@@ -292,8 +295,23 @@ describe('CiRuns', () => {
             expect(records(chat)).toEqual([]);
         });
 
-        test.each(['off', 'safe'] as const)('wakes the agent when it failed, with Autopilot %s', async level => {
-            const chat = chatThatPushes(defaultAutopilotPolicy(level));
+        test('does not wake on push failure when ciWake is off (Manual default)', async () => {
+            const manualOff = chatThatPushes(defaultAutopilotPolicy('off'));
+            await push(manualOff);
+            const failed = [job('1', 'failed', { name: 'deploy', failure: ['no space left'] })];
+            pushed = { title: 'Deploy', state: 'failed', jobs: failed, runIds: [7], failedRunIds: [7] };
+            await pass(5000);
+            expect(shown(manualOff)).toMatchObject([{ state: 'failed', canRerun: true }]);
+            await pass(31_000);
+            await pass(60_000);
+            expect(wakes).toEqual([]);
+        });
+
+        test.each([
+            ['Manual with failures', { ...defaultAutopilotPolicy('off'), ciWake: 'failures' as const }],
+            ['Copilot default', defaultAutopilotPolicy('safe')],
+        ])('wakes the agent when it failed (%s)', async (_, policy) => {
+            const chat = chatThatPushes(policy);
             await push(chat);
             const failed = [job('1', 'failed', { name: 'deploy', failure: ['no space left'] })];
             pushed = { title: 'Deploy', state: 'failed', jobs: failed, runIds: [7], failedRunIds: [7] };
@@ -350,6 +368,13 @@ describe('CiRuns', () => {
 
             pushed = { state: 'failed', jobs: [job('1', 'failed', { failure: [] })], runIds: [7], failedRunIds: [7] };
             run = snapshot('failed', { jobs: [job('1', 'failed', { failure: [] })] });
+            h.ok('settings.setLocalWork', { enabled: false });
+            await pass(31_000);
+            expect(wakes).toHaveLength(0);
+            expect(shown(chat)).toMatchObject([{ state: 'running' }]);
+
+            // A failure from while work on this computer was off is told when it is on again.
+            h.ok('settings.setLocalWork', { enabled: true });
             await pass(31_000);
             await waitFor(() => wakes.length === 1, 'the agent is told');
             await rests(chat);
@@ -358,18 +383,51 @@ describe('CiRuns', () => {
             expect(wakes).toHaveLength(1);
         });
 
-        test('of a linked pull request is left to its checks', async () => {
-            const chat = chatThatPushes();
-            linkChatPullRequest(h.store, { chatId: chat.id, url: PR_URL, branch: 'next' });
-            const commit = await push(chat);
+        test('of a linked pull request stays quiet when ciWake is off', async () => {
+            const quietChat = chatThatPushes(defaultAutopilotPolicy('off'));
+            linkChatPullRequest(h.store, { chatId: quietChat.id, url: PR_URL, branch: 'next' });
+            const quietCommit = await push(quietChat);
             const failed = { state: 'failed' as const, jobs: [job('1', 'failed')], runIds: [7], failedRunIds: [7] };
             pushed = failed;
-            pullRequest = checks('failed', { ...failed, commit, finishedAt: now + 1000 });
+            pullRequest = checks('failed', { ...failed, commit: quietCommit, finishedAt: now + 1000 });
             await pass(5000);
-            expect(shown(chat)).toMatchObject([{ kind: 'checks', url: PR_URL }]);
+            expect(shown(quietChat)).toMatchObject([{ kind: 'checks', url: PR_URL }]);
+            await pass(60_000);
+            expect(wakes).toEqual([]);
+        });
+
+        test('of a linked pull request wakes for a push-only failure in failures mode when PR checks passed', async () => {
+            const chat = chatThatPushes({ ...defaultAutopilotPolicy('safe'), ciWake: 'failures' });
+            linkChatPullRequest(h.store, { chatId: chat.id, url: PR_URL, branch: 'next' });
+            const commit = await push(chat);
+            pushed = { title: 'Deploy', state: 'failed', jobs: [job('1', 'failed')], runIds: [7], failedRunIds: [7] };
+            pullRequest = checks('passed', {
+                jobs: [job('2', 'passed')],
+                runIds: [8],
+                failedRunIds: [],
+                commit,
+                finishedAt: now + 1000,
+            });
+            await pass(5000);
+            await pass(31_000);
+            await waitFor(() => wakes.length === 1, 'push-only failure wakes when PR checks passed');
+            expect(wakes[0]).toContain('your push to “next”');
+        });
+
+        test('of a linked pull request wakes once via PR checks when enabled in Manual', async () => {
+            const activeChat = chatThatPushes({ ...defaultAutopilotPolicy('off'), ciWake: 'failures' });
+            linkChatPullRequest(h.store, { chatId: activeChat.id, url: PR_URL, branch: 'next' });
+            const activeCommit = await push(activeChat);
+            const failed = { state: 'failed' as const, jobs: [job('1', 'failed')], runIds: [7], failedRunIds: [7] };
+            pushed = failed;
+            pullRequest = checks('failed', { ...failed, commit: activeCommit, finishedAt: now + 1000 });
+            await pass(5000);
             await pass(60_000);
             await waitFor(() => wakes.length === 1, 'the agent is told');
-            expect(wakes[0]).toContain('your push to “next”');
+            await rests(activeChat);
+            await pass(60_000);
+            expect(wakes).toHaveLength(1);
+            expect(wakes[0]).toContain('The checks of');
         });
 
         test('of a linked pull request wakes the agent once in Autopilot, for the checks of that pull request', async () => {
@@ -1026,18 +1084,79 @@ describe('CiRuns', () => {
     describe('the checks of a linked pull request', () => {
         const link = (chat: Chat) => linkChatPullRequest(h.store, { chatId: chat.id, url: PR_URL });
 
-        test('are shown for every chat, and wake the agent only with Autopilot on', async () => {
-            const chat = chatWith();
-            link(chat);
+        test('are shown for every chat, and stay quiet when ciWake is off in Manual', async () => {
+            const manualOff = chatWith();
+            link(manualOff);
             pullRequest = checks('running');
             await pass(0);
-            expect(shown(chat)).toMatchObject([{ kind: 'checks', state: 'running', title: '#12 Fix login' }]);
+            expect(shown(manualOff)).toMatchObject([{ kind: 'checks', state: 'running', title: '#12 Fix login' }]);
+            expect(waitsForCi(h.store, manualOff, now)).toBe(false);
 
             pullRequest = checks('failed');
             await pass(15_000);
             await pass(60_000);
-            expect(shown(chat)).toMatchObject([{ state: 'failed' }]);
+            expect(shown(manualOff)).toMatchObject([{ state: 'failed' }]);
             expect(wakes).toHaveLength(0);
+        });
+
+        test('wake only on failures when ciWake is failures, without holding open tasks for passing checks', async () => {
+            const failuresOnly = chatWith({ ...defaultAutopilotPolicy('safe'), ciWake: 'failures' });
+            link(failuresOnly);
+            pullRequest = checks('running', { commit: 'c-fail-mode' });
+            await pass(0);
+            expect(waitsForCi(h.store, failuresOnly, now)).toBe(false);
+
+            pullRequest = checks('passed', { commit: 'c-fail-mode', finishedAt: now + 1000 });
+            await pass(15_000);
+            await pass(60_000);
+            expect(shown(failuresOnly)).toMatchObject([{ state: 'passed' }]);
+            expect(wakes).toHaveLength(0);
+
+            pullRequest = checks('failed', {
+                commit: 'c-fail-mode-2',
+                jobs: [job('2', 'failed')],
+                finishedAt: now + 1000,
+            });
+            await pass(5 * 60_000);
+            await pass(31_000);
+            await waitFor(() => wakes.length === 1, 'failure wakes in failures mode');
+            expect(wakes[0]).toContain('failed');
+            expect(wakes[0]).toContain('tells you if they fail');
+        });
+
+        test('stay quiet unsolicited when ciWake is off in Copilot, while explicit ci-follow still wakes with follow-up hint', async () => {
+            const copilotOff = chatWith({ ...defaultAutopilotPolicy('safe'), ciWake: 'off' });
+            link(copilotOff);
+            pullRequest = checks('failed', { commit: 'c-off', jobs: [job('3', 'failed')], finishedAt: now + 1000 });
+            await pass(0);
+            await pass(60_000);
+            expect(wakes).toHaveLength(0);
+
+            pullRequest = checks('running', { commit: 'c-off-asked' });
+            await pass(15_000);
+            await ci.follow(copilotOff.id, PR_URL);
+            expect(waitsForCi(h.store, copilotOff, now)).toBe(true);
+            pullRequest = checks('failed', {
+                commit: 'c-off-asked',
+                jobs: [job('4', 'failed')],
+                finishedAt: now + 1000,
+            });
+            await pass(15_000);
+            await pass(31_000);
+            await waitFor(() => wakes.length === 1, 'explicit follow wakes even with ciWake off');
+            expect(wakes[0]).toContain('clowdy chat ci-follow');
+        });
+
+        test('wake on pass in Manual when ciWake is set to all', async () => {
+            const manualAll = chatWith({ ...defaultAutopilotPolicy('off'), ciWake: 'all' });
+            link(manualAll);
+            pullRequest = checks('running', { commit: 'c-manual-all' });
+            await pass(0);
+            expect(waitsForCi(h.store, manualAll, now)).toBe(true);
+            pullRequest = checks('passed', { commit: 'c-manual-all', finishedAt: now + 1000 });
+            await pass(15_000);
+            await pass(31_000);
+            await waitFor(() => wakes.length === 1, 'manual all wakes on pass');
         });
 
         test('tell the agent under Autopilot once they stay finished', async () => {

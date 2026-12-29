@@ -1744,6 +1744,14 @@ auto_update_idle() {
 AUTO_UPGRADE=0
 MANUAL_UPGRADE=0
 AUTO_BACKGROUND_PID=
+# The channel the running automatic update was found on.
+AUTO_CHANNEL=
+
+# Automatic updates are on, and the owner has not chosen another channel since this one was found.
+auto_update_wanted() {
+    [ "$(ctl auto-update-setting "$SERVER_DIR")" = on ] && [ "$(ctl release-channel "$SERVER_DIR")" = "$AUTO_CHANNEL" ]
+}
+
 skip_automatic_release() {
     local version="$1" skipped
     case $version in '' | *[!0-9]*) return 0 ;; esac
@@ -1779,6 +1787,7 @@ cmd_auto_update() {
         current=$(current_version)
         auto_update_idle "$current" "$background_pid" || return 0
 
+        AUTO_CHANNEL=$(ctl release-channel "$SERVER_DIR")
         UPDATE_DOWNLOAD=$(mktemp -d "$SERVER_DIR/.auto-update-XXXXXX")
         trap cleanup EXIT
         update=$(ctl auto-update-download "$SERVER_DIR" "$(host_arch)" "$current" "$(auto_update_floor)" "$UPDATE_DOWNLOAD/package.tar.gz")
@@ -1787,7 +1796,7 @@ cmd_auto_update() {
         protocol=${update#* }
 
         acquire_lock
-        [ "$(current_version)" = "$current" ] && [ "$(ctl auto-update-setting "$SERVER_DIR")" = on ] || return 0
+        [ "$(current_version)" = "$current" ] && auto_update_wanted || return 0
         [ "$version" -gt "$(auto_update_floor)" ] || return 0
         auto_update_idle "$current" "$background_pid" || return 0
         unpack_upgrade "$UPDATE_DOWNLOAD/package.tar.gz"
@@ -1985,7 +1994,7 @@ upgrade_from_dir() {
     [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
     if [ "$AUTO_UPGRADE" = 1 ]; then
         [ "$was_active" = 1 ] || return 0
-        [ "$MANUAL_UPGRADE" = 1 ] || [ "$(ctl auto-update-setting "$SERVER_DIR")" = on ] || return 0
+        [ "$MANUAL_UPGRADE" = 1 ] || auto_update_wanted || return 0
         if ! auto_update_idle "$old_ver" "$AUTO_BACKGROUND_PID" || [ "$(health_value pid)" != "$old_pid" ]; then
             [ "$MANUAL_UPGRADE" = 0 ] || exit "$EXIT_ACTIVE_RUNS"
             return 0

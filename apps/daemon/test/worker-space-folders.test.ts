@@ -19,8 +19,11 @@ import { repositoryIdentity, WorkerSpaceFolders } from '../src/backend/worker/sp
 import { WorkerStore } from '../src/backend/worker/store';
 import { requireProject } from '../src/domain/projects';
 import { isBeingCloned, reserveClone } from '../src/domain/workspaces';
+import { addressLike } from '../src/git/origin';
 import { WorkspaceProvisioner } from '../src/workspace-provisioning';
 import { cleanTempDirs, GateEngine, gateEngines, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
+
+import type { SpaceEnsurePayload } from '../src/backend/worker/spaceEnsure';
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -711,6 +714,113 @@ test('a folder without files moves to any place: a missing one, an empty one, or
     await expect(attach(full, false)).rejects.toMatchObject({ details: { reason: DIFFERENT_REPOSITORY } });
 });
 
+const NEW_URL = 'https://git.example.test/team/repo.git';
+const movedPlace = {
+    backendId: 'backend',
+    spaceId: 'space',
+    spaceName: 'Cloud',
+    folders: [{ id: 'cloud', name: 'repo', git: { url: NEW_URL, previous: [source.url] } }],
+};
+const originOf = (path: string, ...args: string[]) => git(path, 'remote', 'get-url', ...args, 'origin').trim();
+
+test('a clone follows the repository of its folder to a new address, once', async () => {
+    const f = await fixture();
+    await f.attach();
+    git(f.repo, 'worktree', 'add', '-b', 'side', join(f.home, 'side'));
+    writeFileSync(join(f.repo, 'draft.txt'), 'mine');
+    const head = git(f.repo, 'rev-parse', 'HEAD');
+    const [place] = (await f.folders.place(movedPlace)).folders;
+    expect(place).toMatchObject({ folderId: 'cloud', path: f.repo, switched: true });
+    expect(originOf(f.repo)).toBe(NEW_URL);
+    expect(originOf(join(f.home, 'side'))).toBe(NEW_URL);
+    expect(git(f.repo, 'rev-parse', 'HEAD')).toBe(head);
+    expect(readFileSync(join(f.repo, 'draft.txt'), 'utf8')).toBe('mine');
+    expect(f.worker.folderLinks('backend', 'space')).toMatchObject([{ rootPath: f.repo, gitUrl: NEW_URL }]);
+    expect((await f.folders.place(movedPlace)).folders[0]).not.toHaveProperty('switched');
+});
+
+test('an address the user chose for the clone stays, and so does a push address', async () => {
+    const f = await fixture();
+    await f.attach();
+    const fork = 'git@example.test:me/repo.git';
+    git(f.repo, 'remote', 'set-url', 'origin', fork);
+    expect((await f.folders.place(movedPlace)).folders[0]).not.toHaveProperty('switched');
+    expect(originOf(f.repo)).toBe(fork);
+    git(f.repo, 'remote', 'set-url', 'origin', source.url);
+    git(f.repo, 'remote', 'set-url', '--push', 'origin', fork);
+    expect((await f.folders.place(movedPlace)).folders[0]).toMatchObject({ switched: true });
+    expect([originOf(f.repo), originOf(f.repo, '--push')]).toEqual([NEW_URL, fork]);
+});
+
+test('a clone of a Space made on this machine follows without a link, and gets no other folder beside it', async () => {
+    const f = await fixture();
+    await f.attach();
+    const projectId = f.worker.projectOf('backend', 'space')!;
+    f.worker.db.run('DELETE FROM folder_links');
+    const result = await f.folders.place(movedPlace);
+    expect(result.folders).toMatchObject([{ folderId: 'cloud', path: f.repo, switched: true }]);
+    expect(requireProject(f.h.daemon.services.store, projectId).folders).toHaveLength(1);
+    expect(f.worker.folderLinks('backend', 'space')).toMatchObject([{ rootPath: f.repo, origin: 'own' }]);
+});
+
+test.each([
+    ['git@github.com:old/app.git', 'https://github.com/new/app', 'git@github.com:new/app.git'],
+    ['https://github.com/old/app.git', 'git@gitlab.com:new/app.git', 'https://gitlab.com/new/app.git'],
+    ['git@github.com:old/app.git', 'https://git.corp.test/new/app', 'https://git.corp.test/new/app'],
+    ['https://me:key@git.corp.test/old/app', 'https://git.corp.test/new/app', 'https://me:key@git.corp.test/new/app'],
+    ['https://me@github.com/old/app.git', 'git@github.com:new/app.git', 'https://me@github.com/new/app.git'],
+    ['https://me:key@git.corp.test/old/app', 'https://else.test/new/app', 'https://else.test/new/app'],
+])('%s becomes the kind of address it was for %s', (current, next, expected) => {
+    expect(addressLike(current, next)).toBe(expected);
+});
+
+test('a clone without a link that may be of another folder of the Space is left alone', async () => {
+    const f = await fixture();
+    await f.attach();
+    f.worker.db.run('DELETE FROM folder_links');
+    const [moved] = movedPlace.folders;
+    const other = { id: 'other', name: 'other', git: source };
+    const result = await f.folders.place({ ...movedPlace, folders: [{ ...moved!, name: 'elsewhere' }, other] });
+    expect(result.folders.some(place => place.switched)).toBe(false);
+    expect(originOf(f.repo)).toBe('git@example.test:team/repo.git');
+    expect(result.folders[1]).toMatchObject({ folderId: 'other', path: f.repo });
+});
+
+test('a run that names some of the folders switches a clone without a link by its name only', async () => {
+    const f = await fixture();
+    await f.attach();
+    f.worker.db.run('DELETE FROM folder_links');
+    const [moved] = movedPlace.folders;
+    await f.folders.placeForRun({ ...movedPlace, folders: [{ ...moved!, name: 'elsewhere' }] });
+    expect(originOf(f.repo)).toBe('git@example.test:team/repo.git');
+});
+
+test('an old clone that is added goes to the folder that moved, and follows it', async () => {
+    const f = await fixture();
+    const [moved] = movedPlace.folders;
+    await f.folders.attach({ ...movedPlace, folders: [{ ...moved!, path: f.repo }] });
+    expect((await f.folders.place(movedPlace)).folders).toMatchObject([
+        { folderId: 'cloud', path: f.repo, switched: true },
+    ]);
+    expect(originOf(f.repo)).toBe(NEW_URL);
+});
+
+test('a clone whose address cannot be changed is said to be behind, and follows the next time', async () => {
+    const f = await fixture();
+    await f.attach();
+    f.worker.db.run('DELETE FROM folder_links');
+    // What git itself leaves while another process writes the configuration.
+    const lock = join(f.repo, '.git', 'config.lock');
+    writeFileSync(lock, '');
+    const [behind] = (await f.folders.place(movedPlace)).folders;
+    expect(behind).toMatchObject({ folderId: 'cloud', path: f.repo, switchFailed: true });
+    expect(behind).not.toHaveProperty('switched');
+    rmSync(lock);
+    const [place] = (await f.folders.place(movedPlace)).folders;
+    expect(place).toMatchObject({ folderId: 'cloud', path: f.repo, switched: true });
+    expect(place).not.toHaveProperty('switchFailed');
+});
+
 test('the state of a folder says what it still needs', async () => {
     const f = await placeFixture();
     await f.place();
@@ -791,8 +901,10 @@ async function runFixture() {
     const f = await placeFixture();
     const managed = tempDir('space-folder-run');
     const ensurer = new WorkerSpaceEnsurer(f.h.daemon.services, f.worker, managed, f.folders);
-    const run = (folders: { id: string; name: string; git: { url: string } | null }[], owner = true) =>
-        ensurer.ensure(f.membership, { spaceId: 'space', spaceName: 'Cloud', folders, owner });
+    const run = (
+        folders: { id: string; name: string; git: { url: string; previous?: string[] } | null }[],
+        owner = true
+    ) => ensurer.ensure(f.membership, { spaceId: 'space', spaceName: 'Cloud', folders, owner });
     /** Every clone comes from the local repository: the addresses of the Space are not real ones. */
     const fakeRemote = () => {
         const bin = tempDir('space-folder-git');
@@ -809,7 +921,7 @@ async function runFixture() {
             process.env.PATH = path;
         });
     };
-    return { ...f, run, fakeRemote, hasManagedClone: () => existsSync(join(managed, 'folders')) };
+    return { ...f, managed, run, fakeRemote, hasManagedClone: () => existsSync(join(managed, 'folders')) };
 }
 
 test('a run from another device works in the checkout that is on the disk', async () => {
@@ -822,6 +934,22 @@ test('a run from another device works in the checkout that is on the disk', asyn
     expect(f.worker.folderLinks('backend', 'space')).toMatchObject([{ rootPath: f.repo, origin: 'found' }]);
     expect(await f.run([f.cloud])).toEqual(ensured);
     expect(f.hasManagedClone()).toBe(false);
+});
+
+test('a managed checkout is used again when its folder has former addresses', async () => {
+    const f = await runFixture();
+    await new WorkspaceProvisioner(
+        f.managed,
+        [],
+        async (cwd, _url, destination) => void git(cwd, 'clone', '-q', f.repo, destination)
+    ).prepare({
+        backendId: 'backend',
+        spaceId: 'space',
+        folders: [{ id: f.cloud.id, git: f.cloud.git }],
+        workspace: { mode: 'root' },
+    });
+    const moved = { ...f.cloud.git, previous: ['https://old.test/team/repo.git'] };
+    expect((await f.run([{ ...f.cloud, git: moved }], false)).folders).toMatchObject([{ backendFolderId: f.cloud.id }]);
 });
 
 test('a run from another device works in the checkout of a Space made on this machine', async () => {
@@ -874,4 +1002,100 @@ test('a run in one of two folders with the same repository leaves the checkout o
 
     expect(f.paths()).toEqual([f.repo, join(f.projects, 'repo')]);
     expect(f.hasManagedClone()).toBe(false);
+});
+
+/** A run in the owner's Personal Space from another device, on a machine with a personal project of its own. */
+async function personalFixture() {
+    const f = await runFixture();
+    const ensurer = new WorkerSpaceEnsurer(f.h.daemon.services, f.worker, f.managed, f.folders);
+    const folder = { id: 'cloud_personal', name: 'Personal', git: null };
+    const run = (folders: SpaceEnsurePayload['folders'] = [folder], flags: Partial<SpaceEnsurePayload> = {}) =>
+        ensurer.ensure(f.membership, {
+            spaceId: 'space',
+            spaceName: 'Personal',
+            folders,
+            owner: true,
+            personal: true,
+            ...flags,
+        });
+    const project = f.h.personal;
+    const main = project.folders[0]!;
+    return { ...f, folder, run, project, main };
+}
+
+test('a run in the Personal Space works in the personal project of the machine', async () => {
+    const f = await personalFixture();
+    const ensured = await f.run();
+
+    expect(ensured).toEqual({
+        projectId: f.project.id,
+        folders: [{ id: f.main.id, backendFolderId: 'cloud_personal', name: 'Personal' }],
+    });
+    expect(await Promise.all([f.run(), f.run()])).toEqual([ensured, ensured]);
+    expect(f.paths()).toEqual([f.main.path]);
+    expect(f.worker.projectLinks()).toEqual([{ projectId: f.project.id, backendId: 'backend', spaceId: 'space' }]);
+});
+
+test('a Personal Space without folders, or with one of another name, works in the main personal folder', async () => {
+    const f = await personalFixture();
+    expect(await f.run([])).toEqual({ projectId: f.project.id, folders: [] });
+    const notes = realpathSync(tempDir('Notes'));
+    f.h.ok('project.update', { projectId: f.project.id, folders: [{ id: f.main.id }, { path: notes }] });
+
+    const ensured = await f.run([f.folder, { id: 'known', name: basename(notes), git: null }, f.notes]);
+    expect(ensured.folders.map(item => [item.backendFolderId, item.id === f.main.id])).toEqual([
+        ['cloud_personal', true],
+        ['known', false],
+        ['notes', true],
+    ]);
+    expect(f.paths()).toEqual([f.main.path, notes]);
+});
+
+test('a folder with a repository joins the personal project like in any Space', async () => {
+    const f = await personalFixture();
+    const ensured = await f.run([f.cloud]);
+
+    expect(ensured.projectId).toBe(f.project.id);
+    expect(f.paths()).toEqual([f.main.path, f.repo]);
+});
+
+test('the personal folder is made again when it is gone from the disk', async () => {
+    const f = await personalFixture();
+    const ensured = await f.run();
+    f.h.config.personalDir = f.main.path;
+    rmSync(f.main.path, { recursive: true });
+
+    expect(await f.run()).toEqual(ensured);
+    expect(existsSync(f.main.path)).toBe(true);
+});
+
+test('a personal project of another Space stays there, and this Space gets a managed folder', async () => {
+    const f = await personalFixture();
+    f.worker.link(f.project.id, 'backend', 'another');
+    const ensured = await f.run();
+
+    expect(ensured.projectId).not.toBe(f.project.id);
+    expect(ensured.folders).toMatchObject([{ backendFolderId: 'cloud_personal' }]);
+    expect(f.paths()).toEqual([join(realpathSync(f.managed), 'spaces', 'backend', 'space')]);
+    expect(f.worker.linkOf(f.project.id)?.spaceId).toBe('another');
+    expect(await f.run()).toEqual(ensured);
+});
+
+test('a personal project taken over by another Space leaves this one a folder of its own', async () => {
+    const f = await personalFixture();
+    await f.run();
+    f.worker.link(f.project.id, 'backend', 'another');
+
+    expect((await f.run()).projectId).not.toBe(f.project.id);
+    expect(f.paths()).not.toContain(f.main.path);
+    expect(f.worker.linkOf(f.project.id)?.spaceId).toBe('another');
+});
+
+test('nobody but the owner gets the personal project, and another Space needs a mapping', async () => {
+    const f = await personalFixture();
+    const refusal = 'This folder needs an explicit machine mapping';
+    await expect(f.run([f.folder], { owner: false })).rejects.toThrow(refusal);
+    await expect(f.run([f.folder], { personal: false })).rejects.toThrow(refusal);
+    expect(f.worker.projectLinks()).toEqual([]);
+    expect(f.worker.folderLinks('backend', 'space')).toEqual([]);
 });

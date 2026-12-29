@@ -56,6 +56,8 @@ import {
     ServerUpdateMenuSection,
 } from './ServerAutoUpdateMenu';
 import { deviceChoices } from './useDevice';
+import { WorkPlaceRow } from './WorkPlaceRow';
+import { openRemoteAccess } from './workPlace';
 
 import type { BackendClientTrustStatus, BackendMachineView, WorkerPhysicalClientTrustCode } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -87,22 +89,17 @@ const POLL_MS = 10_000;
 
 function RemoteDevicesSection({
     connection,
-    setting,
-    paused,
     children,
 }: {
     connection?: BackendConnection;
-    setting?: ReactNode;
-    paused: boolean;
     children: (locked: boolean) => ReactNode;
 }) {
     return (
         <SettingsLayout.Section
             title={m.desktop_connections_remote_machines()}
-            description={setting ? undefined : m.desktop_connections_connect_to_another_computer_or_server_remotely()}
+            description={m.desktop_connections_connect_to_another_computer_or_server_remotely()}
         >
-            {setting}
-            {paused ? null : connection?.user && isConnected(connection) ? (
+            {connection?.user && isConnected(connection) ? (
                 <MachineAccess
                     key={JSON.stringify([connection.id, connection.url, connection.backendId, connection.user.id])}
                     store={backends}
@@ -318,9 +315,7 @@ function machineSubtitle(
 export const MachinesPage = observer(function MachinesPage() {
     const root = useOptionalRootStore();
     const [togglingRemote, setTogglingRemote] = useState(false);
-    const [settingRemoteDevices, setSettingRemoteDevices] = useState(false);
     const remoteDevicesPaused = Boolean(root?.remoteDevicesPaused);
-    const setRemoteDevicesPaused = !root?.cloudOnly && window.desktop?.backends?.setRemoteDevicesPaused;
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
 
     useEffect(() => {
@@ -390,7 +385,7 @@ export const MachinesPage = observer(function MachinesPage() {
             remoteMachines.push({ connection, machine: item });
         }
     }
-    const sshBridge = root?.cloudOnly ? undefined : remoteEnvironments.bridge;
+    const sshBridge = root?.isWebPage ? undefined : remoteEnvironments.bridge;
     const sshState = remoteEnvironments.state;
     const sshEnvironments = sshBridge ? remoteEnvironments.environments : [];
     const sshReadFailed = Boolean(sshBridge && remoteEnvironments.readFailed);
@@ -522,20 +517,16 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
-    const toggleRemoteDevices = async (enabled: boolean) => {
-        if (!setRemoteDevicesPaused) return;
-        setSettingRemoteDevices(true);
-        try {
-            await setRemoteDevicesPaused(!enabled);
-        } catch (error) {
-            toast.error({ message: reasonOf(error) });
-        } finally {
-            setSettingRemoteDevices(false);
-        }
-    };
-
     return (
         <SettingsLayout.Page description={m.desktop_machine_page_description()}>
+            {root && backends.bridge?.setRemoteDevicesPaused && (
+                <SettingsLayout.Card>
+                    <WorkPlaceRow
+                        bridge={backends.bridge}
+                        endsRemoteAccess={remoteMachines.length > 0 && openRemoteAccess(backends).length > 0}
+                    />
+                </SettingsLayout.Card>
+            )}
             <CloudSection />
             {!root?.cloudOnly && (
                 <SettingsLayout.Section title={m.desktop_connections_this_device()} searchId="machines.this-device">
@@ -596,29 +587,8 @@ export const MachinesPage = observer(function MachinesPage() {
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
-            {(setRemoteDevicesPaused || hasPairing || hasSsh) && (
-                <RemoteDevicesSection
-                    connection={confirmationConnection}
-                    paused={remoteDevicesPaused}
-                    setting={
-                        setRemoteDevicesPaused ? (
-                            <SettingsLayout.Card>
-                                <SettingsLayout.Row
-                                    searchId="machines.remote-devices"
-                                    title={m.desktop_connections_connect_to_remote_devices()}
-                                    description={m.desktop_connections_connect_to_remote_devices_description()}
-                                >
-                                    <Switch
-                                        size="sm"
-                                        isPending={settingRemoteDevices}
-                                        isSelected={!remoteDevicesPaused}
-                                        onChange={enabled => void toggleRemoteDevices(enabled)}
-                                    />
-                                </SettingsLayout.Row>
-                            </SettingsLayout.Card>
-                        ) : undefined
-                    }
-                >
+            {!remoteDevicesPaused && (hasPairing || hasSsh) && (
+                <RemoteDevicesSection connection={confirmationConnection}>
                     {locked => {
                         const visibleMachines = locked
                             ? remoteMachines.filter(({ connection }) => connection.id !== confirmationConnection?.id)

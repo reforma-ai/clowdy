@@ -100,7 +100,7 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
     const runs = store.db
         .query(`
         SELECT runs.id, runs.project_id AS projectId, runs.root_run_id AS rootRunId, runs.parent_run_id AS parentRunId,
-               runs.chat_id AS chatId, runs.name, runs.summary, runs.engine, runs.status, runs.awaiting_user AS awaitingUser,
+               runs.chat_id AS chatId, runs.name, runs.summary, runs.engine, runs.status, runs.awaiting_user AS awaitingUser, runs.auto_answer AS autoAnswer,
                runs.archived_at AS archivedAt, runs.finished_at AS finishedAt,
                runs.work_plan AS workPlan
         FROM runs
@@ -113,8 +113,12 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
           )
           AND ${runCond}${runProjectFilter}
     `)
-        .all(...runOwner.params, ...visibleProjectParams) as (Omit<ActivityRun, 'awaitingUser' | 'workPlan'> & {
+        .all(...runOwner.params, ...visibleProjectParams) as (Omit<
+        ActivityRun,
+        'awaitingUser' | 'autoAnswer' | 'workPlan'
+    > & {
         awaitingUser: number;
+        autoAnswer: string | null;
         workPlan: string | null;
     })[];
 
@@ -137,6 +141,7 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
             clean({
                 ...run,
                 awaitingUser: run.awaitingUser ? true : undefined,
+                autoAnswer: parseJson<ActivityRun['autoAnswer']>(run.autoAnswer),
                 workPlan: keepWorkPlanIds.has(run.id) ? parseJson<WorkPlan>(run.workPlan) : undefined,
             })
         ),

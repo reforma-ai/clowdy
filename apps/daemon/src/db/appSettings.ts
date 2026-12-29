@@ -153,6 +153,21 @@ export function writeWorktreeStart(db: Database, value: import('@clowdy/protocol
     return value;
 }
 
+/** Whether agents may work on this computer: on until the app switches it off (`settings.setLocalWork`). */
+export function readLocalWork(db: Database): boolean {
+    return (
+        db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'localWork'").get()?.value !==
+        'false'
+    );
+}
+
+export function writeLocalWork(db: Database, enabled: boolean): boolean {
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('localWork', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(String(enabled));
+    return enabled;
+}
+
 export function readBranchPrefix(db: Database): string | undefined {
     return db.query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'branchPrefix'").get()?.value;
 }

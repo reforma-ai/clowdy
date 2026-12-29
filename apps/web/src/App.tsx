@@ -625,7 +625,7 @@ export function AppContent() {
                 {!setup && providers.length > 0 && (
                     <>
                         {socialButtons('sign-in')}
-                        {showPasswordForm && <div className={authStyles.divider}>{m.web_or()}</div>}
+                        {showPasswordForm && <div className="auth-divider">{m.web_or()}</div>}
                     </>
                 )}
                 {showPasswordForm ? (

@@ -1,0 +1,14 @@
+.twins {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.names {
+    padding-left: 26px;
+}
+
+/* In the flow, unlike `FormField.Error`: it names an address, so it may take several lines. */
+.error {
+    margin-top: var(--spacing-4);
+}

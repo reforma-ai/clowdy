@@ -16,7 +16,9 @@ let host: HTMLDivElement;
 let root: Root;
 
 function buttonNamed(name: string) {
-    const button = [...host.querySelectorAll('button')].find(item => item.textContent === name);
+    const button = [...host.querySelectorAll('button')].find(
+        item => (item.getAttribute('aria-label') ?? item.textContent) === name
+    );
 
     if (!button) {
         throw new Error(`Missing button ${name}`);

@@ -2473,7 +2473,8 @@ export class BackendService implements BackendsBridge {
 
         if (current.status === next.status && current.detail === next.detail) return;
 
-        this.#entries.set(id, { ...current, ...next });
+        // The reason goes with the status it was for: one left behind makes every later answer look like a change.
+        this.#entries.set(id, { ...current, status: next.status, detail: next.detail });
 
         this.#emit();
     }

@@ -13,7 +13,7 @@ import {
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
 import { recordActivity } from '../db/activity';
-import { readBrowserSiteAccess } from '../db/appSettings';
+import { readBrowserSiteAccess, readLocalWork } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
     canReusePendingSession,
@@ -59,6 +59,7 @@ import { canTransition, NEEDS_REASON } from './transitions';
 
 import type {
     ApprovalDecision,
+    AutoAnswerCountdown,
     AutopilotPolicy,
     BackgroundItem,
     Chat,
@@ -142,6 +143,11 @@ const isActive = (status: RunStatus) => ACTIVE_RUN_STATUSES.includes(status);
 
 const measured = (value: number | undefined) =>
     value !== undefined && Number.isFinite(value) && value >= 0 ? value : undefined;
+
+const countdownOf = (ms: number): AutoAnswerCountdown => {
+    const from = Date.now();
+    return { from, at: from + ms };
+};
 
 /** The part of a question item that shows the files of its answer: nothing for an answer of words alone. */
 const attached = (files: readonly AttachmentRecord[]) =>
@@ -531,6 +537,7 @@ export class RunService {
                 // A run that ended has nothing open: its session is gone, and so is what it had running in the background and what it asked the person.
                 delete next.background;
                 delete next.awaitingUser;
+                delete next.autoAnswer;
 
                 if (options.result !== undefined) {
                     next.result = options.result;
@@ -712,12 +719,14 @@ export class RunService {
                 throw conflict('Question is no longer pending', undefined, { key: 'daemon_6faae8143d8a' });
             const timeout = this.questionTimeout(runId);
             const { state: _state, autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;
-            const body = timeout ? { ...baseBody, autoAnswerAt: Date.now() + timeout.ms } : baseBody;
+            const autoAnswer = timeout && countdownOf(timeout.ms);
+            const body = autoAnswer ? { ...baseBody, autoAnswerAt: autoAnswer.at } : baseBody;
             updateItem(this.store, runId, item.seq, body);
             if (this.statusOf(runId) !== 'waiting_user') {
                 this.setStatus(runId, 'waiting_user', { reason: 'Waiting for your answer' });
             }
             this.setAwaitingUser(runId, true);
+            this.setAutoAnswer(runId, autoAnswer);
             if (timeout) {
                 scheduled = timeout;
                 this.store.afterCommit(() =>
@@ -746,6 +755,7 @@ export class RunService {
         if (!item || item.body.kind !== 'question' || item.body.durable) return undefined;
         const { autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;
         updateItem(this.store, runId, item.seq, { ...baseBody, durable: true, state: 'preparing' });
+        this.setAutoAnswer(runId, undefined);
         this.clearQuestionTimeout(item.body.questionId);
         call.turnEnded = true;
         call.controller.abort();
@@ -773,7 +783,7 @@ export class RunService {
         const call = { controller: withdrawn, turnEnded: false };
         const questionSignal = AbortSignal.any([signal, withdrawn.signal]);
         const timeout = this.questionTimeout(runId);
-        const autoAnswerAt = timeout ? Date.now() + timeout.ms : undefined;
+        const autoAnswer = timeout && countdownOf(timeout.ms);
         let counted = false;
         let parked = false;
         let answer: QuestionAnswer = { words: '', files: [] };
@@ -793,11 +803,12 @@ export class RunService {
                         questionId,
                         ...question,
                         acceptsNote: true,
-                        ...(autoAnswerAt !== undefined && { autoAnswerAt }),
+                        ...(autoAnswer && { autoAnswerAt: autoAnswer.at }),
                     }),
                 true
             );
             counted = true;
+            this.setAutoAnswer(runId, autoAnswer);
             if (timeout) {
                 this.scheduleQuestionTimeout(runId, questionId, timeout.minutes, timeout.ms);
             }
@@ -821,6 +832,7 @@ export class RunService {
             this.questionCalls.delete(runId);
 
             if (counted) {
+                this.setAutoAnswer(runId, undefined);
                 parked = this.endWait(runId);
             }
         }
@@ -876,6 +888,7 @@ export class RunService {
                 const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
                 updateItem(this.store, runId, item.seq, rest);
             }
+            this.setAutoAnswer(runId, undefined);
             this.store.afterCommit(() => this.clearQuestionTimeout(questionId));
         });
     }
@@ -1362,7 +1375,7 @@ export class RunService {
             }
 
             this.update(runId, current => {
-                const { awaitingUser: _awaiting, ...rest } = current;
+                const { awaitingUser: _awaiting, autoAnswer: _autoAnswer, ...rest } = current;
                 const next = awaiting ? { ...rest, awaitingUser: true } : rest;
                 this.recordTransition(current, next, Date.now());
                 return next;
@@ -1371,6 +1384,19 @@ export class RunService {
             console.warn(
                 `[clowdy] run ${runId} could not be marked ${awaiting ? 'as waiting for' : 'as no longer waiting for'} the person: ${errorMessage(error)}`
             );
+        }
+    }
+
+    /** Keeps `Run.autoAnswer` in step with the timer of the open question. Like `setAwaitingUser`, it never throws. */
+    private setAutoAnswer(runId: string, autoAnswer: AutoAnswerCountdown | undefined): void {
+        try {
+            const run = getRun(this.store.db, runId);
+            if (!run || run.autoAnswer?.at === autoAnswer?.at || (autoAnswer && isTerminalRunStatus(run.status)))
+                return;
+
+            this.update(runId, ({ autoAnswer: _previous, ...rest }) => (autoAnswer ? { ...rest, autoAnswer } : rest));
+        } catch (error) {
+            console.warn(`[clowdy] the countdown of run ${runId} could not be kept: ${errorMessage(error)}`);
         }
     }
 
@@ -1740,13 +1766,7 @@ export class RunService {
     /** Holds admission across the idle check and restart, for as long as this updater process is alive. */
     reserveForServerUpdate(pid: number): boolean {
         const started = linuxProcessStart(pid);
-        if (
-            !started ||
-            this.activeCount() !== 0 ||
-            countWorkflowRuns(this.store.db, { states: ['queued', 'running'] }) !== 0 ||
-            this.store.db.query('SELECT 1 FROM chats WHERE autopilot_pending = 1 LIMIT 1').get()
-        )
-            return false;
+        if (!started || !this.isIdle()) return false;
         if (
             this.hasServerUpdateReservation() &&
             (this.serverUpdater?.pid !== pid || this.serverUpdater.started !== started)
@@ -1764,6 +1784,16 @@ export class RunService {
 
     assertRunAdmission(): void {
         if (this.hasServerUpdateReservation()) throw unavailable('Try again after this device finishes updating');
+        if (!readLocalWork(this.store.db)) throw unavailable('Work on this computer is switched off');
+    }
+
+    /** No agent works here, and none is about to go on by itself. */
+    isIdle(): boolean {
+        return (
+            this.activeCount() === 0 &&
+            countWorkflowRuns(this.store.db, { states: ['queued', 'running'] }) === 0 &&
+            !this.store.db.query('SELECT 1 FROM chats WHERE autopilot_pending = 1 LIMIT 1').get()
+        );
     }
 
     /** How many runs are queued, running, waiting or blocked. */

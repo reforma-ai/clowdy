@@ -1,5 +1,6 @@
 import { BackendError } from '../errors';
 import { authorizeTunnelWorkspace, type TunnelHost, type TunnelPeer, validateTunnelContext } from './authorization';
+import { foldersForPeer } from './previousAddresses';
 import { MAX_ENSURE_CONTROL } from './wire';
 
 import type { BackendSpaceEnsureResult } from '@clowdy/protocol';
@@ -24,9 +25,11 @@ interface PendingEnsure {
 export interface SpaceEnsureInput {
     spaceId: string;
     spaceName: string;
-    folders: { id: string; name: string; git: { url: string } | null }[];
+    folders: { id: string; name: string; git: { url: string; previous?: string[] } | null }[];
     gitIdentities?: Record<string, 'team' | 'personal'>;
     owner?: boolean;
+    /** The Personal Space of the user who asks. */
+    personal?: boolean;
 }
 
 /** Coordinates `space-ensure` / `space-ensure-result` control rounds over the live workspace tunnel. */
@@ -66,13 +69,15 @@ export class SpaceEnsureCoordinator {
         });
         if (this.host.isStopped() || this.host.getPeer(machineId) !== peer) throw new BackendError('conflict');
         const requestId = crypto.randomUUID();
+        const owner = access.access === 'owner' && input.owner !== false;
         const encoded = JSON.stringify({
             type: 'space-ensure',
             id: requestId,
             spaceId: input.spaceId,
             spaceName: input.spaceName,
-            folders: input.folders,
-            owner: access.access === 'owner' && input.owner !== false,
+            folders: foldersForPeer(peer, input.folders),
+            owner,
+            ...(owner && input.personal && { personal: true }),
             ...(input.gitIdentities && { gitIdentities: input.gitIdentities }),
             backendId: this.host.store.backendId,
             machineId: peer.data.machineId,

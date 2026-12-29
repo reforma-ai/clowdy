@@ -715,6 +715,42 @@ test('POST /v1/machines/:id/spaces/:space/ensure filters provisioning to request
     expect(body.folders.map(item => item.backendFolderId)).toEqual(['fld_b']);
 });
 
+test('ensure gives the Personal Space of the machine owner the personal project there, and no other Space', async () => {
+    const f = await fixture();
+    const directory = (await (await f.call(f.client.token, '/v1/directory')).json()) as {
+        personalOrganizationId?: string;
+    };
+    const teamId = directory.personalOrganizationId ?? f.team.id;
+    const created = await f.call(f.client.token, '/v1/spaces', 'POST', {
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ teamId, name: 'Personal', personal: true }),
+    });
+    const personal = (await created.json()) as { id: string };
+    for (const [id, spaceId] of [
+        ['fld_personal', personal.id],
+        ['fld_plain', f.space.id],
+    ])
+        await f.store.db.write(tx =>
+            tx.execute('INSERT INTO space_folders VALUES ($1,$2,$3,$4,$5)', [id, spaceId, 'Personal', null, Date.now()])
+        );
+    const ensure = (spaceId: string) =>
+        f.call(f.client.token, `/v1/machines/${f.machine.id}/spaces/${spaceId}/ensure`, 'POST');
+
+    const own = await ensure(personal.id);
+    expect([own.status, await own.json()]).toEqual([
+        200,
+        {
+            projectId: f.h.personal.id,
+            folders: [{ id: f.h.personal.folders[0]!.id, backendFolderId: 'fld_personal', name: 'Personal' }],
+        },
+    ]);
+    const plain = await ensure(f.space.id);
+    expect([plain.status, await plain.json()]).toMatchObject([
+        409,
+        { message: 'This folder needs an explicit machine mapping' },
+    ]);
+});
+
 test('BackendDaemonTunnel errors response stream on mid-stream worker error instead of clean EOF', async () => {
     const f = await fixture();
     const { workerStoreFor } = await import('../src/backend/client');

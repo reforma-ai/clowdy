@@ -85,3 +85,31 @@ Implementation and focused verification are complete on the worktree branch. The
 The Linux server tab previously emitted a Stable installer URL for every desktop channel. Select the command from the active desktop channel and keep pairing independent of it. Publish a separate Dev entry point from the same installer source so stale Stable scripts cannot consume the Dev command. Verify the announcement, per-version manifest and archive with the dedicated key before a fresh install. Check both Linux architectures, signature and checksum rejection, and the copyable command for both channels.
 
 **Result** The 69 device settings and About tests, app typecheck, localization build, scoped Biome and shell syntax passed. The public installer dry run verified both signed Dev 5201 architectures, rejected altered manifests and archive content, and exercised the Stable checksum path. The generated Dev entry point installed a healthy `systemd` service on disposable Ubuntu arm64 and retained the Dev release source. Publication through GitHub Pages and a live application check remain pending.
+
+## Release channel of the account
+
+**Task** `CLO-1109`
+
+The release channel is a choice of the person, kept by their account. It replaces the earlier decision that the installed Linux package alone selects the server's channel.
+
+### Decisions
+
+- `releaseChannel` joins `devicePreferences.ts` as `clowdy:devices-release-channel`. The account keeps it like the other preferences and the latest choice wins. The backend does not read the values, so it needs no change for the preference itself.
+- The Release channel row in About stays the one place to choose it. The desktop app applies it to itself through its bridge, and an app of the person writes it to each managed Linux server they own when it is connected.
+- A desktop already on Nightly offers that choice to an account that has none. Stable is the default and is never offered, so it cannot override a Nightly choice.
+- A server keeps the choice in `release-channel` beside `auto-update`, so it outlives upgrades. It switches only when its own signed package carries the key of the other channel (`otherPublicKey` in `RELEASE-SOURCE.json`). A client sends the name of a channel and never a key or an address.
+- `GET` and `POST /v1/server-release-channel` are owner-only. A host that is not a managed server answers `null`, which counts as delivered. A server without the other key refuses and is asked again at its next connection, by when it may have been updated.
+- No downgrade: going back to Stable waits until Stable has a higher version. Automatic updates keeps its meaning, so with it off the choice only decides what a manual check finds.
+- Machines shared by someone else, and machines without an account, keep the channel they were installed with.
+
+### Work
+
+- [x] Server: release source with both keys, persisted choice, routes, policy and package signing in both channels.
+- [x] App: the preference, delivery to this computer and to servers, the About row and the install command.
+- [x] Independent review, docs and changelog.
+
+**Verify** Focused daemon, protocol, release script and app tests, typecheck of the changed packages, Biome, and a rendered About page.
+
+**Result** One commit on the worktree branch (`feat: make the release channel a choice of the account`). Focused app, daemon, protocol and desktop suites and four typechecks passed on a checkout with this change alone. With the real public keys, one server directory found signed Stable 6148, Nightly 6152 and Stable again from the published feeds. An independent review found a switch to Stable during a Nightly download that still installed Nightly, and a stale channel read while the app looks for updates. Both are fixed and tested.
+
+**Open** The number below which automatic updates skip a release that failed or was rolled back is shared by the channels. After a failed Nightly, a server switched to Stable waits for a Stable above that number, while a manual update installs a lower one. A server needs a package with the other key before it can switch, so existing ones take one update on their own channel first. The switch has not run on a live server.

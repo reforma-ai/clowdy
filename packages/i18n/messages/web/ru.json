@@ -227,6 +227,8 @@
     "web_all_spaces": "Все Spaces",
     "web_selected_spaces": "Выбранные Spaces",
     "web_this_organization_has_no_spaces_yet": "В этой Organization пока нет Spaces",
+    "web_create_a_space_or_move_one_here": "Создайте новый или перенесите Space из его настроек",
+    "web_go_to_spaces": "Перейти к Spaces",
     "web_couldn_t_load_the_people_of_this_organization": "Не удалось загрузить участников Organization",
     "web_couldn_t_update_people_refresh_to_check_your_access": "Не удалось обновить участников. Обновите страницу для проверки доступа.",
     "web_loading_people": "Загрузка участников…",

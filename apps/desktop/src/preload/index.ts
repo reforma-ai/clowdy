@@ -102,6 +102,8 @@ const backends: BackendsBridge = {
         ipcRenderer.on(BACKEND_CHANNELS.remoteDevicesPausedChanged, handler);
         return () => void ipcRenderer.removeListener(BACKEND_CHANNELS.remoteDevicesPausedChanged, handler);
     },
+    workPlace: () => invokePlain(BACKEND_CHANNELS.workPlace),
+    setWorkPlace: place => invokePlain(BACKEND_CHANNELS.setWorkPlace, place),
     onWorkspaceStatus: listener => {
         const handler = (_event: unknown, value: unknown) => {
             if (

@@ -198,12 +198,14 @@ import type {
     QuestionNoteInput,
     QueuedMessage,
     QueuedMessageMode,
+    ReleaseChannel,
     ReplyReference,
     RootSnapshot,
     Run,
     RunId,
     ServerInfo,
     ServerList,
+    ServerReleaseChannel,
     SkillCatalog,
     SleepMode,
     SshKeySetup,
@@ -358,6 +360,7 @@ function userBody(item: QueuedMessage): StreamItemBody {
         ...(item.reply && { reply: item.reply }),
         ...(item.attachments && { attachments: item.attachments }),
         ...(item.annotations && { annotations: item.annotations }),
+        ...(item.quotes && { quotes: item.quotes }),
         ...(item.from && { from: item.from }),
     };
 }
@@ -672,6 +675,7 @@ export class FixtureTransport implements Transport {
                         engine,
                         status,
                         awaitingUser,
+                        autoAnswer,
                         finishedAt,
                         workPlan,
                     }) => ({
@@ -685,6 +689,7 @@ export class FixtureTransport implements Transport {
                         engine,
                         status,
                         awaitingUser,
+                        autoAnswer,
                         finishedAt,
                         ...(keepWorkPlanIds.has(id) && workPlan && { workPlan }),
                     })
@@ -3494,6 +3499,17 @@ export class FixtureTransport implements Transport {
         return link;
     }
 
+    #releaseChannel: ReleaseChannel = 'stable';
+
+    async getServerReleaseChannel(): Promise<ServerReleaseChannel | null> {
+        return { channel: this.#releaseChannel };
+    }
+
+    async setServerReleaseChannel(channel: ReleaseChannel): Promise<ServerReleaseChannel | null> {
+        this.#releaseChannel = channel;
+        return this.getServerReleaseChannel();
+    }
+
     #archiveRetention: ArchiveRetention = DEFAULT_ARCHIVE_RETENTION;
 
     async getArchiveRetention(): Promise<ArchiveRetentionSettings> {
@@ -4740,7 +4756,8 @@ export class FixtureTransport implements Transport {
                     command.annotations,
                     command.annotationRevision,
                     command.sessionHandoff,
-                    command.queueAfter
+                    command.queueAfter,
+                    command.quotes
                 );
             case 'chat.removeQueued':
                 return this.#removeQueued(command.chatId, command.itemId, command.keepFiles === true);
@@ -4758,7 +4775,8 @@ export class FixtureTransport implements Transport {
                     command.itemId,
                     command.text,
                     command.attachmentIds ?? [],
-                    command.reply
+                    command.reply,
+                    command.quotes
                 );
 
             case 'task.location.add':
@@ -4916,6 +4934,8 @@ export class FixtureTransport implements Transport {
                 if (item.body.autoAnswerAt !== undefined) {
                     const { autoAnswerAt: _autoAnswerAt, ...rest } = item.body;
                     this.#saveItem(run, { ...item, body: rest });
+                    delete run.autoAnswer;
+                    this.#saveRun(run);
                 }
                 return ok({ runId: command.runId });
             }
@@ -5065,6 +5085,9 @@ export class FixtureTransport implements Transport {
                     this.#emit(project.id, { type: 'settings.worktreeStart.changed', value: command.value })
                 );
                 return ok({ value: command.value });
+            case 'settings.setLocalWork':
+                if (!command.enabled) this.#terminals.list().forEach(({ id }) => this.#terminals.close(id));
+                return ok({ enabled: command.enabled });
             case 'settings.setAutopilotProfiles':
                 this.#autopilotProfiles = normalizeAutopilotProfiles(structuredClone(command.profiles));
                 data.projects.forEach(project =>
@@ -5423,7 +5446,8 @@ export class FixtureTransport implements Transport {
         annotations: import('@clowdy/protocol').BrowserAnnotation[] = [],
         annotationRevision?: number,
         sessionHandoff?: Extract<CommandInput, { type: 'chat.send' }>['sessionHandoff'],
-        queueAfter?: readonly string[]
+        queueAfter?: readonly string[],
+        quotes: import('@clowdy/protocol').QuoteReference[] = []
     ): Outcome {
         const data = this.#data;
         const chat = data.chats.find(candidate => candidate.id === chatId);
@@ -5443,7 +5467,8 @@ export class FixtureTransport implements Transport {
                 return fail('unavailable', 'The selected provider is unavailable');
         }
 
-        if (!text && attachmentIds.length === 0 && !annotations.length) return fail('invalid', 'The message is empty');
+        if (!text && attachmentIds.length === 0 && !annotations.length && !quotes.length)
+            return fail('invalid', 'The message is empty');
         const annotationKey = JSON.stringify([chat.projectId, chatId]);
         const annotationState = this.#annotationDraftStates.get(annotationKey) ?? { revision: 0, annotations: [] };
         if (
@@ -5484,6 +5509,7 @@ export class FixtureTransport implements Transport {
                 ...(reply && { reply }),
                 ...(attachments.length > 0 && { attachments }),
                 ...(annotations.length && { annotations }),
+                ...(quotes.length && { quotes }),
                 content: text,
                 createdAt: Date.now(),
             };
@@ -5551,6 +5577,7 @@ export class FixtureTransport implements Transport {
             ...(reply && { reply }),
             ...(attachments.length > 0 && { attachments }),
             ...(annotations.length && { annotations }),
+            ...(quotes.length && { quotes }),
         });
 
         return ok({ chatId: chat.id, runId: run.id });
@@ -5675,7 +5702,8 @@ export class FixtureTransport implements Transport {
         itemId: string,
         rawText: string,
         attachmentIds: string[],
-        reply?: ReplyReference
+        reply?: ReplyReference,
+        quotes?: import('@clowdy/protocol').QuoteReference[]
     ): Outcome {
         const data = this.#data;
         const chat = data.chats.find(candidate => candidate.id === chatId);
@@ -5695,7 +5723,8 @@ export class FixtureTransport implements Transport {
 
         if (!isTerminalRunStatus(run.status)) return fail('conflict', 'Stop the agent to edit this message');
 
-        if (!rawText.trim() && attachmentIds.length === 0) return fail('invalid', 'The message is empty');
+        if (!rawText.trim() && attachmentIds.length === 0 && !quotes?.length)
+            return fail('invalid', 'The message is empty');
 
         const dropped = items.filter(item => item.seq >= edited.seq);
         const droppedFiles = new Set(
@@ -5766,7 +5795,18 @@ export class FixtureTransport implements Transport {
         if (chat.forkedFrom && chat.forkedFrom.atSeq >= edited.seq)
             chat.forkedFrom = { ...chat.forkedFrom, atSeq: edited.seq - 1 };
 
-        return this.#sendMessage(chat.id, rawText, attachmentIds, 'queue', reply);
+        return this.#sendMessage(
+            chat.id,
+            rawText,
+            attachmentIds,
+            'queue',
+            reply,
+            [],
+            undefined,
+            undefined,
+            undefined,
+            quotes
+        );
     }
 
     /** A turn of a chat's orchestrator: the message that starts it, a canned reply, and the end of the turn, after which the queue gives the next one. */
@@ -6247,6 +6287,7 @@ export class FixtureTransport implements Transport {
         run.statusReason = undefined;
         // A run that ended has nothing open in the background: stopping it ends that work too.
         delete run.background;
+        delete run.autoAnswer;
         run.finishedAt = Date.now();
         this.#saveRun(run);
 

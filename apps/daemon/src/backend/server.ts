@@ -234,7 +234,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     )
                         throw new BackendError('too_large');
                     const socketIp = server.requestIP(request)?.address;
-                    const peer = ratePeer(peerAddress(request, socketIp, trustProxy));
+                    const clientAddress = peerAddress(request, socketIp, trustProxy);
+                    const peer = ratePeer(clientAddress);
                     const credentialRoute = isCredentialRateLimitedRoute(request.method, ratePath);
                     if (credentialRoute) browserAuth.limiter.consume(`peer:${peer}`, AUTH_RATE_PEER_LIMIT);
                     // A start needs no session and keeps a row for ten minutes: far fewer per peer than other routes.
@@ -257,7 +258,11 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     const trustedProxy = trustProxy && isLoopbackAddress(socketIp);
                     if (web && url.pathname.startsWith('/auth/')) {
                         if (!hostAllowed(request.headers.get('host'))) throw new BackendError('forbidden');
-                        const response = await browserAuth.respond(request, trustedProxy);
+                        const response = await browserAuth.respond(
+                            request,
+                            trustedProxy,
+                            clientAddress === 'unknown' ? undefined : clientAddress
+                        );
                         if (request.method !== 'GET') tunnel.sweep();
                         return response;
                     }

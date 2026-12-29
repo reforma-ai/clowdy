@@ -6,7 +6,7 @@ import * as m from '@clowdy/i18n/messages';
 import { MAX_ATTACHMENT_BYTES, ROUTES } from '@clowdy/protocol';
 import { app, BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 
-import { BACKEND_CHANNELS, type BackendsBridge } from '../shared/backends';
+import { BACKEND_CHANNELS, type BackendsBridge, WORK_PLACES, type WorkPlace } from '../shared/backends';
 import {
     type ClipboardFile,
     type DesktopBridge,
@@ -147,6 +147,7 @@ export interface IpcActions {
     /** The collaboration backends; each call checks what the page sent. Absent: the bridge has no `backends`. */
     backends?: BackendsBridge;
     remoteDeviceConnections?: { paused: () => boolean; setPaused: (paused: boolean) => void };
+    workPlace?: { read: () => WorkPlace; set: (place: WorkPlace) => void };
     /** Dictation on this computer; each call checks what the page sent. Absent: the bridge's `speech` calls fail. */
     speech?: { service: SpeechIpcService; requestMicrophone: () => Promise<MicrophoneAccess> };
     /** Optional override for local hardware/OS specs (used in tests). */
@@ -177,6 +178,7 @@ export function registerIpc(
         remote,
         backends,
         remoteDeviceConnections,
+        workPlace,
         speech,
         readComputerInfo = defaultReadComputerInfo,
         mcpOAuth,
@@ -624,6 +626,19 @@ export function registerIpc(
             assertTrustedSender(event, trustedOrigin);
             if (typeof paused !== 'boolean') throw new Error('Invalid remote device setting');
             remoteDeviceConnections.setPaused(paused);
+        });
+    }
+
+    if (workPlace) {
+        ipcMain.handle(BACKEND_CHANNELS.workPlace, event => {
+            assertTrustedSender(event, trustedOrigin);
+            return workPlace.read();
+        });
+        ipcMain.handle(BACKEND_CHANNELS.setWorkPlace, (event, value: unknown) => {
+            assertTrustedSender(event, trustedOrigin);
+            const place = WORK_PLACES.find(known => known === value);
+            if (!place) throw new Error('Invalid work place');
+            workPlace.set(place);
         });
     }
 

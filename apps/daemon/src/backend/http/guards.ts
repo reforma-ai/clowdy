@@ -54,7 +54,7 @@ export function isLocalPeer(address: string | undefined, interfaces = networkInt
 export const hasForwardedHeaders = (request: Request): boolean =>
     FORWARDED_HEADERS.some(name => request.headers.has(name));
 
-function forwardedClientIp(request: Request): string | undefined {
+export function forwardedClientIp(request: Request): string | undefined {
     const header = request.headers.get('x-forwarded-for');
     if (!header) return undefined;
     const parts = header.split(',');

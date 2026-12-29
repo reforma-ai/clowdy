@@ -48,8 +48,12 @@ test.each([undefined, 'dev'] as const)(
         const privateKey = keys.privateKey.export({ type: 'pkcs8', format: 'pem' }).toString();
         const publicKey = keys.publicKey.export({ type: 'spki', format: 'pem' }).toString();
         const repo = 'fixture/clowdy';
-        const x64 = packageBytes('x64', 3, undefined, { repo, publicKey, ...(channel ? { channel } : {}) });
-        const arm64 = packageBytes('arm64', 3, undefined, { repo, publicKey, ...(channel ? { channel } : {}) });
+        const otherPublicKey = generateKeyPairSync('ed25519')
+            .publicKey.export({ type: 'spki', format: 'pem' })
+            .toString();
+        const source: ReleaseSource = { repo, publicKey, otherPublicKey, ...(channel ? { channel } : {}) };
+        const x64 = packageBytes('x64', 3, undefined, source);
+        const arm64 = packageBytes('arm64', 3, undefined, source);
         const xname = 'clowdy-server-42-linux-x64.tar.gz';
         const aname = 'clowdy-server-42-linux-arm64.tar.gz';
         writeFileSync(path.join(dir, xname), x64);
@@ -66,11 +70,18 @@ test.each([undefined, 'dev'] as const)(
             })
         );
         const expected = [xname, aname, 'server-manifest-42.json'].map(name => path.join(dir, name));
-        expect(await signServers(dir, 42, 3, privateKey, publicKey, repo, channel)).toEqual(expected);
-        expect(await openServers(dir, publicKey, 42, 3, repo, channel)).toEqual(expected);
+        expect(await signServers(dir, 42, 3, privateKey, publicKey, source)).toEqual(expected);
+        expect(await openServers(dir, publicKey, 42, 3, source)).toEqual(expected);
         expect(JSON.parse(readFileSync(expected[2], 'utf8')).signature).toBeTruthy();
-        await expect(openServers(dir, publicKey, 42, 3, 'different/clowdy', channel)).rejects.toThrow();
-        await expect(openServers(dir, publicKey, 42, 3, repo, channel ? undefined : 'dev')).rejects.toThrow();
+        for (const different of [
+            { repo: 'different/clowdy' },
+            { channel: channel ? undefined : ('dev' as const) },
+            { otherPublicKey: undefined },
+            { otherPublicKey: publicKey },
+        ])
+            await expect(openServers(dir, publicKey, 42, 3, { ...source, ...different })).rejects.toThrow(
+                'different release source'
+            );
         writeFileSync(path.join(dir, aname), Buffer.from('bad'));
         await expect(openServers(dir, publicKey, 42, 3)).rejects.toThrow();
     }

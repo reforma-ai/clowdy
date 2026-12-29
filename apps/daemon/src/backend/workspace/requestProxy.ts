@@ -19,6 +19,7 @@ import {
     type TunnelPeer,
     validateTunnelContext,
 } from './authorization';
+import { foldersForPeer } from './previousAddresses';
 import {
     BROWSER_WINDOW,
     CHUNK,
@@ -37,6 +38,7 @@ import {
     requestWindow,
 } from './wire';
 
+import type { WorkerSpaceFolderAttachRequest, WorkerSpaceFolderPlaceRequest } from '@clowdy/protocol';
 import type { BackendMachines } from '../machines';
 import type { LiveRequestAuthority } from './executionGrants';
 
@@ -45,6 +47,14 @@ const DEADLINE_MARGIN_MS = 2000;
 const MAX_IDLE_SECONDS = 250;
 const MAX_STREAM_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const NO_BODY = new Set([204, 205, 304]);
+
+/** The operations with the folders of a Space, whose repositories may have former addresses. */
+const FOLDER_OPERATIONS: ReadonlySet<string> = new Set(['space-folders-place', 'space-folders-attach']);
+
+function folderBodyForPeer(peer: TunnelPeer, canonical: string): string {
+    const body = JSON.parse(canonical) as WorkerSpaceFolderPlaceRequest | WorkerSpaceFolderAttachRequest;
+    return JSON.stringify({ ...body, folders: foldersForPeer(peer, body.folders) });
+}
 
 interface PendingRequest {
     policy: BackendMachines;
@@ -294,7 +304,11 @@ export class TunnelRequestProxy {
                             };
                         }
                     }
-                    body = new Response(checked.canonical).body;
+                    body = new Response(
+                        FOLDER_OPERATIONS.has(route.operation)
+                            ? folderBodyForPeer(peer, checked.canonical)
+                            : checked.canonical
+                    ).body;
                 }
                 const pending = this.requests.get(requestId);
                 if (!pending) return;

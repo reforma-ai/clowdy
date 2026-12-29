@@ -62,7 +62,8 @@ export const Outlet = observer(function Outlet() {
         if (!emptyOrganization && root.cloudOnly && store && connection?.user && isConnected(connection)) {
             const directory = store.directories.get(connection.id);
             if (!directory) return <ScreenLoader label={m.desktop_connecting_to_devices()} />;
-            if (!directory.machinesError && directory.machines.length === 0) return <FirstDevice store={store} />;
+            if (!directory.machinesError && root.machinesExceptThis(connection).length === 0)
+                return <FirstDevice store={store} />;
         }
         return <NoProject />;
     }

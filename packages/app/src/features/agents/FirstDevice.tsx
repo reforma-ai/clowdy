@@ -38,9 +38,7 @@ export const FirstDevice = observer(function FirstDevice({
     const connection = space ? store.connectionOfBackend(space.backendId) : store.activeRemote;
     const candidates =
         space && connection
-            ? (store.directories
-                  .get(connection.id)
-                  ?.machines.filter(machine => machine.workspace?.access === 'owner') ?? [])
+            ? root.machinesExceptThis(connection).filter(machine => machine.workspace?.access === 'owner')
             : [];
 
     useEffect(() => {

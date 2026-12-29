@@ -51,7 +51,7 @@ Open Clowdy, install or sign in to a supported agent, add a Space with your proj
 
 On Desktop, **Continue without signing in** opens a local workspace for your folders and configured agents (awaiting release integration). Sign in for tasks, shared memory, sync and collaboration. To use an existing local Space with your account, open its settings and choose **Connect**. The folders and chats already on the device stay with that Space.
 
-The **Release channel** setting in **About** lets you choose Stable or daily Nightly updates from `next`. Compatible desktop updates apply on relaunch (awaiting release integration).
+The **Release channel** setting in **About** lets you choose Stable or daily Nightly updates from `next`. The choice belongs to your account: your other desktop apps and the managed Linux servers you own follow it. Compatible desktop updates apply on relaunch (awaiting release integration).
 
 ## What makes Clowdy different
 
@@ -133,9 +133,9 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 A monorepo, frontend and backend in separate repositories, or a dozen unrelated projects: organize them the way you actually work.
 
 - **Spaces:** Group related conversations, tasks, documents and repositories. Switch projects without interrupting agents already at work.
-- **Folders:** Add, clone, remove or reorder folders together in the space's folder editor. Manage each repository's branches and worktrees independently.
+- **Folders:** Add, clone, remove or reorder folders together in the space's folder editor. Manage each repository's branches and worktrees independently. When a repository moves, an Organization administrator changes its address once and everyone's clones follow (awaiting integration).
 - **Delete or hide a Space (awaiting integration):** Deleting erases a Space with its tasks, attachments, notes and settings for everyone, after you type its name. Chats and files stay on each device. Hiding only takes a Space out of the sidebar and menus of one device.
-- **Shared Spaces on a new device (awaiting integration):** Open the Space and start working. Clowdy links the folders it finds on this computer and prepares a place for each of the others, which stay yellow in the sidebar until they have files. In **Edit folders** you choose this computer or an enrolled device, locate a folder that is somewhere else, and clone the missing repositories in the background. New users can learn how Spaces work and create their first one from Personal.
+- **Shared Spaces on a new device (awaiting integration):** Open the Space and start working. Clowdy links the folders it finds on this computer and prepares a place for each of the others, which stay grey in the sidebar until they have files, or in one row when you have the Space on another device. In **Edit folders** you choose this computer or an enrolled device, locate a folder that is somewhere else, and clone the missing repositories in the background. New users can learn how Spaces work and create their first one from Personal.
 - **Commands and links:** Keep commands, preview servers, and links for a repository. Add scripts from `package.json` in Info and configure commands to ask for arguments before starting.
 - **Worktree groups:** Chats are grouped by the folder and worktree they run in. Select a group heading to see its path, open Files or Terminal, browse archived chats, and manage that checkout even if it has no active chats. The worktree menu can save a custom name for the sidebar on this device (awaiting integration). Use the chevron to fold the group. By default, the side panel remembers whether it's open and which tab you're using for each checkout. Leave Files open in one worktree and Changes in another, or remember the panel by Space, by chat or across the app.
 - **Worktree setup and cleanup:** When Clowdy creates a worktree, it can copy local files such as `.env` and run setup commands such as `bun install`. Share these defaults in your repository. Remove worktrees from Settings or let Clowdy clean them up once their changes are merged, their checkouts are clean, and their chats have been archived long enough. [Configure worktree setup](./docs/worktree-setup.md).
@@ -213,7 +213,7 @@ The web version works on a phone too (awaiting integration): swipe with two fing
 
 A Linux device connected through Cloud can log in to your servers and sign commits with the SSH keys of your Mac, without having them (awaiting integration). The keys stay in Secretive, 1Password, your SSH agent or `~/.ssh`, and your Mac asks you before it signs. Switch it on under **SSH keys from this Mac** in Settings → Security.
 
-In **Settings → Cloud & Devices**, turn off **Connect to remote devices** to pause outgoing device connections on this desktop and keep your saved devices for later.
+**Where you work** in **Settings → Cloud & Devices** says which devices the desktop app uses: this computer and other devices, only this computer, or only other devices (awaiting integration). **Only this computer** pauses the other devices and keeps them saved. **Only other devices** hides this computer and runs nothing on it, as in the web version. Its chats and folders stay and come back when you switch back.
 
 **Remote control (preview):** Approve each new browser or desktop session once for all your enrolled machines with Remote access enabled. Approve the first session from an enrolled machine. For later sessions, enter the number shown by the new client in Clowdy on a trusted device. Review sign-ins and revoke remote access in **Account → Active sessions**.
 

@@ -1188,8 +1188,41 @@
     "desktop_connections_revoke_access": "Revoke access",
     "desktop_connections_remote_device": "Remote device",
     "desktop_connections_remote_machines": "Remote devices",
-    "desktop_connections_connect_to_remote_devices": "Connect to remote devices",
-    "desktop_connections_connect_to_remote_devices_description": "Use Cloud and SSH devices from this app. Turn off to work locally and keep your saved devices",
+    "desktop_work_place_title": "Where you work",
+    "desktop_work_place_description": "The devices this app shows and runs agents on",
+    "desktop_work_place_all": "This computer and other devices",
+    "desktop_work_place_local": "Only this computer",
+    "desktop_work_place_local_description": "Your other devices stay saved",
+    "desktop_work_place_remote": "Only other devices",
+    "desktop_work_place_remote_description": "This computer is hidden, its chats and folders stay",
+    "desktop_work_place_agent_working": "An agent is working on this computer",
+    "desktop_work_place_failed": "Couldn't change where you work",
+    "desktop_work_place_confirm_title": "Work only on other devices?",
+    "desktop_work_place_confirm": "Switch",
+    "desktop_work_place_ends_remote_access": "Remote access to this computer will turn off until you turn it on again.",
+    "desktop_work_place_keeps_chats": "Chats and folders on this computer stay and come back when you switch back.",
+    "desktop_work_place_confirm_back_title": "Work on this computer again?",
+    "desktop_work_place_loses_edits": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Unsaved edits in one file will be lost.",
+                "category=*": "Unsaved edits in {count} files will be lost."
+            }
+        }
+    ],
+    "desktop_personal_space_update_device": "Update Clowdy on {device} to use your Personal Space there",
+    "desktop_work_place_closes_terminals": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "One running terminal or dev server will be closed.",
+                "category=*": "{count} running terminals and dev servers will be closed."
+            }
+        }
+    ],
     "desktop_connections_remote_devices_paused": "Remote device connections are paused",
     "desktop_connections_connect_machine": "Connect device",
     "desktop_connections_connect_to_a_machine": "Connect to a device",
@@ -1427,6 +1460,7 @@
     "desktop_connections_couldn_t_open_the_file_in_the_browser": "Couldn’t open the file in the browser",
     "desktop_connections_can_t_reach_the_backend": "Can't reach the backend",
     "desktop_connections_the_backend_does_not_know_it": "The backend does not know it",
+    "desktop_connections_the_backend_connection_is_busy": "The backend connection is busy, try again",
     "desktop_connections_places_of_a_shared_space_are_set_by_the_machines_that_work_on_it": "Places of a shared Space are set by the devices that work on it",
     "desktop_connections_this_computer_is_not_connected_to_the_backend_of_this_space": "This computer is not connected to the backend of this Space",
     "desktop_connections_couldn_t_start": "Couldn't start",
@@ -3178,6 +3212,16 @@
     "desktop_activity_text_truncated_count": "Truncated ({count} characters total)",
     "desktop_activity_text_truncated": "Truncated",
     "desktop_shell_search_code": "Searching code",
+    "desktop_shell_repeated": [
+        {
+            "declarations": ["input action", "input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{action} {count} time",
+                "category=*": "{action} {count} times"
+            }
+        }
+    ],
     "desktop_shell_explore_code": "Exploring code",
     "desktop_shell_git_stat": "Git diff summary",
     "desktop_shell_git_check": "Git whitespace check",
@@ -3787,7 +3831,6 @@
     "desktop_conversation_sync_space_to_use_remote_devices": "Sign in to {backend} so remote devices can track tasks for this Space",
     "desktop_task_changed_meanwhile": "This task changed meanwhile, so the change was not saved",
     "desktop_space_label_exists": "The Space already has a label named {name}",
-    "desktop_conversation_personal_space_local_only": "Personal Space runs on this computer only",
     "desktop_autopilot_manual": "Manual",
     "desktop_autopilot_safe": "Copilot",
     "desktop_autopilot_full": "Autopilot",
@@ -3903,6 +3946,16 @@
     "desktop_autopilot_run_tests": "Run tests",
     "desktop_autopilot_run_tests_description": "Allow and prefer tests and checks for meaningful changes",
     "desktop_autopilot_summary_no_tests": "prefers skipping tests",
+    "desktop_autopilot_continue_tasks": "Continue open tasks",
+    "desktop_autopilot_continue_tasks_description": "Keep going when linked tasks are still open",
+    "desktop_autopilot_ci_wake": "Wake on CI",
+    "desktop_autopilot_ci_wake_description": "Notify the agent when CI finishes",
+    "desktop_autopilot_ci_wake_off": "Off",
+    "desktop_autopilot_ci_wake_off_description": "Update the CI card only",
+    "desktop_autopilot_ci_wake_failures": "Failures only",
+    "desktop_autopilot_ci_wake_failures_description": "Wake the agent when checks fail",
+    "desktop_autopilot_ci_wake_all": "All results",
+    "desktop_autopilot_ci_wake_all_description": "Wake on PR pass or fail and push failures",
     "desktop_autopilot_merge_protected_off": "Main worktree is on {branch}; if it is protected, commits stay on your branch",
     "desktop_autopilot_merge_protected_safe": "Main worktree is on {branch}; if it is protected, opens a Pull Request instead",
     "desktop_autopilot_merge_protected_full": "Main worktree is on {branch}; if it is protected, opens and merges a Pull Request instead",
@@ -4086,6 +4139,7 @@
     "desktop_connections_could_not_read_release_channel": "Couldn’t read the release channel",
     "desktop_settings_release_channel": "Release channel",
     "desktop_settings_release_channel_description": "Updates apply when Clowdy restarts. Stable may wait until it catches up with Nightly",
+    "desktop_settings_release_channel_shared_description": "The same on all your devices, Linux servers included. Updates apply when Clowdy restarts. Stable may wait until it catches up with Nightly.",
     "desktop_connections_server_versions": "Installed {current}, available {available}",
     "desktop_connections_server_operation": "Update {version}: {status}",
     "desktop_connections_waits_for_sync": "This is still being saved. Try again once you're back online",
@@ -4096,9 +4150,9 @@
     "desktop_connections_copy_text": "Copy text",
     "desktop_connections_gate_title": "Sign in to Clowdy",
     "desktop_connections_gate_caption": "Your tasks, Spaces and devices, together everywhere",
-    "desktop_connections_gate_hint": "Sign-in opens in your browser",
+    "desktop_connections_gate_or": "or",
     "desktop_connections_gate_continue_locally": "Continue without signing in",
-    "desktop_connections_gate_local_limits": "Open folders and chat with your configured agents. Sign in for tasks, shared memory, sync and collaboration.",
+    "desktop_connections_gate_local_limits": "Folders and chats work without an account. Tasks, shared memory and remote devices don't.",
     "desktop_connections_gate_server": "Use another server",
     "desktop_connections_gate_server_hint": "The address of a Clowdy server you or your team host",
     "desktop_connections_gate_reading_failed": "Couldn't read your connections",
@@ -4207,6 +4261,26 @@
     "desktop_space_folders_used_by_other": "Used by another Space",
     "desktop_space_folders_fix": "Fix",
     "desktop_space_folders_change": "Change folder…",
+    "desktop_space_folders_change_repository": "Change repository…",
+    "desktop_space_folders_repository_title": "Change repository of {name}",
+    "desktop_space_folders_repository_hint": "Clones on everyone's devices switch to the new address when they open this Space. Files and branches stay as they are.",
+    "desktop_space_folders_repository_submit": "Change repository",
+    "desktop_space_folders_repository_changed": "Repository changed",
+    "desktop_space_folders_repository_failed": "Couldn't change the repository in {names}",
+    "desktop_space_folders_repository_switched": "New repository address: {names}",
+    "desktop_space_folders_repository_switch_failed": "Couldn't switch {names} to the new repository address",
+    "desktop_space_folders_repository_changed_meanwhile": "Already changed to {url}. Check the address and try again.",
+    "desktop_space_folders_repository_unread": "Couldn't check {names}, so nothing changes there",
+    "desktop_space_folders_repository_others": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Also change it in {count} other Space",
+                "category=*": "Also change it in {count} other Spaces"
+            }
+        }
+    ],
     "desktop_space_folders_choose_folder": "Choose folder…",
     "desktop_space_folders_clone_again": "Clone again",
     "desktop_space_folders_agents_working": "Agents are working here",
@@ -4217,24 +4291,21 @@
     "desktop_space_folders_has_files": "This folder has other files",
     "desktop_space_folders_move_aside": "Move files aside and clone",
     "desktop_space_folders_not_on_device": "Not on this device",
-    "desktop_space_folders_clone_all": "Clone all",
-    "desktop_space_folders_cloning": "Cloning repositories",
-    "desktop_space_folders_cloning_count": "{done} of {total} done",
     "desktop_space_folders_clone_failed": "Couldn’t clone {name}",
-    "desktop_space_folders_placing": "Setting up folders",
-    "desktop_space_folders_place_failed": "Couldn’t set up the folders of this Space",
-    "desktop_space_folders_open_setup": "{name}, needs setup. Open folders",
-    "desktop_space_folders_open_cloning": "{name}, cloning. Open folders",
-    "desktop_space_folders_cloned": [
+    "desktop_space_folders_away": [
         {
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "{count} repository cloned",
-                "category=*": "{count} repositories cloned"
+                "category=one": "{count} folder not on this device",
+                "category=*": "{count} folders not on this device"
             }
         }
     ],
+    "desktop_space_folders_placing": "Setting up folders",
+    "desktop_space_folders_place_failed": "Couldn’t set up the folders of this Space",
+    "desktop_space_folders_open_setup": "{name}, needs setup. Open folders",
+    "desktop_space_folders_open_cloning": "{name}, cloning. Open folders",
     "desktop_space_folders_moved_to": "The other files are in {path}",
     "desktop_space_folders_starts_without_clone": "Can’t clone: other files here",
     "desktop_space_folders_unpaired": "This computer isn’t connected to your account yet",

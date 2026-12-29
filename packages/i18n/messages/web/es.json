@@ -225,6 +225,8 @@
     "web_all_spaces": "Todos los Spaces",
     "web_selected_spaces": "Spaces seleccionados",
     "web_this_organization_has_no_spaces_yet": "Esta Organization aún no tiene Spaces",
+    "web_create_a_space_or_move_one_here": "Crea uno o mueve un Space aquí desde su configuración",
+    "web_go_to_spaces": "Ir a Spaces",
     "web_couldn_t_load_the_people_of_this_organization": "No se pudo cargar la lista de miembros de esta Organization",
     "web_couldn_t_update_people_refresh_to_check_your_access": "No se pudieron guardar los cambios en los miembros. Actualiza la página para comprobar tus permisos.",
     "web_loading_people": "Cargando miembros…",

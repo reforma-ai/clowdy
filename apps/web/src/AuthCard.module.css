@@ -9,8 +9,127 @@
     --auth-figure: var(--color-secondary-800);
 }
 
+.link {
+    font: inherit;
+    color: inherit;
+    text-decoration: underline;
+}
+
+.forgot {
+    @ruleset typography-text-md;
+    justify-self: end;
+    color: var(--color-secondary-muted-text);
+}
+
+/* A link or a button inside a caption line. */
+.captionLink {
+    font: inherit;
+    padding: 0;
+    border: 0;
+    background: none;
+    color: var(--color-secondary-muted-text);
+    text-decoration: underline;
+    cursor: pointer;
+    transition: color var(--transition-duration);
+}
+
+.link:hover,
+.captionLink:hover,
+.forgot:hover {
+    color: var(--color-text);
+}
+
+.form {
+    display: grid;
+    gap: var(--spacing-20);
+}
+
 .field {
     position: relative;
     display: grid;
     gap: var(--spacing-sm);
+}
+
+/* Room for the error line under the field, which sits out of the flow as in Reforma. */
+.fieldWithError {
+    margin-bottom: var(--spacing-16);
+}
+
+.fieldError {
+    @ruleset typography-text-sm;
+    position: absolute;
+    top: 100%;
+    margin-top: var(--spacing-8);
+    color: var(--color-danger);
+}
+
+/* An error that is not about one field. */
+.formError {
+    @ruleset typography-text-lg;
+    color: var(--color-danger);
+}
+
+.social {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(0, 1fr);
+    gap: var(--spacing-12);
+}
+
+.providerIcon {
+    width: 18px;
+    height: 18px;
+    object-fit: contain;
+}
+
+:global(html.dark) .providerIcon[data-provider='github'] {
+    filter: invert(1);
+}
+
+.actions {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-12);
+}
+
+.accountCard {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-md);
+    width: 100%;
+    min-height: var(--spacing-56);
+    padding: var(--spacing-8) var(--spacing-16) var(--spacing-8) var(--spacing-8);
+    border: 1px solid var(--color-secondary-border);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background: transparent;
+}
+
+.accountMeta {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    flex: 1;
+    min-width: 0;
+}
+
+.accountName {
+    @ruleset typography-button-lg;
+    font-weight: 500;
+    color: var(--color-text);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.facts {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--spacing-xs) var(--spacing-lg);
+    margin: 0;
+}
+
+.facts dd {
+    margin: 0;
+    overflow-wrap: anywhere;
 }

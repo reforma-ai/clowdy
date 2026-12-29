@@ -4,6 +4,8 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitButton } from '@clowdy/components/SplitButton';
 import * as m from '@clowdy/i18n/messages';
 
+import { LinkButton } from '../../../shared/LinkButton';
+
 import type { ReactNode } from 'react';
 
 export interface InstallActionsProps {
@@ -98,9 +100,7 @@ export function InstallActions({
 
     return (
         <>
-            <Button variant="bordered" size="sm" href={installGuide} target="_blank" rel="noreferrer">
-                {m.desktop_provider_guide_open()}
-            </Button>
+            <LinkButton href={installGuide}>{m.desktop_provider_guide_open()}</LinkButton>
             <Button variant="bordered" size="sm" isPending={isChecking} spinnerPlacement="start" onPress={onCheckAgain}>
                 {m.desktop_connections_check_again()}
             </Button>

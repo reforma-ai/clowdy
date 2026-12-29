@@ -192,6 +192,7 @@ const HiddenFoldersList = observer(function HiddenFoldersList({
                             <ChatStatus
                                 run={entry.run}
                                 threads={entry.threads}
+                                threadsAutoAnswer={entry.threadsAutoAnswer}
                                 agentsInside={entry.agentsInside}
                                 unread={entry.unread}
                                 showWorkProgress={showWorkProgress}

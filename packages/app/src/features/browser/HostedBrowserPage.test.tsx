@@ -355,6 +355,8 @@ it('installs a missing browser once the user asks and then opens the same addres
         install.click();
         install.click();
     });
+    // The dialog's code loads in real time, which the fake clock does not wait for.
+    await act(async () => vi.dynamicImportSettled());
     await wait(5000);
     expect(device.install).toHaveBeenCalledTimes(1);
     expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Fetching');

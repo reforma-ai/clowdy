@@ -221,6 +221,34 @@ describe('Hidden folders in sidebar', () => {
         expect(rowKeys()).toContain(infraHeader);
     });
 
+    it('keeps hidden folders of the new chat picker in a submenu, also when all are hidden', async () => {
+        await mount();
+        await draw(() => {
+            ui().openDraft();
+            store.setFolderHidden(FIXTURE_PROJECT_ID, store.daemons.primaryId, INFRA.id, true);
+        });
+        const menu = (label: string) =>
+            document.body.querySelector<HTMLElement>(`[role="menu"][aria-label="${label}"]`);
+        const keysIn = (label: string) =>
+            [...(menu(label)?.querySelectorAll('[data-key]') ?? [])].map(item => item.getAttribute('data-key'));
+        const openPicker = async () => press(container.querySelector<HTMLElement>('button[aria-label^="Folder: "]')!);
+
+        await openPicker();
+        expect(keysIn(m.desktop_conversation_folders())).toContain(API.id);
+        expect(keysIn(m.desktop_conversation_folders())).not.toContain(INFRA.id);
+        await press(menu(m.desktop_conversation_folders())!.querySelector('[data-key="@hidden-folders"]')!);
+        await vi.waitFor(() => expect(keysIn(m.desktop_space_hidden_folders())).toEqual([INFRA.id]));
+        await press(menu(m.desktop_space_hidden_folders())!.querySelector(`[data-key="${INFRA.id}"]`)!);
+        expect(ui().draftFolderId).toBe(INFRA.id);
+
+        await draw(() => {
+            for (const { id } of store.projectState(FIXTURE_PROJECT_ID)!.project.folders)
+                store.setFolderHidden(FIXTURE_PROJECT_ID, store.daemons.primaryId, id, true);
+        });
+        await openPicker();
+        await vi.waitFor(() => expect(keysIn(m.desktop_conversation_folders())).toEqual(['@hidden-folders']));
+    });
+
     it('renders the bottom Archived chats button both with and without ProjectDots and opens the archive popover', async () => {
         const data = twoFoldersData();
         data.chats.find(chat => chat.id === 'c-2')!.archivedAt = Date.now();

@@ -550,6 +550,26 @@ describe('BackendService', () => {
         expect(await instance.retry(id)).toMatchObject({ status: 'connected' });
     });
 
+    test('a connection that came back tells of it once, not again with every answer', async () => {
+        const remote = await backend();
+        const { instance } = await service();
+        const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+        remote.answer = { status: 401, body: { error: 'unauthorized' } };
+        await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' });
+        remote.answer = undefined;
+        const changes: BackendConnection[] = [];
+        instance.onChange(connections => changes.push(connections[0]!));
+
+        for (let index = 0; index < 3; index++) {
+            await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' });
+        }
+
+        expect(changes).toHaveLength(1);
+        expect(changes[0]).toMatchObject({ status: 'connected' });
+        expect(changes[0]!.detail).toBeUndefined();
+    });
+
     test('a request on an unknown connection, a bad method or a refused path throws before anything is sent', async () => {
         const remote = await backend();
         const { instance } = await service();

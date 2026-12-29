@@ -284,11 +284,19 @@ export async function verifyBootstrap(dir: string, publicKey: string, shellVersi
     return manifest.archive.name;
 }
 
-function releaseSource(): ReleaseSource {
+/** What the Linux packages of this run carry. The key of the other channel lets a server switch to it. */
+export function releaseSource(): ReleaseSource {
     const repo = process.env.CLOWDY_RELEASE_REPO;
     const publicKey = process.env.CLOWDY_OTA_PUBLIC_KEY;
     if (!repo || !publicKey) throw new Error('CLOWDY_RELEASE_REPO and CLOWDY_OTA_PUBLIC_KEY are required');
-    return validateReleaseSource({ repo, publicKey, ...(devChannel() ? { channel: 'dev' } : {}) });
+    const isDev = devChannel();
+    const otherPublicKey = isDev ? process.env.CLOWDY_STABLE_OTA_PUBLIC_KEY : process.env.CLOWDY_DEV_OTA_PUBLIC_KEY;
+    return validateReleaseSource({
+        repo,
+        publicKey,
+        ...(isDev ? { channel: 'dev' } : {}),
+        ...(otherPublicKey ? { otherPublicKey } : {}),
+    });
 }
 
 async function prepareBootstrap(outdir: string, source?: ReleaseSource): Promise<void> {
@@ -301,7 +309,7 @@ async function prepareBootstrap(outdir: string, source?: ReleaseSource): Promise
 }
 
 async function signBootstrap(outdir: string, testKeys?: { privateKey: string; publicKey: string }): Promise<void> {
-    const repo = testKeys ? undefined : releaseSource().repo;
+    const source = testKeys ? undefined : releaseSource();
     const keys = testKeys ?? signingKeys();
     if (!keys) throw new Error('CLOWDY_OTA_SIGNING_KEY is required');
     const manifest = parseManifest(await readFile(path.join(outdir, '.bootstrap-unsigned.json'), 'utf8'));
@@ -310,20 +318,13 @@ async function signBootstrap(outdir: string, testKeys?: { privateKey: string; pu
         version: string;
     };
     await verifyBootstrap(outdir, keys.publicKey, version);
-    await signServers(
-        outdir,
-        manifest.version,
-        manifest.protocol,
-        keys.privateKey,
-        keys.publicKey,
-        repo,
-        devChannel() ? 'dev' : undefined
-    );
+    await signServers(outdir, manifest.version, manifest.protocol, keys.privateKey, keys.publicKey, source);
     console.log(`Verified bootstrap ${manifest.version}`);
 }
 
 async function publish(outdir: string): Promise<void> {
-    const { publicKey, repo } = releaseSource();
+    const source = releaseSource();
+    const { publicKey } = source;
     if (process.env.CLOWDY_OTA_SIGNING_KEY) throw new Error('Publishing must run without the signing key');
 
     const { bundleInfo } = await import('./bundle');
@@ -350,14 +351,7 @@ async function publish(outdir: string): Promise<void> {
     const archive = path.join(outdir, archiveName);
     const manifestFile = path.join(outdir, MANIFEST_FILE);
     const { openServers } = await import('./publish-ota-server');
-    const serverFiles = await openServers(
-        outdir,
-        publicKey,
-        manifest.version,
-        manifest.protocol,
-        repo,
-        devChannel() ? 'dev' : undefined
-    );
+    const serverFiles = await openServers(outdir, publicKey, manifest.version, manifest.protocol, source);
     const target = (await git(['rev-parse', 'HEAD'])).stdout.trim();
     const OTA_TAG = otaTag();
 

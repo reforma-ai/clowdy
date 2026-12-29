@@ -22,12 +22,15 @@ async function setup({
     refused = false,
     deleteSpace = false,
     withWorktree = false,
+    missing = false,
 } = {}) {
     directory = await realpath(await mkdtemp(join(tmpdir(), 'clowdy-folder-trash-')));
     const main = { id: 'main', path: join(directory, 'main') };
     const folder = { id: 'removed', path: join(directory, 'removed') };
     const worktree = join(directory, 'worktree');
     await Promise.all([mkdir(main.path), mkdir(folder.path), ...(withWorktree ? [mkdir(worktree)] : [])]);
+
+    if (missing) await rm(folder.path, { recursive: true });
 
     const project: Project = {
         id: 'space',
@@ -129,6 +132,12 @@ test('excludes a folder from the Trash option if another space uses a path insid
 
     expect(folders).toEqual([{ path: folder.path, worktrees: [], canTrash: false }]);
     expect(trash).not.toHaveBeenCalled();
+});
+
+test('marks a folder that is no longer on the disk as missing', async () => {
+    const { folders, folder } = await setup({ missing: true });
+
+    expect(folders).toEqual([{ path: folder.path, worktrees: [], canTrash: false, isMissing: true }]);
 });
 
 test('leaves a folder on disk if a new space starts using it during the edit', async () => {

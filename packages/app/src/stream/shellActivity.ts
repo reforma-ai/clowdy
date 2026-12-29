@@ -324,7 +324,7 @@ export function shellActivityLabel(activity: ShellActivity, providerTitle?: stri
         if (count > 1) {
             title = first.paths
                 ? fileReadTitle(new Set(actions.slice(start, end + 1).flatMap(action => action.paths ?? [])).size)
-                : `${title} ×${count}`;
+                : m.desktop_shell_repeated({ action: title, count });
         }
         const { after } = actions[end];
         labels.push(title + (after === ';' ? after : after ? ` ${after}` : ''));

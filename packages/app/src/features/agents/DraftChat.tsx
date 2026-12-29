@@ -3,6 +3,7 @@ import { Button } from '@clowdy/components/Button';
 import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { GitFolder } from '@clowdy/icons/14';
 import { mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
@@ -409,6 +410,7 @@ export const DraftChat = observer(function DraftChat({
                                     const selected = ui.draft && ui.draftId === id;
                                     if (id && !ui.newChatDrafts.remove(id)) return false;
                                     if (id) ui.promoteDraftSidePanel(id, chatId);
+                                    root.rememberSpaceDevice(draftScopeId, daemonId);
                                     if (selected) ui.openChat(chatId);
                                     return true;
                                 },
@@ -474,6 +476,7 @@ export const DraftChat = observer(function DraftChat({
                                                     missing={missing}
                                                     remoteNoGitIds={folderTarget?.noGitIds}
                                                     unprovisionedIds={folderTarget?.unprovisionedIds}
+                                                    hiddenIds={folderTarget?.hiddenIds}
                                                     ensuringFolderId={ensuringFolderId}
                                                     disabled={locked || !placeReady}
                                                     disabledReason={
@@ -500,8 +503,10 @@ export const DraftChat = observer(function DraftChat({
                                         setupState &&
                                         (clone?.hasFiles ? (
                                             <Button
-                                                variant="inline"
+                                                variant="filling"
                                                 size="sm"
+                                                rounded
+                                                className={styles.setup}
                                                 onPress={() =>
                                                     openSpaceFoldersDialog({
                                                         root,
@@ -512,15 +517,19 @@ export const DraftChat = observer(function DraftChat({
                                                     })
                                                 }
                                             >
+                                                <GitFolder aria-hidden="true" />
                                                 {m.desktop_space_folders_starts_without_clone()}
                                             </Button>
                                         ) : clone && !isCloning && !clone.cloning ? (
                                             <Button
-                                                variant="inline"
+                                                variant="filling"
                                                 size="sm"
+                                                rounded
+                                                className={styles.setup}
                                                 isDisabled={locked}
                                                 onPress={() => void spaceClones.clone(clone)}
                                             >
+                                                <GitFolder aria-hidden="true" />
                                                 {m.desktop_settings_copy_clone_repository()}
                                             </Button>
                                         ) : (

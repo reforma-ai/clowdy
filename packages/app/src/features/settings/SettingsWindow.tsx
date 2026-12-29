@@ -347,12 +347,12 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const visiblePages = useMemo(
         () =>
             PAGES.filter(candidate => {
-                if (root.cloudOnly && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) return false;
+                if (root.isWebPage && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) return false;
                 if (!hasShortcuts && candidate.id === 'shortcuts') return false;
                 if (!hasWebAuth && WEB_AUTH_SETTINGS_PAGES.has(candidate.id)) return false;
                 return true;
             }),
-        [root.cloudOnly, hasWebAuth, hasShortcuts]
+        [root.isWebPage, hasWebAuth, hasShortcuts]
     );
     const spaces = root.inSpaceOrder([...localProjects, ...sharedSpaces.map(choice => root.sharedProject(choice))]);
     const scopedTransport = selectedSettingsTransport(root);
@@ -370,8 +370,8 @@ export const SettingsWindow = observer(function SettingsWindow() {
               {
                   cloudOnly: root.cloudOnly,
                   hasRemoteAccess: Boolean(backends.bridge && cloud),
-                  hasRemoteDevices: Boolean(!root.cloudOnly && window.desktop?.backends?.setRemoteDevicesPaused),
-                  hasSshKeys: Boolean(!root.cloudOnly && window.desktop?.sshKeys),
+                  hasWorkPlace: Boolean(backends.bridge?.setRemoteDevicesPaused),
+                  hasSshKeys: Boolean(!root.isWebPage && window.desktop?.sshKeys),
                   hasReleaseChannel: Boolean(window.desktop?.setReleaseChannel),
                   canClearBrowsingData: canClearBrowsingData(),
                   hasComputerUse: Boolean(window.desktop?.platform === 'darwin' && window.desktop.computerAccess),
@@ -439,7 +439,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
                     },
                 }}
                 footer={
-                    root.cloudOnly &&
+                    root.isWebPage &&
                     hasWebAuth && (
                         <Button
                             variant="ghost"

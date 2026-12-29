@@ -12,12 +12,19 @@ import type { BackendMailMessage } from './mail';
 /** Content-ID of the inline icon; the mailer attaches it only to mail whose HTML names it. */
 export const MAIL_LOGO_CID = 'logo@clowdy';
 
+export interface BackendLetterDetail {
+    label: string;
+    value: string;
+}
+
 export interface BackendLetter {
     subject: string;
     headline: string;
     lead: string;
     /** A one-time code shown in a large block. */
     code?: string;
+    /** Key-value detail rows shown in a subtle summary block. */
+    details?: readonly BackendLetterDetail[];
     /** A button, followed by the same link written out. */
     action?: { title: string; url: string };
     note: string;
@@ -35,9 +42,30 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string, lo
     const home = `${publicOrigin}/`;
     const login = `${publicOrigin}/login`;
     const preheader = letter.code ? messages.emails_code_preheader({ code: letter.code }, { locale }) : letter.lead;
+    const longCode = Boolean(letter.code && letter.code.length > 6);
     const code = letter.code
         ? `
-                            <p style="margin:24px 0 0;padding:16px 0;border-radius:10px;background:#f0ece8;font-family:${FONT};font-size:32px;line-height:36px;font-weight:600;letter-spacing:8px;text-align:center;color:#191715;">${e(letter.code)}</p>`
+                            <p style="margin:24px 0 0;padding:16px 12px;border-radius:10px;background:#f0ece8;font-family:${FONT};font-size:${longCode ? 24 : 32}px;line-height:${longCode ? 32 : 36}px;font-weight:600;letter-spacing:${longCode ? 4 : 8}px;text-align:center;color:#191715;">${e(letter.code)}</p>`
+        : '';
+    const detailRows = letter.details?.filter(item => item.value.trim() !== '') ?? [];
+    const details = detailRows.length
+        ? `
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="margin-top:24px;border-collapse:collapse;">
+                                <tr>
+                                    <td style="padding:12px 16px;border-radius:10px;background:#f0ece8;">
+                                        <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="border-collapse:collapse;">${detailRows
+                                            .map(
+                                                row => `
+                                            <tr>
+                                                <td style="width:1%;padding:4px 20px 4px 0;font-family:${FONT};font-size:12px;line-height:16px;font-weight:400;color:#6e6862;vertical-align:top;white-space:nowrap;">${e(row.label)}</td>
+                                                <td style="padding:4px 0;font-family:${FONT};font-size:12px;line-height:16px;font-weight:600;color:#191715;vertical-align:top;overflow-wrap:anywhere;">${e(row.value)}</td>
+                                            </tr>`
+                                            )
+                                            .join('')}
+                                        </table>
+                                    </td>
+                                </tr>
+                            </table>`
         : '';
     const action = letter.action
         ? `
@@ -118,7 +146,7 @@ export function renderLetterHtml(letter: BackendLetter, publicOrigin: string, lo
                     <tr>
                         <td style="background:#ffffff;border-radius:12px;box-shadow:0 0 0 1px #e9e5df;padding:32px;font-family:${FONT};text-align:left;${SMOOTH}">
                             <h1 style="margin:0;font-family:${FONT};font-size:24px;line-height:28px;font-weight:600;letter-spacing:0;color:#191715;">${e(letter.headline)}</h1>
-                            <p style="margin:8px 0 0;font-family:${FONT};font-size:13px;line-height:18px;font-weight:400;color:#191715;overflow-wrap:anywhere;">${e(letter.lead)}</p>${code}${action}${note}
+                            <p style="margin:8px 0 0;font-family:${FONT};font-size:13px;line-height:18px;font-weight:400;color:#191715;overflow-wrap:anywhere;">${e(letter.lead)}</p>${code}${details}${action}${note}
                         </td>
                     </tr>
                 </table>
@@ -138,10 +166,16 @@ export function renderLetterMessage(
     publicOrigin?: string,
     locale: MailLocale = 'en'
 ): BackendMailMessage {
+    const detailRows = letter.details?.filter(item => item.value.trim() !== '') ?? [];
+    const detailsText = detailRows.length
+        ? detailRows.map(item => `${item.label}: ${item.value}`).join('\n')
+        : undefined;
     const text =
         locale === 'en'
             ? englishText
-            : [letter.headline, letter.lead, letter.code, letter.action?.url, letter.note].filter(Boolean).join('\n\n');
+            : [letter.headline, letter.lead, letter.code, detailsText, letter.action?.url, letter.note]
+                  .filter(Boolean)
+                  .join('\n\n');
     return {
         to,
         subject: letter.subject,

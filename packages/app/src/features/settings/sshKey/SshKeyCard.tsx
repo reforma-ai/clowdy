@@ -4,8 +4,9 @@ import { CopyButton } from '@clowdy/components/CopyButton';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight, AttentionCircle, Lock } from '@clowdy/icons/14';
+import { AttentionCircle, Lock } from '@clowdy/icons/14';
 
+import { LinkButton } from '../../../shared/LinkButton';
 import { useTargetTransport } from '../../../stores/daemonScope';
 import providerStyles from '../providers/ProviderCard.module.css';
 import { ReadFailed } from '../ReadFailed';
@@ -61,10 +62,7 @@ export function SshKeyCard({ site }: SshKeyCardProps) {
                         </CopyButton>
                     )}
                     {key && site?.keysUrl && (
-                        <Button color="contrast" size="sm" href={site.keysUrl} target="_blank" rel="noreferrer">
-                            {m.desktop_open_name({ name: site.name })}
-                            <ArrowUpRight aria-hidden="true" />
-                        </Button>
+                        <LinkButton href={site.keysUrl}>{m.desktop_open_name({ name: site.name })}</LinkButton>
                     )}
                 </div>
                 {key && (

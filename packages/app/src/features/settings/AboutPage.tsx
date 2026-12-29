@@ -6,15 +6,17 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { GITHUB_URL, LICENSE_URL, LICENSES_URL, RELEASES_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
+import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
+import { LinkButton } from '../../shared/LinkButton';
 import { useUpdateStatus } from '../../shared/useUpdateStatus';
 import { useRootStore } from '../../stores';
+import { devicePreferences, switchAppChannel } from '../../stores/devicePreferences';
 
-import type { ReactNode } from 'react';
+import type { ReleaseChannel } from '@clowdy/protocol';
 import type { UpdateStatus } from '../../bridge/bridge';
 import type { Transport } from '../../daemon/transport';
 
@@ -28,7 +30,7 @@ export function AboutPage() {
                         title={m.desktop_settings_copy_repository()}
                         description={m.desktop_settings_extra_source_code_issues_and_stars()}
                     >
-                        <LinkButton href={GITHUB_URL} icon={<Github size={14} />}>
+                        <LinkButton href={GITHUB_URL} icon={<Github size={14} aria-hidden="true" />}>
                             {m.desktop_settings_about_open_github()}
                         </LinkButton>
                     </SettingsLayout.Row>
@@ -66,33 +68,25 @@ export function AboutPage() {
     );
 }
 
-/** A button that opens an address in the browser. */
-function LinkButton({
-    href,
-    icon = <ArrowUpRight />,
-    children,
-}: {
-    href: string;
-    icon?: ReactNode;
-    children: ReactNode;
-}) {
-    return (
-        <Button variant="filling" color="secondary" size="sm" href={href} target="_blank" rel="noreferrer">
-            {icon}
-            {children}
-        </Button>
-    );
-}
-
 /** What a host's daemon said about itself: not yet, its version, or that it did not answer. */
 type Reading = { status: 'checking' } | { status: 'read'; version: string } | { status: 'failed' };
 
-function UpdatesSection() {
-    const { transport } = useRootStore();
+const UpdatesSection = observer(function UpdatesSection() {
+    const root = useRootStore();
+    const transport = root.computer;
     const update = useUpdateStatus();
     const reading = useDaemonReading(transport);
     const checkForUpdates = window.desktop?.checkForUpdates;
     const [checking, setChecking] = useState(false);
+
+    /** The account hears of it first: the app answers once it has also looked for an update, which may take long or fail offline. */
+    function chooseChannel(channel: ReleaseChannel) {
+        devicePreferences.choose('releaseChannel', channel, root.sessionForTransport(transport));
+        if (!window.desktop) return;
+        void switchAppChannel(window.desktop, channel).catch(() =>
+            toast.error({ message: m.main_couldn_t_update_clowdy() })
+        );
+    }
 
     async function check() {
         if (!checkForUpdates || !update?.canCheck || checking) return;
@@ -113,8 +107,6 @@ function UpdatesSection() {
             action={
                 checkForUpdates && (
                     <Button
-                        variant="filling"
-                        color="secondary"
                         size="sm"
                         isPending={checking}
                         isDisabled={!update?.canCheck}
@@ -133,17 +125,18 @@ function UpdatesSection() {
                     <SettingsLayout.Row
                         searchId="about.release-channel"
                         title={m.desktop_settings_release_channel()}
-                        description={m.desktop_settings_release_channel_description()}
+                        description={
+                            devicePreferences.isShared
+                                ? m.desktop_settings_release_channel_shared_description()
+                                : m.desktop_settings_release_channel_description()
+                        }
                     >
                         <Select
                             aria-label={m.desktop_settings_release_channel()}
                             size="sm"
                             selectedKey={update.channel}
                             onSelectionChange={(key: unknown) => {
-                                if (key !== 'stable' && key !== 'dev') return;
-                                void window.desktop
-                                    ?.setReleaseChannel?.(key)
-                                    .catch(() => toast.error({ message: m.main_couldn_t_update_clowdy() }));
+                                if (key === 'stable' || key === 'dev') chooseChannel(key);
                             }}
                             items={[
                                 { id: 'stable', label: 'Stable' },
@@ -177,12 +170,7 @@ function UpdatesSection() {
                         title={m.desktop_settings_copy_update_ready()}
                         description={m.desktop_settings_extra_starts_the_next_time_clowdy_opens()}
                     >
-                        <Button
-                            variant="filling"
-                            color="secondary"
-                            size="sm"
-                            onPress={() => void window.desktop?.restartToUpdate()}
-                        >
+                        <Button size="sm" onPress={() => void window.desktop?.restartToUpdate()}>
                             {m.desktop_settings_about_restart()}
                         </Button>
                     </SettingsLayout.Row>
@@ -192,12 +180,7 @@ function UpdatesSection() {
                         title={m.desktop_settings_copy_daemon_update()}
                         description={m.desktop_settings_extra_waits_for_the_agent_runs_to_finish_restarting_now_stops_them_and_they_continue_when_you_send_a_message()}
                     >
-                        <Button
-                            variant="filling"
-                            color="secondary"
-                            size="sm"
-                            onPress={() => void window.desktop?.replaceDaemon()}
-                        >
+                        <Button size="sm" onPress={() => void window.desktop?.replaceDaemon()}>
                             {m.desktop_settings_about_restart_now()}
                         </Button>
                     </SettingsLayout.Row>
@@ -205,7 +188,7 @@ function UpdatesSection() {
             </SettingsLayout.Card>
         </SettingsLayout.Section>
     );
-}
+});
 
 function appText({ shell, bundle, devRevision }: UpdateStatus): string {
     if (bundle > 0) return `${shell} (${m.desktop_settings_about_bundle({ version: bundle })})`;

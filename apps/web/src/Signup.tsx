@@ -129,7 +129,7 @@ export function Signup({
                 </p>
             )}
             {socialButtons}
-            {socialButtons && registration && <div className={authStyles.divider}>{m.web_or()}</div>}
+            {socialButtons && registration && <div className="auth-divider">{m.web_or()}</div>}
             {registration && (
                 <form
                     className={authStyles.form}

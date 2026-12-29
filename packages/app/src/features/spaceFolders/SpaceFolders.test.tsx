@@ -26,7 +26,6 @@ import { press } from '../remote/testing';
 import { SpaceFoldersEditor } from '../settings/projects/SpaceFoldersEditor';
 import { SpaceFolderSetup } from './SpaceFolderSetup';
 import { placementFailure } from './SpaceFolders';
-import { SpaceClones } from './spaceClones';
 
 import type {
     BackendFolder,
@@ -71,6 +70,10 @@ afterEach(async () => {
 async function open(
     options: {
         folders?: BackendFolder[];
+        /** The folders of the other Space of the organization. */
+        otherFolders?: BackendFolder[];
+        /** More answers of the account, by method and path. */
+        answers?: Parameters<typeof mockBackends>[1];
         failed?: boolean;
         /** Checkouts the device has, by the id of the folder: placing links them instead of making an empty folder. */
         found?: Record<string, string>;
@@ -100,12 +103,13 @@ async function open(
         ]),
         'GET /v1/spaces/s1/folders': options.failed ? refused('unavailable') : ok(options.folders ?? folders),
         'POST /v1/spaces/s1/folders': ok({ id: 'f_new', spaceId: 's1', name: 'notes', git: null }),
-        'GET /v1/spaces/s2/folders': ok([]),
+        'GET /v1/spaces/s2/folders': ok(options.otherFolders ?? []),
         'GET /v1/spaces/s1/tasks': ok({ revision: 1, statuses: [], tasks: [], labels: [] }),
         'GET /v1/spaces/s1/revision': ok({ revision: 1 }),
         'GET /v1/spaces/s1/assignees': ok([]),
         'GET /v1/teams': ok([{ id: 'team', name: 'Team', role: 'admin' }]),
         'GET /v1/machines': ok([]),
+        ...options.answers,
     });
     if (options.failedWorker) vi.spyOn(transport, 'getBackendWorker').mockRejectedValue(new Error('No answer'));
     const started = backends.start(bridge, transport);
@@ -193,7 +197,6 @@ const fillFolders = (transport: import('../../daemon/transport').Transport) => {
 };
 const addFolders = () => byLabel(m.desktop_settings_folder_add_folders(), container);
 const cloneIn = (id: string) => byLabel(m.desktop_settings_clone_submit(), row(id));
-const cloneAll = () => byLabel(m.desktop_space_folders_clone_all(), container);
 const listRow = (name: string) => container.querySelector<HTMLElement>(`[role="row"][aria-label="${name}"]`);
 const needsSetup = (name: string) => m.desktop_space_folders_open_setup({ name });
 /** Clones that end when the test says so, by the path they go to. */
@@ -407,18 +410,16 @@ it('shows the path of a found folder, says what the others need and offers to cl
         app: row('f_app').textContent?.includes(m.desktop_space_folders_not_cloned()),
         notes: row('f_plain').textContent?.includes(m.desktop_space_folders_needs_files()),
         notesClone: cloneIn('f_plain'),
-        // One is cloned from its own row.
-        all: cloneAll(),
-    }).toEqual({ docs: 'docs/existing/docs', docsClone: null, app: true, notes: true, notesClone: null, all: null });
+    }).toEqual({ docs: 'docs/existing/docs', docsClone: null, app: true, notes: true, notesClone: null });
 });
-it('clones everything at once, goes on after the window is closed and keeps the reason of a failure', async () => {
+it('clones folders side by side, goes on after the window is closed and keeps the reason of a failure', async () => {
     const { clone, attach } = await open();
     const held = heldClones(clone);
-    await vi.waitFor(() => expect(cloneAll()?.disabled).toBe(false));
+    await vi.waitFor(() => expect(cloneIn('f_docs')?.disabled).toBe(false));
     attach.mockClear();
-    await press(cloneAll());
+    await press(cloneIn('f_app'));
+    await press(cloneIn('f_docs'));
     await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(2));
-    expect(cloneAll()?.getAttribute('aria-disabled') ?? cloneAll()?.getAttribute('data-pending')).toBeTruthy();
     const project = root.selectedProject!.project;
 
     await act(async () => reactRoot.render(null));
@@ -451,40 +452,27 @@ it('clones everything at once, goes on after the window is closed and keeps the 
         ],
         attached: [],
     });
-});
-it('shows a clone that waits for its turn as one that can be cancelled, and leaves Clone all to the rest', async () => {
-    const repositories = ['a', 'b', 'c', 'd', 'e'].map(name => ({
-        ...folders[1]!,
-        id: `f_${name}`,
-        name,
-        git: { url: `https://example.com/org/${name}.git` },
-    }));
-    const { clone } = await open({ folders: repositories });
-    const held = heldClones(clone);
-    await vi.waitFor(() => expect(cloneAll()?.disabled).toBe(false));
-    await press(cloneIn('f_e'));
-    await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(1));
-    expect(cloneAll()?.getAttribute('data-pending')).toBeNull();
-    await press(cloneAll());
-    await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(4));
-
-    expect(row('f_d').textContent).toContain(m.desktop_settings_clone_pending());
-    expect(cloneIn('f_d')).toBeNull();
-    await press(byLabel(m.common_cancel(), row('f_d')));
-    await vi.waitFor(() => expect(cloneIn('f_d')).not.toBeNull());
-    expect(clone).toHaveBeenCalledTimes(4);
-    // Git writes to the place of a folder being cloned, so it stays there.
-    await press(byLabel(m.desktop_space_folders_more({ name: 'a' }), row('f_a')));
-    const change = document.querySelector('[role="menuitem"][data-key="change"]');
-    expect(change?.getAttribute('aria-disabled')).toBe('true');
-    for (const name of ['e', 'a', 'b', 'c']) await held.finish(`/Users/dev/Clowdy/Projects/${name}`);
-});
+    await press(byLabel(m.common_retry(), row('f_docs')));
+    await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(3));
+    await held.finish(DOCS);
+    await vi.waitFor(() => expect(byLabel(m.common_cancel(), row('f_docs'))).toBeNull(), 5000);
+    expect({ clone: cloneIn('f_docs'), retry: byLabel(m.common_retry(), row('f_docs')) }).toEqual({
+        clone: null,
+        retry: null,
+    });
+}, 20_000);
 it('cancels one clone from its row and leaves the other running', async () => {
     const { clone } = await open();
     const held = heldClones(clone);
-    await vi.waitFor(() => expect(cloneAll()?.disabled).toBe(false));
-    await press(cloneAll());
+    await vi.waitFor(() => expect(cloneIn('f_docs')?.disabled).toBe(false));
+    await press(cloneIn('f_app'));
+    await press(cloneIn('f_docs'));
     await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(2));
+    // Git writes to the place of a folder being cloned, so it stays there.
+    await press(byLabel(m.desktop_space_folders_more({ name: 'Docs' }), row('f_docs')));
+    const change = document.querySelector('[role="menuitem"][data-key="change"]');
+    expect(change?.getAttribute('aria-disabled')).toBe('true');
+    await press(byLabel(m.desktop_space_folders_more({ name: 'Docs' }), row('f_docs')));
     await press(byLabel(m.common_cancel(), row('f_app')));
     await vi.waitFor(() => expect(cloneIn('f_app')).not.toBeNull());
     expect({
@@ -495,35 +483,6 @@ it('cancels one clone from its row and leaves the other running', async () => {
     await held.finish(DOCS);
     await vi.waitFor(() => expect(byLabel(m.common_cancel(), row('f_docs'))).toBeNull(), 5000);
 });
-it('starts a clone again that was cancelled while it waited for its turn, once', async () => {
-    const { transport } = await open({ folders: [] });
-    const clones = new SpaceClones();
-    const clone = vi.spyOn(transport, 'cloneGit');
-    const held = heldClones(clone);
-    const item = (name: string) => ({
-        transport,
-        projectId: 'p-queue' as ProjectId,
-        folderId: name as FolderId,
-        name,
-        url: `https://example.com/org/${name}.git`,
-        path: `/Users/dev/Clowdy/Projects/${name}`,
-    });
-    const items = ['a', 'b', 'c', 'd'].map(item);
-    const last = items[3]!;
-    const isRunning = () => clones.isRunning(last.projectId, last.folderId);
-    const first = clones.cloneAll(items);
-    clones.cancel(last.projectId, last.folderId);
-    expect(isRunning()).toBe(false);
-    const again = clones.clone(last);
-    await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(4));
-    for (const { path } of items.slice(0, 3)) await held.finish(path);
-    expect(await first).toEqual([true, true, true, false]);
-    // The first start is over, and the clone of the second one is not touched by it.
-    expect({ calls: clone.mock.calls.length, isRunning: isRunning() }).toEqual({ calls: 4, isRunning: true });
-    await held.finish(last.path);
-    expect(await again).toBe(true);
-    expect(isRunning()).toBe(false);
-}, 20_000);
 it('leaves a folder alone that something else on the device clones', async () => {
     const { transport } = await open({ folders: [folders[0]!] });
     const info = transport.getProjectsInfo.bind(transport);
@@ -538,7 +497,7 @@ it('leaves a folder alone that something else on the device clones', async () =>
     );
     await act(async () => window.dispatchEvent(new Event('focus')));
     await vi.waitFor(() => expect(row('f_app').textContent).toContain(m.desktop_settings_clone_pending()));
-    expect({ clone: cloneIn('f_app')?.disabled, all: cloneAll() }).toEqual({ clone: true, all: null });
+    expect(cloneIn('f_app')?.disabled).toBe(true);
 });
 it('offers the copy another Space works in, and a clone beside it', async () => {
     await open({ places: { f_docs: { candidates: ['/one/docs'] } } });
@@ -550,7 +509,6 @@ it('offers the copy another Space works in, and a clone beside it', async () => 
         items: items.map(item => item.textContent),
         path: row('f_docs').textContent?.includes(DOCS),
         clone: cloneIn('f_docs'),
-        all: cloneAll(),
     }).toEqual({
         items: [
             `/one/docs${m.desktop_space_folders_used_by_other()}`,
@@ -559,7 +517,6 @@ it('offers the copy another Space works in, and a clone beside it', async () => 
         ],
         path: false,
         clone: null,
-        all: null,
     });
 });
 it('offers to move other files aside when another Space also has a copy', async () => {
@@ -594,7 +551,7 @@ it('says that other files are in the way and moves them aside only when asked', 
     fillFolders(transport);
     await act(async () => window.dispatchEvent(new Event('focus')));
     await vi.waitFor(() => expect(row('f_app').textContent).toContain(m.desktop_space_folders_has_files()));
-    expect({ clone: cloneIn('f_app'), all: cloneAll() }).toEqual({ clone: null, all: null });
+    expect(cloneIn('f_app')).toBeNull();
     const [aside] = await menu(m.desktop_space_folders_fix(), 'App', row('f_app'));
     expect(aside!.textContent).toBe(m.desktop_space_folders_move_aside());
     await press(aside!);
@@ -851,4 +808,128 @@ it('stops setup when this computer is no longer connected in the registry', asyn
     root.daemons.entryOf(root.daemons.primaryId)!.status = 'offline';
     expect(setup.isCurrent()).toBe(false);
     setup.dispose();
+});
+
+/** Opens the window that changes the repository of the folder `App`. */
+async function openChange() {
+    await vi.waitFor(() => expect(byLabel(m.desktop_space_folders_more({ name: 'App' }), container)).not.toBeNull());
+    await press(byLabel(m.desktop_space_folders_more({ name: 'App' }), container));
+    const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el =>
+        el.textContent?.includes(m.desktop_space_folders_change_repository())
+    )!;
+    await press(item);
+    const field = () =>
+        document.querySelector<HTMLInputElement>(
+            `input[aria-label="${m.desktop_settings_copy_repository_address()}"]`
+        )!;
+    await vi.waitFor(() => expect(field()).not.toBeNull());
+    const submit = () => byLabel(m.desktop_space_folders_repository_submit(), document.body) as HTMLButtonElement;
+    const type = (value: string) =>
+        act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), value);
+            field().dispatchEvent(new Event('input', { bubbles: true }));
+        });
+    return { field, submit, type };
+}
+
+it('changes the repository of a folder for everybody, and of the same one in another Space', async () => {
+    const url = 'https://example.com/org/app.git';
+    const next = 'https://git.example.com/org/app.git';
+    const app: BackendFolder = { id: 'f_app', spaceId: 's1', name: 'App', git: { url, previous: [] } };
+    const twin: BackendFolder = {
+        id: 'f_twin',
+        spaceId: 's2',
+        name: 'Same app',
+        git: { url: 'git@example.com:org/app.git', previous: [] },
+    };
+    const patched = vi.fn();
+    const patch = (folder: BackendFolder) => (request: { body?: unknown }) => {
+        patched(folder.id, request.body);
+        return ok({ ...folder, git: { url: next, previous: [folder.git!.url] } });
+    };
+    await open({
+        folders: [app],
+        otherFolders: [twin],
+        answers: {
+            'PATCH /v1/spaces/s1/folders/f_app': patch(app),
+            'PATCH /v1/spaces/s2/folders/f_twin': patch(twin),
+        },
+    });
+    const { field, submit, type } = await openChange();
+    expect(field().value).toBe(url);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Other Space'));
+    await type(next);
+    await press(submit());
+    await vi.waitFor(() =>
+        expect(patched.mock.calls).toEqual([
+            ['f_app', { gitUrl: next, replacesGitUrl: url }],
+            ['f_twin', { gitUrl: next, replacesGitUrl: 'git@example.com:org/app.git' }],
+        ])
+    );
+});
+
+it('waits for the other Spaces before a repository can be changed, and names the ones it could not read', async () => {
+    const app: BackendFolder = {
+        id: 'f_app',
+        spaceId: 's1',
+        name: 'App',
+        git: { url: 'https://example.com/org/app.git', previous: [] },
+    };
+    let answer!: () => void;
+    const held = new Promise<void>(resolve => {
+        answer = resolve;
+    });
+    await open({ folders: [app] });
+    const real = root.backends!.request.bind(root.backends!);
+    vi.spyOn(root.backends!, 'request').mockImplementation((async (...args: Parameters<typeof real>) => {
+        if (!args[2].includes('/spaces/s2/folders')) return real(...args);
+        await held;
+        throw new Error('No answer');
+    }) as typeof real);
+    const { submit, type } = await openChange();
+    await type('https://git.example.com/org/app.git');
+    expect(submit().disabled).toBe(true);
+    await act(async () => answer());
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    expect(document.body.textContent).toContain(m.desktop_space_folders_repository_unread({ names: 'Other Space' }));
+});
+
+it('starts from the present address when somebody else changed the repository meanwhile', async () => {
+    const git = (url: string, ...previous: string[]) => ({ url, previous });
+    const [old, theirs, mine] = ['old', 'theirs', 'mine'].map(name => `https://${name}.example.com/org/app.git`);
+    const app: BackendFolder = { id: 'f_app', spaceId: 's1', name: 'App', git: git(old!) };
+    const patched = vi.fn();
+    await open({
+        folders: [app],
+        answers: {
+            'PATCH /v1/spaces/s1/folders/f_app': (request: { body?: unknown }) => {
+                patched(request.body);
+                return patched.mock.calls.length === 1
+                    ? refused('conflict')
+                    : ok({ ...app, git: git(mine!, theirs!, old!) });
+            },
+        },
+    });
+    const { submit, type } = await openChange();
+    const real = root.backends!.request.bind(root.backends!);
+    vi.spyOn(root.backends!, 'request').mockImplementation((async (...args: Parameters<typeof real>) =>
+        args[1] === 'GET' && args[2] === '/v1/spaces/s1/folders'
+            ? [{ ...app, git: git(theirs!, old!) }]
+            : real(...args)) as typeof real);
+    await type(mine!);
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    await press(submit());
+    await vi.waitFor(() =>
+        expect(document.body.textContent).toContain(
+            m.desktop_space_folders_repository_changed_meanwhile({ url: theirs! })
+        )
+    );
+    await vi.waitFor(() => expect(submit().disabled).toBe(false));
+    await press(submit());
+    await vi.waitFor(() =>
+        expect(patched.mock.calls.map(([body]) => body)).toEqual([
+            { gitUrl: mine, replacesGitUrl: old },
+            { gitUrl: mine, replacesGitUrl: theirs },
+        ])
+    );
 });

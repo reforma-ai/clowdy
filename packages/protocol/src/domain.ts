@@ -32,6 +32,9 @@ export type AutopilotDeliveryMode = 'none' | 'keep' | 'merge-checkout' | 'pr';
 /** Which pull request review comments trigger triage in `Open PR` delivery mode. */
 export type AutopilotTriageComments = 'bots' | 'all';
 
+/** When finished CI (PR checks or push runs) wakes the agent without an explicit `ci-follow`. */
+export type AutopilotCiWake = 'off' | 'failures' | 'all';
+
 export interface AutopilotReviewPolicy {
     /** Run independent code review (`review` role) before finishing work. */
     code: boolean;
@@ -112,6 +115,10 @@ export interface AutopilotPolicy {
     grill?: boolean;
     /** Auto-answer `ask_user` questions after this many minutes (`0` waits forever). */
     grillTimeoutMinutes?: number;
+    /** Continue automatically when the agent stops with open, unblocked tasks linked to the chat. */
+    continueTasks?: boolean;
+    /** Wake the agent when unsolicited CI finishes (linked PR checks or push runs). */
+    ciWake?: AutopilotCiWake;
     /** Run tests and direct checks before finishing (defaults to `true`). */
     tests?: boolean;
     review: AutopilotReviewPolicy;
@@ -123,6 +130,8 @@ export interface AutopilotPreferences {
     permissions?: GlobalPermissionPresetId;
     grill: boolean;
     grillTimeoutMinutes?: number;
+    continueTasks?: boolean;
+    ciWake?: AutopilotCiWake;
     tests?: boolean;
     review: AutopilotReviewPolicy;
     delivery: AutopilotDeliveryPolicy;
@@ -168,7 +177,15 @@ export function defaultAutopilotPermissions(level: AutopilotLevel): GlobalPermis
 }
 
 export function defaultAutopilotGrillTimeoutMinutes(level: AutopilotLevel): number {
-    return level === 'off' ? 0 : 5;
+    return level === 'off' ? 0 : 10;
+}
+
+export function defaultAutopilotContinueTasks(level: AutopilotLevel): boolean {
+    return level !== 'off';
+}
+
+export function defaultAutopilotCiWake(level: AutopilotLevel): AutopilotCiWake {
+    return level === 'off' ? 'off' : 'all';
 }
 
 function normalizeGrillTimeoutMinutes(minutes: number | undefined, level: AutopilotLevel): number {
@@ -183,6 +200,8 @@ export function preferencesFromAutopilotPolicy(policy: AutopilotPolicy): Autopil
         permissions: policy.permissions ?? defaultAutopilotPermissions(policy.level),
         grill: policy.grill ?? policy.level !== 'full',
         grillTimeoutMinutes: normalizeGrillTimeoutMinutes(policy.grillTimeoutMinutes, policy.level),
+        continueTasks: policy.continueTasks ?? defaultAutopilotContinueTasks(policy.level),
+        ciWake: policy.ciWake ?? defaultAutopilotCiWake(policy.level),
         tests: policy.tests ?? true,
         review: { ...policy.review },
         delivery: {
@@ -269,7 +288,9 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             lastActiveLevel: 'full',
             permissions: 'full',
             grill: false,
-            grillTimeoutMinutes: 5,
+            grillTimeoutMinutes: 10,
+            continueTasks: true,
+            ciWake: 'all',
             tests: true,
             review: { code: true, visual: true },
             delivery: {
@@ -293,7 +314,9 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             lastActiveLevel: 'safe',
             permissions: 'full',
             grill: true,
-            grillTimeoutMinutes: 5,
+            grillTimeoutMinutes: 10,
+            continueTasks: true,
+            ciWake: 'all',
             tests: true,
             review: { code: true, visual: true },
             delivery: {
@@ -317,6 +340,8 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
         permissions: 'auto',
         grill: true,
         grillTimeoutMinutes: 0,
+        continueTasks: false,
+        ciWake: 'off',
         tests: true,
         review: { code: false, visual: false },
         delivery: {
@@ -375,12 +400,22 @@ export function resolveAutopilotPolicy(
 
     // Keep legacy callers setting only `mode` consistent with `level`.
     if (mode === 'default' && clean.level !== 'off') {
+        const continueTasks =
+            policy.continueTasks === undefined || clean.continueTasks === defaultAutopilotContinueTasks(clean.level)
+                ? defaultAutopilotContinueTasks('off')
+                : clean.continueTasks;
+        const ciWake =
+            policy.ciWake === undefined || clean.ciWake === defaultAutopilotCiWake(clean.level)
+                ? defaultAutopilotCiWake('off')
+                : clean.ciWake;
         return clampAutopilotPolicyForLevel({
             ...clean,
             level: 'off',
             lastActiveLevel: clean.level,
             grill: clean.grill ?? true,
             grillTimeoutMinutes: clean.grillTimeoutMinutes ?? defaultAutopilotGrillTimeoutMinutes('off'),
+            continueTasks,
+            ciWake,
         });
     }
 
@@ -392,7 +427,9 @@ export function resolveAutopilotPolicy(
             clean.delivery.mode === 'keep' &&
             clean.grill !== false &&
             clean.tests !== false &&
-            (clean.grillTimeoutMinutes ?? 0) === 0
+            (clean.grillTimeoutMinutes ?? 0) === 0 &&
+            clean.continueTasks !== true &&
+            (clean.ciWake ?? 'off') === 'off'
         ) {
             return defaultAutopilotPolicy(target);
         }
@@ -401,6 +438,8 @@ export function resolveAutopilotPolicy(
             level: target,
             grill: clean.grill ?? target !== 'full',
             grillTimeoutMinutes: clean.grillTimeoutMinutes ?? defaultAutopilotGrillTimeoutMinutes(target),
+            continueTasks: clean.continueTasks ?? defaultAutopilotContinueTasks(target),
+            ciWake: clean.ciWake ?? defaultAutopilotCiWake(target),
         });
     }
 
@@ -423,6 +462,8 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
             : level;
     const grill = policy.grill ?? level !== 'full';
     const grillTimeoutMinutes = normalizeGrillTimeoutMinutes(policy.grillTimeoutMinutes, level);
+    const continueTasks = policy.continueTasks ?? defaultAutopilotContinueTasks(level);
+    const ciWake = policy.ciWake ?? defaultAutopilotCiWake(level);
     const tests = policy.tests ?? true;
     const base: AutopilotPolicy = {
         ...policy,
@@ -430,6 +471,8 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
         ...(lastActiveLevel !== undefined && { lastActiveLevel }),
         grill,
         grillTimeoutMinutes,
+        continueTasks,
+        ciWake,
         tests,
         delivery,
     };
@@ -440,6 +483,8 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
         clamped.permissions === policy.permissions &&
         clamped.grill === policy.grill &&
         clamped.grillTimeoutMinutes === policy.grillTimeoutMinutes &&
+        clamped.continueTasks === policy.continueTasks &&
+        clamped.ciWake === policy.ciWake &&
         clamped.tests === policy.tests &&
         clamped.delivery.mode === policy.delivery.mode &&
         clamped.delivery.triage.conflicts === policy.delivery.triage.conflicts &&
@@ -472,6 +517,8 @@ export function applyAutopilotLevel(
         permissions: profile.permissions ?? defaultAutopilotPermissions(targetLevel),
         grill: profile.grill,
         grillTimeoutMinutes: normalizeGrillTimeoutMinutes(profile.grillTimeoutMinutes, targetLevel),
+        continueTasks: profile.continueTasks ?? defaultAutopilotContinueTasks(targetLevel),
+        ciWake: profile.ciWake ?? defaultAutopilotCiWake(targetLevel),
         tests: profile.tests ?? true,
         review: { ...profile.review },
         delivery: {
@@ -515,6 +562,8 @@ export function normalizeAutopilotProfiles(
             ...(profile.permissions !== undefined && { permissions: profile.permissions }),
             grill: profile.grill,
             ...(profile.grillTimeoutMinutes !== undefined && { grillTimeoutMinutes: profile.grillTimeoutMinutes }),
+            ...(profile.continueTasks !== undefined && { continueTasks: profile.continueTasks }),
+            ...(profile.ciWake !== undefined && { ciWake: profile.ciWake }),
             tests: profile.tests ?? true,
             review: { ...profile.review },
             delivery: {
@@ -1052,6 +1101,7 @@ export interface QueuedMessage {
     /** The files of the message. The daemon keeps them for it from the moment it was queued. */
     attachments?: Attachment[];
     annotations?: import('./browserAnnotations').BrowserAnnotation[];
+    quotes?: import('./quotes').QuoteReference[];
     /** What the agent is told: the text and, after a blank line, where the files are (as `chat.send` tells it). */
     content: string;
     reply?: ReplyReference;
@@ -1592,11 +1642,19 @@ export interface Run {
      * `shownRunStatus`.
      */
     awaitingUser?: boolean;
+    /** The countdown of the run's open question. Absent when it waits for as long as it takes, and once the person began to answer. */
+    autoAnswer?: AutoAnswerCountdown;
     createdAt: number;
     startedAt?: number;
     /** Start of the current or last completed uninterrupted period of work, including waits. Cleared when a finished run is queued again. */
     activeSince?: number;
     finishedAt?: number;
+}
+
+/** When a question began to wait and when it answers itself, in epoch ms. */
+export interface AutoAnswerCountdown {
+    from: number;
+    at: number;
 }
 
 /** How full the agent's context window was at its latest report, in tokens. Only agents that report it have one (Claude and Codex do, Cursor does not). */
@@ -1707,6 +1765,7 @@ export type StreamItemBody =
           reply?: ReplyReference;
           attachments?: Attachment[];
           annotations?: import('./browserAnnotations').BrowserAnnotation[];
+          quotes?: import('./quotes').QuoteReference[];
           from?: MessageSource;
           handoffs?: { chatId: string; through: string; checkpoint: string }[];
           handoffDoc?: unknown;

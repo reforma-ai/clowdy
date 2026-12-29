@@ -1517,11 +1517,16 @@ describe('ask_user auto-answer timeout', () => {
 
         const openItem = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
         const questionId = openItem!.body.kind === 'question' ? openItem!.body.questionId : '';
-        expect(openItem?.body.kind === 'question' && openItem.body.autoAnswerAt).toBeDefined();
+        const deadline = openItem?.body.kind === 'question' ? openItem.body.autoAnswerAt : undefined;
+        expect(deadline).toBeNumber();
+        // The lists read the countdown from the run: it is the card's own, and goes with it.
+        expect(h.run(run.id).autoAnswer).toEqual({ from: expect.any(Number), at: deadline! });
 
         h.ok('run.cancelQuestionTimeout', { runId: run.id, questionId });
         const afterCancel = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
         expect((afterCancel?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeUndefined();
+        expect(h.run(run.id)).toMatchObject({ awaitingUser: true });
+        expect(h.run(run.id).autoAnswer).toBeUndefined();
 
         await Bun.sleep(50);
         expect(h.run(run.id).status).toBe('waiting_user');
@@ -1626,10 +1631,12 @@ describe('ask_user auto-answer timeout', () => {
         const preparing = listItems(first.store.db, run.id, 0).find(item => item.body.kind === 'question');
         expect(preparing?.body).toMatchObject({ kind: 'question', durable: true, state: 'preparing' });
         expect((preparing?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeUndefined();
+        expect(first.run(run.id).autoAnswer).toBeUndefined();
 
         first.daemon.services.runs.activateDurableQuestion(run.id, preparedId!);
         const activated = listItems(first.store.db, run.id, 0).find(item => item.body.kind === 'question');
         expect((activated?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeNumber();
+        expect(first.run(run.id).autoAnswer).toBeDefined();
 
         await first.stop();
         const second = await restartHarness(first);
@@ -1637,5 +1644,7 @@ describe('ask_user auto-answer timeout', () => {
         const recovered = listItems(second.store.db, run.id, 0).find(item => item.body.kind === 'question');
         expect(recovered?.body).toMatchObject({ kind: 'question', durable: true });
         expect((recovered?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeUndefined();
+        expect(second.run(run.id)).toMatchObject({ awaitingUser: true });
+        expect(second.run(run.id).autoAnswer).toBeUndefined();
     });
 });

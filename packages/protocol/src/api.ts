@@ -43,6 +43,15 @@ export interface ServerAutoUpdateSettings {
     enabled: boolean;
 }
 
+/** Nightly is `dev` everywhere but in the interface. */
+export const RELEASE_CHANNELS = ['stable', 'dev'] as const;
+export type ReleaseChannel = (typeof RELEASE_CHANNELS)[number];
+
+/** `GET` and `POST /v1/server-release-channel`: the channel a managed Linux server updates from. Both answer `null` on any other host. */
+export interface ServerReleaseChannel {
+    channel: ReleaseChannel;
+}
+
 export interface FolderRemovalPreview {
     chatCount: number;
     archiveToken: string;
@@ -254,6 +263,7 @@ export const ROUTES = {
     power: '/v1/power',
     serverUpdate: '/v1/server-update',
     serverAutoUpdate: '/v1/server-auto-update',
+    serverReleaseChannel: '/v1/server-release-channel',
     prepareServerAutoUpdate: '/v1/server-auto-update/prepare',
     database: '/v1/database',
     databaseCompact: '/v1/database/compact',

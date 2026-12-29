@@ -185,6 +185,8 @@ describe('workspace route boundary', () => {
             ['POST', '/v1/server-update', 'http'],
             ['GET', '/v1/server-auto-update', 'http'],
             ['POST', '/v1/server-auto-update', 'http'],
+            ['GET', '/v1/server-release-channel', 'http'],
+            ['POST', '/v1/server-release-channel', 'http'],
             ['GET', '/v1/pull-request-attribution', 'http'],
             ['GET', '/v1/power', 'http'],
             ['POST', '/v1/power', 'http'],

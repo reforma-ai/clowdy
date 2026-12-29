@@ -6,7 +6,7 @@ import { SwitchIndicator } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/12';
-import { ArrowUpRight, Close, Copy, Edit, EyeOff, Folder, More } from '@clowdy/icons/14';
+import { ArrowUpRight, Close, Copy, Edit, EyeOff, Folder, GitFolder, More } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 
@@ -46,7 +46,7 @@ const failureOf = ({ row, clone }: SpaceFolderEntry): CloneFailure | undefined =
     row?.failure ?? (clone && spaceClones.failureOf(clone));
 const jobOf = ({ job, clone }: SpaceFolderEntry) =>
     job ?? (clone && spaceClones.jobOf(clone.projectId, clone.folderId));
-/** A clone that runs or waits for its turn, which has no job yet. */
+/** Whether its repository is being cloned into it. */
 const isCloning = ({ clone }: SpaceFolderEntry) =>
     Boolean(clone && spaceClones.isRunning(clone.projectId, clone.folderId));
 const isGitMissing = ({ view, setup }: SpaceFolderEntry) =>
@@ -334,19 +334,30 @@ interface SpaceFolderMenuProps extends Omit<SpaceFolderActionProps, 'onCancel'> 
     isHidden?: boolean;
     onToggleHidden?: () => void;
     onRename?: () => void;
+    /** Gives the folder another repository, in the Space and so for everybody. */
+    onChangeRepository?: () => void;
     onRemove?: () => void;
     isRemoveDisabled?: boolean;
 }
 
 /** What a folder can have done to it at any time. The menu stands in every row, so nothing in the list moves under the pointer. */
 export function SpaceFolderMenu(props: SpaceFolderMenuProps) {
-    const { entry, onPick, onCloneFromGit, onToggleHidden, onRename, onRemove } = props;
+    const { entry, onPick, onCloneFromGit, onToggleHidden, onRename, onChangeRepository, onRemove } = props;
     const { name, view } = entry;
     // Programs of this computer open the folders on it, also the ones that still wait for their files.
     const isRemote = isRemoteDaemon(useOptionalPlaceTransport());
     const openPath = view && !view.missing && canOpenPaths() && !isRemote ? view.folder.path : undefined;
     const canPick = onPick && (onCloneFromGit || !asksForPlace(entry));
-    if (!onRename && !canPick && !openPath && !view?.remote?.href && !onToggleHidden && !onRemove) return null;
+    if (
+        !onRename &&
+        !onChangeRepository &&
+        !canPick &&
+        !openPath &&
+        !view?.remote?.href &&
+        !onToggleHidden &&
+        !onRemove
+    )
+        return null;
 
     return (
         <MenuTrigger>
@@ -377,6 +388,7 @@ function SpaceFolderMenuItems({
     isHidden = false,
     onToggleHidden,
     onRename,
+    onChangeRepository,
     onRemove,
     isRemoveDisabled,
 }: SpaceFolderMenuProps & { openPath?: string }) {
@@ -390,7 +402,7 @@ function SpaceFolderMenuItems({
               effects: openEffects,
           }).filter(action => action.program)
         : [];
-    const hasTopItems = Boolean(onRename || onPick || actions.length > 0 || site);
+    const hasTopItems = Boolean(onRename || onChangeRepository || onPick || actions.length > 0 || site);
 
     return (
         <Menu
@@ -411,6 +423,15 @@ function SpaceFolderMenuItems({
                     stacked
                     isDisabled={isDisabled || Boolean(pickBlocked)}
                     onAction={onPick}
+                />
+            )}
+            {onChangeRepository && (
+                <MenuItem
+                    id="repository"
+                    icon={<GitFolder />}
+                    text={m.desktop_space_folders_change_repository()}
+                    isDisabled={isDisabled}
+                    onAction={onChangeRepository}
                 />
             )}
             <OpenInSubmenu

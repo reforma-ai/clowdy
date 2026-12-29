@@ -28,13 +28,14 @@ import {
 import { MEMORY_SCHEMA } from './memorySchema';
 import {
     ATTACHMENT_DELETION_SCHEMA,
+    FOLDER_ADDRESSES_SCHEMA,
     TASK_EVENTS_SCHEMA,
     TASK_INDEX_SCHEMA,
     TASK_REFERENCES_SCHEMA,
     TASK_SCHEMA,
 } from './taskSchema';
 
-export const SCHEMA_VERSION = 41;
+export const SCHEMA_VERSION = 42;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -756,6 +757,23 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 41) {
+        const backup = join(directory, `backend.v41-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 41) return;
+            db.exec(FOLDER_ADDRESSES_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 41, to: 42, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=42');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -782,6 +800,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         db.exec(CLIENT_CODE_REVISION_SCHEMA);
     }
     db.exec(TASK_SCHEMA);
+    db.exec(FOLDER_ADDRESSES_SCHEMA);
     db.exec(TASK_INDEX_SCHEMA);
     db.exec(ATTACHMENT_DELETION_SCHEMA);
     db.exec(MEMORY_SCHEMA);

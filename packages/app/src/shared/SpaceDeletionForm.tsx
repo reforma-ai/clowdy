@@ -53,6 +53,7 @@ export function SpaceDeletionForm({
     const [error, setError] = useState<string>();
     const cancel = useRef<HTMLButtonElement>(null);
     const trashable = folders.filter(folder => folder.canTrash);
+    const isAllMissing = folders.every(folder => folder.isMissing);
     const hasWorktrees = trashable.some(folder => folder.worktrees.length > 0);
     const isConfirmed = !inCloud || isConfirmTextTyped(name, typed);
 
@@ -124,25 +125,27 @@ export function SpaceDeletionForm({
                                 <FolderLine key={folder.path} folder={folder} isTrashing={trash} />
                             ))}
                         </ul>
-                        <div className={styles.trash}>
-                            {trashable.length > 0 ? (
-                                <SwitchLine
-                                    label={
-                                        trashable.length === 1
-                                            ? m.desktop_space_delete_trash_one()
-                                            : m.desktop_space_delete_trash()
-                                    }
-                                    hint={trash && hasWorktrees ? m.desktop_space_delete_worktrees_go() : undefined}
-                                    isSelected={trash}
-                                    isDisabled={isWorking}
-                                    onChange={setTrash}
-                                />
-                            ) : (
-                                <Text variant="sm" color="secondary">
-                                    {m.desktop_space_delete_folders_stay()}
-                                </Text>
-                            )}
-                        </div>
+                        {!isAllMissing && (
+                            <div className={styles.trash}>
+                                {trashable.length > 0 ? (
+                                    <SwitchLine
+                                        label={
+                                            trashable.length === 1
+                                                ? m.desktop_space_delete_trash_one()
+                                                : m.desktop_space_delete_trash()
+                                        }
+                                        hint={trash && hasWorktrees ? m.desktop_space_delete_worktrees_go() : undefined}
+                                        isSelected={trash}
+                                        isDisabled={isWorking}
+                                        onChange={setTrash}
+                                    />
+                                ) : (
+                                    <Text variant="sm" color="secondary">
+                                        {m.desktop_space_delete_folders_stay()}
+                                    </Text>
+                                )}
+                            </div>
+                        )}
                     </Card>
                 )}
                 {isCloudLeft && (
@@ -165,19 +168,20 @@ export function SpaceDeletionForm({
 }
 
 function FolderLine({
-    folder: { path, worktrees, canTrash },
+    folder: { path, worktrees, canTrash, isMissing },
     isTrashing,
 }: {
     folder: DeletedSpaceFolder;
     isTrashing: boolean;
 }) {
     const home = homeFolder.forTransport(useOptionalPlaceTransport());
-    const note =
-        isTrashing && !canTrash
-            ? m.desktop_space_folder_stays()
-            : worktrees.length > 0
-              ? m.desktop_space_folder_worktrees({ count: worktrees.length })
-              : undefined;
+    const note = isMissing
+        ? m.desktop_folder_missing()
+        : isTrashing && !canTrash
+          ? m.desktop_space_folder_stays()
+          : worktrees.length > 0
+            ? m.desktop_space_folder_worktrees({ count: worktrees.length })
+            : undefined;
 
     return (
         <li className={styles.folder}>

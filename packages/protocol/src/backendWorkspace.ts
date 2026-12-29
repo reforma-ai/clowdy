@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { MAX_ATTACHMENT_BYTES } from './api';
+import { MAX_ATTACHMENT_BYTES, RELEASE_CHANNELS } from './api';
 import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
 import {
     workerSpaceFolderAttachSchema,
@@ -217,6 +217,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'settings.setBranchPrefix': OWNER_COMMAND_2,
     'settings.setMemory': OWNER_COMMAND_2,
     'settings.setWorktreeStart': OWNER_COMMAND_2,
+    'settings.setLocalWork': localOnlyCommand('A computer is switched off for work in its own app'),
     'settings.setAutopilotProfiles': OWNER_COMMAND_2,
     'settings.takePreferences': OWNER_COMMAND_4,
 
@@ -1317,6 +1318,19 @@ const OPERATION_SPECS = [
         path: '/v1/server-auto-update',
         ownerOnly: true,
         bodySchema: z.strictObject({ enabled: z.boolean() }),
+    }),
+    defineOp({
+        operation: 'server-release-channel-get',
+        method: 'GET',
+        path: '/v1/server-release-channel',
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'server-release-channel-set',
+        method: 'POST',
+        path: '/v1/server-release-channel',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ channel: z.enum(RELEASE_CHANNELS) }),
     }),
     defineOp({
         operation: 'pull-request-attribution-get',

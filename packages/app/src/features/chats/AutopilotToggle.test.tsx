@@ -739,7 +739,7 @@ describe('AutopilotToggle', () => {
         const modal = document.body.querySelector('[role="dialog"]')!;
         const timeoutInput = () =>
             modal.querySelector<HTMLInputElement>('input[aria-label="Auto-answer after, minutes"]');
-        expect(timeoutInput()?.value).toBe('5');
+        expect(timeoutInput()?.value).toBe('10');
 
         await act(async () => {
             const input = timeoutInput()!;
@@ -772,11 +772,11 @@ describe('AutopilotToggle', () => {
         await clickCheckbox('Grill');
         expect(timeoutInput()).toBeNull();
 
-        // Autopilot defaults to Grill off (timeout hidden); enabling Grill reveals the 5-minute default.
+        // Autopilot defaults to Grill off (timeout hidden); enabling Grill reveals the 10-minute default.
         await clickButton('Autopilot', true);
         expect(timeoutInput()).toBeNull();
         await clickCheckbox('Grill');
-        expect(timeoutInput()?.value).toBe('5');
+        expect(timeoutInput()?.value).toBe('10');
     });
 
     it('shows space scope notice, saves only space overrides per tab, and confirms Apply to all spaces for the active tab', async () => {
@@ -845,5 +845,87 @@ describe('AutopilotToggle', () => {
         });
         expect(onApplyProfileToAll).toHaveBeenCalledTimes(1);
         expect(onApplyProfileToAll).toHaveBeenCalledWith('safe', expect.objectContaining({ grill: true }));
+    });
+
+    it('configures Continue open tasks and Wake on CI across Manual, Copilot, and Autopilot tabs', async () => {
+        const onChange = vi.fn();
+        const onProfilesChange = vi.fn();
+
+        await draw(defaultAutopilotPolicy('safe'), onChange, { onProfilesChange });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+
+        const modal = document.body.querySelector('[role="dialog"]')!;
+        const continueSwitch = () =>
+            modal.querySelector<HTMLInputElement>('input[type="checkbox"][aria-label="Continue open tasks"]');
+        const ciSelectTrigger = () => modal.querySelector<HTMLButtonElement>('button[aria-label*="Wake on CI"]');
+
+        // Copilot defaults: Continue open tasks on, Wake on CI = All results.
+        expect(continueSwitch()?.checked).toBe(true);
+        expect(ciSelectTrigger()?.textContent).toContain('All results');
+
+        await clickCheckbox('Continue open tasks');
+        expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ level: 'safe', continueTasks: false }));
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({ safe: expect.objectContaining({ continueTasks: false }) })
+        );
+
+        await act(async () => ciSelectTrigger()!.click());
+        const failuresOption = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(option =>
+            option.textContent?.includes('Failures only')
+        )!;
+        await act(async () => failuresOption.click());
+        expect(onChange).toHaveBeenLastCalledWith(expect.objectContaining({ level: 'safe', ciWake: 'failures' }));
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({ safe: expect.objectContaining({ ciWake: 'failures' }) })
+        );
+
+        // Manual defaults: Continue open tasks off, Wake on CI = Off, both configurable.
+        await clickButton('Manual', true);
+        expect(continueSwitch()?.checked).toBe(false);
+        expect(ciSelectTrigger()?.textContent).toContain('Off');
+        await clickCheckbox('Continue open tasks');
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({ off: expect.objectContaining({ continueTasks: true }) })
+        );
+        await act(async () => ciSelectTrigger()!.click());
+        const manualAllOption = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(option =>
+            option.textContent?.includes('All results')
+        )!;
+        await act(async () => manualAllOption.click());
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({ off: expect.objectContaining({ ciWake: 'all' }) })
+        );
+
+        // Autopilot defaults: Continue open tasks on, Wake on CI = All results, both configurable.
+        await clickButton('Autopilot', true);
+        expect(continueSwitch()?.checked).toBe(true);
+        expect(ciSelectTrigger()?.textContent).toContain('All results');
+        await clickCheckbox('Continue open tasks');
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({ full: expect.objectContaining({ continueTasks: false }) })
+        );
+        await act(async () => ciSelectTrigger()!.click());
+        const fullOffOption = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(option =>
+            option.textContent?.includes('Update the CI card only')
+        )!;
+        await act(async () => fullOffOption.click());
+        expect(onProfilesChange).toHaveBeenLastCalledWith(
+            expect.objectContaining({ full: expect.objectContaining({ ciWake: 'off' }) })
+        );
+    });
+
+    it('hides Wake on CI when the space has no git repository or no remote', async () => {
+        await draw(defaultAutopilotPolicy('safe'), vi.fn(), {
+            gitContext: { isRepository: true, hasRemote: false, isWorktree: false },
+        });
+        await act(async () => pill().click());
+        await clickButton('Configure');
+        await act(async () => undefined);
+
+        const modal = document.body.querySelector('[role="dialog"]')!;
+        expect(modal.querySelector('input[type="checkbox"][aria-label="Continue open tasks"]')).not.toBeNull();
+        expect(modal.querySelector('button[aria-label*="Wake on CI"]')).toBeNull();
     });
 });

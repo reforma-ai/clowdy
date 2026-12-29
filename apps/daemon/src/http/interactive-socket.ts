@@ -92,6 +92,8 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     write('POST', '/v1/server-update'),
     read('/v1/server-auto-update'),
     write('POST', '/v1/server-auto-update'),
+    read('/v1/server-release-channel'),
+    write('POST', '/v1/server-release-channel'),
     read(`/v1/projects/${ID}/git`),
     read(`/v1/projects/${ID}/chats/${ID}/pull-requests`),
     write('POST', `/v1/projects/${ID}/chats/${ID}/pull-requests`),

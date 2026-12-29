@@ -2,7 +2,7 @@
 # Installs Clowdy on macOS or the headless server (clowdy-server) on Linux from GitHub Releases:
 #
 #   curl -fsSL https://<site>/install.sh | bash
-#   curl -fsSL https://<site>/install-dev.sh | bash  # signed Dev Linux packages
+#   curl -fsSL https://<site>/install.sh | bash -s -- --channel dev  # Nightly packages, Linux only
 #
 # On macOS, it downloads the signed app, verifies its SHA-512 checksum against latest-mac.yml, and moves
 # Clowdy.app to /Applications (or ~/Applications). On Linux, it reads the stable release manifests, downloads the
@@ -16,7 +16,7 @@
 #   CLOWDY_SERVER_ROLES  Linux only: roles passed via --roles to the server installer
 #   CLOWDY_REPO          the GitHub repository whose releases hold the builds, reforma-ai/clowdy unless set
 #   CLOWDY_RELEASE_URL   the folder that holds the release manifest and archives (for tests)
-#   CLOWDY_DEV_OTA_PUBLIC_KEY  Dev verification key; set by the published install-dev.sh entry point
+#   CLOWDY_DEV_OTA_PUBLIC_KEY  Dev verification key; set in the published script
 #
 # Everything is in functions that run on the last line: a download cut short never runs half of the script.
 

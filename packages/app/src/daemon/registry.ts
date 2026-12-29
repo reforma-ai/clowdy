@@ -66,6 +66,17 @@ function entryStatus(status: BackendWorkspaceStatus): DaemonEntryStatus {
     return status === 'idle' ? 'connecting' : status;
 }
 
+/** Gives a connection the address its daemon has now. */
+export function moveTransport(transport: Transport, { url, token }: { url: string; token: string }): void {
+    const raw = transport as Transport & { setUrl?: (url: string) => void };
+    if (typeof raw.setAddress === 'function') {
+        raw.setAddress({ url, token });
+    } else {
+        if (typeof raw.setUrl === 'function') raw.setUrl(url);
+        if (typeof raw.setToken === 'function') raw.setToken(token);
+    }
+}
+
 /**
  * Pool of daemon transports in the renderer, keyed by canonical daemon ID (`local`, `enrolled:<connectionId>:<machineId>`).
  * Enrolled daemons never silently fall back to the local daemon when offline, revoked, or unregistered.
@@ -258,13 +269,7 @@ export class DaemonRegistry {
         const key = payload.daemonId ?? this.primaryId;
         const entry = this.entries.get(key);
         if (!entry) return;
-        const raw = entry.transport as Transport & { setUrl?: (url: string) => void };
-        if (typeof raw.setAddress === 'function') {
-            raw.setAddress({ url: payload.url, token: payload.token });
-        } else {
-            if (typeof raw.setUrl === 'function') raw.setUrl(payload.url);
-            if (typeof raw.setToken === 'function') raw.setToken(payload.token);
-        }
+        moveTransport(entry.transport, payload);
         if (entry.status !== 'connected') {
             runInAction(() => {
                 this.entries.set(key, { ...entry, status: 'connected', error: undefined });

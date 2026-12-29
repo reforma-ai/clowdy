@@ -40,17 +40,12 @@ export async function signServers(
     protocol: number,
     privateKey: string,
     publicKey: string,
-    repo?: string,
-    channel?: 'dev'
+    releaseSource?: ReleaseSource
 ): Promise<string[]> {
     const unsigned = JSON.parse(await readFile(path.join(dir, '.server-unsigned.json'), 'utf8')) as ServerManifest;
     const signed = signServerManifest(unsigned, privateKey);
     const manifest = openServerManifest(signed, publicKey, version, protocol);
-    const files = await verifyServers(
-        dir,
-        manifest,
-        repo ? { repo, publicKey, ...(channel ? { channel } : {}) } : undefined
-    );
+    const files = await verifyServers(dir, manifest, releaseSource);
     const name = serverManifestName(version);
     await writeFile(path.join(dir, name), signed);
     return [...files, path.join(dir, name)];
@@ -100,7 +95,8 @@ export async function verifyServers(
             if (
                 embedded.repo !== expectedSource.repo ||
                 embedded.publicKey !== expectedSource.publicKey ||
-                embedded.channel !== expectedSource.channel
+                embedded.channel !== expectedSource.channel ||
+                embedded.otherPublicKey !== expectedSource.otherPublicKey
             )
                 throw new Error('Server archive carries a different release source');
         }
@@ -114,17 +110,9 @@ export async function openServers(
     publicKey: string,
     version: number,
     protocol: number,
-    repo?: string,
-    channel?: 'dev'
+    releaseSource?: ReleaseSource
 ): Promise<string[]> {
     const name = serverManifestName(version);
     const manifest = openServerManifest(await readFile(path.join(dir, name), 'utf8'), publicKey, version, protocol);
-    return [
-        ...(await verifyServers(
-            dir,
-            manifest,
-            repo ? { repo, publicKey, ...(channel ? { channel } : {}) } : undefined
-        )),
-        path.join(dir, name),
-    ];
+    return [...(await verifyServers(dir, manifest, releaseSource)), path.join(dir, name)];
 }

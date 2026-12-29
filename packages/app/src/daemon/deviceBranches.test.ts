@@ -94,12 +94,12 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     ],
     'stores/ActivityStore.ts': [16, 'Whose notifications and read marks a call without a device means.'],
     'stores/devicePreferences.ts': [
-        3,
-        'Only this computer gives its own choices to an account that has none, and its branch prefix has a store of its own.',
+        4,
+        'Only this computer gives its own choices to an account that has none, its branch prefix has a store of its own, and the desktop app updates it.',
     ],
     'stores/RootStore.ts': [
-        99,
-        'Starts, reads and closes the session of this computer, keeps it from opening a second time through its account, and gives the default device where nothing was chosen.',
+        100,
+        'Starts, reads, moves and closes the session of this computer, keeps it from opening a second time through its account, and gives the default device where nothing was chosen.',
     ],
     'stores/UiStore.ts': [
         9,

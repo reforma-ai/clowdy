@@ -7,7 +7,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { inlineLink, Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight, Server } from '@clowdy/icons/14';
+import { Server } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -354,7 +354,7 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                                             ? m.desktop_connections_manage_account()
                                             : m.desktop_connections_manage_server()
                                     }
-                                    iconRight={root?.cloudOnly ? undefined : <ArrowUpRight aria-hidden="true" />}
+                                    inApp={root?.isWebPage}
                                     rounded
                                 />
                             )}

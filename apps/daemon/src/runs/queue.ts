@@ -55,6 +55,7 @@ export interface QueueInput {
     files: readonly AttachmentRecord[];
     annotationFiles?: readonly AttachmentRecord[];
     annotations?: QueuedMessage['annotations'];
+    quotes?: QueuedMessage['quotes'];
     /** What the agent is told. */
     content: string;
     reply?: QueuedMessage['reply'];
@@ -140,6 +141,7 @@ export class ChatQueue {
             text: input.text,
             ...(input.files.length > 0 && { attachments: input.files.map(toAttachment) }),
             ...(input.annotations?.length && { annotations: input.annotations }),
+            ...(input.quotes?.length && { quotes: input.quotes }),
             content: input.content,
             ...(input.reply && { reply: input.reply }),
             ...(input.handoffs?.length && { handoffs: input.handoffs }),

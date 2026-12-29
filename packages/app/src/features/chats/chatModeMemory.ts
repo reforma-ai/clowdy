@@ -55,6 +55,8 @@ function normalizePreferences(preferences: AutopilotPreferences): AutopilotPrefe
         ...(preferences.grillTimeoutMinutes !== undefined && {
             grillTimeoutMinutes: preferences.grillTimeoutMinutes,
         }),
+        ...(preferences.continueTasks !== undefined && { continueTasks: preferences.continueTasks }),
+        ...(preferences.ciWake !== undefined && { ciWake: preferences.ciWake }),
         tests: preferences.tests ?? true,
         review: { ...preferences.review },
         delivery: {

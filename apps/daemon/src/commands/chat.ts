@@ -376,6 +376,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             browserContext: command.browserContext,
             annotations: command.annotations,
             annotationRevision: command.annotationRevision,
+            quotes: command.quotes,
             reply: command.reply,
             sessionHandoff: command.sessionHandoff,
             idleContextThreshold: command.idleContextThreshold,
@@ -499,6 +500,7 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
         prepareEdit(services, command.chatId, command.itemId, {
             text: command.text,
             attachmentIds: command.attachmentIds,
+            quotes: command.quotes,
             reply: command.reply,
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,

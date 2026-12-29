@@ -103,6 +103,22 @@ describe('FilesStore', () => {
         other.dispose();
     });
 
+    it('counts the open files with unsaved edits', async () => {
+        const store = new FilesStore(
+            { fileSystem: () => new MemoryFileSystem({ 'a.ts': 'a', 'b.ts': 'b' }) },
+            memory()
+        );
+        const manager = store.managerOf('p', folderPlace('f1'));
+        await settle();
+        const edited = (await manager.open('a.ts'))!;
+        await manager.open('b.ts');
+        expect(store.unsavedCount).toBe(0);
+
+        edited.replaceText('changed');
+        expect(store.unsavedCount).toBe(1);
+        store.dispose();
+    });
+
     it('gives a folder a file manager for its documents besides the one for its files, each with its own tabs, kept between runs under its own key', async () => {
         const storage = memory();
         const first = new FilesStore(new FixtureTransport(), storage);

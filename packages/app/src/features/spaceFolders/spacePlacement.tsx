@@ -79,7 +79,7 @@ class SpacePlacements {
             backendId: space.backendId,
             spaceId: space.spaceId,
             spaceName: project.project.name,
-            folders: folders.map(({ id, name, git }) => ({ id, name, git: git && { url: git.url } })),
+            folders: folders.map(({ id, name, git }) => ({ id, name, git })),
         };
     }
 

@@ -8,6 +8,7 @@ import {
 
 import { getChatOwner } from '../actor';
 import { workerStoreFor } from '../backend/client';
+import { readLocalWork } from '../db/appSettings';
 import {
     getChatPullRequestLink,
     listAllChatPullRequestLinks,
@@ -379,7 +380,7 @@ export class PrTriageService {
 
     /** Executes a single sequential triage sweep across eligible chat-linked PRs. */
     async pollOnce(): Promise<void> {
-        if (this.#stopped || this.#polling) return;
+        if (this.#stopped || this.#polling || !readLocalWork(this.deps.store.db)) return;
         if (!this.#provider.readTriageDetails) return;
         this.#polling = true;
         try {

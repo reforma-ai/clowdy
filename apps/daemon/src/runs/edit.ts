@@ -19,6 +19,7 @@ import type { Services } from '../commands/context';
 export interface EditInput {
     text: string;
     attachmentIds?: readonly string[];
+    quotes?: Extract<import('@clowdy/protocol').Command, { type: 'chat.edit' }>['quotes'];
     reply?: Extract<import('@clowdy/protocol').Command, { type: 'chat.edit' }>['reply'];
     handoffs?: Extract<import('@clowdy/protocol').Command, { type: 'chat.edit' }>['handoffs'];
     handoffDoc?: unknown;
@@ -96,8 +97,12 @@ function planEdit(services: Services, chatId: string, itemId: string, input: Edi
 
     const attachmentIds = input.attachmentIds ?? [];
 
-    if (!input.text.trim() && attachmentIds.length === 0) {
+    if (!input.text.trim() && attachmentIds.length === 0 && !input.quotes?.length) {
         throw invalid('The message is empty');
+    }
+
+    if (input.quotes?.length && new Set(input.quotes.map(quote => quote.id)).size !== input.quotes.length) {
+        throw invalid('Quoted snippets must have unique ids');
     }
 
     // The agent is asked before anything changes, so a request that the rewrite would refuse anyway must not cost a fork: the files are checked as the send will.
@@ -228,6 +233,7 @@ export async function prepareEdit(
             const sent = sendMessage(services, source.id, {
                 text: input.text,
                 attachmentIds: input.attachmentIds,
+                quotes: input.quotes,
                 reply: input.reply,
                 handoffs: input.handoffs,
                 handoffDoc: input.handoffDoc,

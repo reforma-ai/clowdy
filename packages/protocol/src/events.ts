@@ -232,6 +232,7 @@ export type ActivityRun = Pick<
     | 'summary'
     | 'status'
     | 'awaitingUser'
+    | 'autoAnswer'
     | 'archivedAt'
     | 'finishedAt'
 > &

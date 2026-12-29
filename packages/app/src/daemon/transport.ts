@@ -83,12 +83,14 @@ import type {
     ProjectSnapshot,
     ProjectUiOrder,
     ProjectUiOrderInput,
+    ReleaseChannel,
     RootSnapshot,
     RunId,
     RunPromptSuggestion,
     ServerInfo,
     ServerInputSubmission,
     ServerList,
+    ServerReleaseChannel,
     SkillCatalog,
     SleepMode,
     SshKeySetup,
@@ -806,6 +808,9 @@ export interface Transport {
     setGitAutoSync: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
+    /** The release channel a managed Linux server updates from; `null` on a device that does not update itself that way. */
+    getServerReleaseChannel: () => Promise<ServerReleaseChannel | null>;
+    setServerReleaseChannel: (channel: ReleaseChannel) => Promise<ServerReleaseChannel | null>;
     /** The archive retention in force, including the daemon default when no choice is saved. */
     getArchiveRetention: () => Promise<ArchiveRetentionSettings>;
     /** Stores the choice. Answers the one in force. */

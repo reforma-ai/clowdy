@@ -557,7 +557,6 @@ export const DelegationPage = observer(function DelegationPage() {
                         <Button
                             className={styles.restoreRoles}
                             size="sm"
-                            variant="filling"
                             onPress={() => save(previous => ({ ...previous, removedBuiltinRoles: [] }))}
                         >
                             {m.desktop_settings_delegation_restore()}

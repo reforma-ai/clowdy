@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { devicePreferences } from '../../stores/devicePreferences';
 import { AboutPage } from './AboutPage';
 import { nameOf } from './accessibleName';
 
@@ -106,6 +107,25 @@ describe('AboutPage', () => {
         expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Nightly');
         await desktop.change({ ...STATUS, channel: 'stable' });
         expect(container.querySelector('[aria-label="Release channel"]')?.textContent).toContain('Stable');
+    });
+
+    it('keeps the chosen channel for the account, also when the look for an update fails', async () => {
+        const { bridge } = fakeDesktop({ ...STATUS, channel: 'stable' });
+        bridge.setReleaseChannel.mockRejectedValue(new Error('offline'));
+        await draw();
+        await act(async () =>
+            container
+                .querySelector<HTMLElement>(
+                    '[aria-label="Release channel"] button, button[aria-label="Release channel"]'
+                )!
+                .click()
+        );
+        const nightly = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+            option => option.textContent === 'Nightly'
+        )!;
+        await act(async () => nightly.click());
+        expect(bridge.setReleaseChannel).toHaveBeenCalledExactlyOnceWith('dev');
+        expect(devicePreferences.values.releaseChannel).toBe('dev');
     });
 
     it('leaves what a device keeps to the pages with a device picker', async () => {

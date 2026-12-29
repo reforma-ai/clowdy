@@ -91,6 +91,21 @@ describe('SpaceDeletionForm', () => {
         expect(onDelete).toHaveBeenCalledExactlyOnceWith({ local: true, trash: true });
     });
 
+    it('says that a folder is missing instead of that it stays', async () => {
+        open({ inCloud: false, folders: [FOLDERS[0]!, { ...FOLDERS[1]!, isMissing: true }] });
+        await press(switchOf('Remove folder from this computer')!);
+
+        expect(text()).toContain('Folder missing');
+        expect(text()).not.toContain('Stays on the disk');
+    });
+
+    it('says nothing about the disk when every folder is missing', () => {
+        open({ inCloud: false, folders: [{ ...FOLDERS[1]!, isMissing: true }] });
+
+        expect(text()).toContain('Folder missing');
+        expect(text()).not.toContain('stay on the disk');
+    });
+
     it('forgets Trash when the device is taken back', async () => {
         const { onDelete } = open();
         await type('Garden');

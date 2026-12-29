@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { createUnavailableTransport } from '../../daemon/config';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from './backendsStore';
@@ -36,13 +37,20 @@ const press = async (name: string) => {
     await settle();
 };
 
-async function mount(bridge: MockBackends | undefined, { cloudOnly = false } = {}) {
+async function mount(bridge: MockBackends | undefined, { cloudOnly = false, isLocalWorkOff = false } = {}) {
     const transport = new FixtureTransport();
     const backends = new Backends();
     const started = backends.start(bridge, transport);
 
     stop = started.stop;
-    root = new RootStore(transport, { storage: undefined, backends, cloudOnly });
+    root = isLocalWorkOff
+        ? new RootStore(createUnavailableTransport(''), {
+              storage: undefined,
+              backends,
+              cloudOnly: true,
+              computer: transport,
+          })
+        : new RootStore(transport, { storage: undefined, backends, cloudOnly });
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -59,7 +67,7 @@ async function mount(bridge: MockBackends | undefined, { cloudOnly = false } = {
     return { backends, started };
 }
 
-async function open(connections: BackendConnection[], options?: { cloudOnly?: boolean }) {
+async function open(connections: BackendConnection[], options?: { cloudOnly?: boolean; isLocalWorkOff?: boolean }) {
     const bridge = mockBackends(connections);
     const { backends, started } = await mount(bridge, options);
 
@@ -175,6 +183,22 @@ describe('the sign-in page', () => {
             workspace: true,
             settingsOpen: true,
         });
+    });
+
+    it('brings this computer back for work without an account while it is off', async () => {
+        const bridge = mockBackends([CLOUD_OUT]);
+        const setWorkPlace = vi.fn(async () => undefined);
+        Object.assign(bridge, { setWorkPlace });
+        const { started } = await mount(bridge, { isLocalWorkOff: true });
+        await started.loaded;
+        await settle();
+        expect(isGated()).toBe(true);
+
+        await press(m.desktop_connections_gate_continue_locally());
+
+        expect(setWorkPlace).toHaveBeenCalledExactlyOnceWith('all');
+        // The window that loads next opens the workspace: this one has no computer to open.
+        expect(isWorkspace()).toBe(false);
     });
 
     it('comes back over the workspace after signing out, and closes Settings', async () => {

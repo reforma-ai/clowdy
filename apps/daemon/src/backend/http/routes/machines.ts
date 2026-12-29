@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { isGitHubComRemote, parseRemote } from '../../../git/githubRemote';
 import { digest } from '../../crypto';
 import { BackendError } from '../../errors';
+import { readSpaceFolders } from '../../tasks/folders';
 import { TunnelSocketBridge, type TunnelSocketMode } from '../../workspace/socket';
 import { FS_WATCH_SUBPROTOCOL } from '../guards';
 import { AUTH_RATE_ACCOUNT_LIMIT } from '../rateLimit';
@@ -174,7 +175,7 @@ export async function handleSpaceEnsure(
     const { folderIds: requestedFolderIds, gitIdentities } = parseJson(rawBody, ensureSpaceSchema);
     const folderIdFilter = requestedFolderIds ? new Set(requestedFolderIds) : undefined;
     const ensured = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
-        const { space, allFolders } = await store.db.read(async tx => {
+        const { space, allFolders, personal } = await store.db.read(async tx => {
             const { access, space } = await checkAccess(tx);
             if (
                 access.access !== 'owner' &&
@@ -182,16 +183,12 @@ export async function handleSpaceEnsure(
                 Object.values(gitIdentities).some(value => value === 'personal')
             )
                 throw new BackendError('forbidden', 'Only the machine owner can provision with personal Git');
-            const rows = await tx.all<{ id: string; name: string; gitUrl: string | null }>(
-                'SELECT id, name, "gitUrl" FROM space_folders WHERE "spaceId"=$1 ORDER BY "createdAt", id',
-                [spaceId]
-            );
-            const allFolders = rows.map(row => ({
-                id: row.id,
-                name: row.name,
-                git: row.gitUrl ? { url: row.gitUrl } : null,
-            }));
-            return { space, allFolders };
+            const allFolders = (await readSpaceFolders(tx, spaceId)).map(({ id, name, git }) => ({ id, name, git }));
+            const personal = await tx.one('SELECT 1 FROM personal_spaces WHERE "spaceId"=$1 AND "userId"=$2', [
+                spaceId,
+                access.userId,
+            ]);
+            return { space, allFolders, personal: Boolean(personal) };
         });
         if (folderIdFilter) {
             const knownIds = new Set(allFolders.map(folder => folder.id));
@@ -261,6 +258,7 @@ export async function handleSpaceEnsure(
                 spaceId,
                 spaceName: space.name,
                 folders,
+                personal,
                 ...(scopedIdentities &&
                     Object.keys(scopedIdentities).length > 0 && { gitIdentities: scopedIdentities }),
             },

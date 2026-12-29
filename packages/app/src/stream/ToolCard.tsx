@@ -70,6 +70,7 @@ import { Fragment, use, useCallback, useEffect, useState } from 'react';
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
 import { i18nDaemon } from '../shared/i18nDaemon';
 import { NativeSurface } from '../shared/NativeSurface';
+import { titleWhenCut } from '../shared/titleWhenCut';
 import { WorkingIndicator as ProgressLoader } from '../shared/WorkingIndicator';
 import { useRevokeBlobUrl } from './blobUrlRetention';
 import { browserNavigationUrl, isVisualAction } from './browserTool';
@@ -380,7 +381,10 @@ function Header({
                 <Icon />
             </span>
             {(verb || target) && (
-                <span className={styles.headerText} title={shell && shell.actions.length > 1 ? verb : undefined}>
+                <span
+                    className={styles.headerText}
+                    onPointerEnter={shell && shell.actions.length > 1 ? titleWhenCut(verb) : undefined}
+                >
                     <Title
                         verb={verb}
                         state={call.state}

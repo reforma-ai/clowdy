@@ -1212,8 +1212,42 @@
     "desktop_connections_revoke_access": "Отозвать доступ",
     "desktop_connections_remote_device": "Удалённое устройство",
     "desktop_connections_remote_machines": "Удалённые устройства",
-    "desktop_connections_connect_to_remote_devices": "Подключаться к удалённым устройствам",
-    "desktop_connections_connect_to_remote_devices_description": "Используйте устройства Cloud и SSH в этом приложении. Выключите, чтобы работать локально и сохранить эти устройства",
+    "desktop_work_place_title": "Где вы работаете",
+    "desktop_work_place_description": "Устройства, которые показывает приложение и на которых работают агенты",
+    "desktop_work_place_all": "Этот компьютер и другие устройства",
+    "desktop_work_place_local": "Только этот компьютер",
+    "desktop_work_place_local_description": "Другие устройства останутся сохранёнными",
+    "desktop_work_place_remote": "Только другие устройства",
+    "desktop_work_place_remote_description": "Этот компьютер скрыт, его чаты и папки сохранятся",
+    "desktop_work_place_agent_working": "На этом компьютере работает агент",
+    "desktop_work_place_failed": "Не удалось изменить, где вы работаете",
+    "desktop_work_place_confirm_title": "Работать только на других устройствах?",
+    "desktop_work_place_confirm": "Переключить",
+    "desktop_work_place_ends_remote_access": "Удалённый доступ к этому компьютеру выключится, пока вы не включите его снова.",
+    "desktop_work_place_keeps_chats": "Чаты и папки этого компьютера сохранятся и появятся снова, когда вы переключитесь обратно.",
+    "desktop_work_place_confirm_back_title": "Снова работать на этом компьютере?",
+    "desktop_work_place_loses_edits": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Несохранённые правки в {count} файле пропадут.",
+                "category=*": "Несохранённые правки в {count} файлах пропадут."
+            }
+        }
+    ],
+    "desktop_personal_space_update_device": "Обновите Clowdy на {device}, чтобы работать там в личном пространстве",
+    "desktop_work_place_closes_terminals": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Закроется {count} работающий терминал или сервер разработки.",
+                "category=few": "Закроются {count} работающих терминала и сервера разработки.",
+                "category=*": "Закроются {count} работающих терминалов и серверов разработки."
+            }
+        }
+    ],
     "desktop_connections_remote_devices_paused": "Подключения к удалённым устройствам приостановлены",
     "desktop_connections_connect_machine": "Подключить устройство",
     "desktop_connections_connect_to_a_machine": "Подключиться к устройству",
@@ -1453,6 +1487,7 @@
     "desktop_connections_couldn_t_open_the_file_in_the_browser": "Не удалось открыть файл в браузере",
     "desktop_connections_can_t_reach_the_backend": "Не удаётся подключиться к серверу",
     "desktop_connections_the_backend_does_not_know_it": "Сервер не распознал объект",
+    "desktop_connections_the_backend_connection_is_busy": "Соединение с сервером занято, повторите попытку",
     "desktop_connections_places_of_a_shared_space_are_set_by_the_machines_that_work_on_it": "Расположения общего Space задаются работающими с ним устройствами",
     "desktop_connections_this_computer_is_not_connected_to_the_backend_of_this_space": "Этот компьютер не подключён к серверу этого Space",
     "desktop_connections_couldn_t_start": "Не удалось запустить",
@@ -3272,6 +3307,17 @@
     "desktop_activity_text_truncated_count": "Текст сокращён (всего символов: {count})",
     "desktop_activity_text_truncated": "Текст сокращён",
     "desktop_shell_search_code": "Поиск по коду",
+    "desktop_shell_repeated": [
+        {
+            "declarations": ["input action", "input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{action} {count} раз",
+                "category=few": "{action} {count} раза",
+                "category=*": "{action} {count} раз"
+            }
+        }
+    ],
     "desktop_shell_explore_code": "Изучение кода",
     "desktop_shell_git_stat": "Сводка изменений Git",
     "desktop_shell_git_check": "Проверка пробелов в Git",
@@ -3920,7 +3966,6 @@
     "desktop_conversation_sync_space_to_use_remote_devices": "Войдите в {backend}, чтобы удалённые устройства могли работать с задачами этого Space",
     "desktop_task_changed_meanwhile": "Задача изменилась за это время, поэтому изменение не сохранилось",
     "desktop_space_label_exists": "В Space уже есть метка с именем {name}",
-    "desktop_conversation_personal_space_local_only": "Personal Space работает только на этом компьютере",
     "desktop_autopilot_manual": "Manual",
     "desktop_autopilot_safe": "Copilot",
     "desktop_autopilot_full": "Autopilot",
@@ -4039,6 +4084,16 @@
     "desktop_autopilot_run_tests": "Запускать тесты",
     "desktop_autopilot_run_tests_description": "Разрешает и рекомендует тесты и проверки для значимых изменений",
     "desktop_autopilot_summary_no_tests": "обычно пропускает тесты",
+    "desktop_autopilot_continue_tasks": "Продолжать открытые задачи",
+    "desktop_autopilot_continue_tasks_description": "Автоматически продолжать работу, пока связанные задачи не закрыты",
+    "desktop_autopilot_ci_wake": "Реагировать на CI",
+    "desktop_autopilot_ci_wake_description": "Будить агента после завершения CI",
+    "desktop_autopilot_ci_wake_off": "Выкл",
+    "desktop_autopilot_ci_wake_off_description": "Только обновлять карточку CI",
+    "desktop_autopilot_ci_wake_failures": "Только ошибки",
+    "desktop_autopilot_ci_wake_failures_description": "Будить агента, если проверки упали",
+    "desktop_autopilot_ci_wake_all": "Все результаты",
+    "desktop_autopilot_ci_wake_all_description": "Будить при успехе или падении PR и при падении пуша",
     "desktop_autopilot_merge_protected_off": "Основной worktree на {branch}; если ветка защищена, коммит останется на текущей",
     "desktop_autopilot_merge_protected_safe": "Основной worktree на {branch}; если ветка защищена, откроется Pull Request",
     "desktop_autopilot_merge_protected_full": "Основной worktree на {branch}; если ветка защищена, откроет и вольёт Pull Request",
@@ -4231,6 +4286,7 @@
     "desktop_connections_could_not_read_release_channel": "Не удалось прочитать канал обновлений",
     "desktop_settings_release_channel": "Канал обновлений",
     "desktop_settings_release_channel_description": "Обновления применяются после перезапуска Clowdy. Stable может ждать, пока догонит Nightly",
+    "desktop_settings_release_channel_shared_description": "Общий для всех ваших устройств, включая серверы Linux. Обновления применяются после перезапуска Clowdy. Stable может ждать, пока догонит Nightly.",
     "desktop_connections_server_versions": "Установлена {current}, доступна {available}",
     "desktop_connections_server_operation": "Обновление {version}: {status}",
     "desktop_connections_waits_for_sync": "Изменение ещё сохраняется. Повторите, когда появится связь",
@@ -4241,9 +4297,9 @@
     "desktop_connections_copy_text": "Скопировать текст",
     "desktop_connections_gate_title": "Войдите в Clowdy",
     "desktop_connections_gate_caption": "Задачи, Space и устройства вместе, где бы вы ни были",
-    "desktop_connections_gate_hint": "Вход откроется в браузере",
+    "desktop_connections_gate_or": "или",
     "desktop_connections_gate_continue_locally": "Продолжить без входа",
-    "desktop_connections_gate_local_limits": "Открывай папки и общайся с настроенными агентами. Для задач, общей памяти, синхронизации и совместной работы нужен аккаунт.",
+    "desktop_connections_gate_local_limits": "Папки и чаты работают без аккаунта. Для задач, общей памяти и удалённых устройств нужен вход.",
     "desktop_connections_gate_server": "Другой сервер",
     "desktop_connections_gate_server_hint": "Адрес сервера Clowdy, который размещаете вы или ваша команда",
     "desktop_connections_gate_reading_failed": "Не удалось прочитать подключения",
@@ -4357,6 +4413,28 @@
     "desktop_space_folders_used_by_other": "Используется в другом Space",
     "desktop_space_folders_fix": "Исправить",
     "desktop_space_folders_change": "Изменить папку…",
+    "desktop_space_folders_change_repository": "Сменить репозиторий…",
+    "desktop_space_folders_repository_title": "Сменить репозиторий: {name}",
+    "desktop_space_folders_repository_hint": "Клоны на устройствах всех участников перейдут на новый адрес, когда откроют этот Space. Файлы и ветки останутся как есть.",
+    "desktop_space_folders_repository_submit": "Сменить репозиторий",
+    "desktop_space_folders_repository_changed": "Репозиторий изменён",
+    "desktop_space_folders_repository_failed": "Не удалось сменить репозиторий в {names}",
+    "desktop_space_folders_repository_switched": "Новый адрес репозитория: {names}",
+    "desktop_space_folders_repository_switch_failed": "Не удалось перевести на новый адрес репозитория: {names}",
+    "desktop_space_folders_repository_changed_meanwhile": "Адрес уже сменили на {url}. Проверьте новый адрес и попробуйте ещё раз.",
+    "desktop_space_folders_repository_unread": "Не удалось проверить {names}, там ничего не изменится",
+    "desktop_space_folders_repository_others": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Сменить ещё в {count} Space",
+                "category=few": "Сменить ещё в {count} Space",
+                "category=many": "Сменить ещё в {count} Space",
+                "category=*": "Сменить ещё в {count} Space"
+            }
+        }
+    ],
     "desktop_space_folders_choose_folder": "Выбрать папку…",
     "desktop_space_folders_clone_again": "Клонировать заново",
     "desktop_space_folders_agents_working": "Здесь работают агенты",
@@ -4367,26 +4445,23 @@
     "desktop_space_folders_has_files": "В папке есть другие файлы",
     "desktop_space_folders_move_aside": "Перенести файлы и клонировать",
     "desktop_space_folders_not_on_device": "Нет на этом устройстве",
-    "desktop_space_folders_clone_all": "Клонировать все",
-    "desktop_space_folders_cloning": "Клонирование репозиториев",
-    "desktop_space_folders_cloning_count": "Готово {done} из {total}",
     "desktop_space_folders_clone_failed": "Не удалось клонировать {name}",
-    "desktop_space_folders_placing": "Настройка папок",
-    "desktop_space_folders_place_failed": "Не удалось настроить папки этого Space",
-    "desktop_space_folders_open_setup": "{name}, нужна настройка. Открыть папки",
-    "desktop_space_folders_open_cloning": "{name}, клонируется. Открыть папки",
-    "desktop_space_folders_cloned": [
+    "desktop_space_folders_away": [
         {
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Клонирован {count} репозиторий",
-                "category=few": "Клонировано {count} репозитория",
-                "category=many": "Клонировано {count} репозиториев",
-                "category=*": "Клонировано {count} репозитория"
+                "category=one": "{count} папка не на этом устройстве",
+                "category=few": "{count} папки не на этом устройстве",
+                "category=many": "{count} папок не на этом устройстве",
+                "category=*": "{count} папки не на этом устройстве"
             }
         }
     ],
+    "desktop_space_folders_placing": "Настройка папок",
+    "desktop_space_folders_place_failed": "Не удалось настроить папки этого Space",
+    "desktop_space_folders_open_setup": "{name}, нужна настройка. Открыть папки",
+    "desktop_space_folders_open_cloning": "{name}, клонируется. Открыть папки",
     "desktop_space_folders_moved_to": "Остальные файлы теперь в {path}",
     "desktop_space_folders_starts_without_clone": "Не клонировать: есть другие файлы",
     "desktop_space_folders_unpaired": "Этот компьютер ещё не подключён к вашему аккаунту",

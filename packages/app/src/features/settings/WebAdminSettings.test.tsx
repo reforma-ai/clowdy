@@ -565,6 +565,22 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(organizationRow('Acme')?.closest('[inert]')).toBeNull();
     });
 
+    it('leads an administrator of an organization without Spaces to the Spaces page, and a member nowhere', async () => {
+        await createFixture(true);
+        await useTwoOrganizations();
+        spacesState = [];
+        root.ui.openOrganizationSettings('org_2');
+        await renderSettings();
+        expect(container.textContent).toContain(m.web_this_organization_has_no_spaces_yet());
+        expect(buttonNamed(container, m.web_go_to_spaces())).toBeUndefined();
+
+        await act(async () => root.ui.openOrganizationSettings('org_1'));
+        expect(container.textContent).toContain(m.web_create_a_space_or_move_one_here());
+        await press(buttonNamed(container, m.web_go_to_spaces()));
+        expect(root.ui.settingsPage).toBe('projects');
+        expect(root.ui.settingsOrganizationId).toBeNull();
+    });
+
     it('creates an organization from the Organization page and shows it', async () => {
         await createFixture(true);
         root.ui.openSettings('organization');

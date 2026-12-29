@@ -533,14 +533,26 @@ const Sidebar = observer(function Sidebar({
 });
 
 function Title() {
-    const { items, selectedId, stack, reset, compact } = useSettingsLayout();
+    const { items, selectedId, stack, pop, reset, compact, showPage } = useSettingsLayout();
     const rootLabel = items.find(item => item.id === selectedId)?.label ?? '';
 
     if (compact) {
         return (
-            <Text variant="heading-2" className={styles.title}>
-                {stack.at(-1)?.label ?? rootLabel}
-            </Text>
+            <div className={styles.compactTitle}>
+                <Button
+                    variant="filling"
+                    size="sm"
+                    iconOnly
+                    className={styles.back}
+                    aria-label={m.desktop_settings_copy_back()}
+                    onPress={() => (stack.length > 0 ? pop() : showPage(false))}
+                >
+                    <ChevronLeft />
+                </Button>
+                <Text variant="heading-2" className={styles.title}>
+                    {stack.at(-1)?.label ?? rootLabel}
+                </Text>
+            </div>
         );
     }
 
@@ -823,7 +835,7 @@ function Shell({
     footer?: ReactNode;
     children: ReactNode;
 }) {
-    const { items, selectedId, stack, edgeFade, jumpTarget, compact, pageShown, showPage, pop } = useSettingsLayout();
+    const { items, selectedId, stack, edgeFade, jumpTarget, compact, pageShown } = useSettingsLayout();
     const [overlay, setOverlay] = useState<HTMLDivElement | null>(null);
     const [description, setDescription] = useState<HTMLDivElement | null>(null);
     const reducedMotion = useReducedMotion();
@@ -856,16 +868,6 @@ function Shell({
                     </div>
                     {/* The title, what the section is for, and its action are one block that stays put: only what is below it moves. */}
                     <div className={styles.header}>
-                        {compact && (
-                            <Button
-                                variant="inline"
-                                className={styles.back}
-                                onPress={() => (stack.length > 0 ? pop() : showPage(false))}
-                            >
-                                <ChevronLeft aria-hidden />
-                                {m.desktop_settings_copy_back()}
-                            </Button>
-                        )}
                         <div className={styles.headerRow}>
                             <Title />
                             {action}

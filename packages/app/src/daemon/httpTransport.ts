@@ -3,6 +3,7 @@ import {
     deviceBrowserTabReplySchema,
     deviceBrowserTabRequestSchema,
     deviceBrowserTabsSchema,
+    formatQuotesPrompt,
     hostedBrowserReplySchema,
     hostedBrowserTargetReplySchema,
     INTERACTIVE_SOCKET_PATH,
@@ -124,11 +125,13 @@ import type {
     ProjectSnapshot,
     ProjectUiOrder,
     ProjectUiOrderInput,
+    ReleaseChannel,
     RunId,
     RunPromptSuggestion,
     ServerInfo,
     ServerInputSubmission,
     ServerList,
+    ServerReleaseChannel,
     ServerStartRequest,
     SkillCatalog,
     SleepMode,
@@ -408,6 +411,7 @@ const ENDPOINTS = {
     getPowerSettings: { method: 'GET', path: ROUTES.power },
     getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
     getPullRequestAttribution: { method: 'GET', path: ROUTES.pullRequestAttribution },
+    getServerReleaseChannel: { method: 'GET', path: ROUTES.serverReleaseChannel },
     getArchiveRetention: { method: 'GET', path: ROUTES.archiveRetention },
     getBackendWorker: { method: 'GET', path: ROUTES.backendWorker, shared: true },
     verifyBackendWorkerLinks: { method: 'POST', path: ROUTES.backendWorkerLinksVerify },
@@ -1904,6 +1908,12 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.pullRequestAttribution, { enabled, migrate });
     }
 
+    getServerReleaseChannel: Transport['getServerReleaseChannel'] = this.#endpoint('getServerReleaseChannel');
+
+    setServerReleaseChannel(channel: ReleaseChannel): Promise<ServerReleaseChannel | null> {
+        return this.#write(ROUTES.serverReleaseChannel, { channel });
+    }
+
     getArchiveRetention: Transport['getArchiveRetention'] = this.#endpoint('getArchiveRetention');
 
     setArchiveRetention(value: ArchiveRetention): Promise<ArchiveRetentionSettings> {
@@ -2096,6 +2106,7 @@ export class HttpTransport implements Transport {
         const requestId = command.requestId ?? crypto.randomUUID();
         const body = { ...command, requestId };
         const send = command.type === 'chat.send' ? command : undefined;
+        const edit = command.type === 'chat.edit' ? command : undefined;
         let failure: unknown;
 
         const attempts = command.type === 'workspace.remove' && command.expectedOrigin ? 1 : COMMAND_ATTEMPTS;
@@ -2134,19 +2145,36 @@ export class HttpTransport implements Transport {
                     isUnknownRequest(new TransportError(errorMessage, status, undefined, errorRecord?.details));
 
                 // Older workspace gateways and workers can reject these fields before delivering the message.
-                if (
-                    send &&
-                    (send.mode === 'handoff' ||
-                        send.queueAfter !== undefined ||
-                        send.idleContextThreshold !== undefined) &&
+                const invalidUnsupportedBody =
                     status === 400 &&
                     errorRecord &&
                     ('code' in errorRecord
                         ? errorRecord.code === 'invalid'
                         : 'error' in errorRecord && errorRecord.error === 'invalid') &&
-                    errorMessage === 'This daemon request body is not supported'
+                    errorMessage === 'This daemon request body is not supported';
+
+                if (invalidUnsupportedBody && edit?.quotes?.length) {
+                    const fallbackText = [edit.text.trim(), formatQuotesPrompt(edit.quotes)]
+                        .filter(Boolean)
+                        .join('\n\n');
+                    return this.command({ ...edit, requestId, text: fallbackText, quotes: undefined });
+                }
+
+                if (
+                    send &&
+                    (send.quotes?.length ||
+                        send.mode === 'handoff' ||
+                        send.queueAfter !== undefined ||
+                        send.idleContextThreshold !== undefined) &&
+                    invalidUnsupportedBody
                 ) {
-                    // The newest field goes first: a gateway that refuses it may still know the other. The message then waits at the end of the queue.
+                    // The newest field goes first: a gateway that refuses it may still know the other.
+                    if (send.quotes?.length) {
+                        const fallbackText = [send.text.trim(), formatQuotesPrompt(send.quotes)]
+                            .filter(Boolean)
+                            .join('\n\n');
+                        return this.command({ ...send, requestId, text: fallbackText, quotes: undefined });
+                    }
                     if (send.queueAfter !== undefined) {
                         return this.command({ ...send, requestId, queueAfter: undefined });
                     }

@@ -61,3 +61,23 @@ test('server update routes distinguish unsupported hosts and reject artifact inp
         await h.stop();
     }
 });
+
+test('the release channel route takes only a known channel and answers null on a host that is not a managed server', async () => {
+    const h = await startHarness();
+    const choose = (body: unknown) =>
+        h.fetch(ROUTES.serverReleaseChannel, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(body),
+        });
+    try {
+        const read = await h.fetch(ROUTES.serverReleaseChannel);
+        expect({ status: read.status, body: await read.json() }).toEqual({ status: 200, body: null });
+        const chosen = await choose({ channel: 'dev' });
+        expect({ status: chosen.status, body: await chosen.json() }).toEqual({ status: 200, body: null });
+        expect((await choose({ channel: 'beta' })).status).toBe(400);
+        expect((await choose({ channel: 'dev', publicKey: 'key' })).status).toBe(400);
+    } finally {
+        await h.stop();
+    }
+});

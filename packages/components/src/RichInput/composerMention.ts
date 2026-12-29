@@ -16,7 +16,26 @@ const MENTION_KINDS = new Set([
     'doc',
     'chat',
     'attachment',
+    'quote',
 ]);
+
+function isQuotePayload(data: Record<string, unknown>): boolean {
+    if (typeof data.id !== 'string' || !data.id) return false;
+    if (typeof data.text !== 'string' || !data.text) return false;
+    if (
+        typeof data.from !== 'number' ||
+        !Number.isInteger(data.from) ||
+        data.from < 1 ||
+        typeof data.to !== 'number' ||
+        !Number.isInteger(data.to) ||
+        data.to < data.from
+    ) {
+        return false;
+    }
+    if (data.kind === 'terminal') return typeof data.label === 'string' && data.label.trim().length > 0;
+    if (data.kind === 'file') return typeof data.path === 'string' && data.path.length > 0;
+    return false;
+}
 
 /** Reject malformed clipboard atoms so their visible text is preserved by the HTML parser. */
 export function isComposerMentionElement(element: Element): boolean {
@@ -25,10 +44,11 @@ export function isComposerMentionElement(element: Element): boolean {
     if (!MENTION_KINDS.has(kind)) return false;
 
     const raw = element.getAttribute('data-payload');
-    if (raw == null) return !['task', 'chat', 'command', 'file', 'doc'].includes(kind);
+    if (raw == null) return !['task', 'chat', 'command', 'file', 'doc', 'quote'].includes(kind);
     try {
         const data: unknown = JSON.parse(raw);
         if (!data || typeof data !== 'object' || Array.isArray(data)) return false;
+        if (kind === 'quote') return isQuotePayload(data as Record<string, unknown>);
         const field =
             kind === 'task'
                 ? 'key'

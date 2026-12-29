@@ -45,6 +45,9 @@ import type { FolderId } from '@clowdy/protocol';
  * Agents: the list of chats on the left, each with its threads below it, and beside it the selected one: a chat (a thread is one) with its
  * message box, a sub-agent of a chat on the same page with its box off, or the new-chat row.
  */
+/** How long a new chat waits to learn which device has the folders of the Space. */
+const FOLDERS_WAIT_MS = 2000;
+
 export function Screen() {
     const spaceProject = useProjectState();
     const ui = useProjectUi();
@@ -68,6 +71,8 @@ export function Screen() {
         message: string;
     } | null>(null);
     const pickAttemptRef = useRef(0);
+    /** The Space whose folders took too long to read: its new chat no longer waits for them. */
+    const [waitedForFolders, setWaitedForFolders] = useState<string | null>(null);
 
     const removedDraftDaemonId =
         ui.draft && ui.draftDaemonId && root.isRemovedDevice(ui.draftDaemonId) ? ui.draftDaemonId : undefined;
@@ -149,12 +154,9 @@ export function Screen() {
     const space = root.spaceForUiProject(spaceProject.id);
     const remoteTarget = root.backends?.activeRemote;
     const remoteBackendName = remoteTarget ? connectionName(remoteTarget) : CLOUD_BACKEND_NAME;
-    const disableRemoteReason =
-        spaceProject.project.personal && !(root.cloudOnly && spaceProject.backendOnly)
-            ? m.desktop_conversation_personal_space_local_only()
-            : !space
-              ? m.desktop_conversation_sync_space_to_use_remote_devices({ backend: remoteBackendName })
-              : undefined;
+    const disableRemoteReason = space
+        ? undefined
+        : m.desktop_conversation_sync_space_to_use_remote_devices({ backend: remoteBackendName });
     const { worktreesByDaemon, infoByDaemon, missingByDaemon } = bindingsData;
     const activeMissing = (activeBinding && missingByDaemon.get(activeBinding.daemonId)) ?? new Set<FolderId>();
     const activeSidebarWorktrees = activeBinding ? worktreesByDaemon.get(activeBinding.daemonId) : undefined;
@@ -200,7 +202,7 @@ export function Screen() {
         async (
             choice: DaemonMachineChoice,
             overrideFolderId?: FolderId,
-            options?: { auto?: boolean; backendFolderId?: string }
+            options?: { auto?: boolean; backendFolderId?: string; remember?: boolean }
         ) => {
             if (!choice.isLocal && disableRemoteReason) return;
             const canUsePickedFolder = () => choice.daemonId === ui.draftDaemonId || !ui.draftHasAnnotations;
@@ -291,6 +293,8 @@ export function Screen() {
                     target.binding.project.id,
                     target.binding.transport
                 );
+                if (!options?.auto && options?.remember !== false)
+                    root.rememberSpaceDevice(spaceProject.id, choice.daemonId);
             } catch (error) {
                 if (attempt !== pickAttemptRef.current) return;
                 setMachineError({
@@ -357,7 +361,11 @@ export function Screen() {
         if (ensuringMachine || machineError || !autoEnsureTarget) return;
         if (autoEnsureAttemptRef.current === autoEnsureAttemptKey) return;
         autoEnsureAttemptRef.current = autoEnsureAttemptKey;
-        void pickDraftDevice(autoEnsureTarget, undefined, ui.draft && ui.draftDaemonId ? undefined : { auto: true });
+        void pickDraftDevice(
+            autoEnsureTarget,
+            undefined,
+            ui.draft && ui.draftDaemonId ? { remember: false } : { auto: true }
+        );
     }, [
         spaceProject.id,
         ui.draft,
@@ -432,6 +440,7 @@ export function Screen() {
                     catalog: sourceFolders,
                     sourceFolders: activeProject?.project.folders,
                     sourceFolderId: ui.draftFolderId,
+                    isPersonal: spaceProject.project.personal,
                 });
                 const resolvedRetryFolderId = target.selected && target.backendIds.get(target.selected.id);
                 void root.retryEnrolledDaemon(
@@ -626,8 +635,25 @@ export function Screen() {
               ? retryMachine
               : undefined
         : undefined;
+    // Which of several devices has the folders decides where the chat starts, unless one was used before.
+    const readyBindings = bindings.filter(
+        binding => binding.status === 'connected' && binding.state?.status === 'ready' && !binding.state.backendOnly
+    );
+    const areFoldersUnread =
+        readyBindings.length > 1 &&
+        waitedForFolders !== spaceProject.id &&
+        !root.lastSpaceDevice(spaceProject.id) &&
+        readyBindings.some(({ daemonId, project }) => infoByDaemon.get(daemonId)?.projectId !== project.id);
+    useEffect(() => {
+        if (!areFoldersUnread) return;
+        const timer = setTimeout(() => setWaitedForFolders(spaceProject.id), FOLDERS_WAIT_MS);
+        return () => clearTimeout(timer);
+    }, [areFoldersUnread, spaceProject.id]);
     const deferOpenDraft =
-        !ui.draft && !ui.chatId && !ui.runId && (anyDeviceLoading || autoDraftProjects.current.has(spaceProject.id));
+        !ui.draft &&
+        !ui.chatId &&
+        !ui.runId &&
+        (anyDeviceLoading || areFoldersUnread || autoDraftProjects.current.has(spaceProject.id));
 
     const backendStore = root.backends;
     if (
@@ -860,6 +886,11 @@ export function Screen() {
                                         )
                                     )
                                 ),
+                                isPersonal: spaceProject.project.personal,
+                                isHidden: keys =>
+                                    !spaceProject.project.personal &&
+                                    activeDaemonId !== undefined &&
+                                    root.isFolderHidden(spaceProject.id, activeDaemonId, keys),
                             })}
                             disableRemoteReason={disableRemoteReason}
                             machineChoices={machineChoices}

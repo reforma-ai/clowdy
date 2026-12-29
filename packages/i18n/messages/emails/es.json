@@ -35,7 +35,18 @@
     "emails_trust_recovery_lead": "Introduce este código en el cliente con sesión iniciada que solicitó el acceso remoto.",
     "emails_trust_recovery_note": "Este código caduca en 10 minutos. Si no lo solicitaste, ignora este correo.",
     "emails_invited_subject": "Te han invitado a unirte a {organization} en Clowdy",
+    "emails_invited_headline": "Te han invitado",
     "emails_invited_lead": "Únete a {organization} con la dirección que recibió esta invitación.",
     "emails_invited_action": "Abrir invitación",
-    "emails_invited_note": "Si no esperabas esta invitación, puedes ignorar este correo."
+    "emails_invited_note": "Si no esperabas esta invitación, puedes ignorar este correo.",
+    "emails_login_subject": "Nuevo inicio de sesión en tu cuenta de Clowdy",
+    "emails_login_headline": "Nuevo inicio de sesión",
+    "emails_login_lead": "Se acaba de iniciar sesión en tu cuenta de Clowdy.",
+    "emails_login_method_label": "Método de inicio de sesión",
+    "emails_login_method_password": "Contraseña",
+    "emails_login_device_label": "Dispositivo",
+    "emails_login_ip_label": "Dirección IP",
+    "emails_login_time_label": "Hora",
+    "emails_login_action": "Revisar sesiones",
+    "emails_login_note": "Si fuiste tú, puedes ignorar este correo. Si no reconoces este inicio de sesión, abre la configuración de tu cuenta para cerrar otras sesiones y cambiar tu contraseña."
 }

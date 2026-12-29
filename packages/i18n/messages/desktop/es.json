@@ -1182,8 +1182,41 @@
     "desktop_connections_revoke_access": "Revocar acceso",
     "desktop_connections_remote_device": "Dispositivo remoto",
     "desktop_connections_remote_machines": "Dispositivos remotos",
-    "desktop_connections_connect_to_remote_devices": "Conectarse a dispositivos remotos",
-    "desktop_connections_connect_to_remote_devices_description": "Usa dispositivos de Cloud y SSH en esta aplicación. Desactiva la opción para trabajar en local y conservar los dispositivos guardados",
+    "desktop_work_place_title": "Dónde trabajas",
+    "desktop_work_place_description": "Los dispositivos que muestra esta app y donde se ejecutan los agentes",
+    "desktop_work_place_all": "Este equipo y otros dispositivos",
+    "desktop_work_place_local": "Solo este equipo",
+    "desktop_work_place_local_description": "Tus otros dispositivos se conservan",
+    "desktop_work_place_remote": "Solo otros dispositivos",
+    "desktop_work_place_remote_description": "Este equipo se oculta, sus chats y carpetas se conservan",
+    "desktop_work_place_agent_working": "Un agente está trabajando en este equipo",
+    "desktop_work_place_failed": "No se pudo cambiar dónde trabajas",
+    "desktop_work_place_confirm_title": "¿Trabajar solo en otros dispositivos?",
+    "desktop_work_place_confirm": "Cambiar",
+    "desktop_work_place_ends_remote_access": "El acceso remoto a este equipo se desactivará hasta que lo vuelvas a activar.",
+    "desktop_work_place_keeps_chats": "Los chats y las carpetas de este equipo se conservan y vuelven cuando cambies de nuevo.",
+    "desktop_work_place_confirm_back_title": "¿Volver a trabajar en este equipo?",
+    "desktop_work_place_loses_edits": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se perderán los cambios sin guardar de un archivo.",
+                "category=*": "Se perderán los cambios sin guardar de {count} archivos."
+            }
+        }
+    ],
+    "desktop_personal_space_update_device": "Actualiza Clowdy en {device} para usar allí tu espacio personal",
+    "desktop_work_place_closes_terminals": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se cerrará un terminal o servidor de desarrollo en ejecución.",
+                "category=*": "Se cerrarán {count} terminales y servidores de desarrollo en ejecución."
+            }
+        }
+    ],
     "desktop_connections_remote_devices_paused": "Las conexiones a dispositivos remotos están en pausa",
     "desktop_connections_connect_machine": "Conectar dispositivo",
     "desktop_connections_connect_to_a_machine": "Conectar con un dispositivo",
@@ -1421,6 +1454,7 @@
     "desktop_connections_couldn_t_open_the_file_in_the_browser": "No se pudo abrir el archivo en el navegador",
     "desktop_connections_can_t_reach_the_backend": "No se puede conectar al servidor",
     "desktop_connections_the_backend_does_not_know_it": "El servidor no lo reconoce",
+    "desktop_connections_the_backend_connection_is_busy": "La conexión con el servidor está ocupada, vuelve a intentarlo",
     "desktop_connections_places_of_a_shared_space_are_set_by_the_machines_that_work_on_it": "Las ubicaciones de un Space compartido dependen de los dispositivos que trabajan en él",
     "desktop_connections_this_computer_is_not_connected_to_the_backend_of_this_space": "Este equipo no está conectado al servidor de este Space",
     "desktop_connections_couldn_t_start": "No se pudo iniciar",
@@ -3180,6 +3214,16 @@
     "desktop_activity_text_truncated_count": "Texto recortado ({count} caracteres en total)",
     "desktop_activity_text_truncated": "Texto recortado",
     "desktop_shell_search_code": "Buscando en el código",
+    "desktop_shell_repeated": [
+        {
+            "declarations": ["input action", "input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{action} {count} vez",
+                "category=*": "{action} {count} veces"
+            }
+        }
+    ],
     "desktop_shell_explore_code": "Explorando el código",
     "desktop_shell_git_stat": "Resumen de cambios de Git",
     "desktop_shell_git_check": "Comprobación de espacios de Git",
@@ -3789,7 +3833,6 @@
     "desktop_conversation_sync_space_to_use_remote_devices": "Inicia sesión en {backend} para que los dispositivos remotos puedan trabajar con las tareas de este Space",
     "desktop_task_changed_meanwhile": "Esta tarea cambió mientras tanto, por lo que no se guardó el cambio",
     "desktop_space_label_exists": "El Space ya tiene una etiqueta llamada {name}",
-    "desktop_conversation_personal_space_local_only": "Personal Space solo se ejecuta en este equipo",
     "desktop_autopilot_manual": "Manual",
     "desktop_autopilot_safe": "Copilot",
     "desktop_autopilot_full": "Autopilot",
@@ -3905,6 +3948,16 @@
     "desktop_autopilot_run_tests": "Ejecutar pruebas",
     "desktop_autopilot_run_tests_description": "Permite y prioriza pruebas y comprobaciones para cambios relevantes",
     "desktop_autopilot_summary_no_tests": "prefiere omitir pruebas",
+    "desktop_autopilot_continue_tasks": "Continuar tareas abiertas",
+    "desktop_autopilot_continue_tasks_description": "Seguir trabajando mientras queden tareas vinculadas abiertas",
+    "desktop_autopilot_ci_wake": "Avisar en CI",
+    "desktop_autopilot_ci_wake_description": "Avisar al agente cuando termine el CI",
+    "desktop_autopilot_ci_wake_off": "Desactivado",
+    "desktop_autopilot_ci_wake_off_description": "Solo actualizar la tarjeta de CI",
+    "desktop_autopilot_ci_wake_failures": "Solo fallos",
+    "desktop_autopilot_ci_wake_failures_description": "Avisar al agente cuando fallen las comprobaciones",
+    "desktop_autopilot_ci_wake_all": "Todos los resultados",
+    "desktop_autopilot_ci_wake_all_description": "Avisar en PR aprobado o fallido y en fallos de push",
     "desktop_autopilot_merge_protected_off": "El worktree principal está en {branch}; si la rama está protegida, los commits se quedan en tu rama",
     "desktop_autopilot_merge_protected_safe": "El worktree principal está en {branch}; si la rama está protegida, abrirá un Pull Request",
     "desktop_autopilot_merge_protected_full": "El worktree principal está en {branch}; si la rama está protegida, abrirá y fusionará un Pull Request",
@@ -4088,6 +4141,7 @@
     "desktop_connections_could_not_read_release_channel": "No se pudo leer el canal de actualización",
     "desktop_settings_release_channel": "Canal de versiones",
     "desktop_settings_release_channel_description": "Las actualizaciones se aplican al reiniciar Clowdy. Stable puede esperar hasta alcanzar a Nightly",
+    "desktop_settings_release_channel_shared_description": "El mismo en todos tus dispositivos, incluidos los servidores Linux. Las actualizaciones se aplican al reiniciar Clowdy. Stable puede esperar hasta alcanzar a Nightly.",
     "desktop_connections_server_versions": "Instalada {current}, disponible {available}",
     "desktop_connections_server_operation": "Actualización {version}: {status}",
     "desktop_connections_waits_for_sync": "Aún se está guardando. Inténtalo de nuevo cuando vuelva la conexión",
@@ -4098,9 +4152,9 @@
     "desktop_connections_copy_text": "Copiar texto",
     "desktop_connections_gate_title": "Inicia sesión en Clowdy",
     "desktop_connections_gate_caption": "Tus tareas, Spaces y dispositivos, juntos en todas partes",
-    "desktop_connections_gate_hint": "El inicio de sesión se abre en tu navegador",
+    "desktop_connections_gate_or": "o",
     "desktop_connections_gate_continue_locally": "Continuar sin iniciar sesión",
-    "desktop_connections_gate_local_limits": "Abre carpetas y chatea con tus agentes configurados. Inicia sesión para usar las tareas, la memoria compartida, la sincronización y la colaboración.",
+    "desktop_connections_gate_local_limits": "Las carpetas y los chats funcionan sin cuenta. Las tareas, la memoria compartida y los dispositivos remotos, no.",
     "desktop_connections_gate_server": "Usar otro servidor",
     "desktop_connections_gate_server_hint": "La dirección de un servidor de Clowdy que alojas tú o tu equipo",
     "desktop_connections_gate_reading_failed": "No se pudieron leer tus conexiones",
@@ -4209,6 +4263,26 @@
     "desktop_space_folders_used_by_other": "En uso en otro Space",
     "desktop_space_folders_fix": "Resolver",
     "desktop_space_folders_change": "Cambiar carpeta…",
+    "desktop_space_folders_change_repository": "Cambiar repositorio…",
+    "desktop_space_folders_repository_title": "Cambiar el repositorio de {name}",
+    "desktop_space_folders_repository_hint": "Los clones de todos los dispositivos pasan a la nueva dirección al abrir este Space. Los archivos y las ramas no cambian.",
+    "desktop_space_folders_repository_submit": "Cambiar repositorio",
+    "desktop_space_folders_repository_changed": "Repositorio cambiado",
+    "desktop_space_folders_repository_failed": "No se pudo cambiar el repositorio en {names}",
+    "desktop_space_folders_repository_switched": "Nueva dirección del repositorio: {names}",
+    "desktop_space_folders_repository_switch_failed": "No se pudo pasar a la nueva dirección del repositorio: {names}",
+    "desktop_space_folders_repository_changed_meanwhile": "Ya se cambió a {url}. Revisa la dirección e inténtalo de nuevo.",
+    "desktop_space_folders_repository_unread": "No se pudo comprobar {names}, así que allí no cambia nada",
+    "desktop_space_folders_repository_others": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Cambiarlo también en {count} Space más",
+                "category=*": "Cambiarlo también en {count} Spaces más"
+            }
+        }
+    ],
     "desktop_space_folders_choose_folder": "Elegir carpeta…",
     "desktop_space_folders_clone_again": "Clonar de nuevo",
     "desktop_space_folders_agents_working": "Hay agentes trabajando aquí",
@@ -4219,25 +4293,22 @@
     "desktop_space_folders_has_files": "La carpeta tiene otros archivos",
     "desktop_space_folders_move_aside": "Mover los archivos y clonar",
     "desktop_space_folders_not_on_device": "No está en este dispositivo",
-    "desktop_space_folders_clone_all": "Clonar todo",
-    "desktop_space_folders_cloning": "Clonando repositorios",
-    "desktop_space_folders_cloning_count": "{done} de {total} listos",
     "desktop_space_folders_clone_failed": "No se pudo clonar {name}",
-    "desktop_space_folders_placing": "Preparando las carpetas",
-    "desktop_space_folders_place_failed": "No se pudieron preparar las carpetas de este Space",
-    "desktop_space_folders_open_setup": "{name}, falta configurarla. Abrir carpetas",
-    "desktop_space_folders_open_cloning": "{name}, clonando. Abrir carpetas",
-    "desktop_space_folders_cloned": [
+    "desktop_space_folders_away": [
         {
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "{count} repositorio clonado",
-                "category=many": "{count} repositorios clonados",
-                "category=*": "{count} repositorios clonados"
+                "category=one": "{count} carpeta no está en este dispositivo",
+                "category=many": "{count} carpetas no están en este dispositivo",
+                "category=*": "{count} carpetas no están en este dispositivo"
             }
         }
     ],
+    "desktop_space_folders_placing": "Preparando las carpetas",
+    "desktop_space_folders_place_failed": "No se pudieron preparar las carpetas de este Space",
+    "desktop_space_folders_open_setup": "{name}, falta configurarla. Abrir carpetas",
+    "desktop_space_folders_open_cloning": "{name}, clonando. Abrir carpetas",
     "desktop_space_folders_moved_to": "Los demás archivos están en {path}",
     "desktop_space_folders_starts_without_clone": "No se puede clonar: hay otros archivos",
     "desktop_space_folders_unpaired": "Este equipo aún no está conectado a tu cuenta",

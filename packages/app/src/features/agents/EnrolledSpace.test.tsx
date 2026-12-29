@@ -64,6 +64,7 @@ describe('Enrolled machines in one Space', () => {
     let ensureCalls: string[];
 
     beforeEach(() => {
+        localStorage.clear();
         container = document.createElement('div');
         document.body.append(container);
         reactRoot = createRoot(container);
@@ -975,6 +976,111 @@ describe('Enrolled machines in one Space', () => {
                     device.querySelector(layout === 'simple' ? '[data-key^="@setup:"]' : '[data-setup]')
                 ).not.toBeNull();
             }
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it.each([false, true])(
+        'folds folders that were never set up on a device when another device has the Space, with other files in them: %s',
+        async hasFiles => {
+            const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            const daemonId = 'enrolled:team:machine_build';
+            await vi.waitFor(() =>
+                expect(root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)?.state).toBeDefined()
+            );
+            const binding = root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)!;
+            await binding.state!.load();
+            await root.command({ type: 'chat.setArchived', chatId: 'cht_remote_1', archived: true });
+            const info = {
+                projectId: binding.project.id,
+                chats: 1,
+                tasks: 0,
+                activeRuns: 0,
+                folders: [
+                    {
+                        folderId: 'fld_remote',
+                        exists: false,
+                        chats: 1,
+                        setup: {
+                            cloneUrl: 'https://example.com/site.git',
+                            ...(hasFiles && { hasFiles: true as const }),
+                        },
+                    },
+                ],
+            };
+            vi.spyOn(remoteWrapped, 'getProjectsInfo').mockResolvedValue([info]);
+            await projectsInfoOf(remoteWrapped).refreshProject(binding.project.id);
+            const ui = root.projectUi(FIXTURE_PROJECT_ID);
+            try {
+                for (const layout of ['worktree', 'folder', 'simple'] as const) {
+                    act(() => ui.setChatListLayout(layout));
+                    await act(async () =>
+                        reactRoot.render(
+                            <RootStoreProvider value={root}>
+                                <AgentList
+                                    selection={{ draft: false, chat: undefined, run: undefined }}
+                                    isCovered={false}
+                                    bindings={root.projectBindings(FIXTURE_PROJECT_ID)}
+                                    dataOf={id => ({ info: id === daemonId ? info : undefined, missing: new Set() })}
+                                />
+                            </RootStoreProvider>
+                        )
+                    );
+                    const device = container.querySelector(`[data-device-section="${daemonId}"]`)!;
+                    const own = device.querySelector('[data-setup], [data-key^="@setup:"]');
+                    const folded = device.querySelector('[data-key^="@away:"]');
+                    expect(Boolean(own)).toBe(hasFiles);
+                    expect(folded?.textContent).toBe(hasFiles ? undefined : m.desktop_space_folders_away({ count: 1 }));
+                }
+            } finally {
+                root.dispose();
+            }
+        }
+    );
+
+    it('starts the new chat even when the folders of a device cannot be read', async () => {
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        vi.spyOn(remoteWrapped, 'getProjectsInfo').mockRejectedValue(new Error('offline'));
+        const ObservedScreen = observer(Screen);
+        try {
+            await backends.start(bridge).loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() =>
+                expect(root.projectBindings(FIXTURE_PROJECT_ID).map(({ state }) => state?.status)).toEqual([
+                    'ready',
+                    'ready',
+                ])
+            );
+            runInAction(() => root.projectBindings(FIXTURE_PROJECT_ID).forEach(({ state }) => state!.chats.clear()));
+            const ui = root.ui.forProject(FIXTURE_PROJECT_ID);
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            expect(ui.draft).toBe(false);
+            await vi.waitFor(() => expect(ui.draft).toBe(true), { timeout: 4000 });
         } finally {
             root.dispose();
         }

@@ -12,6 +12,8 @@ import { DevicePreferences, devicePreferences } from './devicePreferences';
 import { followedPreferences, takePreference } from './followedPreferences';
 import { RootStore } from './RootStore';
 
+import type { ReleaseChannel } from '@clowdy/protocol';
+import type { DesktopBridge } from '../bridge/bridge';
 import type { CommandInput } from '../daemon/transport';
 
 const MINE = { connectionId: 'cloud', machineId: 'm_server' };
@@ -196,6 +198,72 @@ test('this computer gives an account without choices the ones it has, and no def
     expect(localStorage.getItem('clowdy:devices-worktree-start')).toBeNull();
 });
 
+/** A desktop app on `channel`, which it changes when asked. */
+function desktopOn(channel: ReleaseChannel | undefined) {
+    const status = { shell: '1.0.0', bundle: 1, ready: null, daemonWaiting: false, channel };
+    const setReleaseChannel = vi.fn(async (next: ReleaseChannel) => {
+        status.channel = next;
+    });
+    window.desktop = { getUpdateStatus: async () => ({ ...status }), setReleaseChannel } as unknown as DesktopBridge;
+    stops.push(() => {
+        window.desktop = undefined;
+    });
+    return { setReleaseChannel };
+}
+
+test('the release channel of the account goes to this app and to the servers of the person', async () => {
+    const { setReleaseChannel } = desktopOn('stable');
+    const here = vi.spyOn(mac, 'setServerReleaseChannel');
+    await root.openEnrolledDaemon(MINE);
+    await root.openEnrolledDaemon(SHARED);
+    start();
+    arrives('devices-release-channel', 'dev');
+    await vi.waitFor(async () => expect(await servers.m_server!.getServerReleaseChannel()).toEqual({ channel: 'dev' }));
+    await vi.waitFor(() => expect(setReleaseChannel).toHaveBeenCalledExactlyOnceWith('dev'));
+    expect(here).not.toHaveBeenCalled();
+    expect(await servers.m_shared!.getServerReleaseChannel()).toEqual({ channel: 'stable' });
+});
+
+test('a slow or failed look for updates does not hold back other choices of this computer', async () => {
+    desktopOn('stable').setReleaseChannel.mockReturnValue(new Promise(() => undefined));
+    start();
+    arrives('devices-release-channel', 'dev');
+    await settle();
+    arrives('devices-archive-retention', 7);
+    await vi.waitFor(async () => expect((await mac.getArchiveRetention()).value).toBe(7));
+});
+
+test('the latest channel wins while this app still looks for updates of an earlier one', async () => {
+    const { setReleaseChannel } = desktopOn('dev');
+    let finish = () => {};
+    // Queued behind that look, so the app still reports Nightly.
+    setReleaseChannel.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
+    start();
+    arrives('devices-release-channel', 'stable');
+    await vi.waitFor(() => expect(setReleaseChannel).toHaveBeenLastCalledWith('stable'));
+    arrives('devices-release-channel', 'dev');
+    await vi.waitFor(() => expect(setReleaseChannel).toHaveBeenLastCalledWith('dev'));
+    finish();
+});
+
+test('a build that cannot change its channel is left alone', async () => {
+    const { setReleaseChannel } = desktopOn(undefined);
+    start();
+    arrives('devices-release-channel', 'dev');
+    await settle();
+    expect(setReleaseChannel).not.toHaveBeenCalled();
+});
+
+test.each([
+    ['dev', '"dev"'],
+    ['stable', null],
+] as const)('an app on %s offers the account %s', async (channel, offered) => {
+    desktopOn(channel);
+    start();
+    await settle();
+    expect(localStorage.getItem('clowdy:devices-release-channel')).toBe(offered);
+});
+
 test('without an account in sync every device keeps its own', async () => {
     account.isSynced = false;
     start();
@@ -224,4 +292,13 @@ test('a choice reaches the other devices once the account has it', async () => {
         account.held = [];
     });
     await vi.waitFor(() => expect(sent(servers.m_server!, 'settings.setWorktreeStart')).toHaveLength(1));
+});
+
+test('the app follows the release channel of the account also while its computer is no device', async () => {
+    const { setReleaseChannel } = desktopOn('stable');
+    stops.push(preferences.followChannel(window.desktop!));
+    await settle();
+    expect(setReleaseChannel).not.toHaveBeenCalled();
+    arrives('devices-release-channel', 'dev');
+    await vi.waitFor(() => expect(setReleaseChannel).toHaveBeenCalledExactlyOnceWith('dev'));
 });

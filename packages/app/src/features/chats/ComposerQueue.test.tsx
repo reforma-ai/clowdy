@@ -282,6 +282,19 @@ describe('the queue in the composer', () => {
                 queued('q-comment', 'See `browser-comment:blank` and `browser-comment:missing`', {
                     annotations: [blankComment],
                 }),
+                queued('q-quote', 'Check `quote:qt_1` and `quote:missing`', {
+                    quotes: [
+                        {
+                            id: 'qt_1',
+                            kind: 'terminal',
+                            label: 'zsh',
+                            terminalId: 'trm_1',
+                            from: 548,
+                            to: 552,
+                            text: 'error: Module not found',
+                        },
+                    ],
+                }),
                 queued(
                     'q-raw',
                     'Leave `attachment:missing:Image 1`, `@src/a.ts`, ``@src/a.ts``, @"/", @" / ", @clowdy/components, a@b.c, and @decorator'
@@ -311,6 +324,9 @@ describe('the queue in the composer', () => {
         );
         expect(previewOf('See Comment 1 and `browser-comment:missing`').textContent).toBe(
             'See Comment 1 and `browser-comment:missing`'
+        );
+        expect(previewOf('Check zsh (548-552) and `quote:missing`').textContent).toBe(
+            'Check zsh (548-552) and `quote:missing`'
         );
         expect(
             previewOf(
