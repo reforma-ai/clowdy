@@ -4207,6 +4207,26 @@
     "desktop_space_folders_used_by_other": "Used by another Space",
     "desktop_space_folders_fix": "Fix",
     "desktop_space_folders_change": "Change folder…",
+    "desktop_space_folders_change_repository": "Change repository…",
+    "desktop_space_folders_repository_title": "Change repository of {name}",
+    "desktop_space_folders_repository_hint": "Clones on everyone's devices switch to the new address when they open this Space. Files and branches stay as they are.",
+    "desktop_space_folders_repository_submit": "Change repository",
+    "desktop_space_folders_repository_changed": "Repository changed",
+    "desktop_space_folders_repository_failed": "Couldn't change the repository in {names}",
+    "desktop_space_folders_repository_switched": "New repository address: {names}",
+    "desktop_space_folders_repository_switch_failed": "Couldn't switch {names} to the new repository address",
+    "desktop_space_folders_repository_changed_meanwhile": "Already changed to {url}. Check the address and try again.",
+    "desktop_space_folders_repository_unread": "Couldn't check {names}, so nothing changes there",
+    "desktop_space_folders_repository_others": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Also change it in {count} other Space",
+                "category=*": "Also change it in {count} other Spaces"
+            }
+        }
+    ],
     "desktop_space_folders_choose_folder": "Choose folder…",
     "desktop_space_folders_clone_again": "Clone again",
     "desktop_space_folders_agents_working": "Agents are working here",

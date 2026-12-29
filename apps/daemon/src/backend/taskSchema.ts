@@ -6,6 +6,10 @@ export const TASK_EVENTS_SCHEMA = `
 
 export const TASK_REFERENCES_SCHEMA = `CREATE TABLE IF NOT EXISTS task_references (taskId TEXT NOT NULL REFERENCES tasks(id), position INTEGER NOT NULL, folderId TEXT, path TEXT, kind TEXT NOT NULL DEFAULT 'file' CHECK(kind IN ('file','url')), url TEXT, title TEXT, PRIMARY KEY(taskId, position), CHECK((kind='file' AND folderId IS NOT NULL AND path IS NOT NULL AND url IS NULL AND title IS NULL) OR (kind='url' AND folderId IS NULL AND path IS NULL AND url IS NOT NULL)));`;
 
+/** The addresses the repository of a Space folder had before the present one. */
+export const FOLDER_ADDRESSES_SCHEMA =
+    'CREATE TABLE IF NOT EXISTS space_folder_addresses (folderId TEXT NOT NULL REFERENCES space_folders(id) ON DELETE CASCADE, gitUrl TEXT NOT NULL, replacedAt INTEGER NOT NULL, PRIMARY KEY(folderId, gitUrl));';
+
 /** Canonical task tables of the collaboration backend. A new database: there is no import of the execution daemon's tasks. */
 export const TASK_SCHEMA = `
     CREATE TABLE IF NOT EXISTS space_folders (id TEXT PRIMARY KEY, spaceId TEXT NOT NULL REFERENCES spaces(id), name TEXT NOT NULL, gitUrl TEXT, createdAt INTEGER NOT NULL);

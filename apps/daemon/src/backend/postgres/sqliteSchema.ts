@@ -1,4 +1,4 @@
-/** Schema 41 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 42 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -467,6 +467,12 @@ export const SQLITE_SCHEMA = [
         name: 'social_handoffs',
         tbl_name: 'social_handoffs',
         sql: 'CREATE TABLE social_handoffs (hash TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), binder TEXT NOT NULL, expiresAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'space_folder_addresses',
+        tbl_name: 'space_folder_addresses',
+        sql: 'CREATE TABLE space_folder_addresses (folderId TEXT NOT NULL REFERENCES space_folders(id) ON DELETE CASCADE, gitUrl TEXT NOT NULL, replacedAt INTEGER NOT NULL, PRIMARY KEY(folderId, gitUrl))',
     },
     {
         type: 'table',
@@ -1855,6 +1861,26 @@ export const TABLES: {
             },
             {
                 name: 'createdAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'space_folder_addresses',
+        columns: [
+            {
+                name: 'folderId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'gitUrl',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'replacedAt',
                 type: 'INTEGER',
                 pk: 0,
             },

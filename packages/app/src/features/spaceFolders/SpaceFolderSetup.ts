@@ -166,11 +166,7 @@ export class SpaceFolderSetup {
                                   backendId: this.backendId,
                                   spaceId: this.spaceId,
                                   spaceName: this.spaceName,
-                                  folders: folders.map(({ id, name, git }) => ({
-                                      id,
-                                      name,
-                                      git: git && { url: git.url },
-                                  })),
+                                  folders: folders.map(({ id, name, git }) => ({ id, name, git })),
                               },
                               this.daemonId
                           )
@@ -200,6 +196,25 @@ export class SpaceFolderSetup {
                 this.error = placementFailure(this.root, error, this.daemonId);
             });
         }
+    }
+
+    /** The folders of a Space of the same account. */
+    foldersOf(spaceId: string): Promise<BackendFolder[]> {
+        return this.root.backends!.request<BackendFolder[]>(
+            this.connection.id,
+            'GET',
+            `/v1/spaces/${encodeURIComponent(spaceId)}/folders`
+        );
+    }
+
+    /** Gives a folder of this Space, or of another one of the account, the address its repository has now. Refused when somebody changed it since it was read. */
+    async changeRepository({ id, spaceId, git }: BackendFolder, gitUrl: string): Promise<void> {
+        await this.root.backends!.request<BackendFolder>(
+            this.connection.id,
+            'PATCH',
+            `/v1/spaces/${encodeURIComponent(spaceId)}/folders/${encodeURIComponent(id)}`,
+            { gitUrl, replacesGitUrl: git?.url ?? null }
+        );
     }
 
     /** A clone that starts makes what went wrong before out of date. */
@@ -277,7 +292,7 @@ export class SpaceFolderSetup {
                     {
                         id,
                         name,
-                        git: git && { url: git.url },
+                        git,
                         path,
                         ...(previousPath && { previousPath }),
                         ...(create && { create: true as const }),

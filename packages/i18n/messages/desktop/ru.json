@@ -4357,6 +4357,28 @@
     "desktop_space_folders_used_by_other": "Используется в другом Space",
     "desktop_space_folders_fix": "Исправить",
     "desktop_space_folders_change": "Изменить папку…",
+    "desktop_space_folders_change_repository": "Сменить репозиторий…",
+    "desktop_space_folders_repository_title": "Сменить репозиторий: {name}",
+    "desktop_space_folders_repository_hint": "Клоны на устройствах всех участников перейдут на новый адрес, когда откроют этот Space. Файлы и ветки останутся как есть.",
+    "desktop_space_folders_repository_submit": "Сменить репозиторий",
+    "desktop_space_folders_repository_changed": "Репозиторий изменён",
+    "desktop_space_folders_repository_failed": "Не удалось сменить репозиторий в {names}",
+    "desktop_space_folders_repository_switched": "Новый адрес репозитория: {names}",
+    "desktop_space_folders_repository_switch_failed": "Не удалось перевести на новый адрес репозитория: {names}",
+    "desktop_space_folders_repository_changed_meanwhile": "Адрес уже сменили на {url}. Проверьте новый адрес и попробуйте ещё раз.",
+    "desktop_space_folders_repository_unread": "Не удалось проверить {names}, там ничего не изменится",
+    "desktop_space_folders_repository_others": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Сменить ещё в {count} Space",
+                "category=few": "Сменить ещё в {count} Space",
+                "category=many": "Сменить ещё в {count} Space",
+                "category=*": "Сменить ещё в {count} Space"
+            }
+        }
+    ],
     "desktop_space_folders_choose_folder": "Выбрать папку…",
     "desktop_space_folders_clone_again": "Клонировать заново",
     "desktop_space_folders_agents_working": "Здесь работают агенты",

@@ -1,12 +1,13 @@
 import { lstat, mkdir, opendir, readFile, realpath, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { DIFFERENT_REPOSITORY, folderNames, siteWebAddress } from '@clowdy/protocol';
+import { DIFFERENT_REPOSITORY, folderNames, repositoryIdentityOf } from '@clowdy/protocol';
 
 import { getProject, getProjectByFolders, listProjects } from '../../db/projects';
 import { canonicalMissingAware } from '../../domain/projects';
 import { conflict, invalid } from '../../errors';
 import { repositoryName } from '../../git/clone';
+import { switchOrigin } from '../../git/origin';
 import { isRemoteGitUrl } from '../../workspace-provisioning/gitRemote';
 import { isEmptyFolder, realPath, removeUnusedFolder } from './folderSetup';
 import { materializeSpaceProject, withSpaceProvisionLock } from './spaceEnsure';
@@ -27,15 +28,7 @@ import type { SpaceFolderLink, WorkerStore } from './store';
 /** Compare portable identities, never names, credential helpers, includes or URL rewrites. */
 export function repositoryIdentity(url: string): string | undefined {
     if (!isRemoteGitUrl(url)) return undefined;
-    const scp = /^git@([^:]+):(.+)$/.exec(url);
-    const parsed = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : url);
-    const defaultPort = parsed.protocol === 'ssh:' ? '22' : '443';
-    const port = parsed.port && parsed.port !== defaultPort ? `:${parsed.port}` : '';
-    const { host, path } = siteWebAddress(
-        parsed.hostname.toLowerCase(),
-        parsed.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '')
-    );
-    return path ? `${host}${port}/${path}` : undefined;
+    return repositoryIdentityOf(url);
 }
 
 async function directory(path: string): Promise<string | undefined> {
@@ -281,9 +274,11 @@ export class WorkerSpaceFolders {
         savedDirectory: string | undefined
     ): Promise<string> {
         const wanted = folder.git && repositoryIdentity(folder.git.url);
+        // A clone of a former address is of this folder as well: placing switches it.
+        const former = folder.git ? formerRepositories(folder.git) : new Set<string>();
         const holds = async (path: string) => {
             const repo = await repository(path);
-            if (!wanted || repo?.identity === wanted) return true;
+            if (!wanted || repo?.identity === wanted || (repo?.identity && former.has(repo.identity))) return true;
             if (repo || !folder.create)
                 throw conflict('The selected folder does not match this repository', { reason: DIFFERENT_REPOSITORY });
             return isEmptyFolder(path) === true;
@@ -397,10 +392,19 @@ export class WorkerSpaceFolders {
         return { projectId: project.id };
     }
 
-    async place(input: WorkerSpaceFolderPlaceRequest, signal?: AbortSignal): Promise<WorkerSpaceFolderPlaceResult> {
+    place(input: WorkerSpaceFolderPlaceRequest, signal?: AbortSignal): Promise<WorkerSpaceFolderPlaceResult> {
+        return this.placeFolders(input, { signal });
+    }
+
+    private async placeFolders(
+        input: WorkerSpaceFolderPlaceRequest,
+        { signal, isPartial = false }: { signal?: AbortSignal; isPartial?: boolean }
+    ): Promise<WorkerSpaceFolderPlaceResult> {
         this.validate(input);
         const { machineId } = this.membership(input.backendId);
         const { backendId, spaceId } = input;
+        // First, so a clone of a former address counts as the folder's own below.
+        const { switched, failed } = await this.switchOrigins(input, machineId, isPartial, signal);
         const isCloning = (path: string) =>
             this.services.gitClone.activePaths.some(active => within(active, path) || within(path, active));
         /** The folders that can still turn out to be on the disk: the ones with no place, and empty ones made for them before. */
@@ -548,11 +552,95 @@ export class WorkerSpaceFolders {
             return {
                 ...(connectedTo && { projectId: connectedTo }),
                 folders: input.folders.map(folder => {
-                    const place = result.get(folder.id)!;
+                    const place = {
+                        ...result.get(folder.id)!,
+                        ...(switched.has(folder.id) && { switched: true as const }),
+                        ...(failed.has(folder.id) && { switchFailed: true as const }),
+                    };
                     return place.path ? { ...place, path: registered.get(realPath(place.path)) ?? place.path } : place;
                 }),
             };
         });
+    }
+
+    /**
+     * The repository of a folder moved to another address: its clone here follows, linked or not. One that cannot be changed now stays as it is, and the next look tries again.
+     * With `isPartial` the Space may have folders that `input` does not name.
+     */
+    private async switchOrigins(
+        input: WorkerSpaceFolderPlaceRequest,
+        machineId: string,
+        isPartial: boolean,
+        signal?: AbortSignal
+    ): Promise<{ switched: ReadonlySet<string>; failed: ReadonlySet<string> }> {
+        const { backendId, spaceId } = input;
+        const switched = new Set<string>();
+        const failed = new Set<string>();
+        const moved = input.folders.flatMap(({ id, name, git }) =>
+            git?.previous?.length ? [{ id, name, url: git.url, former: formerRepositories(git) }] : []
+        );
+        if (!moved.length) return { switched, failed };
+        /** Another folder of the Space has the repository or had it, so a clone without a link may be of that one. */
+        const isContested = (id: string, identity: string) =>
+            isPartial ||
+            input.folders.some(
+                other =>
+                    other.id !== id &&
+                    other.git &&
+                    (repositoryIdentity(other.git.url) === identity || formerRepositories(other.git).has(identity))
+            );
+        await withSpaceProvisionLock(backendId, machineId, spaceId, async () => {
+            signal?.throwIfAborted();
+            this.membership(backendId, machineId);
+            const links = this.worker.folderLinks(backendId, spaceId);
+            const linked = new Set(links.map(link => realPath(link.rootPath)));
+            const projectId = this.worker.projectOf(backendId, spaceId);
+            const project = projectId ? getProject(this.services.store.db, projectId) : undefined;
+            const names = folderNames(project?.folders ?? []);
+            const local = await Promise.all(
+                (project?.folders ?? []).map(async ({ path }, index) => ({
+                    path: realPath(path),
+                    name: names[index],
+                    identity: (await repository(path))?.identity,
+                }))
+            );
+            for (const { id, name, url, former } of moved) {
+                const link = links.find(item => item.folderId === id);
+                const clones = local.filter(
+                    ({ path, identity }) =>
+                        identity !== undefined &&
+                        former.has(identity) &&
+                        (link ? realPath(link.rootPath) === path : !linked.has(path))
+                );
+                const named = clones.filter(clone => clone.name === name);
+                const [only] = clones;
+                const isCertain = clones.length === 1 && (link || !isContested(id, only!.identity!));
+                const clone = isCertain ? only : named.length === 1 ? named[0] : undefined;
+                if (!clone) continue;
+                // Linked also when the change fails: the clone is this folder's, or it would get an empty one beside it.
+                const follow = () => {
+                    linked.add(clone.path);
+                    this.worker.mapFolder(backendId, spaceId, id, clone.path, {
+                        origin: link ? link.origin : 'own',
+                        gitUrl: url,
+                    });
+                };
+                try {
+                    const { environment } = this.services.gitRemote;
+                    const stop = signal ?? new AbortController().signal;
+                    if (!(await switchOrigin(clone.path, { url, former }, environment, stop))) continue;
+                } catch (error) {
+                    signal?.throwIfAborted();
+                    console.warn(`[clowdy] origin of ${clone.path} could not be changed:`, error);
+                    failed.add(id);
+                    follow();
+                    continue;
+                }
+                switched.add(id);
+                follow();
+            }
+        });
+        return { switched, failed };
     }
 
     /**
@@ -561,7 +649,7 @@ export class WorkerSpaceFolders {
      */
     async placeForRun(input: WorkerSpaceFolderPlaceRequest): Promise<void> {
         const { backendId, spaceId } = input;
-        const places = (await this.place(input)).folders;
+        const places = (await this.placeFolders(input, { isPartial: true })).folders;
         for (const { id, git } of input.folders) {
             const path = places.find(place => place.folderId === id)?.path;
             if (!git || !path) continue;
@@ -647,6 +735,13 @@ export class WorkerSpaceFolders {
 function hasLocalFolders(project: Project, links: readonly SpaceFolderLink[]): boolean {
     const linked = new Set(links.filter(link => link.origin !== 'own').map(link => realPath(link.rootPath)));
     return project.folders.some(folder => !linked.has(realPath(folder.path)));
+}
+
+/** The repositories a folder had before, without the one it has now. */
+function formerRepositories({ url, previous = [] }: { url: string; previous?: readonly string[] }): Set<string> {
+    const former = new Set(previous.flatMap(address => repositoryIdentity(address) ?? []));
+    former.delete(repositoryIdentity(url)!);
+    return former;
 }
 
 /** The folder on the disk for a cloud folder: named after its repository, else after itself. */

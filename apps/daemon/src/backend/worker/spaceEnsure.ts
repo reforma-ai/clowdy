@@ -24,7 +24,7 @@ import type { WorkerMembership, WorkerStore } from './store';
 export interface SpaceEnsureFolder {
     id: string;
     name: string;
-    git: { url: string } | null;
+    git: { url: string; previous?: string[] } | null;
 }
 
 export interface SpaceEnsurePayload {
@@ -236,7 +236,8 @@ export class WorkerSpaceEnsurer {
                 ).prepare({
                     backendId,
                     spaceId,
-                    folders: [{ id: folder.id, ...(folder.git && { git: folder.git }) }],
+                    // A managed checkout is known by the address it was cloned from, without the former ones.
+                    folders: [{ id: folder.id, ...(folder.git && { git: { url: folder.git.url } }) }],
                     workspace: { mode: 'root' },
                 });
             prepared.push(...(await prepareFolder()));

@@ -336,8 +336,12 @@ export interface BackendFolder {
     id: BackendFolderId;
     spaceId: BackendSpaceId;
     name: string;
-    git: { url: string } | null;
+    /** `previous` has the addresses the repository had before, the latest first, so a clone of one of them follows. Absent on a server that does not keep them. */
+    git: { url: string; previous?: string[] } | null;
 }
+
+/** How many former addresses of a folder a server keeps. */
+export const MAX_PREVIOUS_FOLDER_ADDRESSES = 10;
 
 /**
  * A chat linked to a task (or holding its claim), as a member of the Space sees it. Another member's private chat shows only
@@ -670,8 +674,12 @@ export interface BackendTaskRoutes {
     'GET /v1/spaces/:space/folders': { response: BackendFolder[] };
     /** A member of the Space's team. `gitUrl` makes a Git folder; without it every machine must map the folder. */
     'POST /v1/spaces/:space/folders': { body: { name: string; gitUrl?: string }; response: BackendFolder };
+    /**
+     * An administrator of the organization. `replacesGitUrl` is the address the user saw when they chose another one, and it is a `conflict` when the folder has another by now. Without it
+     * the write comes from a device that reports its clone, and an address the folder had before is not taken back.
+     */
     'PATCH /v1/spaces/:space/folders/:folder': {
-        body: { name?: string; gitUrl?: string | null };
+        body: { name?: string; gitUrl?: string | null; replacesGitUrl?: string | null };
         response: BackendFolder;
     };
     'DELETE /v1/spaces/:space/folders/:folder': { response: { folderId: string } };

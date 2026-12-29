@@ -28,6 +28,7 @@ const ROWS = [
         'task_deps',
     ].map(table => `${table} WHERE "taskId" IN (${TASKS})`),
     `scoped_settings WHERE "subjectId" IN (${TASKS})`,
+    'space_folder_addresses WHERE "folderId" IN (SELECT id FROM space_folders WHERE "spaceId"=$1)',
     ...[
         'tasks',
         'task_statuses',

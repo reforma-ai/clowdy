@@ -4209,6 +4209,26 @@
     "desktop_space_folders_used_by_other": "En uso en otro Space",
     "desktop_space_folders_fix": "Resolver",
     "desktop_space_folders_change": "Cambiar carpeta…",
+    "desktop_space_folders_change_repository": "Cambiar repositorio…",
+    "desktop_space_folders_repository_title": "Cambiar el repositorio de {name}",
+    "desktop_space_folders_repository_hint": "Los clones de todos los dispositivos pasan a la nueva dirección al abrir este Space. Los archivos y las ramas no cambian.",
+    "desktop_space_folders_repository_submit": "Cambiar repositorio",
+    "desktop_space_folders_repository_changed": "Repositorio cambiado",
+    "desktop_space_folders_repository_failed": "No se pudo cambiar el repositorio en {names}",
+    "desktop_space_folders_repository_switched": "Nueva dirección del repositorio: {names}",
+    "desktop_space_folders_repository_switch_failed": "No se pudo pasar a la nueva dirección del repositorio: {names}",
+    "desktop_space_folders_repository_changed_meanwhile": "Ya se cambió a {url}. Revisa la dirección e inténtalo de nuevo.",
+    "desktop_space_folders_repository_unread": "No se pudo comprobar {names}, así que allí no cambia nada",
+    "desktop_space_folders_repository_others": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Cambiarlo también en {count} Space más",
+                "category=*": "Cambiarlo también en {count} Spaces más"
+            }
+        }
+    ],
     "desktop_space_folders_choose_folder": "Elegir carpeta…",
     "desktop_space_folders_clone_again": "Clonar de nuevo",
     "desktop_space_folders_agents_working": "Hay agentes trabajando aquí",

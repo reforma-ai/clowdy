@@ -9,8 +9,11 @@ import {
  * Revision 1 accepts project-scoped new draft references throughout the annotation API.
  * Revision 2 accepts the commands marked `since: 2` in `BACKEND_WORKSPACE_COMMAND_POLICY`; an older device works without them.
  * Revision 3 accepts those marked `since: 3`, and revision 4 those marked `since: 4`.
+ * Revision 5 takes the former addresses of a repository with the folders of a Space.
  */
-export const WORKSPACE_CONTRACT_REVISION = 4;
+export const WORKSPACE_CONTRACT_REVISION = 5;
+/** From this revision a device takes `git.previous` in the folders of a Space. */
+export const PREVIOUS_ADDRESSES_REVISION = 5;
 /** A device below this cannot be used at all. */
 const REQUIRED_REVISION = 1;
 export const WORKSPACE_INCOMPATIBLE_ERROR = 'incompatible';

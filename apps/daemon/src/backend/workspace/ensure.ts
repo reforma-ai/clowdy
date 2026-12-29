@@ -1,5 +1,6 @@
 import { BackendError } from '../errors';
 import { authorizeTunnelWorkspace, type TunnelHost, type TunnelPeer, validateTunnelContext } from './authorization';
+import { foldersForPeer } from './previousAddresses';
 import { MAX_ENSURE_CONTROL } from './wire';
 
 import type { BackendSpaceEnsureResult } from '@clowdy/protocol';
@@ -24,7 +25,7 @@ interface PendingEnsure {
 export interface SpaceEnsureInput {
     spaceId: string;
     spaceName: string;
-    folders: { id: string; name: string; git: { url: string } | null }[];
+    folders: { id: string; name: string; git: { url: string; previous?: string[] } | null }[];
     gitIdentities?: Record<string, 'team' | 'personal'>;
     owner?: boolean;
 }
@@ -71,7 +72,7 @@ export class SpaceEnsureCoordinator {
             id: requestId,
             spaceId: input.spaceId,
             spaceName: input.spaceName,
-            folders: input.folders,
+            folders: foldersForPeer(peer, input.folders),
             owner: access.access === 'owner' && input.owner !== false,
             ...(input.gitIdentities && { gitIdentities: input.gitIdentities }),
             backendId: this.host.store.backendId,

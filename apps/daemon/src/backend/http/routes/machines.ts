@@ -15,6 +15,7 @@ import { z } from 'zod';
 import { isGitHubComRemote, parseRemote } from '../../../git/githubRemote';
 import { digest } from '../../crypto';
 import { BackendError } from '../../errors';
+import { readSpaceFolders } from '../../tasks/folders';
 import { TunnelSocketBridge, type TunnelSocketMode } from '../../workspace/socket';
 import { FS_WATCH_SUBPROTOCOL } from '../guards';
 import { AUTH_RATE_ACCOUNT_LIMIT } from '../rateLimit';
@@ -182,15 +183,7 @@ export async function handleSpaceEnsure(
                 Object.values(gitIdentities).some(value => value === 'personal')
             )
                 throw new BackendError('forbidden', 'Only the machine owner can provision with personal Git');
-            const rows = await tx.all<{ id: string; name: string; gitUrl: string | null }>(
-                'SELECT id, name, "gitUrl" FROM space_folders WHERE "spaceId"=$1 ORDER BY "createdAt", id',
-                [spaceId]
-            );
-            const allFolders = rows.map(row => ({
-                id: row.id,
-                name: row.name,
-                git: row.gitUrl ? { url: row.gitUrl } : null,
-            }));
+            const allFolders = (await readSpaceFolders(tx, spaceId)).map(({ id, name, git }) => ({ id, name, git }));
             return { space, allFolders };
         });
         if (folderIdFilter) {

@@ -101,6 +101,7 @@ import type {
     BackendInvitation,
     BackendMachinePlatform,
     BackendMachineView,
+    BackendScope,
     BackendSpace,
     BackendSpaceEnsureResult,
     BackendSpaceOrderInput,
@@ -542,6 +543,22 @@ export class RootStore {
         if (shared) return shared.space.teamId;
         const link = this.#ownLink(projectId);
         return link && this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`)?.teamId;
+    }
+
+    /** The organization of a Space of an account, whether or not this device works in it. Absent before the account was read. */
+    organizationIdOfSpace({ backendId, spaceId }: BackendScope): string | undefined {
+        return this.allBackendSpaces.get(`${backendId}:${spaceId}`)?.teamId;
+    }
+
+    /** The other Spaces of the organization that the user can open. */
+    spacesBeside({ backendId, spaceId }: BackendScope): BackendSpace[] {
+        const teamId = this.organizationIdOfSpace({ backendId, spaceId });
+        if (teamId === undefined) return [];
+        return [...this.allBackendSpaces]
+            .filter(
+                ([key, space]) => key === `${backendId}:${space.id}` && space.id !== spaceId && space.teamId === teamId
+            )
+            .map(([, space]) => space);
     }
 
     /** The organization a Space is listed under: its own, or the personal one for a Space that is in none. */
@@ -3349,11 +3366,32 @@ export class RootStore {
         let running = this.#placingSpaceFolders.get(key);
         if (!running) {
             running = this.#changeSpaceFolders(input, daemonId, transport =>
-                transport.placeSpaceFolders(input)
+                transport.placeSpaceFolders(input).then(result => {
+                    this.#tellSwitchedFolders(input, result);
+                    return result;
+                })
             ).finally(() => this.#placingSpaceFolders.delete(key));
             this.#placingSpaceFolders.set(key, running);
         }
         return running;
+    }
+
+    /** Says which clones got a new `origin`: it was changed for the user, and git goes elsewhere from now on. Also which ones could not get it and still go to the former address. */
+    #tellSwitchedFolders({ folders }: WorkerSpaceFolderPlaceRequest, result: WorkerSpaceFolderPlaceResult): void {
+        const namesOf = (key: 'switched' | 'switchFailed') =>
+            result.folders
+                .filter(place => place[key])
+                .map(place => folders.find(({ id }) => id === place.folderId)?.name ?? place.folderId)
+                .join(', ');
+        const switched = namesOf('switched');
+        const failed = namesOf('switchFailed');
+        if (switched)
+            this.#notify?.({ level: 'info', text: m.desktop_space_folders_repository_switched({ names: switched }) });
+        if (failed)
+            this.#notify?.({
+                level: 'warn',
+                text: m.desktop_space_folders_repository_switch_failed({ names: failed }),
+            });
     }
 
     async #changeSpaceFolders<T extends { projectId?: string }>(

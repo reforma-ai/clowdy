@@ -18,6 +18,7 @@ import { daemonProjects } from '../../../stores/daemonScope';
 import { DevicePicker } from '../../backends/DevicePicker';
 import { deviceChoices, useDevice } from '../../backends/useDevice';
 import { projectsInfoOf } from '../../openWith/projectsInfoStore';
+import { canChangeRepository, openChangeRepository } from '../../spaceFolders/ChangeRepositoryDialog';
 import {
     SpaceFolderAction,
     SpaceFolderMenu,
@@ -432,6 +433,11 @@ const FolderEditorSession = observer(function FolderEditorSession({
                                                   })
                                             : undefined
                                     }
+                                    onChangeRepository={
+                                        publishes && entry.row && canChangeRepository(entry.row.folder)
+                                            ? () => openChangeRepository(setup, entry.row!.folder)
+                                            : undefined
+                                    }
                                     onRemove={remove}
                                     isRemoveDisabled={isBusy}
                                 />
@@ -525,9 +531,7 @@ function deviceWithSpace<T extends { daemonId: string }>(
 
 /** Whether the user belongs to the organization of the Space without administering it. An unknown role counts as an administrator: the server has the last word. */
 export function isMemberOnly(root: RootStore, { backendId, spaceId }: BackendScope): boolean {
-    const teamId = root.allSharedSpaces.find(
-        ({ connection, space }) => connection.backendId === backendId && space.id === spaceId
-    )?.space.teamId;
+    const teamId = root.organizationIdOfSpace({ backendId, spaceId });
     const role = root.organizations.find(organization => organization.id === teamId)?.role;
     return role !== undefined && role !== 'admin';
 }

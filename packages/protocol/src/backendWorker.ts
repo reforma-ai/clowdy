@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import type { BackendId, BackendMachine, BackendRoutes } from './backend';
+import { type BackendId, type BackendMachine, type BackendRoutes, MAX_PREVIOUS_FOLDER_ADDRESSES } from './backend';
 
 /**
  * The execution daemon's own view of the collaboration backends it is paired with (`/v1/backend-worker`). Credentials never
@@ -74,13 +74,23 @@ export interface WorkerSpaceFolderDiscoveryResult {
     folders: { folderId: string; linkedPath?: string; candidates: string[] }[];
 }
 
+const movedSpaceFolder = spaceFolder.extend({
+    name: z.string().min(1).max(200),
+    git: z
+        .strictObject({
+            url: z.string().min(1).max(2000),
+            // Only for a device of contract revision 5 (`PREVIOUS_ADDRESSES_REVISION`): an older one refuses the request.
+            previous: z.array(z.string().min(1).max(2000)).max(MAX_PREVIOUS_FOLDER_ADDRESSES).optional(),
+        })
+        .nullable(),
+});
+
 export const workerSpaceFolderAttachSchema = z.strictObject({
     ...spaceFolderScope,
     spaceName: z.string().trim().min(1).max(200),
     folders: z
         .array(
-            spaceFolder.extend({
-                name: z.string().min(1).max(200),
+            movedSpaceFolder.extend({
                 path: z.string().min(1).max(4096),
                 // The current path registered in this Space's project when explicitly relinking it.
                 previousPath: z.string().min(1).max(4096).optional(),
@@ -92,7 +102,7 @@ export const workerSpaceFolderAttachSchema = z.strictObject({
         .max(500),
 });
 
-/** Explicitly selected paths. This operation never clones or changes the cloud folder catalog. */
+/** Explicitly selected paths. This operation never clones or changes the cloud folder catalog. A clone of one of the `previous` addresses is taken too, and placing switches it. */
 export type WorkerSpaceFolderAttachRequest = z.infer<typeof workerSpaceFolderAttachSchema>;
 
 /** `details.reason` of the conflict when a folder chosen for a Space folder holds another repository, or none. */
@@ -105,12 +115,12 @@ export interface WorkerSpaceFolderAttachResult {
 export const workerSpaceFolderPlaceSchema = z.strictObject({
     ...spaceFolderScope,
     spaceName: z.string().trim().min(1).max(200),
-    folders: z.array(spaceFolder.extend({ name: z.string().min(1).max(200) })).max(500),
+    folders: z.array(movedSpaceFolder).max(500),
 });
 
 /**
  * Gives every folder of the Space a place on the machine, so the Space can be worked in at once: the checkout of the repository when the machine has exactly one, else an empty
- * folder in the projects folder. It never clones, and moves only an empty folder it made itself.
+ * folder in the projects folder. It never clones, and moves only an empty folder it made itself. A clone whose `origin` is one of the `previous` addresses gets the present one.
  */
 export type WorkerSpaceFolderPlaceRequest = z.infer<typeof workerSpaceFolderPlaceSchema>;
 
@@ -122,6 +132,10 @@ export interface WorkerSpaceFolderPlace {
     origin?: 'found' | 'placed';
     /** The checkouts of the repository, when each is in use by another Space and the user has to choose. */
     candidates?: string[];
+    /** The `origin` of its clone was a former address of the repository and is the present one now. */
+    switched?: true;
+    /** The `origin` of its clone is still a former address: it could not be changed, and the next placing tries again. */
+    switchFailed?: true;
 }
 
 export interface WorkerSpaceFolderPlaceResult {

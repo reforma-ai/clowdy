@@ -1,4 +1,4 @@
-import { folderNames } from '@clowdy/protocol';
+import { folderNames, repositoryIdentityOf } from '@clowdy/protocol';
 
 import { isConnected } from './backendsView';
 
@@ -34,6 +34,17 @@ export function portableGitUrl(value: string | undefined): string | null {
 export const goneFolderIds = (info: ProjectInfo | undefined): Set<string> =>
     new Set(info?.folders.filter(folder => folder.exists === false).map(folder => folder.folderId));
 
+/** The folder of the Space with this repository, or the one that had it before: its clone here has not followed yet. */
+function folderByRepository(spaceFolders: readonly BackendFolder[], url: string): BackendFolder | undefined {
+    const identity = repositoryIdentityOf(url);
+    const isSame = (address: string) => identity !== undefined && repositoryIdentityOf(address) === identity;
+    return (
+        spaceFolders.find(folder => folder.git?.url === url) ??
+        spaceFolders.find(folder => folder.git && isSame(folder.git.url)) ??
+        spaceFolders.find(folder => folder.git?.previous?.some(isSame))
+    );
+}
+
 /** Matches a local folder ID or git remote URL to its corresponding backend `space_folders` record. */
 export function resolveBackendFolderId(
     spaceFolders: readonly BackendFolder[],
@@ -50,7 +61,7 @@ export function resolveBackendFolderId(
     const targetName = names[index] ?? localFolders[index]!.path;
     const remoteUrl = folderRemoteUrls?.get(targetFolderId);
     if (remoteUrl) {
-        const byGit = spaceFolders.find(folder => folder.git?.url === remoteUrl);
+        const byGit = folderByRepository(spaceFolders, remoteUrl);
         if (byGit) return byGit.id;
     }
     return spaceFolders.find(folder => folder.name === targetName)?.id;
@@ -158,7 +169,7 @@ export function syncLocalSpaceFolders({
                     continue;
                 }
                 const match =
-                    (gitUrl ? existing.find(candidate => candidate.git?.url === gitUrl) : undefined) ??
+                    (gitUrl ? folderByRepository(existing, gitUrl) : undefined) ??
                     existing.find(candidate => candidate.name === name);
 
                 if (match && protectedIds.has(match.id)) continue;
@@ -171,7 +182,8 @@ export function syncLocalSpaceFolders({
                     );
                     existing.push(created);
                     changed = true;
-                } else if (hasCheckedRemote && gitUrl !== (match.git?.url ?? null)) {
+                } else if (gitUrl && !match.git) {
+                    // An address the Space has is changed only by choice (Change repository): every clone of the team follows it.
                     const updated = await backends.request<BackendFolder>(
                         connection.id,
                         'PATCH',

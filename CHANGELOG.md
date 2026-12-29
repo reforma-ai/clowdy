@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-29
 
+- Move a Space's folder to another repository for everyone: an Organization administrator picks **Change repository** in the folder's menu in **Edit folders**, and can change it in the Organization's other Spaces with the same repository too. Clones of the old address switch to the new one when their Space opens, and Clowdy says which ones did. Files and branches stay as they are, and a clone with an address of its own, such as a fork, is left alone (awaiting integration).
 - Your settings follow your account. Side panel order and Info blocks, language, chat, chat list, diff and new chat preferences are the same on every device you sign in to, and so are Autopilot profiles, delegation, worktree start, branch prefix, attribution, Sync after commit and when archived chats are deleted. A device that was offline catches up when it connects. The color theme, the Space switcher and the side rails stay on each device, as do Autopilot permissions, sign-ins, paths and limits.
 
 ## 2026-12-28

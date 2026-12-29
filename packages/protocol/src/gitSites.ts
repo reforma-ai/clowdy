@@ -30,3 +30,24 @@ export function siteWebAddress(host: string, path: string): { host: string; path
 
     return repository ? { host: AZURE_DEVOPS, path: `${organization}/${project}/_git/${repository}` } : { host, path };
 }
+
+/**
+ * Which repository an HTTPS or SSH address names, the same for every address of it. Compares portable addresses (without a login), and knows nothing of the credential
+ * helpers, includes or URL rewrites of a computer.
+ */
+export function repositoryIdentityOf(url: string): string | undefined {
+    const scp = /^git@([^:/]+):(.+)$/.exec(url);
+    let parsed: URL;
+    try {
+        parsed = new URL(scp ? `ssh://git@${scp[1]}/${scp[2]}` : url);
+    } catch {
+        return undefined;
+    }
+    const defaultPort = parsed.protocol === 'ssh:' ? '22' : '443';
+    const port = parsed.port && parsed.port !== defaultPort ? `:${parsed.port}` : '';
+    const { host, path } = siteWebAddress(
+        parsed.hostname.toLowerCase(),
+        parsed.pathname.replace(/^\/+|\/+$/g, '').replace(/\.git$/, '')
+    );
+    return path ? `${host}${port}/${path}` : undefined;
+}

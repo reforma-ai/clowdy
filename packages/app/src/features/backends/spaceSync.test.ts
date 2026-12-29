@@ -155,6 +155,45 @@ describe('spaceSync', () => {
         stop();
     });
 
+    it('never gives the Space the address of a clone when it has one, also when the folder is not linked', async () => {
+        const url = 'https://git.example.com/acme/web.git';
+        const previous = ['https://github.com/acme/web.git'];
+        const bridge = mockBackends([TEAM_BACKEND], {
+            'GET /v1/spaces/s_remote/folders': ok([
+                { id: 'bf_web', spaceId: 's_remote', name: 'renamed', git: { url, previous } },
+                { id: 'bf_api', spaceId: 's_remote', name: 'api', git: { url: 'https://github.com/acme/api.git' } },
+            ]),
+        });
+        const backends = new Backends();
+        const { stop, loaded } = backends.start(bridge, undefined);
+        await loaded;
+        const transport = overrideTransport(new FixtureTransport(), {
+            discoverSpaceFolders: async () => ({ folders: [] }),
+        });
+        try {
+            const synced = await syncLocalSpaceFolders({
+                backends,
+                transport,
+                linkOf: () => ({ projectId: 'p1', backendId: TEAM_BACKEND.backendId!, spaceId: 's_remote' }),
+                project: {
+                    id: 'p1',
+                    folders: [
+                        { id: 'f_web', path: '/srv/web' },
+                        { id: 'f_api', path: '/srv/api' },
+                    ],
+                },
+                folderRemoteUrls: new Map([
+                    ['f_web', 'git@github.com:acme/web.git'],
+                    ['f_api', 'https://github.com/fork/api.git'],
+                ]),
+            });
+            expect(synced).toBe(true);
+            expect(bridge.request.mock.calls.filter(([request]) => request.method !== 'GET')).toEqual([]);
+        } finally {
+            stop();
+        }
+    });
+
     it('gives a linked folder an address only when the Space has none', async () => {
         const patched: unknown[] = [];
         const bridge = mockBackends([TEAM_BACKEND], {

@@ -43,6 +43,7 @@ const createFolderSchema = z.strictObject({
 const updateFolderSchema = z.strictObject({
     name: z.string().optional(),
     gitUrl: z.string().nullable().optional(),
+    replacesGitUrl: z.string().nullable().optional(),
 });
 
 const taskReferenceSchema = z.union([
