@@ -58,22 +58,6 @@
     padding-inline: var(--spacing-md);
 }
 
-/* Give each action room for its label. Stack the actions when they cannot share a row. */
-.conflictActions {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--spacing-xs);
-}
-
-.conflictActions > button {
-    flex: 1 1 auto;
-}
-
-.conflictActionLabel {
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
 /* The row's label: the letter, then the path, cut at its start so the name stays. */
 .fileName {
     display: flex;

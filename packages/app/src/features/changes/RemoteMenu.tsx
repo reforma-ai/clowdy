@@ -63,16 +63,16 @@ function SyncWords({ label, line, tone }: SyncCopy) {
         setCopy({ current: { label, line, tone }, outgoing: current.label === label ? outgoing : current });
     }
 
-    const words = ({ label, line, tone }: SyncCopy) =>
-        tone === 'danger' ? (
-            <span className={styles.dangerLabel}>
-                <Attention aria-hidden="true" className={styles.lineIcon} />
-                <Text variant="xs" weight="medium" color="danger" truncate className={styles.label}>
-                    {label}
-                </Text>
-            </span>
-        ) : (
-            <>
+    const words = ({ label, line, tone }: SyncCopy) => (
+        <>
+            {tone === 'danger' ? (
+                <span className={styles.dangerLabel}>
+                    <Attention aria-hidden="true" className={styles.lineIcon} />
+                    <Text variant="xs" weight="medium" color="danger" truncate className={styles.label}>
+                        {label}
+                    </Text>
+                </span>
+            ) : (
                 <Text
                     variant="xs"
                     weight="medium"
@@ -82,18 +82,19 @@ function SyncWords({ label, line, tone }: SyncCopy) {
                 >
                     {label}
                 </Text>
-                {line && (
-                    <Text
-                        variant="xs"
-                        color={tone === 'warning' ? 'warning' : 'secondary'}
-                        truncate
-                        className={styles.line}
-                    >
-                        {line}
-                    </Text>
-                )}
-            </>
-        );
+            )}
+            {line && (
+                <Text
+                    variant="xs"
+                    color={tone === 'warning' ? 'warning' : 'secondary'}
+                    truncate
+                    className={styles.line}
+                >
+                    {line}
+                </Text>
+            )}
+        </>
+    );
 
     return (
         <span className={styles.words}>
