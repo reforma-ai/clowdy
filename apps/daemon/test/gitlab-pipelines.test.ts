@@ -363,6 +363,23 @@ describe('GitLabPipelines', () => {
         expect(asked).not.toContain(trace);
     });
 
+    test('takes the pipeline that a push started, or none', async () => {
+        const list = `${PROJECT}/pipelines?sha=abc&ref=release%2F1.0&per_page=20`;
+        const read = (found: unknown[]) =>
+            pipelinesOf({
+                [list]: found,
+                ...pipelineAt(PROJECT, rawPipeline({ status: 'failed' }), failed),
+            }).reader.readPush(repo, 'abc', 'release/1.0');
+
+        expect(
+            await read([
+                { id: 8, source: 'schedule' },
+                { id: 7, source: 'push' },
+            ])
+        ).toMatchObject({ state: 'failed', commit: 'abc', push: { branch: 'release/1.0' }, runIds: [7] });
+        expect(await read([])).toMatchObject({ state: 'waiting', jobs: [], commit: 'abc' });
+    });
+
     test('takes the pipeline that the merge of a merge request started, with its log and a re-run', async () => {
         const readWith = (commits: Record<string, unknown>, sha: string) =>
             pipelinesOf(

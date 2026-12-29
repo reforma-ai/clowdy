@@ -266,6 +266,36 @@ export class GitLabPipelines {
 
         if (!commit || !branch) return undefined;
 
+        const snapshot = await this.#readPipelineOf(repo, commit, branch, known);
+
+        return snapshot && { ...snapshot, merge: { commit, at: timeOf(mr.merged_at) ?? 0 } };
+    }
+
+    /** The newest pipeline that the push of a commit to a branch started: no jobs while there is none. */
+    async readPush(repo: GitHubRepo, commit: string, branch: string, known?: CiSnapshot): Promise<CiSnapshot> {
+        const snapshot = await this.#readPipelineOf(repo, commit, branch, known);
+
+        return {
+            ...(snapshot ?? {
+                title: 'Pipeline',
+                url: `https://${repo.host}/${repo.owner}/${repo.name}/-/commit/${commit}`,
+                state: 'waiting',
+                startedAt: 0,
+                jobs: [],
+                runIds: [],
+                failedRunIds: [],
+            }),
+            commit,
+            push: { branch },
+        };
+    }
+
+    async #readPipelineOf(
+        repo: GitHubRepo,
+        commit: string,
+        branch: string,
+        known: CiSnapshot | undefined
+    ): Promise<CiSnapshot | undefined> {
         const project = projectId(repo);
         const found = await this.#api(
             repo,
@@ -274,14 +304,10 @@ export class GitLabPipelines {
         );
         const pipeline = asArray(found)
             .map(asObject)
-            // One that a clock started has nothing to do with the merge.
+            // One that a clock started has nothing to do with the merge or the push.
             .find(each => typeof each?.id === 'number' && each.source !== 'schedule');
 
-        if (typeof pipeline?.id !== 'number') return undefined;
-
-        const snapshot = await this.#read(repo, project, pipeline.id, known);
-
-        return { ...snapshot, merge: { commit, at: timeOf(mr.merged_at) ?? 0 } };
+        return typeof pipeline?.id === 'number' ? this.#read(repo, project, pipeline.id, known) : undefined;
     }
 
     /** Whether a pipeline of the merged result, whose commit is one GitLab made, came after the last push. */

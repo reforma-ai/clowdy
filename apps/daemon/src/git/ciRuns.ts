@@ -64,6 +64,8 @@ export interface CiSnapshot {
     merge?: { commit: string; at: number };
     /** It was merged a moment ago or the runs of the merge just ended: others may still start. */
     settling?: true;
+    /** The branch whose push started the runs. `commit` is the one that was pushed. */
+    push?: { branch: string };
     /** The jobs that a GitLab pipeline stopped at because somebody has to start them. */
     byHand?: string[];
     /** The commit has more checks than were read. */
@@ -99,6 +101,16 @@ export const MAX_EXCERPT_LINES = 8;
 const MAX_EXCERPT_CHARS = 300;
 const MAX_LINE_READ = 2000;
 
+const CHECKS_FRAGMENT = [
+    `fragment checks on Commit { statusCheckRollup { state contexts(first: ${MAX_GIT_CHECKS}) { pageInfo { hasNextPage } nodes {`,
+    '__typename',
+    '... on CheckRun { databaseId name status conclusion startedAt completedAt detailsUrl',
+    'checkSuite { createdAt branch { name } workflowRun { databaseId event workflow { name } } }',
+    `steps(first: ${MAX_STEPS}) { nodes { name status conclusion startedAt completedAt } } }`,
+    '... on StatusContext { context state targetUrl createdAt }',
+    '} } } }',
+].join(' ');
+
 export const GITHUB_CHECKS_QUERY = [
     'query($owner: String!, $name: String!, $number: Int!) {',
     'repository(owner: $owner, name: $name) { pullRequest(number: $number) {',
@@ -106,13 +118,14 @@ export const GITHUB_CHECKS_QUERY = [
     'commits(last: 1) { nodes { commit { ...checks } } }',
     'mergeCommit { oid ...checks }',
     '} } }',
-    `fragment checks on Commit { statusCheckRollup { state contexts(first: ${MAX_GIT_CHECKS}) { pageInfo { hasNextPage } nodes {`,
-    '__typename',
-    '... on CheckRun { databaseId name status conclusion startedAt completedAt detailsUrl',
-    'checkSuite { workflowRun { databaseId event workflow { name } } }',
-    `steps(first: ${MAX_STEPS}) { nodes { name status conclusion startedAt completedAt } } }`,
-    '... on StatusContext { context state targetUrl createdAt }',
-    '} } } }',
+    CHECKS_FRAGMENT,
+].join(' ');
+
+const GITHUB_COMMIT_QUERY = [
+    'query($owner: String!, $name: String!, $commit: GitObjectID!) {',
+    'repository(owner: $owner, name: $name) { object(oid: $commit) { ... on Commit { oid url ...checks } } }',
+    '}',
+    CHECKS_FRAGMENT,
 ].join(' ');
 
 export const asArray = (value: unknown): unknown[] => (Array.isArray(value) ? value : []);
@@ -200,6 +213,7 @@ export const ciRunOf = (snapshot: CiSnapshot): CiRun => ({
     jobs: snapshot.jobs,
     ...(isCiFinished(snapshot.state) && snapshot.failedRunIds.length > 0 && { canRerun: true }),
     ...(snapshot.merge && { afterMerge: true }),
+    ...(snapshot.push && { afterPush: snapshot.push.branch }),
     ...(snapshot.settling && { settling: true }),
 });
 
@@ -460,7 +474,7 @@ const overallOfUnfinished = (own: CiState, jobs: readonly CiJob[]): CiState =>
     own === 'running' || jobs.some(job => job.state !== 'waiting') ? 'running' : 'waiting';
 
 /**
- * The events whose workflows a merge may start, itself or through the runs it started. Those of others, such as a clock or a comment, run on the last commit of the branch and have
+ * The events whose workflows a merge or a push may start, itself or through the runs it started. Those of others, such as a clock or a comment, run on the last commit of the branch and have
  * nothing to do with it, and those of a merge queue ran before it.
  */
 const EVENTS_OF_MERGE = new Set([
@@ -494,7 +508,7 @@ export function parsePullRequestChecks(node: unknown, now = Date.now()): CiSnaps
             ? checksOfCommit(merge, event => event === undefined || EVENTS_OF_MERGE.has(event))
             : undefined;
     const afterMerge = ofMerge !== undefined && ofMerge.jobs.length > 0;
-    const checks = afterMerge ? ofMerge : checksOfCommit(own);
+    const { workflows: _, ...checks } = afterMerge ? ofMerge : checksOfCommit(own);
     const settling = pr.state === 'MERGED' && isSettling(mergedAt, ofMerge?.finishedAt, now);
 
     return {
@@ -508,15 +522,62 @@ export function parsePullRequestChecks(node: unknown, now = Date.now()): CiSnaps
     };
 }
 
+/** What GitHub's clock and this one may differ by. */
+const PUSH_CLOCK_MS = 60_000;
+
+/**
+ * The runs that the push of a commit to a branch at `at` started: no jobs while it has none. A commit that was in another branch before has its earlier runs still, which are not of this
+ * push. Nothing when the answer is of no commit.
+ */
+export function parsePushChecks(node: unknown, { branch, at }: { branch: string; at: number }): CiSnapshot | undefined {
+    const commit = asObject(node);
+    const oid = asString(commit?.oid);
+    const url = webUrl(commit?.url);
+
+    if (!commit || !oid || !url) return undefined;
+
+    const { workflows, ...checks } = checksOfCommit(commit, (event, check) => {
+        const suite = asObject(check.checkSuite);
+        const of = asString(asObject(suite?.branch)?.name);
+        const isOfPush =
+            of === undefined ? (timeOf(suite?.createdAt ?? check.createdAt) ?? 0) >= at - PUSH_CLOCK_MS : of === branch;
+
+        return isOfPush && (event === undefined || EVENTS_OF_MERGE.has(event));
+    });
+    const [runId, ...others] = checks.runIds;
+
+    return {
+        // What GitHub lists them under. A check of another service has a name of its own only.
+        title: namesOf(workflows.length > 0 ? workflows : checks.jobs.map(job => job.name)),
+        url:
+            runId !== undefined && others.length === 0
+                ? url.replace(/\/commit\/[0-9a-f]+$/, `/actions/runs/${runId}`)
+                : `${url}/checks`,
+        ...checks,
+        commit: oid,
+        push: { branch },
+    };
+}
+
+const MAX_NAMES = 4;
+
+/** The names of what runs, for the title of all of it. */
+export const namesOf = (names: readonly string[]): string => {
+    const all = [...new Set(names)];
+    const more = all.length - MAX_NAMES;
+
+    return all.length === 0 ? 'CI' : `${all.slice(0, MAX_NAMES).join(', ')}${more > 0 ? ` +${more}` : ''}`;
+};
+
 type CommitChecks = Pick<
     CiSnapshot,
     'state' | 'startedAt' | 'finishedAt' | 'jobs' | 'runIds' | 'failedRunIds' | 'truncated'
->;
+> & { workflows: string[] };
 
 /** The checks of a commit, or those of them that `counts` takes by the event that started their workflow. */
 function checksOfCommit(
     commit: Record<string, unknown> | undefined,
-    counts: (event: string | undefined) => boolean = () => true
+    counts: (event: string | undefined, check: Record<string, unknown>) => boolean = () => true
 ): CommitChecks {
     const rollup = asObject(commit?.statusCheckRollup);
     const contexts = asObject(rollup?.contexts);
@@ -534,7 +595,7 @@ function checksOfCommit(
         const state = isStatus ? statusState(asString(check.state)) : ciStateOf(check.status, check.conclusion);
         const event = asString(run?.event);
 
-        if (!counts(event)) continue;
+        if (!counts(event, check)) continue;
 
         // One that has no start yet is the newest: it waits for a machine.
         const at = timeOf(check.startedAt ?? check.createdAt) ?? (isCiFinished(state) ? 0 : Number.POSITIVE_INFINITY);
@@ -562,7 +623,8 @@ function checksOfCommit(
     }
 
     const checks = [...found.values()];
-    const manyWorkflows = new Set(checks.flatMap(check => check.workflow ?? [])).size > 1;
+    const workflows = [...new Set(checks.flatMap(check => check.workflow ?? []))];
+    const manyWorkflows = workflows.length > 1;
     const jobs = checks.map(({ job, workflow, event }) => {
         const twin = checks.some(
             other => other.job !== job && other.job.name === job.name && other.workflow === workflow
@@ -586,6 +648,7 @@ function checksOfCommit(
         jobs,
         runIds: runIds(checks),
         failedRunIds: runIds(checks.filter(({ job }) => job.state === 'failed' || job.state === 'cancelled')),
+        workflows,
         ...(truncated && { truncated }),
     };
 }
@@ -702,6 +765,32 @@ export class CiReader {
             // Checks that GitHub does not show are left out of the answer, which would then look like none or like passed ones.
             if (!snapshot || errors.length > 0) throw unavailable("The pull request couldn't be read");
             if (!snapshot.closed || snapshot.merge) await this.#addFailures(api, repo, snapshot, known);
+
+            return snapshot;
+        });
+    }
+
+    /** The runs that the push of a commit to a branch started: no jobs while there are none. */
+    async readPush(
+        place: Place | undefined,
+        repo: GitHubRepo,
+        push: { commit: string; branch: string; at: number },
+        known?: CiSnapshot
+    ): Promise<CiSnapshot> {
+        const gitlab = await this.forges.gitLabCi(repo);
+
+        if (gitlab) return gitlab.readPush(repo, push.commit, push.branch, known);
+
+        return this.forges.withActionsApi(place, repo, async api => {
+            const { data, errors } = await graphql(api.call, GITHUB_COMMIT_QUERY, {
+                owner: repo.owner,
+                name: repo.name,
+                commit: push.commit,
+            });
+            const snapshot = parsePushChecks(asObject(data?.repository)?.object, push);
+
+            if (!snapshot || errors.length > 0) throw unavailable("The commit couldn't be read");
+            await this.#addFailures(api, repo, snapshot, known);
 
             return snapshot;
         });

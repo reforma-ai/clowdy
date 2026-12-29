@@ -4218,11 +4218,15 @@ export function fixtureCiRuns(now: number): ChatCiRun[] {
             url: 'https://github.com/example/car-rental/pull/42',
         },
         run('cci_3', 'c-1', {
-            title: 'Deploy preview',
+            title: 'CI, Deploy preview',
             state: 'passed',
+            afterPush: 'feature/weekend-prices',
             startedAt: at(-700),
             finishedAt: at(-508),
-            jobs: jobs.slice(0, 3),
+            jobs: jobs.slice(0, 3).map((each, index) => ({
+                ...each,
+                name: `${index < 2 ? 'CI' : 'Deploy preview'} / ${each.name}`,
+            })),
         }),
         // GitLab names the jobs of a pipeline and no steps.
         {

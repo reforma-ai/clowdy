@@ -14,14 +14,16 @@ import { effectiveAutopilotProfiles, getProject } from '../db/projects';
 import { getRun } from '../db/runs';
 import { linkChatPullRequest, placeForLink } from '../domain/chatPullRequests';
 import { requireChat, rootChatOf } from '../domain/chats';
-import { gitAnswer } from '../domain/git';
+import { gitAnswer, gitRead } from '../domain/git';
 import { resolvePlace } from '../domain/places';
 import { queueOf } from '../domain/queue';
 import { commandOf } from '../engine/acp/permission';
 import { conflict, errorMessage, invalid, notFound } from '../errors';
-import { ciRunOf, hasNoChecks, lacksLogs, restarted, resultOf } from '../git/ciRuns';
+import { ciRunOf, hasNoChecks, lacksLogs, namesOf, overallState, restarted, resultOf } from '../git/ciRuns';
 import { parseRemote } from '../git/githubRemote';
+import { gitDirsOf } from '../git/lastFetch';
 import { PullRequestCi, RERUN_MS } from '../git/pullRequestCi';
+import { pushesSince } from '../git/pushes';
 import { newId } from '../ids';
 import { Slots } from '../lib/slots';
 import { type WatchedRun, watchedRuns } from './ciWatch';
@@ -42,10 +44,11 @@ import type { Place } from '../domain/places';
 import type { EngineEvent } from '../engine/types';
 import type { CiReader, CiSnapshot } from '../git/ciRuns';
 import type { CiReading } from '../git/pullRequestCi';
+import type { Push } from '../git/pushes';
 import type { Store } from '../store';
 import type { MessageDeps } from './messages';
 
-export type CiSource = Pick<CiReader, 'readRun' | 'readChecks' | 'activeRuns' | 'rerunFailed' | 'repoOf'>;
+export type CiSource = Pick<CiReader, 'readRun' | 'readChecks' | 'readPush' | 'activeRuns' | 'rerunFailed' | 'repoOf'>;
 
 const MINUTE = 60_000;
 
@@ -75,6 +78,10 @@ const MERGE_WAIT_MS = 10 * MINUTE;
 const MAX_BACKOFF_MS = 5 * MINUTE;
 /** Failed reads in a row before CI is given up: over an hour with the pauses between them. */
 const MAX_FAILED_READS = 20;
+/** The same for a push that has shown nothing yet: its host may be one without CI that can be read, and nobody waits for it. */
+const MAX_FAILED_PUSH_READS = 8;
+/** How long after the runs of a push ended others that wait for them may start. */
+const NEXT_RUN_MS = 2 * MINUTE;
 const READS_AT_ONCE = 4;
 /** How long the logs of failed jobs are waited for before the agent is told, and how long they are read for after the end. */
 const LOGS_WAIT_MS = MINUTE;
@@ -86,6 +93,11 @@ const LOGS_READ_MS = 3 * MINUTE;
 const WATCH_TRIES = 4;
 /** Commands kept in mind: the end of one whose session was stopped may never be told. */
 const MAX_WATCHING = 200;
+/** How long before the start of a command its push may seem to be: git writes whole seconds, rounded down. */
+const PUSH_CLOCK_MS = 1000;
+/** How long after a command its push is looked for when it went on in the background. */
+const LATE_PUSH_MS = 10 * MINUTE;
+const NAMES_PUSH = /\bgit\b[^\n;&|]*\bpush\b/;
 /** One push may start several workflows. */
 const MAX_WATCHED = 3;
 const MAX_NAME = 120;
@@ -126,7 +138,8 @@ export function waitsForCi(store: Store, chat: Chat, now = Date.now()): boolean 
 
         if (now - Math.max(watch.changedAt, lastAsk(watch)) > STALE_MS) return false;
         if (watch.asks) return true;
-        if (watch.watched || !snapshot || snapshot.closed || isEmpty(record)) return false;
+        // Its agent hears of a push only when it failed.
+        if (watch.watched || watch.push || !snapshot || snapshot.closed || isEmpty(record)) return false;
 
         const result = resultOf(snapshot);
 
@@ -139,10 +152,74 @@ const toCiRun = (record: CiRunRecord, snapshot: CiSnapshot): ChatCiRun => ({
     projectId: record.projectId,
     chatId: record.chatId,
     ...(record.sourceChatId && { sourceChatId: record.sourceChatId }),
-    kind: record.watch.run ? 'run' : 'checks',
+    kind: record.watch.run || record.watch.push ? 'run' : 'checks',
     ...ciRunOf(snapshot),
-    ...(record.watch.title && { title: record.watch.title }),
 });
+
+type ShownRecord = CiRunRecord & { snapshot: CiSnapshot };
+
+/** The runs of one commit that a chat follows one by one, as one: each job with the name of its workflow before it. */
+function toOneRun(records: readonly ShownRecord[]): ChatCiRun {
+    const [first] = records;
+    const snapshots = records.map(({ snapshot }) => snapshot);
+    const state = overallState(snapshots);
+    const starts = snapshots.flatMap(({ startedAt }) => startedAt || []);
+
+    return {
+        ...toCiRun(first!, first!.snapshot),
+        title: namesOf(snapshots.map(({ title }) => title)),
+        url: commitUrlOf(first!.snapshot),
+        state,
+        startedAt: starts.length > 0 ? Math.min(...starts) : 0,
+        finishedAt: isCiFinished(state)
+            ? Math.max(...snapshots.map(({ finishedAt }) => finishedAt ?? 0)) || undefined
+            : undefined,
+        jobs: records.flatMap(({ id, snapshot }) =>
+            snapshot.jobs.map(job => ({
+                ...job,
+                // Jobs that did not start yet have an ID of their workflow only.
+                id: `${id}:${job.id}`,
+                name: `${snapshot.title} / ${job.name}`,
+                ...(job.waitsFor && { waitsFor: job.waitsFor.map(name => `${snapshot.title} / ${name}`) }),
+            }))
+        ),
+        canRerun: (isCiFinished(state) && snapshots.some(({ failedRunIds }) => failedRunIds.length > 0)) || undefined,
+    };
+}
+
+const commitOf = ({ host, owner, name }: GitHubRepo, commit: string): string =>
+    `https://${host}/${owner}/${name}/commit/${commit}`;
+
+/** The commits whose checks the card of a pull request has: its last one, or that of its merge. */
+function commitsOf({ target, snapshot }: ShownRecord): string[] {
+    const repo = parsePullRequestUrl(target)?.repo;
+    const commit = snapshot.merge?.commit ?? snapshot.commit;
+
+    return repo && commit ? [`https://${URL.parse(target)?.host}/${repo}/commit/${commit}`.toLowerCase()] : [];
+}
+
+/** The page of the commit that a run is of, which lists all its runs. */
+const commitUrlOf = ({ url, commit }: CiSnapshot): string =>
+    url
+        .replace(/\/actions\/runs\/\d+.*$/, `/commit/${commit}/checks`)
+        .replace(/\/pipelines\/\d+.*$/, `/commit/${commit}`);
+
+/** The followed runs of the same commit as `record`, itself included, the oldest first. */
+function runsOfCommit(record: ShownRecord, among: readonly ShownRecord[]): ShownRecord[] {
+    const { run } = record.watch;
+    const { commit } = record.snapshot;
+
+    return among.filter(
+        other =>
+            other === record ||
+            (commit !== undefined &&
+                run !== undefined &&
+                other.snapshot.commit === commit &&
+                other.watch.run?.repo.host === run.repo.host &&
+                other.watch.run.repo.owner === run.repo.owner &&
+                other.watch.run.repo.name === run.repo.name)
+    );
+}
 
 /** When anything last happened to what was read, as far as this chat knows. */
 const lastChange = (watch: CiWatch): number => Math.max(watch.changedAt, watch.lookedAt ?? 0);
@@ -165,17 +242,39 @@ export function chatCiRuns(store: Store, chatId: string, now = Date.now()): Chat
     const chat = requireChat(store, chatId);
     const root = rootChatOf(store, chat);
     const shown = listCiRuns(store.db, root.id).filter(
-        record => isShown(record, now) && (chat.id === root.id || record.sourceChatId === chat.id)
+        (record): record is ShownRecord =>
+            isShown(record, now) && (chat.id === root.id || record.sourceChatId === chat.id)
     );
-    const followed = followedRuns(shown);
+    // One commit is one card. The card of a pull request, of its merge or of a push has the runs that are followed one by one too, and that of a pull request those of a push.
+    const pullRequests = shown.filter(({ watch }) => !watch.run && !watch.push);
+    const commits = new Set(pullRequests.flatMap(commitsOf));
+    const cards = shown.filter(({ watch: { run, push }, snapshot }) => {
+        if (push) return !commits.has(commitOf(push.repo, push.commit).toLowerCase());
+        if (!run) return true;
 
-    return (
-        shown
-            // An agent that merged may follow the runs of the merge itself: those have their cards.
-            .filter(({ snapshot }) => !snapshot?.merge || !isFollowed(snapshot, followed))
-            .map(record => toCiRun(record, record.snapshot!))
-    );
+        // A card that ended says nothing of a run that was started again, until it is read again.
+        const others = shown.filter(
+            other => !other.watch.run && (isCiFinished(snapshot.state) || !isCiFinished(other.snapshot.state))
+        );
+        const covered = runKeysOf(others);
+
+        return ![...runKeysOf([{ snapshot }])].every(key => covered.has(key));
+    });
+    const singles = cards.filter(({ watch }) => watch.run);
+
+    return cards.flatMap(record => {
+        if (!record.watch.run) return [toCiRun(record, record.snapshot)];
+
+        const ofCommit = runsOfCommit(record, singles);
+
+        if (ofCommit[0] !== record) return [];
+        return [ofCommit.length > 1 ? toOneRun(ofCommit) : toCiRun(record, record.snapshot)];
+    });
 }
+
+/** The runs that records show. Two hosts may have the same ID. */
+const runKeysOf = (records: readonly Pick<ShownRecord, 'snapshot'>[]): ReadonlySet<string> =>
+    new Set(records.flatMap(({ snapshot }) => snapshot.runIds.map(id => `${hostOf(snapshot.url)}:${id}`)));
 
 const followedRuns = (records: readonly CiRunRecord[]): ReadonlySet<number> =>
     new Set(records.flatMap(({ watch, snapshot }) => (watch.run ? (snapshot?.runIds ?? []) : [])));
@@ -185,12 +284,22 @@ const isFollowed = ({ runIds }: CiSnapshot, followed: ReadonlySet<number>): bool
 
 /**
  * What the agent is told when CI ended. The person sees one line in its place. `failures` counts how often in a row the checks of the pull request did not pass, and `asked` says that the
- * agent asked to be told.
+ * agent asked to be told, `name` what it called the run.
  */
-export function buildCiPrompt(run: ChatCiRun, snapshot: CiSnapshot, failures = 0, asked = false): string {
+export function buildCiPrompt(
+    run: ChatCiRun,
+    snapshot: CiSnapshot,
+    failures = 0,
+    { asked = false, name }: { asked?: boolean; name?: string } = {}
+): string {
     const checks = run.kind === 'checks';
     const title = oneLine(run.title);
-    const what = checks ? `The checks of “${title}”` : `The CI run “${title}”`;
+    const named = name && name !== run.title ? ` (“${oneLine(name)}”)` : '';
+    const what = checks
+        ? `The checks of “${title}”`
+        : snapshot.push
+          ? `The CI that your push to “${oneLine(snapshot.push.branch)}” started (“${title}”)`
+          : `The CI run “${title}”${named}`;
     const commit = snapshot.commit ? ` at commit ${snapshot.commit.slice(0, 12)}` : '';
     const ended = run.state === 'cancelled' ? (checks ? 'were cancelled' : 'was cancelled') : run.state;
     const lines = [`${what}${commit} ${ended}: ${run.url}`];
@@ -228,6 +337,8 @@ export function buildCiPrompt(run: ChatCiRun, snapshot: CiSnapshot, failures = 0
             lines.push(
                 'After you push a fix, end your turn: Clowdy follows the new checks of this pull request and tells you how they end.'
             );
+        } else if (snapshot.push && failures < MAX_CI_WAKES) {
+            lines.push('After you push a fix, end your turn: Clowdy follows what it starts and tells you if it fails.');
         }
     } else if (run.state === 'passed') {
         lines.push('Go on with what waited for it. If nothing did, tell the user the result in a sentence.');
@@ -235,9 +346,9 @@ export function buildCiPrompt(run: ChatCiRun, snapshot: CiSnapshot, failures = 0
         lines.push('Tell the user, unless you know why it was cancelled. Do not start it again on your own.');
     }
 
-    if (checks && failures >= MAX_CI_WAKES) {
+    if ((checks || snapshot.push) && failures >= MAX_CI_WAKES) {
         lines.push(
-            `These checks did not pass ${failures} times in a row. ${
+            `${checks ? 'These checks' : 'The CI of your pushes'} did not pass ${failures} times in a row. ${
                 asked
                     ? 'Do not push another attempt and follow it again'
                     : 'Clowdy will not wake you for them again until the user writes'
@@ -253,6 +364,18 @@ export interface CiRunsDeps extends MessageDeps {
     /** What reads and keeps the checks of pull requests, for everything that shows them. */
     pullRequestCi?: PullRequestCi;
     now?: () => number;
+}
+
+/** A command that an agent runs or ran, to tell which chat made a push. */
+interface ShellCall {
+    chatId: string;
+    agentRunId: string;
+    command: string;
+    since: number;
+    /** When it ended. */
+    until?: number;
+    /** It may go on in the background, where its end is not told. */
+    late?: boolean;
 }
 
 /** A chat to tell, and the chats whose wait that ends. */
@@ -293,6 +416,8 @@ export class CiRuns {
     /** The commands under way that watch runs, by their calls, and the runs of them that are not found yet. */
     readonly #watching = new Map<string, string>();
     readonly #sightings = new Map<string, Sighting[]>();
+    /** The last commands of agents, by their calls. */
+    readonly #calls = new Map<string, ShellCall>();
     readonly #pullRequestCi: PullRequestCi;
     readonly #unsubscribe: () => void;
     #timer?: ReturnType<typeof setInterval>;
@@ -330,18 +455,20 @@ export class CiRuns {
             const linked = new Set(links.map(link => `${link.chatId}\n${link.url}`));
 
             for (const record of records) {
-                if (record.watch.run === undefined && !linked.has(`${record.chatId}\n${record.target}`)) {
+                if (!record.watch.run && !record.watch.push && !linked.has(`${record.chatId}\n${record.target}`)) {
                     this.#remove(record);
                 }
             }
 
             await Promise.all([
                 ...records.filter(record => record.watch.run).map(record => this.#readRun(record)),
+                ...records.filter(record => record.watch.push).map(record => this.#readPush(record)),
                 ...links.map(link => this.#readLink(link, byTarget.get(`${link.chatId}\n${link.url}`))),
                 ...[...this.#sightings].flatMap(([key, sightings]) => sightings.map(each => this.#find(key, each))),
             ]);
 
             for (const { id } of records) this.#tell(id);
+            await this.#findLatePushes();
         } catch (error) {
             console.error(`[clowdy] following CI failed: ${errorMessage(error)}`);
         }
@@ -349,13 +476,14 @@ export class CiRuns {
 
     /**
      * An agent runs a command. One that watches a run (`gh run watch`) shows the run in the chat, as if the agent followed it, but no message comes at its end: the command says how it
-     * ended.
+     * ended. When any command ends, the pushes it made are looked for.
      */
     noticeCall(run: Run, call: Extract<EngineEvent, { type: 'tool' }>): void {
         const { chatId } = run;
         const key = `${run.id}\n${call.toolCallId}`;
 
         if (call.state !== 'running') {
+            this.#endCall(key);
             this.#watching.delete(key);
             // A command that goes on in the background is done at once, so only one that failed ends the search.
             if (call.state === 'error') this.#sightings.delete(key);
@@ -365,7 +493,18 @@ export class CiRuns {
         // An agent that gives no input has its command as the title of the call.
         const command =
             commandOf(call.input) ?? (call.name === 'Bash' ? commandOf({ command: titleOf(call.input) }) : undefined);
-        if (!chatId || !command || this.#watching.get(key) === command) return;
+        if (!chatId || !command) return;
+
+        this.#calls.set(key, {
+            chatId,
+            agentRunId: run.id,
+            command,
+            since: this.#calls.get(key)?.since ?? this.#now(),
+            late: NAMES_PUSH.test(command) || isInBackground(call.input),
+        });
+        this.#forgetCalls();
+
+        if (this.#watching.get(key) === command) return;
 
         const runs = watchedRuns(command);
         if (runs.length === 0) return;
@@ -466,6 +605,7 @@ export class CiRuns {
             }
 
             saveCiRun(store.db, record);
+            if (!isCiFinished(snapshot.state)) this.#reviveCards(record, snapshot);
             this.#emit(root.projectId, root.id);
 
             return toCiRun(record, snapshot);
@@ -523,26 +663,36 @@ export class CiRuns {
             return;
         }
 
-        const { snapshot } = record;
-        const result = snapshot && resultOf(snapshot);
+        // The card of a run has the others of its commit too.
+        const shown = listCiRuns(store.db, root.id).filter((each): each is ShownRecord => isShown(each, this.#now()));
+        const own = shown.find(each => each.id === id);
+        const failed = (own ? runsOfCommit(own, shown) : []).filter(
+            ({ snapshot }) => isCiFinished(snapshot.state) && snapshot.failedRunIds.length > 0
+        );
 
-        if (!snapshot || result === undefined || snapshot.failedRunIds.length === 0) {
-            throw conflict('There are no failed jobs to run again');
+        if (failed.length === 0) throw conflict('There are no failed jobs to run again');
+
+        for (const each of failed) {
+            const place = this.#placeOf(this.#sourceOf(each) ?? root);
+            const repo = (each.watch.run ?? each.watch.push)?.repo;
+
+            if (!repo) throw conflict("This repository can't be reached");
+
+            await source.rerunFailed(place, repo, each.snapshot.failedRunIds);
+            this.#showRestarted(each);
         }
+    }
 
-        const place = this.#placeOf(this.#sourceOf(record) ?? root);
-        const repo = record.watch.run?.repo;
-
-        if (!repo) throw conflict("This repository can't be reached");
-
-        await source.rerunFailed(place, repo, snapshot.failedRunIds);
+    #showRestarted({ id, snapshot }: ShownRecord): void {
+        const { store } = this.deps;
+        const result = resultOf(snapshot);
 
         store.tx(() => {
             const fresh = getCiRun(store.db, id);
-            if (!fresh?.snapshot) return;
+            if (!fresh?.snapshot || result === undefined) return;
 
             // The command that watched the run ended with it.
-            const { watched: _, ...watch } = fresh.watch;
+            const { watched: _, heard: __, ...watch } = fresh.watch;
 
             saveCiRun(store.db, {
                 ...fresh,
@@ -551,7 +701,281 @@ export class CiRuns {
             });
             this.#emit(fresh.projectId, fresh.chatId);
         });
-        this.#paces.set(record.id, { at: this.#now() + TICK_MS, fails: 0 });
+        this.#paces.set(id, { at: this.#now() + TICK_MS, fails: 0 });
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // Pushes
+    // -----------------------------------------------------------------------------------------------------------------
+
+    #endCall(key: string): void {
+        const call = this.#calls.get(key);
+        if (!call || call.until !== undefined) return;
+
+        call.until = this.#now();
+        void this.#findPushes(call);
+    }
+
+    /** Commands that ended are let go before one that goes on, whose push is still to come. */
+    #forgetCalls(): void {
+        if (this.#calls.size <= MAX_WATCHING) return;
+
+        const ended = [...this.#calls].find(([, { until }]) => until !== undefined);
+        this.#calls.delete(ended?.[0] ?? this.#calls.keys().next().value!);
+    }
+
+    /** What commands pushed that went on in the background, or whose turn was stopped before they could end. */
+    async #findLatePushes(): Promise<void> {
+        const { db } = this.deps.store;
+
+        for (const [key, call] of [...this.#calls]) {
+            const agentRun = getRun(db, call.agentRunId);
+
+            if (call.until === undefined) {
+                if (agentRun && !isBusyRunStatus(agentRun.status)) this.#endCall(key);
+            } else if (call.late) {
+                if (this.#now() - call.until > LATE_PUSH_MS) call.late = false;
+                else await this.#findPushes(call);
+            }
+        }
+    }
+
+    /** Follows what a command pushed. Its text does not say so when a script did it, so the repository is asked. */
+    async #findPushes(call: ShellCall): Promise<void> {
+        try {
+            await this.#followPushes(call);
+        } catch (error) {
+            console.error(`[clowdy] looking for a push failed: ${errorMessage(error)}`);
+        }
+    }
+
+    async #followPushes(call: ShellCall): Promise<void> {
+        const { store } = this.deps;
+        const chat = getChat(store.db, call.chatId);
+        const place = this.#placeOf(chat);
+        if (!chat || !place) return;
+
+        const pushes = await pushesSince(place.path, call.since);
+        if (pushes.length === 0) return;
+
+        const repo = await this.#originRepo(place);
+        if (!repo) return;
+
+        // Work that went to its own branch and to another one in the same second is shown for the other: that is where it was delivered.
+        const own = (await gitAnswer(place.path, ['branch', '--show-current']))?.trim();
+        const ownFirst = (push: Push) => (push.branch === own ? 0 : 1);
+
+        for (const push of pushes.sort((a, b) => a.at - b.at || ownFirst(a) - ownFirst(b))) {
+            if (this.#isKnownPush(chat, repo, push)) call.late = false;
+            else if (await this.#isPushOf(call, place, push)) {
+                this.#followPush(chat, repo, push);
+                call.late = false;
+            }
+        }
+    }
+
+    /** Whether the push is of this chat. The journal of a repository does not say which of its worktrees pushed, and agents of several may have run a command at that moment. */
+    async #isPushOf(call: ShellCall, place: Place, push: Push): Promise<boolean> {
+        const { store } = this.deps;
+        const common = (await gitDirsOf(place.path))?.common;
+        const scores = new Map<string, number>();
+
+        for (const other of this.#calls.values()) {
+            const { chatId, agentRunId, since, until } = other;
+            const isOver = until !== undefined && until < push.at;
+            const isLate = isOver && other.late === true && push.at - until < LATE_PUSH_MS;
+
+            if (since >= push.at + PUSH_CLOCK_MS || (isOver && !isLate)) continue;
+
+            if (other !== call && chatId !== call.chatId) {
+                const agentRun = getRun(store.db, agentRunId);
+                // A turn that was stopped may never say that its command ended.
+                if (until === undefined && agentRun && !isBusyRunStatus(agentRun.status)) continue;
+            }
+
+            const at = chatId === call.chatId ? place : this.#placeOf(getChat(store.db, chatId));
+            if (!at || (at !== place && (await gitDirsOf(at.path))?.common !== common)) continue;
+
+            // That the push brought the work of the checkout tells more than a command that pushes something.
+            const brought = await this.#isWorkIn(at.path, push);
+            const score = (brought ? 2 : 0) + (NAMES_PUSH.test(other.command) && !isLate ? 1 : 0);
+
+            scores.set(chatId, Math.max(scores.get(chatId) ?? 0, score));
+        }
+
+        const own = scores.get(call.chatId) ?? 0;
+
+        // The person may have pushed, or another agent. Better none than the CI of somebody else.
+        return own > 0 && [...scores].every(([chatId, score]) => chatId === call.chatId || score < own);
+    }
+
+    /** Whether the push took the commit of a checkout to the branch, which did not have it before. */
+    async #isWorkIn(cwd: string, { commit, before }: Push): Promise<boolean> {
+        const has = async (tip: string) => (await gitRead(cwd, ['merge-base', '--is-ancestor', 'HEAD', tip])).ok;
+
+        if (before === undefined) return (await gitAnswer(cwd, ['rev-parse', 'HEAD'])) === commit;
+        return (await has(commit)) && !(await has(before));
+    }
+
+    #isKnownPush(chat: Chat, repo: GitHubRepo, { commit, branch, at }: Push): boolean {
+        const { store } = this.deps;
+        const target = commitOf(repo, commit);
+        const known = listCiRuns(store.db, rootChatOf(store, chat).id).find(record => record.target === target)?.watch
+            .push;
+
+        return known !== undefined && (known.at > at || (known.at === at && known.branch === branch));
+    }
+
+    #followPush(chat: Chat, repo: GitHubRepo, { branch, commit, at }: Push): void {
+        const { store } = this.deps;
+
+        if (this.#stopped) return;
+
+        store.tx(() => {
+            const fresh = getChat(store.db, chat.id);
+            if (!fresh) return;
+
+            const root = rootChatOf(store, fresh);
+            const target = commitOf(repo, commit);
+            // The same commit in another branch starts other runs. Two commands at once find the same push.
+            if (this.#isKnownPush(fresh, repo, { branch, commit, at })) return;
+
+            const existing = listCiRuns(store.db, root.id).find(record => record.target === target);
+            if (existing) this.#paces.delete(existing.id);
+
+            // A pull request of the branch has new checks now, and one card for both once they are read.
+            for (const link of listChatPullRequestLinks(store.db, root.id)) {
+                if (!this.#paces.get(link.id)?.fails) this.#paces.delete(link.id);
+            }
+
+            saveCiRun(store.db, {
+                id: existing?.id ?? newId('cci'),
+                projectId: root.projectId,
+                chatId: root.id,
+                ...(fresh.id !== root.id && { sourceChatId: fresh.id }),
+                target,
+                ...(existing?.snapshot && { snapshot: existing.snapshot }),
+                watch: { ...existing?.watch, push: { repo, commit, branch, at }, changedAt: this.#now() },
+                createdAt: existing?.createdAt ?? this.#now(),
+            });
+        });
+    }
+
+    async #readPush(record: CiRunRecord): Promise<void> {
+        const { store, source } = this.deps;
+        const { snapshot, watch } = record;
+        const { push } = watch;
+        if (!push) return;
+
+        if (snapshot && isCiFinished(snapshot.state)) {
+            const quiet = this.#now() - watch.changedAt;
+            const ended = this.#now() - (snapshot.finishedAt ?? watch.changedAt);
+
+            if (ended > NEXT_RUN_MS && quiet > NEXT_RUN_MS && !this.#awaitsLogs(record, LOGS_READ_MS)) {
+                if (watch.seen === resultOf(snapshot)) this.#remove(record);
+                return;
+            }
+        }
+
+        await this.#read(
+            record.id,
+            () => this.#paceOf(getCiRun(store.db, record.id)?.watch.changedAt ?? watch.changedAt),
+            async () => {
+                const place = this.#placeOf(this.#sourceOf(record) ?? getChat(store.db, record.chatId));
+
+                this.#apply(record.id, await source.readPush(place, push.repo, push, snapshot));
+                this.#dropQuietPush(record.id);
+                this.#dropReplaced(record.chatId);
+            },
+            snapshot ? MAX_FAILED_READS : MAX_FAILED_PUSH_READS
+        );
+    }
+
+    /** Lets go of a push that started nothing, as most do, and of runs that wait for an approval nobody gives. Only after a read: the computer may have slept meanwhile. */
+    #dropQuietPush(id: string): void {
+        const record = getCiRun(this.deps.store.db, id);
+        if (!record || (record.snapshot && isCiFinished(record.snapshot.state))) return;
+
+        const quiet = this.#now() - record.watch.changedAt;
+
+        if (quiet > (isEmpty(record) ? NO_CHECKS_MS : IDLE_AFTER_MS)) this.#remove(record);
+    }
+
+    /** A run that starts again changes the card of its commit, which may have ended long ago. */
+    #reviveCards({ projectId, chatId }: CiRunRecord, { runIds }: CiSnapshot): void {
+        const { store } = this.deps;
+
+        for (const record of listCiRuns(store.db, chatId)) {
+            if (record.watch.run || !record.snapshot?.runIds.some(id => runIds.includes(id))) continue;
+            if (!isCiFinished(record.snapshot.state)) continue;
+
+            if (record.watch.push) {
+                this.#markWatch(record.id, { changedAt: this.#now() });
+                this.#paces.delete(record.id);
+                continue;
+            }
+
+            const link = this.#linkOf(record);
+
+            if (link) {
+                void this.#slots
+                    .run(() => this.#loadLink(link, 0))
+                    .then(() => this.#emit(projectId, chatId))
+                    .catch(() => undefined);
+            }
+        }
+    }
+
+    /** What an earlier push of a branch came to no longer matters once a later one has runs of its own. */
+    #dropReplaced(chatId: string): void {
+        const { store } = this.deps;
+
+        store.tx(() => {
+            for (const record of listCiRuns(store.db, chatId)) {
+                if (!record.watch.push || !record.snapshot || !isCiFinished(record.snapshot.state)) continue;
+
+                const next = this.#laterPushes(record).find(each => !isEmpty(each));
+                if (!next) continue;
+
+                // How often in a row it failed goes on with the branch.
+                const wakes = Math.max(record.watch.wakes ?? 0, next.watch.wakes ?? 0);
+
+                if (wakes && next.watch.told === undefined) this.#markWatch(next.id, { wakes });
+                this.#remove(record);
+            }
+        });
+    }
+
+    #laterPushes({ chatId, watch: { push } }: CiRunRecord): CiRunRecord[] {
+        return listCiRuns(this.deps.store.db, chatId).filter(
+            ({ watch: { push: other } }) =>
+                push &&
+                other &&
+                other.branch === push.branch &&
+                other.repo.name === push.repo.name &&
+                other.at > push.at
+        );
+    }
+
+    /** Whether the agent hears of what failed after a push from elsewhere: it follows those runs itself, or they are checks of a linked pull request. */
+    #isToldElsewhere({ id, chatId, watch: { push, heard } }: CiRunRecord, { failedRunIds }: CiSnapshot): boolean {
+        const { store } = this.deps;
+        const others = listCiRuns(store.db, chatId).filter(other => other.id !== id);
+        const told = new Set([...followedRuns(others), ...(heard ?? [])]);
+
+        if (failedRunIds.length > 0 && failedRunIds.every(run => told.has(run))) return true;
+
+        const root = getChat(store.db, chatId);
+        const isOff = !root || this.#policyOf(root).level === 'off';
+
+        return listChatPullRequestLinks(store.db, chatId).some(link => {
+            const ofLink = others.find(({ target }) => target === link.url);
+            const checks = ofLink?.snapshot;
+
+            // Without Autopilot only an agent that asked hears of the checks of a pull request.
+            if (checks?.closed || (isOff && !ofLink?.watch.asks)) return false;
+            return checks?.commit === push?.commit || link.branch === push?.branch;
+        });
     }
 
     // -----------------------------------------------------------------------------------------------------------------
@@ -665,6 +1089,7 @@ export class CiRuns {
 
             this.#replaceEnded(held, record, repo, snapshot);
             saveCiRun(store.db, record);
+            this.#reviveCards(record, snapshot);
             this.#emit(root.projectId, root.id);
         });
     }
@@ -685,9 +1110,13 @@ export class CiRuns {
             ) {
                 deleteCiRun(this.deps.store.db, other.id);
 
-                // The card of the merge that started it does not come back for it.
+                // The card of the merge or the push that started it does not come back for it.
                 for (const { id, snapshot: ofMerge } of held) {
-                    if (ofMerge?.merge && isCiFinished(ofMerge.state) && isFollowed(ofMerge, followed)) {
+                    if (
+                        (ofMerge?.merge || ofMerge?.push) &&
+                        isCiFinished(ofMerge.state) &&
+                        isFollowed(ofMerge, followed)
+                    ) {
                         this.#markWatch(id, { seen: resultOf(ofMerge) });
                     }
                 }
@@ -941,7 +1370,12 @@ export class CiRuns {
     }
 
     /** Runs a read when it is due and no other of the same target goes on. One that fails is tried again later and later. */
-    async #read(key: string, everyMs: () => number, read: () => Promise<void>): Promise<void> {
+    async #read(
+        key: string,
+        everyMs: () => number,
+        read: () => Promise<void>,
+        maxFails = MAX_FAILED_READS
+    ): Promise<void> {
         const pace = this.#paces.get(key);
 
         if (this.#reading.has(key) || (pace && pace.at > this.#now())) return;
@@ -956,7 +1390,7 @@ export class CiRuns {
 
             this.#paces.set(key, { at: this.#now() + Math.min(MAX_BACKOFF_MS, ACTIVE_MS * 2 ** fails), fails });
 
-            if (fails === MAX_FAILED_READS) this.#giveUp(key, errorMessage(error));
+            if (fails >= maxFails) this.#giveUp(key, errorMessage(error));
         } finally {
             this.#reading.delete(key);
         }
@@ -995,6 +1429,11 @@ export class CiRuns {
                 },
             });
             this.#emit(record.projectId, record.chatId);
+
+            // It was merged, closed or opened again, which shows wherever the pull request does.
+            if (record.snapshot && (record.snapshot.closed === true) !== (snapshot.closed === true)) {
+                store.emit(record.projectId, { type: 'chat.pullRequests.changed', chatId: record.chatId });
+            }
         });
     }
 
@@ -1052,11 +1491,21 @@ export class CiRuns {
 
         if (!root || result === undefined || (watch.told === result && !asks)) return;
 
-        const checks = watch.run === undefined;
+        const checks = !watch.run && !watch.push;
         const passed = snapshot.state === 'passed';
         const policy = this.#policyOf(root);
         const wakes = watch.wakes ?? 0;
         const settle = () => saveCiRun(store.db, { ...record, watch: { ...watch, told: result } });
+
+        if (watch.push) {
+            // The card is enough for what passed, and one that was cancelled gave way to the next.
+            if (passed) return saveCiRun(store.db, { ...record, watch: { ...watch, told: result, wakes: 0 } });
+            if (snapshot.state !== 'failed' || wakes >= MAX_CI_WAKES) return settle();
+            if (this.#isToldElsewhere(record, snapshot)) return settle();
+            if (this.#now() < watch.changedAt + SETTLE_MS || this.#awaitsLogs(record, LOGS_WAIT_MS)) return;
+            // The agent pushed again meanwhile, and what that starts is still to show.
+            if (this.#laterPushes(record).length > 0) return;
+        }
 
         // The agent hears it from its own command.
         if (!asks && watch.watched) return settle();
@@ -1076,10 +1525,10 @@ export class CiRuns {
 
             since = Math.max(watch.changedAt, lastAsk(watch)) + (merges ? MERGE_SETTLE_MS : SETTLE_MS);
             if (this.#now() < since) return;
-        } else if (this.#awaitsLogs(record, LOGS_WAIT_MS)) return;
+        } else if (watch.run && this.#awaitsLogs(record, LOGS_WAIT_MS)) return;
 
         const readers = this.#readersOf(record, root).filter(
-            reader => this.#isFree(reader, record, since) && (asks || !hasOtherWork(this.deps, root))
+            reader => this.#isFree(reader, record, since) && (asks || watch.push || !hasOtherWork(this.deps, root))
         );
         if (readers.length === 0) return;
 
@@ -1088,14 +1537,27 @@ export class CiRuns {
         const left = readers.reduce((held, reader) => this.#withoutAsks(held, reader), watch);
 
         saveCiRun(store.db, { ...record, watch: { ...left, told: result, wakes: failures } });
+        if (!watch.push) this.#markHeard(record, snapshot);
 
         for (const reader of readers) {
             this.#send(
                 reader.chat.id,
                 record,
                 endStateOf(snapshot),
-                buildCiPrompt(toCiRun(record, snapshot), snapshot, failures, asks !== undefined)
+                buildCiPrompt(toCiRun(record, snapshot), snapshot, failures, {
+                    asked: asks !== undefined,
+                    name: watch.title,
+                })
             );
+        }
+    }
+
+    /** The agent knows of these failures now, and does not hear of them again as those of its push. */
+    #markHeard({ chatId }: CiRunRecord, { failedRunIds }: CiSnapshot): void {
+        for (const { id, watch, snapshot } of listCiRuns(this.deps.store.db, chatId)) {
+            const heard = watch.push ? failedRunIds.filter(run => snapshot?.runIds.includes(run)) : [];
+
+            if (heard.length > 0) this.#markWatch(id, { heard: [...new Set([...(watch.heard ?? []), ...heard])] });
         }
     }
 
@@ -1135,11 +1597,16 @@ export class CiRuns {
         for (const { chat } of readers) this.#send(chat.id, record, 'missing', text);
     }
 
-    /** The chats to tell, each with the waits that this ends: those that asked, with the top-level chat in the place of one that is archived, else the top-level chat. */
+    /**
+     * The chats to tell, each with the waits that this ends: those that asked, with the top-level chat in the place of one that is archived, else the one that pushed or the top-level
+     * chat.
+     */
     #readersOf(record: CiRunRecord, root: Chat): Reader[] {
         const readers = new Map<string, Reader>();
 
-        for (const { chatId } of record.watch.asks ?? [{ chatId: root.id }]) {
+        for (const { chatId } of record.watch.asks ?? [
+            { chatId: (record.watch.push && record.sourceChatId) ?? root.id },
+        ]) {
             const asked = getChat(this.deps.store.db, chatId);
             const chat = asked && asked.archivedAt === undefined ? asked : root;
             const reader = readers.get(chat.id) ?? { chat, asks: [] };
@@ -1160,7 +1627,7 @@ export class CiRuns {
      */
     #isFree({ chat }: Reader, record: CiRunRecord, since: number): boolean {
         if (this.#isBusy(chat)) return false;
-        if (record.watch.run) return true;
+        if (record.watch.run || record.watch.push) return true;
 
         const link = this.#linkOf(record);
         if (!link) return false;
@@ -1185,7 +1652,7 @@ export class CiRuns {
             mode: 'queue',
             from: {
                 kind: 'ci',
-                title: oneLine(watch.title ?? snapshot?.title ?? target.replace(/^.*\/(\d+)$/, '#$1')),
+                title: oneLine(snapshot?.title ?? target.replace(/^.*\/(\d+)$/, '#$1')),
                 url: snapshot?.url ?? target,
                 state,
             },
@@ -1243,7 +1710,7 @@ export class CiRuns {
     }
 
     #linkOf(record: CiRunRecord): ChatPullRequestLink | undefined {
-        return record.watch.run
+        return record.watch.run || record.watch.push
             ? undefined
             : listChatPullRequestLinks(this.deps.store.db, record.chatId).find(link => link.url === record.target);
     }
@@ -1336,6 +1803,9 @@ export class CiRuns {
         return origin ? parseRemote(origin) : undefined;
     }
 }
+
+const isInBackground = (input: unknown): boolean =>
+    typeof input === 'object' && input !== null && 'run_in_background' in input && input.run_in_background === true;
 
 const titleOf = (input: unknown): unknown =>
     typeof input === 'object' && input !== null && 'title' in input ? input.title : undefined;

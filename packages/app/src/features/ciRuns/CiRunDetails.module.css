@@ -214,6 +214,20 @@
     height: var(--spacing-xs);
 }
 
-.afterMerge {
+/* The name of a branch may be long: the title and how it ended come before it. */
+.cause {
+    display: inline-block;
+    max-width: 40cqi;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    vertical-align: bottom;
     margin-inline-end: var(--spacing-2);
+}
+
+/* On a phone only the start of a branch would fit. */
+@container (max-width: 480px) {
+    .cause[data-push] {
+        display: none;
+    }
 }

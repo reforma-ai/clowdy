@@ -8,6 +8,7 @@ import {
     failureExcerpt,
     overallState,
     parsePullRequestChecks,
+    parsePushChecks,
     parseWorkflowRun,
     plannedJobs,
     withPlannedJobs,
@@ -291,6 +292,60 @@ describe('the checks of a pull request', () => {
         expect(parsePullRequestChecks(pullRequest([]))).toMatchObject({ state: 'waiting', jobs: [], commit: 'abc' });
         expect(parsePullRequestChecks(undefined)).toBeUndefined();
         expect(parsePullRequestChecks(pullRequest([], { state: 'MERGED' }))?.closed).toBe(true);
+    });
+
+    test('of a pushed commit have the names of their workflows, without what a clock or a pull request started', () => {
+        const on = (event: string, id: number, name: string, workflow: string, runId: number) => ({
+            ...check(id, name, workflow, runId, 'SUCCESS'),
+            checkSuite: {
+                branch: { name: 'next' },
+                workflowRun: { databaseId: runId, event, workflow: { name: workflow } },
+            },
+        });
+        const commit = (nodes: unknown[]) => ({
+            oid: 'abc123',
+            url: 'https://github.com/acme/app/commit/abc123',
+            statusCheckRollup: { contexts: { nodes } },
+        });
+        const deploy = on('push', 1, 'deploy', 'Deploy', 7);
+        const at = Date.parse('2026-01-02T00:00:00Z');
+        const next = { branch: 'next', at };
+        const of = (branch: string | null, createdAt: string, id: number) => {
+            const { checkSuite, ...rest } = on('push', id, 'test', `CI ${id}`, id);
+            return { ...rest, checkSuite: { ...checkSuite, createdAt, branch: branch && { name: branch } } };
+        };
+
+        expect(
+            parsePushChecks(
+                commit([deploy, on('schedule', 2, 'nightly', 'Nightly', 8), on('pull_request', 3, 'test', 'CI', 9)]),
+                next
+            )
+        ).toMatchObject({
+            title: 'Deploy',
+            url: 'https://github.com/acme/app/actions/runs/7',
+            state: 'passed',
+            commit: 'abc123',
+            push: { branch: 'next' },
+            jobs: [{ name: 'deploy' }],
+        });
+        expect(parsePushChecks(commit([deploy, on('push', 4, 'plan', 'CI', 10)]), next)).toMatchObject({
+            title: 'Deploy, CI',
+            url: 'https://github.com/acme/app/commit/abc123/checks',
+            jobs: [{ name: 'Deploy / deploy' }, { name: 'CI / plan' }],
+            runIds: [7, 10],
+        });
+        expect(parsePushChecks(commit([]), next)).toMatchObject({ state: 'waiting', jobs: [], runIds: [] });
+        // GitHub does not know the commit yet.
+        expect(parsePushChecks(null, next)).toBeUndefined();
+
+        // The same commit ran for another branch before. A branch that is gone has no name any more.
+        const runs = [
+            of('feature', '2026-01-02T00:00:05Z', 20),
+            of('next', '2026-01-01T00:00:00Z', 21),
+            of(null, '2026-01-01T00:00:00Z', 22),
+            of(null, '2026-01-02T00:00:05Z', 23),
+        ];
+        expect(parsePushChecks(commit(runs), next)?.runIds).toEqual([21, 23]);
     });
 
     describe('of a merged one', () => {
