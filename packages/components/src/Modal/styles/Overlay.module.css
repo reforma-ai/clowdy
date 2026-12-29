@@ -108,14 +108,6 @@
     --modal-overlay-background: transparent;
 }
 
-.overlay:global(.shake) [data-modal-window] {
-    animation-name: f-shake-hard;
-    animation-duration: 1500ms;
-    animation-iteration-count: infinite;
-    animation-timing-function: var(--ease);
-    animation-delay: 0s;
-}
-
 .overlay.scrollableContent {
     overflow-y: auto;
     overflow-x: hidden;
