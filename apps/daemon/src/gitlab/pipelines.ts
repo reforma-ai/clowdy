@@ -216,7 +216,9 @@ export class GitLabPipelines {
             title: `#${iid} ${asString(mr.title) ?? ''}`.trim(),
             url,
             ...(commit && { commit }),
-            ...(mr.state !== 'opened' && { closed: true }),
+            // `locked` is one that GitLab is merging right now.
+            ...(mr.state !== 'opened' && mr.state !== 'locked' && { closed: true }),
+            ...(mr.state === 'merged' && { mergedAt: timeOf(mr.merged_at) ?? 0 }),
             ...(mr.state === 'merged' &&
                 isSettling(timeOf(mr.merged_at), merged?.finishedAt, this.now()) && { settling: true as const }),
         };

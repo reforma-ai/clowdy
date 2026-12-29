@@ -587,7 +587,11 @@ function ThreadRowMark({ from }: { from: ThreadSource }) {
     }
 
     if (from.kind === 'workflow') return <OutcomeMark outcome={WORKFLOW_OUTCOME[from.state]} />;
-    if (from.kind === 'ci') return <OutcomeMark outcome={CI_OUTCOME[from.state]} />;
+    if (from.kind === 'ci') {
+        const isPlainMerge = from.merged && from.state === 'missing';
+
+        return <OutcomeMark outcome={isPlainMerge ? 'finished' : CI_OUTCOME[from.state]} />;
+    }
 
     return <AgentMark engine={chatEngine(project.chats, project.runs, from.chatId)} />;
 }

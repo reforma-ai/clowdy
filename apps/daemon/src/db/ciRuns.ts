@@ -8,7 +8,7 @@ export interface CiWatch {
     run?: { repo: GitHubRepo; id: number };
     /** The push of an agent of the chat whose runs are followed. */
     push?: { repo: GitHubRepo; commit: string; branch: string; at: number };
-    /** The runs of the push whose failure the agent was told of already, from following them or from the pull request. */
+    /** The runs of the push whose failure the agent was told of already, from following them or from the pull request. For a merged pull request, those it was told of from its push. */
     heard?: number[];
     /** The name the agent gave it. */
     title?: string;
@@ -24,6 +24,8 @@ export interface CiWatch {
     told?: string;
     /** The result the person saw and wrote after: it is no longer shown. */
     seen?: string;
+    /** The pull request was merged while the chat had it: the top-level chat is still to be told (`new`), or was. */
+    merged?: 'new' | 'told';
     /** What the merge of the pull request started is old news to the chat: it is not shown, whatever becomes of it. */
     old?: true;
     /** How many times in a row these checks did not pass and an agent was told, since the person wrote. */

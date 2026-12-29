@@ -324,7 +324,7 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
             const ciWake = policy.ciWake ?? defaultAutopilotCiWake(policy.level);
             if (ciWake === 'all') {
                 lines.push(
-                    'CI: Clowdy follows the checks of linked PRs and messages you when they end. End your turn instead of watching them.'
+                    'CI: Clowdy follows the checks of linked PRs and messages you when they end, and once more after a merge, whoever merges, when what it started has ended. End your turn instead of watching checks or waiting for a merge.'
                 );
             } else if (ciWake === 'failures') {
                 lines.push(
