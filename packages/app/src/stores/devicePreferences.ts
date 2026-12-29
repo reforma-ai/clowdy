@@ -153,7 +153,7 @@ export class DevicePreferences {
     values: { [K in Name]?: DevicePreferenceValues[K] } = {};
     /** Counts what devices took from the account: a view that asks its device by itself asks again. */
     delivered = 0;
-    readonly #account: Pick<AccountPreferences, 'isSynced' | 'syncedAccount' | 'sync'>;
+    readonly #account: Pick<AccountPreferences, 'isSynced' | 'syncedAccount' | 'sync' | 'isHeld'>;
     /** What each device took since the app started: one that drops and comes back is not asked again, and one changed by hand is not fought with. */
     readonly #taken = new Map<string, Map<Name, unknown>>();
     readonly #working = new Set<DaemonSession>();
@@ -161,7 +161,9 @@ export class DevicePreferences {
     #offeredTo: string | undefined;
     #root: RootStore | undefined;
 
-    constructor(account: Pick<AccountPreferences, 'isSynced' | 'syncedAccount' | 'sync'> = accountPreferences) {
+    constructor(
+        account: Pick<AccountPreferences, 'isSynced' | 'syncedAccount' | 'sync' | 'isHeld'> = accountPreferences
+    ) {
         this.#account = account;
         this.reload();
         makeAutoObservable(this);
@@ -192,6 +194,7 @@ export class DevicePreferences {
                 account: this.#account.isSynced ? this.#account.syncedAccount : undefined,
                 devices: root.ownSessions.map(({ daemonId }) => daemonId),
                 values: toJS(this.values),
+                held: NAMES.filter(name => this.#isHeld(name)),
             }),
             ({ account }) => {
                 if (account !== undefined) this.#deliver();
@@ -212,6 +215,11 @@ export class DevicePreferences {
         if (session) this.#took(session, name, choice);
         this.values = { ...this.values, [name]: choice };
         writeStored(browserStorage(), key, choice);
+    }
+
+    /** A choice the account does not have stays where it was made, or an app that has the account's would undo it on the other devices. */
+    #isHeld(name: Name): boolean {
+        return this.#account.isHeld(preferenceOf(name).key.slice('clowdy:'.length));
     }
 
     #took(session: DaemonSession, name: Name, value: unknown): void {
@@ -237,7 +245,12 @@ export class DevicePreferences {
                 const name = NAMES.find(name => {
                     const value = this.values[name];
                     const isDone = (done?: Map<Name, unknown>) => done?.has(name) && isSame(done.get(name), value);
-                    return value !== undefined && !isDone(this.#taken.get(daemonId)) && !isDone(refused);
+                    return (
+                        value !== undefined &&
+                        !this.#isHeld(name) &&
+                        !isDone(this.#taken.get(daemonId)) &&
+                        !isDone(refused)
+                    );
                 });
                 if (!name) return;
 

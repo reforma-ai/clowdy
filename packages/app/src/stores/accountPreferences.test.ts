@@ -231,14 +231,18 @@ test('an account that is away is waited for, and another signed in to does not t
     closeWithLastTab.setEnabled(false);
     await vi.advanceTimersByTimeAsync(1000);
     expect(cloud.request).not.toHaveBeenCalled();
-    set(0, 'starting');
-    await preferences.sync();
-    expect(cloud.request).not.toHaveBeenCalled();
+    for (const status of ['starting', 'unauthorized']) {
+        set(0, status);
+        await preferences.sync();
+        expect(cloud.request).not.toHaveBeenCalled();
+    }
+    expect(preferences.isHeld('close-panel-with-last-tab')).toBe(true);
 
     set(0, 'connected');
     await vi.advanceTimersByTimeAsync(0);
     expect(preferences.isSynced).toBe(true);
     expect(mine.server.values['close-panel-with-last-tab']).toBe(false);
+    expect(preferences.isHeld('close-panel-with-last-tab')).toBe(false);
 
     // Signed out of it, the person means the other one.
     set(0, 'signedOut');
@@ -315,4 +319,19 @@ test('an answer older than what another window took is not used', async () => {
     await reading;
     stopSeeing();
     expect(seen).toEqual([false]);
+});
+
+test('a choice made during the first sync is sent right after it', async () => {
+    const { server, request } = account({ 'close-panel-with-last-tab': true });
+    let release = () => {};
+    server.hold = new Promise(resolve => {
+        release = resolve;
+    });
+    const reading = start(request).sync();
+    closeWithLastTab.setEnabled(false);
+    release();
+    server.hold = undefined;
+    await reading;
+    expect(server.values['close-panel-with-last-tab']).toBe(false);
+    expect(closeWithLastTab.enabled).toBe(false);
 });

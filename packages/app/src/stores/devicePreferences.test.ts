@@ -21,7 +21,13 @@ const PROFILE = { ...preferencesFromAutopilotPolicy(defaultAutopilotPolicy('safe
 let root: RootStore;
 let mac: FixtureTransport;
 let servers: Record<string, FixtureTransport>;
-let account: { isSynced: boolean; syncedAccount: string | undefined; sync: Mock<() => Promise<void>> };
+let account: {
+    held: string[];
+    isHeld: (name: string) => boolean;
+    isSynced: boolean;
+    syncedAccount: string | undefined;
+    sync: Mock<() => Promise<void>>;
+};
 let preferences: DevicePreferences;
 let stops: (() => void)[];
 
@@ -78,9 +84,19 @@ beforeEach(async () => {
     });
     await root.load();
     await backends.refresh();
-    account = observable({ isSynced: true, syncedAccount: 'backend:max', sync: vi.fn(async () => {}) }, {
-        sync: false,
-    } as never);
+    account = observable(
+        {
+            held: [] as string[],
+            isHeld: (name: string) => account.held.includes(name),
+            isSynced: true,
+            syncedAccount: 'backend:max',
+            sync: vi.fn(async () => {}),
+        },
+        {
+            sync: false,
+            isHeld: false,
+        } as never
+    );
     preferences = new DevicePreferences(account);
     stops = [started.stop, () => root.dispose()];
 });
@@ -193,4 +209,19 @@ test('an Autopilot profile saved in the app becomes the choice for every device'
     expect(JSON.parse(localStorage.getItem('clowdy:devices-autopilot-profiles')!)).toMatchObject({
         safe: { grill: true },
     });
+});
+
+test('a choice reaches the other devices once the account has it', async () => {
+    await root.openEnrolledDaemon(MINE);
+    start();
+    runInAction(() => {
+        account.held = ['devices-worktree-start'];
+        preferences.choose('worktreeStart', 'base', root.primarySession);
+    });
+    await settle();
+    expect(sent(servers.m_server!, 'settings.setWorktreeStart')).toEqual([]);
+    runInAction(() => {
+        account.held = [];
+    });
+    await vi.waitFor(() => expect(sent(servers.m_server!, 'settings.setWorktreeStart')).toHaveLength(1));
 });

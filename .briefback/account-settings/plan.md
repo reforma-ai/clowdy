@@ -24,9 +24,9 @@ The order of Spaces was in the account before (`PUT /v1/space-order`).
 - The first device to sync gives the account its explicit choices (`onlyIfUnset`). The others take them.
 - Settings the daemon acts on stay in its database, which is its copy of the account's choice. The app writes the account's value to every connected device the person owns. A device that was offline catches up when a client of the person connects to it.
 - Permissions never travel. They are cut from Autopilot profiles before the account gets them, and the daemon puts its own back when it takes a profile (`settings.takePreferences`): a client's copy of them can be old. A device whose daemon does not know the command keeps its own profiles and roles until it is updated.
-- A tool restriction of a role (`deny`) travels with the role, and a device never loses one it has because of a choice made elsewhere. Lifting it is done on that device.
-- A person signed in to several backends has one account of preferences: the first one read, until they sign out of it. While it is away nothing is taken from another.
-- A choice the account refuses (too large) stays on its device, and the person is told.
+- A tool restriction of a role (`deny`) travels with the role, and a device never loses one it has because of a choice made elsewhere. Lifting it is done on that device, and until then an edit of the roles there brings it back to the account.
+- A person signed in to several backends has one account of preferences: the first one read, until they sign out of it. While it is away or its sign-in has run out, nothing is taken from another.
+- A choice the account refuses (too large) stays on its device, and the person is told. A choice goes to the other devices once the account has it.
 - In a Space linked to an account, a value nobody set on the backend is no policy: the daemon uses its own choice. Before, the backend's defaults replaced the choice made in Settings.
 - A backend without the route (404) leaves everything as it was: each device keeps its own.
 
@@ -52,7 +52,7 @@ The order of Spaces was in the account before (`PUT /v1/space-order`).
 
 ### Stage 3: Agent and Git preferences follow the account to every device
 
-**Depends on:** Stage 2. **Tasks:** `CLO-1106`. **Commits:** `5c587a197`, and the fixes of the review
+**Depends on:** Stage 2. **Tasks:** `CLO-1106`. **Commits:** `5c587a197`, `d99d06a25` and the recheck after it
 
 - [x] Complete
   - [x] A change made in Settings goes to the account and to each connected device the person owns
