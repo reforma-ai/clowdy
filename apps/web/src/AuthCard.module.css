@@ -4,7 +4,7 @@
     --auth-logo: url('../../../assets/icon-light.svg');
 }
 
-:global([data-theme='dark']) .page {
+:global(html.dark) .page {
     --auth-logo: url('../../../assets/icon-dark.svg');
     --auth-figure: var(--color-secondary-800);
 }
@@ -98,7 +98,7 @@
     object-fit: contain;
 }
 
-:global([data-theme='dark']) .providerIcon[data-provider='github'] {
+:global(html.dark) .providerIcon[data-provider='github'] {
     filter: invert(1);
 }
 
