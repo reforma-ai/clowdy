@@ -1,13 +1,15 @@
-import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
+import { afterAll, afterEach, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { type BackendWorkspaceRoute, INTERACTIVE_HIGH_WATER_BYTES, INTERACTIVE_VERSION } from '@clowdy/protocol';
 
 import { BackendAuth } from '../src/backend/auth';
 import { workerStoreFor } from '../src/backend/client';
+import { ReconnectDelay } from '../src/backend/worker/reconnectDelay';
 import { createWorkerTunnelHandler } from '../src/backend/worker/tunnel';
 import { connectWorkspace } from '../src/backend/worker/workspace';
+import { DEVICE_RETURN_MS, DeviceReturns } from '../src/backend/workspace/deviceReturns';
 import { tunnelFrame, tunnelFrames } from '../src/backend/workspace/socket';
 import { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
-import { decodeChunk, encodeChunk } from '../src/backend/workspace/wire';
+import { decodeChunk, encodeChunk, MAX_ACTOR_REQUESTS } from '../src/backend/workspace/wire';
 import { closeFixtures, fixture } from './backend-workspace-fixture';
 import { openFolder } from './fs-helpers';
 import { cleanTempDirs, latch, waitFor } from './helpers';
@@ -567,4 +569,112 @@ test('connectWorkspace returns a JSON daemonFailureEnvelope body on 403 ownerOnl
         disconnect();
         await server.stop(true);
     }
+});
+
+/** A tunnel of its own with a device the test connects by hand. */
+async function handTunnel() {
+    const f = await fixture();
+    const workspaceToken = workerStoreFor(f.h.daemon.services.config.dataDir).membership(f.backendId)!.token;
+    const tunnel = new BackendDaemonTunnel(f.store, f.machines);
+    const connect = async () => {
+        const sent: { type: string }[] = [];
+        const peer = {
+            data: { workspaceToken, machineId: f.machine.id, ready: false },
+            send(frame: string | Uint8Array) {
+                if (typeof frame === 'string') sent.push(JSON.parse(frame));
+                return frame.length;
+            },
+            close() {},
+        } as unknown as Parameters<BackendDaemonTunnel['open']>[0];
+        tunnel.open(peer);
+        const { backendId, machine } = f;
+        tunnel.message(
+            peer,
+            JSON.stringify({ type: 'ready', backendId, machineId: machine.id, operations: ['events', 'interactive'] })
+        );
+        await waitFor(() => peer.data.ready, 'the device');
+        return { peer, asked: () => sent.some(message => message.type === 'request') };
+    };
+    const ask = (path = 'events', signal?: AbortSignal) => {
+        const answer = tunnel.request(
+            f.client.token,
+            f.machine.id,
+            new Request(`http://127.0.0.1/v1/${path}`, { signal }),
+            path,
+            '',
+            () => {}
+        );
+        const outcome = answer.then(
+            () => 'answered',
+            error => String(error.message)
+        );
+        return { outcome };
+    };
+    return { tunnel, connect, ask };
+}
+
+test('a request for a device that just left waits for it, and goes out the moment it is back', async () => {
+    const { tunnel, connect, ask } = await handTunnel();
+    try {
+        const first = await connect();
+        tunnel.close(first.peer);
+
+        const { outcome } = ask();
+        // Neither a client's question about a refused socket nor a desktop's optional reservation waits.
+        expect(await ask('interactive').outcome).toBe('The machine is offline');
+        expect(await ask('browser/remote-turn').outcome).toBe('The machine is offline');
+        expect(await Promise.race([outcome, Bun.sleep(100).then(() => 'waiting')])).toBe('waiting');
+
+        const second = await connect();
+        await waitFor(second.asked, 'the request on the new connection');
+    } finally {
+        tunnel.stop();
+    }
+});
+
+test('a request waits for a device no longer than its return may take, and ends with its caller or the backend', async () => {
+    const { tunnel, connect, ask } = await handTunnel();
+    try {
+        const { peer } = await connect();
+        tunnel.close(peer);
+        const caller = new AbortController();
+        const left = ask('events', caller.signal);
+        const stopped = ask();
+        await Bun.sleep(50);
+        caller.abort();
+        expect(await left.outcome).toBe('The machine is offline');
+
+        setSystemTime(new Date(Date.now() + DEVICE_RETURN_MS));
+        expect(await ask().outcome).toBe('The machine is offline');
+        setSystemTime();
+
+        tunnel.stop();
+        expect(await stopped.outcome).toBe('The machine is offline');
+    } finally {
+        setSystemTime();
+        tunnel.stop();
+    }
+});
+
+test('one person keeps no more requests waiting for a device than it would take from them', async () => {
+    const returns = new DeviceReturns();
+    const signal = new AbortController().signal;
+    const state = (wait: Promise<void>) =>
+        Promise.race([wait.then(() => 'went on'), Bun.sleep(5).then(() => 'waiting')]);
+    const waits = Array.from({ length: MAX_ACTOR_REQUESTS }, () => returns.wait('mch', 'usr', signal));
+    expect(await state(returns.wait('mch', 'usr', signal))).toBe('went on');
+    expect(await state(returns.wait('mch', 'other', signal))).toBe('waiting');
+    returns.settle('mch');
+    await Promise.all(waits);
+    const other = returns.wait('mch', 'usr', signal);
+    expect(await state(other)).toBe('waiting');
+    returns.stop();
+    await other;
+});
+
+test('a lost backend is tried again quickly at first, then less and less often', () => {
+    const delay = new ReconnectDelay(500, 3000);
+    expect(Array.from({ length: 8 }, () => delay.next())).toEqual([500, 500, 500, 500, 1000, 2000, 3000, 3000]);
+    delay.reset();
+    expect(delay.next()).toBe(500);
 });

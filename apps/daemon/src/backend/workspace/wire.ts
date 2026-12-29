@@ -28,6 +28,8 @@ export const MAX_ACTOR_REQUESTS = 16;
 export const MAX_ACTOR_STREAMS = 12;
 /** Open requests of one account over all its machines, well below what the whole tunnel serves at once. */
 export const MAX_USER_REQUESTS = 128;
+/** Open requests of the whole tunnel. */
+export const MAX_TUNNEL_REQUESTS = 512;
 /** The largest JSON control frame either side accepts for ordinary control messages. */
 export const MAX_CONTROL = 16 * 1024;
 /** The largest JSON control frame accepted after handshake for `space-ensure` / `space-ensure-result`. */
