@@ -24,6 +24,7 @@ import { ScopeEmpty } from './ScopeEmpty';
 import { ScopeHeader } from './ScopeHeader';
 import styles from './Screen.module.css';
 import { TaskCrumbs } from './TaskCrumbs';
+import { TaskDrawer } from './TaskDrawer';
 import { TaskList, type TaskListHandle } from './TaskList';
 import { TasksHeader } from './TasksHeader';
 import { TasksSyncStatus } from './TasksSyncStatus';
@@ -449,6 +450,41 @@ export function Screen({ inPanel = false }: { inPanel?: boolean } = {}) {
         />
     );
 
+    const showsDetail = !waiting && !unavailable && hasDetail;
+    const detail = (
+        <>
+            {!waiting && !unavailable && selected && (
+                <DetailPanel
+                    key={stableTaskKey(selected.id)}
+                    task={selected}
+                    crumbs={crumbsOf(selected)}
+                    taskRuns={runsOfTask.get(selected.id) ?? []}
+                    titleRef={titleField}
+                    // Not for the task the screen is inside already: its sub-tasks are what is drawn.
+                    onOpenSubtasks={
+                        selected.id !== scope?.id && tree.childrenOf(selected.id).length > 0
+                            ? () => open(selected.id)
+                            : undefined
+                    }
+                    tree={tree}
+                />
+            )}
+
+            {!waiting && !unavailable && opened.status === 'ready' && opened.task.archivedAt !== undefined && (
+                <ArchivedPanel key={opened.task.id} task={opened.task} crumbs={crumbsOf(opened.task)} />
+            )}
+
+            {!waiting && !unavailable && (opened.status === 'loading' || opened.status === 'failed') && (
+                <OpeningTask
+                    reading={opened}
+                    onRetry={retryOpened}
+                    onClose={() => nav.openTask(null)}
+                    crumbs={crumbsOf()}
+                />
+            )}
+        </>
+    );
+
     return (
         <div
             ref={screen}
@@ -457,7 +493,7 @@ export function Screen({ inPanel = false }: { inPanel?: boolean } = {}) {
             onKeyDownCapture={onKeyDownCapture}
             onBlur={onBlur}
         >
-            {/* A narrow sheet covers the section but a strip of it: what is under it is out of the keyboard's way. */}
+            {/* A narrow sheet covers the section: what is under it is out of the keyboard's way. */}
             <div className={styles.main} inert={isTaskPage && hasDetail}>
                 <TasksHeader
                     path={scope && { ancestors, task: scope }}
@@ -585,42 +621,20 @@ export function Screen({ inPanel = false }: { inPanel?: boolean } = {}) {
                 </div>
             </div>
 
-            {/* A narrow section leaves a strip of the list beside the sheet: a press there closes the task, as a press beside a dialog does (Esc, Back and the sheet's Close are the keyboard's way). */}
-            {isTaskPage && hasDetail && !waiting && !unavailable && (
-                <div className={styles.scrim} onClick={() => nav.openTask(null)} />
+            {root.ui.compact ? (
+                <TaskDrawer
+                    label={selected ? m.desktop_task_named({ key: selected.key }) : m.desktop_workspace_task()}
+                    // The tools slide away with the task still open in them.
+                    open={showsDetail && (!inPanel || (ui.sidePanelOpen && ui.sidePanelTab === 'tasks'))}
+                    onClose={() => nav.openTask(null)}
+                >
+                    {detail}
+                </TaskDrawer>
+            ) : (
+                <div className={styles.detail} hidden={!showsDetail}>
+                    {detail}
+                </div>
             )}
-
-            <div className={styles.detail} hidden={waiting || !!unavailable || !hasDetail}>
-                {!waiting && !unavailable && selected && (
-                    <DetailPanel
-                        key={stableTaskKey(selected.id)}
-                        task={selected}
-                        crumbs={crumbsOf(selected)}
-                        taskRuns={runsOfTask.get(selected.id) ?? []}
-                        titleRef={titleField}
-                        // Not for the task the screen is inside already: its sub-tasks are what is drawn.
-                        onOpenSubtasks={
-                            selected.id !== scope?.id && tree.childrenOf(selected.id).length > 0
-                                ? () => open(selected.id)
-                                : undefined
-                        }
-                        tree={tree}
-                    />
-                )}
-
-                {!waiting && !unavailable && opened.status === 'ready' && opened.task.archivedAt !== undefined && (
-                    <ArchivedPanel key={opened.task.id} task={opened.task} crumbs={crumbsOf(opened.task)} />
-                )}
-
-                {!waiting && !unavailable && (opened.status === 'loading' || opened.status === 'failed') && (
-                    <OpeningTask
-                        reading={opened}
-                        onRetry={retryOpened}
-                        onClose={() => nav.openTask(null)}
-                        crumbs={crumbsOf()}
-                    />
-                )}
-            </div>
 
             {!waiting && !unavailable && picker && (
                 <PickerPopover anchor={picker.anchor} {...picker.request} onClose={() => setPicker(null)} />

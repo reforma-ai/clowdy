@@ -1,7 +1,10 @@
 import { cn } from '@clowdy/lib';
+import { addBackLayer } from '@clowdy/lib/backLayers';
+import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { useMediaQuery } from '@clowdy/lib/hooks';
-import { useContext } from 'react';
+import { useContext, useEffect, useRef } from 'react';
 import {
+    composeRenderProps,
     DialogTrigger,
     type DialogTriggerProps,
     OverlayTriggerStateContext,
@@ -10,12 +13,13 @@ import {
     type PopoverProps as RACPopoverProps,
 } from 'react-aria-components';
 
+import { useMergedRef } from '../hooks/useMergedRef';
 import { ModalContext } from '../Modal/hooks/useModalProvider';
 import { Z_INDEX } from '../modals/layers';
 import { type OverlayWidth, resolveOverlayWidth } from '../utils/resolveOverlayWidth';
 import styles from './Popover.module.css';
 
-import type { CSSProperties, Ref } from 'react';
+import type { CSSProperties, Ref, RefObject } from 'react';
 import type { Spacing } from '../types';
 
 const PADDING_CLASSES: Record<PopoverSpacing, string> = {
@@ -64,6 +68,21 @@ function useLayer(): CSSProperties | undefined {
         : undefined;
 }
 
+/**
+ * Drawn in a popover while it is on the page: on a phone, going back closes the popover first. A copy that React Aria keeps in a hidden tree has no element, and is not one.
+ */
+function PopoverBackLayer({ popover, onBack }: { popover: RefObject<HTMLElement | null>; onBack: () => void }) {
+    const latest = useRef(onBack);
+
+    useEffect(() => {
+        latest.current = onBack;
+    });
+
+    useEffect(() => (popover.current ? addBackLayer(() => latest.current()) : undefined), [popover]);
+
+    return null;
+}
+
 export function PopoverTrigger(props: DialogTriggerProps) {
     return <DialogTrigger {...props} />;
 }
@@ -79,8 +98,15 @@ export function Popover({
     // RAC default is 12; keep overlays closer to the viewport edge.
     containerPadding = 8,
     placement: asked,
+    ref: refProp,
     ...props
 }: PopoverProps) {
+    const popover = useRef<HTMLDivElement>(null);
+    const ref = useMergedRef(popover, refProp);
+    const trigger = useContext(OverlayTriggerStateContext);
+    const isOpen = props.isOpen ?? trigger?.isOpen ?? false;
+    // One that does not hold the page (a hint beside a field, a card under the pointer) is not a step.
+    const isStep = useCompactScreen() && isOpen && !props.isNonModal;
     const widthStyle = resolveOverlayWidth(width);
     const placement = usePlacement(asked);
     const paddingClass = PADDING_CLASSES[spacing as Spacing];
@@ -90,6 +116,7 @@ export function Popover({
 
     return (
         <RACPopover
+            ref={ref}
             className={cn(styles.popover, paddingClass, className)}
             style={style}
             offset={offset}
@@ -98,7 +125,17 @@ export function Popover({
             {...(placement && { placement })}
             data-modal-clickout-layer
         >
-            {children}
+            {composeRenderProps(children, content => (
+                <>
+                    {content}
+                    {isStep && (
+                        <PopoverBackLayer
+                            popover={popover}
+                            onBack={() => (props.isOpen === undefined ? trigger?.close() : props.onOpenChange?.(false))}
+                        />
+                    )}
+                </>
+            ))}
         </RACPopover>
     );
 }

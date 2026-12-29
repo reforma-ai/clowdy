@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Message } from '@clowdy/icons/14';
+import { useBackLayer } from '@clowdy/lib/backLayers';
 import { observer } from 'mobx-react-lite';
 import { createContext, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
@@ -98,6 +99,8 @@ export const MobileShell = observer(function MobileShell() {
         ui.setChatListOpen(next === 'list');
         if (next === 'tools') projectUi?.openSidePanelTab(tab);
     };
+    // The tools are places of the history; the list is over whichever place is on show.
+    useBackLayer(view === 'list', () => ui.setChatListOpen(false));
     const dragging = useViewSwipe(track, {
         view,
         shade,

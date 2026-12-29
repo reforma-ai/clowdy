@@ -46,17 +46,17 @@
 .detail[hidden] {
     display: none;
 }
-/* The list beside a narrow sheet, dimmed: a press on it closes the task. */
-.scrim {
-    position: absolute;
-    z-index: var(--z-raised);
-    inset: 0;
-    background: var(--color-black-a10);
-}
+/* No room for a part of the list beside the sheet: it takes the whole section. */
 @container tasks (max-width: 719px) {
     .detail {
-        width: calc(100% - var(--spacing-48));
+        width: 100%;
+        border-radius: 0;
+        box-shadow: none;
     }
+}
+/* On a phone the task is in a drawer over everything. */
+.drawer:global([data-modal-window]) {
+    overflow: hidden;
 }
 .canvas {
     display: flex;

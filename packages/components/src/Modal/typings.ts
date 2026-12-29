@@ -94,6 +94,8 @@ export interface ModalOptions<Props extends ModalComponentProps = any> {
     clickOutExclude?: string[]; // Do not close on click on these elements
     clickOutInclude?: (Document | Element)[]; // Target documents/elements to listen for clickout events. Default: [document]
     closeOnEscape: boolean; // Close on Escape key
+    /** False when the host has a step back of its own for what the modal shows, which closes it. */
+    backStep?: boolean;
     hideOnClose: boolean; // Hide on close instead of destroying (only when cancel() is called)
 
     tabs?: ModalTabOptions[];

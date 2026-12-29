@@ -21,6 +21,7 @@
 
 import { LocaleProvider } from '@clowdy/i18n/react';
 import { clamp, getRandomId } from '@clowdy/lib';
+import { addBackLayer } from '@clowdy/lib/backLayers';
 import { isCompactScreen } from '@clowdy/lib/compactScreen';
 import { makeObservable } from '@clowdy/lib/observers';
 import { action, computed, observable, observableRef, runInAction } from 'mobx';
@@ -62,8 +63,6 @@ const TABBABLE_SELECTOR = [
 const MODAL_OPEN_DURATION_S = 0.2;
 const MODAL_CLOSE_DURATION_S = 0.15;
 
-let popstated = false;
-
 class Modal<Opts extends ModalOptions = ModalOptions> {
     // Static properties
     static events = makeObservable({});
@@ -93,21 +92,6 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
     }
 
     static create(opts: Partial<ModalOptions> = {}): Modal {
-        if (!popstated) {
-            popstated = true;
-
-            // Modal was open, but we navigated away - close it
-            window.addEventListener('popstate', (e: any) => {
-                if (e.direction === 'backward' && e.oldState?.modalId) {
-                    const modal = Array.from(this.list).find(m => e.oldState.modalId === m.id);
-
-                    if (modal) {
-                        void modal.close(false);
-                    }
-                }
-            });
-        }
-
         // Check for duplicates before creating the actual instance. A modal that is closing is on its way out and must not be taken for the one to reuse.
         const modals: Array<Modal> = Array.from(this.list).filter(modal => !modal.isClosing);
 
@@ -275,6 +259,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
      */
     #closing = false;
     #closed?: Promise<void>;
+    #removeBackLayer?: () => void;
 
     #resizeObserver!: ResizeObserver;
     #disposers: Array<() => void> = [];
@@ -1064,6 +1049,21 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         });
     }
 
+    /** Going back closes the modal while it is on screen, as its close button does. A float the page stays usable beside is not in the way. */
+    #enterBack() {
+        const { backStep, fromModal } = this.currentOptions;
+        // One over another window has no backdrop of its own, and that window waits for it.
+        const isInTheWay = this.isModal || this.isDrawer || Boolean(fromModal);
+        if (this.#removeBackLayer || backStep === false || !isInTheWay) return;
+
+        this.#removeBackLayer = addBackLayer(() => this.dismissFromCloseButton());
+    }
+
+    #leaveBack() {
+        this.#removeBackLayer?.();
+        this.#removeBackLayer = undefined;
+    }
+
     /**
      * open - Open modal
      *
@@ -1073,6 +1073,8 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         if (this.#closing) {
             return;
         }
+
+        this.#enterBack();
 
         const { options } = this;
         const overlay = this.overlay;
@@ -1100,10 +1102,6 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         }
 
         const isOverlayStyle = options.type === 'overlay';
-
-        if (isOverlayStyle && isNew) {
-            history.pushState({ modalId: this.id }, window.document.title, '');
-        }
 
         if (isOverlayStyle || options.overlay) {
             document.body.classList.add('overflow');
@@ -1173,29 +1171,24 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
     /**
      * Close modal
      *
-     * @param {boolean} [popstate] Need fire popstate event
-     *
-     * Closing twice does not run twice: the second call waits for the first one.
+     * Closing twice does not run twice: the second call waits for the first one. The first argument is not read any more; the callers still give it.
      */
-    close(popstate = true, closeOptions: CloseOptions = {}): Promise<void> {
+    close(_popstate?: boolean, closeOptions: CloseOptions = {}): Promise<void> {
         if (this.#closing) {
             return this.#closed ?? Promise.resolve();
         }
 
         this.#closing = true;
-        this.#closed = this.#close(popstate, closeOptions);
+        this.#leaveBack();
+        this.#closed = this.#close(closeOptions);
 
         return this.#closed;
     }
 
-    async #close(popstate: boolean, { restoreFocus = true }: CloseOptions) {
+    async #close({ restoreFocus = true }: CloseOptions) {
         const { options } = this;
 
         const isOverlayStyle = options.type === 'overlay';
-
-        if (isOverlayStyle && popstate) {
-            window.dispatchEvent(new PopStateEvent('popstate'));
-        }
 
         // Abort all event listeners
         this.#eventsAbortController.abort();
@@ -1623,6 +1616,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         }
 
         this.#saveScrollPosition();
+        this.#leaveBack();
 
         this.hidden = true;
 
@@ -1657,6 +1651,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         }
 
         this.hidden = false;
+        this.#enterBack();
 
         // Restore scroll position if it existed
         this.#restoreScrollPosition();
