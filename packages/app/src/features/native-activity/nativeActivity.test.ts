@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 
+import { parseNativeActivitySnapshot } from '../../bridge/nativeActivity';
 import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
@@ -11,7 +12,7 @@ import { CLOUD_IN, mockBackends, ok } from '../backends/testing';
 import { notificationPreferences } from '../notifications/notificationPreferences';
 import { nativeActivitySnapshot, openNativeActivity, watchNativeActivity } from './nativeActivity';
 
-import type { Project } from '@clowdy/protocol';
+import type { Project, Run } from '@clowdy/protocol';
 import type { NativeActivitySnapshot } from '../../bridge/nativeActivity';
 
 describe('native activity publisher', () => {
@@ -163,6 +164,100 @@ describe('native activity publisher', () => {
             Object.defineProperty(window, 'desktop', { configurable: true, value: previous });
         }
     });
+
+    it.each(['notch', 'dynamic-island'] as const)(
+        'publishes and clears the countdown for a question in another Space over %s IPC',
+        async placement => {
+            const data = createFixtureData();
+            const at = Date.now();
+            data.runs = data.projects.slice(0, 2).map(
+                (project, index): Run => ({
+                    id: `run_${index}`,
+                    rootRunId: `run_${index}`,
+                    projectId: project.id,
+                    chatId: `chat_${index}`,
+                    role: 'orchestrator',
+                    engine: 'codex',
+                    name: 'Test',
+                    summary: '',
+                    status: 'running',
+                    createdAt: at,
+                })
+            );
+            data.chats = data.runs.map(run => ({
+                id: run.chatId!,
+                projectId: run.projectId,
+                title: run.name,
+                mode: 'default',
+                orchestratorRunId: run.id,
+                createdAt: at,
+                updatedAt: at,
+            }));
+
+            let received: NativeActivitySnapshot | undefined;
+            const previous = window.desktop;
+            Object.defineProperty(window, 'desktop', {
+                configurable: true,
+                value: {
+                    platform: 'darwin',
+                    nativeActivity: {
+                        update: async (snapshot: NativeActivitySnapshot) => {
+                            received = parseNativeActivitySnapshot(structuredClone(snapshot));
+                        },
+                        onOpen: () => () => {},
+                    },
+                },
+            });
+            const root = new RootStore(new FixtureTransport({ data }), {
+                storage: { getItem: () => null, setItem: () => {} },
+            });
+            notificationPreferences.setCapabilities({ tray: true, notch: true, dynamicIsland: true });
+            notificationPreferences.setIndicator(placement);
+            const stop = watchNativeActivity(root);
+            const active = data.runs[1];
+            const waiting: Run = { ...active, status: 'waiting_user', awaitingUser: true };
+            const autoAnswer = { from: at, at: at + 300_000 };
+            const questionEntry = () =>
+                received?.groups.find(group => group.projectId === waiting.projectId)?.entries[0];
+            const islandQuestion = () => received?.island?.find(group => group.waiting)?.entries[0];
+            try {
+                await root.load();
+                root.selectProject(data.projects[0].id, { instant: true });
+                await vi.waitFor(() =>
+                    expect(received).toMatchObject({ placement, counts: { working: 2, attention: 0 } })
+                );
+
+                root.handleEvent({
+                    cursor: 10_000,
+                    at,
+                    projectId: waiting.projectId,
+                    data: { type: 'run.upserted', run: { ...waiting, autoAnswer } },
+                });
+                await vi.waitFor(() => expect(questionEntry()).toMatchObject({ attention: true, autoAnswer }));
+                expect(received?.counts).toMatchObject({ working: 1, attention: 1 });
+                if (placement === 'dynamic-island') expect(islandQuestion()).toMatchObject({ autoAnswer });
+
+                root.handleEvent({
+                    cursor: 10_001,
+                    at,
+                    projectId: waiting.projectId,
+                    data: { type: 'run.upserted', run: waiting },
+                });
+                await vi.waitFor(() => expect(questionEntry()?.autoAnswer).toBeUndefined());
+                expect(questionEntry()?.attention).toBe(true);
+                if (placement === 'dynamic-island') {
+                    expect(islandQuestion()).toMatchObject({ tone: 'accent' });
+                    expect(islandQuestion()).not.toHaveProperty('autoAnswer');
+                }
+            } finally {
+                stop();
+                root.dispose();
+                notificationPreferences.setIndicator('header');
+                notificationPreferences.setCapabilities({ tray: false, notch: false, dynamicIsland: false });
+                Object.defineProperty(window, 'desktop', { configurable: true, value: previous });
+            }
+        }
+    );
 
     it('includes shared spaces from enrolled peers in native activity groups and opens their chats', async () => {
         const space = { id: 'spc_cloud', teamId: 'team_1', name: 'Cloud Space' };

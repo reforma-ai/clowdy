@@ -167,7 +167,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                     projectId: notification.projectId,
                     chatId: notification.chatId,
                     ...(question && { runId: question.id }),
-                    ...(autoAnswer && { autoAnswer }),
+                    ...(autoAnswer && { autoAnswer: { from: autoAnswer.from, at: autoAnswer.at } }),
                 })
                     .then(shown => {
                         if (!shown) showNotificationToast(notification, root);

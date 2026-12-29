@@ -78,7 +78,7 @@ function groupsOf(root: RootStore, sections: ActivitySection[], picked: Readonly
             tone,
             ring,
             live,
-            ...(autoAnswer && { autoAnswer }),
+            ...(autoAnswer && { autoAnswer: { from: autoAnswer.from, at: autoAnswer.at } }),
             ...(progress && { progress: { completed: progress.completed, total: progress.total } }),
             projectId,
             chatId: entry.chatId,
