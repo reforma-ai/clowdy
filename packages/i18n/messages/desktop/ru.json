@@ -2751,6 +2751,7 @@
     "desktop_ci_fix_request": "Выясни, почему упал CI, и исправь: {title}",
     "desktop_ci_fix_request_after_merge": "Выясни, почему после слияния упал CI, и исправь: {title}",
     "desktop_ci_after_merge": "После слияния",
+    "desktop_ci_after_merge_to": "После слияния в {branch}",
     "desktop_ci_after_push": "После пуша в {branch}",
     "desktop_ci_fix_request_after_push": "Выясни, почему после пуша в {branch} упал CI, и исправь: {title}",
     "desktop_ci_rerun_all": "Перезапустить",

@@ -2681,6 +2681,7 @@
     "desktop_ci_fix_request": "Find out why CI failed and fix it: {title}",
     "desktop_ci_fix_request_after_merge": "Find out why CI failed after the merge and fix it: {title}",
     "desktop_ci_after_merge": "After merge",
+    "desktop_ci_after_merge_to": "After merge to {branch}",
     "desktop_ci_after_push": "After push to {branch}",
     "desktop_ci_fix_request_after_push": "Find out why CI failed after the push to {branch} and fix it: {title}",
     "desktop_ci_rerun_all": "Re-run",

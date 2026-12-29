@@ -35,6 +35,8 @@ export interface CiRun {
     canRerun?: boolean;
     /** The pull request is merged, and these are the runs that its merge started, not the checks it had before. */
     afterMerge?: true;
+    /** The branch it was merged into; not there when it is not known. */
+    mergedInto?: string;
     /** The branch whose push started these runs, for CI that a chat shows because it pushed. */
     afterPush?: string;
     /** It was merged a moment ago or its runs just ended, so others may still start: read it again soon. */
