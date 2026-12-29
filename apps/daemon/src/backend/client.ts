@@ -13,6 +13,8 @@ import {
 import { type WorkerMembership, WorkerStore, type WorkerWrite } from './worker/store';
 
 import type {
+    BackendMcpServer,
+    BackendRuntimeMcpServer,
     BackendTask,
     BackendTaskAttachment,
     BackendTaskBoard,
@@ -240,7 +242,7 @@ export async function backendFetch<T>(
             throw new CredentialsRefused('unauthorized', 'The collaboration backend refused the request (401)');
         if (response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429)
             throw new CommandError(
-                response.status === 409 ? 'conflict' : 'invalid',
+                response.status === 403 ? 'unauthorized' : response.status === 409 ? 'conflict' : 'invalid',
                 `The collaboration backend refused the request (${response.status})`
             );
         throw error;
@@ -1002,6 +1004,37 @@ export class BackendMemoryClient {
             `${this.prefix}${path}`,
             body,
             timeoutMs
+        );
+    }
+}
+
+/** Shared MCP reads use live authorization and keep decrypted runtime secrets out of the persistent worker cache. */
+export class BackendMcpClient {
+    constructor(
+        private readonly link: BackendTaskLink,
+        private readonly execution: BackendExecution = {}
+    ) {}
+
+    catalog(timeoutMs = WORKER_BACKEND_TIMEOUT_MS): Promise<{ servers: BackendMcpServer[]; teamName: string }> {
+        return this.read('', timeoutMs);
+    }
+
+    runtime(timeoutMs = WORKER_BACKEND_TIMEOUT_MS): Promise<{ servers: BackendRuntimeMcpServer[] }> {
+        return this.read('/runtime', timeoutMs);
+    }
+
+    private read<T>(suffix: string, timeoutMs: number): Promise<T> {
+        return backendFetch<T>(
+            this.link,
+            `/v1/spaces/${encodeURIComponent(this.link.spaceId)}/mcp${suffix}`,
+            this.execution,
+            {
+                method: 'GET',
+                contentType: 'application/json',
+                payload: undefined,
+                unreachable: 'Shared MCP servers are not reachable',
+                timeoutMs,
+            }
         );
     }
 }

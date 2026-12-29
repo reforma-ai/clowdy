@@ -2,8 +2,10 @@ import { existsSync, statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
 
+import { actorKey, assertMachineOwner, assertProjectAccess, LOCAL_OWNER_ACTOR } from '../actor';
+import { fetchSharedMcpCatalog, fetchSharedMcpRuntime } from '../backend/worker/mcp';
 import { getProject, listProjects } from '../db/projects';
-import { notFound } from '../errors';
+import { invalid, notFound, unauthorized } from '../errors';
 import { FolderWatchers } from '../skills/watch';
 import { McpAuthStore, normalizeMcpUrl } from './authStore';
 import { hasStaticAuthorizationHeader, McpOAuthManager } from './oauth';
@@ -12,6 +14,7 @@ import { McpProxy } from './proxy';
 import { FOLDER_MCP_RELATIVE_PATH, McpSettings, normalizeServer, readFolderMcpServers } from './settings';
 
 import type {
+    BackendRuntimeMcpServer,
     McpAuthResult,
     McpCatalog,
     McpOAuthFinishInput,
@@ -24,6 +27,8 @@ import type {
     McpServerInput,
     Project,
 } from '@clowdy/protocol';
+import type { ActorContext } from '../actor';
+import type { MemoryExecution } from '../backend/worker/memory';
 import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { Store } from '../store';
@@ -99,33 +104,44 @@ export class McpService {
     }
 
     /** Catalog shown in Settings > MCPs for global scope or one Space (`project`). */
-    async catalog(project?: Project): Promise<McpCatalog> {
+    async catalog(project?: Project, actor: ActorContext = LOCAL_OWNER_ACTOR): Promise<McpCatalog> {
+        this.assertScope(project, actor);
         this.watchGlobal();
         if (project) this.watchProject(project);
 
-        const listed = this.settings.list(project?.id);
+        const listed = actor.owner ? this.settings.list(project?.id) : { servers: [], inheritedCount: 0, warnings: [] };
+        const shared = project
+            ? await fetchSharedMcpCatalog(this.config.dataDir, project.id, this.executionFor(actor))
+            : [];
         const folderMcp = project ? readFolderMcpServers(project) : { entries: [], warnings: [] };
-        const agents = await this.agents.list();
-        const providerConfigs = listProviderConfigs(agents, {
-            project,
-            dataDir: this.config.dataDir,
-            platform: this.platform,
-            env: this.env,
-        });
+        const agents = actor.owner ? await this.agents.list() : [];
+        const providerConfigs = actor.owner
+            ? listProviderConfigs(agents, {
+                  project,
+                  dataDir: this.config.dataDir,
+                  platform: this.platform,
+                  env: this.env,
+              })
+            : [];
 
-        const rawServers = [...listed.servers, ...folderMcp.entries];
+        const rawServers = [...listed.servers, ...shared, ...folderMcp.entries].map(server => {
+            if (actor.owner) return server;
+            const { sourceFile: _sourceFile, ...entry } = server;
+            return entry;
+        });
+        const authOwnerKey = actorKey(actor);
         const servers = rawServers.map(server => {
             if (
                 this.autoProbe &&
                 server.enabled &&
                 server.transport === 'http' &&
                 server.url &&
-                !hasStaticAuthorizationHeader(server.headers) &&
-                !this.oauth.authStateFor(server)
+                !this.hasStaticAuth(server) &&
+                !this.oauth.authStateFor(server, authOwnerKey)
             ) {
-                void this.oauth.probeServer(server, project?.id);
+                void this.oauth.probeServer(server, project?.id, authOwnerKey);
             }
-            const auth = this.oauth.authStateFor(server);
+            const auth = this.hasStaticAuth(server) ? undefined : this.oauth.authStateFor(server, authOwnerKey);
             return auth ? { ...server, auth } : server;
         });
 
@@ -133,31 +149,56 @@ export class McpService {
             servers,
             inheritedCount: listed.inheritedCount,
             providerConfigs,
-            warnings: [...listed.warnings, ...folderMcp.warnings],
-            configPath: this.settings.file,
+            warnings: actor.owner ? [...listed.warnings, ...folderMcp.warnings] : [],
+            configPath: actor.owner ? this.settings.file : undefined,
         };
     }
 
     /**
-     * Enabled Global servers merged with enabled `<folder>/.clowdy/.mcp.json` and Space UI servers.
-     * Space `.clowdy/.mcp.json` overrides Global by name, and Space UI overrides both.
+     * Enabled servers merged by name: local Global, organization, shared Space, repository, then local Space UI.
+     * Members inherit only shared and repository servers. Repository disabled entries suppress lower levels.
      * OAuth-authorized HTTP servers are rewritten to route through the daemon's local refreshing reverse-proxy.
      */
     serversForProject(
         projectOrId: Project | string,
-        activeWorktree?: { folderId?: string; path: string }
+        activeWorktree?: { folderId?: string; path: string },
+        sharedServers: readonly BackendRuntimeMcpServer[] = [],
+        actor: ActorContext = LOCAL_OWNER_ACTOR
     ): McpServerConfig[] {
-        const servers =
-            typeof projectOrId === 'string'
-                ? this.settings.enabledForProject(projectOrId)
-                : this.settings.enabledForProject(
-                      projectOrId.id,
-                      readFolderMcpServers(projectOrId, activeWorktree).entries
-                  );
-
-        return servers.map(server =>
-            this.oauth.hasAuthorizedTokens(server) ? this.proxy.proxyServer(server) : server
+        const projectId = typeof projectOrId === 'string' ? projectOrId : projectOrId.id;
+        assertProjectAccess(actor, projectId);
+        const shared = [
+            ...sharedServers.filter(server => server.level === 'organization'),
+            ...sharedServers.filter(server => server.level === 'space'),
+        ];
+        const servers = this.settings.enabledForProject(
+            projectId,
+            typeof projectOrId === 'string' ? [] : readFolderMcpServers(projectOrId, activeWorktree).entries,
+            shared,
+            actor.owner
         );
+        const authOwnerKey = actorKey(actor);
+        return servers.map(server =>
+            !('hasStaticAuth' in server && server.hasStaticAuth) &&
+            !hasStaticAuthorizationHeader(server.headers) &&
+            this.oauth.hasAuthorizedTokens(server, authOwnerKey)
+                ? this.proxy.proxyServer(server, authOwnerKey)
+                : server
+        );
+    }
+
+    async serversForProjectAsync(
+        project: Project,
+        activeWorktree?: { folderId?: string; path: string },
+        actor: ActorContext = LOCAL_OWNER_ACTOR,
+        execution: MemoryExecution = {}
+    ): Promise<McpServerConfig[]> {
+        assertProjectAccess(actor, project.id);
+        const shared = await fetchSharedMcpRuntime(this.config.dataDir, project.id, {
+            ...execution,
+            ...this.executionFor(actor),
+        });
+        return this.serversForProject(project, activeWorktree, shared, actor);
     }
 
     /** Only a managed entry in the requested scope can be replaced by agent registration. */
@@ -225,25 +266,44 @@ export class McpService {
         this.announce(projectId);
     }
 
-    async probe(input: McpProbeInput, project?: Project): Promise<McpAuthResult> {
-        const server = this.findServer(input.id, project);
-        const auth = await this.oauth.probeServer(server, project?.id);
+    async probe(
+        input: McpProbeInput,
+        project?: Project,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): Promise<McpAuthResult> {
+        const server = await this.findServer(input.id, project, actor);
+        if (this.hasStaticAuth(server)) return { auth: { status: 'none' } };
+        const auth = await this.oauth.probeServer(server, project?.id, actorKey(actor));
         return { auth };
     }
 
-    async startOAuth(input: McpOAuthStartInput, project?: Project): Promise<McpOAuthStartResult> {
-        const server = this.findServer(input.id, project);
-        return this.oauth.startOAuth({ server, projectId: project?.id, redirectUri: input.redirectUri });
+    async startOAuth(
+        input: McpOAuthStartInput,
+        project?: Project,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): Promise<McpOAuthStartResult> {
+        const server = await this.findServer(input.id, project, actor);
+        if (server.shared && this.hasStaticAuth(server)) throw invalid('This MCP server uses static authorization');
+        return this.oauth.startOAuth({
+            server,
+            projectId: project?.id,
+            redirectUri: input.redirectUri,
+            authOwnerKey: actorKey(actor),
+        });
     }
 
-    async finishOAuth(input: McpOAuthFinishInput): Promise<McpAuthResult> {
-        const auth = await this.oauth.finishOAuth(input);
+    async finishOAuth(input: McpOAuthFinishInput, actor: ActorContext = LOCAL_OWNER_ACTOR): Promise<McpAuthResult> {
+        const auth = await this.oauth.finishOAuth(input, actorKey(actor));
         return { auth };
     }
 
-    signOutOAuth(input: McpOAuthSignOutInput, project?: Project): McpAuthResult {
-        const server = this.findServer(input.id, project);
-        const auth = this.oauth.signOut(server, project?.id);
+    async signOutOAuth(
+        input: McpOAuthSignOutInput,
+        project?: Project,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): Promise<McpAuthResult> {
+        const server = await this.findServer(input.id, project, actor);
+        const auth = this.oauth.signOut(server, project?.id, actorKey(actor));
         return { auth };
     }
 
@@ -283,13 +343,36 @@ export class McpService {
         });
     }
 
-    private findServer(id: string, project?: Project): McpServerEntry {
-        const listed = this.settings.list(project?.id);
-        const folderEntries = project ? readFolderMcpServers(project).entries : [];
-        const match = [...listed.servers, ...folderEntries].find(item => item.id === id);
-        if (!match) {
-            throw notFound('MCP server', id);
-        }
+    private assertScope(project: Project | undefined, actor: ActorContext): void {
+        if (project) assertProjectAccess(actor, project.id);
+        else assertMachineOwner(actor, 'Only the machine owner can access global MCP servers');
+    }
+
+    private executionFor(actor: ActorContext): MemoryExecution {
+        if (actor.owner) return {};
+        if (!actor.userId || !actor.backendId) throw unauthorized('A backend member identity is required');
+        return { ownerUserId: actor.userId, ownerBackendId: actor.backendId };
+    }
+
+    private hasStaticAuth(server: McpServerEntry): boolean {
+        return (
+            hasStaticAuthorizationHeader(server.headers) ||
+            Boolean(
+                server.shared?.hasBearerToken ||
+                    server.shared?.headerNames?.some(name => name.toLowerCase() === 'authorization')
+            )
+        );
+    }
+
+    private async findServer(
+        id: string,
+        project?: Project,
+        actor: ActorContext = LOCAL_OWNER_ACTOR
+    ): Promise<McpServerEntry> {
+        this.assertScope(project, actor);
+        const { servers } = await this.catalog(project, actor);
+        const match = servers.find(item => item.id === id);
+        if (!match) throw notFound('MCP server', id);
         return match;
     }
 

@@ -10,6 +10,7 @@ import {
     STOPPED_TOOL_MESSAGE,
 } from '@clowdy/protocol';
 
+import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { messageWithFiles } from '../attachments/message';
 import { cachedMemoryIndex, memoryTargets, readMemoryIndex } from '../backend/worker/memory';
 import {
@@ -82,6 +83,7 @@ import type {
     ContextPolicyRecord,
     ContextRecord,
     EngineId,
+    McpServerConfig,
     Project,
     Run,
     RunContext,
@@ -123,7 +125,7 @@ export interface DriverDeps {
     attachments: AttachmentsService;
     /** What the agent of a run gets in its environment on top: the socket of its chat's SSH agent. */
     environment?: (run: Run) => Record<string, string>;
-    mcp?: Pick<McpService, 'serversForProject'>;
+    mcp?: Pick<McpService, 'serversForProject'> & Partial<Pick<McpService, 'serversForProjectAsync'>>;
     /** The tools a run gets: a chat orchestrator's. */
     tools(run: Run, mode: ChatMode): ToolDefinition[];
     /** The message that makes the engine's agent compact its conversation, or `undefined` for an agent with no such command. */
@@ -817,7 +819,8 @@ export class RunDriver {
         ownChat: Chat | undefined,
         chat: PromptChat | undefined,
         gitDir: string | undefined,
-        memory = ''
+        memory = '',
+        resolvedMcp?: McpServerConfig[]
     ) {
         const { runs, config } = this.deps;
         const project = runs.projectOf(run);
@@ -842,12 +845,7 @@ export class RunDriver {
         const nativeDenied = run.engine === 'claude' ? deniedClaudeTools(snapshot?.deny) : [];
         const roleContext = roleContextFor(run.engine, snapshot?.context, snapshot?.contextPolicy);
         const omitOptionalMcp = snapshot?.contextPolicy?.mcpServers === false;
-        const mcpServers = !omitOptionalMcp
-            ? this.deps.mcp?.serversForProject(
-                  project,
-                  workspace ? { folderId: ownChat?.workspace?.folderId, path: workspace.path } : undefined
-              )
-            : undefined;
+        const mcpServers = !omitOptionalMcp ? resolvedMcp : undefined;
         const roles = readRoleCatalog(this.deps.store.db);
         const supportsNativeSubagents = this.deps.agents.supportsNativeSubagents(run.engine);
         const nativeSubagents = this.deps.agents.nativeSubagentsEnabled(run.engine);
@@ -909,6 +907,29 @@ export class RunDriver {
         };
     }
 
+    /** Resolves shared MCPs for the chat's actor before the engine session starts, including its active worktree. */
+    private async sharedMcpServers(run: Run): Promise<McpServerConfig[]> {
+        const mcp = this.deps.mcp;
+        if (!mcp) return [];
+        const project = this.deps.runs.projectOf(run);
+        const ownChat = run.chatId ? getChat(this.deps.store.db, run.chatId) : undefined;
+        if (ownChat && getDelegationSnapshot(this.deps.store.db, ownChat.id)?.contextPolicy?.mcpServers === false) {
+            return [];
+        }
+        const work = getRunWork(this.deps.store.db, run.id);
+        const cwd = workingFolder(project, ownChat, work.cwd);
+        const workspace = promptWorkspace(project, ownChat, cwd);
+        const activeWorktree = workspace ? { folderId: ownChat?.workspace?.folderId, path: workspace.path } : undefined;
+        const owner = run.chatId
+            ? getChatOwner(this.deps.store.db, run.chatId)
+            : getRunOwner(this.deps.store.db, run.id);
+        const actor = owner ? memberActor(owner.backendId, owner.userId, new Set([project.id])) : LOCAL_OWNER_ACTOR;
+        if (mcp.serversForProjectAsync) {
+            return mcp.serversForProjectAsync(project, activeWorktree, actor, memoryExecutionOf(this.deps, run));
+        }
+        return mcp.serversForProject(project, activeWorktree, [], actor);
+    }
+
     /**
      * The memory block of a run's system prompt (`memoryPrompt`): the indexes of the scopes its chat can reach, read now with a short timeout, or the
      * last good ones (`cached` reads only those, without a request). Empty for a workflow worker, with memory off, and when nothing could be read: it
@@ -968,18 +989,15 @@ export class RunDriver {
             throw new EngineFailure(`The ${run.engine} engine cannot fork a conversation`);
         }
 
-        const gitDir = await this.worktreeGitDir(run);
+        const [gitDir, memory, mcpServers] = await Promise.all([
+            this.worktreeGitDir(run),
+            this.memoryBlock(run, true),
+            this.sharedMcpServers(run),
+        ]);
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
         const policy = runs.policyOf(run);
         const { sessionId } = await engine.fork({
-            ...this.surroundings(
-                run,
-                getRunWork(store.db, runId),
-                ownChat,
-                {},
-                gitDir,
-                await this.memoryBlock(run, true)
-            ),
+            ...this.surroundings(run, getRunWork(store.db, runId), ownChat, {}, gitDir, memory, mcpServers),
             ...(policy.level !== 'off' && { permissionOverride: autopilotPermissionTier(policy) }),
             ...(policy.permissions && { permissionPreset: policy.permissions }),
             sessionId: run.sessionId,
@@ -1014,8 +1032,12 @@ export class RunDriver {
         // Before anything that counts a session: the steps wait for git, and no session is open yet.
         await this.prepareWorkspace(runId, signal);
 
-        const gitDir = await this.worktreeGitDir(runs.require(runId));
-        const memory = await this.memoryBlock(runs.require(runId));
+        const preparedRun = runs.require(runId);
+        const [gitDir, memory, mcpServers] = await Promise.all([
+            this.worktreeGitDir(preparedRun),
+            this.memoryBlock(preparedRun),
+            this.sharedMcpServers(preparedRun),
+        ]);
 
         this.measureStart(runId, live);
 
@@ -1079,7 +1101,15 @@ export class RunDriver {
         const ownChat = run.chatId ? getChat(store.db, run.chatId) : undefined;
         const delegated =
             ownChat?.workflowRunId !== undefined || (ownChat?.parentChatId !== undefined && work.strictModel);
-        const surroundings = this.surroundings(run, work, ownChat, promptChat(store, ownChat), gitDir, memory);
+        const surroundings = this.surroundings(
+            run,
+            work,
+            ownChat,
+            promptChat(store, ownChat),
+            gitDir,
+            memory,
+            mcpServers
+        );
         const composed = this.composeTurn(run, work, ownChat);
         const pendingAnswers = listPendingQuestionAnswers(store.db, runId).flatMap(item =>
             item.body.kind === 'question' && item.body.answer !== undefined ? [item.body] : []
