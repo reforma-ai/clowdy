@@ -3,7 +3,6 @@ import { describe, expect, it } from 'vitest';
 
 import { createTransport } from './config';
 import { FixtureTransport } from './fixtureTransport';
-import { HttpTransport } from './httpTransport';
 import { TestHttpTransport } from './testing';
 
 describe('HttpTransport.getHealth', () => {

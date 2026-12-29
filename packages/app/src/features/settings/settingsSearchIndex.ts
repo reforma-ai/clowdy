@@ -5,7 +5,6 @@ import { groupHelpEntries } from '../../hotkeys/helpEntries';
 import { shortcutEntries } from '../../shell/keymap';
 import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
 import { SOUND_OPTIONS } from '../notifications/notificationPreferences';
-import { thisComputerInSentence } from '../remote/remoteView';
 import { SIDE_PANEL_TAB_LABELS } from '../sidePanel/commands';
 import { colors, shapes } from '../sidePanel/mascotAppearance';
 import { PANEL_MEMORY_OPTIONS } from '../sidePanel/panelMemoryPreference';
@@ -987,8 +986,6 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'credits third party',
     },
 ];
-
-export const STATIC_SETTINGS_SEARCH_ENTRIES = STATIC_ENTRIES;
 
 export function buildDynamicSettingsEntries({
     agents,

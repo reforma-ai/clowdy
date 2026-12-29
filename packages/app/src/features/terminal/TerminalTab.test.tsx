@@ -14,7 +14,6 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { codeQuote } from '../chats/codeQuote';
-import { quoteIntoComposer } from '../chats/composerBridge';
 import { resolveCloseTarget } from '../sidePanel/closeTarget';
 import TerminalTab, { TerminalShell } from './TerminalTab';
 import { quoteButtonPlace, selectedBufferRows } from './terminalSelection';

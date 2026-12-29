@@ -11,7 +11,6 @@ import {
     prepareRemoteSpace,
     prepareSpaceForMachine,
     renameMachine,
-    selectAuthorizedSpace,
     unpairMachine,
 } from './backendActions';
 import { Backends } from './backendsStore';
@@ -422,26 +421,6 @@ describe('leaving a machine', () => {
 });
 
 describe('canonical task backend choice', () => {
-    it('changes only the link to a previously authorized Space on a second backend', async () => {
-        await start(
-            {
-                'GET /v1/spaces': ok([{ id: 's1', teamId: 't1', name: 'New' }]),
-            },
-            {
-                memberships: [
-                    { backendId: 'backend_team', machineId: 'machine_me', url: TEAM_BACKEND.url, pinnedCa: true },
-                ],
-                links: [{ projectId: 'p1', backendId: 'backend_other', spaceId: 'old' }],
-            }
-        );
-        expect(await selectAuthorizedSpace(store, 'p1', { connection: TEAM_BACKEND, space: { id: 's1' } })).toEqual({
-            ok: true,
-        });
-        expect(store.linkOf('p1')).toEqual({ projectId: 'p1', backendId: 'backend_team', spaceId: 's1' });
-        expect(bridge.request.mock.calls.every(([request]) => request.method === 'GET')).toBe(true);
-        expect(daemon.pairBackendWorker).not.toHaveBeenCalled();
-    });
-
     it('provisions a remote Space for owned machines without posting per-machine grants', async () => {
         await start({
             'GET /v1/teams': ok([

@@ -1,7 +1,6 @@
 import { TERMINAL_SUBPROTOCOL, tokenFromTerminalProtocols } from '@clowdy/protocol';
 import { describe, expect, it, vi } from 'vitest';
 
-import { HttpTransport } from './httpTransport';
 import {
     chunkInput,
     RECONNECT_MAX_MS,

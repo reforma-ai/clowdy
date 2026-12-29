@@ -1,4 +1,4 @@
-import { type ActorContext, getChatOwner } from '../actor';
+import { type ActorContext } from '../actor';
 import {
     countWorkflowCalls,
     countWorkflowCallsByOrigin,

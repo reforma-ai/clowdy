@@ -84,7 +84,6 @@ import { setComposerCollapsed, useComposerCollapsed } from './composerCollapse';
 import { createDocBox, shownDoc } from './composerDocBox';
 import {
     draftOf,
-    dropDraft,
     isDoc,
     messageOf,
     moveDraftToNote,

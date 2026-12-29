@@ -421,7 +421,6 @@ export const browserDesktopMessageSchema = z.discriminatedUnion('type', [
     browserResultMessageSchema,
     nativeComputerResultSchema,
 ]);
-export type BrowserDesktopMessage = z.infer<typeof browserDesktopMessageSchema>;
 
 /**
  * The errors of the contract, each one sentence with no stack, written for a model in the middle of a task. A ref is the number of a line of the page the

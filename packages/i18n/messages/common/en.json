@@ -134,7 +134,6 @@
     "common_inside_itself": "“{name}” can’t go inside itself",
     "common_already_exists": "“{name}” already exists",
     "common_today": "Today",
-    "common_yesterday": "Yesterday",
     "common_just_now": "Just now",
     "common_minutes_ago": "{count}m ago",
     "common_hours_ago": "{count}h ago",

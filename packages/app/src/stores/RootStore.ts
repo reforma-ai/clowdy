@@ -17,7 +17,6 @@ import {
     type CommandInput,
     type CommunicationStatus,
     type FeedStatus,
-    isUnknownRequest,
     isUnsupportedRefusal,
     type Transport,
     TransportError,
@@ -87,7 +86,7 @@ import {
     type UiOrderPreserveScope,
     UiStore,
 } from './UiStore';
-import { type WorkspaceBinding, workspaceBinding } from './WorkspaceBinding';
+import { workspaceBinding } from './WorkspaceBinding';
 
 import type {
     ActivityChat,
@@ -103,7 +102,6 @@ import type {
     BackendSpace,
     BackendSpaceEnsureResult,
     BackendSpaceOrderInput,
-    Chat,
     ChatId,
     ChatReadState,
     ChatReadUpdate,
@@ -2275,12 +2273,6 @@ export class RootStore {
 
     gitlabFor(transport?: Transport): GitLabStore {
         return (this.sessionForTransport(transport) ?? this.#unavailableSession).gitlab;
-    }
-
-    /** Returns the daemon home directory (`~`) for the target place's daemon. */
-    homeFor(target?: PlaceTransportTarget & { transport?: Transport }): string | undefined {
-        const transport = target?.transport ?? this.transportFor(target);
-        return homeFolder.forTransport(transport);
     }
 
     /** Retries connecting to a remembered remote/enrolled selection. */

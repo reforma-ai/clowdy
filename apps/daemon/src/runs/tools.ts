@@ -1,5 +1,4 @@
 import { deniedToolNames, resolveAutopilotPolicy } from '@clowdy/protocol';
-import { z } from 'zod';
 
 import { actingFor, getChatOwner, getRunOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, registerWorkerIdRemapHandler, workerStoreFor } from '../backend/client';
@@ -30,7 +29,7 @@ import type { TaskChannel } from '../engine/acp/catalog';
 import type { ToolDefinition } from '../engine/types';
 import type { ToolDeps } from './tool-kit';
 
-export { ASK_USER, isQuestionTool } from './run-tools';
+export { isQuestionTool } from './run-tools';
 
 export type { ToolDeps } from './tool-kit';
 

@@ -2,7 +2,7 @@ import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { PanelEmptyState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
-import { folderNames, isBusyRunStatus } from '@clowdy/protocol';
+import { isBusyRunStatus } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
@@ -25,7 +25,7 @@ import { spaceFolderSetupAccount } from '../spaceFolders/SpaceFolderSetup';
 import { spaceFolderConnection, spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { SpacePlacementState } from '../spaceFolders/SpacePlacementState';
 import { AgentList } from './AgentList';
-import { chatFolder, draftTarget, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
+import { chatFolder, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
 import { ChatDevice } from './ChatDevice';
 import { ChatFolder } from './ChatFolder';
 import { CheckoutOverview } from './CheckoutOverview';
@@ -39,7 +39,7 @@ import { spaceSwitcher } from './spaceSwitcherPreference';
 import { isTerminalStatus } from './syncingDevices';
 import { useSpaceBindingsData } from './useSpaceBindingsData';
 
-import type { FolderId, ProjectFolder } from '@clowdy/protocol';
+import type { FolderId } from '@clowdy/protocol';
 
 /**
  * Agents: the list of chats on the left, each with its threads below it, and beside it the selected one: a chat (a thread is one) with its
@@ -556,7 +556,6 @@ export function Screen() {
                 } as const)
               : undefined;
 
-    const devicesKnown = machineChoices.length > 0 || bindings.length > 0;
     const isBindingLoading = (binding: DaemonProjectBinding) =>
         binding.status === 'connecting' ||
         (binding.status === 'connected' && (!binding.state || binding.state.status === 'loading'));

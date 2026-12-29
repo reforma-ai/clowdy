@@ -33,7 +33,6 @@ import {
 } from '../../spaceFolders/SpaceFolders';
 import { type FolderClone, spaceClones } from '../../spaceFolders/spaceClones';
 import { openFolderSettings } from './FolderWorkspaceDialog';
-import styles from './ProjectDetail.module.css';
 import { addFolders, locateFolderByDialog, removeFolder, reorderSpaceFolders } from './projectActions';
 import { folderViews } from './projectView';
 import { mergeSpaceFolderRows } from './spaceFolderRows';

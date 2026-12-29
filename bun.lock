@@ -6,7 +6,6 @@
       "name": "clowdy",
       "dependencies": {
         "clsx": "^2.1.1",
-        "lodash": "^4.17.21",
         "mobx": "^7.0.3",
         "mobx-react-lite": "^5.0.3",
         "motion": "^13.4.0",
@@ -16,7 +15,6 @@
         "@babel/preset-typescript": "^7.25.0",
         "@biomejs/biome": "2.6.6",
         "@types/bun": "1.4.0",
-        "@types/lodash": "^4.17.7",
         "@types/node": "^24",
         "@types/react": "^19.2.18",
         "@types/react-dom": "^19.2.3",
@@ -61,7 +59,7 @@
     },
     "apps/desktop": {
       "name": "@clowdy/desktop",
-      "version": "0.1.13",
+      "version": "0.1.14",
       "dependencies": {
         "@clowdy/app": "workspace:*",
         "@clowdy/components": "workspace:*",
@@ -104,8 +102,6 @@
         "@clowdy/lib": "workspace:*",
         "@clowdy/protocol": "workspace:*",
         "@clowdy/styles": "workspace:*",
-        "@dicebear/core": "11.2.0",
-        "@dicebear/styles": "11.2.0",
         "mobx": "^7.0.3",
         "mobx-react-lite": "^5.0.3",
         "react": "^19.2.8",
@@ -165,9 +161,7 @@
         "@codemirror/language-data": "6.5.2",
         "@dnd-kit/react": "0.5.0",
         "@lezer/highlight": "1.2.5",
-        "@react-stately/utils": "^3.11.0",
         "@sanity/diff-match-patch": "3.2.1",
-        "@shikijs/types": "^4.6.0",
         "@tiptap/core": "3.32.2",
         "@tiptap/extension-bold": "3.32.2",
         "@tiptap/extension-bubble-menu": "3.32.2",
@@ -293,8 +287,6 @@
         "@clowdy/i18n": "workspace:*",
         "@clowdy/protocol": "workspace:*",
         "clsx": "^2.1.1",
-        "lodash": "^4.17.21",
-        "mobx": "^7.0.3",
       },
       "peerDependencies": {
         "react": "^19.2.8",
@@ -896,8 +888,6 @@
 
     "@react-dnd/shallowequal": ["@react-dnd/shallowequal@2.0.0", "", {}, "sha512-Pc/AFTdwZwEKJxFJvlxrSmGe/di+aAOBn60sremrpLo6VI/6cmiUYNNwlI5KNYttg7uypzA3ILPMPgxB2GYZEg=="],
 
-    "@react-stately/utils": ["@react-stately/utils@3.12.1", "", { "dependencies": { "@swc/helpers": "^0.5.0", "react-stately": "^3.46.0" }, "peerDependencies": { "react": "^16.8.0 || ^17.0.0-rc.1 || ^18.0.0 || ^19.0.0-rc.1", "react-dom": "^16.8.0 || ^17.0.0-rc.1 || ^18.0.0 || ^19.0.0-rc.1" } }, "sha512-NqKfzrknpfwiewx7R2vk1P+CneClInPDsIhw15+jOcUYSEfej0nta4cJywuKQJ2gsPwqX/ojDNixedCve9FWGw=="],
-
     "@react-types/shared": ["@react-types/shared@3.37.0", "", { "peerDependencies": { "react": "^16.8.0 || ^17.0.0-rc.1 || ^18.0.0 || ^19.0.0-rc.1" } }, "sha512-VNlZuifu4tHdxWPfHvoMfKsHA9kVTCGkduv5vKVTdinm8wHFJNhyVB5RzIMiRFj0q3RKoCbP68u2zaoBSiFueg=="],
 
     "@rolldown/binding-android-arm-eabi": ["@rolldown/binding-android-arm-eabi@1.2.19", "", { "os": "android", "cpu": "arm" }, "sha512-e+Ebe0WT+9tbXmNKPIiC8YrWAHYwug3m6i4p3rZGGulfZri1jtI4HslT+OZnFf/OIHowWF71DTlHwXBP2SiA7A=="],
@@ -1157,8 +1147,6 @@
     "@types/http-cache-semantics": ["@types/http-cache-semantics@4.2.0", "", {}, "sha512-L3LgimLHXtGkWikKnsPg0/VFx9OGZaC+eN1u4r+OB1XRqH3meBIAVC2zr1WdMH+RHmnRkqliQAOHNJ/E0j/e0Q=="],
 
     "@types/keyv": ["@types/keyv@3.1.4", "", { "dependencies": { "@types/node": "*" } }, "sha512-BQ5aZNSCpj7D6K2ksrRCTmKRLEpnPvWDiLPfoGyhZ++8YtiK9d/3DBKPJgry359X/P1PfruyYwvnvwFjuEiEIg=="],
-
-    "@types/lodash": ["@types/lodash@4.17.27", "", {}, "sha512-VenMRv/eKNrspX9v3H4dbmjsrnCOYdYBG3kxXKk3dG6X+urBGcj2Prww3xw1U5K4FV/mE4h5GbWd0szEKf+9ew=="],
 
     "@types/mdast": ["@types/mdast@4.0.4", "", { "dependencies": { "@types/unist": "*" } }, "sha512-kGaNbPh1k7AFzgpud/gMdvIm5xuECykRR+JnWKQno9TAXVa6WIVCGTPvYGekIDL4uwCZQSYbUxNBSb1aUo79oA=="],
 

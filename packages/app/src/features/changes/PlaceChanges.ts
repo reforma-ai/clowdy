@@ -1,4 +1,3 @@
-import * as m from '@clowdy/i18n/messages';
 import { errorMessage } from '@clowdy/lib';
 import { commitScope, DEFAULT_GIT_HISTORY_LIMIT, turnScopeTrees } from '@clowdy/protocol';
 import { makeAutoObservable, observable, runInAction } from 'mobx';

@@ -23,7 +23,7 @@ import { snapshotTree } from '../src/git/snapshot';
 import { checkRevision, viewedScopeKey } from '../src/git/viewed';
 import { cleanTempDirs, git, makeRepo, startHarness, tempDir } from './helpers';
 
-import type { GitChangedFile, GitChanges, GitScope, GitViewedMark } from '@clowdy/protocol';
+import type { GitChangedFile, GitChanges, GitViewedMark } from '@clowdy/protocol';
 import type { Place } from '../src/domain/places';
 import type { Harness } from './helpers';
 

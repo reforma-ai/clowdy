@@ -12,12 +12,7 @@ import {
 import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { isDraftSending, pendingDraftSend } from '../features/chats/draftSending';
 import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
-import {
-    hasAnnotationDraftContent,
-    hasDeviceDraftContent,
-    type NewChatDraftSync,
-    NewChatDrafts,
-} from './NewChatDrafts';
+import { hasAnnotationDraftContent, type NewChatDraftSync, NewChatDrafts } from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
 import { TaskComposerDraft } from './TaskComposerDraft';
 import { type RevealTasks, revealTask } from './taskReveal';
@@ -1347,10 +1342,6 @@ export class ProjectUi {
 
     get draftHasAnnotations(): boolean {
         return Boolean(this.draftId && hasAnnotationDraftContent(this.newChatDrafts.get(this.draftId)));
-    }
-
-    get draftDeviceHasContent(): boolean {
-        return Boolean(this.draftId && hasDeviceDraftContent(this.newChatDrafts.get(this.draftId)));
     }
 
     /**

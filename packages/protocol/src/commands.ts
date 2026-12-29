@@ -304,7 +304,6 @@ export const delegationAgentContextSchema = z
         mcpServers: z.array(z.string().regex(MCP_SERVER_NAME)).max(100).optional(),
     })
     .strict();
-export type DelegationAgentContext = z.infer<typeof delegationAgentContextSchema>;
 /** Legacy context choices by agent id (`claude`, `codex`); an agent not named keeps its own configuration. */
 export const delegationContextSchema = z
     .record(z.string().regex(/^[a-z0-9][a-z0-9-]{0,31}$/), delegationAgentContextSchema)

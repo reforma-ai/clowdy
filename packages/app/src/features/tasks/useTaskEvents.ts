@@ -48,8 +48,8 @@ export function useTaskEvents(taskId: TaskId): TaskEventsState {
     const revision = directRevision + observedRevision;
 
     useEffect(() => {
-        const readDetail = transport.getTaskDetail;
-        if (project.source || typeof readDetail !== 'function') return;
+        const readDetail = transport.getTaskDetail?.bind(transport);
+        if (project.source || !readDetail) return;
 
         let isCurrent = true;
         const timer = setTimeout(

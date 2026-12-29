@@ -11,7 +11,7 @@ import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, toolDeps, wai
 
 import type { Chat } from '@clowdy/protocol';
 import type { EngineEvent } from '../src/engine/types';
-import type { Harness, Script, Turn } from './helpers';
+import type { Harness, Turn } from './helpers';
 
 afterAll(cleanTempDirs);
 

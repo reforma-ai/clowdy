@@ -60,11 +60,6 @@ interface Refusal {
     message: string;
 }
 
-/** A launch file's problem as a row's description: a phrase that explains what is wrong is read whole, so it wraps in place of being cut short. */
-export function wrapped(note: string): ReactNode {
-    return <span className={styles.wrapped}>{note}</span>;
-}
-
 interface RecentPagesProps {
     pages: readonly RecentPage[];
     open: (url: string) => void;

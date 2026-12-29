@@ -5,7 +5,6 @@ import {
     backgroundItemText,
     canStopAlone,
     drawnRows,
-    MAX_AGENT_ROWS,
     openBackground,
     runningAgents,
     stripRows,
@@ -13,7 +12,7 @@ import {
     unlistedBackground,
 } from './runningAgentRows';
 
-import type { BackgroundItem, Chat, Run, RunStatus } from '@clowdy/protocol';
+import type { Chat, Run, RunStatus } from '@clowdy/protocol';
 
 const run = (id: string, status: RunStatus, rest: Partial<Run> = {}): Run => ({
     id,

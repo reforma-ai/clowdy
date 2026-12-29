@@ -16,7 +16,6 @@ import type { RendererCell, RendererCellResult, RequestTiming } from './transpor
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const control = (path: string, body?: unknown) =>
     fetch(path, body === undefined ? {} : { method: 'POST', body: JSON.stringify(body) }).then(r => r.json());
-const MIB = 1024 * 1024;
 
 async function runCell(cell: RendererCell): Promise<RendererCellResult> {
     const random = createRandom(cell.seed);

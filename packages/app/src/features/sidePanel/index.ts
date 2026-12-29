@@ -1,5 +1,5 @@
 export { ActivePlaceProvider } from './ActivePlaceProvider';
-export { resolveCloseTarget, useCloseTarget } from './closeTarget';
+export { resolveCloseTarget } from './closeTarget';
 export {
     SIDE_PANEL_COMMAND,
     SIDE_PANEL_EXPAND_COMMAND,

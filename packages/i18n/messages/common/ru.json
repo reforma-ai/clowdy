@@ -136,7 +136,6 @@
     "common_inside_itself": "Нельзя поместить «{name}» внутрь себя",
     "common_already_exists": "«{name}» уже существует",
     "common_today": "Сегодня",
-    "common_yesterday": "Вчера",
     "common_just_now": "Только что",
     "common_minutes_ago": "{count} мин назад",
     "common_hours_ago": "{count} ч назад",

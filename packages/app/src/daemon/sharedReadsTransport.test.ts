@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 
-import { HttpTransport } from './httpTransport';
 import { TestHttpTransport } from './testing';
 import { TransportError } from './transport';
 

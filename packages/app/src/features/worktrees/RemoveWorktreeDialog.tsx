@@ -9,7 +9,7 @@ import { AttentionCircle, Trash } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { type Chat, isTerminalRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { type ReactNode, useEffect, useId, useRef, useState } from 'react';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { PathText } from '../../shared/PathText';
 import { worktreeLabel } from '../agents/workspaceChoice';

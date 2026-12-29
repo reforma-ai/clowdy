@@ -14,7 +14,7 @@ import { announceGitHubChanged } from '../../github/announce';
 import { GitHubApi } from '../../github/api';
 import { GitHubGitTransport } from '../../github/gitTransport';
 import { GitHubRepositoryModes } from '../../github/repositoryModes';
-import { ProvisionError, toProvisionError, WorkspaceProvisioner } from '../../workspace-provisioning';
+import { toProvisionError, WorkspaceProvisioner } from '../../workspace-provisioning';
 import { isEmptyFolder } from './folderSetup';
 
 import type { GitHubRepo } from '@clowdy/protocol';

@@ -1,31 +1,4 @@
 /**
- * Checks if target is a DOM element
- */
-export function isElement(target: any): target is Element {
-    if (!target || typeof target !== 'object') {
-        return false;
-    }
-
-    return (target as Element).nodeType != null;
-}
-
-/**
- * Get relative cursor position relative to element
- */
-export function getRelativeCursorPos(
-    element: Element,
-    event: Pick<MouseEvent, 'clientX' | 'clientY'>,
-    scale = 1
-): { x: number; y: number } {
-    const rect = element.getBoundingClientRect();
-
-    const x = (event.clientX - rect.left) / scale;
-    const y = (event.clientY - rect.top) / scale;
-
-    return { x, y };
-}
-
-/**
  * Check if element is scrollable
  */
 export function isScrollable(el: Element): boolean {
@@ -79,35 +52,6 @@ export function scrollParent(node: Element | null): Element {
     }
 
     return doc.scrollingElement ?? rootEl;
-}
-
-/**
- * Get rects and bounds of any element (HTML, SVG, Text)
- * @param element - Any DOM element (HTMLElement, SVGElement, Text)
- * @param range - Range (optional, useful for reusing range)
- * @returns Rects and bounds of the element
- */
-export function getElementRects(
-    element: Element | Text,
-    range = document.createRange()
-): { rects: DOMRect[]; bounds: DOMRect } {
-    // For text nodes, use range to get accurate text rects
-    if (element.nodeType === Node.TEXT_NODE) {
-        range.selectNodeContents(element);
-
-        return {
-            rects: Array.from(range.getClientRects()).map(rect => rect.toJSON()),
-            bounds: range.getBoundingClientRect().toJSON(),
-        };
-    }
-
-    // For regular elements, use getBoundingClientRect and getClientRects
-    const elementNode = element as Element;
-
-    return {
-        rects: Array.from(elementNode.getClientRects()).map(rect => rect.toJSON()),
-        bounds: elementNode.getBoundingClientRect().toJSON(),
-    };
 }
 
 /**

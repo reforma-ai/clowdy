@@ -2,7 +2,6 @@ import { existsSync } from 'node:fs';
 import { isAbsolute } from 'node:path';
 import {
     delegationProfiles,
-    deniedToolNames,
     isTerminalRunStatus,
     mainFolder,
     mergeContext,
@@ -18,7 +17,6 @@ import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import {
     type DelegationSnapshot,
     delegatedSnapshot,
-    getDelegationSnapshot,
     readBranchPrefix,
     readDelegation,
     readRoleCatalog,

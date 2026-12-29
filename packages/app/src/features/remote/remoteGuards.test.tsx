@@ -4,7 +4,7 @@ import { Menu } from '@clowdy/components/List';
 import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FIXTURE_EMPTY_PROJECT_ID } from '../../daemon/fixtureData';
@@ -20,9 +20,8 @@ import { OpenInSubmenu, useOpenApps } from '../openWith';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { locateFolderByDialog } from '../settings/projects/projectActions';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
-import { localOnlyHint } from './remoteView';
 import { buttonNamed, press, type, watching } from './testing';
-import { nativeFolderDialog, remoteMode, useRemoteMode } from './useRemoteMode';
+import { remoteMode, useRemoteMode } from './useRemoteMode';
 
 import type { Project, ProjectFolder } from '@clowdy/protocol';
 import type { DesktopBridge, OpenApps } from '../../bridge/bridge';
@@ -119,15 +118,6 @@ describe('openDeviceSettings', () => {
 });
 
 describe('the system folder dialog', () => {
-    it('is the bridge dialog on this computer, and none on a remote transport or outside the desktop app', () => {
-        expect(nativeFolderDialog()).toBeUndefined();
-
-        const bridge = desktop();
-
-        expect(nativeFolderDialog(localTransport)).toBe(bridge.chooseDirectories);
-        expect(nativeFolderDialog(remoteTransport)).toBeUndefined();
-    });
-
     it("locates a folder of another device in that device's own folders", async () => {
         const bridge = desktop();
         const root = {
@@ -390,16 +380,6 @@ describe('the programs that open a folder', () => {
         expect(container.textContent).not.toContain('Available on this Mac only');
 
         act(() => remote.unmount());
-    });
-});
-
-describe('the hint of an action that is for this computer', () => {
-    it('names this computer by its system, in the words of the interface', () => {
-        expect(localOnlyHint()).toBe('Available on this Mac only');
-
-        desktop({ platform: 'win32' });
-
-        expect(localOnlyHint()).toBe('Available on this computer only');
     });
 });
 

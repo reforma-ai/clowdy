@@ -71,16 +71,6 @@ const choose = async (group: string, label: string) => {
     );
 };
 
-/** The choice of a stacked menu: its label and its description are one option, so it is found by the label it starts with. */
-const choosePreset = async (group: string, label: string) => {
-    await press(select(group));
-    await press(
-        [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(item =>
-            item.textContent?.startsWith(label)
-        )!
-    );
-};
-
 function reset() {
     busyEnter.setMode('steer');
     for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');

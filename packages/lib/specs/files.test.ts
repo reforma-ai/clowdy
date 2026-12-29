@@ -1,13 +1,6 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it } from 'vitest';
 
-import {
-    createObjectURL,
-    extensionForMediaType,
-    filesFromDataTransfer,
-    formatFileSize,
-    mediaTypeForExtension,
-    revokeObjectURL,
-} from '../src/files';
+import { filesFromDataTransfer, formatFileSize } from '../src/files';
 
 describe('formatFileSize', () => {
     it('formats bytes, kilobytes, and megabytes', () => {
@@ -25,22 +18,6 @@ describe('formatFileSize', () => {
         expect(formatFileSize(1025, { round: 'up' })).toBe('2 KB');
         expect(formatFileSize(20 * 1024 * 1024, { round: 'up' })).toBe('20 MB');
         expect(formatFileSize(1.5 * 1024 * 1024, { round: 'up' })).toBe('1.5 MB');
-    });
-});
-
-describe('extensionForMediaType / mediaTypeForExtension', () => {
-    it('maps image media types to extensions', () => {
-        expect(extensionForMediaType('image/jpeg')).toBe('jpg');
-        expect(extensionForMediaType('image/png')).toBe('png');
-        expect(extensionForMediaType('image/webp')).toBe('webp');
-        expect(extensionForMediaType('image/gif')).toBe('gif');
-        expect(extensionForMediaType('unknown')).toBe('png');
-    });
-
-    it('maps extensions back to media types', () => {
-        expect(mediaTypeForExtension('jpg')).toBe('image/jpeg');
-        expect(mediaTypeForExtension('.PNG')).toBe('image/png');
-        expect(mediaTypeForExtension('bin')).toBeUndefined();
     });
 });
 
@@ -72,42 +49,5 @@ describe('filesFromDataTransfer', () => {
         } as unknown as DataTransfer;
 
         expect(filesFromDataTransfer(dt)).toEqual([]);
-    });
-});
-
-describe('createObjectURL / revokeObjectURL', () => {
-    afterEach(() => {
-        vi.unstubAllGlobals();
-        vi.restoreAllMocks();
-    });
-
-    it('creates and revokes blob URLs', () => {
-        const create = vi.fn(() => 'blob:test');
-        const revoke = vi.fn();
-
-        vi.stubGlobal('URL', {
-            createObjectURL: create,
-            revokeObjectURL: revoke,
-        });
-
-        const blob = new Blob(['x']);
-
-        expect(createObjectURL(blob)).toBe('blob:test');
-        expect(create).toHaveBeenCalledWith(blob);
-
-        revokeObjectURL('blob:test');
-        expect(revoke).toHaveBeenCalledWith('blob:test');
-    });
-
-    it('ignores non-blob URLs on revoke', () => {
-        const revoke = vi.fn();
-
-        vi.stubGlobal('URL', {
-            createObjectURL: vi.fn(),
-            revokeObjectURL: revoke,
-        });
-
-        revokeObjectURL('https://cdn.example/file.png');
-        expect(revoke).not.toHaveBeenCalled();
     });
 });

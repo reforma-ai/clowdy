@@ -223,13 +223,6 @@ export async function mergeBaseOf(
     return withMergeBase(base);
 }
 
-/** A read of git that must have an answer to go on: where git said nothing, it did not answer. */
-function required<T>(value: T | undefined): T {
-    if (value === undefined) throw unavailable('git did not answer');
-
-    return value;
-}
-
 /** Log format carrying hash, author name/email, timestamp, subject, and body. */
 export const GIT_COMMIT_DETAIL_FORMAT = '%H%x1f%an%x1f%ae%x1f%ct%x1f%s%x1f%b';
 

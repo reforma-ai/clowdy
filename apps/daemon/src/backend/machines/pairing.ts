@@ -1,28 +1,18 @@
 import { randomBytes } from 'node:crypto';
 import { BACKEND_MACHINE_PLATFORMS } from '@clowdy/protocol';
 
-import { normalizeVerificationCode, verificationCode } from '../auth';
 import { BackendClientTrust } from '../clientTrust';
 import { digest } from '../crypto';
 import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { nameOf } from '../names';
-import {
-    dropMachineCredentials,
-    findActiveMachine,
-    printable,
-    requireClientUserId,
-    requireUsableMachine,
-} from './access';
-import { buildMachineView } from './lifecycle';
+import { dropMachineCredentials, printable, requireClientUserId } from './access';
 
 import type {
-    BackendControllerPairing,
     BackendCredential,
     BackendId,
     BackendMachine,
     BackendMachinePlatform,
-    BackendMachineView,
     BackendPairing,
     BackendPrincipal,
 } from '@clowdy/protocol';
@@ -148,111 +138,4 @@ export async function redeemMachinePairing(
         machine: { id: machineId, name, ownerUserId: owner, platform, arch },
         credential,
     };
-}
-
-/** Owner only: enable controller approval and return a short-lived XXXX-XXXX code for another signed-in device. */
-export async function createMachineControllerPairing(
-    tx: BackendTransaction,
-    ctx: MachinePolicyContext,
-    actor: BackendPrincipal,
-    machineId: string
-): Promise<BackendControllerPairing> {
-    await ctx.cleanup(tx);
-    await requireUsableMachine(tx, ctx.store, actor, machineId);
-    const code = verificationCode();
-    const normalized = normalizeVerificationCode(code)!;
-    const expiresAt = Date.now() + PAIRING_TTL;
-    await tx.execute('UPDATE machines SET "controllerRequired"=1 WHERE id=$1', [machineId]);
-    await tx.execute('DELETE FROM controller_pairings WHERE "machineId"=$1', [machineId]);
-    await tx.execute('INSERT INTO controller_pairings VALUES ($1,$2,$3)', [digest(normalized), machineId, expiresAt]);
-    return { code, expiresAt };
-}
-
-/** Any signed-in client: redeem a controller pairing code so this credential can control that machine. */
-export async function redeemMachineControllerPairing(
-    tx: BackendTransaction,
-    ctx: MachinePolicyContext,
-    actor: BackendPrincipal,
-    credentialId: string | null,
-    body: Record<string, unknown>,
-    online: (machineId: string) => boolean
-): Promise<{
-    machine: BackendMachineView;
-}> {
-    const userId = requireClientUserId(ctx.store, actor);
-    if (!credentialId) throw new BackendError('forbidden', 'A signed-in client session is required');
-    const invalidCode = 'The pairing code is invalid or expired. Get a new code from the device you want to control.';
-    const normalized = normalizeVerificationCode(body.code);
-    if (!normalized) throw new BackendError('invalid', invalidCode);
-    const name = nameOf(body.name as string);
-    if (!BACKEND_MACHINE_PLATFORMS.includes(body.platform as BackendMachinePlatform))
-        throw new BackendError('invalid', 'The platform must be linux, darwin or windows');
-    const platform = body.platform as BackendMachinePlatform;
-    const now = Date.now();
-    const pairing = await queryOne<{ machineId: string }>(
-        tx,
-        'SELECT "machineId" FROM controller_pairings WHERE hash=$1 AND "expiresAt">=$2',
-        [digest(normalized), now]
-    );
-    if (!pairing) throw new BackendError('invalid', invalidCode);
-    const machine = await findActiveMachine(tx, pairing.machineId);
-    if (!machine || !(await ctx.store.isActiveUser(tx, machine.ownerUserId)))
-        throw new BackendError('invalid', invalidCode);
-    await tx.execute('DELETE FROM controller_pairings WHERE hash=$1', [digest(normalized)]);
-    const existing = await queryOne<{ id: string }>(
-        tx,
-        'SELECT id FROM machine_controllers WHERE "machineId"=$1 AND "credentialId"=$2 AND "revokedAt" IS NULL',
-        [machine.id, credentialId]
-    );
-    const controllerId = existing?.id ?? crypto.randomUUID();
-    if (existing) {
-        await tx.execute('UPDATE machine_controllers SET name=$1, platform=$2, "lastSeenAt"=$3 WHERE id=$4', [
-            name,
-            platform,
-            now,
-            controllerId,
-        ]);
-    } else {
-        await tx.execute('INSERT INTO machine_controllers VALUES ($1,$2,$3,$4,$5,$6,$7,$8,NULL)', [
-            controllerId,
-            machine.id,
-            credentialId,
-            userId,
-            name,
-            platform,
-            now,
-            now,
-        ]);
-    }
-    await ctx.store.audit(tx, actor, 'machine.controller-paired', null, userId, {
-        machineId: machine.id,
-        controllerId,
-        name,
-        platform,
-    });
-    const current = (await findActiveMachine(tx, machine.id)) as MachineRow;
-    return { machine: await buildMachineView(tx, ctx, current, userId, online(current.id), credentialId) };
-}
-
-/** Owner only: revoke one approved controller device. */
-export async function revokeMachineController(
-    tx: BackendTransaction,
-    ctx: MachinePolicyContext,
-    actor: BackendPrincipal,
-    machineId: string,
-    controllerId: unknown
-): Promise<void> {
-    await requireUsableMachine(tx, ctx.store, actor, machineId);
-    const id = printable(controllerId, 'controllerId');
-    const row = await queryOne<{ id: string; userId: string }>(
-        tx,
-        'SELECT id, "userId" FROM machine_controllers WHERE id=$1 AND "machineId"=$2 AND "revokedAt" IS NULL',
-        [id, machineId]
-    );
-    if (!row) return;
-    await tx.execute('UPDATE machine_controllers SET "revokedAt"=$1 WHERE id=$2', [Date.now(), id]);
-    await ctx.store.audit(tx, actor, 'machine.controller-revoked', null, row.userId, {
-        machineId,
-        controllerId: id,
-    });
 }

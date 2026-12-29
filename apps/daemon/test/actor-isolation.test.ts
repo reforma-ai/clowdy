@@ -16,7 +16,6 @@ import { createRoutes } from '../src/http/routes';
 import { serverRoutes } from '../src/http/servers';
 import { eventStream } from '../src/http/sse';
 import { terminalRoutes } from '../src/http/terminals';
-import { newId } from '../src/ids';
 import { coordinationTools } from '../src/runs/coordination-tools';
 import { prepareFork } from '../src/runs/fork';
 import { ServerService } from '../src/servers/service';

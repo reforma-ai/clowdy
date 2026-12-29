@@ -12,7 +12,6 @@ import {
     PAGE_EXTENSIONS,
     VIDEO_EXTENSIONS,
 } from '@clowdy/constants';
-import escapeRegExp from 'lodash/escapeRegExp';
 
 export const pathSep = /[/\\]/;
 
@@ -46,12 +45,6 @@ export function basename(filePath: string, ext?: string): string {
     return name;
 }
 
-export function extname(filePath: string): string {
-    const m = filePath.match(/\.[^.]+$/);
-
-    return m ? m[0] : '';
-}
-
 export function dirname(filePath: string): string {
     const d = filePath.replace(/[/\\][^/\\]*$/, '');
 
@@ -60,23 +53,6 @@ export function dirname(filePath: string): string {
 
 export function splitPath(filePath: string): string[] {
     return filePath.split(pathSep).filter(Boolean);
-}
-
-/**
- * Replace the home folder with `~` wherever a path in `text` starts with it, with either separator.
- * A name character on either side means another folder (`/var/root`, `/Users/anna`) and stays.
- * A blank home or a filesystem root leaves `text` as is: it would rewrite every path.
- */
-export function replaceHomeDir(text: string, home: string): string {
-    const root = home.trim().replace(/[/\\]+$/, '');
-
-    if (!root || /^[a-z]:$/i.test(root)) {
-        return text;
-    }
-
-    const pattern = root.split(pathSep).map(escapeRegExp).join('[/\\\\]');
-
-    return text.replace(new RegExp(`(?<![\\w.-])${pattern}(?![\\w.-])`, 'g'), '~');
 }
 
 /** Join `fromFile`'s directory with a relative specifier (`./x`, `../y`). */
@@ -100,25 +76,6 @@ export function resolveRelativeImport(fromFile: string, specifier: string): stri
     }
 
     return out.join('/');
-}
-
-/**
- * Import specifier → workspace-relative module path (no extension probing).
- * - `./x` / `../x` — relative to `fromFile`
- * - `@/x` / `~/x` — project root (Clowdy/Next `@/*` → `./*`; `~/` same for imports)
- * - `/x` — strip leading slashes
- * - otherwise — as-is (e.g. already workspace-relative LOCAL sources)
- */
-export function resolveImportSpecifier(fromFile: string, specifier: string): string {
-    if (specifier.startsWith('.')) {
-        return resolveRelativeImport(fromFile, specifier);
-    }
-
-    if (specifier.startsWith('@/') || specifier.startsWith('~/')) {
-        return specifier.slice(2);
-    }
-
-    return specifier.replace(/^\/+/, '');
 }
 
 /**
