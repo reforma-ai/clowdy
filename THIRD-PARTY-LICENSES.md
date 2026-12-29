@@ -196,7 +196,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-543 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+541 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -285,7 +285,6 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@react-dnd/asap` | 4.0.1 | MIT | Copyright 2009–2014 Contributors. All rights reserved. | https://github.com/react-dnd/react-dnd |
 | `@react-dnd/invariant` | 2.0.0 | MIT | Copyright (c) 2013-present, Facebook, Inc. | https://github.com/react-dnd/invariant |
 | `@react-dnd/shallowequal` | 2.0.0 | MIT | Copyright (c) 2017 Alberto Leal \<mailforalberto@gmail.com\> (github.com/dashed) | https://github.com/react-dnd/shallowequal |
-| `@react-stately/utils` | 3.12.1 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum |
 | `@react-types/shared` | 3.37.0 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum |
 | `@sanity/diff-match-patch` | 3.2.1 | Apache-2.0 | Copyright (c) Google Inc. † | https://github.com/sanity-io/diff-match-patch |
 | `@shikijs/core` | 4.6.0 | MIT | Copyright (c) 2021 Pine Wu<br>Copyright (c) 2023 Anthony Fu \<https://github.com/antfu\> | https://github.com/shikijs/shiki |
@@ -544,7 +543,6 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `layout-base` | 2.0.1 | MIT | Copyright (c) 2019 iVis@Bilkent | https://github.com/iVis-at-Bilkent/layout-base |
 | `lazy-val` | 1.0.5 | MIT | Copyright (c) Vladimir Krivosheev † | https://github.com/develar/lazy-val |
 | `linkifyjs` | 4.4.0 | MIT | Copyright (c) 2024 Nick Frasser | https://github.com/nfrasser/linkifyjs |
-| `lodash` | 4.18.1 | MIT | Copyright OpenJS Foundation and other contributors \<https://openjsf.org/\> | https://github.com/lodash/lodash |
 | `lodash-es` | 4.18.1 | MIT | Copyright OpenJS Foundation and other contributors \<https://openjsf.org/\> | https://github.com/lodash/lodash |
 | `lodash.escaperegexp` | 4.1.2 | MIT | Copyright jQuery Foundation and other contributors \<https://jquery.org/\> | https://github.com/lodash/lodash |
 | `lodash.isequal` | 4.5.0 | MIT | Copyright JS Foundation and other contributors \<https://js.foundation/\> | https://github.com/lodash/lodash |
@@ -2583,7 +2581,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### MIT (lodash, lodash-es, lodash.escaperegexp, lodash.isequal)
+### MIT (lodash-es, lodash.escaperegexp, lodash.isequal)
 
 ```text
 [The copyright notice of each package is in the table above]
