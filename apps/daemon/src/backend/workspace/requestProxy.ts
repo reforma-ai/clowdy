@@ -324,7 +324,11 @@ export class TunnelRequestProxy {
                         peer,
                         policy
                     );
-                    return (await this.host.store.access.spacesOf(tx, access.userId)).map(space => space.id);
+                    const spaces = await this.host.store.access.spacesOf(tx, access.userId);
+                    const usableTeams = new Set(access.usableTeamIds === 'all' ? [] : access.usableTeamIds);
+                    return spaces
+                        .filter(space => access.access === 'owner' || usableTeams.has(space.teamId))
+                        .map(space => space.id);
                 });
                 if (this.validationEpoch === validationEpoch) pending.lastValidatedAt = Date.now();
                 if (

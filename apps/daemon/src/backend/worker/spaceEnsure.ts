@@ -252,11 +252,7 @@ export class WorkerSpaceEnsurer {
                     ? async () => {
                           throw new Error('Team repository must be provisioned through scoped Git access');
                       }
-                    : payload.owner !== true
-                      ? async () => {
-                            throw new Error('Only the machine owner can clone unmapped folders with personal Git');
-                        }
-                      : undefined;
+                    : undefined;
             const unifiedClone = async (cwd: string, url: string, destination: string): Promise<void> => {
                 try {
                     await cloneWithFallbacks({

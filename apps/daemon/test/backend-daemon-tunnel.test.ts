@@ -1,5 +1,5 @@
 import { afterAll, afterEach, expect, spyOn, test } from 'bun:test';
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { INTERACTIVE_SUBPROTOCOL, INTERACTIVE_VERSION } from '@clowdy/protocol';
 
@@ -901,7 +901,7 @@ test.each([
     }
 });
 
-test('WorkerSpaceEnsurer records folder_links for provisioned checkouts and isolates concurrent owner vs non-owner calls', async () => {
+test('WorkerSpaceEnsurer isolates a scoped team Git failure from concurrent owner provisioning', async () => {
     const f = await fixture();
     const { WorkerSpaceEnsurer } = await import('../src/backend/worker/spaceEnsure');
     const { WorkerSpaceFolders } = await import('../src/backend/worker/spaceFolders');
@@ -916,7 +916,7 @@ test('WorkerSpaceEnsurer records folder_links for provisioned checkouts and isol
         new WorkerSpaceFolders(f.h.daemon.services, ws, { home: f.h.daemon.services.config.dataDir })
     );
 
-    // Concurrent non-owner failure must not reject owner's concurrent ensure with a mapped folder, and vice versa.
+    // Team Git must be provisioned through its scoped channel before ensure and must not reject a concurrent owner ensure.
     const existing = join(f.h.daemon.services.config.projectsDir, 'mapped-owner');
     mkdirSync(existing, { recursive: true });
     ws.mapFolder(f.backendId, f.space.id, 'fld_mapped', existing);
@@ -925,6 +925,7 @@ test('WorkerSpaceEnsurer records folder_links for provisioned checkouts and isol
             spaceId: f.space.id,
             spaceName: 'Space',
             folders: [{ id: 'fld_unmapped', name: 'Unmapped', git: { url: 'https://github.com/org/private.git' } }],
+            gitIdentities: { fld_unmapped: 'team' },
             owner: false,
         }),
         ensurer.ensure(membership, {
@@ -940,6 +941,46 @@ test('WorkerSpaceEnsurer records folder_links for provisioned checkouts and isol
     expect(links.some(l => l.folderId === 'fld_mapped' && realpathSync(l.rootPath) === realpathSync(existing))).toBe(
         true
     );
+});
+
+test('WorkerSpaceEnsurer lets members clone into managed storage without placing owner checkouts', async () => {
+    const f = await fixture();
+    const { WorkerSpaceEnsurer } = await import('../src/backend/worker/spaceEnsure');
+    const { WorkerSpaceFolders } = await import('../src/backend/worker/spaceFolders');
+    const { workerStoreFor } = await import('../src/backend/client');
+    const ws = workerStoreFor(f.h.daemon.services.config.dataDir);
+    const membership = ws.membership(f.backendId)!;
+    const managed = realpathSync(tempDir('shared-member-managed'));
+    const remote = makeRepo(tempDir('shared-member-remote'));
+    const address = 'https://shared-clone.example.test/repository.git';
+    const folders = new WorkerSpaceFolders(f.h.daemon.services, ws, { home: f.h.daemon.services.config.dataDir });
+    const place = spyOn(folders, 'placeForRun');
+    // Route a valid remote address to a real local repository so this clone has no external dependency.
+    const environment = spyOn(f.h.daemon.services.gitClone.environment, 'of').mockResolvedValue({
+        ...(process.env as Record<string, string>),
+        GIT_CONFIG_COUNT: '1',
+        GIT_CONFIG_KEY_0: `url.${remote}.insteadOf`,
+        GIT_CONFIG_VALUE_0: address,
+    });
+    try {
+        const result = await new WorkerSpaceEnsurer(f.h.daemon.services, ws, managed, folders).ensure(membership, {
+            spaceId: f.space.id,
+            spaceName: 'Shared clone',
+            folders: [{ id: 'fld_member_clone', name: 'Member clone', git: { url: address } }],
+            gitIdentities: { fld_member_clone: 'personal' },
+            owner: false,
+        });
+        const link = ws.folderLinks(f.backendId, f.space.id).find(folder => folder.folderId === 'fld_member_clone')!;
+        expect(result.folders).toEqual([
+            { id: expect.any(String), backendFolderId: 'fld_member_clone', name: 'Member clone' },
+        ]);
+        expect(link.rootPath.startsWith(managed + '/')).toBe(true);
+        expect(readFileSync(join(link.rootPath, 'README.md'), 'utf8')).toBe('# Test\n');
+        expect(place).not.toHaveBeenCalled();
+    } finally {
+        environment.mockRestore();
+        place.mockRestore();
+    }
 });
 
 test('DR1: project.add with backend succeeds over HTTP only for the carrying backend and an accessible Space, and emits project.spaceLink.changed', async () => {

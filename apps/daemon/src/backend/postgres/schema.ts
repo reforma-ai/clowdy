@@ -58,6 +58,45 @@ CREATE TABLE IF NOT EXISTS "space_folder_addresses" (
 );
 `;
 
+const POSTGRES_ORGANIZATION_RESOURCE_ACCESS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS "organization_resource_access" (
+    "teamId" TEXT COLLATE "C" NOT NULL REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "resourceType" TEXT COLLATE "C" NOT NULL CHECK("resourceType" IN ('machine')),
+    "resourceId" TEXT COLLATE "C" NOT NULL,
+    "mode" TEXT COLLATE "C" NOT NULL CHECK("mode" IN ('owner','admins','all','selected')),
+    "updatedAt" BIGINT NOT NULL,
+    PRIMARY KEY("teamId", "resourceType", "resourceId")
+);
+CREATE INDEX IF NOT EXISTS "organization_resource_access_resource" ON "organization_resource_access"("resourceType", "resourceId");
+CREATE TABLE IF NOT EXISTS "organization_resource_members" (
+    "teamId" TEXT COLLATE "C" NOT NULL,
+    "resourceType" TEXT COLLATE "C" NOT NULL CHECK("resourceType" IN ('machine')),
+    "resourceId" TEXT COLLATE "C" NOT NULL,
+    "userId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    PRIMARY KEY("teamId", "resourceType", "resourceId", "userId"),
+    FOREIGN KEY("teamId", "resourceType", "resourceId") REFERENCES "organization_resource_access"("teamId", "resourceType", "resourceId") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE
+);
+CREATE INDEX IF NOT EXISTS "organization_resource_members_user" ON "organization_resource_members"("teamId", "userId");
+CREATE TABLE IF NOT EXISTS "organization_resource_epochs" (
+    "teamId" TEXT COLLATE "C" NOT NULL,
+    "resourceType" TEXT COLLATE "C" NOT NULL CHECK("resourceType" IN ('machine')),
+    "resourceId" TEXT COLLATE "C" NOT NULL,
+    "epoch" BIGINT NOT NULL,
+    PRIMARY KEY("teamId", "resourceType", "resourceId")
+);
+`;
+
+const POSTGRES_USER_MACHINE_PREFERENCES_SCHEMA = `
+CREATE TABLE IF NOT EXISTS "user_machine_preferences" (
+    "userId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "machineId" TEXT COLLATE "C" NOT NULL REFERENCES "machines"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "enabled" BIGINT NOT NULL DEFAULT 1 CHECK("enabled" IN (0, 1)),
+    "updatedAt" BIGINT NOT NULL,
+    PRIMARY KEY("userId", "machineId")
+);
+CREATE INDEX IF NOT EXISTS "user_machine_preferences_machine" ON "user_machine_preferences"("machineId");
+`;
+
 const TASK_INDEX_SCHEMA = `
 CREATE INDEX IF NOT EXISTS "space_folders_space" ON "space_folders"("spaceId");
 CREATE INDEX IF NOT EXISTS "spaces_team" ON "spaces"("teamId");
@@ -822,11 +861,13 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_TASK_EVENTS_SCHEMA);
     await sql.unsafe(TASK_INDEX_SCHEMA);
     await sql.unsafe(POSTGRES_FOLDER_ADDRESSES_SCHEMA);
+    await sql.unsafe(POSTGRES_ORGANIZATION_RESOURCE_ACCESS_SCHEMA);
+    await sql.unsafe(POSTGRES_USER_MACHINE_PREFERENCES_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (42)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (43)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -987,7 +1028,15 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=42;`);
                 current = '42';
             }
-            if (current !== '42') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '42') {
+                await tx.unsafe(POSTGRES_ORGANIZATION_RESOURCE_ACCESS_SCHEMA);
+                await tx.unsafe(POSTGRES_USER_MACHINE_PREFERENCES_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43));
+                    UPDATE "clowdy_postgres_schema" SET "version"=43;`);
+                current = '43';
+            }
+            if (current !== '43') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

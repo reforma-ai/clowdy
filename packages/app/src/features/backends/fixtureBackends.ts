@@ -22,7 +22,7 @@ import type { BackendConnection, BackendRequest, BackendResponse, BackendsBridge
 /** A development page (`?fixtures`) has backends in memory: Clowdy Cloud signed out, and a team's with machines in each state. With `&signedOut` nobody is signed in anywhere. */
 
 const NOW = Date.now();
-const TEAM: BackendTeam = { id: 'team_design', name: 'Design team' };
+const TEAM: BackendTeam = { id: 'team_design', name: 'Design team', role: 'admin' };
 const SPACES: BackendSpace[] = [{ id: 'space_site', teamId: TEAM.id, name: 'Website' }];
 const MACHINES: BackendMachineView[] = [
     {
@@ -34,6 +34,10 @@ const MACHINES: BackendMachineView[] = [
         capabilities: null,
         online: true,
         lastSeenAt: NOW,
+        ownerName: 'Max',
+        workspace: { access: 'owner' },
+        controllerRequired: true,
+        organizationShares: [{ teamId: TEAM.id, mode: 'all', userIds: [], canUse: true, canManage: true }],
     },
     {
         id: 'machine_linux',
@@ -498,7 +502,7 @@ function fixtureMemory(connectionId: string) {
     };
 }
 
-const ME: BackendConnection['user'] = { id: 'user_max', name: 'Max' };
+const ME: NonNullable<BackendConnection['user']> = { id: 'user_max', name: 'Max' };
 
 export function fixtureBackends(search = ''): BackendsBridge {
     const memories = new Map<string, ReturnType<typeof fixtureMemory>>();
@@ -561,6 +565,58 @@ export function fixtureBackends(search = ''): BackendsBridge {
             };
             preferences.set(connectionId, next);
             return answer(structuredClone(next));
+        }
+        if (method === 'GET' && path === '/v1/directory')
+            return answer({
+                account: ME,
+                organizations: [{ ...TEAM, shortId: 'design', personal: false }],
+                spaces: SPACES,
+            });
+        if (method === 'GET' && path.startsWith('/v1/invitations?')) return answer([]);
+        if (method === 'GET' && path.startsWith('/v1/members?'))
+            return answer({
+                users: [
+                    { ...ME, disabled: false },
+                    { id: 'user_anna', name: 'Anna', disabled: false },
+                ],
+                memberships: [
+                    { teamId: TEAM.id, userId: ME.id, role: 'admin', spaceAccess: 'all' },
+                    { teamId: TEAM.id, userId: 'user_anna', role: 'member', spaceAccess: 'all' },
+                ],
+            });
+        if (method === 'GET' && path === `/v1/organizations/${TEAM.id}/machines`)
+            return answer(
+                MACHINES.filter(machine => machine.organizationShares?.some(share => share.teamId === TEAM.id)).map(
+                    machine => ({
+                        ...machine,
+                        share: machine.organizationShares!.find(share => share.teamId === TEAM.id)!,
+                    })
+                )
+            );
+        const accessMatch = /^\/v1\/organizations\/([^/]+)\/resources\/machine\/([^/]+)\/access$/.exec(path);
+        if (accessMatch) {
+            const teamId = decodeURIComponent(accessMatch[1]!);
+            const target = MACHINES.find(machine => machine.id === decodeURIComponent(accessMatch[2]!));
+            if (!target) return { ok: false, status: 404, error: 'not_found' };
+            if (method === 'DELETE') {
+                target.organizationShares = target.organizationShares?.filter(share => share.teamId !== teamId);
+                return answer({ ok: true });
+            }
+            if (method === 'PUT') {
+                const input = body as { mode: 'owner' | 'admins' | 'all' | 'selected'; userIds?: string[] };
+                target.organizationShares = [
+                    ...(target.organizationShares ?? []).filter(share => share.teamId !== teamId),
+                    { teamId, mode: input.mode, userIds: input.userIds ?? [], canUse: true, canManage: true },
+                ];
+            }
+            const share = target.organizationShares?.find(item => item.teamId === teamId);
+            return answer({ ...share, resourceType: 'machine', resourceId: target.id, updatedAt: NOW });
+        }
+        const preferenceMatch = /^\/v1\/machines\/([^/]+)\/account-preference$/.exec(path);
+        if (method === 'PUT' && preferenceMatch) {
+            const target = MACHINES.find(machine => machine.id === decodeURIComponent(preferenceMatch[1]!));
+            if (target) target.accountEnabled = (body as { enabled: boolean }).enabled;
+            return answer({ enabled: target?.accountEnabled });
         }
         if (method === 'GET' && path === '/v1/machines') return answer(MACHINES);
         if (method === 'GET' && path === '/v1/teams') return answer([TEAM]);

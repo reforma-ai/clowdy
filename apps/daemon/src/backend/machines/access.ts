@@ -39,7 +39,7 @@ export async function findActiveMachine(tx: BackendTransaction, machineId: strin
     return await queryOne<MachineRow>(tx, 'SELECT * FROM machines WHERE id=$1 AND "revokedAt" IS NULL', [machineId]);
 }
 
-/** Owner-only machine visibility, independently of remote client trust. */
+/** Machine usage, independently of remote client trust and administrative management. */
 export async function canUseMachine(
     tx: BackendTransaction,
     store: BackendStore,
@@ -47,7 +47,44 @@ export async function canUseMachine(
     userId: string
 ): Promise<boolean> {
     // A machine acts for its owner: a disabled owner's machine serves nobody until the account is enabled again.
-    return machine.ownerUserId === userId && (await store.isActiveUser(tx, machine.ownerUserId));
+    if (!(await store.isActiveUser(tx, machine.ownerUserId))) return false;
+    const teams = await usableMachineTeamIds(tx, store, machine, userId);
+    return teams === 'all' || teams.length > 0;
+}
+
+/** Organization boundaries for shared usage. Owners can use all of their accessible Spaces. */
+export async function usableMachineTeamIds(
+    tx: BackendTransaction,
+    store: BackendStore,
+    machine: MachineRow,
+    userId: string
+): Promise<'all' | string[]> {
+    if (machine.ownerUserId === userId) return 'all';
+    const teams: string[] = [];
+    if (!(await store.isActiveUser(tx, machine.ownerUserId))) return teams;
+    for (const share of await store.resourceAccess.listSharesForResource(tx, 'machine', machine.id)) {
+        if (
+            await store.resourceAccess.canUseResource(
+                tx,
+                share.teamId,
+                'machine',
+                machine.id,
+                userId,
+                machine.ownerUserId
+            )
+        )
+            teams.push(share.teamId);
+    }
+    return teams.sort();
+}
+
+export async function canManageMachineInTeam(
+    tx: BackendTransaction,
+    store: BackendStore,
+    teamId: string,
+    userId: string
+): Promise<boolean> {
+    return store.access.isAdmin(tx, teamId, userId);
 }
 
 export function requireClientUserId(store: BackendStore, actor: BackendPrincipal): string {
@@ -55,7 +92,7 @@ export function requireClientUserId(store: BackendStore, actor: BackendPrincipal
     return actor.userId;
 }
 
-/** A machine the client owns; any other answers `not_found`, so its existence is not disclosed. */
+/** A machine the client can use; any other answers `not_found`, so its existence is not disclosed. */
 export async function requireUsableMachine(
     tx: BackendTransaction,
     store: BackendStore,
@@ -84,7 +121,8 @@ export async function requireOwnedMachine(
         return machine;
     }
     await ctx.cleanup(tx);
-    const { machine } = await requireUsableMachine(tx, ctx.store, actor, machineId);
+    const { machine, userId } = await requireUsableMachine(tx, ctx.store, actor, machineId);
+    if (machine.ownerUserId !== userId) throw new BackendError('not_found', 'Machine not found');
     return machine;
 }
 

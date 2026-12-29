@@ -945,7 +945,7 @@ describe('Machines page', () => {
         expect(container.querySelector('[role="listitem"] [aria-label="clowdy-linux-2"]')).toBeNull();
     });
 
-    it('hides the actions menu for machines owned by another user, including approved controllers', async () => {
+    it('hides devices owned by another user, including approved controllers', async () => {
         const sharedController = machine({
             id: 'machine_shared',
             name: 'Teammate box',
@@ -957,14 +957,23 @@ describe('Machines page', () => {
         });
         await draw(
             [CLOUD_IN],
-            [MINE, sharedController],
+            [
+                MINE,
+                sharedController,
+                {
+                    ...sharedController,
+                    id: 'member_device',
+                    name: 'Member device',
+                    workspace: { access: 'member' },
+                    usableTeamIds: ['team_a'],
+                },
+            ],
             [{ backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false }]
         );
 
         const row = container.querySelector<HTMLElement>('[role="listitem"] [aria-label="Teammate box"]')!;
-        expect(row).not.toBeNull();
-        expect(buttonNamed(row, 'Teammate box actions')).toBeUndefined();
-        expect(buttonNamed(row, m.common_rename())).toBeUndefined();
+        expect(row).toBeNull();
+        expect(container.querySelector('[aria-label="Member device"]')).toBeNull();
     });
 
     it('lets the owner rename a paired remote machine and handles validation, pending state, and errors', async () => {
@@ -2253,7 +2262,9 @@ describe('Machines page', () => {
 
         const rowNames = () =>
             [
-                ...container.querySelectorAll<HTMLElement>('[role="list"] [role="listitem"] [aria-label]:not(button)'),
+                ...container.querySelectorAll<HTMLElement>(
+                    '[role="list"] [role="listitem"] [aria-label]:not(button):not(input)'
+                ),
             ].map(el => el.getAttribute('aria-label'));
         expect(rowNames()).toEqual(['Docker 1', 'Macbook Pro', 'Docker 2']);
         expect(container.querySelectorAll('[role="listitem"] [data-alignment="top"]').length).toBe(3);
@@ -2364,7 +2375,9 @@ describe('Machines page', () => {
 
         const rowNames = () =>
             [
-                ...container.querySelectorAll<HTMLElement>('[role="list"] [role="listitem"] [aria-label]:not(button)'),
+                ...container.querySelectorAll<HTMLElement>(
+                    '[role="list"] [role="listitem"] [aria-label]:not(button):not(input)'
+                ),
             ].map(el => el.getAttribute('aria-label'));
         expect(rowNames()).toEqual(['Docker 2', 'Docker 1']);
 
@@ -2374,5 +2387,99 @@ describe('Machines page', () => {
 
         expect(rowNames()).toEqual(['Docker 1', 'Docker 2']);
         expect(deviceOrder.order).toEqual(['machine_docker_1', 'ssh:env_2']);
+    });
+    it('keeps an owned device in Settings when account usage is disabled', async () => {
+        let enabled = true;
+        await draw([CLOUD_IN], [MINE, OTHER], [], {
+            'GET /v1/machines': () => ok([MINE, { ...OTHER, accountEnabled: enabled }]),
+            'PUT /v1/machines/machine_other/account-preference': request => {
+                enabled = (request.body as { enabled: boolean }).enabled;
+                return ok({ enabled });
+            },
+        });
+        const toggle = () =>
+            container.querySelector<HTMLInputElement>(
+                `input[aria-label="${m.device_sharing_use_device({ device: OTHER.name })}"]`
+            )!;
+        expect(toggle().checked).toBe(true);
+        await act(async () => toggle().click());
+        await settle();
+        expect(enabled).toBe(false);
+        expect(toggle().checked).toBe(false);
+        expect(container.querySelector('[aria-label="Build box"]')).not.toBeNull();
+    });
+
+    it('lets a device owner detach an existing share after losing organization administration', async () => {
+        const owned = {
+            ...OTHER,
+            organizationShares: [
+                { teamId: 'team_a', mode: 'owner' as const, userIds: [], canUse: true, canManage: false },
+            ],
+        };
+        let attached = true;
+        await draw([CLOUD_IN], [MINE, owned], [], {
+            'GET /v1/machines': () =>
+                ok([MINE, { ...owned, organizationShares: attached ? owned.organizationShares : [] }]),
+            'DELETE /v1/organizations/team_a/resources/machine/machine_other/access': () => {
+                attached = false;
+                return ok({ ok: true });
+            },
+        });
+        await press(buttonNamed(container, m.device_sharing_organizations()));
+        await settle();
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(buttonNamed(dialog, m.org_devices_access())).toBeUndefined();
+        const detach = [...dialog.querySelectorAll<HTMLButtonElement>('button')].find(button =>
+            button.textContent?.includes(m.resource_access_detach())
+        )!;
+        await press(detach);
+        await settle();
+        await press(detach);
+        await settle();
+        expect(attached).toBe(false);
+        expect(
+            store()
+                .directories.get(CLOUD_IN.id)
+                ?.machines.find(item => item.id === OTHER.id)?.organizationShares
+        ).toEqual([]);
+    });
+    it('attaches an owned device to an administered organization with owner-only access', async () => {
+        let attached = false;
+        const share = { teamId: 'team_a', mode: 'owner' as const, userIds: [], canUse: true, canManage: true };
+        await draw([CLOUD_IN, TEAM_BACKEND], [OTHER], [], {
+            'GET /v1/directory': ok({
+                account: CLOUD_IN.user,
+                organizations: [
+                    { id: 'personal', shortId: 'person', name: 'Personal', personal: true, role: 'admin' },
+                    { id: 'team_a', shortId: 'teamaa', name: 'Team A', role: 'admin' },
+                    { id: 'team_b', shortId: 'teambb', name: 'Team B', role: 'member' },
+                ],
+                spaces: [],
+            }),
+            'GET /v1/machines': () => ok([{ ...OTHER, organizationShares: attached ? [share] : [] }]),
+            'PUT /v1/organizations/team_a/resources/machine/machine_other/access': request => {
+                expect(request.body).toEqual({ mode: 'owner' });
+                attached = true;
+                return ok({ ...share, resourceType: 'machine', resourceId: OTHER.id, updatedAt: 1 });
+            },
+        });
+        daemon.transport.getPowerSettings = vi.fn(async () => ({ sleepMode: 'while-working' as const }));
+        const rootStore = new RootStore(daemon.transport, { backends: store() });
+        await act(async () =>
+            root.render(
+                <RootStoreProvider value={rootStore}>
+                    <MachinesPage />
+                </RootStoreProvider>
+            )
+        );
+        await settle();
+        await press(buttonNamed(container, m.device_sharing_organizations()));
+        await settle();
+        const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog.querySelectorAll('input[type="checkbox"]')).toHaveLength(1);
+        await act(async () => dialog.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+        await settle();
+        expect(attached).toBe(true);
+        expect(buttonNamed(dialog, m.org_devices_access())).toBeDefined();
     });
 });

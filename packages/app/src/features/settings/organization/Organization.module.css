@@ -88,3 +88,21 @@
     gap: var(--spacing-md);
     align-items: flex-start;
 }
+
+.deviceList {
+    --clowdy-listbox-item-padding: 0;
+    --clowdy-listbox-gap: 0;
+}
+
+.deviceMetadata,
+.deviceActions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.deviceActions {
+    justify-content: flex-end;
+    gap: var(--spacing-md);
+}

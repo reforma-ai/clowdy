@@ -14,6 +14,7 @@ import { useRootStore } from '../../../stores';
 import { keyOf } from '../../backends/sharedSpaceDirectory';
 import { openCreateOrganizationDialog } from './createOrganization';
 import styles from './Organization.module.css';
+import { OrganizationDevices } from './OrganizationDevices';
 import { OrganizationPeople } from './OrganizationPeople';
 
 import type { BackendSpace } from '@clowdy/protocol';
@@ -101,6 +102,14 @@ export const OrganizationPage = observer(function OrganizationPage({
                                 </SettingsLayout.Section>
                             )}
                             <OrganizationSpaces spaces={spaces} canManage={isAdmin} />
+                            {!organization.personal && (
+                                <OrganizationDevices
+                                    key={`devices:${organization.id}`}
+                                    teamId={organization.id}
+                                    organizationName={organization.name}
+                                    isAdmin={isAdmin}
+                                />
+                            )}
                         </>
                     )}
                 </SettingsLayout.Page>

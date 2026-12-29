@@ -1,6 +1,7 @@
 import { clientIdentity, clientTrustEpoch } from '../clientTrust';
 import { type BackendTransaction } from '../database';
 import { BackendError } from '../errors';
+import { findActiveMachine, usableMachineTeamIds } from '../machines/access';
 
 import type { BackendWorkspaceLiveOperation } from '@clowdy/protocol';
 import type { ServerWebSocket } from 'bun';
@@ -44,7 +45,20 @@ async function computeWorkspaceEpochs(
           ])
         : null;
     const trust = await clientTrustEpoch(tx, userId, credentialId);
-    return JSON.stringify([owner, controller, trust], (_, value) =>
+    const resources = await store.resourceAccess.resourceEpochsFor(tx, 'machine', machineId);
+    const memberships = [];
+    if (userId !== ownerUserId) {
+        const machine = await findActiveMachine(tx, machineId);
+        const teams = machine ? await usableMachineTeamIds(tx, store, machine, userId) : [];
+        for (const teamId of teams === 'all' ? [] : teams) {
+            memberships.push({
+                teamId,
+                membership: await store.access.membership(tx, teamId, userId),
+                spaceIds: [...(await store.access.spaceIdsIn(tx, teamId, userId))].sort(),
+            });
+        }
+    }
+    return JSON.stringify([owner, controller, trust, resources, memberships], (_, value) =>
         typeof value === 'bigint' ? value.toString() : value
     );
 }

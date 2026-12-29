@@ -398,6 +398,14 @@ export class Backends {
         this.directories.set(connection.id, { ...known, machines });
     }
 
+    /** Applies a confirmed account preference before the directory refresh returns. */
+    setMachineAccountEnabled(connection: BackendConnection, machineId: string, enabled: boolean): void {
+        if (!this.#stillServes(connection)) return;
+        this.#directoryReads.set(connection.id, (this.#directoryReads.get(connection.id) ?? 0) + 1);
+        const machine = this.directories.get(connection.id)?.machines.find(machine => machine.id === machineId);
+        if (machine) this.updateMachine(connection, { ...machine, accountEnabled: enabled });
+    }
+
     /** Reads this computer's memberships and the machines of every connected backend. */
     async refresh(): Promise<void> {
         await Promise.all([

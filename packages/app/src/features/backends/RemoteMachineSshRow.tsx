@@ -34,6 +34,7 @@ import {
 } from './ServerAutoUpdateMenu';
 
 import type { BackendMachineView } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 import type { BackendConnection } from '../../bridge/backends';
 import type { RemoteBridge, RemoteEnvironment, RemoteStatus } from '../../bridge/remote';
 
@@ -54,6 +55,7 @@ export interface RemoteMachineSshRowProps {
     environment: RemoteEnvironment;
     status: RemoteStatus;
     paired?: PairedSshMachine;
+    trailingActions?: ReactNode;
     cloudUpdate?: ServerUpdateRequest;
     cloudAutoUpdate?: ServerAutoUpdateRequest;
     cloudAutoUpdateKey?: string;
@@ -110,6 +112,7 @@ function RemoveMachineModal({
     bridge: RemoteBridge;
     environment: RemoteEnvironment;
     paired?: PairedSshMachine;
+    trailingActions?: ReactNode;
     unpairTargets?: readonly PairedMachineRef[];
     canUninstall: boolean;
     onRemoved: () => void;
@@ -203,6 +206,7 @@ export function RemoteMachineSshRow({
     environment,
     status,
     paired,
+    trailingActions,
     cloudAutoUpdate,
     cloudUpdate,
     cloudAutoUpdateKey,
@@ -580,6 +584,7 @@ export function RemoteMachineSshRow({
                     >
                         {badge.label}
                     </Chip>
+                    {trailingActions}
                     {paired?.needsCode && onConfirmClient && (
                         <Button
                             variant="bordered"

@@ -12,7 +12,10 @@ import { isConnected, membershipOn } from './backendsView';
 import type {
     BackendMachinePlatform,
     BackendMachineView,
+    BackendOrganizationMachineView,
     BackendPairing,
+    BackendResourceAccess,
+    BackendResourceAccessInput,
     BackendSpace,
     BackendTeam,
 } from '@clowdy/protocol';
@@ -464,6 +467,97 @@ export function disableRemoteControl(
     machine: Pick<BackendMachineView, 'id'>
 ) {
     return setRemoteControl(store, connection, machine.id, false);
+}
+
+const resourceAccessPath = (teamId: string, resourceType: string, resourceId: string) =>
+    `/v1/organizations/${encodeURIComponent(teamId)}/resources/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}/access`;
+
+/** Reads usage access for an organization resource. */
+export async function getResourceAccess(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    resourceType: string,
+    resourceId: string
+): Promise<BackendResourceAccess> {
+    assertCurrentConnection(store, connection);
+    const access = await store.request<BackendResourceAccess>(
+        connection.id,
+        'GET',
+        resourceAccessPath(teamId, resourceType, resourceId)
+    );
+    assertCurrentConnection(store, connection);
+    return access;
+}
+
+/** Attaches an organization resource or updates its usage access. */
+export async function setResourceAccess(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    resourceType: string,
+    resourceId: string,
+    input: BackendResourceAccessInput
+): Promise<BackendResourceAccess> {
+    assertCurrentConnection(store, connection);
+    const access = await store.request<BackendResourceAccess>(
+        connection.id,
+        'PUT',
+        resourceAccessPath(teamId, resourceType, resourceId),
+        input
+    );
+    assertCurrentConnection(store, connection);
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+    return access;
+}
+
+/** Detaches a resource from an organization without removing the resource itself. */
+export async function removeResourceAccess(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    resourceType: string,
+    resourceId: string
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    await store.request(connection.id, 'DELETE', resourceAccessPath(teamId, resourceType, resourceId));
+    assertCurrentConnection(store, connection);
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+}
+
+/** Lists the devices visible to the account in one organization. */
+export async function listOrganizationMachines(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string
+): Promise<BackendOrganizationMachineView[]> {
+    assertCurrentConnection(store, connection);
+    const machines = await store.request<BackendOrganizationMachineView[]>(
+        connection.id,
+        'GET',
+        `/v1/organizations/${encodeURIComponent(teamId)}/machines`
+    );
+    assertCurrentConnection(store, connection);
+    return machines;
+}
+
+/** Changes whether this account uses a device, independently of organization sharing. */
+export async function setAccountMachinePreference(
+    store: Backends,
+    connection: BackendConnection,
+    machineId: string,
+    enabled: boolean
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    await store.request(connection.id, 'PUT', `/v1/machines/${encodeURIComponent(machineId)}/account-preference`, {
+        enabled,
+    });
+    assertCurrentConnection(store, connection);
+    store.setMachineAccountEnabled(connection, machineId, enabled);
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
 }
 
 /** Redeems a XXXX-XXXX pairing code from another computer so this device can control it. */

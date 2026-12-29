@@ -9,6 +9,7 @@ import {
     emptyBodySchema,
     issueInvitationSchema,
     parseJson,
+    resourceAccessInputSchema,
     revokeInvitationSchema,
     roleSchema,
     safeNonNegativeInt,
@@ -96,8 +97,19 @@ const patchSpaceSchema = z.strictObject({
 });
 
 export function organizationsAndSpacesRoutes(services: BackendRouteServices): RouteEntry[] {
-    const { store, publicAccounts, publicAuth, github, idempotency, invitations, profiles, settings, memory } =
-        services;
+    const {
+        store,
+        publicAccounts,
+        publicAuth,
+        github,
+        idempotency,
+        invitations,
+        profiles,
+        settings,
+        memory,
+        tunnel,
+        hub,
+    } = services;
 
     /** The memory routes of one scope: a Space's notes (its ID is the first parameter) or the caller's personal notes. */
     const memoryRoutes = (prefix: string, spaceOf: (params: string[]) => string | null): RouteEntry[] => {
@@ -307,6 +319,57 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
         ],
         [
             'GET',
+            /^\/v1\/organizations\/([^/]+)\/machines$/,
+            ({ tx, actor, machines, credentialId, params: [teamId] }) =>
+                machines.listOrganization(tx, actor, teamId!, hub.online, credentialId),
+        ],
+        [
+            'GET',
+            /^\/v1\/organizations\/([^/]+)\/resources\/([^/]+)\/([^/]+)\/access$/,
+            ({ tx, actor, params: [teamId, resourceType, resourceId] }) =>
+                store.resourceAccess.getAccess(tx, actor, teamId!, resourceType!, resourceId!),
+        ],
+        [
+            'PUT',
+            /^\/v1\/organizations\/([^/]+)\/resources\/([^/]+)\/([^/]+)\/access$/,
+            async ({ tx, actor, params: [teamId, resourceType, resourceId], body }) => {
+                await store.assertTeamAdmin(tx, actor, teamId!);
+                const input = parseJson(body, resourceAccessInputSchema);
+                const access = await store.resourceAccess.setAccess(
+                    tx,
+                    actor,
+                    teamId!,
+                    resourceType!,
+                    resourceId!,
+                    input
+                );
+                if (resourceType === 'machine') {
+                    return new AfterBackendCommit(async () => {
+                        await tunnel.sweep();
+                        await hub.flush(resourceId!);
+                        return access;
+                    });
+                }
+                return access;
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/organizations\/([^/]+)\/resources\/([^/]+)\/([^/]+)\/access$/,
+            async ({ tx, actor, params: [teamId, resourceType, resourceId] }) => {
+                await store.resourceAccess.removeAccess(tx, actor, teamId!, resourceType!, resourceId!);
+                if (resourceType === 'machine') {
+                    return new AfterBackendCommit(async () => {
+                        await tunnel.sweep();
+                        await hub.flush(resourceId!);
+                        return { ok: true };
+                    });
+                }
+                return { ok: true };
+            },
+        ],
+        [
+            'GET',
             /^\/v1\/directory$/,
             async ({ tx, actor }) => {
                 if (actor.kind !== 'client') throw new BackendError('forbidden');
@@ -406,7 +469,10 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 if (typeof body.teamId === 'string') await store.assertTeamAdmin(tx, actor, body.teamId);
                 const { teamId, userId, membership } = parseJson(body, setMemberSchema);
                 await store.setMembership(tx, actor, teamId, userId, membership);
-                return { ok: true };
+                return new AfterBackendCommit(async () => {
+                    await tunnel.sweep();
+                    return { ok: true };
+                });
             },
         ],
         [
@@ -433,7 +499,10 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                               ...(parsed.spaceIds !== undefined && { spaceIds: parsed.spaceIds }),
                           }
                 );
-                return { ok: true };
+                return new AfterBackendCommit(async () => {
+                    await tunnel.sweep();
+                    return { ok: true };
+                });
             },
         ],
         [

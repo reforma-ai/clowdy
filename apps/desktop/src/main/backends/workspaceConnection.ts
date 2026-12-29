@@ -63,11 +63,18 @@ export interface WorkspaceSelection {
 
 export type WorkspaceConnectionStatus = BackendWorkspaceStatus;
 
+export interface WorkspaceResolveContext {
+    recheck?: boolean;
+}
+
 /** Main-only dependency: resolves the selected saved account and its current credential, never renderer input. */
 export interface WorkspaceConnectionOptions {
     selection: WorkspaceSelection;
     requiredOperations?: readonly string[];
-    resolve: (selection: Readonly<WorkspaceSelection>) => Promise<BackendTarget | undefined>;
+    resolve: (
+        selection: Readonly<WorkspaceSelection>,
+        context?: WorkspaceResolveContext
+    ) => Promise<BackendTarget | undefined>;
     /** Optional pooled backend caller (e.g. BackendPool background lane); defaults to standalone `callBackend`. */
     probeBackend?: (target: BackendTarget, call: BackendCall) => Promise<BackendResponse>;
     /** Optional live direct loopback SSH tunnel to the same machine's daemon (preferred over backend relay). */
@@ -80,6 +87,12 @@ export interface WorkspaceConnectionOptions {
     commandBodyReadTimeoutMs?: number;
     /** Optional cap on concurrent pending command body reads (defaults to 64). */
     maxPendingCommandReads?: number;
+    /** Delay before confirming a single failed health probe on a connected target (defaults to 400 ms). */
+    confirmDelayMs?: number;
+    /** Interval between periodic steady-state health rechecks (defaults to 10 s). */
+    recheckIntervalMs?: number;
+    /** Interval between upstream WebSocket ping heartbeats on relayed sockets (defaults to 25 s). */
+    upstreamPingIntervalMs?: number;
     status?: (status: WorkspaceConnectionStatus) => void;
 }
 
@@ -98,6 +111,10 @@ type TargetProbeOutcome =
           capabilities?: WorkspaceCapabilities;
           operations: readonly string[];
           changed: boolean;
+      }
+    | {
+          kind: 'inconclusive';
+          target: BackendTarget;
       }
     | {
           kind: 'unavailable';
@@ -127,6 +144,8 @@ interface PinnedTurn {
 const ID = /^[A-Za-z0-9_-]{1,200}$/;
 const FS_WATCH_SUBPROTOCOL = 'clowdy.fs-watch.v1';
 const RECHECK_MS = 10_000;
+const CONFIRM_DELAY_MS = 400;
+const UPSTREAM_PING_INTERVAL_MS = 25_000;
 const OFFLINE_RETRY_BASE_MS = 1_000;
 const OFFLINE_RETRY_MAX_MS = 30_000;
 const MAX_TARGET_PERSISTENT_STREAMS = 16;
@@ -146,6 +165,8 @@ const POSITIVE_ATTEMPT = /^[1-9]\d{0,2}$/;
 const isLoopbackHost = (host: string) => host === 'localhost' || host === '[::1]' || /^127(\.\d{1,3}){3}$/.test(host);
 const sameDirect = (a: DaemonAddress | undefined, b: DaemonAddress | undefined): boolean =>
     a?.url === b?.url && a?.token === b?.token;
+const isTransientResolveError = (error: unknown): boolean =>
+    typeof error === 'object' && error !== null && (error as { transient?: unknown }).transient === true;
 
 function sameTurn(a: RemoteBrowserTurn, b: RemoteBrowserTurn): boolean {
     if (a.type !== b.type || a.requestId !== b.requestId || a.chatId !== b.chatId) return false;
@@ -239,6 +260,7 @@ export class WorkspaceConnection {
     #pendingCommandBytes = 0;
     #timer?: ReturnType<typeof setTimeout>;
     #offlineAttempts = 0;
+    #targetOfflineFailures = 0;
     #stopped = false;
     #directRefreshQueued = false;
     #opening?: Promise<void>;
@@ -426,8 +448,11 @@ export class WorkspaceConnection {
     async #probeTarget(existingTarget?: BackendTarget): Promise<TargetProbeOutcome> {
         let current: BackendTarget | undefined;
         try {
-            current = await this.options.resolve(this.#selection);
-        } catch {
+            current = await this.options.resolve(this.#selection, existingTarget ? { recheck: true } : undefined);
+        } catch (error) {
+            if (existingTarget && isTransientResolveError(error)) {
+                return { kind: 'inconclusive', target: existingTarget };
+            }
             return { kind: 'unavailable', reason: 'offline' };
         }
         if (this.#stopped) return { kind: 'unavailable', reason: 'offline' };
@@ -470,6 +495,9 @@ export class WorkspaceConnection {
             return { kind: 'unavailable', reason: 'offline' };
         }
         if (!result.ok) {
+            if (existingTarget && (result.status === 429 || (result.status === 0 && result.error === 'busy'))) {
+                return { kind: 'inconclusive', target: existingTarget };
+            }
             return {
                 kind: 'unavailable',
                 reason: [401, 403, 404].includes(result.status)
@@ -507,23 +535,41 @@ export class WorkspaceConnection {
 
         // Access revocation or machine removal on the backend fails closed across all routes.
         if (targetOutcome.kind === 'unavailable' && targetOutcome.reason === 'revoked') {
+            this.#targetOfflineFailures = 0;
             this.#lose('revoked');
             return;
         }
 
-        const targetHealthy = targetOutcome.kind === 'ok';
+        // Only two consecutive offline probes drop an active Cloud route; an inconclusive probe clears the streak and backs off to the normal recheck interval.
+        let effectiveTargetOutcome = targetOutcome;
+        let confirmPending = false;
+        if (
+            prevTarget !== undefined &&
+            targetOutcome.kind === 'unavailable' &&
+            targetOutcome.reason === 'offline' &&
+            this.#targetOfflineFailures === 0
+        ) {
+            this.#targetOfflineFailures = 1;
+            effectiveTargetOutcome = { kind: 'inconclusive', target: prevTarget };
+            confirmPending = true;
+        } else {
+            this.#targetOfflineFailures = 0;
+        }
+
         const directHealthy = nextDirect !== undefined;
 
-        if (!targetHealthy && !directHealthy) {
-            if (targetOutcome.reason === 'incompatible') this.#capabilities = targetOutcome.capabilities;
-            this.#lose(targetOutcome.reason);
+        if (effectiveTargetOutcome.kind === 'unavailable' && !directHealthy) {
+            if (effectiveTargetOutcome.reason === 'incompatible') {
+                this.#capabilities = effectiveTargetOutcome.capabilities;
+            }
+            this.#lose(effectiveTargetOutcome.reason);
             return;
         }
 
         // Only abort streams whose own upstream route became unavailable or changed address.
-        if (!targetHealthy) {
+        if (effectiveTargetOutcome.kind === 'unavailable') {
             if (prevTarget) this.#abortStreams('target');
-        } else if (prevTarget && prevTarget.url !== targetOutcome.target.url) {
+        } else if (prevTarget && prevTarget.url !== effectiveTargetOutcome.target.url) {
             this.#abortStreams('target');
         }
 
@@ -537,13 +583,16 @@ export class WorkspaceConnection {
                 .filter(operation => this.#target && this.#capabilities?.operations.includes(operation))
                 .join();
         const before = offered();
-        if (targetHealthy) {
-            this.#target = targetOutcome.target;
-            this.#capabilities = targetOutcome.capabilities;
-            this.#operations = new Set(targetOutcome.operations);
+        if (effectiveTargetOutcome.kind === 'ok') {
+            this.#target = effectiveTargetOutcome.target;
+            this.#capabilities = effectiveTargetOutcome.capabilities;
+            this.#operations = new Set(effectiveTargetOutcome.operations);
+        } else if (effectiveTargetOutcome.kind === 'inconclusive') {
+            this.#target = effectiveTargetOutcome.target;
         } else {
             this.#target = undefined;
-            this.#capabilities = targetOutcome.reason === 'incompatible' ? targetOutcome.capabilities : undefined;
+            this.#capabilities =
+                effectiveTargetOutcome.reason === 'incompatible' ? effectiveTargetOutcome.capabilities : undefined;
             this.#operations = new Set();
         }
         if (nextDirect && !sameDirect(this.#lastDirect, nextDirect)) {
@@ -555,7 +604,7 @@ export class WorkspaceConnection {
         if (this.#status !== 'connected' || before !== offered()) {
             this.#set('connected');
         }
-        this.#schedule();
+        this.#schedule(confirmPending ? (this.options.confirmDelayMs ?? CONFIRM_DELAY_MS) : undefined);
     }
 
     async #open(): Promise<void> {
@@ -584,13 +633,16 @@ export class WorkspaceConnection {
         return this.#maintenance;
     }
 
-    #schedule(): void {
+    #schedule(overrideDelayMs?: number): void {
         clearTimeout(this.#timer);
         if (this.#stopped || this.#status === 'revoked') return;
         const connected = this.#hasRoute;
-        const delay = connected
-            ? RECHECK_MS
-            : Math.min(OFFLINE_RETRY_MAX_MS, OFFLINE_RETRY_BASE_MS * 2 ** Math.min(this.#offlineAttempts, 5));
+        const delay =
+            overrideDelayMs !== undefined
+                ? overrideDelayMs
+                : connected
+                  ? (this.options.recheckIntervalMs ?? RECHECK_MS)
+                  : Math.min(OFFLINE_RETRY_MAX_MS, OFFLINE_RETRY_BASE_MS * 2 ** Math.min(this.#offlineAttempts, 5));
         if (!connected) this.#offlineAttempts++;
         this.#timer = setTimeout(() => {
             void this.#revalidate();
@@ -622,6 +674,7 @@ export class WorkspaceConnection {
 
     #lose(status: 'offline' | 'revoked' | 'incompatible'): void {
         this.#target = undefined;
+        this.#targetOfflineFailures = 0;
         this.#targetIncompatible = status === 'incompatible';
         this.#direct = undefined;
         this.#operations = new Set();
@@ -1402,6 +1455,13 @@ export class WorkspaceConnection {
             activeUpstream = upstream;
             let opened = false;
             let fallenBack = false;
+            let heartbeat: ReturnType<typeof setInterval> | undefined;
+            const stopHeartbeat = () => {
+                if (heartbeat !== undefined) {
+                    clearInterval(heartbeat);
+                    heartbeat = undefined;
+                }
+            };
 
             const tryFallbackFromDirect = (): boolean => {
                 if (!useDirect || opened || fallenBack || ended || socket.destroyed) return false;
@@ -1416,12 +1476,14 @@ export class WorkspaceConnection {
                     return false;
                 }
                 fallenBack = true;
+                stopHeartbeat();
                 upstream.terminate();
                 connectUpstream(false, undefined, fallback);
                 return true;
             };
 
             upstream.on('error', (error: NodeJS.ErrnoException) => {
+                stopHeartbeat();
                 if (fallenBack) return;
                 const abortedByLocal = ended || abort.signal.aborted || socket.destroyed;
                 if (!this.#stopped && !abortedByLocal) {
@@ -1436,9 +1498,11 @@ export class WorkspaceConnection {
                 close();
             });
             upstream.on('close', () => {
+                stopHeartbeat();
                 if (!fallenBack) close();
             });
             upstream.on('unexpected-response', (_request, response) => {
+                stopHeartbeat();
                 response.destroy();
                 if (fallenBack) return;
                 const abortedByLocal = ended || abort.signal.aborted || socket.destroyed;
@@ -1461,6 +1525,19 @@ export class WorkspaceConnection {
                 if (ended || !stillValid) {
                     close();
                     return;
+                }
+                if (!useDirect) {
+                    heartbeat = setInterval(() => {
+                        if (!ended && upstream.readyState === WebSocket.OPEN) {
+                            try {
+                                upstream.ping();
+                            } catch {
+                                stopHeartbeat();
+                                close();
+                            }
+                        }
+                    }, this.options.upstreamPingIntervalMs ?? UPSTREAM_PING_INTERVAL_MS);
+                    heartbeat.unref();
                 }
                 try {
                     this.#wsServer.handleUpgrade(req, socket, head, client => {

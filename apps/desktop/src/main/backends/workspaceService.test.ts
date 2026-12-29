@@ -5,6 +5,7 @@ import path from 'node:path';
 import {
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     BROWSER_TUNNEL_OPERATION,
+    PROTOCOL_VERSION,
     REMOTE_BROWSER_CONTROL_OPERATION,
 } from '@clowdy/protocol';
 import { afterEach, expect, it, vi } from 'vitest';
@@ -37,6 +38,7 @@ async function fixture(
         remoteBrowserControlEnabled?: boolean;
         openCloudBrowserControl?: BackendServiceDeps['openCloudBrowserControl'];
         workspaceOperations?: readonly string[] | ((machineId: string) => readonly string[] | undefined);
+        workspaceIdentityRecheckMs?: number;
     } = {}
 ) {
     const dir = await mkdtemp(path.join(tmpdir(), 'workspace-service-'));
@@ -44,15 +46,18 @@ async function fixture(
     let bindingState: unknown;
     const bindingPaths: string[] = [];
     let userId = 'user';
+    let backendId = 'backend';
     let releases = 0;
     let releasePause: Promise<void> | undefined;
     let releaseEntered: (() => void) | undefined;
     let pause: Promise<void> | undefined;
     let entered: (() => void) | undefined;
     const token = 'fixture_credential_1234567890';
-    const backendId = 'backend';
     let revoked = false;
+    let machineHealthRevoked = false;
     let offline = false;
+    let identityRateLimited = false;
+    let identityCalls = 0;
     let serversPause: Promise<void> | undefined;
     let serversEntered: (() => void) | undefined;
     let directoryOffline = false;
@@ -75,8 +80,13 @@ async function fixture(
         }
         res.setHeader('content-type', 'application/json');
         if (req.url === '/v1/identity') {
+            identityCalls++;
             entered?.();
             await pause;
+            if (identityRateLimited) {
+                res.writeHead(429).end(JSON.stringify({ error: 'rate_limited', message: 'Too many requests' }));
+                return;
+            }
             res.end(
                 JSON.stringify({
                     backendId,
@@ -125,6 +135,10 @@ async function fixture(
                 res.writeHead(200, { 'content-type': 'text/event-stream' });
                 res.write('id: 1\ndata: live\n\n');
             } else if (req.url.endsWith('/health')) {
+                if (machineHealthRevoked) {
+                    res.writeHead(403).end();
+                    return;
+                }
                 const ops =
                     typeof options.workspaceOperations === 'function'
                         ? options.workspaceOperations(machineId)
@@ -170,6 +184,7 @@ async function fixture(
         openCloudBrowserProxy: options.openCloudBrowserProxy,
         remoteBrowserControlEnabled: options.remoteBrowserControlEnabled,
         openCloudBrowserControl: options.openCloudBrowserControl,
+        workspaceIdentityRecheckMs: options.workspaceIdentityRecheckMs,
         daemon: async () => async () => ({ status: 200, body: { memberships: [] } }),
     });
     const connection = await service.addRemote({ name: 'Fixture', url, token });
@@ -211,6 +226,9 @@ async function fixture(
             });
             return { waiting, resume };
         },
+        setAccess: (value: string) => {
+            access = value;
+        },
         offline: () => {
             offline = true;
         },
@@ -220,8 +238,18 @@ async function fixture(
         revoke: () => {
             revoked = true;
         },
+        revokeMachineHealth: () => {
+            machineHealthRevoked = true;
+        },
         changeUser: () => {
             userId = 'other';
+        },
+        changeBackend: () => {
+            backendId = 'other-backend';
+        },
+        identityCalls: () => identityCalls,
+        rateLimitIdentity: (value: boolean) => {
+            identityRateLimited = value;
         },
         pauseIdentity: () => {
             let resume!: () => void;
@@ -360,6 +388,8 @@ it('keeps the selected machine immutable on the backend', async () => {
 
 it('selects canonical machine authority', async () => {
     const f = await fixture();
+    expect(await f.service.selectWorkspace(f.selection.connectionId, 'machine')).toEqual(f.selection);
+    f.setAccess('member');
     expect(await f.service.selectWorkspace(f.selection.connectionId, 'machine')).toEqual(f.selection);
     f.denyWorkspace();
     await expect(f.service.selectWorkspace(f.selection.connectionId, 'machine')).rejects.toThrow();
@@ -1194,4 +1224,109 @@ it('keeps remote browser controller opt-in by default and binds it to the verifi
             new AbortController().signal
         )
     ).rejects.toMatchObject({ reason: 'unsupported' });
+});
+
+it('skips /v1/identity inside the recheck window, then runs a bounded identity recheck without dropping on 429', async () => {
+    const f = await fixture({ workspaceIdentityRecheckMs: 50 });
+    const workspace = await f.service.openWorkspace(f.selection);
+    const initialCalls = f.identityCalls();
+    expect(workspace.status).toBe('connected');
+    expect(initialCalls).toBeGreaterThan(0);
+
+    // Rate limiting /v1/identity inside the recheck window hits zero /v1/identity calls and keeps connected.
+    f.rateLimitIdentity(true);
+    workspace.refreshDirect();
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect([workspace.status, f.identityCalls()]).toEqual(['connected', initialCalls]);
+
+    // After the recheck window elapses, the bounded /v1/identity check runs; a 429 stays inconclusive and connected.
+    await new Promise(resolve => setTimeout(resolve, 45));
+    workspace.refreshDirect();
+    await vi.waitFor(() => expect(f.identityCalls()).toBeGreaterThan(initialCalls));
+    expect(workspace.status).toBe('connected');
+
+    const address = workspace.address!;
+    expect(
+        (await fetch(`${address.url}/v1/health`, { headers: { authorization: `Bearer ${address.token}` } })).status
+    ).toBe(200);
+
+    // Revocation on the tunneled health endpoint still transitions immediately to revoked.
+    f.revoke();
+    workspace.refreshDirect();
+    await vi.waitFor(() => expect(workspace.status).toBe('revoked'));
+});
+
+it.each(['user', 'backend'] as const)(
+    'disconnects an active workspace when the bounded identity recheck detects a changed %s',
+    async changed => {
+        const f = await fixture({ workspaceIdentityRecheckMs: 25 });
+        const workspace = await f.service.openWorkspace(f.selection);
+        expect(workspace.status).toBe('connected');
+        expect(workspace.connectedSignal?.aborted).toBe(false);
+
+        if (changed === 'user') f.changeUser();
+        else f.changeBackend();
+
+        await new Promise(resolve => setTimeout(resolve, 35));
+        workspace.refreshDirect();
+
+        await vi.waitFor(() => expect(workspace.address).toBeUndefined());
+        expect(workspace.status).toBe('idle');
+        await expect(f.service.openWorkspace(f.selection)).rejects.toThrow('The workspace selection changed');
+    }
+);
+
+it('still probes tunneled health and revokes Cloud and direct routes when /v1/identity stays 429', async () => {
+    const f = await fixture({ workspaceIdentityRecheckMs: 25 });
+    const directServer = createServer((req, res) => {
+        res.setHeader('content-type', 'application/json');
+        if (req.url === '/v1/health') {
+            res.end(
+                JSON.stringify({ ok: true, protocol: PROTOCOL_VERSION, machineId: 'machine', backendId: 'backend' })
+            );
+        } else if (req.url === '/v1/backend-worker') {
+            res.end(JSON.stringify({ memberships: [{ backendId: 'backend', machineId: 'machine' }] }));
+        } else if (req.url === '/v1/snapshot') {
+            res.end(JSON.stringify({ via: 'direct' }));
+        } else {
+            res.writeHead(404).end();
+        }
+    });
+    await new Promise<void>(resolve => directServer.listen(0, '127.0.0.1', resolve));
+    cleanups.push(async () => {
+        directServer.closeAllConnections();
+        await new Promise<void>(resolve => directServer.close(() => resolve()));
+    });
+    const directPort = (directServer.address() as { port: number }).port;
+    await f.service.enrollSshDaemon({
+        environmentId: 'ssh-env',
+        name: 'Direct SSH',
+        address: { url: `http://127.0.0.1:${directPort}`, token: 'direct-tok' },
+        remoteMachineIds: { backend: 'machine' },
+    });
+
+    const workspace = await f.service.openWorkspace(f.selection);
+    const local = workspace.address!;
+    expect(workspace.status).toBe('connected');
+    expect(
+        await (await fetch(`${local.url}/v1/snapshot`, { headers: { authorization: `Bearer ${local.token}` } })).json()
+    ).toEqual({ via: 'direct' });
+
+    // Once the identity check is due and hits 429, identity stays due for retry without masking tunneled health.
+    const beforeLimitCalls = f.identityCalls();
+    f.rateLimitIdentity(true);
+    await new Promise(resolve => setTimeout(resolve, 35));
+    workspace.refreshDirect();
+    await vi.waitFor(() => expect(f.identityCalls()).toBe(beforeLimitCalls + 1));
+    expect(workspace.status).toBe('connected');
+
+    // A second recheck retries /v1/identity immediately because the 429 did not satisfy the identity window, and 403 on tunneled health revokes Cloud + direct.
+    f.revokeMachineHealth();
+    workspace.refreshDirect();
+    await vi.waitFor(() => expect(f.identityCalls()).toBe(beforeLimitCalls + 2));
+    await vi.waitFor(() => expect(workspace.status).toBe('revoked'));
+    expect(workspace.connectedSignal).toBeUndefined();
+    expect(
+        (await fetch(`${local.url}/v1/snapshot`, { headers: { authorization: `Bearer ${local.token}` } })).status
+    ).not.toBe(200);
 });

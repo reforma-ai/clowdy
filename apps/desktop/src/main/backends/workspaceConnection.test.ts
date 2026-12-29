@@ -2437,3 +2437,238 @@ describe('direct SSH remote browser turn admission', () => {
         expect(initialSignal!.aborted).toBe(false);
     });
 });
+
+describe('transient probe resilience', () => {
+    it('keeps a connected target alive across a single transient offline probe, 429, or busy response and drops after consecutive offline probes', async () => {
+        let probeOutcome: { ok: true; status: number; body: unknown } | { ok: false; status: number; error: string } = {
+            ok: true,
+            status: 200,
+            body: { ok: true },
+        };
+        let resolveTransient = false;
+        const statuses: string[] = [];
+
+        const server: Server = createServer((req, res) => {
+            if (req.url?.includes('/events')) {
+                res.writeHead(200, { 'content-type': 'text/event-stream' });
+                res.write('id: 1\ndata: open\n\n');
+                return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        cleanup.push(async () => {
+            server.closeAllConnections();
+            await new Promise<void>(resolve => server.close(() => resolve()));
+        });
+        const { port } = server.address() as { port: number };
+
+        const connection = new WorkspaceConnection({
+            selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_cloud' },
+            confirmDelayMs: 25,
+            resolve: async () => {
+                if (resolveTransient) throw Object.assign(new Error('rate limited'), { transient: true });
+                return { url: `http://127.0.0.1:${port}`, token: 'cloud-tok' };
+            },
+            probeBackend: async () => probeOutcome,
+            status: next => statuses.push(next),
+        });
+        cleanup.push(() => connection.stop());
+        await connection.start();
+        const local = connection.address!;
+
+        const stream = await fetch(`${local.url}/v1/events`, {
+            headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+        });
+        const reader = stream.body!.getReader();
+        expect(new TextDecoder().decode((await reader.read()).value)).toContain('open');
+        let streamEnded = false;
+        void reader
+            .read()
+            .then(() => {
+                streamEnded = true;
+            })
+            .catch(() => {
+                streamEnded = true;
+            });
+
+        // 1. 429, BACKEND_BUSY, and transient resolve errors are inconclusive and keep the connection and stream intact.
+        for (const next of [
+            { ok: false as const, status: 429, error: 'rate_limited' },
+            { ok: false as const, status: 0, error: 'busy' },
+        ]) {
+            probeOutcome = next;
+            connection.refreshDirect();
+            await new Promise(resolve => setTimeout(resolve, 40));
+            expect([connection.status, streamEnded]).toEqual(['connected', false]);
+        }
+        resolveTransient = true;
+        connection.refreshDirect();
+        await new Promise(resolve => setTimeout(resolve, 40));
+        expect([connection.status, streamEnded]).toEqual(['connected', false]);
+        resolveTransient = false;
+
+        // 2. A single 503 probe triggers a confirm retry; recovering on the confirm keeps the target connected.
+        probeOutcome = { ok: false, status: 503, error: 'unavailable' };
+        connection.refreshDirect();
+        await new Promise(resolve => setTimeout(resolve, 10));
+        expect([connection.status, streamEnded]).toEqual(['connected', false]);
+        probeOutcome = { ok: true, status: 200, body: { ok: true } };
+        await new Promise(resolve => setTimeout(resolve, 40));
+        expect([connection.status, streamEnded, statuses]).toEqual(['connected', false, ['connecting', 'connected']]);
+
+        // 3. Two consecutive 503 probes confirm the outage, mark offline, and abort target streams.
+        probeOutcome = { ok: false, status: 503, error: 'unavailable' };
+        connection.refreshDirect();
+        await vi.waitFor(() => expect(connection.status).toBe('offline'));
+        await vi.waitFor(() => expect(streamEnded).toBe(true));
+
+        // 4. Reconnects, then a single 403 revokes immediately without waiting for a second probe.
+        probeOutcome = { ok: true, status: 200, body: { ok: true } };
+        await connection.reconnect();
+        expect(connection.status).toBe('connected');
+        probeOutcome = { ok: false, status: 403, error: 'forbidden' };
+        connection.refreshDirect();
+        await vi.waitFor(() => expect(connection.status).toBe('revoked'));
+    });
+
+    it('clears an earlier offline failure across an inconclusive probe and backs off to the normal recheck interval', async () => {
+        const probeTimes: number[] = [];
+        const scriptedProbes: Array<
+            { ok: true; status: number; body: unknown } | { ok: false; status: number; error: string }
+        > = [];
+        const server: Server = createServer((req, res) => {
+            if (req.url?.includes('/events')) {
+                res.writeHead(200, { 'content-type': 'text/event-stream' });
+                res.write('id: 1\ndata: open\n\n');
+                return;
+            }
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        cleanup.push(async () => {
+            server.closeAllConnections();
+            await new Promise<void>(resolve => server.close(() => resolve()));
+        });
+        const { port } = server.address() as { port: number };
+
+        const connection = new WorkspaceConnection({
+            selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_cloud' },
+            confirmDelayMs: 40,
+            recheckIntervalMs: 220,
+            resolve: async () => ({ url: `http://127.0.0.1:${port}`, token: 'cloud-tok' }),
+            probeBackend: async () => {
+                probeTimes.push(Date.now());
+                return scriptedProbes.shift() ?? { ok: true, status: 200, body: { ok: true } };
+            },
+        });
+        cleanup.push(() => connection.stop());
+        await connection.start();
+        const local = connection.address!;
+
+        const stream = await fetch(`${local.url}/v1/events`, {
+            headers: { authorization: `Bearer ${local.token}`, origin: 'app://clowdy' },
+        });
+        const reader = stream.body!.getReader();
+        expect(new TextDecoder().decode((await reader.read()).value)).toContain('open');
+        let streamEnded = false;
+        void reader
+            .read()
+            .then(() => {
+                streamEnded = true;
+            })
+            .catch(() => {
+                streamEnded = true;
+            });
+
+        // Script: 503 -> fast 40ms confirm hits 429 (inconclusive) -> 220ms backoff -> isolated 503 -> fast 40ms confirm recovers.
+        probeTimes.length = 0;
+        scriptedProbes.push(
+            { ok: false, status: 503, error: 'unavailable' },
+            { ok: false, status: 429, error: 'rate_limited' },
+            { ok: false, status: 503, error: 'unavailable' },
+            { ok: true, status: 200, body: { ok: true } }
+        );
+        connection.refreshDirect();
+        await vi.waitFor(() => expect(probeTimes.length).toBe(2), { interval: 10 });
+        expect(probeTimes[1]! - probeTimes[0]!).toBeLessThan(150);
+        expect([connection.status, streamEnded]).toEqual(['connected', false]);
+
+        // Inconclusive 429 clears the failure streak and backs off to recheckIntervalMs (220ms) instead of repeating 40ms.
+        await new Promise(resolve => setTimeout(resolve, 100));
+        expect(probeTimes.length).toBe(2);
+
+        // Next scheduled recheck hits isolated 503 (must NOT drop streams) and triggers a fast 40ms confirm -> 200.
+        await vi.waitFor(() => expect(probeTimes.length).toBe(4), { timeout: 1000, interval: 10 });
+        expect(probeTimes[2]! - probeTimes[1]!).toBeGreaterThanOrEqual(180);
+        expect(probeTimes[3]! - probeTimes[2]!).toBeLessThan(150);
+        expect([connection.status, streamEnded]).toEqual(['connected', false]);
+
+        // Two consecutive 503s confirm the outage, drop to offline, and close target streams.
+        scriptedProbes.push(
+            { ok: false, status: 503, error: 'unavailable' },
+            { ok: false, status: 503, error: 'unavailable' }
+        );
+        connection.refreshDirect();
+        await vi.waitFor(() => expect(connection.status).toBe('offline'));
+        await vi.waitFor(() => expect(streamEnded).toBe(true));
+    });
+
+    it('sends upstream WebSocket ping heartbeats on relayed sockets and stops the timer on close', async () => {
+        const wss = new WebSocketServer({ noServer: true });
+        let pings = 0;
+        let serverSocketClosed = false;
+        const server: Server = createServer((_req, res) => {
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+        });
+        server.on('upgrade', (req, socket, head) => {
+            wss.handleUpgrade(req, socket, head, ws => {
+                ws.on('ping', () => {
+                    pings++;
+                });
+                ws.once('close', () => {
+                    serverSocketClosed = true;
+                });
+            });
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        cleanup.push(async () => {
+            wss.close();
+            server.closeAllConnections();
+            await new Promise<void>(resolve => server.close(() => resolve()));
+        });
+        const { port } = server.address() as { port: number };
+
+        const connection = new WorkspaceConnection({
+            selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_cloud' },
+            upstreamPingIntervalMs: 15,
+            resolve: async () => ({ url: `http://127.0.0.1:${port}`, token: 'cloud-tok' }),
+            probeBackend: async () => ({ ok: true, status: 200, body: { ok: true } }),
+        });
+        cleanup.push(() => connection.stop());
+        await connection.start();
+        const local = connection.address!;
+
+        const clearIntervalSpy = vi.spyOn(globalThis, 'clearInterval');
+        cleanup.push(async () => {
+            clearIntervalSpy.mockRestore();
+        });
+
+        const ws = new WebSocket(`${local.url.replace('http', 'ws')}/v1/interactive`, ['clowdy.interactive.v1'], {
+            origin: 'app://clowdy',
+            headers: { authorization: `Bearer ${local.token}` },
+        });
+        cleanup.push(async () => {
+            ws.terminate();
+        });
+
+        await vi.waitFor(() => expect(pings).toBeGreaterThanOrEqual(2));
+        ws.close();
+        await vi.waitFor(() => expect(serverSocketClosed).toBe(true));
+
+        const pingsAtClose = pings;
+        await new Promise(resolve => setTimeout(resolve, 45));
+        expect(pings).toBe(pingsAtClose);
+        expect(clearIntervalSpy).toHaveBeenCalled();
+    });
+});

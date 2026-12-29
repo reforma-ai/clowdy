@@ -81,7 +81,11 @@ function failureOf(root: RootStore, daemonId: string): string | undefined {
     const machine = root.backends?.directories
         .get(route.connectionId)
         ?.machines.find(({ id }) => id === route.machineId);
-    if (machine?.workspace && machine.workspace.access !== 'owner') return m.desktop_settings_device_owner_only();
+    if (machine?.accountEnabled === false) return m.desktop_settings_device_account_disabled();
+    if (machine?.workspace?.access === 'none')
+        return machine.controllerRequired
+            ? m.desktop_settings_device_confirm_client()
+            : m.desktop_settings_device_owner_only();
     const peer = root.enrolled.get(daemonId);
     const entry = root.daemons.entryOf(daemonId);
     const error = (peer?.phase === 'unreachable' && peer.loadError) || entry?.error;
@@ -128,6 +132,6 @@ export function useDevice(root: RootStore, daemonId: string | undefined): Device
     if (!daemonId) return { status: 'none', retry };
     if (transport) return { status: 'ready', transport, retry };
     const current = attempt?.daemonId === daemonId ? attempt : undefined;
-    const error = !route || current?.isOver ? (current?.error ?? failureOf(root, daemonId)) : undefined;
+    const error = !route || current?.isOver ? (failureOf(root, daemonId) ?? current?.error) : undefined;
     return error === undefined ? { status: 'connecting', retry } : { status: 'failed', error, retry };
 }

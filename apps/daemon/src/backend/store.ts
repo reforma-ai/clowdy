@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { BackendAccess } from './access';
 import { BackendAttachmentQuota } from './attachmentQuota';
 import { queryOne, SqliteBackendDatabase } from './database';
+import { BackendResourceAccess } from './resourceAccess';
 import { openBackendSqlite } from './sqlite';
 import { queryAuditEvents, recordAuditEvent } from './store/audit';
 import {
@@ -80,6 +81,7 @@ export interface BackendStoreLimits {
 /** A new database, deliberately unrelated to the execution daemon's database. */
 export class BackendStore {
     readonly access: BackendAccess;
+    readonly resourceAccess: BackendResourceAccess;
     readonly attachmentQuota: BackendAttachmentQuota;
     readonly textQuota: BackendTextQuota;
     readonly machineLimit: number | null;
@@ -92,6 +94,7 @@ export class BackendStore {
         readonly upgradeBackup?: string
     ) {
         this.access = new BackendAccess();
+        this.resourceAccess = new BackendResourceAccess(this);
         this.attachmentQuota = new BackendAttachmentQuota(directory, limits.attachmentQuota);
         this.textQuota = new BackendTextQuota(limits.textLimitBytes);
         this.machineLimit = limits.machineLimit ?? null;
@@ -249,7 +252,7 @@ export class BackendStore {
         userId: string,
         input: MembershipChange | BackendRole
     ): Promise<void> {
-        return setTeamMembership(tx, this.access, this.backendId, actor, teamId, userId, input);
+        return setTeamMembership(tx, this.access, this.backendId, actor, teamId, userId, input, this.resourceAccess);
     }
 
     teams(tx: BackendTransaction, actor: BackendPrincipal): Promise<BackendTeam[]> {

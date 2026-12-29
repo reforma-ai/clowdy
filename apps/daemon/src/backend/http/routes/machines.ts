@@ -48,6 +48,8 @@ const patchMachineSchema = z.strictObject({
     controllerRequired: z.boolean().optional(),
 });
 
+const accountPreferenceSchema = z.strictObject({ enabled: z.boolean() });
+
 const createMachineRequestSchema = z.strictObject({
     requestId: z.string(),
     op: z.string(),
@@ -64,7 +66,7 @@ const ensureSpaceSchema = z.strictObject({
 });
 
 export function machineRoutes(services: BackendRouteServices): RouteEntry[] {
-    const { store, hub } = services;
+    const { store, hub, tunnel } = services;
 
     return [
         [
@@ -88,6 +90,14 @@ export function machineRoutes(services: BackendRouteServices): RouteEntry[] {
             'write',
         ],
         [
+            'PUT',
+            /^\/v1\/machines\/([^/]+)\/account-preference$/,
+            ({ machines, tx, actor, credentialId, params: [machine], body }) => {
+                const { enabled } = parseJson(body, accountPreferenceSchema);
+                return machines.setAccountPreference(tx, actor, machine!, enabled, hub.online(machine!), credentialId);
+            },
+        ],
+        [
             'PATCH',
             /^\/v1\/machines\/([^/]+)$/,
             async ({ machines, tx, actor, credentialId, params: [machine], body }) => {
@@ -95,6 +105,7 @@ export function machineRoutes(services: BackendRouteServices): RouteEntry[] {
                 const view = await machines.update(tx, actor, machine!, input, hub.online(machine!), credentialId);
                 // Requests of users who lost the machine fail now rather than at the next delivery.
                 return new AfterBackendCommit(async () => {
+                    await tunnel.sweep();
                     await hub.flush(machine!);
                     return view;
                 });
@@ -167,7 +178,13 @@ export async function handleSpaceEnsure(
         if (current.kind !== 'client') throw new BackendError('forbidden');
         const access = await machines.authorizeWorkspace(tx, current, machineId, await store.credentialId(tx, token));
         if (!(await store.access.canUseSpace(tx, spaceId, access.userId))) throw new BackendError('not_found');
-        const { space } = await store.spaceFor(tx, { backendId: store.backendId, kind: 'worker', machineId }, spaceId);
+        const { space } = await store.spaceFor(tx, current, spaceId);
+        if (
+            access.access === 'member' &&
+            (access.usableTeamIds === 'all' || !access.usableTeamIds.includes(space.teamId))
+        )
+            throw new BackendError('not_found');
+        await store.spaceFor(tx, { backendId: store.backendId, kind: 'worker', machineId }, spaceId);
         return { actor: current, access, space };
     };
     await store.db.read(checkAccess);
@@ -177,12 +194,6 @@ export async function handleSpaceEnsure(
     const ensured = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
         const { space, allFolders, personal } = await store.db.read(async tx => {
             const { access, space } = await checkAccess(tx);
-            if (
-                access.access !== 'owner' &&
-                gitIdentities &&
-                Object.values(gitIdentities).some(value => value === 'personal')
-            )
-                throw new BackendError('forbidden', 'Only the machine owner can provision with personal Git');
             const allFolders = (await readSpaceFolders(tx, spaceId)).map(({ id, name, git }) => ({ id, name, git }));
             const personal = await tx.one('SELECT 1 FROM personal_spaces WHERE "spaceId"=$1 AND "userId"=$2', [
                 spaceId,

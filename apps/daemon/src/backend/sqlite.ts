@@ -24,6 +24,8 @@ import {
     MACHINE_SCHEMA,
     MACHINE_WORKSPACE_EPOCH_SCHEMA,
     MACHINE_WORKSPACE_SCHEMA,
+    ORGANIZATION_RESOURCE_ACCESS_SCHEMA,
+    USER_MACHINE_PREFERENCES_SCHEMA,
 } from './machineSchema';
 import { MEMORY_SCHEMA } from './memorySchema';
 import {
@@ -35,7 +37,7 @@ import {
     TASK_SCHEMA,
 } from './taskSchema';
 
-export const SCHEMA_VERSION = 42;
+export const SCHEMA_VERSION = 43;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -156,39 +158,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         upgradeBackup ??= backup;
     } else if (existing && version > SCHEMA_VERSION)
         throw new Error('The backend database was made by a newer version; run that version or restore its backup');
-    else if (
-        existing &&
-        version !== SCHEMA_VERSION &&
-        version !== 39 &&
-        version !== 38 &&
-        version !== 37 &&
-        version !== 36 &&
-        version !== 35 &&
-        version !== 34 &&
-        version !== 33 &&
-        version !== 32 &&
-        version !== 31 &&
-        version !== 30 &&
-        version !== 29 &&
-        version !== 28 &&
-        version !== 27 &&
-        version !== 26 &&
-        version !== 25 &&
-        version !== 24 &&
-        version !== 23 &&
-        version !== 22 &&
-        version !== 21 &&
-        version !== 20 &&
-        version !== 19 &&
-        version !== 18 &&
-        version !== 11 &&
-        version !== 12 &&
-        version !== 13 &&
-        version !== 14 &&
-        version !== 15 &&
-        version !== 16 &&
-        version !== 17
-    )
+    else if (existing && version < 11)
         throw new Error('The backend database was made by an earlier version; start the backend on an empty directory');
     if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 11) {
         const backup = join(directory, `backend.v11-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
@@ -774,6 +744,24 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 42) {
+        const backup = join(directory, `backend.v42-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 42) return;
+            db.exec(ORGANIZATION_RESOURCE_ACCESS_SCHEMA);
+            db.exec(USER_MACHINE_PREFERENCES_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 42, to: 43, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=43');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -791,6 +779,8 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         addAccountLocales(db);
     }
     db.exec(MACHINE_SCHEMA);
+    db.exec(ORGANIZATION_RESOURCE_ACCESS_SCHEMA);
+    db.exec(USER_MACHINE_PREFERENCES_SCHEMA);
     if (!existing) {
         db.exec(MACHINE_WORKSPACE_SCHEMA);
         db.exec(MACHINE_WORKSPACE_EPOCH_SCHEMA);
