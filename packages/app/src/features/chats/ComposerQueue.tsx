@@ -7,6 +7,7 @@ import { SortableList } from '@clowdy/components/SortableList';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowUp, Clip, Collapse, EditPen, Message, Trash } from '@clowdy/icons/14';
+import { quoteDisplayLabel } from '@clowdy/protocol';
 import { type RefObject, useEffect, useRef, useState } from 'react';
 
 import { Unavailable } from '../../shared/Unavailable';
@@ -28,6 +29,7 @@ import {
     ADJACENT_REFERENCE_RUN_SOURCE,
     ATTACHMENT_REFERENCE,
     COMMENT_REFERENCE,
+    QUOTE_REFERENCE,
 } from './attachmentReferences';
 import styles from './ComposerQueue.module.css';
 import { chatEngine, startedChatEngine } from './chatProvider';
@@ -42,6 +44,7 @@ import type {
     MessageSource,
     QueuedMessage,
     QueuePause,
+    QuoteReference,
     Run,
     ThreadNotice,
     ThreadOutcome,
@@ -83,6 +86,7 @@ function resolveQueuedReference(
     token: string,
     attachments: readonly Attachment[],
     comments: readonly BrowserAnnotation[],
+    quotes: readonly QuoteReference[],
     chatOfId?: QueuedLabelLookups['chatOfId']
 ): string | undefined {
     const commentMatch = COMMENT_REFERENCE.exec(token);
@@ -107,6 +111,14 @@ function resolveQueuedReference(
         return file ? attachmentMatch[2]! : undefined;
     }
 
+    const quoteMatch = QUOTE_REFERENCE.exec(token);
+
+    if (quoteMatch) {
+        const quote = quotes.find(candidate => candidate.id === quoteMatch[1]);
+
+        return quote ? quoteDisplayLabel(quote) : undefined;
+    }
+
     return chatTitle(chatOfId?.(token.trim()));
 }
 
@@ -114,6 +126,7 @@ function normalizeQueuedLine(
     line: string,
     attachments: readonly Attachment[],
     comments: readonly BrowserAnnotation[],
+    quotes: readonly QuoteReference[],
     chatOfId?: QueuedLabelLookups['chatOfId']
 ): string {
     return line.replace(
@@ -129,14 +142,16 @@ function normalizeQueuedLine(
             if (multiSpan !== undefined) return match;
 
             if (singleInner !== undefined) {
-                return resolveQueuedReference(singleInner, attachments, comments, chatOfId) ?? match;
+                return resolveQueuedReference(singleInner, attachments, comments, quotes, chatOfId) ?? match;
             }
 
             if (match.startsWith('`')) {
                 if (!ADJACENT_REFERENCE_RUN.test(match)) return match;
 
                 const tokens = match.slice(1, -1).split('``');
-                const resolved = tokens.map(token => resolveQueuedReference(token, attachments, comments, chatOfId));
+                const resolved = tokens.map(token =>
+                    resolveQueuedReference(token, attachments, comments, quotes, chatOfId)
+                );
 
                 if (resolved.every(label => label === undefined)) return match;
 
@@ -156,6 +171,7 @@ function normalizeQueuedLine(
 function normalizeQueuedText(item: QueuedMessage, lookups: QueuedLabelLookups): string {
     const attachments = item.attachments ?? [];
     const comments = item.annotations ?? [];
+    const quotes = item.quotes ?? [];
     let fence: QuoteFenceState | undefined;
 
     return item.text
@@ -172,7 +188,7 @@ function normalizeQueuedText(item: QueuedMessage, lookups: QueuedLabelLookups): 
                 return line;
             }
 
-            return normalizeQueuedLine(line, attachments, comments, lookups.chatOfId);
+            return normalizeQueuedLine(line, attachments, comments, quotes, lookups.chatOfId);
         })
         .join('\n');
 }

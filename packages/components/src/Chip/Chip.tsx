@@ -67,12 +67,14 @@ export function Chip({
     };
 
     if (onPress) {
+        const { tabIndex, ...buttonRest } = rest;
         const button = (
             <RACButton
-                {...(rest as object)}
+                {...(buttonRest as object)}
                 {...shared}
                 ref={ref as Ref<HTMLButtonElement>}
                 data-interactive=""
+                excludeFromTabOrder={tabIndex === -1 ? true : undefined}
                 isDisabled={isDisabled}
                 onPressStart={onPressStart}
                 onPress={onPress}

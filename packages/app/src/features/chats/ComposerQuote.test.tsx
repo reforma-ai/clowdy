@@ -9,8 +9,13 @@ import { type RootStore, RootStoreProvider } from '../../stores';
 import { UserBubble } from '../../stream/UserBubble';
 import { ChatDropZone } from './ChatDropZone';
 import { Composer, type ComposerHandle } from './Composer';
-import { codeQuote } from './codeQuote';
-import { appendTextIntoComposer, mentionFilesIntoComposer, quoteIntoComposer } from './composerBridge';
+import { codeQuote, fileQuoteReference, terminalQuoteReference } from './codeQuote';
+import {
+    appendTextIntoComposer,
+    mentionFilesIntoComposer,
+    quoteIntoComposer,
+    quoteReferenceIntoComposer,
+} from './composerBridge';
 import { draftOf, messageOf, newChatDraftKey, saveDraft } from './composerDrafts';
 import { FILE_REFERENCE_DRAG_TYPE } from './fileReferences';
 import { modelStore } from './modelTestKit';
@@ -443,4 +448,55 @@ it('inserts a dropped task at the position under the pointer', async () => {
     });
     act(() => field().dispatchEvent(event));
     expect(sent()).toBe('before CLO-250 after');
+});
+
+describe('inline quote chips from Terminal, Files, and Changes (quoteReferenceIntoComposer)', () => {
+    it('inserts a terminal quote chip inline with tab label and lines, and serializes as a quote token', async () => {
+        await mount();
+        type('Why did ');
+
+        const quote = terminalQuoteReference(
+            {
+                label: 'zsh',
+                terminalId: 'trm_1',
+                path: '/Users/dev/Library/Application Support/Clowdy Dev/daemon/terminals/prj_1/trm_1.log',
+            },
+            { from: 548, to: 552, text: 'error: Module not found' }
+        )!;
+
+        expect(await act(async () => quoteReferenceIntoComposer(quote))).toBe(true);
+        type('happen?');
+
+        expect(field().querySelector('[data-chip]')?.textContent).toBe('zsh (548-552)');
+        expect(sent()).toBe(`Why did \`quote:${quote.id}\` happen?`);
+    });
+
+    it('inserts a file quote chip inline with filename and line range', async () => {
+        await mount();
+
+        const quote = fileQuoteReference('src/a.ts', { from: 3, to: 4, text: 'const a = 1;\nb();' })!;
+
+        expect(await act(async () => quoteReferenceIntoComposer(quote))).toBe(true);
+
+        expect(field().querySelector('[data-chip]')?.textContent).toBe('a.ts (3-4)');
+        expect(sent()).toBe(`\`quote:${quote.id}\``);
+    });
+
+    it('preserves a quote chip atom when pasted as mention HTML', async () => {
+        await mount();
+
+        const quote = terminalQuoteReference(
+            { label: 'zsh', terminalId: 'trm_1', path: '/logs/trm_1.log' },
+            { from: 10, to: 12, text: 'hello' }
+        )!;
+        const payload = JSON.stringify(quote).replaceAll('"', '&quot;');
+        const html = `<p>See <span data-type="composerMention" data-id="quote:${quote.id}" data-label="zsh (10-12)" data-kind="quote" data-payload="${payload}" data-mention-suggestion-char="">zsh (10-12)</span></p>`;
+
+        await act(async () => {
+            editor().commands.insertContent(html);
+        });
+
+        expect(field().querySelector('[data-chip]')?.textContent).toBe('zsh (10-12)');
+        expect(sent()).toBe(`See \`quote:${quote.id}\``);
+    });
 });

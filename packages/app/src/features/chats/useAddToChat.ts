@@ -4,8 +4,8 @@ import { useAppLocale } from '@clowdy/i18n/react';
 import { useLayoutEffect, useMemo, useRef } from 'react';
 
 import { useProjectUi } from '../../stores';
-import { codeQuote } from './codeQuote';
-import { quoteIntoComposer, useHasComposer } from './composerBridge';
+import { fileQuoteReference } from './codeQuote';
+import { quoteReferenceIntoComposer, useHasComposer } from './composerBridge';
 
 /** What `selectionAction` makes: a CodeMirror extension (the app has no CodeMirror of its own, only the file manager's). */
 type EditorExtension = ReturnType<typeof selectionAction>;
@@ -35,8 +35,9 @@ export function useAddToChat(pathOf: () => string | undefined): EditorExtension 
             label,
             onAction: selected => {
                 const path = latest.current();
+                const quote = path !== undefined ? fileQuoteReference(path, selected) : undefined;
 
-                if (path !== undefined && quoteIntoComposer(codeQuote(path, selected))) ui.showChat();
+                if (quote !== undefined && quoteReferenceIntoComposer(quote)) ui.showChat();
             },
         });
     }, [hasComposer, label, ui]);

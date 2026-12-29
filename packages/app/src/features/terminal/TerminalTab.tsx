@@ -12,8 +12,8 @@ import { useCallback, useEffect, useRef } from 'react';
 
 import { StatusDot } from '../../shared';
 import { useProjectState, useProjectUi } from '../../stores';
-import { codeQuote } from '../chats/codeQuote';
-import { quoteIntoComposer, useHasComposer } from '../chats/composerBridge';
+import { terminalQuoteReference } from '../chats/codeQuote';
+import { quoteReferenceIntoComposer, useHasComposer } from '../chats/composerBridge';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
@@ -49,12 +49,24 @@ export function TerminalShell({ session, onEmptied }: { session: TerminalSession
 
         if (!(view instanceof TerminalView)) return undefined;
 
-        const logPath = session.info.logPath;
-
         view.setAddToChat(
-            hasComposer && logPath
+            hasComposer
                 ? selected => {
-                      const taken = quoteIntoComposer(codeQuote(logPath, selected));
+                      const sessions = store.sessionsOf(
+                          session.info.projectId,
+                          session.info.folderId,
+                          session.info.workspaceId
+                      );
+                      const index = sessions.findIndex(candidate => candidate.id === session.id);
+                      const label =
+                          index >= 0
+                              ? terminalLabels(sessions.map(candidate => candidate.info))[index]!
+                              : (session.info.server ?? session.info.shell);
+                      const quote = terminalQuoteReference(
+                          { label, terminalId: session.id, path: session.info.logPath },
+                          selected
+                      );
+                      const taken = quote !== undefined && quoteReferenceIntoComposer(quote);
 
                       if (taken) ui.showChat();
 
@@ -64,7 +76,7 @@ export function TerminalShell({ session, onEmptied }: { session: TerminalSession
         );
 
         return () => view.setAddToChat(undefined);
-    }, [session, hasComposer, ui]);
+    }, [session, store, hasComposer, ui]);
 
     return (
         <>

@@ -3,6 +3,7 @@ import {
     isTerminalRunStatus,
     mainFolder,
     normalizeAutopilotPolicy,
+    replaceQuoteTokens,
     resolveAutopilotPolicy,
 } from '@clowdy/protocol';
 
@@ -48,6 +49,7 @@ import type {
     EngineId,
     Project,
     ProjectFolder,
+    QuoteReference,
     Run,
 } from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
@@ -69,14 +71,16 @@ export function titleFrom(text: string): string {
 interface TitleMessage {
     text: string;
     attachments?: readonly { name: string }[];
+    quotes?: readonly QuoteReference[];
 }
 
 /**
  * Prefer the person's request to any web links pasted before it. If there is no request after the links, keep the first link; if there is no text,
  * use the first attachment's name.
  */
-export function firstWords({ text, attachments }: TitleMessage): string {
-    const message = text.trimStart();
+export function firstWords({ text, attachments, quotes }: TitleMessage): string {
+    const resolved = quotes?.length ? replaceQuoteTokens(text, quotes) : text;
+    const message = resolved.trimStart();
     const request = message.replace(/^(?:(?:<https?:\/\/[^\s<>]+>|(?:https?:\/\/|www\.)[^\s<>]+)(?:\s+|$))+/i, '');
 
     return titleFrom(request || message || attachments?.[0]?.name || '');

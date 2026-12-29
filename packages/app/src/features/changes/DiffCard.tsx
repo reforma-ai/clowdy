@@ -13,8 +13,11 @@ import { ChevronDown, ChevronRight } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { type CSSProperties, useEffect, useId, useRef, useState } from 'react';
 
+import { useProjectState, useProjectUi } from '../../stores';
 import { useAddToChat } from '../chats/useAddToChat';
 import { PathMenu, placeTarget } from '../openWith';
+import { absolutePath } from '../openWith/openTarget';
+import { currentPlace, isSamePlace, type Place, placePath } from '../sidePanel/currentPlace';
 import { ChangeKindGlyph } from './ChangeKindGlyph';
 import { CARD_TEXT, type CardBody, cardBody, estimatedLines, needsSides } from './cardView';
 import styles from './DiffCard.module.css';
@@ -24,7 +27,6 @@ import { binarySizeLabel } from './gitSummary';
 import { useNearViewport } from './useNearViewport';
 
 import type { GitChangedFile } from '@clowdy/protocol';
-import type { Place } from '../sidePanel/currentPlace';
 import type { PlaceChanges } from './PlaceChanges';
 
 /** The body of an open card for what is known of its file. */
@@ -78,8 +80,14 @@ function Body({
     }
 }
 
-function LocalBody(props: Parameters<typeof Body>[0]) {
-    const extensions = useAddToChat(() => props.file.path);
+function LocalBody({ place, ...props }: Parameters<typeof Body>[0] & { place: Place }) {
+    const project = useProjectState();
+    const ui = useProjectUi();
+    const extensions = useAddToChat(() =>
+        !isSamePlace(place, currentPlace(project, ui))
+            ? absolutePath(placePath(place), props.file.path)
+            : props.file.path
+    );
     return <Body {...props} extensions={extensions} />;
 }
 
@@ -143,7 +151,6 @@ export function DiffCard({
         (file.kind === 'renamed' || file.kind === 'copied') && file.oldPath !== undefined ? file.oldPath : undefined;
     const Chevron = open ? ChevronDown : ChevronRight;
     const target = placeTarget(model.facts.key.projectId, place, file.path);
-    const CardBody = model.readonlyTarget ? Body : LocalBody;
     const gone = file.kind === 'deleted';
     // An empty card is the size it had when it went far, while it is as open as it was then, or the size it will likely take.
     const kept = height !== undefined && builtOpen.current === open ? height : undefined;
@@ -256,13 +263,24 @@ export function DiffCard({
                     </Show>
                     {open && (
                         <div className={styles.body}>
-                            <CardBody
-                                body={body}
-                                file={file}
-                                wrap={model.wrapLines}
-                                onRetry={() => model.sides.retry(request)}
-                                onDrawn={() => setDrawn(true)}
-                            />
+                            {model.readonlyTarget ? (
+                                <Body
+                                    body={body}
+                                    file={file}
+                                    wrap={model.wrapLines}
+                                    onRetry={() => model.sides.retry(request)}
+                                    onDrawn={() => setDrawn(true)}
+                                />
+                            ) : (
+                                <LocalBody
+                                    place={place}
+                                    body={body}
+                                    file={file}
+                                    wrap={model.wrapLines}
+                                    onRetry={() => model.sides.retry(request)}
+                                    onDrawn={() => setDrawn(true)}
+                                />
+                            )}
                         </div>
                     )}
                 </>

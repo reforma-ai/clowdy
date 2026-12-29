@@ -4,7 +4,7 @@ import { type ChatLookup, restoreAttachmentReferences } from './attachmentRefere
 import { docOfMessage, dropDraft, isDoc, messageOf, saveDraft } from './composerDrafts';
 import { type DraftFile, filesOf, patchFile, releaseFiles, setFiles, takeFiles } from './composerFiles';
 
-import type { Attachment } from '@clowdy/protocol';
+import type { Attachment, QuoteReference } from '@clowdy/protocol';
 
 const pendingPreviews = new Map<string, Array<{ cancel(): void }>>();
 
@@ -17,6 +17,7 @@ function cancelPreviews(key: string): void {
 export interface EditedMessage {
     text: string;
     attachments?: readonly Attachment[];
+    quotes?: readonly QuoteReference[];
     handoffDoc?: unknown;
 }
 
@@ -39,7 +40,7 @@ export function beginEditSession(
         isDoc(message.handoffDoc) && messageOf(message.handoffDoc, engine) === message.text
             ? message.handoffDoc
             : docOfMessage(message.text);
-    saveDraft(key, restoreAttachmentReferences(doc, message.attachments ?? [], [], chatOfId));
+    saveDraft(key, restoreAttachmentReferences(doc, message.attachments ?? [], [], chatOfId, message.quotes ?? []));
 
     const files = (message.attachments ?? []).map(
         (attachment): DraftFile => ({
