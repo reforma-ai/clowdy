@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, setSystemTime, test } from 'bun:test';
+import { afterEach, describe, expect, setSystemTime, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -581,4 +581,24 @@ test('limits are on for a public cloud, off elsewhere, and set by the environmen
     expect(() => readBackendLimits({ CLOWDY_BACKEND_WRITES_PER_MINUTE: '-1' }, true)).toThrow(
         'CLOWDY_BACKEND_WRITES_PER_MINUTE must be a nonnegative integer'
     );
+});
+
+test('the journal says once a window which routes used an allowance up, without ids', () => {
+    const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+    cleanup.push(() => warn.mockRestore());
+    const limits = new BackendAccountLimits({ readsPerMinute: 3, writesPerMinute: null });
+    const read = (path: string) => limits.user('alice', 'GET', path);
+    setSystemTime(1_000_000);
+    read('/v1/spaces/8f14e45f-ceea-467f-a0e6-b2f3a1c9d7e4/tasks/CLO-12');
+    read('/v1/identity');
+    read('/v1/spaces/acme-layoffs/tasks/john-smith');
+    for (let i = 0; i < 3; i++) expect(() => read('/v1/identity')).toThrow('Too many requests');
+    expect(warn.mock.calls).toEqual([
+        ['Account alice used up its 3 reads a minute: GET /v1/spaces/:id/tasks/:id 2, GET /v1/identity 1'],
+    ]);
+
+    setSystemTime(1_060_000);
+    for (let i = 0; i < 3; i++) read('/v1/identity');
+    expect(() => read('/v1/identity')).toThrow('Too many requests');
+    expect(warn).toHaveBeenCalledTimes(2);
 });
