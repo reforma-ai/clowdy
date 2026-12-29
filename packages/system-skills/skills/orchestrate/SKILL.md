@@ -124,6 +124,8 @@ In a Clowdy checkout (`apps/daemon`, `apps/desktop`, `packages/system-skills`), 
 
 Close in plain language, leading with the outcome and user impact. Share source names only when asked or needed to act. Note key checks, links to tasks/deliverables, and consequential decisions. If blocked or failed, state what remains and needs resolution. Add headings only for long replies, and skip [message recaps](references/recaps.md) when the opening already states the outcome.
 
+Add each file, folder or link the user may want to open again to the chat's Outputs with `clowdy chat output-add <path-or-url>`. `clowdy chat output-list` shows them, and `clowdy chat output-remove <output>` drops an obsolete one.
+
 ## Example
 
 Worked run: [example](references/example.md).
