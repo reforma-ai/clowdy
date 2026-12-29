@@ -24,7 +24,6 @@
         "@clowdy/app": "workspace:*",
         "@clowdy/components": "workspace:*",
         "@clowdy/constants": "workspace:*",
-        "@clowdy/file-manager": "workspace:*",
         "@clowdy/i18n": "workspace:*",
         "@clowdy/icons": "workspace:*",
         "@clowdy/lib": "workspace:*",
