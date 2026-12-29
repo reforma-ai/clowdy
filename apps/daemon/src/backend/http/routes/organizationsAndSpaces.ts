@@ -319,6 +319,12 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
         ],
         [
             'GET',
+            /^\/v1\/organizations\/([^/]+)\/machines$/,
+            ({ tx, actor, machines, credentialId, params: [teamId] }) =>
+                machines.listOrganization(tx, actor, teamId!, hub.online, credentialId),
+        ],
+        [
+            'GET',
             /^\/v1\/organizations\/([^/]+)\/resources\/([^/]+)\/([^/]+)\/access$/,
             ({ tx, actor, params: [teamId, resourceType, resourceId] }) =>
                 store.resourceAccess.getAccess(tx, actor, teamId!, resourceType!, resourceId!),
@@ -339,7 +345,7 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 );
                 if (resourceType === 'machine') {
                     return new AfterBackendCommit(async () => {
-                        tunnel.sweep();
+                        await tunnel.sweep();
                         await hub.flush(resourceId!);
                         return access;
                     });
@@ -354,7 +360,7 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 await store.resourceAccess.removeAccess(tx, actor, teamId!, resourceType!, resourceId!);
                 if (resourceType === 'machine') {
                     return new AfterBackendCommit(async () => {
-                        tunnel.sweep();
+                        await tunnel.sweep();
                         await hub.flush(resourceId!);
                         return { ok: true };
                     });
@@ -463,7 +469,10 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 if (typeof body.teamId === 'string') await store.assertTeamAdmin(tx, actor, body.teamId);
                 const { teamId, userId, membership } = parseJson(body, setMemberSchema);
                 await store.setMembership(tx, actor, teamId, userId, membership);
-                return { ok: true };
+                return new AfterBackendCommit(async () => {
+                    await tunnel.sweep();
+                    return { ok: true };
+                });
             },
         ],
         [
@@ -490,7 +499,10 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                               ...(parsed.spaceIds !== undefined && { spaceIds: parsed.spaceIds }),
                           }
                 );
-                return { ok: true };
+                return new AfterBackendCommit(async () => {
+                    await tunnel.sweep();
+                    return { ok: true };
+                });
             },
         ],
         [

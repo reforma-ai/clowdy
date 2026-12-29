@@ -5,6 +5,7 @@ import { initializeTaskRetention } from '../taskRetention';
 import { recordAuditEvent } from './audit';
 import { assertTeamAdminPrincipal } from './credentials';
 import { orderedSpacesOf, placeNewSpace } from './spaceOrder';
+import { isActiveUser } from './users';
 
 import type { BackendPrincipal, BackendScope, BackendSpace } from '@clowdy/protocol';
 import type { BackendAccess } from '../access';
@@ -24,8 +25,8 @@ function formatSpaceRow(
 }
 
 /**
- * The Space a client may use or a granted worker may act in. A worker acts for its owner, who must still reach the Space
- * under the access policy: a grant never widens it.
+ * The Space a client may use or a granted worker may act in. Shared machines may serve their attached organization's
+ * Spaces even when the machine owner only reaches selected Spaces. Execution still checks the acting user's access.
  */
 export async function resolveSpaceFor(
     tx: BackendTransaction,
@@ -72,7 +73,16 @@ export async function resolveSpaceFor(
         'SELECT id, "ownerUserId" FROM machines WHERE id=$1 AND "revokedAt" IS NULL',
         [actor.machineId]
     );
-    if (!machine || !(await access.canUseSpace(tx, spaceId, machine.ownerUserId))) throw new BackendError('forbidden');
+    if (!machine || !(await isActiveUser(tx, machine.ownerUserId))) throw new BackendError('forbidden');
+    if (
+        !(await access.canUseSpace(tx, spaceId, machine.ownerUserId)) &&
+        !(await queryOne(
+            tx,
+            `SELECT 1 FROM organization_resource_access WHERE "teamId"=$1 AND "resourceType"='machine' AND "resourceId"=$2`,
+            [space.teamId, machine.id]
+        ))
+    )
+        throw new BackendError('forbidden');
     return { space: formatSpaceRow(space), machine };
 }
 

@@ -3,6 +3,7 @@ import { randomBytes } from 'node:crypto';
 import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { nameOf } from '../names';
+import { BackendResourceAccess } from '../resourceAccess';
 import { recordAuditEvent } from './audit';
 import { assertTeamAdminPrincipal } from './credentials';
 import { revokeSpaceAccess } from './revocation';
@@ -159,7 +160,8 @@ export async function setTeamMembership(
     actor: BackendPrincipal,
     teamId: string,
     userId: string,
-    input: MembershipChange | BackendRole
+    input: MembershipChange | BackendRole,
+    resourceAccess = new BackendResourceAccess({ access, backendId })
 ): Promise<void> {
     await assertTeamAdminPrincipal(tx, access, backendId, actor, teamId);
     const change = typeof input === 'string' ? { role: input } : input;
@@ -207,9 +209,19 @@ export async function setTeamMembership(
             key: 'daemon_4015ed59f45b',
         });
     if (change === null) {
+        await resourceAccess.removeMemberFromTeamResources(tx, teamId, userId);
+        const detachedMachineIds = await resourceAccess.detachOwnerMachinesFromTeam(tx, teamId, userId);
+        for (const machineId of detachedMachineIds)
+            await tx.execute(
+                `UPDATE task_claims SET state='released', reason='Machine access revoked', "updatedAt"=$1
+                 WHERE state IN ('pending','accepted') AND "machineId"=$2
+                 AND "taskId" IN (SELECT tasks.id FROM tasks JOIN spaces ON spaces.id=tasks."spaceId" WHERE spaces."teamId"=$3)`,
+                [Date.now(), machineId, teamId]
+            );
         await tx.execute('DELETE FROM memberships WHERE "teamId"=$1 AND "userId"=$2', [teamId, userId]);
         await recordAuditEvent(tx, actor, 'membership.removed', teamId, userId, { role: current!.role });
     } else {
+        if (losesAdmin) await resourceAccess.bumpTeamAdminModeEpochs(tx, teamId);
         const spaceAccess = change.role === 'admin' ? 'all' : (change.spaceAccess ?? current?.spaceAccess ?? 'all');
         await tx.execute(
             'INSERT INTO memberships ("teamId", "userId", role, "spaceAccess") VALUES ($1,$2,$3,$4) ON CONFLICT("teamId","userId") DO UPDATE SET role=excluded.role, "spaceAccess"=excluded."spaceAccess"',

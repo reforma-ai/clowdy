@@ -252,7 +252,7 @@ export class BackendStore {
         userId: string,
         input: MembershipChange | BackendRole
     ): Promise<void> {
-        return setTeamMembership(tx, this.access, this.backendId, actor, teamId, userId, input);
+        return setTeamMembership(tx, this.access, this.backendId, actor, teamId, userId, input, this.resourceAccess);
     }
 
     teams(tx: BackendTransaction, actor: BackendPrincipal): Promise<BackendTeam[]> {

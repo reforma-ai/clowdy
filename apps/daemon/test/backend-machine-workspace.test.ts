@@ -106,6 +106,7 @@ test('an active owner has full workspace access to their own machine, while ever
         ownerUserId: f.olga.id,
         userId: f.olga.id,
         access: 'owner',
+        usableTeamIds: 'all',
     });
     expect((await f.store.db.write(tx => f.machines.get(tx, f.olga.principal, f.machineId, false))).workspace).toEqual({
         access: 'owner',
@@ -156,12 +157,14 @@ test('owner workspace access persists across a restart and stays isolated per ma
         ownerUserId: f.olga.id,
         userId: f.olga.id,
         access: 'owner',
+        usableTeamIds: 'all',
     });
     expect(await reopened.db.write(tx => machines.authorizeWorkspace(tx, f.olga.principal, other))).toEqual({
         machineId: other,
         ownerUserId: f.olga.id,
         userId: f.olga.id,
         access: 'owner',
+        usableTeamIds: 'all',
     });
     expect(
         await f.code(
@@ -195,6 +198,7 @@ test('unpairing revokes workspace access; re-pairing restores owner-only access 
     expect(again).toBe(f.machineId);
     expect(await f.store.db.write(tx => f.machines.authorizeWorkspace(tx, f.olga.principal, again))).toMatchObject({
         access: 'owner',
+        usableTeamIds: 'all',
     });
     expect(
         await f.code(

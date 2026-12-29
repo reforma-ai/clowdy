@@ -1,9 +1,10 @@
 import { BACKEND_MACHINE_PLATFORMS, sanitizeLinuxDistro } from '@clowdy/protocol';
 
-import { queryAll } from '../database';
+import { queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { nameOf } from '../names';
 import {
+    canManageMachineInTeam,
     canUseMachine,
     dropMachineCredentials,
     findActiveMachine,
@@ -12,6 +13,7 @@ import {
     requireClientUserId,
     requireOwnedMachine,
     requireUsableMachine,
+    usableMachineTeamIds,
 } from './access';
 import { resolveWorkspaceAccess } from './workspaceGrants';
 
@@ -19,6 +21,7 @@ import type {
     BackendMachineCapabilities,
     BackendMachineController,
     BackendMachineView,
+    BackendOrganizationMachineView,
     BackendPrincipal,
     BackendWorkerMessage,
 } from '@clowdy/protocol';
@@ -54,11 +57,54 @@ export async function buildMachineView(
         lastSeenAt: machine.lastSeenAt,
         controllerRequired: !!machine.controllerRequired,
     };
-    if (userId === null || userId === machine.ownerUserId) {
-        view.workspace = {
-            access: userId === null ? 'none' : await resolveWorkspaceAccess(tx, ctx, machine, userId, credentialId),
-        };
+    view.ownerName = (
+        await queryOne<{ name: string }>(tx, 'SELECT name FROM users WHERE id=$1', [machine.ownerUserId])
+    )?.name;
+    const preference =
+        userId === null
+            ? null
+            : await queryOne<{ enabled: number }>(
+                  tx,
+                  'SELECT enabled FROM user_machine_preferences WHERE "userId"=$1 AND "machineId"=$2',
+                  [userId, machine.id]
+              );
+    view.accountEnabled = preference ? Boolean(preference.enabled) : true;
+    view.workspace = {
+        access: userId === null ? 'none' : await resolveWorkspaceAccess(tx, ctx, machine, userId, credentialId),
+    };
+    if (userId === null || userId === machine.ownerUserId)
         view.controllers = await listMachineControllers(tx, machine.id);
+    view.organizationShares = [];
+    for (const share of await ctx.store.resourceAccess.listSharesForResource(tx, 'machine', machine.id)) {
+        const canManage = userId === null || (await canManageMachineInTeam(tx, ctx.store, share.teamId, userId));
+        const canUse =
+            userId !== null &&
+            (await ctx.store.resourceAccess.canUseResource(
+                tx,
+                share.teamId,
+                'machine',
+                machine.id,
+                userId,
+                machine.ownerUserId
+            ));
+        const owner = userId === machine.ownerUserId;
+        if (
+            userId !== null &&
+            !owner &&
+            (!(await ctx.store.access.isMember(tx, share.teamId, userId)) || (!canManage && !canUse))
+        )
+            continue;
+        view.organizationShares.push({
+            teamId: share.teamId,
+            mode: share.mode,
+            userIds: owner || canManage ? share.userIds : [],
+            canUse,
+            canManage,
+        });
+    }
+    if (userId !== null && userId !== machine.ownerUserId) {
+        const teams = await usableMachineTeamIds(tx, ctx.store, machine, userId);
+        view.usableTeamIds = teams === 'all' ? [] : teams;
     }
     return view;
 }
@@ -98,6 +144,76 @@ export async function getMachine(
     await ctx.cleanup(tx);
     const { machine, userId } = await requireUsableMachine(tx, ctx.store, actor, machineId);
     return await buildMachineView(tx, ctx, machine, userId, online, credentialId);
+}
+
+export async function listOrganizationMachines(
+    tx: BackendTransaction,
+    ctx: MachinePolicyContext,
+    actor: BackendPrincipal,
+    teamId: string,
+    online: (machineId: string) => boolean,
+    credentialId?: string | null
+): Promise<BackendOrganizationMachineView[]> {
+    const admin = actor.backendId === ctx.store.backendId && actor.kind === 'admin';
+    const userId = admin ? null : requireClientUserId(ctx.store, actor);
+    if (!admin && !(await ctx.store.access.isMember(tx, teamId, userId!))) throw new BackendError('forbidden');
+    if (await tx.one('SELECT 1 FROM personal_organizations WHERE "teamId"=$1', [teamId])) return [];
+    const canManage = admin || (await canManageMachineInTeam(tx, ctx.store, teamId, userId!));
+    const views: BackendOrganizationMachineView[] = [];
+    for (const share of await ctx.store.resourceAccess.listResourcesForTeam(tx, teamId, 'machine')) {
+        const machine = await findActiveMachine(tx, share.resourceId);
+        if (!machine) continue;
+        const canUse =
+            userId !== null &&
+            (await ctx.store.resourceAccess.canUseResource(
+                tx,
+                teamId,
+                'machine',
+                machine.id,
+                userId,
+                machine.ownerUserId
+            ));
+        if (!canManage && !canUse) continue;
+        const view = await buildMachineView(tx, ctx, machine, userId, online(machine.id), credentialId);
+        if (!canUse) delete view.workspace;
+        views.push({
+            ...view,
+            share: { teamId, mode: share.mode, userIds: canManage ? share.userIds : [], canUse, canManage },
+        });
+    }
+    return views;
+}
+
+export async function setAccountMachinePreference(
+    tx: BackendTransaction,
+    ctx: MachinePolicyContext,
+    actor: BackendPrincipal,
+    machineId: string,
+    enabled: boolean,
+    online: boolean,
+    credentialId?: string | null
+): Promise<BackendMachineView> {
+    const userId = requireClientUserId(ctx.store, actor);
+    if (!(await ctx.store.isActiveUser(tx, userId))) throw new BackendError('not_found');
+    const machine = await findActiveMachine(tx, machineId);
+    if (!machine) throw new BackendError('not_found');
+    let allowed = machine.ownerUserId === userId || (await canUseMachine(tx, ctx.store, machine, userId));
+    if (!allowed) {
+        for (const share of await ctx.store.resourceAccess.listSharesForResource(tx, 'machine', machineId)) {
+            if (await canManageMachineInTeam(tx, ctx.store, share.teamId, userId)) {
+                allowed = true;
+                break;
+            }
+        }
+    }
+    if (!allowed) throw new BackendError('not_found');
+    if (typeof enabled !== 'boolean') throw new BackendError('invalid');
+    await tx.execute(
+        `INSERT INTO user_machine_preferences ("userId", "machineId", enabled, "updatedAt") VALUES ($1,$2,$3,$4)
+         ON CONFLICT("userId","machineId") DO UPDATE SET enabled=excluded.enabled, "updatedAt"=excluded."updatedAt"`,
+        [userId, machineId, enabled ? 1 : 0, Date.now()]
+    );
+    return buildMachineView(tx, ctx, machine, userId, online, credentialId);
 }
 
 export async function updateMachine(
@@ -159,6 +275,8 @@ export async function revokeMachine(
 ): Promise<void> {
     await requireOwnedMachine(tx, ctx, actor, machineId);
     const now = Date.now();
+    await ctx.store.resourceAccess.removeResourceEverywhere(tx, 'machine', machineId);
+    await tx.execute('DELETE FROM user_machine_preferences WHERE "machineId"=$1', [machineId]);
     await dropMachineCredentials(tx, machineId);
     await tx.execute('DELETE FROM controller_pairings WHERE "machineId"=$1', [machineId]);
     await tx.execute('UPDATE machine_controllers SET "revokedAt"=$1 WHERE "machineId"=$2 AND "revokedAt" IS NULL', [
