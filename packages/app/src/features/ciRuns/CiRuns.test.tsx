@@ -84,15 +84,15 @@ describe('CiRuns', () => {
         container.remove();
     });
 
-    it('starts collapsed with compact job progress segments, no site link, and no cause text', async () => {
+    it('starts collapsed with the leading forge link, compact job progress segments, and no cause text', async () => {
         const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined as never);
         await draw(FIXTURE_LAST_RUN_CHAT_ID);
 
-        // Collapsed by default even while running.
+        // Collapsed by default even while running, with the site link accessible on the left.
         expect(headerButton().getAttribute('aria-expanded')).toBe('false');
         expect(headerButton().getAttribute('aria-label')).toBe('Release 1.4.0, 4 of 6 done');
         expect(container.querySelector('[role="grid"]')).toBeNull();
-        expect(button('Open Release 1.4.0')).toBeUndefined();
+        expect(button('Open Release 1.4.0')).toBeDefined();
         expect(container.textContent).not.toContain('4 of 6 done');
         expect(container.querySelector('[role="group"][aria-label="4 of 6 done"]')).not.toBeNull();
         expect(segments().map(segment => segment.dataset.status)).toEqual([
@@ -106,7 +106,11 @@ describe('CiRuns', () => {
         // The header does not spin.
         expect(headerButton().querySelector('[role="status"]')).toBeNull();
 
-        // Clicking a progress segment expands the card and reveals the site link and job rows.
+        await press(button('Open Release 1.4.0'));
+        expect(open).toHaveBeenCalledWith('https://github.com/example/car-rental/actions/runs/1');
+        expect(headerButton().getAttribute('aria-expanded')).toBe('false');
+
+        // Clicking a progress segment expands the card and reveals the job rows.
         await press(segments()[0]);
         expect(headerButton().getAttribute('aria-expanded')).toBe('true');
         expect(container.textContent).toContain('Build the app');
@@ -114,9 +118,6 @@ describe('CiRuns', () => {
         expect(container.querySelector('[role="row"] [role="status"]')).not.toBeNull();
         expect(button('Fix with the agent')).toBeUndefined();
         expect(button('Re-run failed')).toBeUndefined();
-
-        await press(button('Open Release 1.4.0'));
-        expect(open).toHaveBeenCalledWith('https://github.com/example/car-rental/actions/runs/1');
     });
 
     it('omits After merge / After push labels from the chat card both collapsed and expanded', async () => {

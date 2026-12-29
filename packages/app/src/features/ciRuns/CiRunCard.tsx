@@ -3,21 +3,13 @@ import { useEffect, useRef, useState } from 'react';
 
 import { ComposerBanner, ComposerBannerHeader } from '../chats/ComposerBanner';
 import styles from './CiRunCard.module.css';
-import {
-    CiLinkButton,
-    CiRunDetails,
-    CiRunIcon,
-    CiRunSummary,
-    CiRunTitle,
-    ciRunSummary,
-    JobSegments,
-} from './CiRunDetails';
+import { CiLinkButton, CiRunDetails, CiRunSummary, CiRunTitle, ciRunSummary, JobSegments } from './CiRunDetails';
 import { cardViewOf, rememberCardView } from './ciRunMemory';
 
 import type { ChatCiRun } from '@clowdy/protocol';
 
 /**
- * CI the chat follows: one collapsed line by default with compact job progress segments, expanding on click to show jobs, logs, site link, and actions.
+ * CI the chat follows: one collapsed line by default with the forge link icon on the left and compact job progress segments on the right, expanding on click to show jobs, logs, and actions.
  * Without a handler its button is not there.
  */
 export function CiRunCard({
@@ -55,17 +47,6 @@ export function CiRunCard({
     }, [collapseSignal, run.id]);
 
     const open = view.open ?? false;
-    const linkButton = open ? <CiLinkButton url={run.url} title={run.title} isPullRequest={isPullRequest} /> : null;
-    const segments = hasJobs ? <JobSegments run={run} onToggle={() => change({ open: !open })} /> : null;
-    const headerAction =
-        linkButton && segments ? (
-            <span className={styles.headerControls}>
-                {linkButton}
-                {segments}
-            </span>
-        ) : (
-            (segments ?? linkButton ?? undefined)
-        );
 
     return (
         // Its own box: a banner right after another joins it and loses its top corners.
@@ -76,11 +57,17 @@ export function CiRunCard({
                         <>
                             <CollapsibleTrigger asChild>
                                 <ComposerBannerHeader
-                                    icon={<CiRunIcon run={run} isPullRequest={isPullRequest} />}
+                                    leadingAction={
+                                        <CiLinkButton url={run.url} title={run.title} isPullRequest={isPullRequest} />
+                                    }
                                     expanded={state.isExpanded}
                                     aria-label={hasJobs ? `${run.title}, ${ciRunSummary(run)}` : undefined}
-                                    summary={hasJobs ? undefined : <CiRunSummary run={run} besideMark />}
-                                    action={headerAction}
+                                    summary={hasJobs ? undefined : <CiRunSummary run={run} />}
+                                    action={
+                                        hasJobs ? (
+                                            <JobSegments run={run} onToggle={() => change({ open: !open })} />
+                                        ) : undefined
+                                    }
                                 >
                                     <CiRunTitle run={run}>{run.title}</CiRunTitle>
                                 </ComposerBannerHeader>

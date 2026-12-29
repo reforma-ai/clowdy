@@ -11,14 +11,3 @@
 :global(.dark) .card {
     background-color: var(--color-surface-float);
 }
-
-.headerControls {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-    min-width: 0;
-}
-
-.headerControls > :first-child {
-    flex-shrink: 0;
-}

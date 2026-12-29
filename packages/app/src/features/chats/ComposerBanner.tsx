@@ -264,6 +264,8 @@ export function ComposerBannerStatus({
 
 interface ComposerBannerHeaderProps extends ButtonProps {
     icon?: ReactNode;
+    /** A separate leading control positioned over the icon slot, such as an external link button. */
+    leadingAction?: ReactNode;
     summary?: ReactNode;
     expanded: boolean;
     /** A separate control, such as Stop all, that does not toggle the rows. */
@@ -276,13 +278,18 @@ export function ComposerBannerHeader({
     className,
     contentClassName,
     icon,
+    leadingAction,
     summary,
     expanded,
     action,
     ...props
 }: ComposerBannerHeaderProps) {
     return (
-        <div className={styles.header} data-has-action={action ? true : undefined}>
+        <div
+            className={styles.header}
+            data-has-action={action ? true : undefined}
+            data-has-leading-action={leadingAction ? true : undefined}
+        >
             <Button
                 {...props}
                 variant="filling"
@@ -292,11 +299,15 @@ export function ComposerBannerHeader({
                 contentClassName={cn(styles.headerContent, contentClassName)}
                 aria-expanded={expanded}
             >
-                {icon ? (
+                {icon || leadingAction ? (
                     <span className={styles.headerLeading}>
-                        <span className={styles.icon} aria-hidden>
-                            {icon}
-                        </span>
+                        {leadingAction ? (
+                            <span className={styles.iconSpacer} aria-hidden />
+                        ) : (
+                            <span className={styles.icon} aria-hidden>
+                                {icon}
+                            </span>
+                        )}
                         <Text variant="xs" weight="medium" className={styles.headerTitle}>
                             {children}
                         </Text>
@@ -311,6 +322,7 @@ export function ComposerBannerHeader({
                     <ChevronDown className="chevron next" aria-expanded={expanded} aria-hidden />
                 </span>
             </Button>
+            {leadingAction && <span className={styles.headerLeadingAction}>{leadingAction}</span>}
             {action && <span className={styles.headerAction}>{action}</span>}
         </div>
     );

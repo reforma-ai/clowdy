@@ -248,6 +248,7 @@
 }
 
 .header {
+    position: relative;
     margin: var(--spacing-xxs) var(--spacing-xs);
 }
 
@@ -317,10 +318,25 @@
     max-width: min(var(--spacing-160), 45cqi);
 }
 
+.headerLeadingAction {
+    position: absolute;
+    inset-inline-start: calc(var(--spacing-md) + 1px - (var(--spacing-24) - var(--spacing-14)) / 2);
+    top: 50%;
+    z-index: 1;
+    display: flex;
+    transform: translateY(-50%);
+}
+
 .icon {
     display: flex;
     flex-shrink: 0;
     color: var(--color-secondary-muted-text);
+}
+
+.iconSpacer {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
 }
 
 .text {
