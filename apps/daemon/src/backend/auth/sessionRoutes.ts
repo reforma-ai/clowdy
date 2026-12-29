@@ -24,6 +24,7 @@ import {
     authRequestEmailSchema,
     authSocialUnlinkSchema,
     authSpaceSettingsSchema,
+    authUpdateOrganizationSchema,
     authUpdateSpaceSchema,
 } from './schemas';
 
@@ -37,6 +38,7 @@ import type { BackendSocialAuth } from '../social';
 
 export interface SessionAuthRouteContext {
     auth: BackendAuth;
+    afterMachineRevocation?: (machineIds: readonly string[]) => void | Promise<void>;
     accounts: BackendPublicAccounts;
     social?: BackendSocialAuth;
     invitations: BackendInvitations;
@@ -225,6 +227,10 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
         const { provider } = parseJson(body, authSocialUnlinkSchema);
         return reply(await write(async tx => social.unlink(tx, origin, session.userId, provider)));
     }
+    if (path === '/auth/organizations/update') {
+        const { teamId, name } = parseJson(body, authUpdateOrganizationSchema);
+        return reply(await write(tx => auth.store.renameOrganization(tx, actor, teamId, name)));
+    }
     if (path === '/auth/organizations') {
         if (!accounts.capabilities(origin).organizationCreation) throw new BackendError('not_found');
         const { name } = parseJson(body, createOrganizationSchema);
@@ -276,7 +282,10 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
     }
     if (path === '/auth/revoke-others') {
         parseJson(body, emptyBodySchema);
-        await write(async tx => auth.revokeOthers(tx, session.userId, { id: session.id, kind: 'browser' }));
+        const machines = await write(async tx =>
+            auth.revokeOthers(tx, session.userId, { id: session.id, kind: 'browser' })
+        );
+        await ctx.afterMachineRevocation?.(machines);
         return reply({ ok: true });
     }
     if (path === '/auth/revoke-all') {
@@ -287,7 +296,8 @@ export async function handleSessionAuthPost(ctx: SessionAuthRouteContext): Promi
     }
     if (path === '/auth/credential-revoke') {
         const { id } = parseJson(body, authIdSchema);
-        await write(async tx => auth.revokeCredential(tx, session.userId, id));
+        const machines = await write(async tx => auth.revokeCredential(tx, session.userId, id));
+        await ctx.afterMachineRevocation?.(machines);
         return reply({ ok: true });
     }
     if (path === '/auth/desktop/authorize') {

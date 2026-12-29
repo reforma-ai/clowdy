@@ -3,7 +3,7 @@ export const AUTH_SCHEMA = `
 CREATE TABLE account_passwords (userId TEXT PRIMARY KEY REFERENCES users(id), login TEXT UNIQUE NOT NULL, password TEXT NOT NULL);
 CREATE TABLE account_links (hash TEXT PRIMARY KEY, userId TEXT UNIQUE NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL);
 CREATE TABLE browser_sessions (id TEXT PRIMARY KEY, hash TEXT UNIQUE NOT NULL, proof TEXT NOT NULL, csrf TEXT NOT NULL, userId TEXT NOT NULL REFERENCES users(id), origin TEXT NOT NULL, expiresAt INTEGER NOT NULL);
-CREATE TABLE desktop_authorizations (id TEXT PRIMARY KEY, hash TEXT NOT NULL, state TEXT NOT NULL, expiresAt INTEGER NOT NULL, userId TEXT REFERENCES users(id), code TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, grantHash TEXT, grantUserId TEXT REFERENCES users(id));
+CREATE TABLE desktop_authorizations (id TEXT PRIMARY KEY, hash TEXT NOT NULL, state TEXT NOT NULL, expiresAt INTEGER NOT NULL, userId TEXT REFERENCES users(id), code TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, grantHash TEXT, grantUserId TEXT REFERENCES users(id), "deviceName" TEXT, "platform" TEXT);
 CREATE TABLE credential_lifecycle (hash TEXT PRIMARY KEY REFERENCES credentials(hash) ON DELETE CASCADE, id TEXT UNIQUE NOT NULL, userId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER);
 CREATE TABLE login_attempts (key TEXT PRIMARY KEY, count INTEGER NOT NULL, until INTEGER NOT NULL);
 
@@ -61,4 +61,9 @@ CREATE TABLE IF NOT EXISTS personal_spaces (userId TEXT PRIMARY KEY REFERENCES u
 
 export const SPACE_ICON_SCHEMA = `
 CREATE TABLE IF NOT EXISTS space_icons (spaceId TEXT PRIMARY KEY REFERENCES spaces(id), icon TEXT NOT NULL, updatedAt INTEGER NOT NULL);
+`;
+
+/** v44: organization icon storage. */
+export const ORGANIZATION_ICON_SCHEMA = `
+CREATE TABLE IF NOT EXISTS organization_icons (teamId TEXT PRIMARY KEY REFERENCES teams(id), icon TEXT NOT NULL, updatedAt INTEGER NOT NULL);
 `;

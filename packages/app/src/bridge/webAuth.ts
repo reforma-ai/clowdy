@@ -1,4 +1,4 @@
-import type { BackendBrowserProfile, BackendSocialProviderId } from '@clowdy/protocol';
+import type { BackendBrowserProfile, BackendMachinePlatform, BackendSocialProviderId } from '@clowdy/protocol';
 
 export interface WebAuthSession {
     backendId: string;
@@ -12,6 +12,10 @@ export interface WebAuthAccess {
     expiresAt: number | null;
     name?: string | null;
     userAgent?: string | null;
+    /** The system of a desktop app, once it has told the backend. */
+    platform?: BackendMachinePlatform | null;
+    /** The device a desktop app runs on, when it is one of the account's. Signing the app out removes it. */
+    machineId?: string | null;
     updatedAt?: number | null;
     /** Set by the backend for the authenticated browser or desktop identity. */
     current?: boolean;

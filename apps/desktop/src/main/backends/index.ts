@@ -1,7 +1,9 @@
 import path from 'node:path';
+import { friendlyDeviceName } from '@clowdy/lib/string';
 import { DEFAULT_CLOUD_BACKEND_URL } from '@clowdy/protocol';
 
 import { CLOUD_BACKEND_NAME } from '../../shared/backends';
+import { readComputerInfo } from '../computerInfo';
 import { type DaemonContext, findRunning } from '../daemon';
 import { type DaemonCall, daemonCaller } from '../localProcess';
 import { KnownHosts } from '../remote/trust';
@@ -86,6 +88,8 @@ export async function createBackendService({
         store,
         tunnels: new BackendTunnels(knownHosts),
         daemon: daemonCall,
+        // The same name the page gives this computer when it enrolls it.
+        deviceName: async () => friendlyDeviceName((await readComputerInfo()).model),
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         cache: new BackendCache(path.join(dir, 'cache')),
         cloud: { name: CLOUD_BACKEND_NAME, url: cloudBackendUrl() },

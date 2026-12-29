@@ -1,4 +1,4 @@
-/** Schema 43 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 44 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -22,7 +22,13 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'session_metadata',
         tbl_name: 'session_metadata',
-        sql: 'CREATE TABLE session_metadata (id TEXT PRIMARY KEY, "userAgent" TEXT, name TEXT, "updatedAt" INTEGER NOT NULL)',
+        sql: 'CREATE TABLE session_metadata (id TEXT PRIMARY KEY, "userAgent" TEXT, name TEXT, "updatedAt" INTEGER NOT NULL, "platform" TEXT, "machineId" TEXT)',
+    },
+    {
+        type: 'index',
+        name: 'session_metadata_machine',
+        tbl_name: 'session_metadata',
+        sql: 'CREATE INDEX session_metadata_machine ON session_metadata("machineId")',
     },
     {
         type: 'index',
@@ -310,7 +316,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'desktop_authorizations',
         tbl_name: 'desktop_authorizations',
-        sql: 'CREATE TABLE desktop_authorizations (id TEXT PRIMARY KEY, hash TEXT NOT NULL, state TEXT NOT NULL, expiresAt INTEGER NOT NULL, userId TEXT REFERENCES users(id), code TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, grantHash TEXT, grantUserId TEXT REFERENCES users(id))',
+        sql: 'CREATE TABLE desktop_authorizations (id TEXT PRIMARY KEY, hash TEXT NOT NULL, state TEXT NOT NULL, expiresAt INTEGER NOT NULL, userId TEXT REFERENCES users(id), code TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, grantHash TEXT, grantUserId TEXT REFERENCES users(id), "deviceName" TEXT, "platform" TEXT)',
     },
     {
         type: 'table',
@@ -440,6 +446,12 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'organization_icons',
+        tbl_name: 'organization_icons',
+        sql: 'CREATE TABLE organization_icons (teamId TEXT PRIMARY KEY REFERENCES teams(id), icon TEXT NOT NULL, updatedAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
         name: 'organization_resource_access',
         tbl_name: 'organization_resource_access',
         sql: "CREATE TABLE organization_resource_access (\n        teamId TEXT NOT NULL REFERENCES teams(id),\n        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),\n        resourceId TEXT NOT NULL,\n        mode TEXT NOT NULL CHECK(mode IN ('owner','admins','all','selected')),\n        updatedAt INTEGER NOT NULL,\n        PRIMARY KEY(teamId, resourceType, resourceId)\n    )",
@@ -466,7 +478,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'pairings',
         tbl_name: 'pairings',
-        sql: 'CREATE TABLE pairings (hash TEXT PRIMARY KEY, ownerUserId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL)',
+        sql: 'CREATE TABLE pairings (hash TEXT PRIMARY KEY, ownerUserId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL, "linkCredentialId" TEXT)',
     },
     {
         type: 'table',
@@ -992,6 +1004,16 @@ export const TABLES: {
             },
             {
                 name: 'grantUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'deviceName',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'platform',
                 type: 'TEXT',
                 pk: 0,
             },
@@ -1644,6 +1666,26 @@ export const TABLES: {
         ],
     },
     {
+        name: 'organization_icons',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'icon',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
         name: 'organization_resource_access',
         columns: [
             {
@@ -1754,6 +1796,11 @@ export const TABLES: {
             {
                 name: 'expiresAt',
                 type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'linkCredentialId',
+                type: 'TEXT',
                 pk: 0,
             },
         ],
@@ -2843,6 +2890,16 @@ export const TABLES: {
             {
                 name: 'updatedAt',
                 type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'platform',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
                 pk: 0,
             },
         ],

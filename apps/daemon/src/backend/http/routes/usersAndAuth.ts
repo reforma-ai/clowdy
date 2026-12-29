@@ -1,6 +1,7 @@
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import { sessionDeviceSchema } from '../../auth/schemas';
 import { BackendError } from '../../errors';
 import { AUTH_RATE_ACCOUNT_LIMIT } from '../rateLimit';
 import { emptyBodySchema, parseJson, profileUpdateSchema } from '../validation';
@@ -46,9 +47,21 @@ const revokeByIdSchema = z.strictObject({
 });
 
 export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[] {
-    const { store, auth, limiter, profiles, clientTrust, hub } = services;
+    const { store, auth, limiter, profiles, clientTrust, hub, tunnel } = services;
 
     return [
+        [
+            'PUT',
+            /^\/v1\/session\/device$/,
+            async ({ tx, actor, token, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const identity = await auth.clientIdentity(tx, actor.userId, token);
+                if (identity.kind !== 'desktop') throw new BackendError('forbidden');
+                const device = parseJson(body, sessionDeviceSchema);
+                await auth.updateSessionDevice(tx, actor.userId, identity.id, device);
+                return { ok: true };
+            },
+        ],
         [
             'GET',
             /^\/v1\/identity$/,
@@ -237,8 +250,16 @@ export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[]
             async ({ tx, actor, token, body }) => {
                 if (actor.kind !== 'client') throw new BackendError('forbidden');
                 parseJson(body, emptyBodySchema);
-                await auth.revokeOthers(tx, actor.userId, await auth.clientIdentity(tx, actor.userId, token));
-                return { ok: true };
+                const machines = await auth.revokeOthers(
+                    tx,
+                    actor.userId,
+                    await auth.clientIdentity(tx, actor.userId, token)
+                );
+                return new AfterBackendCommit(async () => {
+                    for (const id of machines) hub.disconnect(id);
+                    await tunnel.sweep();
+                    return { ok: true };
+                });
             },
         ],
         [
@@ -256,8 +277,12 @@ export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[]
             async ({ tx, actor, body }) => {
                 if (actor.kind !== 'client') throw new BackendError('forbidden');
                 const { id } = parseJson(body, revokeByIdSchema);
-                await auth.revokeCredential(tx, actor.userId, id);
-                return { ok: true };
+                const machines = await auth.revokeCredential(tx, actor.userId, id);
+                return new AfterBackendCommit(async () => {
+                    for (const id of machines) hub.disconnect(id);
+                    await tunnel.sweep();
+                    return { ok: true };
+                });
             },
         ],
     ];

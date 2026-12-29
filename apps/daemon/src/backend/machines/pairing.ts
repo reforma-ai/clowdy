@@ -25,7 +25,8 @@ export async function createMachinePairing(
     tx: BackendTransaction,
     ctx: MachinePolicyContext,
     actor: BackendPrincipal,
-    ownerUserId?: unknown
+    ownerUserId?: unknown,
+    linkCredentialId?: string | null
 ): Promise<BackendPairing> {
     await ctx.cleanup(tx);
     let owner: string;
@@ -34,10 +35,29 @@ export async function createMachinePairing(
         if (!(await queryOne(tx, 'SELECT 1 FROM users WHERE id=$1', [owner]))) throw new BackendError('not_found');
         if (!(await ctx.store.isActiveUser(tx, owner))) throw new BackendError('forbidden', 'The account is disabled');
     } else owner = requireClientUserId(ctx.store, actor);
+    if (linkCredentialId !== undefined) {
+        if (
+            actor.kind !== 'client' ||
+            !linkCredentialId ||
+            linkCredentialId.startsWith('bs:') ||
+            !(await queryOne(
+                tx,
+                `SELECT 1 FROM credential_lifecycle l JOIN credentials c ON c.hash=l.hash
+                 WHERE l.id=$1 AND l."userId"=$2 AND (l."expiresAt" IS NULL OR l."expiresAt">$3)`,
+                [linkCredentialId, owner, Date.now()]
+            ))
+        )
+            throw new BackendError('forbidden');
+    }
     const code = randomBytes(16).toString('base64url');
     const expiresAt = Date.now() + PAIRING_TTL;
     await tx.execute('DELETE FROM pairings WHERE "expiresAt"<$1', [Date.now()]);
-    await tx.execute('INSERT INTO pairings VALUES ($1,$2,$3)', [digest(code), owner, expiresAt]);
+    await tx.execute('INSERT INTO pairings (hash,"ownerUserId","expiresAt","linkCredentialId") VALUES ($1,$2,$3,$4)', [
+        digest(code),
+        owner,
+        expiresAt,
+        linkCredentialId ?? null,
+    ]);
     return { code, expiresAt };
 }
 
@@ -77,9 +97,9 @@ export async function redeemMachinePairing(
     const arch = printable(body.arch, 'arch', 40);
     if (body.remoteAccess !== undefined && typeof body.remoteAccess !== 'boolean')
         throw new BackendError('invalid', 'remoteAccess must be a boolean');
-    const pairing = await queryOne<{ ownerUserId: string }>(
+    const pairing = await queryOne<{ ownerUserId: string; linkCredentialId: string | null }>(
         tx,
-        'SELECT "ownerUserId" FROM pairings WHERE hash=$1 AND "expiresAt">=$2',
+        'SELECT "ownerUserId","linkCredentialId" FROM pairings WHERE hash=$1 AND "expiresAt">=$2',
         [digest(code), Date.now()]
     );
     // Same answer for an unknown, spent and expired code.
@@ -132,6 +152,22 @@ export async function redeemMachinePairing(
         kind: 'worker',
         machineId,
     });
+    if (
+        pairing.linkCredentialId &&
+        !pairing.linkCredentialId.startsWith('bs:') &&
+        (await queryOne(
+            tx,
+            `SELECT 1 FROM credential_lifecycle l JOIN credentials c ON c.hash=l.hash
+             WHERE l.id=$1 AND l."userId"=$2 AND (l."expiresAt" IS NULL OR l."expiresAt">$3)`,
+            [pairing.linkCredentialId, owner, Date.now()]
+        ))
+    )
+        await tx.execute(
+            `INSERT INTO session_metadata (id,name,platform,"machineId","updatedAt") VALUES ($1,$2,$3,$4,$5)
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name,platform=excluded.platform,
+             "machineId"=excluded."machineId","updatedAt"=excluded."updatedAt"`,
+            [pairing.linkCredentialId, name, platform, machineId, Date.now()]
+        );
     await new BackendClientTrust(ctx.store).pinAnchor(tx, owner);
     return {
         backendId: ctx.store.backendId,

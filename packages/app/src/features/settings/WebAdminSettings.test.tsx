@@ -355,6 +355,11 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(signOut).toBeDefined();
         await press(signOut);
         await act(flush);
+        expect(requests.filter(request => request.path === 'logout')).toEqual([]);
+        const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]');
+        expect(dialog?.textContent).toContain(m.desktop_connections_sign_out_cloud_message());
+        await press(buttonNamed(dialog!, m.desktop_connections_sign_out()));
+        await act(flush);
         expect(requests.filter(request => request.path === 'logout')).toEqual([{ path: 'logout', body: {} }]);
         expect(onSignedOut).toHaveBeenCalledTimes(1);
     });
@@ -404,12 +409,74 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         await press(signOutOthers);
         await act(flush);
         expect(requests.some(r => r.path === 'revoke-others')).toBe(true);
+        expect(container.textContent).not.toContain(m.web_desktop_apps());
+        expect(container.textContent).toContain(m.web_browsers());
         expect(container.textContent).toContain('Current session');
         expect(onSignedOut).not.toHaveBeenCalled();
 
         await press(buttonNamed(container, m.web_sign_out()));
         await act(flush);
         expect(onSignedOut).toHaveBeenCalledTimes(1);
+    });
+
+    it('lists desktop apps with their system and name above browsers, and signs one out', async () => {
+        await createFixture(true);
+        const apps = [
+            { id: 'cred_old', expiresAt: null, updatedAt: 1_000 },
+            {
+                id: 'cred_pc',
+                expiresAt: null,
+                name: 'MAKSIMKACHUE7A6',
+                platform: 'windows',
+                machineId: 'machine_pc',
+                updatedAt: 2_000,
+            },
+        ];
+        const request = root.webAuth!.request;
+        root.webAuth!.request = vi.fn(async (path: string, body?: object) => {
+            if (path === 'credentials') return apps;
+            if (path === 'sessions')
+                return [
+                    { id: 'sess_pad', expiresAt: null, userAgent: 'Mozilla/5.0 (iPad) Safari/605', updatedAt: 3_000 },
+                    {
+                        id: 'sess_mac',
+                        current: true,
+                        expiresAt: null,
+                        userAgent: 'Mozilla/5.0 (Macintosh) Chrome/140',
+                        updatedAt: 1_000,
+                    },
+                ];
+            if (path === 'credential-revoke') apps.splice(1);
+            return request(path, body);
+        }) as typeof request;
+        root.ui.openSettings('account');
+        await renderSettings();
+        await press(container.querySelector('[data-key="sessions"]'));
+        await act(flush);
+
+        const list = (label: string) => container.querySelector(`[role="grid"][aria-label="${label}"]`)!;
+        const titles = (label: string) =>
+            [...list(label).querySelectorAll('[role="row"]')].map(row => row.getAttribute('aria-label'));
+        expect(titles(m.web_desktop_apps())).toEqual(['MAKSIMKACHUE7A6', m.web_desktop_app()]);
+        expect(titles(m.web_browsers())).toEqual(['Chrome', 'Safari']);
+        expect(
+            list(m.web_desktop_apps()).compareDocumentPosition(list(m.web_browsers())) &
+                Node.DOCUMENT_POSITION_FOLLOWING
+        ).toBeTruthy();
+
+        const pc = list(m.web_desktop_apps()).querySelector('[role="row"]')!;
+        expect(pc.textContent).toContain('Windows, last active');
+        expect(pc.querySelector('svg')).not.toBeNull();
+        expect(list(m.web_browsers()).textContent).toContain('iPad, iPadOS, last active');
+
+        const signOut = pc.querySelector('button');
+        await press(signOut);
+        expect(signOut!.textContent).toContain(m.web_sign_out_app());
+        await press(signOut);
+        await act(flush);
+        expect(requests).toContainEqual({ path: 'credential-revoke', body: { id: 'cred_pc' } });
+        expect(titles(m.web_desktop_apps())).toEqual([m.web_desktop_app()]);
+        expect(onSignedOut).not.toHaveBeenCalled();
     });
 
     it('opens People from the organization list and invites a teammate', async () => {

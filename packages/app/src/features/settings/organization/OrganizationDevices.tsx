@@ -90,6 +90,7 @@ export const OrganizationDevices = observer(function OrganizationDevices({
             ? (backends.directories.get(connection.id)?.machines ?? []).filter(
                   machine =>
                       machine.ownerUserId === connection.user?.id &&
+                      machine.controllerRequired === true &&
                       !machines?.some(attached => attached.id === machine.id)
               )
             : [];

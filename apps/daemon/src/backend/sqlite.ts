@@ -6,6 +6,7 @@ import { basename, join } from 'node:path';
 import {
     ACCOUNT_EMAIL_SCHEMA,
     AUTH_SCHEMA,
+    ORGANIZATION_ICON_SCHEMA,
     PERSONAL_ORGANIZATION_SCHEMA,
     PERSONAL_SPACE_SCHEMA,
     SIGNUP_SCHEMA,
@@ -37,7 +38,7 @@ import {
     TASK_SCHEMA,
 } from './taskSchema';
 
-export const SCHEMA_VERSION = 43;
+export const SCHEMA_VERSION = 44;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -124,6 +125,21 @@ function addAccountLocales(db: Database): void {
                 `ALTER TABLE ${table} ADD COLUMN preferred_locale TEXT CHECK(preferred_locale IN ('en','es','ru'))`
             );
     }
+}
+
+/** v44: optional desktop identity metadata and explicit enrollment links. */
+function addDesktopSessionMetadata(db: Database): void {
+    for (const [table, additions] of [
+        ['session_metadata', ['platform', 'machineId']],
+        ['desktop_authorizations', ['deviceName', 'platform']],
+        ['pairings', ['linkCredentialId']],
+    ] as const) {
+        const columns = db.query(`PRAGMA table_info(${table})`).all() as { name: string }[];
+        for (const name of additions)
+            if (!columns.some(column => column.name === name))
+                db.exec(`ALTER TABLE ${table} ADD COLUMN "${name}" TEXT`);
+    }
+    db.exec('CREATE INDEX IF NOT EXISTS session_metadata_machine ON session_metadata("machineId")');
 }
 
 export function openBackendSqlite(directory: string): { db: Database; upgradeBackup?: string } {
@@ -762,6 +778,24 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 43) {
+        const backup = join(directory, `backend.v43-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 43) return;
+            db.exec(ORGANIZATION_ICON_SCHEMA);
+            addDesktopSessionMetadata(db);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 43, to: 44, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=44');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -775,6 +809,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         db.exec(PERSONAL_ORGANIZATION_SCHEMA);
         db.exec(PERSONAL_SPACE_SCHEMA);
         db.exec(SPACE_ICON_SCHEMA);
+        db.exec(ORGANIZATION_ICON_SCHEMA);
         db.exec(PROFILE_SCHEMA);
         addAccountLocales(db);
     }

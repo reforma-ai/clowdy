@@ -62,6 +62,8 @@ export interface BackendAccountSession {
     current: boolean;
     userAgent?: string;
     name?: string;
+    platform?: BackendMachinePlatform;
+    machineId?: BackendMachineId;
     updatedAt?: number;
 }
 export type BackendId = string;
@@ -89,6 +91,7 @@ export interface BackendUser {
 }
 /** An Organization (stored as a team; the ID is stable). */
 export interface BackendTeam {
+    iconUpdatedAt?: number | null;
     id: BackendTeamId;
     name: string;
     /** The caller's role, in a member's own listing. */
@@ -126,6 +129,7 @@ export type BackendAuditAction =
     | 'space.deleted'
     | 'space.moved'
     | 'organization.created'
+    | 'organization.renamed'
     | 'membership.set'
     | 'membership.removed'
     | 'user.created'
@@ -261,6 +265,8 @@ export interface BackendMachineView extends BackendMachine {
     usableTeamIds?: BackendTeamId[];
     /** Whether the caller has enabled using this machine on their account (defaults to true). */
     accountEnabled?: boolean;
+    /** Owner only: true when at least one active desktop sign-in credential is linked to this machine. */
+    hasDesktopSession?: boolean;
 }
 
 export interface BackendOrganizationMachineView extends BackendMachineView {
@@ -860,6 +866,11 @@ export interface BackendRoutes {
      * Another credential of the same member is untouched; administrator and worker credentials are refused (403).
      */
     'POST /v1/session/revoke': { response: { ok: true } };
+    /** Desktop client reports its device name, OS platform, and optional own machine ID so Active sessions and two-way revocation stay linked. */
+    'PUT /v1/session/device': {
+        body: { deviceName?: string; platform?: BackendMachinePlatform; machineId?: BackendMachineId };
+        response: { ok: true };
+    };
     /** Administrator: every change, or one Organization's with `teamId`. An Organization administrator: that Organization's. */
     'GET /v1/audit': {
         query: { teamId?: BackendTeamId; after?: number; limit?: number };
@@ -878,6 +889,10 @@ export interface BackendRoutes {
     'GET /v1/directory': { response: BackendBrowserDirectory };
     'GET /v1/organizations': { response: BackendBrowserOrganization[] };
     'POST /v1/organizations': { body: { name: string }; response: BackendBrowserOrganization };
+    'PATCH /v1/organizations/:id': { body: { name: string }; response: BackendBrowserOrganization };
+    'GET /v1/organizations/:id/icon': { response: Uint8Array };
+    'PUT /v1/organizations/:id/icon': { response: { iconUpdatedAt: number } };
+    'DELETE /v1/organizations/:id/icon': { response: { ok: true } };
     'GET /v1/organizations/:teamId/resources/:resourceType/:resourceId/access': {
         response: BackendResourceAccess;
     };
@@ -942,7 +957,7 @@ export interface BackendRoutes {
         response: { ok: true };
     };
     /** Client: a pairing code for a machine of the caller. Admin: for the user named in `ownerUserId`. */
-    'POST /v1/pairings': { body: { ownerUserId?: BackendUserId }; response: BackendPairing };
+    'POST /v1/pairings': { body: { ownerUserId?: BackendUserId; linkClient?: boolean }; response: BackendPairing };
     /**
      * No bearer: the code is the credential. Redeems the code for a worker credential, returned once. The same `machineKey`
      * re-paired by its owner keeps the machine and rotates its credential; an active machine of another owner is a `conflict`.
@@ -1196,6 +1211,7 @@ export interface BackendAuthRoutes {
     /** Needs a session of the account that asked. */
     'POST /auth/email/confirm': { body: { token: string; locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
     'POST /auth/organizations': { body: { name: string }; response: BackendBrowserOrganization };
+    'POST /auth/organizations/update': { body: { teamId: string; name: string }; response: BackendBrowserOrganization };
     'POST /auth/spaces': { body: { teamId: string; name: string; personal?: boolean }; response: BackendSpace };
     'POST /auth/spaces/update': {
         body: { teamId: string; spaceId: string; name?: string; targetTeamId?: string };
@@ -1268,7 +1284,10 @@ export interface BackendAuthRoutes {
     'GET /auth/credentials': { response: BackendAccountSession[] };
     'POST /auth/revoke-others': { response: { ok: true } };
     'POST /auth/credential-revoke': { body: { id: string }; response: { ok: true } };
-    'POST /auth/desktop/start': { body: { state: string }; response: BackendDesktopAuthorization };
+    'POST /auth/desktop/start': {
+        body: { state: string; deviceName?: string; platform?: BackendMachinePlatform };
+        response: BackendDesktopAuthorization;
+    };
     'POST /auth/desktop/authorize': {
         body: { id: string; state: string; consent: true; code: string };
         response: { ok: true };

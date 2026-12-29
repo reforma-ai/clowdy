@@ -53,12 +53,6 @@
     min-width: 0;
 }
 
-.sessionCards {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-sm);
-}
-
 .sessionEntry {
     background: var(--color-secondary-muted-light);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
@@ -67,8 +61,44 @@
 }
 
 .sessionCard {
-    background: var(--color-secondary-muted-light);
+    overflow: hidden;
+}
+
+/* The rows bring the card's inset, so the list adds none and only draws the lines between them. */
+.sessionList {
+    --clowdy-listbox-item-padding: 0;
+    --clowdy-listbox-gap: 0;
+    --clowdy-listbox-item-radius: 0px;
+
+    & > [role='row'] + [role='row'] {
+        border-top: 1px solid var(--color-secondary-muted-border);
+    }
+}
+
+.sessionRow {
+    white-space: normal;
+    width: 100%;
+}
+
+.sessionTitle {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.sessionBadge {
+    display: grid;
+    place-items: center;
+    width: var(--spacing-36);
+    height: var(--spacing-36);
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
-    padding: var(--spacing-md);
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-text);
+}
+
+/* Room for the longer confirmation of a linked device, so the buttons of all rows are one width. */
+.sessionSignOut {
+    min-width: 6rem;
 }

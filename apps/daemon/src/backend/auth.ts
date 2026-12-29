@@ -3,8 +3,9 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { digest } from './crypto';
 import { databaseNumber } from './database';
 import { BackendError } from './errors';
+import { BackendMachines } from './machines';
 
-import type { BackendPrincipal } from '@clowdy/protocol';
+import type { BackendMachinePlatform, BackendPrincipal } from '@clowdy/protocol';
 import type { BackendTransaction, DatabaseBinding } from './database';
 import type { BackendStore } from './store';
 
@@ -47,6 +48,8 @@ interface Desktop {
     attempts: number;
     grantHash: string | null;
     grantUserId: string | null;
+    deviceName: string | null;
+    platform: BackendMachinePlatform | null;
 }
 const sameDigest = (a: string, b: string) => a.length === b.length && timingSafeEqual(Buffer.from(a), Buffer.from(b));
 /** Verifies a supplied CSRF token against the session's stored digest ring without short-circuiting. */
@@ -395,34 +398,29 @@ export class BackendAuth {
             if (current.kind !== 'browser' || session.id !== current.id) await this.revoke(tx, userId, session.id);
         }
         const credentials = await this.credentials(tx, userId);
+        const revokedMachines: string[] = [];
         for (const credential of credentials) {
             if (current.kind !== 'desktop' || credential.id !== current.id)
-                await this.revokeCredential(tx, userId, credential.id);
+                revokedMachines.push(...(await this.revokeCredential(tx, userId, credential.id)));
         }
         await tx.execute(`DELETE FROM desktop_authorizations WHERE "userId"=$1 OR "grantUserId"=$1`, [userId]);
         await tx.execute(`DELETE FROM social_flows WHERE "userId"=$1`, [userId]);
         await tx.execute(`DELETE FROM social_handoffs WHERE "userId"=$1`, [userId]);
         await this.audit(tx, 'account.others-revoked', userId);
+        return revokedMachines;
     }
     async revoke(tx: BackendTransaction, userId: string, id: string) {
         await tx.execute(`DELETE FROM browser_sessions WHERE "userId"=$1 AND id=$2`, [userId, id]);
         await this.revokeSessionTokens(tx, userId, id);
         await this.audit(tx, 'session.revoked', userId);
     }
-    async revokeToken(tx: BackendTransaction, userId: string, token: string): Promise<void> {
+    async revokeToken(tx: BackendTransaction, userId: string, token: string): Promise<string[]> {
         const identity = await this.clientIdentity(tx, userId, token);
         if (identity.kind === 'browser') {
             await this.revoke(tx, userId, identity.id);
-            return;
+            return [];
         }
-        await this.store.revokeClientTrust(tx, userId, `desktop:${identity.id}`);
-        await tx.execute(
-            tx.dialect === 'postgres'
-                ? `DELETE FROM credentials WHERE hash=$1 AND principal::jsonb->>'kind'='client' AND principal::jsonb->>'userId'=$2`
-                : `DELETE FROM credentials WHERE hash=$1 AND json_extract(principal,'$.kind')='client' AND json_extract(principal,'$.userId')=$2`,
-            [digest(token), userId]
-        );
-        await this.audit(tx, 'credential.revoked', userId);
+        return this.revokeCredential(tx, userId, identity.id);
     }
     async credentials(tx: BackendTransaction, userId: string, currentId?: string) {
         const rows = await all<{
@@ -430,29 +428,101 @@ export class BackendAuth {
             expiresAt: number | null;
             userAgent: string | null;
             name: string | null;
+            platform: BackendMachinePlatform | null;
+            machineId: string | null;
             updatedAt: number | null;
         }>(
             tx,
-            `SELECT l.id,l."expiresAt",m."userAgent",m.name,m."updatedAt" FROM credential_lifecycle l JOIN credentials c ON c.hash=l.hash LEFT JOIN session_metadata m ON m.id=l.id WHERE l."userId"=$1 AND l.id NOT LIKE 'bs:%' AND (l."expiresAt" IS NULL OR l."expiresAt">$2)`,
+            `SELECT l.id,l."expiresAt",m."userAgent",m.name,m.platform,m."machineId",m."updatedAt" FROM credential_lifecycle l JOIN credentials c ON c.hash=l.hash LEFT JOIN session_metadata m ON m.id=l.id WHERE l."userId"=$1 AND l.id NOT LIKE 'bs:%' AND (l."expiresAt" IS NULL OR l."expiresAt">$2)`,
             [userId, Date.now()]
         );
-        return rows.map(({ userAgent, name, updatedAt, ...row }) => ({
+        return rows.map(({ userAgent, name, platform, machineId, updatedAt, ...row }) => ({
             ...row,
             current: row.id === currentId,
             ...(userAgent && { userAgent }),
             ...(name && { name }),
+            ...(platform && { platform }),
+            ...(machineId && { machineId }),
             ...(updatedAt !== null && { updatedAt }),
         }));
     }
-    async revokeCredential(tx: BackendTransaction, userId: string, id: string) {
+    async updateSessionDevice(
+        tx: BackendTransaction,
+        userId: string,
+        id: string,
+        device: { deviceName?: string; platform?: BackendMachinePlatform; machineId?: string }
+    ): Promise<void> {
+        if (
+            id.startsWith(SESSION_TOKEN_PREFIX) ||
+            !(await one(
+                tx,
+                `SELECT l.id FROM credential_lifecycle l JOIN credentials c ON c.hash=l.hash WHERE l.id=$1 AND l."userId"=$2 AND (l."expiresAt" IS NULL OR l."expiresAt">$3)`,
+                [id, userId, Date.now()]
+            ))
+        )
+            throw new BackendError('forbidden');
+        if (device.machineId !== undefined) {
+            const machine = await one<{ ownerUserId: string }>(
+                tx,
+                'SELECT "ownerUserId" FROM machines WHERE id=$1 AND "revokedAt" IS NULL',
+                [device.machineId]
+            );
+            if (!machine || machine.ownerUserId !== userId) throw new BackendError('not_found');
+        }
+        await tx.execute(
+            `INSERT INTO session_metadata (id,name,platform,"machineId","updatedAt") VALUES ($1,$2,$3,$4,$5)
+            ON CONFLICT(id) DO UPDATE SET name=COALESCE(excluded.name,session_metadata.name),
+                platform=COALESCE(excluded.platform,session_metadata.platform),
+                "machineId"=COALESCE(excluded."machineId",session_metadata."machineId"),"updatedAt"=excluded."updatedAt"`,
+            [id, device.deviceName ?? null, device.platform ?? null, device.machineId ?? null, Date.now()]
+        );
+    }
+    /** Returns machines to disconnect only after the caller commits this transaction. */
+    async revokeCredential(tx: BackendTransaction, userId: string, id: string): Promise<string[]> {
+        const linked = await one<{ machineId: string | null }>(
+            tx,
+            `SELECT m."machineId" FROM credential_lifecycle l JOIN credentials c ON c.hash=l.hash
+             LEFT JOIN session_metadata m ON m.id=l.id
+             WHERE l."userId"=$1 AND l.id=$2 AND l.id NOT LIKE 'bs:%'`,
+            [userId, id]
+        );
+        // A foreign or browser credential ID cannot revoke trust or delete metadata.
+        if (!linked) return [];
         await this.store.revokeClientTrust(tx, userId, `desktop:${id}`);
         await tx.execute(
             `DELETE FROM credentials WHERE hash IN (SELECT hash FROM credential_lifecycle WHERE "userId"=$1 AND id=$2 AND id NOT LIKE 'bs:%')`,
             [userId, id]
         );
+        await tx.execute('DELETE FROM session_metadata WHERE id=$1', [id]);
         await this.audit(tx, 'credential.revoked', userId);
+        if (!linked.machineId) return [];
+        const active = await one(
+            tx,
+            `SELECT 1 FROM machines WHERE id=$1 AND "ownerUserId"=$2 AND "revokedAt" IS NULL`,
+            [linked.machineId, userId]
+        );
+        if (!active) return [];
+        const remaining = await one(
+            tx,
+            `SELECT 1 FROM credential_lifecycle l JOIN credentials c ON c.hash=l.hash
+             JOIN session_metadata m ON m.id=l.id
+             WHERE l."userId"=$1 AND m."machineId"=$2 AND l.id NOT LIKE 'bs:%'
+             AND (l."expiresAt" IS NULL OR l."expiresAt">$3)`,
+            [userId, linked.machineId, Date.now()]
+        );
+        if (remaining) return [];
+        await new BackendMachines(this.store).revoke(
+            tx,
+            { backendId: this.store.backendId, kind: 'client', userId },
+            linked.machineId
+        );
+        return [linked.machineId];
     }
-    async start(tx: BackendTransaction, state: string) {
+    async start(
+        tx: BackendTransaction,
+        state: string,
+        device: { deviceName?: string; platform?: BackendMachinePlatform } = {}
+    ) {
         if (typeof state !== 'string' || !/^[A-Za-z0-9_-]{32,128}$/.test(state)) throw new BackendError('invalid');
         const id = crypto.randomUUID();
         const pollSecret = secret();
@@ -465,8 +535,16 @@ export class BackendAuth {
             };
             if (count.n >= 1000) throw new BackendError('rate_limited');
             await tx.execute(
-                `INSERT INTO desktop_authorizations (id,hash,state,"expiresAt","userId",code) VALUES ($1,$2,$3,$4,NULL,$5)`,
-                [id, digest(pollSecret), digest(state), expiresAt, digest(normalizeVerificationCode(code)!)]
+                `INSERT INTO desktop_authorizations (id,hash,state,"expiresAt","userId",code,"deviceName",platform) VALUES ($1,$2,$3,$4,NULL,$5,$6,$7)`,
+                [
+                    id,
+                    digest(pollSecret),
+                    digest(state),
+                    expiresAt,
+                    digest(normalizeVerificationCode(code)!),
+                    device.deviceName ?? null,
+                    device.platform ?? null,
+                ]
             );
             await this.audit(tx, 'desktop.started');
         }
@@ -572,6 +650,13 @@ export class BackendAuth {
             expiresAt,
             digest(credential.token),
         ]);
+        const credentialId = await this.store.credentialId(tx, credential.token);
+        if (credentialId)
+            await tx.execute(
+                `INSERT INTO session_metadata (id,name,platform,"updatedAt") VALUES ($1,$2,$3,$4)
+                ON CONFLICT(id) DO UPDATE SET name=excluded.name,platform=excluded.platform,"updatedAt"=excluded."updatedAt"`,
+                [credentialId, row.deviceName, row.platform, Date.now()]
+            );
         await this.audit(tx, 'desktop.completed', authorizedUserId);
         return { status: 'complete' as const, backendId: this.store.backendId, state, credential, expiresAt };
     }

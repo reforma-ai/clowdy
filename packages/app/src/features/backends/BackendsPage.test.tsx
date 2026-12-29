@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -7,9 +8,20 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { buttonNamed, press, settle, type, watching } from '../remote/testing';
 import { BackendsPage } from './BackendsPage';
 import { Backends } from './backendsStore';
-import { CLOUD_IN, CLOUD_OUT, DOWN, type MockBackends, mockBackends, TEAM_BACKEND } from './testing';
+import {
+    CLOUD_IN,
+    CLOUD_OUT,
+    DOWN,
+    type MockBackends,
+    machine,
+    mockBackends,
+    mockDaemon,
+    ok,
+    TEAM_BACKEND,
+} from './testing';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
+import type { Transport } from '../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -40,8 +52,8 @@ let container: HTMLDivElement;
 let root: Root;
 let stop: () => void;
 
-async function draw(bridge: MockBackends | undefined) {
-    const started = store().start(bridge);
+async function draw(bridge: MockBackends | undefined, transport?: Transport) {
+    const started = store().start(bridge, transport);
 
     stop = started.stop;
     await started.loaded;
@@ -401,7 +413,7 @@ describe('Sign in and sign out', () => {
         expect(bridge.remove).toHaveBeenCalledWith('team');
     });
 
-    it('asks before it signs out, and says the sign-in is revoked and the machine kept', async () => {
+    it('asks before it signs out, and says that this device is disconnected too', async () => {
         const bridge = mockBackends([TEAM_BACKEND]);
 
         await draw(bridge);
@@ -410,8 +422,7 @@ describe('Sign in and sign out', () => {
         const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
 
         expect(options.title).toBe('Sign out of Design team?');
-        expect(options.message).toContain('revokes this sign-in on the server');
-        expect(options.message).toContain('Device enrollment is kept');
+        expect(options.message).toBe(m.desktop_connections_sign_out_server_message());
         expect(bridge.signOut).not.toHaveBeenCalled();
 
         await options.onConfirm();
@@ -428,6 +439,26 @@ describe('Sign in and sign out', () => {
         const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
 
         expect(options.title).toBe('Sign out of Clowdy Cloud?');
-        expect(options.message).toContain('revokes this sign-in on Clowdy Cloud');
+        expect(options.message).toBe(m.desktop_connections_sign_out_cloud_message());
+    });
+
+    it('names the organizations that lose this device with the sign-out', async () => {
+        const mine = machine({
+            id: 'machine_me',
+            name: 'Studio Mac',
+            organizationShares: [{ teamId: 'org_acme', mode: 'all', userIds: [], canUse: true, canManage: true }],
+        });
+        const bridge = mockBackends([CLOUD_IN], {
+            'GET /v1/machines': ok([mine]),
+            'GET /v1/teams': ok([{ id: 'org_acme', name: 'Acme', role: 'admin' }]),
+        });
+        const membership = { backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: mine.id, pinnedCa: false };
+
+        await draw(bridge, mockDaemon({ memberships: [membership], links: [] }).transport);
+        await act(async () => store().refresh());
+        await press(buttonNamed(row('Clowdy Cloud'), 'Sign out'));
+
+        const options = confirm.mock.calls.at(-1)![0] as OpenConfirmModalOptions;
+        expect(options.message).toContain(m.device_sharing_leaves_organizations({ organizations: 'Acme' }));
     });
 });

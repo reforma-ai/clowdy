@@ -1,6 +1,7 @@
 import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 
 import type {
+    BackendAccountSession,
     BackendActor,
     BackendMachineView,
     BackendPreferences,
@@ -37,6 +38,7 @@ const MACHINES: BackendMachineView[] = [
         ownerName: 'Max',
         workspace: { access: 'owner' },
         controllerRequired: true,
+        hasDesktopSession: true,
         organizationShares: [{ teamId: TEAM.id, mode: 'all', userIds: [], canUse: true, canManage: true }],
     },
     {
@@ -48,6 +50,46 @@ const MACHINES: BackendMachineView[] = [
         capabilities: null,
         online: false,
         lastSeenAt: NOW - 3 * 60 * 60_000,
+        workspace: { access: 'owner' },
+        controllerRequired: true,
+    },
+];
+const MAC_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36';
+/** Desktop apps signed in to the fixture account: this one, one that is a device too, and one from before apps told their name. */
+const DESKTOP_APPS: BackendAccountSession[] = [
+    {
+        id: 'app_mac',
+        expiresAt: null,
+        current: true,
+        name: 'MacBook Pro',
+        platform: 'darwin',
+        updatedAt: NOW,
+    },
+    {
+        id: 'app_pc',
+        expiresAt: null,
+        current: false,
+        name: 'MAKSIMKACHUE7A6',
+        platform: 'windows',
+        machineId: 'machine_pc',
+        updatedAt: NOW - 60 * 60_000,
+    },
+    { id: 'app_old', expiresAt: null, current: false, updatedAt: NOW - 9 * 24 * 60 * 60_000 },
+];
+const BROWSERS: BackendAccountSession[] = [
+    {
+        id: 'browser_mac',
+        expiresAt: null,
+        current: false,
+        userAgent: `${MAC_AGENT} Chrome/140.0.0.0 Safari/537.36`,
+        updatedAt: NOW - 2 * 60 * 60_000,
+    },
+    {
+        id: 'browser_pad',
+        expiresAt: null,
+        current: false,
+        userAgent: 'Mozilla/5.0 (iPad; CPU OS 26_0 like Mac OS X) Version/26.0 Safari/604.1',
+        updatedAt: NOW - 24 * 60 * 60_000,
     },
 ];
 
@@ -618,6 +660,8 @@ export function fixtureBackends(search = ''): BackendsBridge {
             if (target) target.accountEnabled = (body as { enabled: boolean }).enabled;
             return answer({ enabled: target?.accountEnabled });
         }
+        if (method === 'GET' && path === '/v1/credentials') return answer(DESKTOP_APPS);
+        if (method === 'GET' && path === '/v1/sessions') return answer(BROWSERS);
         if (method === 'GET' && path === '/v1/machines') return answer(MACHINES);
         if (method === 'GET' && path === '/v1/teams') return answer([TEAM]);
         if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);

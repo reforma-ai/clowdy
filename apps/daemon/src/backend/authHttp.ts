@@ -23,7 +23,8 @@ export class BackendAuthHttp {
         /** Public registration, email recovery and own Organizations; all off unless the backend is configured for them. */
         readonly accounts = new BackendPublicAccounts(auth, { registration: false }),
         /** Google and GitHub sign-in; off without configured providers. */
-        readonly social?: BackendSocialAuth
+        readonly social?: BackendSocialAuth,
+        readonly afterMachineRevocation?: (machineIds: readonly string[]) => void | Promise<void>
     ) {}
 
     async respond(request: Request, trustedProxy = false, clientIp?: string): Promise<Response> {
@@ -181,6 +182,7 @@ export class BackendAuthHttp {
                 throw new BackendError('forbidden');
             return handleSessionAuthPost({
                 auth: this.auth,
+                afterMachineRevocation: this.afterMachineRevocation,
                 accounts: this.accounts,
                 social: this.social,
                 invitations,

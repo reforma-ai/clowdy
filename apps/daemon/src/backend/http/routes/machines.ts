@@ -31,6 +31,7 @@ import type { BackendRouteServices, RouteEntry } from './types';
 
 const createPairingSchema = z.strictObject({
     ownerUserId: z.string().optional(),
+    linkClient: z.boolean().optional(),
 });
 
 // Field shapes are validated inside machines.pair to preserve exact domain error codes and messages.
@@ -72,9 +73,11 @@ export function machineRoutes(services: BackendRouteServices): RouteEntry[] {
         [
             'POST',
             /^\/v1\/pairings$/,
-            ({ machines, tx, actor, body }) => {
-                const { ownerUserId } = parseJson(body, createPairingSchema);
-                return machines.createPairing(tx, actor, ownerUserId);
+            ({ machines, tx, actor, credentialId, body }) => {
+                const { ownerUserId, linkClient } = parseJson(body, createPairingSchema);
+                if (linkClient && (actor.kind !== 'client' || !credentialId || credentialId.startsWith('bs:')))
+                    throw new BackendError('forbidden');
+                return machines.createPairing(tx, actor, ownerUserId, linkClient ? credentialId : undefined);
             },
         ],
         [
@@ -116,8 +119,9 @@ export function machineRoutes(services: BackendRouteServices): RouteEntry[] {
             /^\/v1\/machines\/([^/]+)$/,
             async ({ machines, tx, actor, params: [machine] }) => {
                 await machines.revoke(tx, actor, machine!);
-                return new AfterBackendCommit(() => {
+                return new AfterBackendCommit(async () => {
                     hub.disconnect(machine!);
+                    await tunnel.sweep();
                     return { ok: true };
                 });
             },

@@ -82,8 +82,13 @@ export class BackendMachines {
 
     // --- Pairing & controllers ---
 
-    createPairing(tx: BackendTransaction, actor: BackendPrincipal, ownerUserId?: unknown): Promise<BackendPairing> {
-        return createMachinePairing(tx, this.context, actor, ownerUserId);
+    createPairing(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        ownerUserId?: unknown,
+        linkCredentialId?: string | null
+    ): Promise<BackendPairing> {
+        return createMachinePairing(tx, this.context, actor, ownerUserId, linkCredentialId);
     }
 
     pair(

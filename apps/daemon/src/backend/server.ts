@@ -109,7 +109,11 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         auth,
         undefined,
         publicAccounts,
-        publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social)
+        publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social),
+        async machineIds => {
+            for (const id of machineIds) hub.disconnect(id);
+            await tunnel.sweep();
+        }
     );
     const github = new BackendGitHub(store);
     const idempotency = new BackendIdempotency();
@@ -379,12 +383,13 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         );
                     if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
                         if (suppliedOrigin !== null) throw new BackendError('forbidden');
-                        await store.db.write(async tx => {
+                        const revokedMachines = await store.db.write(async tx => {
                             const current = await store.authenticate(tx, token);
                             if (current.kind !== 'client') throw new BackendError('forbidden');
-                            await auth.revokeToken(tx, current.userId, token);
+                            return auth.revokeToken(tx, current.userId, token);
                         });
-                        tunnel.sweep();
+                        for (const id of revokedMachines) hub.disconnect(id);
+                        await tunnel.sweep();
                         return Response.json({ ok: true });
                     }
                     const setup = /^\/v1\/users\/([^/]+)\/setup$/.exec(url.pathname);

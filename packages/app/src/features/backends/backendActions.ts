@@ -22,8 +22,15 @@ import type {
 import type { BackendConnection } from '../../bridge/backends';
 import type { Backends } from './backendsStore';
 
-/** Makes a one-time code on the backend, for a machine of the signed-in member. */
-export async function createPairing(store: Backends, connection: BackendConnection): Promise<BackendPairing> {
+/**
+ * Makes a one-time code on the backend, for a machine of the signed-in member. `linkClient` ties the machine to this app's sign-in,
+ * so that removing one ends the other: only for this computer's own daemon.
+ */
+export async function createPairing(
+    store: Backends,
+    connection: BackendConnection,
+    { linkClient = false }: { linkClient?: boolean } = {}
+): Promise<BackendPairing> {
     const assertContext = () => {
         const current = store.connectionOf(connection.id);
         if (
@@ -36,7 +43,13 @@ export async function createPairing(store: Backends, connection: BackendConnecti
             throw new Error('Backend account changed; try enrollment again');
     };
     assertContext();
-    const pairing = await store.request<BackendPairing>(connection.id, 'POST', '/v1/pairings', {});
+    const request = (body: { linkClient?: true }) =>
+        store.request<BackendPairing>(connection.id, 'POST', '/v1/pairings', body);
+    const pairing = await request(linkClient ? { linkClient: true } : {}).catch(error => {
+        // A backend from before the link refuses a body with a field it does not know.
+        if (linkClient && error instanceof BackendRequestError && error.status === 400) return request({});
+        throw error;
+    });
     assertContext();
     return pairing;
 }
@@ -117,7 +130,7 @@ async function enrollThisComputer(store: Backends, connection: BackendConnection
     if (!transport) throw new Error('This app is not connected to a daemon');
 
     const trimmedName = name?.trim();
-    const { code } = await createPairing(store, connection);
+    const { code } = await createPairing(store, connection, { linkClient: true });
     const { machine } = await transport.pairBackendWorker({
         url: connection.url,
         code,
