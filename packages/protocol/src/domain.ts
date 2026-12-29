@@ -1756,6 +1756,7 @@ export interface ToolImageRef {
 }
 export const MAX_TOOL_IMAGES = 4;
 export const MAX_TOOL_IMAGE_BYTES = 4 * 1024 * 1024;
+export const SHARE_IMAGE_TOOL = 'chat_share_image';
 
 export type StreamItemBody =
     /** `text` is what the person wrote, and may be empty when files are attached; the line that tells the agent where the files are is not part of it. */

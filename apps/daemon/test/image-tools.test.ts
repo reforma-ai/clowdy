@@ -1,16 +1,18 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { MAX_CHAT_OUTPUTS, ROUTES, STOPPED_TOOL } from '@clowdy/protocol';
+import { MAX_CHAT_OUTPUTS, ROUTES, SHARE_IMAGE_TOOL, STOPPED_TOOL } from '@clowdy/protocol';
 
+import { CLI_ENTRY } from '../src/cli/shim';
 import { listItems } from '../src/db/items';
 import { addChatOutput, chatImageOutputs, chatOutputs, removeChatOutput } from '../src/domain/chatOutputs';
 import { createChat, deleteChat } from '../src/domain/chats';
 import { cutStream, updateItem } from '../src/domain/items';
+import { ToolBridge } from '../src/engine/acp/bridge';
 import { ImageGenerationError } from '../src/providers/images';
 import { toolsFor } from '../src/runs/tools';
 import { TurnWriter } from '../src/runs/writer';
-import { cleanTempDirs, GateEngine, gateEngines, startHarness, toolDeps, waitFor } from './helpers';
+import { cleanTempDirs, GateEngine, gateEngines, startHarness, tempDir, toolDeps, waitFor } from './helpers';
 
 import type { Chat, ChatImageOutput, StreamItem, ToolImageData } from '@clowdy/protocol';
 import type { GeneratedImages } from '../src/providers/images';
@@ -70,6 +72,56 @@ async function setup(generate: Generate = made(png)) {
 
     return { h, repo, chat, runId, requests, generation, toolsOf, call, items, listed };
 }
+
+describe('chat share-image', () => {
+    test('publishes a temporary screenshot in the conversation and serves it after the file is gone', async () => {
+        const { h, repo, chat, runId } = await setup();
+        const scratch = tempDir();
+        const filename = 'checkout screenshot.png';
+        const path = join(scratch, filename);
+        writeFileSync(path, Buffer.from(PNG, 'base64'));
+        const bridge = new ToolBridge();
+        try {
+            const tools = toolsFor(toolDeps(h.daemon.services), h.run(runId), 'autopilot');
+            const { cli } = bridge.register(tools, new AbortController().signal);
+            const result =
+                await Bun.$`${process.execPath} ${CLI_ENTRY} chat share-image ${filename} --title ${'Checkout preview'} --json`
+                    .cwd(scratch)
+                    .env({ ...process.env, CLOWDY_CLI_URL: cli!.url, CLOWDY_CLI_AUTH: cli!.auth })
+                    .quiet();
+            expect(result.json()).toEqual({ ok: true, result: { shared: 'Checkout preview' } });
+        } finally {
+            bridge.stop();
+        }
+        unlinkSync(path);
+
+        const items = (await (await h.fetch(ROUTES.runItems(runId))).json()) as StreamItem[];
+        const item = items.find(item => item.body.kind === 'tool' && item.body.name === SHARE_IMAGE_TOOL);
+        const response = await h.fetch(`/v1/projects/${repo.id}/chats/${chat.id}/outputs`);
+        const { images } = (await response.json()) as { images: ChatImageOutput[] };
+        const [output] = images;
+        expect(item?.body).toMatchObject({ state: 'done', images: [{ id: output?.image.imageId }] });
+        expect(output?.image).toMatchObject({
+            runId,
+            itemId: item?.id,
+            mimeType: 'image/png',
+            title: 'Checkout preview',
+        });
+        const bytes = await h.fetch(ROUTES.toolImage(runId, item!.id, output!.image.imageId));
+        expect(Buffer.from(await bytes.arrayBuffer()).toString('base64')).toBe(PNG);
+    });
+
+    test('refuses a PNG with no pixel data without publishing it', async () => {
+        const { toolsOf, listed } = await setup();
+        const bytes = Buffer.from(PNG, 'base64');
+        const data = Buffer.concat([bytes.subarray(0, 33), bytes.subarray(-12)]).toString('base64');
+        const tool = toolsOf().find(tool => tool.name === SHARE_IMAGE_TOOL)!;
+        await expect(
+            tool.execute({ path: 'unfinished.png', image: { ...png, data } }, new AbortController().signal)
+        ).rejects.toMatchObject({ code: 'invalid' });
+        expect(listed()).toEqual([]);
+    });
+});
 
 describe('image_generate', () => {
     test('shows the image in the chat, lists it and serves both over HTTP', async () => {

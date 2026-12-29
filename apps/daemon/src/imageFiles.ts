@@ -29,6 +29,30 @@ export function imageMimeOf(bytes: Buffer): ToolImageMime | undefined {
 export const imageExtension = (mime: ToolImageMime): string =>
     ({ 'image/png': '.png', 'image/jpeg': '.jpg', 'image/gif': '.gif', 'image/webp': '.webp' })[mime];
 
+/** Detect an unfinished file without decoding it. The caller has already checked its format and dimensions. */
+export function hasImagePayload(bytes: Buffer, mime: ToolImageMime): boolean {
+    switch (mime) {
+        case 'image/png': {
+            if (!bytes.subarray(-12).equals(Buffer.from('0000000049454e44ae426082', 'hex'))) return false;
+            let hasData = false;
+            for (let offset = 8; offset < bytes.length - 12; ) {
+                const length = bytes.readUInt32BE(offset);
+                const next = offset + 12 + length;
+                if (next > bytes.length - 12) return false;
+                if (length > 0 && bytes.toString('ascii', offset + 4, offset + 8) === 'IDAT') hasData = true;
+                offset = next;
+            }
+            return hasData;
+        }
+        case 'image/jpeg':
+            return bytes.at(-2) === 0xff && bytes.at(-1) === 0xd9;
+        case 'image/gif':
+            return bytes.at(-1) === 0x3b;
+        case 'image/webp':
+            return bytes.readUInt32LE(4) + 8 === bytes.length;
+    }
+}
+
 /**
  * Reads an image from a path that is not to be trusted (a program reported it, or a model wrote it). It has to be a regular file that really lies below the folder `root`, of at most
  * `MAX_TOOL_IMAGE_BYTES`, whose bytes are an image; anything else is `undefined`.
@@ -48,7 +72,16 @@ export async function readImageFile(path: string, root: string): Promise<ToolIma
 
         if (!stat.isFile() || stat.size < 1 || stat.size > MAX_TOOL_IMAGE_BYTES) return undefined;
 
-        const bytes = await handle.readFile();
+        // A writer can grow the file after stat. Read at most the observed size plus one byte.
+        const buffer = Buffer.allocUnsafe(stat.size + 1);
+        let offset = 0;
+        while (offset < buffer.length) {
+            const { bytesRead } = await handle.read(buffer, offset, buffer.length - offset, offset);
+            if (!bytesRead) break;
+            offset += bytesRead;
+        }
+        if (offset !== stat.size) return undefined;
+        const bytes = buffer.subarray(0, offset);
         const mimeType = imageMimeOf(bytes);
 
         if (!mimeType) return undefined;

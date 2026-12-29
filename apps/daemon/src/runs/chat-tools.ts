@@ -1,4 +1,6 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { basename } from 'node:path';
+import { isTerminalRunStatus, SHARE_IMAGE_TOOL } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor, sameChatOwner } from '../actor';
@@ -6,14 +8,25 @@ import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/cli
 import { getChat, searchChats } from '../db/chats';
 import { getItem, itemSeqOf, listMessagesBefore } from '../db/items';
 import { getRun } from '../db/runs';
-import { addChatOutput, chatImageOutputs, chatOutputs, removeChatOutput, spellChatOutput } from '../domain/chatOutputs';
+import { prepareToolImages, replaceToolImages } from '../db/toolImages';
+import {
+    addChatOutput,
+    chatImageOutputs,
+    chatOutputs,
+    recordImageOutputs,
+    removeChatOutput,
+    spellChatOutput,
+} from '../domain/chatOutputs';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../domain/chatPullRequests';
+import { appendItem } from '../domain/items';
 import { conflict, invalid, notFound, unavailable } from '../errors';
+import { hasImagePayload } from '../imageFiles';
 import { threadState } from './threads';
 import { defineTool, taskRef } from './tool-kit';
 
 import type { QuestionOption, Run, StreamItem } from '@clowdy/protocol';
 import type { ToolDefinition } from '../engine/types';
+import type { Store } from '../store';
 import type { ToolDeps } from './tool-kit';
 
 const DEFAULT_LIMIT = 20;
@@ -466,6 +479,52 @@ export function chatPullRequestTools({ store }: ToolDeps, run: Run): ToolDefinit
     ];
 }
 
+const shareImageArguments = z.object({
+    path: z.string().min(1).max(4096).describe('Path to a PNG, JPEG, GIF or WebP image (up to 4 MB)'),
+    title: z.string().trim().min(1).max(200).optional().describe('A short name that identifies the image for the user'),
+});
+
+function chatShareImageTool(store: Store, run: Run): ToolDefinition {
+    const tool = defineTool(
+        SHARE_IMAGE_TOOL,
+        'Share an existing screenshot or image with the user. Saves a copy in the conversation and in Info → Outputs so the source file can be deleted. The user can click the preview in the chat.',
+        shareImageArguments.extend({
+            image: z.object({
+                mimeType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']),
+                data: z.string(),
+            }),
+        }),
+        ({ path, title, image }, signal) => {
+            if (!run.chatId) throw invalid('This run is not associated with a chat');
+            const file = prepareToolImages([image])?.[0];
+            if (!file || !hasImagePayload(file.bytes, file.mimeType))
+                throw invalid('Share a complete PNG, JPEG, GIF or WebP of at most 4 MB');
+            signal.throwIfAborted();
+
+            const label = title ?? basename(path);
+            const images = [{ id: file.id, mimeType: file.mimeType }];
+            return store.tx(() => {
+                const active = getRun(store.db, run.id);
+                if (!active || isTerminalRunStatus(active.status)) throw conflict('The chat run is no longer active');
+                const item = appendItem(store, run.id, {
+                    kind: 'tool',
+                    toolCallId: randomUUID(),
+                    name: SHARE_IMAGE_TOOL,
+                    input: { title: label },
+                    state: 'done',
+                    images,
+                });
+                replaceToolImages(store.db, item.id, [file]);
+                recordImageOutputs(store, run.id, item.id, images, label);
+                return { shared: label };
+            });
+        },
+        { cli: { positional: ['path'] } }
+    );
+    // The shell reads the file with its own permissions. It sends the bytes and the filename, never a daemon-side path.
+    return { ...tool, inputSchema: z.toJSONSchema(shareImageArguments, { io: 'input' }) };
+}
+
 export function chatOutputTools({ store }: ToolDeps, run: Run): ToolDefinition[] {
     const ownChat = () => {
         if (!run.chatId) throw invalid('This run is not associated with a chat');
@@ -473,6 +532,7 @@ export function chatOutputTools({ store }: ToolDeps, run: Run): ToolDefinition[]
     };
 
     return [
+        chatShareImageTool(store, run),
         defineTool(
             'chat_output_add',
             'Add a file, folder or link that this chat produced for the user to the Outputs of its Info panel. From a thread it goes to the top-level chat, under the name of the thread. A pull or merge request is linked to the chat instead, as chat_pr_link does. Outputs of tasks linked to the chat already show there: do not add them again.',
@@ -499,7 +559,7 @@ export function chatOutputTools({ store }: ToolDeps, run: Run): ToolDefinition[]
         ),
         defineTool(
             'chat_output_list',
-            'List the outputs of this chat, those of its threads included, in the order they were added. Images the agents generated are listed by themselves.',
+            'List the outputs of this chat, those of its threads included, in the order they were added. Images the agents generated or shared are listed by themselves.',
             z.object({}),
             () => {
                 const chatId = ownChat();

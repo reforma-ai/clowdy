@@ -7,9 +7,13 @@
 import { spawn } from 'node:child_process';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { constants } from 'node:os';
+import { basename, dirname } from 'node:path';
 import { isatty } from 'node:tty';
+import { SHARE_IMAGE_TOOL } from '@clowdy/protocol';
 
+import { readImageFile } from '../imageFiles';
 import { actionResultText } from './action-result';
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
@@ -514,6 +518,13 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         }
     }
     if (tool.name === 'computer_js') await pruneComputerCaptures().catch(() => {});
+    if (tool.name === SHARE_IMAGE_TOOL && typeof input.path === 'string') {
+        const path = await realpath(input.path).catch(() => undefined);
+        const image = path && (await readImageFile(path, dirname(path)));
+        if (!image) return fail('refused', 'Share a readable PNG, JPEG, GIF or WebP of at most 4 MB');
+        input.path = basename(input.path);
+        input.image = image;
+    }
 
     let answer: { isError: boolean; text: string; content?: { type: string; mimeType?: string; data?: string }[] };
 
