@@ -353,6 +353,61 @@ describe('SummaryOutputs', () => {
         await vi.waitFor(() => expect(toast.error).toHaveBeenCalledWith({ message: "Couldn't load image" }));
     });
 
+    it('does not reopen a deleted original from its cached gallery thumbnail', async () => {
+        const original: ChatImageOutput = {
+            id: 'cho_original',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: 'c-6',
+            image: {
+                runId: 'r-1',
+                itemId: 'it-1',
+                imageId: 'original',
+                mimeType: 'image/png',
+                title: 'Original',
+                original: true,
+            },
+            createdAt: 1,
+        };
+        const saved: ChatImageOutput = {
+            ...original,
+            id: 'cho_saved',
+            image: { runId: 'r-1', itemId: 'it-2', imageId: 'saved', mimeType: 'image/png', title: 'Saved' },
+            createdAt: 2,
+        };
+        let exists = true;
+        const firstRead = Promise.withResolvers<void>();
+        await draw('c-6', {
+            getChatOutputs: async () => ({ outputs: [], images: [original, saved] }),
+            getToolImage: async (_runId, _itemId, imageId) => {
+                if (imageId === 'original') {
+                    if (!exists) throw new Error('Not found');
+                    await firstRead.promise;
+                }
+                return new Blob([imageId], { type: 'image/png' });
+            },
+        });
+
+        const shownImage = () => document.body.querySelector('[role="dialog"] [data-status] img');
+        const step = (key: string) =>
+            act(async () => document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true })));
+        await act(async () => (rows()[0] as HTMLElement).click());
+        await step('ArrowRight');
+        await vi.waitFor(() => expect(shownImage()?.getAttribute('alt')).toBe('Saved'));
+        await step('ArrowLeft');
+        await act(async () => firstRead.resolve());
+        await vi.waitFor(() => expect(shownImage()?.getAttribute('alt')).toBe('Original'));
+        await act(async () =>
+            document.querySelector<HTMLElement>('[role="dialog"] button[aria-label="Close"]')!.click()
+        );
+        await act(async () => (rows()[1] as HTMLElement).click());
+        await vi.waitFor(() => expect(shownImage()?.getAttribute('alt')).toBe('Saved'));
+
+        exists = false;
+        await step('ArrowLeft');
+        await vi.waitFor(() => expect(toast.error).toHaveBeenCalled());
+        expect(shownImage()).toBeNull();
+    });
+
     it('opens ordinary image files in Lightbox and falls back to openReference when unreadable', async () => {
         const readable = own({ folderId: 'fld_car_rental', path: 'assets/banner.png' }, { id: 'cho_png' });
         const missing = own({ folderId: 'fld_car_rental', path: 'assets/missing.webp' }, { id: 'cho_missing' });

@@ -124,7 +124,7 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Image generation from any agent** (awaiting integration): Agents without an image tool of their own can generate and edit images through Codex, Antigravity or Cursor. Choose the image provider and an optional fallback in Settings → Chat. Generated images appear as native cards in the conversation and open in the gallery preview from Outputs.
 
-**Screenshots in chat** (awaiting integration): Images an agent shares open in the built-in viewer and stay in the conversation and its Outputs after the original file is deleted.
+**Screenshots in chat** (awaiting integration): Open an image an agent shares from the conversation or its Outputs while the original file is available.
 
 **Live work progress** (awaiting integration): When an agent reports a structured checklist, the Info panel shows every step above Tasks and Agents, the message box can show the same panel based on Settings → Chat, and chat rows plus the activity menu wrap their status dot in a progress pill with a step-list card on hover. Short requests without a checklist show the regular working indicator.
 

@@ -65,7 +65,7 @@ import {
     WorktreeFolder,
 } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { Fragment, use, useCallback, useEffect, useState } from 'react';
+import { Fragment, use, useCallback, useEffect, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
 import { i18nDaemon } from '../shared/i18nDaemon';
@@ -98,7 +98,7 @@ import {
     type ToolView,
 } from './toolView';
 
-import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
+import type { StreamItem, StreamItemBody, ToolImageRef } from '@clowdy/protocol';
 import type { ComponentType, CSSProperties, SVGProps } from 'react';
 import type { GitIcon } from './gitActivity';
 
@@ -424,8 +424,6 @@ export interface ToolCardProps {
     hideImages?: boolean;
 }
 
-type ImageResult = { id: string; mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' };
-
 /** Only bytes returned by the authenticated daemon route become an image source. */
 export function ToolImage({
     image,
@@ -439,7 +437,7 @@ export function ToolImage({
     preview = false,
     plain = false,
 }: {
-    image: ImageResult;
+    image: ToolImageRef;
     item: StreamItem;
     index: number;
     thumbnail?: boolean;
@@ -458,6 +456,7 @@ export function ToolImage({
     const [src, setSrc] = useState<string>();
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
+    const opening = useRef<AbortController | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -496,6 +495,8 @@ export function ToolImage({
         return () => {
             cancelled = true;
             request.cancel();
+            opening.current?.abort();
+            opening.current = null;
             if (url) revokeBlobUrl(url);
         };
     }, [transport, machineContentUnavailable, item.runId, item.id, image.id, image.mimeType, attempt, revokeBlobUrl]);
@@ -555,13 +556,31 @@ export function ToolImage({
 
     if (preview) {
         const label = typeof preview === 'string' ? preview : m.desktop_action_screenshot({ number: index + 1 });
+        const openPreview = async (open: () => void) => {
+            if (!image.original) {
+                open();
+                return;
+            }
+            if (opening.current) return;
+
+            const controller = new AbortController();
+            opening.current = controller;
+            try {
+                await transport.getToolImage(item.runId, item.id, image.id, controller.signal);
+                if (!controller.signal.aborted) open();
+            } catch {
+                if (!controller.signal.aborted) setFailed(true);
+            } finally {
+                if (opening.current === controller) opening.current = null;
+            }
+        };
         return (
             <Lightbox src={src} alt={label} gallery={gallery}>
                 {open => (
                     <button
                         type="button"
                         className={styles.preview}
-                        onClick={open}
+                        onClick={() => void openPreview(open)}
                         aria-label={m.desktop_image_view_label({
                             image: typeof preview === 'string' ? label : label.toLowerCase(),
                         })}

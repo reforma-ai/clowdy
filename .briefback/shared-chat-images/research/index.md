@@ -7,3 +7,7 @@ Browser tool captures and generated images already use `tool_images`, an authent
 The image-sharing CLI reads the source under the shell's permissions, then uploads only the bytes and filename to the authenticated run. This also works when the shell and the daemon have different temporary directories.
 
 Verify by sharing a PNG through the chat tool, removing the temporary file, and reading the image through the run's image route and Outputs. Render a finished conversation with a shared image, open its preview, and inspect desktop and narrow widths.
+
+## Original file follow-up
+
+The user chose to open the source, including for new shares from a temporary folder. Stored images stay readable. Each new share needs a private file reference on the daemon that runs the agent. The CLI resolves relative paths and hashes the bytes it reads. The daemon verifies that digest under the run's working folder or a system temporary folder and records the identity of the opened file. The authorized tool image route already serves chat previews and Outputs on the caller's device transport. It has a no-store response, but the renderer retains thumbnail object URLs. Opening a file-backed preview needs a fresh read independent of its thumbnail.

@@ -73,6 +73,7 @@ interface OutputEntry {
 }
 
 interface GallerySource {
+    original?: true;
     key: string;
     label: string;
     alt: string;
@@ -249,6 +250,7 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                 alt: item.image.title,
                 ...(savedPath && { description: savedPath }),
                 previewKey: `tool:${item.image.runId}:${item.image.itemId}:${item.image.imageId}`,
+                original: item.image.original,
                 load: async signal => {
                     if (!ALLOWED_TOOL_MIMES.has(item.image.mimeType)) throw new Error('Unsupported image type');
                     const blob = await transport.getToolImage(
@@ -310,7 +312,14 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
     const [lightboxKey, setLightboxKey] = useState<string | null>(null);
     const lightboxKeyRef = useRef(lightboxKey);
     lightboxKeyRef.current = lightboxKey;
-    const openingKeyRef = useRef<string | null>(null);
+    const selectedRead = useRef<{ controller: AbortController; src?: string } | null>(null);
+    const [verifiedOriginal, setVerifiedOriginal] = useState<{ key: string; src: string } | null>(null);
+    const clearSelectedRead = useCallback(() => {
+        const read = selectedRead.current;
+        read?.controller.abort();
+        if (read?.src) URL.revokeObjectURL(read.src);
+        selectedRead.current = null;
+    }, []);
 
     // Revoke all object URLs and abort pending loads when the transport or project changes, or on unmount.
     useEffect(() => {
@@ -322,8 +331,10 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
             setLoadedUrls({});
             setLoadErrors({});
             setLightboxKey(null);
+            clearSelectedRead();
+            setVerifiedOriginal(null);
         };
-    }, [transport, project.id]);
+    }, [transport, project.id, clearSelectedRead]);
 
     // Release object URLs for outputs that were removed from the list.
     useEffect(() => {
@@ -379,12 +390,14 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                     if (previous) URL.revokeObjectURL(previous);
                     urlsRef.current.set(key, url);
                     setLoadedUrls(current => (current[key] === url ? current : { ...current, [key]: url }));
-                    setLoadErrors(current => {
-                        if (!(key in current)) return current;
-                        const next = { ...current };
-                        delete next[key];
-                        return next;
-                    });
+                    if (!source.original) {
+                        setLoadErrors(current => {
+                            if (!(key in current)) return current;
+                            const next = { ...current };
+                            delete next[key];
+                            return next;
+                        });
+                    }
                     return url;
                 })
                 .catch(error => {
@@ -402,41 +415,39 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
     const handleLightboxSelect = useCallback(
         (selected: LightboxImage) => {
             const key = selected.id;
-            if (!key || urlsRef.current.has(key) || openingKeyRef.current === key) return;
-            void loadKey(key).catch(() => {
-                const message = m.desktop_output_image_load_failed();
-                setLoadErrors(current => ({ ...current, [key]: message }));
-                toast.error({ message });
-            });
-        },
-        [loadKey]
-    );
+            if (!key) return;
 
-    const openImageOutput = useCallback(
-        async (item: ChatImageOutput) => {
-            const key = imageRowKey(item.id);
-            if (urlsRef.current.has(key)) {
-                setLightboxKey(key);
-                return;
-            }
+            clearSelectedRead();
+            const read: { controller: AbortController; src?: string } = { controller: new AbortController() };
+            selectedRead.current = read;
+            setVerifiedOriginal(null);
             setLoadErrors(current => {
                 if (!(key in current)) return current;
                 const next = { ...current };
                 delete next[key];
                 return next;
             });
-            openingKeyRef.current = key;
-            setLightboxKey(key);
-            try {
-                await loadKey(key);
-            } catch {
-                toast.error({ message: m.desktop_output_image_load_failed() });
+
+            const failed = () => {
+                if (read.controller.signal.aborted) return;
+                const message = m.desktop_output_image_load_failed();
+                setLoadErrors(current => ({ ...current, [key]: message }));
+                toast.error({ message });
                 setLightboxKey(current => (current === key ? null : current));
-            } finally {
-                if (openingKeyRef.current === key) openingKeyRef.current = null;
+            };
+            const source = sourceByKeyRef.current.get(key);
+            if (source?.original) {
+                void source.load(read.controller.signal).then(blob => {
+                    if (read.controller.signal.aborted) return;
+                    const src = URL.createObjectURL(blob);
+                    read.src = src;
+                    setVerifiedOriginal({ key, src });
+                }, failed);
+            } else {
+                void loadKey(key).catch(failed);
             }
         },
-        [loadKey]
+        [clearSelectedRead, loadKey]
     );
 
     const openEntry = useCallback(
@@ -463,13 +474,18 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
         () =>
             gallerySources.map(item => ({
                 id: item.key,
-                src: loadedUrls[item.key],
+                src: item.original
+                    ? verifiedOriginal?.key === item.key
+                        ? verifiedOriginal.src
+                        : undefined
+                    : loadedUrls[item.key],
+                ...(item.original && !loadErrors[item.key] && { thumbSrc: loadedUrls[item.key] }),
                 alt: item.alt,
                 label: item.label,
                 ...(item.description && { description: item.description }),
                 ...(loadErrors[item.key] && { error: loadErrors[item.key] }),
             })),
-        [gallerySources, loadedUrls, loadErrors]
+        [gallerySources, loadedUrls, loadErrors, verifiedOriginal]
     );
 
     const activeLightbox = lightboxKey ? lightboxGallery.find(item => item.id === lightboxKey) : undefined;
@@ -608,13 +624,13 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                                 textValue={origin ? `${name}, ${origin}` : name}
                                 icon={
                                     <OutputImageThumb
-                                        src={loadedUrls[key]}
+                                        src={loadErrors[key] ? undefined : loadedUrls[key]}
                                         onVisible={() => {
                                             void loadKey(key).catch(() => undefined);
                                         }}
                                     />
                                 }
-                                onAction={() => void openImageOutput(item)}
+                                onAction={() => setLightboxKey(key)}
                                 className={styles.row}
                                 endAffix={
                                     <span className={styles.end}>
@@ -657,7 +673,11 @@ export const SummaryOutputs = observer(function SummaryOutputs({ chat }: { chat:
                 gallery={lightboxGallery}
                 isOpen={activeLightbox !== undefined}
                 onOpenChange={open => {
-                    if (!open) setLightboxKey(null);
+                    if (!open) {
+                        clearSelectedRead();
+                        setVerifiedOriginal(null);
+                        setLightboxKey(null);
+                    }
                 }}
                 onSelect={handleLightboxSelect}
             />
