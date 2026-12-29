@@ -1,0 +1,44 @@
+@reference '@clowdy/styles/rulesets';
+
+.preview {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.header {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+    padding-bottom: var(--spacing-xs);
+    border-bottom: 1px solid color-mix(in oklab, currentColor 14%, transparent);
+    @ruleset typography-text-xs;
+}
+
+.source {
+    font-weight: 500;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.lines {
+    flex-shrink: 0;
+    opacity: 0.72;
+}
+
+.code {
+    margin: 0;
+    @ruleset typography-text-code-xs;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    text-box-trim: none;
+}
+
+.more {
+    @ruleset typography-text-xs;
+    opacity: 0.72;
+}

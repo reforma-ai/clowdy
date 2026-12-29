@@ -2,7 +2,13 @@ import { observer } from 'mobx-react-lite';
 import { Fragment, isValidElement, use, useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../../daemon/usePlaceTransport';
-import { ATTACHMENT_REFERENCE, CHAT_REFERENCE, COMMENT_REFERENCE } from '../../../features/chats/attachmentReferences';
+import {
+    ATTACHMENT_REFERENCE,
+    CHAT_REFERENCE,
+    COMMENT_REFERENCE,
+    QUOTE_REFERENCE,
+} from '../../../features/chats/attachmentReferences';
+import { quoteMention } from '../../../features/chats/codeQuote';
 import { SkillChip } from '../../../features/chats/MentionChip';
 import { currentPlace, placePath } from '../../../features/sidePanel/currentPlace';
 import { useProjectState, useProjectUi } from '../../../stores';
@@ -20,6 +26,7 @@ import { chipLabelFromPath } from '../chipPath';
 import { hasPathEllipsis, isFilePathLike, normalizeFileReferencePath } from '../codeCitation';
 import { FileChip } from '../FileChip';
 import { isExplicitSpacedPath, isSpacedPathCandidate, pathExists } from '../pathCandidate';
+import { QuoteReferenceChip, QuoteReferences } from '../QuoteReferenceChip';
 import { sanitizeStreamdownProps } from '../sanitizeStreamdownProps';
 import { TaskKeyChip } from '../TaskKeyChip';
 
@@ -52,6 +59,7 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
     const { taskOfKey, skillOfName, chatOfId, machineContentUnavailable } = use(StreamLinksContext);
     const attachments = use(AttachmentReferences);
     const annotations = use(AnnotationReferences);
+    const quotes = use(QuoteReferences);
     const text = plainText(children);
     const lines = typeof dataLines === 'string' && dataLines ? dataLines : undefined;
     const relativeFileLink = dataFileLink === 'relative';
@@ -62,6 +70,16 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
             if (index >= 0) return <AnnotationReference annotation={annotations[index]!} index={index} />;
         }
         if (attachments && ATTACHMENT_REFERENCE.test(token)) return <AttachmentReference text={token} />;
+        if (quotes && QUOTE_REFERENCE.test(token)) {
+            const quote = quotes.find(item => item.id === token.slice('quote:'.length));
+            if (quote) {
+                return (
+                    <ClipboardChip mention={quoteMention(quote)}>
+                        <QuoteReferenceChip quote={quote} />
+                    </ClipboardChip>
+                );
+            }
+        }
         const target = chatOfId?.(token.trim());
         if (target) {
             return (
@@ -85,7 +103,11 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
         const tokens = text.split('``');
         if (
             tokens.every(
-                token => COMMENT_REFERENCE.test(token) || ATTACHMENT_REFERENCE.test(token) || CHAT_REFERENCE.test(token)
+                token =>
+                    COMMENT_REFERENCE.test(token) ||
+                    ATTACHMENT_REFERENCE.test(token) ||
+                    QUOTE_REFERENCE.test(token) ||
+                    CHAT_REFERENCE.test(token)
             )
         ) {
             const rendered = tokens.map(renderReferenceToken);
@@ -113,6 +135,16 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
         if (index >= 0) return <AnnotationReference annotation={annotations[index]!} index={index} />;
     }
     if (attachments && ATTACHMENT_REFERENCE.test(text)) return <AttachmentReference text={text} />;
+    if (quotes && text.startsWith('quote:')) {
+        const quote = quotes.find(item => item.id === text.slice('quote:'.length));
+        if (quote) {
+            return (
+                <ClipboardChip mention={quoteMention(quote)}>
+                    <QuoteReferenceChip quote={quote} />
+                </ClipboardChip>
+            );
+        }
+    }
     const chatLinkId = typeof dataChatLink === 'string' ? dataChatLink.trim() : '';
     const chat = chatOfId?.(chatLinkId || text.trim());
 

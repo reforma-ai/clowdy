@@ -1,5 +1,6 @@
 import {
     clampAutopilotPolicyForLevel,
+    defaultAutopilotCiWake,
     isBusyRunStatus,
     isCiFinished,
     parsePullRequestUrl,
@@ -32,6 +33,7 @@ import { sendMessage } from './messages';
 import { hasOtherWork } from './prTriage';
 
 import type {
+    AutopilotCiWake,
     AutopilotPolicy,
     Chat,
     ChatCiRun,
@@ -134,13 +136,20 @@ const oneLine = (text: string, max = MAX_NAME): string => {
 
 /** Whether a chat waits for CI that it is told of when it ends. Its open tasks are no reason to go on until then. */
 export function waitsForCi(store: Store, chat: Chat, now = Date.now()): boolean {
-    return listCiRuns(store.db, rootChatOf(store, chat).id).some(record => {
+    const root = rootChatOf(store, chat);
+    const profiles = effectiveAutopilotProfiles(store.db, root.projectId);
+    const policy = clampAutopilotPolicyForLevel(resolveAutopilotPolicy(root.autopilotPolicy, root.mode, profiles));
+    const ciWake = policy.ciWake ?? defaultAutopilotCiWake(policy.level);
+
+    return listCiRuns(store.db, root.id).some(record => {
         const { snapshot, watch } = record;
 
         if (now - Math.max(watch.changedAt, lastAsk(watch)) > STALE_MS) return false;
         if (watch.asks) return true;
-        // Its agent hears of a push only when it failed.
-        if (watch.watched || watch.push || !snapshot || snapshot.closed || isEmpty(record)) return false;
+        // Its agent hears of a push or failure-only checks only when they fail, and of nothing when CI wakes are off.
+        if (ciWake !== 'all' || watch.watched || watch.push || !snapshot || snapshot.closed || isEmpty(record)) {
+            return false;
+        }
 
         const result = resultOf(snapshot);
 
@@ -291,7 +300,7 @@ export function buildCiPrompt(
     run: ChatCiRun,
     snapshot: CiSnapshot,
     failures = 0,
-    { asked = false, name }: { asked?: boolean; name?: string } = {}
+    { asked = false, name, ciWake = 'all' }: { asked?: boolean; name?: string; ciWake?: AutopilotCiWake } = {}
 ): string {
     const checks = run.kind === 'checks';
     const title = oneLine(run.title);
@@ -335,9 +344,19 @@ export function buildCiPrompt(
             'Find the cause before you change anything. Fix what the work of this chat broke, and say so when it is something else, such as a flaky test or a missing secret.'
         );
         if (checks && failures < MAX_CI_WAKES) {
-            lines.push(
-                'After you push a fix, end your turn: Clowdy follows the new checks of this pull request and tells you how they end.'
-            );
+            if (ciWake === 'off') {
+                lines.push(
+                    'After you push a fix, hand the pull request to `clowdy chat ci-follow` if you need to wait for the new checks, then end your turn.'
+                );
+            } else if (ciWake === 'failures') {
+                lines.push(
+                    'After you push a fix, end your turn: Clowdy follows the new checks of this pull request and tells you if they fail.'
+                );
+            } else {
+                lines.push(
+                    'After you push a fix, end your turn: Clowdy follows the new checks of this pull request and tells you how they end.'
+                );
+            }
         } else if (snapshot.push && failures < MAX_CI_WAKES) {
             lines.push('After you push a fix, end your turn: Clowdy follows what it starts and tells you if it fails.');
         }
@@ -968,14 +987,26 @@ export class CiRuns {
         if (failedRunIds.length > 0 && failedRunIds.every(run => told.has(run))) return true;
 
         const root = getChat(store.db, chatId);
-        const isOff = !root || this.#policyOf(root).level === 'off';
+        const policy = root ? this.#policyOf(root) : undefined;
+        const ciWake = policy ? (policy.ciWake ?? defaultAutopilotCiWake(policy.level)) : 'off';
 
         return listChatPullRequestLinks(store.db, chatId).some(link => {
             const ofLink = others.find(({ target }) => target === link.url);
             const checks = ofLink?.snapshot;
 
-            // Without Autopilot only an agent that asked hears of the checks of a pull request.
-            if (checks?.closed || (isOff && !ofLink?.watch.asks)) return false;
+            // When CI wakes are off only an agent that asked hears of the checks of a pull request.
+            // In failures-only mode, passing/cancelled PR checks do not wake either, so do not mask a push-only failure.
+            if (
+                checks?.closed ||
+                (ciWake === 'off' && !ofLink?.watch.asks) ||
+                (ciWake === 'failures' &&
+                    !ofLink?.watch.asks &&
+                    checks !== undefined &&
+                    isCiFinished(checks.state) &&
+                    checks.state !== 'failed')
+            ) {
+                return false;
+            }
             return checks?.commit === push?.commit || link.branch === push?.branch;
         });
     }
@@ -1496,6 +1527,7 @@ export class CiRuns {
         const checks = !watch.run && !watch.push;
         const passed = snapshot.state === 'passed';
         const policy = this.#policyOf(root);
+        const ciWake = policy.ciWake ?? defaultAutopilotCiWake(policy.level);
         const wakes = watch.wakes ?? 0;
         const settle = () => saveCiRun(store.db, { ...record, watch: { ...watch, told: result } });
 
@@ -1503,6 +1535,7 @@ export class CiRuns {
             // The card is enough for what passed, and one that was cancelled gave way to the next.
             if (passed) return saveCiRun(store.db, { ...record, watch: { ...watch, told: result, wakes: 0 } });
             if (snapshot.state !== 'failed' || wakes >= MAX_CI_WAKES) return settle();
+            if (!asks && ciWake === 'off') return settle();
             if (this.#isToldElsewhere(record, snapshot)) return settle();
             if (this.#now() < watch.changedAt + SETTLE_MS || this.#awaitsLogs(record, LOGS_WAIT_MS)) return;
             // The agent pushed again meanwhile, and what that starts is still to show.
@@ -1511,8 +1544,15 @@ export class CiRuns {
 
         // The agent hears it from its own command.
         if (!asks && watch.watched) return settle();
-        // Nobody asked, and the agent is not to act on its own: the card is enough.
-        if (!asks && checks && (policy.level === 'off' || (!passed && wakes >= MAX_CI_WAKES))) return settle();
+        // Nobody asked: honor the mode's CI wake setting (the live card still updates either way).
+        if (!asks && checks) {
+            if (ciWake === 'off' || (ciWake === 'failures' && snapshot.state !== 'failed')) {
+                return passed
+                    ? saveCiRun(store.db, { ...record, watch: { ...watch, told: result, wakes: 0 } })
+                    : settle();
+            }
+            if (!passed && wakes >= MAX_CI_WAKES) return settle();
+        }
 
         let since = watch.changedAt;
 
@@ -1549,6 +1589,7 @@ export class CiRuns {
                 buildCiPrompt(toCiRun(record, snapshot), snapshot, failures, {
                     asked: asks !== undefined,
                     name: watch.title,
+                    ciWake,
                 })
             );
         }

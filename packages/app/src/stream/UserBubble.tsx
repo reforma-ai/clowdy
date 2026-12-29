@@ -6,6 +6,7 @@ import * as m from '@clowdy/i18n/messages';
 import { use, useEffect, useState } from 'react';
 
 import { restoreAttachmentReferences } from '../features/chats/attachmentReferences';
+import { quoteMention } from '../features/chats/codeQuote';
 import { docOfMessage, replyPrefix } from '../features/chats/composerDrafts';
 import { ReplyCard } from '../features/chats/ReplyCard';
 import { isPicture } from '../shared/pictures';
@@ -18,6 +19,8 @@ import {
     AttachmentReferences,
     MessageImagePreviews,
 } from './markdown/AttachmentReferences';
+import { ClipboardChip } from './markdown/ClipboardChip';
+import { QuoteReferenceChip, QuoteReferences } from './markdown/QuoteReferenceChip';
 import { personMarkdown } from './personMarkdown';
 import { StreamLinksContext } from './StreamLinks';
 import { SwipeHint } from './SwipeHint';
@@ -25,7 +28,7 @@ import styles from './UserBubble.module.css';
 import { useAttachmentPreviews } from './useAttachmentPreviews';
 import { useSwipeReply } from './useSwipeReply';
 
-import type { Attachment, BrowserAnnotation, ReplyReference } from '@clowdy/protocol';
+import type { Attachment, BrowserAnnotation, QuoteReference, ReplyReference } from '@clowdy/protocol';
 
 /** A message longer than this is clamped under a fade until the person opens it. */
 const COLLAPSE_MIN_CHARS = 500;
@@ -41,6 +44,7 @@ export interface UserBubbleProps {
     /** Files the message carries, shown above the text. */
     attachments?: readonly Attachment[];
     annotations?: readonly BrowserAnnotation[];
+    quotes?: readonly QuoteReference[];
     /** When it was written, for the time of its row of actions. */
     at: number;
     /** Draws the row of actions under the message (the time it was written, and what it offers); without it the message has none. */
@@ -58,6 +62,7 @@ export function UserBubble({
     reply,
     attachments,
     annotations,
+    quotes,
     at,
     actions,
     turn,
@@ -91,17 +96,18 @@ export function UserBubble({
         const alt = annotation.comment || `Comment ${index + 1}`;
         return src ? [{ src, alt }] : [];
     });
-    // A removed inline chip does not remove the underlying comment. Keep a chip for it in the same message.
+    // A removed inline chip does not remove the underlying comment or quote. Keep a chip for it in the same message.
     const linked = new Set(
-        annotations?.length
-            ? docMentions(restoreAttachmentReferences(docOfMessage(message), [], annotations)).map(
-                  mention => mention.id
-              )
+        annotations?.length || quotes?.length
+            ? docMentions(
+                  restoreAttachmentReferences(docOfMessage(message), [], annotations ?? [], undefined, quotes ?? [])
+              ).map(mention => mention.id)
             : []
     );
     const unreferenced = (annotations ?? []).flatMap((annotation, index) =>
         linked.has('annotation:' + annotation.id) ? [] : [{ annotation, index }]
     );
+    const unreferencedQuotes = (quotes ?? []).filter(quote => !linked.has(`quote:${quote.id}`));
     const body = <Markdown text={personMarkdown(message, { taskOfKey, skillOfName, chatOfId })} fromPerson />;
     // A swipe is the Reply button's other way in: it needs the same handler and words.
     const swipes = Boolean(actions?.onReply && actions.swipeToReply && text.trim() !== '');
@@ -140,46 +146,53 @@ export function UserBubble({
                     ))}
                 </Attachments>
             </Show>
-            <Show when={text.trim() !== '' || !!annotations?.length}>
+            <Show when={text.trim() !== '' || !!annotations?.length || !!quotes?.length}>
                 <MessageImagePreviews value={{ previews, attachments: gallery, annotations: commentGallery }}>
                     <AttachmentReferences value={attachments ?? []}>
                         <AnnotationReferences value={annotations ?? []}>
-                            <div className={styles.bubble}>
-                                {hasReply && reply && (
-                                    <ReplyCard
-                                        message={reply}
-                                        who={
-                                            reply.role === 'user'
-                                                ? 'You'
-                                                : (agentNameOfChat?.(reply.chatId) ??
-                                                  m.desktop_conversation_assistant())
-                                        }
-                                        onOpen={
-                                            hasChat?.(reply.chatId) && onOpenMessage
-                                                ? () => onOpenMessage(reply.chatId, reply.itemId)
-                                                : undefined
-                                        }
-                                    />
-                                )}
-                                {!!unreferenced.length && (
-                                    <div className={styles.commentReferences}>
-                                        {unreferenced.map(({ annotation, index }) => (
-                                            <AnnotationReference
-                                                key={annotation.id}
-                                                annotation={annotation}
-                                                index={index}
-                                            />
-                                        ))}
-                                    </div>
-                                )}
-                                <Show when={message.trim() !== ''}>
-                                    <Show when={message.length > COLLAPSE_MIN_CHARS} fallback={body}>
-                                        <Clamp lines={COLLAPSED_LINES} moreLabel="Show full message">
-                                            {body}
-                                        </Clamp>
+                            <QuoteReferences value={quotes ?? []}>
+                                <div className={styles.bubble}>
+                                    {hasReply && reply && (
+                                        <ReplyCard
+                                            message={reply}
+                                            who={
+                                                reply.role === 'user'
+                                                    ? 'You'
+                                                    : (agentNameOfChat?.(reply.chatId) ??
+                                                      m.desktop_conversation_assistant())
+                                            }
+                                            onOpen={
+                                                hasChat?.(reply.chatId) && onOpenMessage
+                                                    ? () => onOpenMessage(reply.chatId, reply.itemId)
+                                                    : undefined
+                                            }
+                                        />
+                                    )}
+                                    {(!!unreferenced.length || !!unreferencedQuotes.length) && (
+                                        <div className={styles.commentReferences}>
+                                            {unreferenced.map(({ annotation, index }) => (
+                                                <AnnotationReference
+                                                    key={annotation.id}
+                                                    annotation={annotation}
+                                                    index={index}
+                                                />
+                                            ))}
+                                            {unreferencedQuotes.map(quote => (
+                                                <ClipboardChip key={quote.id} mention={quoteMention(quote)}>
+                                                    <QuoteReferenceChip quote={quote} />
+                                                </ClipboardChip>
+                                            ))}
+                                        </div>
+                                    )}
+                                    <Show when={message.trim() !== ''}>
+                                        <Show when={message.length > COLLAPSE_MIN_CHARS} fallback={body}>
+                                            <Clamp lines={COLLAPSED_LINES} moreLabel="Show full message">
+                                                {body}
+                                            </Clamp>
+                                        </Show>
                                     </Show>
-                                </Show>
-                            </div>
+                                </div>
+                            </QuoteReferences>
                         </AnnotationReferences>
                     </AttachmentReferences>
                 </MessageImagePreviews>

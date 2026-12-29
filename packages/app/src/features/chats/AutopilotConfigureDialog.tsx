@@ -13,6 +13,7 @@ import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
 import { EditSquare, Merge, Reply, Robot, Shield, ShieldCheck, Sliders, Unlock, User } from '@clowdy/icons/14';
 import {
+    type AutopilotCiWake,
     type AutopilotDeliveryMode,
     type AutopilotLevel,
     type AutopilotLevelProfiles,
@@ -21,6 +22,8 @@ import {
     type AutopilotTriagePolicy,
     applyAutopilotLevel,
     clampAutopilotPolicyForLevel,
+    defaultAutopilotCiWake,
+    defaultAutopilotContinueTasks,
     defaultAutopilotGrillTimeoutMinutes,
     defaultAutopilotPermissions,
     defaultAutopilotPolicy,
@@ -115,6 +118,8 @@ function AutopilotConfigureContent({
     const tabPolicy = applyAutopilotLevel(basePolicy, activeTab, effectiveProfiles);
     const grillEnabled = tabPolicy.grill ?? activeTab !== 'full';
     const grillTimeoutMinutes = tabPolicy.grillTimeoutMinutes ?? defaultAutopilotGrillTimeoutMinutes(activeTab);
+    const continueTasksEnabled = tabPolicy.continueTasks ?? defaultAutopilotContinueTasks(activeTab);
+    const ciWake = tabPolicy.ciWake ?? defaultAutopilotCiWake(activeTab);
     const selectedPermission = tabPolicy.permissions ?? defaultAutopilotPermissions(activeTab);
     const permissionChoices = allowedPermissionsForLevel(selectedPermission).map(id => {
         const Icon = PERMISSION_ICONS[id];
@@ -146,6 +151,24 @@ function AutopilotConfigureContent({
               : tabPolicy.delivery.mode;
     const triage = resolveAutopilotTriage(tabPolicy.delivery.triage);
     const showTriage = activeTab !== 'off' && showDelivery && showRemoteOptions && visibleDeliveryMode === 'pr';
+    const showCiWake = showDelivery && showRemoteOptions;
+    const ciWakeItems: { id: AutopilotCiWake; label: string; description: string }[] = [
+        {
+            id: 'off',
+            label: m.desktop_autopilot_ci_wake_off(),
+            description: m.desktop_autopilot_ci_wake_off_description(),
+        },
+        {
+            id: 'failures',
+            label: m.desktop_autopilot_ci_wake_failures(),
+            description: m.desktop_autopilot_ci_wake_failures_description(),
+        },
+        {
+            id: 'all',
+            label: m.desktop_autopilot_ci_wake_all(),
+            description: m.desktop_autopilot_ci_wake_all_description(),
+        },
+    ];
     const fullTriageSummary =
         triageTags(triage).length > 0 ? triageTags(triage).join(', ') : m.desktop_conversation_off();
     const triageSummary = triageSummaryLabel(triage);
@@ -297,6 +320,23 @@ function AutopilotConfigureContent({
                             </div>
                         </div>
                     )}
+
+                    <div className={styles.row}>
+                        <div className={styles.rowHeading}>
+                            <Text variant="md" weight="medium">
+                                {m.desktop_autopilot_continue_tasks()}
+                            </Text>
+                            <Text variant="xs" color="secondary">
+                                {m.desktop_autopilot_continue_tasks_description()}
+                            </Text>
+                        </div>
+                        <Switch
+                            size="sm"
+                            aria-label={m.desktop_autopilot_continue_tasks()}
+                            isSelected={continueTasksEnabled}
+                            onChange={checked => updateTabPolicy({ ...tabPolicy, continueTasks: checked })}
+                        />
+                    </div>
 
                     <div className={styles.row}>
                         <div className={styles.rowHeading}>
@@ -544,6 +584,44 @@ function AutopilotConfigureContent({
                                         </Menu>
                                     </Popover>
                                 </MenuTrigger>
+                            </div>
+                        </div>
+                    )}
+
+                    {showCiWake && (
+                        <div className={styles.row}>
+                            <div className={styles.rowHeading}>
+                                <Text variant="md" weight="medium">
+                                    {m.desktop_autopilot_ci_wake()}
+                                </Text>
+                                <Text variant="xs" color="secondary">
+                                    {m.desktop_autopilot_ci_wake_description()}
+                                </Text>
+                            </div>
+                            <div className={styles.controlWrap}>
+                                <Select
+                                    size="sm"
+                                    variant="filled"
+                                    aria-label={m.desktop_autopilot_ci_wake()}
+                                    popoverClassName={styles.selectPopover}
+                                    valueDisplay="text"
+                                    items={ciWakeItems}
+                                    selectedKey={ciWake}
+                                    onSelectionChange={(key: unknown) => {
+                                        if (key === 'off' || key === 'failures' || key === 'all') {
+                                            updateTabPolicy({ ...tabPolicy, ciWake: key });
+                                        }
+                                    }}
+                                >
+                                    {item => (
+                                        <ListBoxItem
+                                            id={item.id}
+                                            text={item.label}
+                                            description={item.description}
+                                            stacked
+                                        />
+                                    )}
+                                </Select>
                             </div>
                         </div>
                     )}

@@ -13,25 +13,33 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { codeQuote } from '../chats/codeQuote';
+import { codeQuote, terminalQuoteReference } from '../chats/codeQuote';
+import { registerComposer } from '../chats/composerBridge';
 import { resolveCloseTarget } from '../sidePanel/closeTarget';
 import TerminalTab, { TerminalShell } from './TerminalTab';
 import { quoteButtonPlace, selectedBufferRows } from './terminalSelection';
 import { terminalsStoreOf } from './useTerminalsStore';
 
-import type { Chat } from '@clowdy/protocol';
+import type { Chat, QuoteReference } from '@clowdy/protocol';
 import type { TerminalSession } from './TerminalsStore';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // xterm needs a layout engine: here the view is only asked to mount, unmount and be disposed, and says so.
-const views: Array<{ mounts: number; unmounts: number; disposed: boolean; options: { onGone: () => void } }> = [];
+const views: Array<{
+    mounts: number;
+    unmounts: number;
+    disposed: boolean;
+    options: { onGone: () => void };
+    addToChat?: (selected: { from: number; to: number; text: string }) => boolean;
+}> = [];
 
 vi.mock('./TerminalView', () => ({
     TerminalView: class {
         mounts = 0;
         unmounts = 0;
         disposed = false;
+        addToChat?: (selected: { from: number; to: number; text: string }) => boolean;
 
         constructor(
             _session: unknown,
@@ -50,7 +58,9 @@ vi.mock('./TerminalView', () => ({
 
         fit() {}
         syncTheme() {}
-        setAddToChat() {}
+        setAddToChat(handler?: (selected: { from: number; to: number; text: string }) => boolean) {
+            this.addToChat = handler;
+        }
 
         dispose() {
             this.disposed = true;
@@ -356,6 +366,46 @@ describe('a shell in the tab', () => {
         expect(views).toHaveLength(1);
         expect(views[0].mounts).toBe(2);
     });
+
+    it('quotes a terminal selection as a chip carrying the active tab label, terminal id, and log path', async () => {
+        const quoted: QuoteReference[] = [];
+        const unregister = registerComposer(
+            () => undefined,
+            undefined,
+            undefined,
+            undefined,
+            quote => {
+                quoted.push(quote);
+                return true;
+            }
+        );
+
+        try {
+            const first = await session();
+            const second = await session();
+            second.info.logPath = '/logs/trm_fixture2.log';
+
+            await draw(<Shell session={second} />);
+
+            const taken = views.at(-1)?.addToChat?.({ from: 548, to: 552, text: 'error: Module not found' });
+
+            expect(taken).toBe(true);
+            expect(quoted).toEqual([
+                expect.objectContaining({
+                    kind: 'terminal',
+                    label: 'zsh 2',
+                    terminalId: second.id,
+                    path: '/logs/trm_fixture2.log',
+                    from: 548,
+                    to: 552,
+                    text: 'error: Module not found',
+                }),
+            ]);
+            expect(first.id).not.toBe(second.id);
+        } finally {
+            unregister();
+        }
+    });
 });
 
 describe("the Terminal tab in a chat's worktree", () => {
@@ -462,6 +512,19 @@ describe('a terminal selection quoted into the chat', () => {
 
         expect(selected).toEqual({ from: 1, to: 2, text: 'abcdefghij\nKLM' });
         expect(codeQuote('/logs/trm_1.log', selected!)).toBe('`/logs/trm_1.log:1-2`\n```log\nabcdefghij\nKLM\n```');
+        expect(
+            terminalQuoteReference({ label: 'zsh', terminalId: 'trm_1', path: '/logs/trm_1.log' }, selected!)
+        ).toEqual(
+            expect.objectContaining({
+                kind: 'terminal',
+                label: 'zsh',
+                terminalId: 'trm_1',
+                path: '/logs/trm_1.log',
+                from: 1,
+                to: 2,
+                text: 'abcdefghij\nKLM',
+            })
+        );
     });
 
     it('keeps a partial row partial, and offers nothing for a blank selection', () => {

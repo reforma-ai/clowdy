@@ -14,6 +14,7 @@ import {
     NO_PROJECT_ICON,
 } from './domain';
 import { MCP_SERVER_NAME, MCP_TRANSPORTS, RESERVED_MCP_SERVER_NAME } from './mcp';
+import { quoteReferencesSchema } from './quotes';
 
 import type { AutopilotLevelProfiles } from './domain';
 import type { MessageDescriptor } from './messages';
@@ -61,6 +62,7 @@ const chatMode = z.enum(['autopilot', 'default']);
 export const autopilotLevelSchema = z.enum(['off', 'safe', 'full']);
 export const autopilotDeliveryModeSchema = z.enum(['none', 'keep', 'merge-checkout', 'pr']);
 export const autopilotTriageCommentsSchema = z.enum(['bots', 'all']);
+export const autopilotCiWakeSchema = z.enum(['off', 'failures', 'all']);
 export const autopilotPolicySchema = z
     .object({
         level: autopilotLevelSchema,
@@ -68,6 +70,8 @@ export const autopilotPolicySchema = z
         permissions: z.enum(GLOBAL_PERMISSION_PRESETS).optional(),
         grill: z.boolean().optional(),
         grillTimeoutMinutes: z.number().int().min(0).max(1440).optional(),
+        continueTasks: z.boolean().optional(),
+        ciWake: autopilotCiWakeSchema.optional(),
         tests: z.boolean().optional(),
         review: z
             .object({
@@ -100,6 +104,8 @@ export const autopilotPreferencesSchema = z
         permissions: z.enum(GLOBAL_PERMISSION_PRESETS).optional(),
         grill: z.boolean(),
         grillTimeoutMinutes: z.number().int().min(0).max(1440).optional(),
+        continueTasks: z.boolean().optional(),
+        ciWake: autopilotCiWakeSchema.optional(),
         tests: z.boolean().optional(),
         review: autopilotPolicySchema.shape.review,
         delivery: autopilotPolicySchema.shape.delivery,
@@ -976,6 +982,7 @@ export const commandSchema = z.discriminatedUnion('type', [
             attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
             annotations: z.array(browserAnnotationSchema).max(MAX_BROWSER_COMMENTS).optional(),
             annotationRevision: z.number().int().nonnegative().optional(),
+            quotes: quoteReferencesSchema.optional(),
             mode: queuedMode.or(z.literal('handoff')).optional(),
             queueAfter: z.array(z.string()).max(1000).optional(),
             sessionHandoff: z
@@ -1050,6 +1057,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         itemId: z.string(),
         text: z.string(),
         attachmentIds: z.array(z.string()).max(MAX_ATTACHMENTS_PER_MESSAGE).optional(),
+        quotes: quoteReferencesSchema.optional(),
         reply: replyReference.optional(),
         handoffs: z
             .array(z.object({ chatId: z.string(), through: z.string(), checkpoint: z.string() }))

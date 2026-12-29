@@ -32,6 +32,10 @@ export function serializeMention({ kind, data, id, label }: ComposerMentionAttrs
     switch (kind) {
         case 'annotation':
             return `\`browser-comment:${id.slice('annotation:'.length)}\``;
+        case 'quote': {
+            const quoteId = id.startsWith('quote:') ? id.slice('quote:'.length) : field(data, 'id');
+            return quoteId ? `\`quote:${quoteId}\`` : '';
+        }
         case 'attachment':
             return `\`attachment:${id}:${label}\``;
         case 'task':

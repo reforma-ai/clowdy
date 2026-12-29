@@ -1,4 +1,4 @@
-import { isTerminalRunStatus } from '@clowdy/protocol';
+import { formatQuotesPrompt, isTerminalRunStatus } from '@clowdy/protocol';
 
 import { actorKey, getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { messageWithFiles } from '../attachments/message';
@@ -68,6 +68,7 @@ export interface MessageInput {
     browserContext?: Extract<Command, { type: 'chat.send' }>['browserContext'];
     annotations?: Extract<Command, { type: 'chat.send' }>['annotations'];
     annotationRevision?: number;
+    quotes?: Extract<Command, { type: 'chat.send' }>['quotes'];
     reply?: Extract<Command, { type: 'chat.send' }>['reply'];
     sessionHandoff?: Extract<Command, { type: 'chat.send' }>['sessionHandoff'];
     idleContextThreshold?: number;
@@ -227,10 +228,20 @@ export function sendMessage(
     const text = input.text.trim();
     const attachmentIds = input.attachmentIds ?? [];
     const draftAnnotations = input.annotations ?? [];
+    const quotes = input.quotes ?? [];
 
     // A notice of threads that stopped has no words of its own: the stream draws it from `from`, and the agent reads `content`.
-    if (!text && attachmentIds.length === 0 && draftAnnotations.length === 0 && input.from?.kind !== 'threadNotice') {
+    if (
+        !text &&
+        attachmentIds.length === 0 &&
+        draftAnnotations.length === 0 &&
+        quotes.length === 0 &&
+        input.from?.kind !== 'threadNotice'
+    ) {
         throw invalid('The message is empty');
+    }
+    if (new Set(quotes.map(quote => quote.id)).size !== quotes.length) {
+        throw invalid('Quoted snippets must have unique ids');
     }
 
     const { archivedAt: _, ...chat } = requireChat(store, chatId);
@@ -339,8 +350,10 @@ export function sendMessage(
               }),
           ].join('\n\n')
         : undefined;
+    const quoteContext = quotes.length ? formatQuotesPrompt(quotes) : undefined;
     const content = [
         withBrowser,
+        ...(quoteContext ? [quoteContext] : []),
         ...(annotationContext ? [annotationContext] : []),
         ...(handoffNotes ?? []),
         ...(replyNote ? [replyNote] : []),
@@ -352,6 +365,7 @@ export function sendMessage(
         ...(input.reply && { reply: input.reply }),
         ...(attached && { attachments: attached }),
         ...(annotations.length && { annotations }),
+        ...(quotes.length && { quotes }),
         ...(input.from && { from: input.from }),
         ...(input.handoffs?.length && { handoffs: input.handoffs }),
         ...(input.handoffs?.length && input.handoffDoc ? { handoffDoc: input.handoffDoc } : {}),
@@ -359,7 +373,8 @@ export function sendMessage(
     const now = Date.now();
 
     if (!run) {
-        const title = chat.title === DEFAULT_CHAT_TITLE ? firstWords({ text, attachments: attached }) : chat.title;
+        const title =
+            chat.title === DEFAULT_CHAT_TITLE ? firstWords({ text, attachments: attached, quotes }) : chat.title;
         const run = runs.createRun({
             project,
             role: 'orchestrator',
@@ -396,6 +411,7 @@ export function sendMessage(
             files,
             annotationFiles: images,
             annotations,
+            ...(quotes.length && { quotes }),
             content,
             reply: input.reply,
             handoffs: input.handoffs,

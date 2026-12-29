@@ -18,7 +18,7 @@ import { registerComposer } from '../chats/composerBridge';
 import FilesTab from './FilesTab';
 import { filesStoreOf } from './useFilesStore';
 
-import type { Chat, ChatWorkspace } from '@clowdy/protocol';
+import type { Chat, ChatWorkspace, QuoteReference } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -298,53 +298,86 @@ describe('Add to chat over the open file', () => {
         expect(button()).toBeNull();
     });
 
-    it("shows the button over selected words once a message box is mounted, and quotes the file's path and lines into it", async () => {
-        const quoted: string[] = [];
-        const unregister = registerComposer(text => quoted.push(text));
+    it("shows the button over selected words once a message box is mounted, and quotes the file's path and lines as a chip", async () => {
+        const quoted: QuoteReference[] = [];
+        const unregister = registerComposer(
+            () => undefined,
+            undefined,
+            undefined,
+            undefined,
+            quote => {
+                quoted.push(quote);
+                return true;
+            }
+        );
 
-        await openPrice();
+        try {
+            await openPrice();
 
-        const text = editor().state.doc.toString();
-        const lines = text.split('\n');
+            const text = editor().state.doc.toString();
+            const lines = text.split('\n');
 
-        // The first two lines, whole.
-        await select(0, lines[0]!.length + 1 + lines[1]!.length);
+            // The first two lines, whole.
+            await select(0, lines[0]!.length + 1 + lines[1]!.length);
 
-        expect(button()?.textContent).toContain('Add to chat');
+            expect(button()?.textContent).toContain('Add to chat');
 
-        await act(async () => button()!.click());
+            await act(async () => button()!.click());
 
-        expect(quoted).toEqual([`\`src/booking/price.ts:1-2\`\n\`\`\`ts\n${lines[0]}\n${lines[1]}\n\`\`\``]);
-        expect(editor().state.selection.main.empty).toBe(true);
-
-        unregister();
+            expect(quoted).toEqual([
+                expect.objectContaining({
+                    kind: 'file',
+                    path: 'src/booking/price.ts',
+                    from: 1,
+                    to: 2,
+                    text: `${lines[0]}\n${lines[1]}`,
+                }),
+            ]);
+            expect(editor().state.selection.main.empty).toBe(true);
+        } finally {
+            unregister();
+        }
     });
 
     it('shuts the side panel when it covers the chat, which cannot be typed in out of sight, and leaves a panel beside the chat open', async () => {
-        const unregister = registerComposer(() => undefined);
+        const unregister = registerComposer(
+            () => undefined,
+            undefined,
+            undefined,
+            undefined,
+            () => true
+        );
 
-        ui().sidePanelOpen = true;
-        await openPrice();
+        try {
+            ui().sidePanelOpen = true;
+            await openPrice();
 
-        // Beside the chat: left as it is.
-        await select(0, 5);
-        await act(async () => button()!.click());
-        expect(ui().sidePanelOpen).toBe(true);
+            // Beside the chat: left as it is.
+            await select(0, 5);
+            await act(async () => button()!.click());
+            expect(ui().sidePanelOpen).toBe(true);
 
-        // Expanded, in the chat's place: shut, so the box that took the quote is on screen. The choice of the expanded size stays, so it comes back expanded.
-        act(() => {
-            ui().sidePanelExpanded = true;
-        });
-        await select(0, 5);
-        await act(async () => button()!.click());
-        expect(ui().sidePanelOpen).toBe(false);
-        expect(ui().sidePanelExpanded).toBe(true);
-
-        unregister();
+            // Expanded, in the chat's place: shut, so the box that took the quote is on screen. The choice of the expanded size stays, so it comes back expanded.
+            act(() => {
+                ui().sidePanelExpanded = true;
+            });
+            await select(0, 5);
+            await act(async () => button()!.click());
+            expect(ui().sidePanelOpen).toBe(false);
+            expect(ui().sidePanelExpanded).toBe(true);
+        } finally {
+            unregister();
+        }
     });
 
     it('takes the button away when the message box goes, and brings it back with the next one', async () => {
-        const unregister = registerComposer(() => undefined);
+        const unregister = registerComposer(
+            () => undefined,
+            undefined,
+            undefined,
+            undefined,
+            () => true
+        );
 
         await openPrice();
         await select(0, 5);
@@ -354,7 +387,13 @@ describe('Add to chat over the open file', () => {
         await settle();
         expect(button()).toBeNull();
 
-        const again = registerComposer(() => undefined);
+        const again = registerComposer(
+            () => undefined,
+            undefined,
+            undefined,
+            undefined,
+            () => true
+        );
 
         await settle();
         expect(button()).not.toBeNull();

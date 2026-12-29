@@ -8,8 +8,14 @@ import { getProject } from '../src/db/projects';
 import { insertWorkflowRun, updateWorkflowRun } from '../src/db/workflowRuns';
 import { createChat, setChatAutopilot } from '../src/domain/chats';
 import { rootSnapshot } from '../src/domain/snapshots';
-import { continueText, decideContinue, MAX_CONTINUES, SAFE_MAX_CONTINUES } from '../src/runs/autopilot';
-import { systemPrompt } from '../src/runs/prompts';
+import {
+    continueText,
+    decideContinue,
+    MANUAL_MAX_CONTINUES,
+    MAX_CONTINUES,
+    SAFE_MAX_CONTINUES,
+} from '../src/runs/autopilot';
+import { autopilotPolicyKey, systemPrompt } from '../src/runs/prompts';
 import {
     cleanTempDirs,
     latch,
@@ -87,12 +93,23 @@ describe('decideContinue', () => {
         expect(decideContinue(stopped(overrides))).toEqual({ send: false });
     });
 
-    test('nudges until the cap (1 in safe, 3 in full)', () => {
+    test('nudges until the cap (1 in safe, 3 in full) and honors explicit continueTasks overrides', () => {
         expect(decideContinue(stopped({ sent: MAX_CONTINUES - 1 })).send).toBe(true);
         expect(decideContinue(stopped({ level: 'full', sent: MAX_CONTINUES - 1 })).send).toBe(true);
         expect(decideContinue(stopped({ level: 'full', sent: MAX_CONTINUES })).send).toBe(false);
         expect(decideContinue(stopped({ level: 'safe', sent: SAFE_MAX_CONTINUES - 1 })).send).toBe(true);
         expect(decideContinue(stopped({ level: 'safe', sent: SAFE_MAX_CONTINUES })).send).toBe(false);
+        expect(decideContinue(stopped({ level: 'safe', continueTasks: false, sent: 0 })).send).toBe(false);
+        expect(decideContinue(stopped({ level: 'full', continueTasks: false, sent: 0 })).send).toBe(false);
+        expect(
+            decideContinue(
+                stopped({ mode: 'default', level: 'off', continueTasks: true, sent: MANUAL_MAX_CONTINUES - 1 })
+            ).send
+        ).toBe(true);
+        expect(
+            decideContinue(stopped({ mode: 'default', level: 'off', continueTasks: true, sent: MANUAL_MAX_CONTINUES }))
+                .send
+        ).toBe(false);
     });
 });
 
@@ -417,13 +434,46 @@ describe('a stopped Autopilot orchestrator', () => {
         await settle();
     });
 
-    test('is never continued in the default mode', async () => {
+    test('is never continued in the default mode by default', async () => {
         const { engine, chat, send, settle } = await setup(stopsWith([{ title: 'Build it' }]));
 
         send(chat({ mode: 'default' }).id, 'Go');
         await settle();
 
         expect(engine.turns).toHaveLength(1);
+    });
+
+    test('continues once in Manual mode when continueTasks is enabled', async () => {
+        const { h, engine, chat, send, settle } = await setup(stopsWith([{ title: 'Build it' }]));
+        const manualPolicy = { ...defaultAutopilotPolicy('off'), continueTasks: true };
+        h.ok('settings.setAutopilotProfiles', {
+            profiles: { off: preferencesFromAutopilotPolicy(manualPolicy) },
+        });
+        const manualContinue = chat({ mode: 'default' });
+        setChatAutopilot(h.store, manualContinue.id, manualPolicy);
+
+        send(manualContinue.id, 'Go');
+        await waitFor(() => engine.turns.length === 1 + MANUAL_MAX_CONTINUES, 'manual continuation');
+        await settle();
+
+        expect(engine.turns).toHaveLength(1 + MANUAL_MAX_CONTINUES);
+    });
+
+    test('does not continue in Copilot or Autopilot when continueTasks is turned off', async () => {
+        for (const level of ['safe', 'full'] as const) {
+            const { h, engine, chat, send, settle } = await setup(stopsWith([{ title: 'Build it' }]));
+            const disabledPolicy = { ...defaultAutopilotPolicy(level), continueTasks: false };
+            h.ok('settings.setAutopilotProfiles', {
+                profiles: { [level]: preferencesFromAutopilotPolicy(disabledPolicy) },
+            });
+            const made = chat({ mode: 'autopilot' });
+            setChatAutopilot(h.store, made.id, disabledPolicy);
+
+            send(made.id, 'Go');
+            await settle();
+
+            expect(engine.turns).toHaveLength(1);
+        }
     });
 
     test('is never continued in a thread', async () => {
@@ -857,6 +907,7 @@ describe('granular Autopilot policies', () => {
         );
         expect(offPrompt).toContain('Autopilot is Off');
         expect(offPrompt).toContain('one-time action');
+        expect(offPrompt).toContain('Unsolicited CI wakes are off');
         expect(offPrompt).toContain('Code review disabled');
         expect(offPrompt).toContain('Visual review disabled');
         expect(offPrompt).toContain('recommended to skip autonomous browser or live-app UI review');
@@ -864,6 +915,35 @@ describe('granular Autopilot policies', () => {
             'still allowed if genuinely needed or when the user asks you to inspect a UI, app, or URL'
         );
         expect(offPrompt).not.toContain('asks you to open a URL');
+
+        const manualEnabled = systemPrompt('default', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('off'),
+            continueTasks: true,
+            ciWake: 'failures',
+        });
+        expect(manualEnabled).toContain('open-task continuation enabled');
+        expect(manualEnabled).toContain('messages you automatically when checks fail');
+
+        const safePrFailures = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('safe'),
+            continueTasks: false,
+            ciWake: 'failures',
+        });
+        expect(safePrFailures).toContain('Open-task continuation is off');
+        expect(safePrFailures).toContain('messages you automatically when checks fail');
+
+        const safePrOff = systemPrompt('autopilot', project, '/tmp/demo', undefined, undefined, undefined, {
+            ...defaultAutopilotPolicy('safe'),
+            ciWake: 'off',
+        });
+        expect(safePrOff).toContain('Unsolicited CI wakes are off');
+
+        expect(
+            autopilotPolicyKey('autopilot', { ...defaultAutopilotPolicy('safe'), continueTasks: true }, true)
+        ).not.toBe(autopilotPolicyKey('autopilot', { ...defaultAutopilotPolicy('safe'), continueTasks: false }, true));
+        expect(autopilotPolicyKey('autopilot', { ...defaultAutopilotPolicy('safe'), ciWake: 'all' }, true)).not.toBe(
+            autopilotPolicyKey('autopilot', { ...defaultAutopilotPolicy('safe'), ciWake: 'failures' }, true)
+        );
 
         const offWithCustomLocalDelivery = systemPrompt(
             'default',

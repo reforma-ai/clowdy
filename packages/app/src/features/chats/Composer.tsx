@@ -13,6 +13,9 @@ import { Clip, CollapseAll, ExpandAll, SignIn } from '@clowdy/icons/14';
 import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import {
     chatModeForAutopilotLevel,
+    MAX_MESSAGE_QUOTES,
+    MAX_MESSAGE_QUOTES_TOTAL_CHARS,
+    type QuoteReference,
     rebindNewChatDraftKey,
     resolveAutopilotPolicy,
     resolveSpaceAutopilotProfiles,
@@ -65,6 +68,7 @@ import {
     writeRememberedAutopilotPolicy,
 } from './chatModeMemory';
 import { isRunActive, isRunBusy } from './chatRun';
+import { parseQuoteReference, quoteMention } from './codeQuote';
 import { perform } from './commands';
 import {
     annotationDraftOf,
@@ -227,6 +231,23 @@ function handoffsOf(doc: ComposerDoc): NonNullable<FirstMessage['handoffs']> {
     });
 }
 
+function quotesOf(doc: ComposerDoc): QuoteReference[] {
+    const seen = new Set<string>();
+    const quotes: QuoteReference[] = [];
+    let totalChars = 0;
+    for (const mention of docMentions(doc)) {
+        if (mention.kind !== 'quote') continue;
+        const quote = parseQuoteReference(mention.data);
+        if (!quote || seen.has(quote.id)) continue;
+        if (totalChars + quote.text.length > MAX_MESSAGE_QUOTES_TOTAL_CHARS) continue;
+        seen.add(quote.id);
+        quotes.push(quote);
+        totalChars += quote.text.length;
+        if (quotes.length >= MAX_MESSAGE_QUOTES) break;
+    }
+    return quotes;
+}
+
 /** The same files, in the same order and state, as far as sending them goes: a preview that loads meanwhile does not make another message. */
 function sameFiles(a: readonly DraftFile[], b: readonly DraftFile[]): boolean {
     return (
@@ -268,6 +289,7 @@ export interface EditMode {
     onSubmit: (message: {
         text: string;
         attachmentIds: string[];
+        quotes?: FirstMessage['quotes'];
         handoffs?: FirstMessage['handoffs'];
         handoffDoc?: unknown;
     }) => void;
@@ -922,6 +944,13 @@ export function Composer({
                   if (draftLocked || !field.current || mentions.length === 0) return false;
                   field.current.insertMentions(mentions, point);
                   return true;
+              },
+        editMode || simplified
+            ? undefined
+            : item => {
+                  if (draftLocked || !field.current) return false;
+                  field.current.insertMentions([quoteMention(item)]);
+                  return true;
               }
     );
 
@@ -1080,6 +1109,7 @@ export function Composer({
         const engine = model.choice?.engine;
         const draftMessage = messageOf(from, engine);
         const handoffs = handoffsOf(from);
+        const quotes = quotesOf(from);
         let heldAnnotations = editMode ? [] : annotationsOf(key);
         let annotationRevision: number | undefined;
         const heldReply = editMode ? undefined : replyQuoteOf(key);
@@ -1158,6 +1188,7 @@ export function Composer({
                 }),
                 ...(heldAnnotations.length && { annotations: structuredClone([...heldAnnotations]) }),
                 ...(annotationRevision !== undefined && { annotationRevision }),
+                ...(quotes.length && { quotes }),
                 mode,
                 // A steer sent as a next turn, or the other way round, has no place among the messages of its new kind.
                 ...(queuePlace?.mode === mode && { queueAfter: [...queuePlace.after] }),
@@ -1297,6 +1328,7 @@ export function Composer({
                 }),
                 ...(heldAnnotations.length && { annotations: structuredClone([...heldAnnotations]) }),
                 ...(annotationRevision !== undefined && { annotationRevision }),
+                ...(quotes.length && { quotes }),
                 mode: sendMode(busyEnter.mode, mod),
                 ...(editorContext && { editorContext }),
                 ...(browserContext && { browserContext }),
@@ -1544,9 +1576,12 @@ export function Composer({
         )
             return;
 
+        const quotes = quotesOf(from);
+
         editMode.onSubmit({
             text: message,
             attachmentIds: held.flatMap(file => (file.attachment ? [file.attachment.id] : [])),
+            ...(quotes.length && { quotes }),
             handoffs: handoffsOf(from),
             handoffDoc: sentAttachmentDoc(from, held),
         });
@@ -1594,8 +1629,12 @@ export function Composer({
                       : withTextFirst(current, item.text);
             const doc = reconcileAnnotationReferences(
                 distinguishAttachmentLabels(
-                    restoreAttachmentReferences(restored, item.attachments ?? [], item.annotations ?? [], chatId =>
-                        project.chats?.get(chatId)
+                    restoreAttachmentReferences(
+                        restored,
+                        item.attachments ?? [],
+                        item.annotations ?? [],
+                        chatId => project.chats?.get(chatId),
+                        item.quotes ?? []
                     )
                 ),
                 state.annotations ?? []

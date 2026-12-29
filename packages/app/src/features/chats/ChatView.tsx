@@ -188,14 +188,14 @@ export function ChatView({
         if (arrow === 'ArrowDown' && current === prompts.length - 1) return { doc: docOfMessage('') };
         if (previous?.body.kind !== 'user') return undefined;
 
-        const { text, handoffDoc, attachments } = previous.body;
+        const { text, handoffDoc, attachments, quotes } = previous.body;
         const doc =
             !attachments?.length && isDoc(handoffDoc) && messageOf(handoffDoc, chat.engine ?? undefined) === text
                 ? handoffDoc
                 : docOfMessage(text);
         return {
             id: previous.id,
-            doc: restoreAttachmentReferences(doc, [], [], chatId => project.chats?.get(chatId)),
+            doc: restoreAttachmentReferences(doc, [], [], chatId => project.chats?.get(chatId), quotes ?? []),
         };
     };
 

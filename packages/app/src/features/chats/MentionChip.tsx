@@ -1,12 +1,14 @@
 import { Chip } from '@clowdy/components/Chip';
 import { FileIcon } from '@clowdy/components/FileIcon';
-import { Message, Page } from '@clowdy/icons/14';
+import { Message, Page, Terminal } from '@clowdy/icons/14';
 
 import { taskChipIcon } from '../../shared/TaskChip';
 import { TaskPreview } from '../../shared/TaskPreview';
 import { useOptionalProjectState, useProjectState } from '../../stores';
+import { QuoteReferenceChip } from '../../stream/markdown/QuoteReferenceChip';
 import { ChatIcon } from '../agents/ChatIcon';
 import { statusTone } from '../tasks/status';
+import { parseQuoteReference } from './codeQuote';
 
 import type { ComposerMentionAttrs, RichInputMentionRenderProps } from '@clowdy/components/RichInput';
 import type { ReactNode } from 'react';
@@ -26,6 +28,15 @@ export function mentionIcon({ kind, data }: Pick<ComposerMentionAttrs, 'kind' | 
 
             // A folder pasted from Finder or the tree is a chip of this kind too.
             return <FileIcon path={String(path ?? '')} kind={directory === true ? 'directory' : 'file'} />;
+        }
+        case 'quote': {
+            const quote = parseQuoteReference(data);
+            if (!quote) return null;
+            return quote.kind === 'terminal' ? (
+                <Terminal width={size} height={size} />
+            ) : (
+                <FileIcon path={quote.path} kind="file" />
+            );
         }
         default:
             return null;
@@ -91,6 +102,10 @@ function ChatMentionChip({ mention }: Pick<RichInputMentionRenderProps, 'mention
 export function MentionChip({ mention }: RichInputMentionRenderProps) {
     if (mention.kind === 'task') return <TaskMentionChip mention={mention} />;
     if (mention.kind === 'chat') return <ChatMentionChip mention={mention} />;
+    if (mention.kind === 'quote') {
+        const quote = parseQuoteReference(mention.data);
+        if (quote) return <QuoteReferenceChip quote={quote} inComposer />;
+    }
 
     const title =
         (mention.data as { title?: unknown; path?: unknown } | null)?.title ??

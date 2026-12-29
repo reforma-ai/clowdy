@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useSyncExternalStore } from 'react';
 
 import type { ComposerMentionAttrs } from '@clowdy/components/RichInput';
+import type { QuoteReference } from '@clowdy/protocol';
 import type { ClipboardFile } from '../../bridge/bridge';
 
 /**
@@ -13,11 +14,13 @@ type Quote = (text: string) => void;
 export type DropPoint = { x: number; y: number };
 type MentionFiles = (files: readonly ClipboardFile[], point?: DropPoint) => boolean;
 type MentionTasks = (mentions: readonly ComposerMentionAttrs[], point?: DropPoint) => boolean;
+type MentionQuote = (quote: QuoteReference) => boolean;
 interface ComposerBridge {
     quote: Quote;
     mentionFiles?: MentionFiles;
     appendText?: (text: string) => boolean;
     mentionTasks?: MentionTasks;
+    mentionQuote?: MentionQuote;
 }
 
 const composers: ComposerBridge[] = [];
@@ -36,9 +39,10 @@ export function registerComposer(
     quote: Quote,
     mentionFiles?: MentionFiles,
     appendText?: (text: string) => boolean,
-    mentionTasks?: MentionTasks
+    mentionTasks?: MentionTasks,
+    mentionQuote?: MentionQuote
 ): () => void {
-    const composer = { quote, mentionFiles, appendText, mentionTasks };
+    const composer = { quote, mentionFiles, appendText, mentionTasks, mentionQuote };
     composers.push(composer);
     changed();
 
@@ -85,6 +89,11 @@ export function mentionTasksIntoComposer(mentions: readonly ComposerMentionAttrs
     return composers.at(-1)?.mentionTasks?.(mentions, point) ?? false;
 }
 
+/** Adds an inline quote chip (from Terminal, Files, or Changes) into the mounted message box. */
+export function quoteReferenceIntoComposer(quote: QuoteReference): boolean {
+    return composers.at(-1)?.mentionQuote?.(quote) ?? false;
+}
+
 export function useCanMentionFiles(): boolean {
     return useSyncExternalStore(subscribe, () => composers.at(-1)?.mentionFiles !== undefined);
 }
@@ -96,16 +105,18 @@ export function useRegisterComposer(
     quote: Quote | undefined,
     mentionFiles?: MentionFiles,
     appendText?: (text: string) => boolean,
-    mentionTasks?: MentionTasks
+    mentionTasks?: MentionTasks,
+    mentionQuote?: MentionQuote
 ): void {
-    const latest = useRef({ quote, mentionFiles, appendText, mentionTasks });
+    const latest = useRef({ quote, mentionFiles, appendText, mentionTasks, mentionQuote });
     const takes = quote !== undefined;
     const takesFiles = mentionFiles !== undefined;
     const takesText = appendText !== undefined;
     const takesTasks = mentionTasks !== undefined;
+    const takesQuotes = mentionQuote !== undefined;
 
     useLayoutEffect(() => {
-        latest.current = { quote, mentionFiles, appendText, mentionTasks };
+        latest.current = { quote, mentionFiles, appendText, mentionTasks, mentionQuote };
     });
 
     useEffect(
@@ -117,10 +128,11 @@ export function useRegisterComposer(
                       takesText ? text => latest.current.appendText?.(text) ?? false : undefined,
                       takesTasks
                           ? (mentions, point) => latest.current.mentionTasks?.(mentions, point) ?? false
-                          : undefined
+                          : undefined,
+                      takesQuotes ? item => latest.current.mentionQuote?.(item) ?? false : undefined
                   )
                 : undefined,
-        [takes, takesFiles, takesText, takesTasks]
+        [takes, takesFiles, takesText, takesTasks, takesQuotes]
     );
 }
 

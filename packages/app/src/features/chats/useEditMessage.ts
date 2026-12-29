@@ -151,11 +151,13 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
         async ({
             text,
             attachmentIds,
+            quotes,
             handoffs,
             handoffDoc,
         }: {
             text: string;
             attachmentIds: string[];
+            quotes?: Extract<Command, { type: 'chat.edit' }>['quotes'];
             handoffs?: Extract<Command, { type: 'chat.edit' }>['handoffs'];
             handoffDoc?: unknown;
         }) => {
@@ -182,6 +184,7 @@ export function useEditMessage({ chat, stream, writable, attachmentBlob }: EditM
                     itemId,
                     text,
                     ...(reply && { reply }),
+                    ...(quotes?.length && { quotes }),
                     ...(handoffs?.length && { handoffs, handoffDoc }),
                     ...(attachmentIds.length > 0 && { attachmentIds }),
                 });

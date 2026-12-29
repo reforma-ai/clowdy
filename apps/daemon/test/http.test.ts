@@ -181,6 +181,7 @@ describe('auth', () => {
             );
             CREATE INDEX viewed_files_workspace ON viewed_files(workspace_id) WHERE workspace_id <> '';
             ALTER TABLE chats DROP COLUMN autopilot_policy;
+            ALTER TABLE runs DROP COLUMN auto_answer;
             DROP TABLE chat_pull_requests;
             DROP TABLE chat_outputs;
             DROP TABLE chat_image_outputs;

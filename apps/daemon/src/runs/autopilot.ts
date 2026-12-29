@@ -1,4 +1,4 @@
-import { isBlockedLabel, isTerminalRunStatus } from '@clowdy/protocol';
+import { defaultAutopilotContinueTasks, isBlockedLabel, isTerminalRunStatus } from '@clowdy/protocol';
 
 import { getChatOwner } from '../actor';
 import { BackendTaskClient, type BackendTaskLink, backendLinkOf, workerStoreFor } from '../backend/client';
@@ -23,14 +23,19 @@ import type {
 } from '@clowdy/protocol';
 import type { MessageDeps } from './messages';
 
+/** How many times in a row the daemon nudges a stopped Manual (`off`) orchestrator when open-task continuation is turned on. */
+export const MANUAL_MAX_CONTINUES = 1;
+
 /** How many times in a row the daemon nudges a stopped Copilot (`safe`) orchestrator. */
 export const SAFE_MAX_CONTINUES = 1;
 
 /** How many times in a row the daemon nudges a stopped full Autopilot (`full`) orchestrator before leaving it to the user. */
 export const MAX_CONTINUES = 3;
 
-export function maxContinuesForLevel(level: AutopilotLevel | undefined): number {
-    if (level === 'off') return 0;
+export function maxContinuesForLevel(level: AutopilotLevel | undefined, continueTasks?: boolean): number {
+    const enabled = continueTasks ?? level !== 'off';
+    if (!enabled) return 0;
+    if (level === 'off') return MANUAL_MAX_CONTINUES;
     if (level === 'safe') return SAFE_MAX_CONTINUES;
     return MAX_CONTINUES;
 }
@@ -55,8 +60,10 @@ export interface ContinueInput {
     /** The chat's queue holds a message or is held: the queue decides what comes next. */
     queued: boolean;
     tasks: readonly LinkedTask[];
-    /** Active Autopilot level for the chat (`safe` caps at 1 continuation, `full` at 3). */
+    /** Active Autopilot level for the chat (`off`/`safe` cap at 1 continuation when enabled, `full` at 3). */
     level?: AutopilotLevel;
+    /** Whether automatic continuation on open linked tasks is enabled for this chat's mode. */
+    continueTasks?: boolean;
     /** The nudges sent since the person last wrote or the tasks last changed. */
     sent: number;
 }
@@ -85,10 +92,12 @@ export function openWork(tasks: readonly LinkedTask[]): LinkedTask[] {
  */
 export function decideContinue(input: ContinueInput): ContinueDecision {
     const open = openWork(input.tasks);
-    const cap = maxContinuesForLevel(input.level);
+    const enabled = input.continueTasks ?? (input.mode === 'autopilot' && input.level !== 'off');
+    const effectiveLevel: AutopilotLevel = input.level ?? (input.mode === 'default' ? 'off' : 'full');
+    const cap = enabled ? maxContinuesForLevel(effectiveLevel, true) : 0;
 
     if (
-        input.mode !== 'autopilot' ||
+        !enabled ||
         input.thread ||
         input.archived ||
         input.status !== 'succeeded' ||
@@ -201,7 +210,9 @@ export class Autopilot {
         try {
             const turn = this.pendingTurn(chatId, ended);
             if (!turn) return;
-            if (turn.chat.mode !== 'autopilot' || turn.chat.parentChatId || turn.chat.archivedAt !== undefined) {
+            const policy = this.deps.runs.policyOf(turn.run);
+            const continueEnabled = policy.continueTasks ?? defaultAutopilotContinueTasks(policy.level);
+            if (!continueEnabled || turn.chat.parentChatId || turn.chat.archivedAt !== undefined) {
                 this.finishWithoutContinuation(chatId, ended);
                 return;
             }
@@ -317,6 +328,8 @@ export class Autopilot {
             .query('SELECT autopilot_streak_count AS sent, autopilot_streak_tasks AS tasks FROM chats WHERE id = ?')
             .get(chatId) as { sent: number; tasks: string | null };
         const sent = streak.tasks === state ? streak.sent : 0;
+        const policy = this.deps.runs.policyOf(run);
+        const continueTasks = policy.continueTasks ?? defaultAutopilotContinueTasks(policy.level);
         const decision = decideContinue({
             mode: chat.mode,
             thread: Boolean(chat.parentChatId),
@@ -332,7 +345,8 @@ export class Autopilot {
                 waitsForCi(store, chat),
             queued: queueOf(chat).length > 0 || chat.queuePaused !== undefined,
             tasks,
-            level: this.deps.runs.policyOf(run).level,
+            level: policy.level,
+            continueTasks,
             sent,
         });
 
