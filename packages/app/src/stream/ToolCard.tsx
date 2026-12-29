@@ -447,8 +447,8 @@ export function ToolImage({
     gallery?: readonly LightboxImage[];
     onSourceChange?: (key: string, src?: string) => void;
     action?: boolean;
-    /** The screenshot as the opened call shows it: a small picture that a press opens in full. */
-    preview?: boolean;
+    /** A small picture that opens in full. A shared image supplies its own title. */
+    preview?: boolean | string;
     /** A picture with nothing to press, for a card that is pressed as a whole: no lightbox, no tooltip and no retry button (a picture that fails is the globe). Goes with `thumbnail`. */
     plain?: boolean;
 }) {
@@ -554,7 +554,7 @@ export function ToolImage({
     if (plain) return <img className={styles.plain} src={src} alt="" onError={() => setFailed(true)} />;
 
     if (preview) {
-        const label = m.desktop_action_screenshot({ number: index + 1 });
+        const label = typeof preview === 'string' ? preview : m.desktop_action_screenshot({ number: index + 1 });
         return (
             <Lightbox src={src} alt={label} gallery={gallery}>
                 {open => (
@@ -562,7 +562,9 @@ export function ToolImage({
                         type="button"
                         className={styles.preview}
                         onClick={open}
-                        aria-label={m.desktop_image_view_label({ image: label.toLowerCase() })}
+                        aria-label={m.desktop_image_view_label({
+                            image: typeof preview === 'string' ? label : label.toLowerCase(),
+                        })}
                     >
                         <img src={src} alt="" onError={() => setFailed(true)} />
                     </button>
