@@ -16,8 +16,10 @@ import type {
     AutopilotLevel,
     AutopilotLevelProfiles,
     DelegationSettings,
+    ReleaseChannel,
     WorktreeStart,
 } from '@clowdy/protocol';
+import type { DesktopBridge } from '../bridge/bridge';
 import type { CommandInput } from '../daemon/transport';
 import type { DaemonSession } from './DaemonSession';
 import type { RootStore } from './RootStore';
@@ -33,6 +35,7 @@ export interface DevicePreferenceValues {
     pullRequestAttribution: boolean;
     gitAutoSync: boolean;
     archiveRetention: ArchiveRetention;
+    releaseChannel: ReleaseChannel;
 }
 type Name = keyof DevicePreferenceValues;
 
@@ -55,6 +58,30 @@ async function command(root: RootStore, session: DaemonSession, input: CommandIn
     const result = await root.commandFor(session.gatedTransport, input);
     if (!result.ok) throw new Error(result.error.message);
     return result.data;
+}
+
+/** The desktop app that updates this computer, its daemon included. A server updates itself. */
+const appOf = (root: RootStore, session: DaemonSession) =>
+    session === root.primarySession ? window.desktop : undefined;
+
+/** The switch this app was asked for last. It ends one, with its look for updates, before the next, and reports the old channel until then. */
+let lastSwitch: { channel: ReleaseChannel } | undefined;
+
+/** Has this app follow `channel`. It settles after the look for updates, which may take minutes or fail offline. The app has kept the channel by then. */
+export async function switchAppChannel(app: DesktopBridge, channel: ReleaseChannel): Promise<void> {
+    const request = { channel };
+    lastSwitch = request;
+    try {
+        await app.setReleaseChannel?.(channel);
+    } finally {
+        if (lastSwitch === request) lastSwitch = undefined;
+    }
+}
+
+/** The channel this app is on or on its way to, or `undefined` in a build that cannot change it. */
+async function channelOfApp(app: DesktopBridge): Promise<ReleaseChannel | undefined> {
+    const { channel } = await app.getUpdateStatus();
+    return channel && (lastSwitch?.channel ?? channel);
 }
 
 const levelsOf = (profiles: Profiles) => Object.keys(profiles) as AutopilotLevel[];
@@ -138,6 +165,21 @@ const PREFERENCES: { [K in Name]: DevicePreference<DevicePreferenceValues[K]> } 
             return unreadable ? undefined : value;
         },
         write: (_root, session, value) => session.gatedTransport.setArchiveRetention(value),
+    },
+    releaseChannel: {
+        key: 'clowdy:devices-release-channel',
+        unset: 'stable',
+        read: async (root, session) => {
+            const app = appOf(root, session);
+            return app ? await channelOfApp(app) : (await session.gatedTransport.getServerReleaseChannel())?.channel;
+        },
+        write: async (root, session, channel) => {
+            const app = appOf(root, session);
+            if (!app) return session.gatedTransport.setServerReleaseChannel(channel);
+            // A build that cannot change its channel has nothing to follow.
+            if (!(await channelOfApp(app))) return;
+            void switchAppChannel(app, channel).catch(() => undefined);
+        },
     },
 };
 const NAMES = Object.keys(PREFERENCES) as Name[];

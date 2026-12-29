@@ -8,12 +8,15 @@ import { GITHUB_URL, LICENSE_URL, LICENSES_URL, RELEASES_URL } from '@clowdy/con
 import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
+import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
 import { useUpdateStatus } from '../../shared/useUpdateStatus';
 import { useRootStore } from '../../stores';
+import { devicePreferences, switchAppChannel } from '../../stores/devicePreferences';
 
+import type { ReleaseChannel } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { UpdateStatus } from '../../bridge/bridge';
 import type { Transport } from '../../daemon/transport';
@@ -87,12 +90,22 @@ function LinkButton({
 /** What a host's daemon said about itself: not yet, its version, or that it did not answer. */
 type Reading = { status: 'checking' } | { status: 'read'; version: string } | { status: 'failed' };
 
-function UpdatesSection() {
-    const { transport } = useRootStore();
+const UpdatesSection = observer(function UpdatesSection() {
+    const root = useRootStore();
+    const { transport } = root;
     const update = useUpdateStatus();
     const reading = useDaemonReading(transport);
     const checkForUpdates = window.desktop?.checkForUpdates;
     const [checking, setChecking] = useState(false);
+
+    /** The account hears of it first: the app answers once it has also looked for an update, which may take long or fail offline. */
+    function chooseChannel(channel: ReleaseChannel) {
+        devicePreferences.choose('releaseChannel', channel, root.sessionForTransport(transport));
+        if (!window.desktop) return;
+        void switchAppChannel(window.desktop, channel).catch(() =>
+            toast.error({ message: m.main_couldn_t_update_clowdy() })
+        );
+    }
 
     async function check() {
         if (!checkForUpdates || !update?.canCheck || checking) return;
@@ -133,17 +146,18 @@ function UpdatesSection() {
                     <SettingsLayout.Row
                         searchId="about.release-channel"
                         title={m.desktop_settings_release_channel()}
-                        description={m.desktop_settings_release_channel_description()}
+                        description={
+                            devicePreferences.isShared
+                                ? m.desktop_settings_release_channel_shared_description()
+                                : m.desktop_settings_release_channel_description()
+                        }
                     >
                         <Select
                             aria-label={m.desktop_settings_release_channel()}
                             size="sm"
                             selectedKey={update.channel}
                             onSelectionChange={(key: unknown) => {
-                                if (key !== 'stable' && key !== 'dev') return;
-                                void window.desktop
-                                    ?.setReleaseChannel?.(key)
-                                    .catch(() => toast.error({ message: m.main_couldn_t_update_clowdy() }));
+                                if (key === 'stable' || key === 'dev') chooseChannel(key);
                             }}
                             items={[
                                 { id: 'stable', label: 'Stable' },
@@ -205,7 +219,7 @@ function UpdatesSection() {
             </SettingsLayout.Card>
         </SettingsLayout.Section>
     );
-}
+});
 
 function appText({ shell, bundle, devRevision }: UpdateStatus): string {
     if (bundle > 0) return `${shell} (${m.desktop_settings_about_bundle({ version: bundle })})`;

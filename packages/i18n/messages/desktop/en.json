@@ -4087,6 +4087,7 @@
     "desktop_connections_could_not_read_release_channel": "Couldn’t read the release channel",
     "desktop_settings_release_channel": "Release channel",
     "desktop_settings_release_channel_description": "Updates apply when Clowdy restarts. Stable may wait until it catches up with Nightly",
+    "desktop_settings_release_channel_shared_description": "The same on all your devices, Linux servers included. Updates apply when Clowdy restarts. Stable may wait until it catches up with Nightly.",
     "desktop_connections_server_versions": "Installed {current}, available {available}",
     "desktop_connections_server_operation": "Update {version}: {status}",
     "desktop_connections_waits_for_sync": "This is still being saved. Try again once you're back online",

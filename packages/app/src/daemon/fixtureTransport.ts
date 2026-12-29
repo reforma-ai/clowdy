@@ -198,12 +198,14 @@ import type {
     QuestionNoteInput,
     QueuedMessage,
     QueuedMessageMode,
+    ReleaseChannel,
     ReplyReference,
     RootSnapshot,
     Run,
     RunId,
     ServerInfo,
     ServerList,
+    ServerReleaseChannel,
     SkillCatalog,
     SleepMode,
     SshKeySetup,
@@ -3492,6 +3494,17 @@ export class FixtureTransport implements Transport {
         this.#backendWorker.links = [...this.#backendWorker.links.filter(item => item.projectId !== projectId), link];
 
         return link;
+    }
+
+    #releaseChannel: ReleaseChannel = 'stable';
+
+    async getServerReleaseChannel(): Promise<ServerReleaseChannel | null> {
+        return { channel: this.#releaseChannel };
+    }
+
+    async setServerReleaseChannel(channel: ReleaseChannel): Promise<ServerReleaseChannel | null> {
+        this.#releaseChannel = channel;
+        return this.getServerReleaseChannel();
     }
 
     #archiveRetention: ArchiveRetention = DEFAULT_ARCHIVE_RETENTION;

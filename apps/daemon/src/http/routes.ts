@@ -25,6 +25,7 @@ import {
     parseArchiveRetention,
     parseGitScope,
     projectUiOrderInputSchema,
+    RELEASE_CHANNELS,
     REMOTE_BROWSER_TURN_HEADER,
     remoteBrowserTurnOf,
     remoteBrowserTurnSchema,
@@ -36,7 +37,12 @@ import {
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { readAutoUpdateSetting, writeAutoUpdateSetting } from '../../server/auto-update-setting';
+import {
+    readAutoUpdateSetting,
+    readServerReleaseChannel,
+    writeAutoUpdateSetting,
+    writeServerReleaseChannel,
+} from '../../server/auto-update-setting';
 import { applyServerUpdate, checkServerUpdate } from '../../server/server-update';
 import {
     type ActorContext,
@@ -179,6 +185,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/git-auto-sync$/,
     /^\/v1\/server-update$/,
     /^\/v1\/server-auto-update$/,
+    /^\/v1\/server-release-channel$/,
     /^\/v1\/pull-request-attribution$/,
     /^\/v1\/shutdown$/,
     /^\/v1\/backend-worker(?:\/|$)/,
@@ -784,6 +791,28 @@ export function createRoutes(context: RouteContext): Route[] {
                 }
                 const { enabled } = await readJson(request, z.strictObject({ enabled: z.boolean() }));
                 return json(await writeAutoUpdateSetting(serverDir, enabled));
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/server-release-channel$/,
+            handle: async () => {
+                const serverDir = process.platform === 'linux' ? process.env.CLOWDY_SERVER_DIR : undefined;
+                return json(serverDir ? ((await readServerReleaseChannel(serverDir)) ?? null) : null);
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/server-release-channel$/,
+            handle: async request => {
+                const { channel } = await readJson(request, z.strictObject({ channel: z.enum(RELEASE_CHANNELS) }));
+                const serverDir = process.platform === 'linux' ? process.env.CLOWDY_SERVER_DIR : undefined;
+                if (!serverDir) return json(null);
+                try {
+                    return json((await writeServerReleaseChannel(serverDir, channel)) ?? null);
+                } catch {
+                    throw unavailable('This server cannot switch to that release channel yet');
+                }
             },
         },
         {

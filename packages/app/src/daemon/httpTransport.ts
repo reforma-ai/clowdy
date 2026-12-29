@@ -124,11 +124,13 @@ import type {
     ProjectSnapshot,
     ProjectUiOrder,
     ProjectUiOrderInput,
+    ReleaseChannel,
     RunId,
     RunPromptSuggestion,
     ServerInfo,
     ServerInputSubmission,
     ServerList,
+    ServerReleaseChannel,
     ServerStartRequest,
     SkillCatalog,
     SleepMode,
@@ -408,6 +410,7 @@ const ENDPOINTS = {
     getPowerSettings: { method: 'GET', path: ROUTES.power },
     getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
     getPullRequestAttribution: { method: 'GET', path: ROUTES.pullRequestAttribution },
+    getServerReleaseChannel: { method: 'GET', path: ROUTES.serverReleaseChannel },
     getArchiveRetention: { method: 'GET', path: ROUTES.archiveRetention },
     getBackendWorker: { method: 'GET', path: ROUTES.backendWorker, shared: true },
     verifyBackendWorkerLinks: { method: 'POST', path: ROUTES.backendWorkerLinksVerify },
@@ -1902,6 +1905,12 @@ export class HttpTransport implements Transport {
 
     setPullRequestAttribution(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
         return this.#write(ROUTES.pullRequestAttribution, { enabled, migrate });
+    }
+
+    getServerReleaseChannel: Transport['getServerReleaseChannel'] = this.#endpoint('getServerReleaseChannel');
+
+    setServerReleaseChannel(channel: ReleaseChannel): Promise<ServerReleaseChannel | null> {
+        return this.#write(ROUTES.serverReleaseChannel, { channel });
     }
 
     getArchiveRetention: Transport['getArchiveRetention'] = this.#endpoint('getArchiveRetention');

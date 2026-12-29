@@ -1030,6 +1030,38 @@ describe_backend_failure() { echo 'backend not running'; }
     });
 });
 
+describe('automatic server updates', () => {
+    test.each([
+        ['dev', true],
+        ['stable', false],
+    ])('a release found on Nightly is installed when the channel after its download is %s: %s', (chosen, installed) => {
+        mkdirSync(join(home, 'server'));
+        const result = sh(
+            `
+            acquire_lock() { :; }
+            current_version() { echo 41; }
+            auto_update_idle() { :; }
+            auto_update_floor() { echo 0; }
+            host_arch() { echo x64; }
+            echo dev >"$HOME/channel"
+            ctl() {
+                case $1 in
+                auto-update-setting) echo on ;;
+                release-channel) cat "$HOME/channel" ;;
+                auto-update-download) echo ${chosen} >"$HOME/channel"; echo '42 1' ;;
+                *) exit 99 ;;
+                esac
+            }
+            unpack_upgrade() { UNPACKED="$HOME/unpacked"; mkdir "$UNPACKED"; echo 42 >"$UNPACKED/VERSION"; echo 1 >"$UNPACKED/PROTOCOL"; }
+            upgrade_from_dir() { echo 42 >"$HOME/installed"; }
+            cmd_auto_update check 123
+        `,
+            { CLOWDY_SERVER_DIR: join(home, 'server') }
+        );
+        expect({ code: result.code, installed: existsSync(join(home, 'installed')) }).toEqual({ code: 0, installed });
+    });
+});
+
 describe('explicit server updates', () => {
     test('busy managed daemons produce a persisted busy result before downloading', () => {
         const result = sh(`

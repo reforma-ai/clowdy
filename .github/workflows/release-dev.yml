@@ -43,12 +43,14 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+                  CLOWDY_STABLE_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
             - name: Build archives without the signing key
               if: steps.revision.outputs.build == 'true'
               run: bun apps/desktop/scripts/publish-ota.ts --prepare-bootstrap "$RUNNER_TEMP/ota"
               env:
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+                  CLOWDY_STABLE_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
             - name: Sign and verify archives
               if: steps.revision.outputs.build == 'true'
@@ -56,6 +58,7 @@ jobs:
               env:
                   CLOWDY_OTA_SIGNING_KEY: ${{ secrets.CLOWDY_DEV_OTA_SIGNING_KEY }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+                  CLOWDY_STABLE_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
             - name: Publish verified archives
               if: steps.revision.outputs.build == 'true'
@@ -63,4 +66,5 @@ jobs:
               env:
                   GH_TOKEN: ${{ github.token }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+                  CLOWDY_STABLE_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}

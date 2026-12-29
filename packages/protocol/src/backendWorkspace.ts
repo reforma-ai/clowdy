@@ -1,6 +1,6 @@
 import { z } from 'zod';
 
-import { MAX_ATTACHMENT_BYTES } from './api';
+import { MAX_ATTACHMENT_BYTES, RELEASE_CHANNELS } from './api';
 import { archiveRetentionSchema, parseArchiveRetention } from './archiveRetention';
 import {
     workerSpaceFolderAttachSchema,
@@ -1317,6 +1317,19 @@ const OPERATION_SPECS = [
         path: '/v1/server-auto-update',
         ownerOnly: true,
         bodySchema: z.strictObject({ enabled: z.boolean() }),
+    }),
+    defineOp({
+        operation: 'server-release-channel-get',
+        method: 'GET',
+        path: '/v1/server-release-channel',
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'server-release-channel-set',
+        method: 'POST',
+        path: '/v1/server-release-channel',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ channel: z.enum(RELEASE_CHANNELS) }),
     }),
     defineOp({
         operation: 'pull-request-attribution-get',

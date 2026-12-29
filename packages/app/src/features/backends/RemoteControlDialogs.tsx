@@ -14,6 +14,7 @@ import { type FormEvent, type ReactNode, useEffect, useId, useRef, useState } fr
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
 import { useNow } from '../../shared/useNow';
 import { useUpdateStatus } from '../../shared/useUpdateStatus';
+import { devicePreferences } from '../../stores/devicePreferences';
 import { CopyField, PendingCopyField } from '../remote/CopyField';
 import { EnvironmentFormFields, SetupGuide, useEnvironmentForm } from '../remote/EnvironmentDialog';
 import { reasonOf } from '../remote/remoteActions';
@@ -224,6 +225,8 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
               : 'ssh';
     const [activeTab, setActiveTab] = useState<ConnectTab>(defaultTab);
     const update = useUpdateStatus();
+    // The web app has no channel of its own: a new server starts on the account's.
+    const releaseChannel = update?.channel ?? devicePreferences.values.releaseChannel;
     const [wantsLegacyCodeOnLinux, setUseCodeOnLinux] = useState(false);
     const [trustBackend, setTrustBackend] = useState<{ key: string; supported: boolean }>();
     const [trustRefusal, setTrustRefusal] = useState<{ key: string; reason: string }>();
@@ -649,7 +652,7 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                         ) : (
                                             <CopyField
                                                 label={m.desktop_connections_install_server()}
-                                                value={`curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash${update?.channel === 'dev' ? ' -s -- --channel dev' : ''}`}
+                                                value={`curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash${releaseChannel === 'dev' ? ' -s -- --channel dev' : ''}`}
                                             />
                                         )}
                                     </div>

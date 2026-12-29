@@ -974,7 +974,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_release_channel,
         description: m.desktop_settings_release_channel_description,
         options: () => ['Stable', 'Nightly'],
-        keywords: 'stable nightly dev',
+        keywords: 'stable nightly dev account devices linux servers',
         when: context => context.hasReleaseChannel !== false,
     },
     {
