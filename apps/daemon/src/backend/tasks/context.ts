@@ -75,6 +75,7 @@ export const MAX_TEXT = 100000;
 export const MAX_LIST = 100;
 
 const DEFAULT_STATUSES: Omit<BackendTaskStatus, 'id'>[] = [
+    { name: 'Backlog', category: 'backlog' },
     { name: 'To do', category: 'todo' },
     { name: 'In progress', category: 'active' },
     { name: 'Review', category: 'review' },

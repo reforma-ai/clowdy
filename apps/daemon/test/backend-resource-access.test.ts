@@ -533,8 +533,8 @@ describe('HTTP /v1/organizations/:teamId/resources/:resourceType/:resourceId/acc
     });
 });
 
-describe('SQLite schema v42 -> v44 migration and SQLITE_SCHEMA parity', () => {
-    test('upgrades a v42 database to v44 with a private backup and matches SQLITE_SCHEMA and TABLES exactly', async () => {
+describe('SQLite schema v42 -> latest migration and SQLITE_SCHEMA parity', () => {
+    test('upgrades a v42 database to the current schema with a private backup and matches SQLITE_SCHEMA and TABLES exactly', async () => {
         const directory = mkdtempSync(join(tmpdir(), 'clowdy-v42-upgrade-'));
         cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
 
@@ -564,12 +564,12 @@ describe('SQLite schema v42 -> v44 migration and SQLITE_SCHEMA parity', () => {
             expect((checkDb.query('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
                 SCHEMA_VERSION
             );
-            expect(SCHEMA_VERSION).toBe(44);
+            expect(SCHEMA_VERSION).toBe(45);
 
             const upgradedEvent = checkDb
                 .query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq DESC LIMIT 1")
                 .get() as { detail: string };
-            expect(JSON.parse(upgradedEvent.detail)).toMatchObject({ from: 43, to: 44 });
+            expect(JSON.parse(upgradedEvent.detail)).toMatchObject({ from: 44, to: 45 });
 
             // Verify exact normalized SQL parity with postgres/sqliteSchema.ts (same check importSqlite.ts uses).
             const actual = checkDb
