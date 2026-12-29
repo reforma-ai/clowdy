@@ -2,46 +2,6 @@ import { formatDateTime, getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 
 /**
- * Calendar-day label for chat day separators.
- *
- * - Same day as `now`: "Today"
- * - Previous calendar day: "Yesterday"
- * - Same year: "Mon, Jul 21"
- * - Other year: "Jul 21, 2025"
- */
-export function formatChatDayLabel(date: Date | string | number, now: Date = new Date()): string | null {
-    const resolved = toDate(date);
-
-    if (!resolved) {
-        return null;
-    }
-
-    const dayDiff = calendarDayDiff(resolved, now);
-
-    if (dayDiff === 0) {
-        return m.common_today();
-    }
-
-    if (dayDiff === 1) {
-        return m.common_yesterday();
-    }
-
-    if (resolved.getFullYear() === now.getFullYear()) {
-        return formatDateTime(resolved, {
-            weekday: 'short',
-            month: 'short',
-            day: 'numeric',
-        });
-    }
-
-    return formatDateTime(resolved, {
-        month: 'short',
-        day: 'numeric',
-        year: 'numeric',
-    });
-}
-
-/**
  * Formats a date as a human-readable relative string.
  *
  * - < 1 min: "Just now"

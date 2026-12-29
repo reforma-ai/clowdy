@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { errorCauseMessage, errorMessage, readErrorMessage } from '../src/errors';
+import { errorMessage, readErrorMessage } from '../src/errors';
 
 describe('readErrorMessage', () => {
     it('trims and returns non-empty strings', () => {
@@ -19,19 +19,5 @@ describe('errorMessage', () => {
 
     it('uses fallback when message is missing', () => {
         expect(errorMessage({}, 'Normalize failed')).toBe('Normalize failed');
-    });
-});
-
-describe('errorCauseMessage', () => {
-    it('reads direct Error.cause', () => {
-        const error = new Error('Normalize failed');
-
-        error.cause = new SyntaxError('Unexpected token');
-
-        expect(errorCauseMessage(error)).toBe('Unexpected token');
-    });
-
-    it('returns undefined when cause is absent', () => {
-        expect(errorCauseMessage(new Error('nope'))).toBeUndefined();
     });
 });

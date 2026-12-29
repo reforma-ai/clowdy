@@ -1,17 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { dedentText, indentBlock, plural } from '../src/string';
-
-describe('plural', () => {
-    it('uses singular form for 1', () => {
-        expect(plural(1, 'linter error', 'linter errors')).toBe('1 linter error');
-    });
-
-    it('uses plural form for other counts', () => {
-        expect(plural(0, 'file', 'files')).toBe('0 files');
-        expect(plural(2, 'file', 'files')).toBe('2 files');
-    });
-});
+import { dedentText, indentBlock } from '../src/string';
 
 describe('indentBlock', () => {
     it('prefixes every line without trimming', () => {
