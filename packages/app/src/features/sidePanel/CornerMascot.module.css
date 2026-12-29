@@ -1,9 +1,10 @@
 .host {
+    --mascot-width: 51px;
     --mascot-spark-direction: -1;
     position: relative;
     flex-shrink: 0;
     align-self: flex-end;
-    width: max(100%, 51px);
+    width: max(100%, var(--mascot-width));
     height: max(var(--title-band-height), 42px);
     margin-bottom: calc(var(--title-band-height) - max(var(--title-band-height), 42px));
     overflow: hidden;
@@ -13,14 +14,15 @@
 .host[data-placement='title'] {
     --mascot-spark-direction: 1;
     align-self: center;
-    width: 38px;
-    height: 38px;
-    margin-bottom: 0;
+    width: var(--spacing-56);
+    height: var(--title-band-height);
+    /* Reach past the navigation padding to the top-left window edge. */
+    margin: -1px 0 0 calc(-1 * var(--spacing-lg));
 }
 
 .mascot {
     position: absolute;
-    width: 69px;
+    width: var(--mascot-width);
     height: 69px;
     right: -14.5px;
     top: -18.5px;
@@ -30,13 +32,16 @@
 }
 
 .host[data-placement='title'] .mascot {
-    inset: 2px;
-    width: 34px;
-    height: 34px;
+    right: auto;
+    left: -14.5px;
 }
 
 .cloud {
     fill: var(--color-primary-a40);
+}
+.host[data-placement='title'] .cloud {
+    transform: scaleX(-1);
+    transform-origin: center;
 }
 :global(.dark) .host[data-default-color] .cloud {
     fill: var(--color-primary);
@@ -315,9 +320,8 @@
     outline-offset: -3px;
 }
 .host[data-placement='title'] .poke {
-    inset: 0;
-    width: 100%;
-    height: 100%;
+    right: auto;
+    left: 0;
 }
 
 .loadLean {
@@ -330,7 +334,7 @@
     transform: rotate(-5deg);
 }
 .host[data-placement='title'] .loadLean {
-    transform-origin: center;
+    transform-origin: 25% 50%;
 }
 .host[data-placement='title'][data-expression='working'][data-high-load] .loadLean {
     transform: rotate(5deg);
@@ -357,8 +361,11 @@
     font: 600 9px / 1 monospace;
     opacity: 0;
 }
+.host[data-placement='title'] .sparks {
+    left: var(--spacing-36);
+}
 .host[data-placement='title'] .sparks > span {
-    left: 10px;
+    left: 0;
 }
 .host[data-working] .sparks > span,
 .host[data-expression='sleeping'] .sparks > span {

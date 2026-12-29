@@ -506,7 +506,7 @@ export const CornerMascot = observer(function CornerMascot({ placement }: { plac
                             d={shapes[appearance.shape]}
                             style={{ fill: colors[appearance.color] || undefined }}
                         />
-                        <g transform={placement === 'title' ? 'translate(0 4)' : 'translate(-4 4)'}>
+                        <g transform={placement === 'title' ? 'translate(4 4)' : 'translate(-4 4)'}>
                             <g ref={face} className={styles.face}>
                                 <g ref={eyes} className={styles.openEyes}>
                                     <ellipse cx="40" cy="48" rx="3" ry="4" />
