@@ -218,6 +218,7 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
     'settings.setBranchPrefix': { type: 'settings.setBranchPrefix', prefix: 'clowdy' },
     'settings.setMemory': { type: 'settings.setMemory', enabled: true },
     'settings.setWorktreeStart': { type: 'settings.setWorktreeStart', value: 'base' },
+    'settings.setLocalWork': { type: 'settings.setLocalWork', enabled: true },
     'settings.setAutopilotProfiles': { type: 'settings.setAutopilotProfiles', profiles: {} },
     'settings.takePreferences': { type: 'settings.takePreferences', delegation: {}, autopilotProfiles: {} },
     'skills.setEnabled': { type: 'skills.setEnabled', name: 'user:deploy', enabled: true },

@@ -1212,8 +1212,42 @@
     "desktop_connections_revoke_access": "Отозвать доступ",
     "desktop_connections_remote_device": "Удалённое устройство",
     "desktop_connections_remote_machines": "Удалённые устройства",
-    "desktop_connections_connect_to_remote_devices": "Подключаться к удалённым устройствам",
-    "desktop_connections_connect_to_remote_devices_description": "Используйте устройства Cloud и SSH в этом приложении. Выключите, чтобы работать локально и сохранить эти устройства",
+    "desktop_work_place_title": "Где вы работаете",
+    "desktop_work_place_description": "Устройства, которые показывает приложение и на которых работают агенты",
+    "desktop_work_place_all": "Этот компьютер и другие устройства",
+    "desktop_work_place_local": "Только этот компьютер",
+    "desktop_work_place_local_description": "Другие устройства останутся сохранёнными",
+    "desktop_work_place_remote": "Только другие устройства",
+    "desktop_work_place_remote_description": "Этот компьютер скрыт, его чаты и папки сохранятся",
+    "desktop_work_place_agent_working": "На этом компьютере работает агент",
+    "desktop_work_place_failed": "Не удалось изменить, где вы работаете",
+    "desktop_work_place_confirm_title": "Работать только на других устройствах?",
+    "desktop_work_place_confirm": "Переключить",
+    "desktop_work_place_ends_remote_access": "Удалённый доступ к этому компьютеру выключится, пока вы не включите его снова.",
+    "desktop_work_place_keeps_chats": "Чаты и папки этого компьютера сохранятся и появятся снова, когда вы переключитесь обратно.",
+    "desktop_work_place_confirm_back_title": "Снова работать на этом компьютере?",
+    "desktop_work_place_loses_edits": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Несохранённые правки в {count} файле пропадут.",
+                "category=*": "Несохранённые правки в {count} файлах пропадут."
+            }
+        }
+    ],
+    "desktop_personal_space_update_device": "Обновите Clowdy на {device}, чтобы работать там в личном пространстве",
+    "desktop_work_place_closes_terminals": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Закроется {count} работающий терминал или сервер разработки.",
+                "category=few": "Закроются {count} работающих терминала и сервера разработки.",
+                "category=*": "Закроются {count} работающих терминалов и серверов разработки."
+            }
+        }
+    ],
     "desktop_connections_remote_devices_paused": "Подключения к удалённым устройствам приостановлены",
     "desktop_connections_connect_machine": "Подключить устройство",
     "desktop_connections_connect_to_a_machine": "Подключиться к устройству",
@@ -3932,7 +3966,6 @@
     "desktop_conversation_sync_space_to_use_remote_devices": "Войдите в {backend}, чтобы удалённые устройства могли работать с задачами этого Space",
     "desktop_task_changed_meanwhile": "Задача изменилась за это время, поэтому изменение не сохранилось",
     "desktop_space_label_exists": "В Space уже есть метка с именем {name}",
-    "desktop_personal_space_update_device": "Обновите Clowdy на {device}, чтобы работать там в личном пространстве",
     "desktop_autopilot_manual": "Manual",
     "desktop_autopilot_safe": "Copilot",
     "desktop_autopilot_full": "Autopilot",

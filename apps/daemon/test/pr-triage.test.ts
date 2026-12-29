@@ -709,6 +709,12 @@ describe('PrTriageService daemon integration', () => {
         };
 
         try {
+            // Nothing is told while work on this computer is off.
+            h.ok('settings.setLocalWork', { enabled: false });
+            await triage.pollOnce();
+            expect(ciReads).toBe(0);
+            h.ok('settings.setLocalWork', { enabled: true });
+
             // Cycle 1: a bot's comment wakes the chat once.
             await triage.pollOnce();
             await waitTurnDone(1);

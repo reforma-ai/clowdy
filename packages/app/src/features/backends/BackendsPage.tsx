@@ -354,7 +354,7 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                                             ? m.desktop_connections_manage_account()
                                             : m.desktop_connections_manage_server()
                                     }
-                                    iconRight={root?.cloudOnly ? undefined : <ArrowUpRight aria-hidden="true" />}
+                                    iconRight={root?.isWebPage ? undefined : <ArrowUpRight aria-hidden="true" />}
                                     rounded
                                 />
                             )}

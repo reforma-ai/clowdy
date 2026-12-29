@@ -7,6 +7,7 @@ import {
     resolveAutopilotTriage,
 } from '@clowdy/protocol';
 
+import { readLocalWork } from '../db/appSettings';
 import { listAllChatPullRequestLinks, listChatPullRequestLinks } from '../db/chatPullRequests';
 import { getChat } from '../db/chats';
 import { deleteCiRun, getCiRun, listCiRuns, listLiveCiRuns, saveCiRun } from '../db/ciRuns';
@@ -444,9 +445,10 @@ export class CiRuns {
 
     /** Reads what is due and tells agents what ended. Resolves when these reads are done; the timer does not wait for them. */
     async sweep(): Promise<void> {
-        if (this.#stopped) return;
-
         const { store } = this.deps;
+
+        // What ended meanwhile is told once work on this computer is on again.
+        if (this.#stopped || !readLocalWork(store.db)) return;
 
         try {
             const records = listLiveCiRuns(store.db);

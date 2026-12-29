@@ -12,7 +12,7 @@ import { makeAutoObservable, observable, observableRef, reaction, runInAction, t
 import { CLOUD_BACKEND_CONNECTION_ID } from '../bridge/backends';
 import { enrolledDaemonId, isValidDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
 import { createUnavailableTransport } from '../daemon/config';
-import { DaemonRegistry } from '../daemon/registry';
+import { DaemonRegistry, moveTransport } from '../daemon/registry';
 import {
     type CommandInput,
     type CommunicationStatus,
@@ -396,8 +396,10 @@ export interface RootStoreOptions {
     wrapEnrolledTransport?: (transport: Transport) => Transport;
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
     remoteDevicesPaused?: boolean;
-    /** Runs without a local daemon (e.g. the hosted web app), using only cloud backends and enrolled machines. */
+    /** This computer is no device of the app: it uses only cloud backends and enrolled machines. So does the web app, and the desktop app while work on this computer is off. */
     cloudOnly?: boolean;
+    /** With `cloudOnly`, the daemon of the computer the desktop app runs on, for what belongs to the app itself. A web page has none. */
+    computer?: Transport;
     /** Browser session bridge (`/auth/*`) used by Settings > Account, Organization, and People in the web app. */
     webAuth?: WebAuthBridge;
 }
@@ -1099,7 +1101,7 @@ export class RootStore {
     /** Starts the single automatic refresh clock for a window. */
     startSharedRefresh(): () => void {
         const backends = this.#backends;
-        if (backends?.transport && backends.workerStatus === 'loading') void backends.refreshWorker();
+        if (backends?.isWorkerUnread) void backends.refreshWorker();
         const stopSaved = this.#showSavedSpaces();
         const stopWorkerLinks = backends
             ? reaction(
@@ -1147,7 +1149,7 @@ export class RootStore {
     }
 
     #waitingForWorkerLinks(): boolean {
-        return !this.cloudOnly && Boolean(this.#backends?.transport) && this.#backends?.workerStatus === 'loading';
+        return !this.isWebPage && Boolean(this.#backends?.isWorkerUnread);
     }
 
     #applySharedReadResult(result: SharedSpacesResult): void {
@@ -1600,6 +1602,10 @@ export class RootStore {
     #unsubscribeCommunication: (() => void) | undefined;
     disposed = false;
     readonly cloudOnly: boolean;
+    /** The app runs in a browser: no windows, browser tabs, SSH or sign-in of its own. */
+    readonly isWebPage: boolean;
+    /** The daemon of this computer for what belongs to the app and not to work on the computer: its version, the built-in browser. */
+    readonly computer: Transport;
     private allowLocalWorkspace: boolean;
     readonly #explicitWebAuth: WebAuthBridge | undefined;
     #desktopCloudAuth: { key: string; bridge: WebAuthBridge } | undefined;
@@ -1622,10 +1628,13 @@ export class RootStore {
             createEnrolledTransport,
             remoteDevicesPaused = false,
             cloudOnly = false,
+            computer,
             webAuth,
         }: RootStoreOptions = {}
     ) {
         this.cloudOnly = cloudOnly;
+        this.isWebPage = cloudOnly && !computer;
+        this.computer = computer ?? transport;
         this.allowLocalWorkspace = !cloudOnly && readStored(storage, CONTINUE_WITHOUT_ACCOUNT_KEY) === true;
         this.remoteDevicesPaused = !cloudOnly && remoteDevicesPaused;
         this.#explicitWebAuth = webAuth;
@@ -1666,9 +1675,9 @@ export class RootStore {
         this.#unavailableSession.agentsStatus = 'failed';
         this.#unavailableSession.agentsError = m.desktop_the_daemon_cannot_be_reached();
         this.daemons.setEnrolledPaused(this.remoteDevicesPaused);
-        this.browserSettings = new BrowserSettingsStore(transport, storage, { forcedDisabled: this.cloudOnly });
+        this.browserSettings = new BrowserSettingsStore(this.computer, storage, { forcedDisabled: this.isWebPage });
         // Web opens the selected device's preview without a primary daemon or its browser settings.
-        const browserTabEnabled = () => this.cloudOnly || this.browserSettings.enabled;
+        const browserTabEnabled = () => this.isWebPage || this.browserSettings.enabled;
         this.memory = new MemorySettingsStore(backends);
         this.ui = new UiStore(
             storage,
@@ -2127,7 +2136,7 @@ export class RootStore {
         const directory = backends?.directories.get(connection.id);
         if (!directory) return false;
 
-        const machines = directory.machines;
+        const machines = this.machinesExceptThis(connection);
         return (
             machines.some(
                 machine =>
@@ -2358,8 +2367,9 @@ export class RootStore {
     }
 
     continueWithoutAccount(): void {
-        if (this.cloudOnly) return;
-        this.allowLocalWorkspace = true;
+        if (this.isWebPage) return;
+        // A window without this computer has nothing to open: the choice is for the one that loads next.
+        this.allowLocalWorkspace = !this.cloudOnly;
         writeStored(this.#storage, CONTINUE_WITHOUT_ACCOUNT_KEY, true);
     }
 
@@ -2952,7 +2962,7 @@ export class RootStore {
     }
 
     #pairedSshIndexByKey(backendId?: string | null, machineId?: string): number {
-        if (this.cloudOnly || !machineId) return -1;
+        if (this.isWebPage || !machineId) return -1;
         const environments = remoteEnvironments.environments;
         if (backendId) {
             return environments.findIndex(env => env.remoteMachineIds?.[backendId] === machineId);
@@ -2974,10 +2984,13 @@ export class RootStore {
     /** The user's machines of an account without this computer, and none until its daemon has said which of them it is: it must never be taken for another device. */
     #otherMachines(connection: BackendConnection): BackendMachineView[] {
         if (this.#waitingForWorkerLinks()) return [];
+        return this.machinesExceptThis(connection).filter(machine => machine.workspace?.access === 'owner');
+    }
+
+    /** The machines of an account without this computer, whatever the user may do with them. */
+    machinesExceptThis(connection: Pick<BackendConnection, 'id' | 'backendId'>): BackendMachineView[] {
         const ownId = this.#ownMachineId(connection.backendId);
-        return (this.#backends?.directories.get(connection.id)?.machines ?? []).filter(
-            machine => machine.id !== ownId && machine.workspace?.access === 'owner'
-        );
+        return (this.#backends?.directories.get(connection.id)?.machines ?? []).filter(({ id }) => id !== ownId);
     }
 
     /** Keeps this computer from being open as another device too, which shows its chats twice. It can be open already: its daemon may have said late which machine it is. */
@@ -2988,7 +3001,7 @@ export class RootStore {
             const daemonId = enrolledDaemonId(id, machineId);
             const peer = this.enrolled.get(daemonId);
             runInAction(() => {
-                this.ui.renameDevice(daemonId, this.daemons.primaryId);
+                if (!this.cloudOnly) this.ui.renameDevice(daemonId, this.daemons.primaryId);
                 if (peer) this.#disposePeer(peer);
                 this.enrolled.delete(daemonId);
                 this.#openingEnrolledTokens.delete(daemonId);
@@ -3333,6 +3346,7 @@ export class RootStore {
                 this.agentsStatus = 'ready';
                 this.agents = [];
             });
+            void this.browserSettings.load();
             this.#finishStart();
             await this.#readAccountSpaces();
             if (this.disposed) return;
@@ -4745,6 +4759,11 @@ export class RootStore {
     applyDaemonChange(payload: { daemonId?: string; url: string; token: string }): void {
         this.daemons.applyDaemonChange(payload);
         const daemonId = payload.daemonId ?? this.daemons.primaryId;
+        if (this.cloudOnly && daemonId === this.daemons.primaryId) {
+            moveTransport(this.computer, payload);
+            void this.#backends?.refreshWorker();
+            return;
+        }
         if (daemonId === this.daemons.primaryId) {
             connectionLog(
                 `The daemon moved to ${hostOf(payload.url)}; ${this.phase === 'unreachable' ? 'loading' : 'resyncing'}`
@@ -4790,6 +4809,7 @@ export class RootStore {
 
     #runWake(full: boolean): void {
         this.transport.wake?.();
+        if (this.computer !== this.transport) this.computer.wake?.();
         for (const entry of this.daemons.entries.values()) {
             if (entry.transport !== this.transport) entry.transport.wake?.();
         }
@@ -5057,6 +5077,7 @@ export class RootStore {
         this.primarySession?.dispose();
         this.daemons.dispose();
         this.transport.close?.();
+        if (this.computer !== this.transport) this.computer.close?.();
         this.history.dispose();
         this.#unavailableSession.dispose();
         this.#unsubscribeCommunication?.();

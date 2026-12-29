@@ -25,7 +25,7 @@ export interface SettingsSearchPageMeta {
 export interface SettingsSearchContext {
     cloudOnly?: boolean;
     hasRemoteAccess?: boolean;
-    hasRemoteDevices?: boolean;
+    hasWorkPlace?: boolean;
     hasSshKeys?: boolean;
     hasReleaseChannel?: boolean;
     canClearBrowsingData?: boolean;
@@ -670,13 +670,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         when: context => !context.cloudOnly && context.hasRemoteAccess !== false,
     },
     {
-        id: 'machines.remote-devices',
+        id: 'machines.work-place',
         pageId: 'machines',
-        targetId: 'machines.remote-devices',
-        label: m.desktop_connections_connect_to_remote_devices,
-        description: m.desktop_connections_connect_to_remote_devices_description,
-        keywords: 'ssh host server',
-        when: context => context.hasRemoteDevices !== false,
+        targetId: 'machines.work-place',
+        label: m.desktop_work_place_title,
+        description: m.desktop_work_place_description,
+        keywords: 'remote ssh host server thin client',
+        when: context => context.hasWorkPlace !== false,
+        options: () => [m.desktop_work_place_all(), m.desktop_work_place_local(), m.desktop_work_place_remote()],
     },
     {
         id: 'machines.sleep-mode',

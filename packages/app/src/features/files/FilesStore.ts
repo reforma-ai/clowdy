@@ -116,6 +116,10 @@ export class FilesStore {
         }
     }
 
+    get unsavedCount(): number {
+        return [...this.#managers.values()].flatMap(({ tabs }) => tabs.documents.filter(({ dirty }) => dirty)).length;
+    }
+
     /** Stops every watch the folders hold. */
     dispose(): void {
         if (this.#disposed) return;

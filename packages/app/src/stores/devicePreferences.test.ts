@@ -293,3 +293,12 @@ test('a choice reaches the other devices once the account has it', async () => {
     });
     await vi.waitFor(() => expect(sent(servers.m_server!, 'settings.setWorktreeStart')).toHaveLength(1));
 });
+
+test('the app follows the release channel of the account also while its computer is no device', async () => {
+    const { setReleaseChannel } = desktopOn('stable');
+    stops.push(preferences.followChannel(window.desktop!));
+    await settle();
+    expect(setReleaseChannel).not.toHaveBeenCalled();
+    arrives('devices-release-channel', 'dev');
+    await vi.waitFor(() => expect(setReleaseChannel).toHaveBeenCalledExactlyOnceWith('dev'));
+});

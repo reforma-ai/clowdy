@@ -7,6 +7,7 @@ import { Input } from '@clowdy/components/Input';
 import { Modal } from '@clowdy/components/Modal';
 import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Server } from '@clowdy/icons/14';
@@ -25,6 +26,7 @@ import { SignInButton } from './CloudSignInHero';
 import styles from './DesktopAuthGate.module.css';
 import { SignInWaiting } from './SignInWaiting';
 import { useSignInPending } from './useSignInPending';
+import { changeWorkPlace } from './workPlace';
 
 import type { BackendConnection } from '../../bridge/backends';
 
@@ -46,9 +48,9 @@ export function authGateOf(backends: Backends): AuthGate | undefined {
 export const DesktopAuthGate = observer(function DesktopAuthGate({ children }: { children: ReactNode }) {
     const root = useRootStore();
     const { backends } = root;
-    const gate = backends && !root.cloudOnly && !root.isUsingLocalWorkspace ? authGateOf(backends) : undefined;
+    const gate = backends && !root.isWebPage && !root.isUsingLocalWorkspace ? authGateOf(backends) : undefined;
     const isClosed = gate === 'signIn' || gate === 'failed';
-    const signedIn = !root.cloudOnly && backends?.hasSignedInAccount === true;
+    const signedIn = !root.isWebPage && backends?.hasSignedInAccount === true;
     const wasSignedIn = useRef(signedIn);
 
     useEffect(() => {
@@ -65,7 +67,14 @@ export const DesktopAuthGate = observer(function DesktopAuthGate({ children }: {
 
     if (gate === 'loading') return <ScreenLoader fullScreen />;
 
-    const continueLocally = () => root.continueWithoutAccount();
+    const continueLocally = () => {
+        root.continueWithoutAccount();
+        // Without an account there is only this computer. While it is off, it has to come back.
+        if (root.cloudOnly && backends.bridge)
+            void changeWorkPlace(root, backends.bridge, 'all').catch(error =>
+                toast.error({ title: m.desktop_work_place_failed(), message: reasonOf(error) })
+            );
+    };
     return gate === 'failed' ? (
         <ReadingFailed onContinue={continueLocally} />
     ) : (

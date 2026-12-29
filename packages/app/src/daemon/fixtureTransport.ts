@@ -5078,6 +5078,9 @@ export class FixtureTransport implements Transport {
                     this.#emit(project.id, { type: 'settings.worktreeStart.changed', value: command.value })
                 );
                 return ok({ value: command.value });
+            case 'settings.setLocalWork':
+                if (!command.enabled) this.#terminals.list().forEach(({ id }) => this.#terminals.close(id));
+                return ok({ enabled: command.enabled });
             case 'settings.setAutopilotProfiles':
                 this.#autopilotProfiles = normalizeAutopilotProfiles(structuredClone(command.profiles));
                 data.projects.forEach(project =>

@@ -13,7 +13,7 @@ import {
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
 import { recordActivity } from '../db/activity';
-import { readBrowserSiteAccess } from '../db/appSettings';
+import { readBrowserSiteAccess, readLocalWork } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
     canReusePendingSession,
@@ -1740,13 +1740,7 @@ export class RunService {
     /** Holds admission across the idle check and restart, for as long as this updater process is alive. */
     reserveForServerUpdate(pid: number): boolean {
         const started = linuxProcessStart(pid);
-        if (
-            !started ||
-            this.activeCount() !== 0 ||
-            countWorkflowRuns(this.store.db, { states: ['queued', 'running'] }) !== 0 ||
-            this.store.db.query('SELECT 1 FROM chats WHERE autopilot_pending = 1 LIMIT 1').get()
-        )
-            return false;
+        if (!started || !this.isIdle()) return false;
         if (
             this.hasServerUpdateReservation() &&
             (this.serverUpdater?.pid !== pid || this.serverUpdater.started !== started)
@@ -1764,6 +1758,16 @@ export class RunService {
 
     assertRunAdmission(): void {
         if (this.hasServerUpdateReservation()) throw unavailable('Try again after this device finishes updating');
+        if (!readLocalWork(this.store.db)) throw unavailable('Work on this computer is switched off');
+    }
+
+    /** No agent works here, and none is about to go on by itself. */
+    isIdle(): boolean {
+        return (
+            this.activeCount() === 0 &&
+            countWorkflowRuns(this.store.db, { states: ['queued', 'running'] }) === 0 &&
+            !this.store.db.query('SELECT 1 FROM chats WHERE autopilot_pending = 1 LIMIT 1').get()
+        );
     }
 
     /** How many runs are queued, running, waiting or blocked. */

@@ -1364,6 +1364,11 @@ export const commandSchema = z.discriminatedUnion('type', [
         personalBackendId: z.string().min(1).max(200).nullable().optional(),
     }),
     z.object({ ...base, type: z.literal('settings.setWorktreeStart'), value: z.enum(['checkout', 'base']) }),
+    /**
+     * Switches work on this computer off or on. Off is refused with `conflict` while an agent works. It ends every terminal, and nothing starts an agent here until it is on
+     * again, also not a CI run or a pull request a chat follows.
+     */
+    z.object({ ...base, type: z.literal('settings.setLocalWork'), enabled: z.boolean() }),
     z.object({ ...base, type: z.literal('settings.setAutopilotProfiles'), profiles: autopilotLevelProfilesSchema }),
     /** Takes the person's choices from their account. The daemon keeps its own permissions and restrictions (`takeAutopilotProfiles`, `takeDelegation`). */
     z.object({

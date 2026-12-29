@@ -350,6 +350,13 @@ describe('CiRuns', () => {
 
             pushed = { state: 'failed', jobs: [job('1', 'failed', { failure: [] })], runIds: [7], failedRunIds: [7] };
             run = snapshot('failed', { jobs: [job('1', 'failed', { failure: [] })] });
+            h.ok('settings.setLocalWork', { enabled: false });
+            await pass(31_000);
+            expect(wakes).toHaveLength(0);
+            expect(shown(chat)).toMatchObject([{ state: 'running' }]);
+
+            // A failure from while work on this computer was off is told when it is on again.
+            h.ok('settings.setLocalWork', { enabled: true });
             await pass(31_000);
             await waitFor(() => wakes.length === 1, 'the agent is told');
             await rests(chat);

@@ -92,7 +92,7 @@ type Reading = { status: 'checking' } | { status: 'read'; version: string } | { 
 
 const UpdatesSection = observer(function UpdatesSection() {
     const root = useRootStore();
-    const { transport } = root;
+    const transport = root.computer;
     const update = useUpdateStatus();
     const reading = useDaemonReading(transport);
     const checkForUpdates = window.desktop?.checkForUpdates;

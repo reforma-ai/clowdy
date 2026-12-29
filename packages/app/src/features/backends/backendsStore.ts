@@ -2,6 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
+import { browserStorage, readStored, writeStored } from '../../stores/storage';
 import { reasonOf } from '../remote/remoteActions';
 import { type BackendAccount, BackendCache } from './backendCache';
 import { isConnected } from './backendsView';
@@ -28,6 +29,8 @@ export interface BackendDirectory {
 }
 
 const DIRECTORY_PART = 'directory';
+/** Which machine this computer is in each account, as its daemon said last. */
+const MEMBERSHIPS_KEY = 'clowdy:own-memberships';
 
 /** The account a connection speaks for, also while its backend does not answer. */
 export const accountOf = (connection: BackendConnection | undefined): BackendAccount | undefined =>
@@ -88,6 +91,8 @@ const REFUSALS: Record<string, string> = {
 export class Backends {
     bridge: BackendsBridge | undefined;
     transport: Transport | undefined;
+    /** Whom to ask which machine this computer is: `transport`, or the daemon of a computer that is off for work, whose own links do not count. */
+    #identity: Transport | undefined;
     connections: BackendConnection[] = [];
     /** The first list is in. */
     loaded = false;
@@ -106,7 +111,14 @@ export class Backends {
     #cache: BackendCache | undefined;
 
     constructor() {
-        makeAutoObservable(this, { bridge: false, transport: false, directories: false, cache: false });
+        makeAutoObservable(this, {
+            bridge: false,
+            transport: false,
+            directories: false,
+            cache: false,
+            // Read before `start` too, which sets the unobserved `#identity`: a computed would keep the answer of then.
+            isWorkerUnread: false,
+        });
     }
 
     get available(): boolean {
@@ -158,11 +170,16 @@ export class Backends {
 
     /**
      * Takes the bridge and the daemon's transport, reads the list and follows its changes until the returned function is called.
-     * `loaded` settles once the first list and the first machine reads are in.
+     * `loaded` settles once the first list and the first machine reads are in. While work on this computer is off there is no `transport`, only its `identity`.
      */
-    start(bridge: BackendsBridge | undefined, transport?: Transport): { stop: () => void; loaded: Promise<void> } {
+    start(
+        bridge: BackendsBridge | undefined,
+        transport?: Transport,
+        identity: Transport | undefined = transport
+    ): { stop: () => void; loaded: Promise<void> } {
         this.bridge = bridge;
         this.transport = transport;
+        this.#identity = identity;
         this.#cache = undefined;
         this.connections = [];
         this.loaded = false;
@@ -273,16 +290,24 @@ export class Backends {
         );
     }
 
+    /** Nobody has said yet which machine this computer is. */
+    get isWorkerUnread(): boolean {
+        return this.#identity !== undefined && this.workerStatus === 'loading';
+    }
+
     /** Reads what this computer is paired with. A failure keeps the last answer and says so. Answers whether this read's answer is the one now kept. */
     async refreshWorker(): Promise<boolean> {
-        const { transport } = this;
+        const identity = this.#identity;
 
-        if (!transport) return false;
+        if (!identity) return false;
 
         const read = ++this.#workerReads;
 
         try {
-            const worker = await transport.getBackendWorker();
+            const answer = await identity.getBackendWorker();
+            const worker = this.transport ? answer : { ...answer, links: [] };
+
+            if (read === this.#workerReads) writeStored(browserStorage(), MEMBERSHIPS_KEY, worker.memberships);
 
             return runInAction(() => {
                 if (read !== this.#workerReads) return false;
@@ -296,7 +321,11 @@ export class Backends {
             runInAction(() => {
                 if (read !== this.#workerReads) return;
                 this.workerFailed = true;
-                if (this.workerStatus !== 'ready') this.workerStatus = 'failed';
+                if (this.workerStatus === 'ready') return;
+                this.workerStatus = 'failed';
+                // This computer is hidden while work on it is off, also when its daemon cannot say which machine it is.
+                const known = this.transport ? undefined : readStored(browserStorage(), MEMBERSHIPS_KEY);
+                if (Array.isArray(known)) this.worker = { memberships: known, links: [] };
             });
             return false;
         }

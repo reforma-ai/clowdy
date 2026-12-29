@@ -249,6 +249,20 @@ export class DevicePreferences {
         };
     }
 
+    /** Keeps the desktop app on the release channel of the account while its computer is no device that takes it (`RootStore.cloudOnly`). */
+    followChannel(app: DesktopBridge): () => void {
+        return reaction(
+            () => (this.isShared && !this.#isHeld('releaseChannel') ? this.values.releaseChannel : undefined),
+            channel => {
+                if (!channel) return;
+                void channelOfApp(app)
+                    .then(current => (current && current !== channel ? switchAppChannel(app, channel) : undefined))
+                    .catch(() => undefined);
+            },
+            { fireImmediately: true }
+        );
+    }
+
     /** Keeps a choice that a device has just taken, for the account and the person's other devices. */
     choose<K extends Name>(name: K, value: DevicePreferenceValues[K], session?: DaemonSession): void {
         const { share, key } = PREFERENCES[name];

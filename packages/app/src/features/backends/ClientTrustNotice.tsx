@@ -157,7 +157,7 @@ const ActiveClientTrust = observer(function ActiveClientTrust({
     const user = connection?.user;
     if (!store || !connection || !user || !isConnected(connection)) return null;
     if (placement === 'banner' && root.needsWebClientConfirmation) return null;
-    const browser = root.cloudOnly ? describeClientAgent(navigator.userAgent) : undefined;
+    const browser = root.isWebPage ? describeClientAgent(navigator.userAgent) : undefined;
     const machines = store.directories.get(connection.id)?.machines;
     const machine = machines?.find(item => isThisComputer(item, connection.backendId, store.worker.memberships));
     const clientName = browser

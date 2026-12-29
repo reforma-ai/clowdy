@@ -114,6 +114,7 @@ import {
 } from './security';
 import { createSpeechService, microphoneAccess } from './speech';
 import { startSshKeyLending } from './ssh';
+import { createWorkPlace } from './workPlace';
 
 disableSpeculativeDns(app.commandLine);
 
@@ -1003,6 +1004,19 @@ function start(): void {
         let remoteDevicesPaused = existsSync(remotePauseFile);
         backends.setRemoteWorkspacesPaused(remoteDevicesPaused);
         remote.setPaused(remoteDevicesPaused);
+        const setRemoteDevicesPaused = (paused: boolean) => {
+            if (paused === remoteDevicesPaused) return;
+            if (paused) {
+                remote.assertCanPause();
+                writeFileSync(remotePauseFile, '', { mode: 0o600 });
+            } else {
+                rmSync(remotePauseFile, { force: true });
+            }
+            remoteDevicesPaused = paused;
+            toAppWindows(BACKEND_CHANNELS.remoteDevicesPausedChanged, paused);
+            backends.setRemoteWorkspacesPaused(paused);
+            remote.setPaused(paused);
+        };
 
         const browserAgent = new BrowserAgent((id, phase) => browserControl.state(id, phase));
         const nativeComputer = new NativeComputer(undefined, {
@@ -1195,20 +1209,16 @@ function start(): void {
             backends,
             remoteDeviceConnections: {
                 paused: () => remoteDevicesPaused,
-                setPaused: paused => {
-                    if (paused === remoteDevicesPaused) return;
-                    if (paused) {
-                        remote.assertCanPause();
-                        writeFileSync(remotePauseFile, '', { mode: 0o600 });
-                    } else {
-                        rmSync(remotePauseFile, { force: true });
-                    }
-                    remoteDevicesPaused = paused;
-                    toAppWindows(BACKEND_CHANNELS.remoteDevicesPausedChanged, paused);
-                    backends.setRemoteWorkspacesPaused(paused);
-                    remote.setPaused(paused);
-                },
+                setPaused: setRemoteDevicesPaused,
             },
+            workPlace: createWorkPlace({
+                file: path.join(app.getPath('userData'), 'local-work-off'),
+                isPaused: () => remoteDevicesPaused,
+                setPaused: setRemoteDevicesPaused,
+                reloadWindows: () => {
+                    for (const window of trustedAppWindows()) window.webContents.reload();
+                },
+            }),
             speech: { service: speech, requestMicrophone: () => microphoneAccess() },
             mcpOAuth,
         });

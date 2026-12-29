@@ -635,6 +635,13 @@ export function fixtureBackends(search = ''): BackendsBridge {
             else saved.set(key, value);
         },
         list: async () => connections,
+        setRemoteDevicesPaused: async () => undefined,
+        setWorkPlace: async place => {
+            const url = new URL(location.href);
+            if (place === 'remote') url.searchParams.set('localWork', 'off');
+            else url.searchParams.delete('localWork');
+            if (url.href !== location.href) location.assign(url);
+        },
         openAdministration: async () => {
             throw new Error('Web administration is unavailable in fixtures');
         },

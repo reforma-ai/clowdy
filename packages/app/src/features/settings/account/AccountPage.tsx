@@ -884,7 +884,7 @@ export const AccountPage = observer(function AccountPage() {
                 <ProfileSection webAuth={webAuth} onRefreshBackends={() => void root.backends?.refresh()} />
                 <SecuritySection
                     webAuth={webAuth}
-                    showSignOut={!root.cloudOnly}
+                    showSignOut={!root.isWebPage}
                     onOpenSessions={() => push({ id: 'sessions', label: sessionsLabel })}
                 />
             </SettingsLayout.Page>

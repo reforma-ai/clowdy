@@ -213,7 +213,7 @@ The web version works on a phone too (awaiting integration): swipe with two fing
 
 A Linux device connected through Cloud can log in to your servers and sign commits with the SSH keys of your Mac, without having them (awaiting integration). The keys stay in Secretive, 1Password, your SSH agent or `~/.ssh`, and your Mac asks you before it signs. Switch it on under **SSH keys from this Mac** in Settings → Security.
 
-In **Settings → Cloud & Devices**, turn off **Connect to remote devices** to pause outgoing device connections on this desktop and keep your saved devices for later.
+**Where you work** in **Settings → Cloud & Devices** says which devices the desktop app uses: this computer and other devices, only this computer, or only other devices (awaiting integration). **Only this computer** pauses the other devices and keeps them saved. **Only other devices** hides this computer and runs nothing on it, as in the web version. Its chats and folders stay and come back when you switch back.
 
 **Remote control (preview):** Approve each new browser or desktop session once for all your enrolled machines with Remote access enabled. Approve the first session from an enrolled machine. For later sessions, enter the number shown by the new client in Clowdy on a trusted device. Review sign-ins and revoke remote access in **Account → Active sessions**.
 

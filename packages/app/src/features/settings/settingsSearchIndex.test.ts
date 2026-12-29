@@ -108,8 +108,10 @@ describe('settingsSearchIndex', () => {
         const awake = searchSettings('awake', allPages, [], { cloudOnly: true });
         expect(awake.some(item => item.id === 'machines.sleep-mode')).toBe(true);
 
-        const noRemoteDevices = searchSettings('remote devices', allPages, [], { hasRemoteDevices: false });
-        expect(noRemoteDevices.some(item => item.id === 'machines.remote-devices')).toBe(false);
+        const workPlace = searchSettings('only this computer', allPages, [], { hasWorkPlace: true });
+        expect(workPlace.some(item => item.id === 'machines.work-place')).toBe(true);
+        const noWorkPlace = searchSettings('only this computer', allPages, [], { hasWorkPlace: false });
+        expect(noWorkPlace.some(item => item.id === 'machines.work-place')).toBe(false);
     });
 
     it('finds Agent mode by its label and indexes options inside selects', () => {

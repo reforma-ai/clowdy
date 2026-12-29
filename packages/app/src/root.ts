@@ -7,6 +7,7 @@ import { createTransport, resolveDaemonConfig } from './daemon/config';
 import { enrolledTransport } from './daemon/registry';
 import { backends, desktopBackends } from './features/backends';
 import { showOutboxFailures } from './features/backends/outboxNotices';
+import { followWorkPlace, keepRemoteAccessOff } from './features/backends/workPlace';
 import { dictation } from './features/chats/dictation/dictationStore';
 import { watchNativeActivity } from './features/native-activity/nativeActivity';
 import { reportNotificationFailure, reportTestNotificationFailure } from './features/notifications/notificationErrors';
@@ -97,7 +98,13 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         windowRoot?.applyRemoteDevicesPaused(paused);
     });
     const initialRemoteDevicesPaused = await bridge?.remoteDevicesPaused?.().catch(() => undefined);
-    const root = new RootStore(transport, {
+    // Work on this computer is off: it is no device of the window, and its daemon answers only for the app.
+    const isLocalWorkOff =
+        config.kind === 'fixtures'
+            ? import.meta.env.DEV && new URLSearchParams(location.search).get('localWork') === 'off'
+            : (await bridge?.workPlace?.().catch(() => undefined)) === 'remote';
+    const root = new RootStore(isLocalWorkOff ? undefined : transport, {
+        ...(isLocalWorkOff && { cloudOnly: true, computer: transport }),
         notify: showNotice,
         activityEvent: notifyActivity,
         initialUi: config.kind === 'fixtures' ? initialUiFromSearch(location.search) : undefined,
@@ -113,10 +120,14 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     const stopOutboxFailures = showOutboxFailures();
     const stopPreferences = accountPreferences.start(backends);
     const stopDevicePreferences = devicePreferences.start(root);
+    const stopChannel = isLocalWorkOff && window.desktop ? devicePreferences.followChannel(window.desktop) : undefined;
     const stopPersonalSpace = config.kind === 'fixtures' ? undefined : root.watchPersonalSpace();
     windowRoot = root;
     // Nothing has been read yet: the store's first load reads from the new address, so only the address changes here.
-    for (const move of earlyMoves.values()) root.daemons.applyDaemonChange(move);
+    for (const move of earlyMoves.values()) {
+        if (isLocalWorkOff) root.applyDaemonChange(move);
+        else root.daemons.applyDaemonChange(move);
+    }
     earlyMoves.clear();
 
     let fixtureBackendsBridge: BackendsBridge | undefined;
@@ -130,12 +141,18 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         sshKeysBridge = (await import('./features/sshKeys/fixtureSshKeys')).fixtureSshKeys(location.search);
     const stopSshKeys = sshKeySharing.start(sshKeysBridge);
 
-    const backendsStarted = backends.start(bridge ?? fixtureBackendsBridge, transport);
+    const backendsStarted = backends.start(
+        bridge ?? fixtureBackendsBridge,
+        isLocalWorkOff ? undefined : transport,
+        isLocalWorkOff ? transport : undefined
+    );
     let disposed = false;
 
     void backendsStarted.loaded.then(() => {
         if (!disposed) root.scheduleSharedRefresh({ directory: true });
     });
+    const stopWorkPlace = window.desktop && config.kind === 'daemon' ? followWorkPlace(root) : undefined;
+    const stopRemoteAccess = isLocalWorkOff ? keepRemoteAccessOff(backends) : undefined;
     const stopRemoteRefresh = reaction(
         () =>
             Object.entries(remoteEnvironments.state?.statuses ?? {})
@@ -193,12 +210,15 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         remote.stop();
         stopSshKeys();
         backendsStarted.stop();
+        stopWorkPlace?.();
+        stopRemoteAccess?.();
         stopRemoteRefresh();
         stopWatchingLinks();
         stopSharedRefresh();
         stopOutboxes();
         stopOutboxFailures();
         stopDevicePreferences();
+        stopChannel?.();
         stopPreferences();
         stopPersonalSpace?.();
         root.dispose();

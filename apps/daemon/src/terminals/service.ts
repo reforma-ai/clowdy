@@ -254,6 +254,11 @@ export class TerminalService {
         this.#servers.delete(id);
     }
 
+    /** Ends and forgets every shell, whoever started it. */
+    removeAll(): void {
+        for (const id of [...this.#sessions.keys()]) this.remove(id);
+    }
+
     /** Ends every shell: the daemon is stopping. */
     stop(): void {
         clearInterval(this.#sweeper);

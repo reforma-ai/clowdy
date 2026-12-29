@@ -1,6 +1,7 @@
 import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { createUnavailableTransport } from '../daemon/config';
 import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID as PROJECT } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { overrideTransport } from '../daemon/testing';
@@ -34,7 +35,7 @@ afterEach(() => {
 });
 
 /** This computer and a server, both in the account; `readWorker` is what this computer's daemon says it is paired with. */
-async function setup(readWorker: () => Promise<WorkerBackendState>, stored?: unknown) {
+async function setup(readWorker: () => Promise<WorkerBackendState>, stored?: unknown, isOff = false) {
     const linked = (isLocal: boolean) => {
         const base = new FixtureTransport({ data: createFixtureData() });
         return Object.assign(
@@ -49,7 +50,8 @@ async function setup(readWorker: () => Promise<WorkerBackendState>, stored?: unk
     if (stored !== undefined) storage.setItem('clowdy:selected-project', JSON.stringify(stored));
     const opened: string[] = [];
     const backends = new Backends();
-    const root = new RootStore(mac, {
+    const root = new RootStore(isOff ? createUnavailableTransport('') : mac, {
+        ...(isOff && { cloudOnly: true, computer: mac }),
         backends,
         storage,
         ensureWorkspace: async ({ machineId }) => {
@@ -74,6 +76,7 @@ async function setup(readWorker: () => Promise<WorkerBackendState>, stored?: unk
             'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
             'GET /v1/teams': ok([]),
         }),
+        isOff ? undefined : mac,
         mac
     );
     cleanups.push(() => {
@@ -86,7 +89,7 @@ async function setup(readWorker: () => Promise<WorkerBackendState>, stored?: unk
     if (stored === undefined) root.selectProject(PROJECT);
     const devices = () => root.projectBindings(PROJECT).map(({ daemonId }) => daemonId);
     const choices = () => root.spaceMachineChoices(PROJECT).map(({ daemonId }) => daemonId);
-    return { root, backends, opened, devices, choices };
+    return { root, mac, backends, opened, devices, choices };
 }
 
 describe('this computer in the list of machines of its account', () => {
@@ -167,5 +170,53 @@ describe('this computer in the list of machines of its account', () => {
         expect(root.selectedProjectId).toBe(PROJECT);
         expect(opened).not.toContain('m_mac');
         expect(devices()).not.toContain(OWN);
+    });
+});
+
+describe('this computer while work on it is off', () => {
+    it('is no device of the app, not even as a machine of the account', async () => {
+        const { root, backends, opened } = await setup(
+            async () => WORKER,
+            { projectId: PROJECT, daemonId: 'local' },
+            true
+        );
+        await backends.refresh();
+        await vi.waitFor(() => expect(opened).toEqual(['m_server']));
+
+        expect(root.machinesExceptThis(CLOUD_IN).map(({ id }) => id)).toEqual(['m_server']);
+        const project = root.allNavigationProjects.find(
+            ({ id }) => root.spaceForUiProject(id)?.spaceId === 'space_site'
+        )!;
+        await vi.waitFor(() =>
+            expect(root.projectBindings(project.id).map(({ daemonId }) => daemonId)).toEqual([SERVER])
+        );
+        await vi.waitFor(() =>
+            expect(root.spaceMachineChoices(project.id).map(({ daemonId }) => daemonId)).toEqual([SERVER])
+        );
+        expect(root.isWebPage).toBe(false);
+    });
+
+    it('stays hidden when its daemon does not answer at the start', async () => {
+        const saved: Record<string, string> = {
+            'clowdy:own-memberships': JSON.stringify(WORKER.memberships),
+        };
+        vi.stubGlobal('window', { localStorage: memoryStorage(saved) });
+        cleanups.push(() => vi.unstubAllGlobals());
+        const { root, backends, opened } = await setup(() => Promise.reject(new Error('down')), undefined, true);
+        await backends.refresh();
+        await vi.waitFor(() => expect(backends.workerStatus).toBe('failed'));
+
+        expect(root.machinesExceptThis(CLOUD_IN).map(({ id }) => id)).toEqual(['m_server']);
+        expect(opened).not.toContain('m_mac');
+    });
+
+    it('still follows its daemon to a new address, for what belongs to the app', async () => {
+        const { root, mac } = await setup(async () => WORKER, undefined, true);
+        const setAddress = vi.fn();
+        Object.assign(mac, { setAddress });
+        const address = { url: 'http://127.0.0.1:2', token: 'next' };
+        root.applyDaemonChange(address);
+        expect(setAddress).toHaveBeenCalledExactlyOnceWith(address);
+        expect(root.phase).not.toBe('unreachable');
     });
 });

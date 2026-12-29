@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { BrowserWindow, dialog, Notification, screen, shell, systemPreferences } from 'electron';
 import { describe, expect, test, vi } from 'vitest';
 
-import { BACKEND_CHANNELS } from '../shared/backends';
+import { BACKEND_CHANNELS, type WorkPlace } from '../shared/backends';
 import { IPC_CHANNELS, TEST_NOTIFICATION_ID } from '../shared/bridge';
 import { SPACE_FOLDER_REMOVAL_DIALOG } from '../shared/spaceFolders';
 import { registerIpc } from './ipc';
@@ -120,6 +120,20 @@ test('only the trusted main frame can change the boolean remote device preferenc
     expect(get(event)).toBe(false);
     set(event, true);
     expect(get(event)).toBe(true);
+});
+
+test('only the trusted main frame can change where the user works', () => {
+    let place: WorkPlace = 'all';
+    const { handlers } = register({ workPlace: { read: () => place, set: next => void (place = next) } });
+    const set = handlers.get(BACKEND_CHANNELS.setWorkPlace)!;
+    const get = handlers.get(BACKEND_CHANNELS.workPlace)!;
+    const frame = { url: `${TRUSTED}/` };
+    const event = callFrom(frame);
+
+    expect(() => set(callFrom(frame, { ...frame }), 'remote')).toThrow('Untrusted sender');
+    expect(() => set(event, 'nowhere')).toThrow('Invalid work place');
+    set(event, 'remote');
+    expect(get(event)).toBe('remote');
 });
 
 describe('daemon communication diagnostics', () => {

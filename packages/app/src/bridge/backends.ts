@@ -147,6 +147,10 @@ export interface BackendWorkspaceBinding {
     refreshToken?: () => Promise<string | null>;
 }
 
+/** The devices the app uses: this computer and the others, only this computer (`local`), or only the others (`remote`), as the web app does. */
+export const WORK_PLACES = ['all', 'local', 'remote'] as const;
+export type WorkPlace = (typeof WORK_PLACES)[number];
+
 /** `window.desktop.backends`. */
 export interface BackendsBridge {
     /** Desktop: reads durable JSON for an account-scoped key; absent entries return null. */
@@ -205,6 +209,10 @@ export interface BackendsBridge {
     remoteDevicesPaused?: () => Promise<boolean>;
     setRemoteDevicesPaused?: (paused: boolean) => Promise<void>;
     onRemoteDevicesPausedChange?: (listener: (paused: boolean) => void) => () => void;
+    /** Where the user works from this computer. Absent in a shell that cannot take this computer out of it. */
+    workPlace?: () => Promise<WorkPlace>;
+    /** Keeps the choice. The windows load again when this computer goes or comes back. */
+    setWorkPlace?: (place: WorkPlace) => Promise<void>;
     /** Reports status updates for open enrolled workspace proxies. */
     onWorkspaceStatus?: (listener: (event: { daemonId: string; status: BackendWorkspaceStatus }) => void) => () => void;
     /** The list or a status changed. Returns a function that stops listening. */
@@ -231,6 +239,8 @@ export const BACKEND_CHANNELS = {
     remoteDevicesPaused: 'desktop:backends-remote-devices-paused',
     setRemoteDevicesPaused: 'desktop:backends-set-remote-devices-paused',
     remoteDevicesPausedChanged: 'desktop:backends-remote-devices-paused-changed',
+    workPlace: 'desktop:backends-work-place',
+    setWorkPlace: 'desktop:backends-set-work-place',
     /** Main to renderer: an open enrolled workspace proxy status changed. */
     workspaceStatus: 'desktop:backends-workspace-status',
     /** Main to renderer: the `BackendSignInPending | null` changed. */

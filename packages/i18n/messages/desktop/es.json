@@ -1182,8 +1182,41 @@
     "desktop_connections_revoke_access": "Revocar acceso",
     "desktop_connections_remote_device": "Dispositivo remoto",
     "desktop_connections_remote_machines": "Dispositivos remotos",
-    "desktop_connections_connect_to_remote_devices": "Conectarse a dispositivos remotos",
-    "desktop_connections_connect_to_remote_devices_description": "Usa dispositivos de Cloud y SSH en esta aplicación. Desactiva la opción para trabajar en local y conservar los dispositivos guardados",
+    "desktop_work_place_title": "Dónde trabajas",
+    "desktop_work_place_description": "Los dispositivos que muestra esta app y donde se ejecutan los agentes",
+    "desktop_work_place_all": "Este equipo y otros dispositivos",
+    "desktop_work_place_local": "Solo este equipo",
+    "desktop_work_place_local_description": "Tus otros dispositivos se conservan",
+    "desktop_work_place_remote": "Solo otros dispositivos",
+    "desktop_work_place_remote_description": "Este equipo se oculta, sus chats y carpetas se conservan",
+    "desktop_work_place_agent_working": "Un agente está trabajando en este equipo",
+    "desktop_work_place_failed": "No se pudo cambiar dónde trabajas",
+    "desktop_work_place_confirm_title": "¿Trabajar solo en otros dispositivos?",
+    "desktop_work_place_confirm": "Cambiar",
+    "desktop_work_place_ends_remote_access": "El acceso remoto a este equipo se desactivará hasta que lo vuelvas a activar.",
+    "desktop_work_place_keeps_chats": "Los chats y las carpetas de este equipo se conservan y vuelven cuando cambies de nuevo.",
+    "desktop_work_place_confirm_back_title": "¿Volver a trabajar en este equipo?",
+    "desktop_work_place_loses_edits": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se perderán los cambios sin guardar de un archivo.",
+                "category=*": "Se perderán los cambios sin guardar de {count} archivos."
+            }
+        }
+    ],
+    "desktop_personal_space_update_device": "Actualiza Clowdy en {device} para usar allí tu espacio personal",
+    "desktop_work_place_closes_terminals": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Se cerrará un terminal o servidor de desarrollo en ejecución.",
+                "category=*": "Se cerrarán {count} terminales y servidores de desarrollo en ejecución."
+            }
+        }
+    ],
     "desktop_connections_remote_devices_paused": "Las conexiones a dispositivos remotos están en pausa",
     "desktop_connections_connect_machine": "Conectar dispositivo",
     "desktop_connections_connect_to_a_machine": "Conectar con un dispositivo",
@@ -3800,7 +3833,6 @@
     "desktop_conversation_sync_space_to_use_remote_devices": "Inicia sesión en {backend} para que los dispositivos remotos puedan trabajar con las tareas de este Space",
     "desktop_task_changed_meanwhile": "Esta tarea cambió mientras tanto, por lo que no se guardó el cambio",
     "desktop_space_label_exists": "El Space ya tiene una etiqueta llamada {name}",
-    "desktop_personal_space_update_device": "Actualiza Clowdy en {device} para usar allí tu espacio personal",
     "desktop_autopilot_manual": "Manual",
     "desktop_autopilot_safe": "Copilot",
     "desktop_autopilot_full": "Autopilot",

@@ -217,6 +217,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'settings.setBranchPrefix': OWNER_COMMAND_2,
     'settings.setMemory': OWNER_COMMAND_2,
     'settings.setWorktreeStart': OWNER_COMMAND_2,
+    'settings.setLocalWork': localOnlyCommand('A computer is switched off for work in its own app'),
     'settings.setAutopilotProfiles': OWNER_COMMAND_2,
     'settings.takePreferences': OWNER_COMMAND_4,
 

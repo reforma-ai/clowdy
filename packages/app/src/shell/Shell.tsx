@@ -35,13 +35,13 @@ export const Shell = observer(function Shell() {
     useShellServices();
 
     const shellReady = root.phase === 'ready' && !root.isWebInitialLoading;
-    const reserveRails = !root.cloudOnly && !shellReady;
+    const reserveRails = !root.isWebPage && !shellReady;
     const showLeadingRail = panel.railShown && hasLeadingRail;
 
     return (
         <div className={styles.shell} data-side-rail-shown={panel.railShown || undefined}>
             <div className={styles.window} data-side-rail-compact={!railLabels.shown || undefined}>
-                {(!root.cloudOnly || shellReady) && <TitleBand showMascot={mascotInTitleBand} />}
+                {(!root.isWebPage || shellReady) && <TitleBand showMascot={mascotInTitleBand} />}
                 <div className={styles.body} data-leading-rail={showLeadingRail || undefined}>
                     {showLeadingRail && (
                         <div className={styles.leadingRail}>
