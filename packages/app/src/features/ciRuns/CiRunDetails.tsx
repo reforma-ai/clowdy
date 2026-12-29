@@ -22,11 +22,13 @@ import { Fragment, useState } from 'react';
 
 import { formatDuration } from '../../shared';
 import { useNow } from '../../shared/useNow';
+import { type BannerSegmentStatus, ComposerBannerSegments } from '../chats/ComposerBanner';
 import { openEffects } from '../openWith';
 import { LinkIcon } from '../tasks/LinkIcon';
 import styles from './CiRunDetails.module.css';
 import { currentStep, durationOf, failedJobs, finishedJobs, isTiming, orderedJobs } from './ciRun';
 
+import type { ChipTone } from '@clowdy/components/Chip';
 import type { CiJob, CiRun, CiState, CiStep } from '@clowdy/protocol';
 
 /** A time that no longer counts is drawn again only now and then. */
@@ -48,6 +50,15 @@ const STATE_ICONS = {
     failed: CircleWarning,
     cancelled: CircleMinus,
     skipped: CircleMinus,
+};
+
+const SEGMENT_VIEW: Record<CiState, { status: BannerSegmentStatus; tone: ChipTone }> = {
+    passed: { status: 'completed', tone: 'success' },
+    running: { status: 'in_progress', tone: 'accent' },
+    failed: { status: 'failed', tone: 'danger' },
+    waiting: { status: 'pending', tone: 'neutral' },
+    cancelled: { status: 'cancelled', tone: 'neutral' },
+    skipped: { status: 'skipped', tone: 'neutral' },
 };
 
 /** `decorative` where a word beside it says the same. */
@@ -93,6 +104,36 @@ export function JobBars({ jobs, className }: { jobs: readonly CiJob[]; className
             ))}
         </span>
     );
+}
+
+/** Compact pill progress indicators for a CI card header, matching Work progress. */
+export function JobSegments({ run, onToggle }: { run: CiRun; onToggle: () => void }) {
+    const jobs = orderedJobs(run.jobs);
+
+    return (
+        <ComposerBannerSegments
+            items={jobs.map(job => {
+                const { status, tone } = SEGMENT_VIEW[job.state];
+                return {
+                    key: job.id,
+                    label: job.name,
+                    status,
+                    statusLabel: STATE_WORDS[job.state](),
+                    tone,
+                };
+            })}
+            ariaLabel={ciRunSummary(run)}
+            onToggle={onToggle}
+        />
+    );
+}
+
+/** Where it stands, in a few words, including duration once a run has passed. */
+export function ciRunSummary(run: CiRun): string {
+    const ended = run.state === 'passed' && run.finishedAt !== undefined ? durationOf(run, run.finishedAt) : undefined;
+    const took = ended === undefined ? undefined : formatDuration(ended);
+
+    return ciSummary(run, took);
 }
 
 /** Where it stands, in a few words. `took` is the time of one that passed. */
@@ -396,6 +437,7 @@ export function CiRunDetails({
     onJobsFocus,
     onFix,
     onRerun,
+    showBars = true,
 }: {
     run: CiRun;
     /** The jobs whose steps are shown. */
@@ -404,6 +446,8 @@ export function CiRunDetails({
     onJobsFocus?: () => void;
     onFix?: () => Promise<unknown>;
     onRerun?: () => Promise<unknown>;
+    /** Whether to draw the full-width bar strip above the jobs (omitted when the header already shows job segments). */
+    showBars?: boolean;
 }) {
     const jobs = orderedJobs(run.jobs);
     const toggleJob = (id: string) => {
@@ -416,8 +460,8 @@ export function CiRunDetails({
     return (
         <div className={styles.details}>
             {jobs.length > 0 ? (
-                <div className={styles.jobsArea} onFocusCapture={onJobsFocus}>
-                    <JobBars jobs={jobs} className={styles.barsInset} />
+                <div className={styles.jobsArea} data-plain={!showBars || undefined} onFocusCapture={onJobsFocus}>
+                    {showBars && <JobBars jobs={jobs} className={styles.barsInset} />}
                     <Scrollable className={styles.viewport}>
                         <JobRows jobs={jobs} open={openJobs} onToggle={toggleJob} />
                     </Scrollable>

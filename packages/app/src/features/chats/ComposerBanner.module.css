@@ -95,6 +95,10 @@
     gap: var(--spacing-2);
 }
 
+.segments[data-dense] .segmentHit {
+    min-width: var(--spacing-1);
+}
+
 .segmentHit {
     display: inline-flex;
     flex: 0 1 var(--spacing-12);
@@ -124,18 +128,24 @@
     background-color: var(--color-accent);
 }
 
-.segmentHit[data-status='cancelled'] .segment {
+.segmentHit[data-status='failed'] .segment {
+    background-color: var(--color-danger);
+}
+
+.segmentHit[data-status='cancelled'] .segment,
+.segmentHit[data-status='skipped'] .segment {
     background-color: var(--color-secondary-300);
     opacity: 0.55;
 }
 
-:global(.dark) .segmentHit[data-status='cancelled'] .segment {
+:global(.dark) .segmentHit[data-status='cancelled'] .segment,
+:global(.dark) .segmentHit[data-status='skipped'] .segment {
     background-color: var(--color-secondary-700);
     opacity: 0.55;
 }
 
 @media (hover: hover) {
-    .header[data-has-action]:has(.segments):has(.headerAction:hover) .disclosure {
+    .header[data-has-action]:has(.segments:hover) .disclosure {
         background-color: var(--clowdy-button-bg--hover);
     }
 }
@@ -164,6 +174,11 @@
     --clowdy-chip-color: var(--color-accent-200);
 }
 
+.segmentTipStatus[data-tone='danger'] {
+    --clowdy-chip-bg: var(--color-danger-a30);
+    --clowdy-chip-color: var(--color-danger-200);
+}
+
 :global(.dark) .segmentTipStatus {
     --clowdy-chip-bg: color-mix(in oklab, var(--color-tooltip-foreground) 10%, transparent);
     --clowdy-chip-color: color-mix(in oklab, var(--color-tooltip-foreground) 72%, transparent);
@@ -177,6 +192,11 @@
 :global(.dark) .segmentTipStatus[data-tone='accent'] {
     --clowdy-chip-bg: var(--color-accent-a15);
     --clowdy-chip-color: var(--color-accent-600);
+}
+
+:global(.dark) .segmentTipStatus[data-tone='danger'] {
+    --clowdy-chip-bg: var(--color-danger-a15);
+    --clowdy-chip-color: var(--color-danger-700);
 }
 
 /* The label sits 8px inside the hover plate, which is 4px inside the banner. */

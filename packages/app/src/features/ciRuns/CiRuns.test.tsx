@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { toast } from '@clowdy/components/Toast';
+import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -21,6 +22,7 @@ import { openEffects } from '../openWith';
 import { CiRunCard } from './CiRunCard';
 import { CiRuns } from './CiRuns';
 import { durationOf, failureDetails, orderedJobs } from './ciRun';
+import { collapseCardViews } from './ciRunMemory';
 
 import type { ChatCiRun, CiJob, CiState } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
@@ -30,8 +32,6 @@ vi.mock('@clowdy/components/Toast', () => ({ toast: { error: vi.fn(), success: v
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 const FAILED_CHAT = FIXTURE_QUIET_CHAT_ID;
-// The test build has no MobX observer plugin, so the component that reads the store is made an observer here.
-const ObservedCiRuns = observer(CiRuns);
 
 describe('CiRuns', () => {
     let container: HTMLDivElement;
@@ -43,7 +43,7 @@ describe('CiRuns', () => {
         const chat = project.chats.get(chatId)!;
         const run = chat.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
 
-        return <ObservedCiRuns chat={chat} run={run} writable={writable} />;
+        return <CiRuns chat={chat} run={run} writable={writable} />;
     });
     const settle = () => act(async () => new Promise(resolve => setTimeout(resolve, 0)));
     const draw = async (chatId: string, overrides: Partial<Transport> = {}, writable = true) => {
@@ -60,16 +60,19 @@ describe('CiRuns', () => {
         );
         await settle();
     };
+    const headerButton = () => container.querySelector<HTMLElement>('button[aria-expanded]')!;
     const button = (name: string) =>
         [...container.querySelectorAll('button')].find(
             item => item.getAttribute('aria-label') === name || item.textContent === name
         );
+    const segments = () => [...container.querySelectorAll<HTMLElement>('[role="img"][data-status]')];
     const press = async (item: HTMLElement | undefined) => {
         await act(async () => item!.click());
         await settle();
     };
 
     beforeEach(() => {
+        collapseCardViews(['cci_1', 'cci_2', 'cci_3', 'cci_4']);
         container = document.createElement('div');
         document.body.append(container);
         reactRoot = createRoot(container);
@@ -81,15 +84,33 @@ describe('CiRuns', () => {
         container.remove();
     });
 
-    it('shows how far a run is, what goes on and what waits, with no buttons but its link', async () => {
+    it('starts collapsed with compact job progress segments, no site link, and no cause text', async () => {
         const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined as never);
         await draw(FIXTURE_LAST_RUN_CHAT_ID);
 
-        expect(container.textContent).toContain('4 of 6 done');
+        // Collapsed by default even while running.
+        expect(headerButton().getAttribute('aria-expanded')).toBe('false');
+        expect(headerButton().getAttribute('aria-label')).toBe('Release 1.4.0, 4 of 6 done');
+        expect(container.querySelector('[role="grid"]')).toBeNull();
+        expect(button('Open Release 1.4.0')).toBeUndefined();
+        expect(container.textContent).not.toContain('4 of 6 done');
+        expect(container.querySelector('[role="group"][aria-label="4 of 6 done"]')).not.toBeNull();
+        expect(segments().map(segment => segment.dataset.status)).toEqual([
+            'completed',
+            'completed',
+            'completed',
+            'completed',
+            'in_progress',
+            'pending',
+        ]);
+        // The header does not spin.
+        expect(headerButton().querySelector('[role="status"]')).toBeNull();
+
+        // Clicking a progress segment expands the card and reveals the site link and job rows.
+        await press(segments()[0]);
+        expect(headerButton().getAttribute('aria-expanded')).toBe('true');
         expect(container.textContent).toContain('Build the app');
         expect(container.textContent).toContain('After macos');
-        // The jobs spin, the header does not.
-        expect(container.querySelector('button[aria-expanded] [role="status"]')).toBeNull();
         expect(container.querySelector('[role="row"] [role="status"]')).not.toBeNull();
         expect(button('Fix with the agent')).toBeUndefined();
         expect(button('Re-run failed')).toBeUndefined();
@@ -98,7 +119,20 @@ describe('CiRuns', () => {
         expect(open).toHaveBeenCalledWith('https://github.com/example/car-rental/actions/runs/1');
     });
 
-    it('says why a run failed, and asks the agent to fix it with what the log said', async () => {
+    it('omits After merge / After push labels from the chat card both collapsed and expanded', async () => {
+        await draw('c-3');
+
+        expect(headerButton().getAttribute('aria-expanded')).toBe('false');
+        expect(container.textContent).not.toContain('After merge');
+        expect(container.textContent).not.toContain('After push');
+
+        await press(headerButton());
+        expect(headerButton().getAttribute('aria-expanded')).toBe('true');
+        expect(container.textContent).not.toContain('After merge');
+        expect(container.textContent).not.toContain('After push');
+    });
+
+    it('starts collapsed on failure, shows failure details when expanded, and collapses after Fix with the agent', async () => {
         const send = vi.fn();
         await draw(FAILED_CHAT);
         vi.spyOn(root, 'command').mockImplementation(async input => {
@@ -106,7 +140,16 @@ describe('CiRuns', () => {
             return { ok: true } as never;
         });
 
-        expect(container.textContent).toContain('1 of 4 failed');
+        expect(headerButton().getAttribute('aria-expanded')).toBe('false');
+        expect(container.querySelector('[role="group"][aria-label="1 of 4 failed"]')).not.toBeNull();
+        expect(segments().map(segment => segment.dataset.status)).toEqual([
+            'completed',
+            'failed',
+            'completed',
+            'skipped',
+        ]);
+
+        await press(headerButton());
         expect(container.textContent).toContain('expected 119.99 to be 120');
 
         await press(button('Fix with the agent'));
@@ -115,18 +158,21 @@ describe('CiRuns', () => {
         expect(message.text).toContain('https://github.com/example/car-rental/pull/42');
         expect(message.text).toContain('- **unit-tests**: Run the tests');
         expect(message.text).toContain('expected 119.99 to be 120');
+        expect(headerButton().getAttribute('aria-expanded')).toBe('false');
     });
 
-    it('starts the failed jobs again and shows them as they go on', async () => {
+    it('starts the failed jobs again and updates the progress segments as they go on', async () => {
         await draw(FAILED_CHAT);
+        await press(headerButton());
         await press(button('Re-run failed'));
 
-        expect(container.textContent).toContain('3 of 4 done');
+        expect(container.querySelector('[role="group"][aria-label="3 of 4 done"]')).not.toBeNull();
         expect(button('Re-run failed')).toBeUndefined();
     });
 
     it('says when they could not be started', async () => {
         await draw(FAILED_CHAT, { rerunChatCi: async () => Promise.reject(new Error('no')) });
+        await press(headerButton());
         await press(button('Re-run failed'));
 
         expect(toast.error).toHaveBeenCalledOnce();
@@ -135,14 +181,16 @@ describe('CiRuns', () => {
 
     it('offers nothing in a chat that takes no messages', async () => {
         await draw(FAILED_CHAT, {}, false);
+        await press(headerButton());
 
-        expect(container.textContent).toContain('1 of 4 failed');
+        expect(container.querySelector('[role="group"][aria-label="1 of 4 failed"]')).not.toBeNull();
         expect(button('Fix with the agent')).toBeUndefined();
         expect(button('Re-run failed')).toBeUndefined();
     });
 
     it('stays as the person left it when the chat is opened again, and says which jobs are open', async () => {
         await draw(FAILED_CHAT);
+        await press(headerButton());
         const row = () => container.querySelector<HTMLElement>('[role="row"][aria-label^="unit-tests"]')!;
         expect(row().getAttribute('aria-expanded')).toBe('false');
         await press(row());
@@ -152,27 +200,83 @@ describe('CiRuns', () => {
         act(() => reactRoot.unmount());
         reactRoot = createRoot(container);
         await draw(FAILED_CHAT);
+        expect(headerButton().getAttribute('aria-expanded')).toBe('true');
         expect(row().getAttribute('aria-expanded')).toBe('true');
     });
 
-    it('closes when the run passes, unless somebody is in it', async () => {
+    it('auto-collapses an expanded card when the user sends a new message or queues one, but not on automated notices', async () => {
+        await draw(FIXTURE_LAST_RUN_CHAT_ID);
+        const chat = root.selectedProject!.chats.get(FIXTURE_LAST_RUN_CHAT_ID)!;
+        const stream = root.streams.of(chat.orchestratorRunId!);
+        await stream.load();
+
+        await press(headerButton());
+        expect(headerButton().getAttribute('aria-expanded')).toBe('true');
+
+        // An automated thread notice must not collapse a card the person opened.
+        await act(async () => {
+            root.streams.applyItem({
+                id: 'notice-1',
+                runId: stream.runId,
+                seq: 900,
+                at: Date.now(),
+                body: { kind: 'user', text: 'Done', from: { kind: 'thread', chatId: 'c-other', title: 'Helper' } },
+            });
+        });
+        await settle();
+        expect(headerButton().getAttribute('aria-expanded')).toBe('true');
+
+        // A live user-authored message auto-collapses the card.
+        await act(async () => {
+            root.streams.applyItem({
+                id: 'user-new-1',
+                runId: stream.runId,
+                seq: 901,
+                at: Date.now(),
+                body: { kind: 'user', text: 'Continue with the next step' },
+            });
+        });
+        await settle();
+        expect(headerButton().getAttribute('aria-expanded')).toBe('false');
+
+        // Re-expanding and queuing a message while busy also auto-collapses the card.
+        await press(headerButton());
+        expect(headerButton().getAttribute('aria-expanded')).toBe('true');
+        await act(async () => {
+            runInAction(() => {
+                root.selectedProject!.chats.set(chat.id, {
+                    ...chat,
+                    queue: [
+                        {
+                            id: 'q-1',
+                            mode: 'queue',
+                            text: 'Queued follow-up',
+                            content: 'Queued follow-up',
+                            createdAt: Date.now(),
+                        },
+                    ],
+                });
+            });
+        });
+        await settle();
+        expect(headerButton().getAttribute('aria-expanded')).toBe('false');
+    });
+
+    it('keeps an explicitly opened card open when the run passes, and collapses when closed', async () => {
         const [ci] = fixtureCiRuns(Date.now());
         const show = (id: string, state: CiState) =>
             act(async () => reactRoot.render(<CiRunCard run={{ ...ci!, id, state }} />));
         const jobs = () => container.querySelector('[role="grid"]');
 
-        await show('left', 'running');
-        await show('left', 'passed');
-        await vi.waitFor(() => expect(jobs()).toBeNull());
+        await show('kept-closed', 'running');
+        expect(jobs()).toBeNull();
 
-        act(() => reactRoot.unmount());
-        reactRoot = createRoot(container);
-        await show('read', 'running');
-        const row = container.querySelector<HTMLElement>('[role="row"]')!;
-        await act(async () => row.focus());
-        await show('read', 'passed');
+        await press(headerButton());
+        expect(jobs()).not.toBeNull();
+
+        await show('kept-closed', 'passed');
         await settle();
-        expect(jobs()?.contains(document.activeElement)).toBe(true);
+        expect(jobs()).not.toBeNull();
     });
 
     it('says plainly that a run without jobs goes on or failed', async () => {
