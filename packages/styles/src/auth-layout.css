@@ -76,6 +76,24 @@
     color: var(--color-secondary-muted-text);
 }
 
+/* Between two ways to go on: a word with a line on each side. */
+.auth-divider {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-12);
+    font-size: var(--text-xl);
+    line-height: var(--leading-xl);
+    color: var(--color-secondary-muted-text);
+}
+
+.auth-divider::before,
+.auth-divider::after {
+    content: '';
+    height: 1px;
+    flex: 1;
+    background: var(--color-surface-border);
+}
+
 .auth-presentation {
     --dot-field-figure: var(--auth-figure, var(--color-primary-300));
     position: fixed;
