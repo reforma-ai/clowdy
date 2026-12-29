@@ -2373,6 +2373,7 @@
     "desktop_settings_about_dev_revision": "Dev {revision}",
     "desktop_settings_about_development_build": "Сборка для разработки",
     "desktop_settings_about_updates_unavailable": "Для этой сборки проверка обновлений недоступна",
+    "desktop_settings_about_reading_version": "Узнаём версию…",
     "desktop_settings_about_daemon": "Фоновая служба",
     "desktop_settings_database_size_failed": "Не удалось узнать размер базы данных",
     "desktop_settings_database_size_pending": "Определение размера базы данных",

@@ -2311,6 +2311,7 @@
     "desktop_settings_about_dev_revision": "Dev {revision}",
     "desktop_settings_about_development_build": "Compilación de desarrollo",
     "desktop_settings_about_updates_unavailable": "Esta compilación no admite la búsqueda de actualizaciones",
+    "desktop_settings_about_reading_version": "Leyendo la versión…",
     "desktop_settings_about_daemon": "Servicio en segundo plano",
     "desktop_settings_database_size_failed": "No se pudo consultar el tamaño de la base de datos",
     "desktop_settings_database_size_pending": "Consultando el tamaño de la base de datos",

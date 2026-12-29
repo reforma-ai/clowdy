@@ -156,11 +156,11 @@ describe('AboutPage', () => {
         expect(daemon()).toBe('Bundle 249');
     });
 
-    it('says it is checking until the daemon answers', async () => {
+    it('says it reads the version until the daemon answers, and not that it checks for updates', async () => {
         vi.spyOn(transport, 'getHealth').mockReturnValue(new Promise(() => undefined));
         await draw();
 
-        expect(daemon()).toBe('Checking…');
+        expect(daemon()).toBe('Reading version…');
     });
 
     it('shows the versions of the app and says nothing of updates when none waits', async () => {

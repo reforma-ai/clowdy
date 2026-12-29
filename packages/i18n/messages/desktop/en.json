@@ -2318,6 +2318,7 @@
     "desktop_settings_about_dev_revision": "Dev {revision}",
     "desktop_settings_about_development_build": "Development build",
     "desktop_settings_about_updates_unavailable": "Update checks are unavailable for this build",
+    "desktop_settings_about_reading_version": "Reading version…",
     "desktop_settings_about_daemon": "Background service",
     "desktop_settings_database_size_failed": "Couldn't read the size of the database",
     "desktop_settings_database_size_pending": "Reading the size of the database",
