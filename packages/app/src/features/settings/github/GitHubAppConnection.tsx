@@ -9,6 +9,7 @@ import { Github } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { LinkButton } from '../../../shared/LinkButton';
 import { watchGitHubChanges } from '../../../shared/watchGitHubChanges';
 import { gitAvatarsOf } from '../../changes/gitAvatars';
 import { SignInPlate, SignInStatus } from '../providers/Account';
@@ -136,16 +137,16 @@ export const GitHubAppConnection = observer(function GitHubAppConnection({
             )}
             {status.connected && !compact && (
                 <>
-                    <Button
+                    <LinkButton
                         size={settings ? 'sm' : 'xs'}
-                        variant="bordered"
+                        icon={<Github size={14} aria-hidden="true" />}
                         href={status.installUrl}
                         aria-label={m.desktop_settings_github_app_access()}
                     >
                         {settings
                             ? m.desktop_settings_github_app_access_short()
                             : m.desktop_settings_github_app_access()}
-                    </Button>
+                    </LinkButton>
                     <Button
                         size={settings ? 'sm' : 'xs'}
                         variant={settings ? 'bordered' : 'ghost'}

@@ -40,7 +40,7 @@
     flex-shrink: 0;
 }
 
-.checkUpdates {
+.headerLink {
     display: inline-flex;
     align-items: center;
 }

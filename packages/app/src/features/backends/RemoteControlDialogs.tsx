@@ -665,8 +665,6 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                         {m.desktop_pairing_guide_linux_step_pair()}
                                                     </Text>
                                                     <Button
-                                                        variant="filling"
-                                                        color="secondary"
                                                         size="xs"
                                                         isPending={creatingDirect}
                                                         onPress={() => void generateDirect()}

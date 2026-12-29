@@ -6,15 +6,14 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { GITHUB_URL, LICENSE_URL, LICENSES_URL, RELEASES_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowUpRight } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { useEffect, useState } from 'react';
 
 import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
+import { LinkButton } from '../../shared/LinkButton';
 import { useUpdateStatus } from '../../shared/useUpdateStatus';
 import { useRootStore } from '../../stores';
 
-import type { ReactNode } from 'react';
 import type { UpdateStatus } from '../../bridge/bridge';
 import type { Transport } from '../../daemon/transport';
 
@@ -28,7 +27,7 @@ export function AboutPage() {
                         title={m.desktop_settings_copy_repository()}
                         description={m.desktop_settings_extra_source_code_issues_and_stars()}
                     >
-                        <LinkButton href={GITHUB_URL} icon={<Github size={14} />}>
+                        <LinkButton href={GITHUB_URL} icon={<Github size={14} aria-hidden="true" />}>
                             {m.desktop_settings_about_open_github()}
                         </LinkButton>
                     </SettingsLayout.Row>
@@ -66,24 +65,6 @@ export function AboutPage() {
     );
 }
 
-/** A button that opens an address in the browser. */
-function LinkButton({
-    href,
-    icon = <ArrowUpRight />,
-    children,
-}: {
-    href: string;
-    icon?: ReactNode;
-    children: ReactNode;
-}) {
-    return (
-        <Button variant="filling" color="secondary" size="sm" href={href} target="_blank" rel="noreferrer">
-            {icon}
-            {children}
-        </Button>
-    );
-}
-
 /** What a host's daemon said about itself: not yet, its version, or that it did not answer. */
 type Reading = { status: 'checking' } | { status: 'read'; version: string } | { status: 'failed' };
 
@@ -113,8 +94,6 @@ function UpdatesSection() {
             action={
                 checkForUpdates && (
                     <Button
-                        variant="filling"
-                        color="secondary"
                         size="sm"
                         isPending={checking}
                         isDisabled={!update?.canCheck}
@@ -177,12 +156,7 @@ function UpdatesSection() {
                         title={m.desktop_settings_copy_update_ready()}
                         description={m.desktop_settings_extra_starts_the_next_time_clowdy_opens()}
                     >
-                        <Button
-                            variant="filling"
-                            color="secondary"
-                            size="sm"
-                            onPress={() => void window.desktop?.restartToUpdate()}
-                        >
+                        <Button size="sm" onPress={() => void window.desktop?.restartToUpdate()}>
                             {m.desktop_settings_about_restart()}
                         </Button>
                     </SettingsLayout.Row>
@@ -192,12 +166,7 @@ function UpdatesSection() {
                         title={m.desktop_settings_copy_daemon_update()}
                         description={m.desktop_settings_extra_waits_for_the_agent_runs_to_finish_restarting_now_stops_them_and_they_continue_when_you_send_a_message()}
                     >
-                        <Button
-                            variant="filling"
-                            color="secondary"
-                            size="sm"
-                            onPress={() => void window.desktop?.replaceDaemon()}
-                        >
+                        <Button size="sm" onPress={() => void window.desktop?.replaceDaemon()}>
                             {m.desktop_settings_about_restart_now()}
                         </Button>
                     </SettingsLayout.Row>

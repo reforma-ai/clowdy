@@ -55,7 +55,7 @@ function ModelAction({ state }: { state: SpeechState }) {
             );
         case 'downloading':
             return (
-                <Button variant="filling" color="secondary" size="sm" onPress={() => dictation.cancelInstall()}>
+                <Button size="sm" onPress={() => dictation.cancelInstall()}>
                     {m.desktop_settings_dictation_cancel()}
                 </Button>
             );

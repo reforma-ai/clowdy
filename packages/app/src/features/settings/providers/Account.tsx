@@ -177,8 +177,8 @@ export function SignInPlate({ session, site, paste, footer, divided = true, acti
                     if (code) copyWithFeedback(code, () => {});
                 }}
             >
-                {site ? m.desktop_open_name({ name: site }) : m.desktop_settings_account_open_page()}
                 <ArrowUpRight aria-hidden />
+                {site ? m.desktop_open_name({ name: site }) : m.desktop_settings_account_open_page()}
             </Button>
         ) : (
             <CopyLinkButton url={url} />

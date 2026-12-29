@@ -6,10 +6,11 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { AttentionCircle } from '@clowdy/icons/14';
+import { ArrowUpRight, AttentionCircle } from '@clowdy/icons/14';
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 import { useState } from 'react';
 
+import { LinkButton } from '../../../shared/LinkButton';
 import { useTerminalsStore } from '../../terminal/useTerminalsStore';
 import {
     AccountLine,
@@ -122,7 +123,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                             (agent.release?.state === 'unknown' ||
                                 agent.release?.state === 'current' ||
                                 agent.release?.state === 'checking') && (
-                                <Text as="span" variant="xs" color="secondary" className={styles.checkUpdates}>
+                                <Text as="span" variant="xs" color="secondary" className={styles.headerLink}>
                                     <Button
                                         variant="inline"
                                         isPending={rescanning || agent.release?.state === 'checking'}
@@ -152,7 +153,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                             </Text>
                         ) : showUpdates && agent.release?.state === 'available' && !agent.canUpdate ? (
                             agent.updateGuide ? (
-                                <Text as="span" variant="xs">
+                                <Text as="span" variant="xs" className={styles.headerLink}>
                                     <Tooltip
                                         content={m.desktop_settings_provider_version({
                                             version: agent.release.latestVersion,
@@ -165,6 +166,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                             target="_blank"
                                             rel="noreferrer"
                                         >
+                                            <ArrowUpRight aria-hidden="true" />
                                             {m.desktop_settings_provider_update_instructions()}
                                         </Button>
                                     </Tooltip>
@@ -210,15 +212,9 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                             agent.updateGuide &&
                             !agent.canUpdate &&
                             (!agent.release || agent.release.state === 'unknown') && (
-                                <Button
-                                    variant="bordered"
-                                    size="sm"
-                                    href={agent.updateGuide}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                >
+                                <LinkButton href={agent.updateGuide}>
                                     {m.desktop_settings_provider_update_instructions()}
-                                </Button>
+                                </LinkButton>
                             )}
                         <SignInAction agent={agent} commands={commands} />
                     </SettingsLayout.RowActions>

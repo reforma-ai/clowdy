@@ -153,8 +153,6 @@ export function DatabaseMaintenanceRow() {
             description={descriptionOf(info, failure)}
         >
             <Button
-                variant="filling"
-                color="secondary"
                 size="sm"
                 isDisabled={(!info && !failure) || unsupported || busy || (info?.activeRuns ?? 0) > 0}
                 aria-busy={busy || undefined}

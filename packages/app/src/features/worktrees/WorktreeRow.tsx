@@ -328,12 +328,7 @@ export function WorktreeGroup({
         [scrollToFolder]
     );
     const setupAction = onSetup && (
-        <Button
-            variant="filling"
-            size="sm"
-            aria-label={m.desktop_worktree_settings_named({ name: group.name })}
-            onPress={onSetup}
-        >
+        <Button size="sm" aria-label={m.desktop_worktree_settings_named({ name: group.name })} onPress={onSetup}>
             <Settings aria-hidden="true" />
             {m.desktop_worktree_settings_open()}
         </Button>

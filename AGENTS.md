@@ -18,6 +18,8 @@ UI text that is a phrase or a single sentence ends without a period: a label, de
 
 Use natural phrases and separate independent metadata with layout or ordinary punctuation. Avoid decorative middle dots in product copy. A primary action names the requested operation. Automatic follow-up actions such as Sync are described in settings and when they are running or fail.
 
+In Settings, a button that opens the browser is the shared `LinkButton` (no plate, with the arrow or the site's logo), and a button that acts inside the app is `filled`, never a text-only `filling` (`DESIGN.md`, Buttons).
+
 Ongoing work in a toast uses `toast.progress`. The title shimmers when progress is unknown. Supply a total and report completed units to show a horizontal bar for measured work, such as removing a set of worktrees. A state that lasts and has no end to measure, such as a device that is reconnecting, uses `toast.status`, which has the one spinner.
 
 Interactive list rows must use the shared `@clowdy/components/List` components: `Menu`/`MenuItem`, `ListBox`/`ListBoxItem`, or `GridList`/`GridListItem`, as appropriate. Keep the shared sliding hover and keyboard highlight across rows and groups; do not replace list items with standalone buttons, hand-built rows, or separate hover backgrounds. If a list needs behavior the components lack, extend the shared components instead of building a parallel list.

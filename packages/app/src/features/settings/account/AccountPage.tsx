@@ -12,6 +12,7 @@ import { Devices, Laptop, Mobile, Tablet } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
+import { LinkButton } from '../../../shared/LinkButton';
 import { useRootStore } from '../../../stores';
 import { ClientTrustNotice } from '../../backends/ClientTrustNotice';
 import { describeClientAgent } from '../../backends/clientDevice';
@@ -497,12 +498,7 @@ function SecuritySection({
                         title="Password & sign-in methods"
                         description="Change your email, password, or linked accounts in your browser"
                     >
-                        <Button
-                            size="sm"
-                            onPress={() => window.open(externalAccountUrl, '_blank', 'noopener,noreferrer')}
-                        >
-                            Manage in browser
-                        </Button>
+                        <LinkButton href={externalAccountUrl}>Manage in browser</LinkButton>
                     </SettingsLayout.Row>
                 )}
             </SettingsLayout.Card>
