@@ -31,3 +31,8 @@
     flex-wrap: wrap;
     gap: var(--spacing-xs);
 }
+
+/* The action beside the folder's pill, with the inset of the pills (`ChipTrigger`). */
+.setup {
+    padding-inline: var(--spacing-8);
+}
