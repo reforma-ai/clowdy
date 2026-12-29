@@ -117,6 +117,7 @@ import type {
     ProjectUiOrder,
     ProjectUiOrderInput,
     RootSnapshot,
+    RunId,
     WorkerBackendLink,
     WorkerSpaceFolderAttachRequest,
     WorkerSpaceFolderPlaceRequest,
@@ -208,6 +209,12 @@ function syncedFolders(
         signature: `${link?.backendId}:${link?.spaceId}:${folders.map(folder => `${folder.id}:${folder.path}`).join('|')}`,
     };
 }
+
+const ACTIVE_ENROLLED_CONNECTION_STATUSES = new Set<BackendConnection['status']>([
+    'connected',
+    'unreachable',
+    'starting',
+]);
 
 function isConnectivityMessage(message: string): boolean {
     return (
@@ -1953,6 +1960,68 @@ export class RootStore {
                 { fireImmediately: true, equals: sameStructure }
             )
         );
+        let previousConnectionAccounts = new Map<string, string>();
+        let previousActiveConnections = new Set<string>();
+        this.#disposeCallbacks.add(
+            reaction(
+                () => {
+                    const backends = this.#backends;
+                    if (!backends) return null;
+                    return [
+                        backends.loaded,
+                        backends.connections.map(
+                            connection =>
+                                [
+                                    connection.id,
+                                    connection.status,
+                                    connection.backendId && connection.user?.id
+                                        ? `${connection.backendId}:${connection.user.id}`
+                                        : '',
+                                ] as const
+                        ),
+                    ] as const;
+                },
+                snapshot => {
+                    if (!snapshot) return;
+                    const [loaded, connections] = snapshot;
+                    const activeConnections = new Set<string>();
+                    const nextAccounts = new Map<string, string>();
+                    const dropped = new Set<string>();
+                    for (const [id, status, account] of connections) {
+                        if (!ACTIVE_ENROLLED_CONNECTION_STATUSES.has(status)) {
+                            dropped.add(id);
+                            continue;
+                        }
+                        activeConnections.add(id);
+                        const before = previousConnectionAccounts.get(id);
+                        if (before && account && before !== account) dropped.add(id);
+                        if (account) nextAccounts.set(id, account);
+                        else if (before) nextAccounts.set(id, before);
+                    }
+                    if (loaded) {
+                        for (const id of previousActiveConnections) {
+                            if (!activeConnections.has(id)) dropped.add(id);
+                        }
+                        for (const peer of this.enrolled.values()) {
+                            if (!activeConnections.has(peer.connectionId)) dropped.add(peer.connectionId);
+                        }
+                        for (const entry of this.daemons.entries.values()) {
+                            if (
+                                entry.kind === 'enrolled' &&
+                                entry.connectionId &&
+                                !activeConnections.has(entry.connectionId)
+                            ) {
+                                dropped.add(entry.connectionId);
+                            }
+                        }
+                    }
+                    previousActiveConnections = activeConnections;
+                    previousConnectionAccounts = nextAccounts;
+                    for (const connectionId of dropped) this.#dropConnectionPeers(connectionId);
+                },
+                { fireImmediately: true, equals: sameStructure }
+            )
+        );
         // The model starts the selected conversation before secondary reads, including when no ChatView is mounted yet.
         this.#disposeCallbacks.add(
             reaction(
@@ -2432,7 +2501,12 @@ export class RootStore {
         if (this.remoteDevicesPaused) return;
         const pending = this.pendingSelection;
         if (!pending) return;
-        this.daemons.applyWorkspaceStatus({ daemonId: pending.daemonId, status: 'connecting' });
+        const parsed = parseEnrolledDaemonId(pending.daemonId);
+        if (parsed && this.#isConnectionGone(parsed.connectionId)) {
+            if (!this.cloudOnly) this.clearPendingSelection();
+            return;
+        }
+        this.applyWorkspaceStatus({ daemonId: pending.daemonId, status: 'connecting' });
         await this.#restorePendingEnrolledSelection(pending);
     }
 
@@ -2474,6 +2548,16 @@ export class RootStore {
         // A window without this computer has nothing to open: the choice is for the one that loads next.
         this.allowLocalWorkspace = !this.cloudOnly;
         writeStored(this.#storage, CONTINUE_WITHOUT_ACCOUNT_KEY, true);
+        const gone = new Set<string>();
+        for (const peer of this.enrolled.values()) {
+            if (this.#isConnectionGone(peer.connectionId)) gone.add(peer.connectionId);
+        }
+        for (const entry of this.daemons.entries.values()) {
+            if (entry.kind === 'enrolled' && entry.connectionId && this.#isConnectionGone(entry.connectionId)) {
+                gone.add(entry.connectionId);
+            }
+        }
+        for (const connectionId of gone) this.#dropConnectionPeers(connectionId);
     }
 
     /** Maps a daemon-local project ID to its Space/sidebar UI project ID when represented inside a Space. `peers` are the devices that may have it. */
@@ -2977,16 +3061,84 @@ export class RootStore {
         return m.desktop_connections_remote_device();
     }
 
-    /** A remembered device that is no longer in its backend's successfully read machine list. */
+    /** A remembered device that is no longer in its backend's successfully read machine list, or whose backend connection is signed out or gone. */
     isRemovedDevice(daemonId: string): boolean {
         const status = this.daemons.entryOf(daemonId)?.status;
         if (status === 'connected' || status === 'connecting') return false;
         const parsed = parseEnrolledDaemonId(daemonId);
-        const directory = parsed && this.#backends?.directories.get(parsed.connectionId);
+        if (!parsed) return false;
+        if (this.#isConnectionGone(parsed.connectionId)) return true;
+        const directory = this.#backends?.directories.get(parsed.connectionId);
         // A failed read leaves an empty or old list: only a list the cloud did give can say the device is gone.
         return Boolean(
-            parsed && directory && !directory.machinesError && !directory.machines.some(m => m.id === parsed.machineId)
+            directory && !directory.machinesError && !directory.machines.some(m => m.id === parsed.machineId)
         );
+    }
+
+    #isConnectionGone(connectionId: string): boolean {
+        const backends = this.#backends;
+        if (!backends) return false;
+        const connection = backends.connectionOf(connectionId);
+        if (!connection) return backends.loaded;
+        return !ACTIVE_ENROLLED_CONNECTION_STATUSES.has(connection.status);
+    }
+
+    #dropConnectionPeers(connectionId: string): void {
+        const matchesDaemon = (daemonId: string | null | undefined): boolean =>
+            Boolean(daemonId && parseEnrolledDaemonId(daemonId)?.connectionId === connectionId);
+        const peers = [...this.enrolled.values()].filter(peer => peer.connectionId === connectionId);
+        const hasEntries = [...this.daemons.entries.values()].some(
+            entry => entry.kind === 'enrolled' && entry.connectionId === connectionId
+        );
+        const hasPending =
+            matchesDaemon(this.pendingSelection?.daemonId) ||
+            matchesDaemon(this.ui.settingsDaemonId) ||
+            [...this.#openingEnrolledTokens.keys()].some(matchesDaemon) ||
+            [...this.#restoringPendingTokens.keys()].some(matchesDaemon) ||
+            [...this.#enrolledEnsuring.keys()].some(matchesDaemon) ||
+            [...this.#pendingSpaceEnsure.keys()].some(matchesDaemon);
+
+        runInAction(() => {
+            const ownsSelection = (chatId: ChatId | null, runId: RunId | null): boolean => {
+                if (chatId !== null) {
+                    if (this.#chatDaemons.of(chatId).some(matchesDaemon)) return true;
+                    if (peers.some(peer => [...peer.states.values()].some(state => state.chats.has(chatId))))
+                        return true;
+                }
+                if (runId !== null) {
+                    if (this.#runDaemons.of(runId).some(matchesDaemon)) return true;
+                    if (peers.some(peer => [...peer.states.values()].some(state => state.runs.has(runId)))) return true;
+                }
+                return false;
+            };
+            this.ui.clearDaemonSelections(matchesDaemon, ownsSelection);
+            if (matchesDaemon(this.ui.settingsDaemonId)) {
+                this.ui.setSettingsDaemonId(this.daemons.primaryId);
+            }
+            if (matchesDaemon(this.pendingSelection?.daemonId)) {
+                this.clearPendingSelection();
+            }
+
+            if (peers.length === 0 && !hasEntries && !hasPending) return;
+
+            for (const peer of peers) {
+                this.#disposePeer(peer);
+                this.enrolled.delete(peer.daemonId);
+            }
+            this.daemons.dropConnection(connectionId);
+            for (const key of [...this.#openingEnrolledTokens.keys()]) {
+                if (matchesDaemon(key)) this.#openingEnrolledTokens.delete(key);
+            }
+            for (const key of [...this.#restoringPendingTokens.keys()]) {
+                if (matchesDaemon(key)) this.#restoringPendingTokens.delete(key);
+            }
+            for (const key of [...this.#enrolledEnsuring.keys()]) {
+                if (matchesDaemon(key)) this.#enrolledEnsuring.delete(key);
+            }
+            for (const key of [...this.#pendingSpaceEnsure.keys()]) {
+                if (matchesDaemon(key)) this.#pendingSpaceEnsure.delete(key);
+            }
+        });
     }
 
     /** The operating system of a daemon's device, and its Linux distribution, as far as they are known. */
@@ -4397,6 +4549,7 @@ export class RootStore {
         folderIds?: readonly string[];
     }): Promise<EnsuredSpace> {
         if (this.remoteDevicesPaused) return Promise.reject(new Error(m.desktop_connections_remote_devices_paused()));
+        if (this.#isConnectionGone(connectionId)) return Promise.reject(new Error('Connection is signed out'));
         const revision = this.#remoteDevicesRevision;
         const daemonId = enrolledDaemonId(connectionId, machineId);
         const normalizedFolderIds = folderIds?.length ? [...new Set(folderIds)].sort() : undefined;
@@ -4437,12 +4590,12 @@ export class RootStore {
                     throw new Error(m.desktop_connections_remote_devices_paused());
                 return { peer, project, state, folders: ensured.folders ?? [] };
             } catch (error) {
-                if (revision !== this.#remoteDevicesRevision) throw error;
+                if (revision !== this.#remoteDevicesRevision || this.#isConnectionGone(connectionId)) throw error;
                 const message = error instanceof Error ? error.message : 'This remote machine is unavailable';
                 if (ensureSucceeded || isMachineConnectivityError(error)) {
                     const status = this.daemons.entryOf(daemonId)?.status;
                     if (status !== 'revoked' && status !== 'failed') {
-                        this.daemons.applyWorkspaceStatus({ daemonId, status: 'offline', error: message });
+                        this.applyWorkspaceStatus({ daemonId, status: 'offline', error: message });
                     }
                 } else if (this.daemons.entryOf(daemonId)?.status === 'connecting') {
                     // The machine responded with a Space-level provisioning error (e.g. git clone failure), so re-probe its actual connectivity instead of marking it offline.
@@ -4465,7 +4618,7 @@ export class RootStore {
         const parsed = parseEnrolledDaemonId(daemonId);
         const connectionId = session?.connectionId ?? parsed?.connectionId;
         const machineId = session?.machineId ?? parsed?.machineId;
-        if (!connectionId || !machineId) return;
+        if (!connectionId || !machineId || this.#isConnectionGone(connectionId)) return;
         const space = uiProjectId ? this.spaceForUiProject(uiProjectId) : undefined;
         const backendId =
             session?.backendId ??
@@ -4488,7 +4641,7 @@ export class RootStore {
         }
         // A device that answers stays open: only what it lacks is made.
         const isOpen = session?.phase === 'ready' && this.daemons.entryOf(daemonId)?.status === 'connected';
-        if (!isOpen) this.daemons.applyWorkspaceStatus({ daemonId, status: 'connecting' });
+        if (!isOpen) this.applyWorkspaceStatus({ daemonId, status: 'connecting' });
         try {
             const peer = await this.openEnrolledDaemon({ connectionId, machineId, backendId: backendId ?? undefined });
             if (revision !== this.#remoteDevicesRevision) return;
@@ -4546,6 +4699,7 @@ export class RootStore {
         backendId?: string;
     }): Promise<EnrolledDaemonSession> {
         if (this.remoteDevicesPaused) throw new Error(m.desktop_connections_remote_devices_paused());
+        if (this.#isConnectionGone(connectionId)) throw new Error('Connection is signed out');
         const assertEnabled = () => {
             if (
                 this.#backends?.directories.get(connectionId)?.machines.find(machine => machine.id === machineId)
@@ -4580,6 +4734,10 @@ export class RootStore {
             }
             if (revision !== this.#remoteDevicesRevision)
                 throw new Error(m.desktop_connections_remote_devices_paused());
+            if (this.#isConnectionGone(connectionId)) {
+                this.#dropConnectionPeers(connectionId);
+                throw new Error('Connection is signed out');
+            }
             if (!this.daemons.entries.has(entry.daemonId)) throw new Error('This device was closed');
             const existing = this.enrolled.get(entry.daemonId);
             if (existing && existing.phase === 'ready' && existing.transport === entry.transport) return existing;
@@ -4602,10 +4760,20 @@ export class RootStore {
             const resuming = existing && !replaced ? this.#resumePeer(existing) : undefined;
             if (existing && resuming) {
                 await resuming;
+                if (
+                    this.enrolled.get(existing.daemonId) !== existing ||
+                    this.daemons.entryOf(existing.daemonId)?.transport !== existing.transport
+                )
+                    throw new Error('The remote device connection changed');
                 return existing;
             }
             if (existing instanceof DaemonSession && !replaced && existing.reloadPromise) {
                 await existing.reloadPromise;
+                if (
+                    this.enrolled.get(existing.daemonId) !== existing ||
+                    this.daemons.entryOf(existing.daemonId)?.transport !== existing.transport
+                )
+                    throw new Error('The remote device connection changed');
                 return existing;
             }
             if (existing && replaced) this.#disposePeer(existing);
@@ -4649,6 +4817,15 @@ export class RootStore {
             const ready = peer;
             if (revision !== this.#remoteDevicesRevision)
                 throw new Error(m.desktop_connections_remote_devices_paused());
+            if (this.#isConnectionGone(connectionId)) {
+                this.#dropConnectionPeers(connectionId);
+                throw new Error('Connection is signed out');
+            }
+            if (
+                this.enrolled.get(peer.daemonId) !== peer ||
+                this.daemons.entryOf(peer.daemonId)?.transport !== peer.transport
+            )
+                throw new Error('The remote device connection changed');
             return ready;
         } finally {
             runInAction(() => {
@@ -4681,6 +4858,10 @@ export class RootStore {
             this.#excludeOwnMachine();
             if (this.disposed || this.pendingSelection?.daemonId !== pending.daemonId) return;
             const connection = backends?.connectionOf(parsed.connectionId);
+            if (this.#isConnectionGone(parsed.connectionId) && !this.cloudOnly) {
+                this.clearPendingSelection();
+                return;
+            }
             if (!connection || connection.status !== 'connected') {
                 this.daemons.applyWorkspaceStatus({
                     daemonId: pending.daemonId,
@@ -4706,6 +4887,11 @@ export class RootStore {
                     });
                 }
             } catch (error) {
+                if (this.disposed || this.pendingSelection?.daemonId !== pending.daemonId) return;
+                if (this.#isConnectionGone(parsed.connectionId)) {
+                    if (!this.cloudOnly) this.clearPendingSelection();
+                    return;
+                }
                 this.daemons.applyWorkspaceStatus({
                     daemonId: pending.daemonId,
                     status: 'offline',
@@ -5183,6 +5369,8 @@ export class RootStore {
     /** Updates an enrolled workspace connection status (`open` | `connecting` | `revoked` | `closed`) without falling back to local. */
     applyWorkspaceStatus(payload: { daemonId: string; status: BackendWorkspaceStatus; error?: string }): void {
         if (this.remoteDevicesPaused) return;
+        const parsed = parseEnrolledDaemonId(payload.daemonId);
+        if (parsed && this.#isConnectionGone(parsed.connectionId)) return;
         const disabled = [...(this.#backends?.directories.entries() ?? [])].some(([connectionId, directory]) =>
             directory.machines.some(
                 machine =>

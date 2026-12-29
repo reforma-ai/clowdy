@@ -93,6 +93,7 @@ export class DaemonRegistry {
     readonly #unavailable = new Map<string, { message: string; transport: Transport }>();
     readonly #unavailableOwners = new WeakMap<Transport, string>();
     readonly #excluded = new Set<string>();
+    readonly #connectionRevisions = new Map<string, number>();
     #disposed = false;
     #enrolledPaused = false;
     #enrolledRevision = 0;
@@ -200,9 +201,14 @@ export class DaemonRegistry {
             throw new Error('Enrolled daemon transport bridge is unavailable');
         }
         const revision = this.#enrolledRevision;
+        const connectionRevision = this.#connectionRevisions.get(connectionId) ?? 0;
         const binding = await this.#ensureWorkspace({ connectionId, machineId });
         if (this.#disposed) throw new Error('DaemonRegistry is disposed');
-        if (revision !== this.#enrolledRevision) throw new Error('The remote device connection changed');
+        if (
+            revision !== this.#enrolledRevision ||
+            connectionRevision !== (this.#connectionRevisions.get(connectionId) ?? 0)
+        )
+            throw new Error('The remote device connection changed');
         const status = entryStatus(binding.status);
         const resolvedDaemonId = binding.daemonId || daemonId;
         if (this.#excluded.has(resolvedDaemonId)) throw new Error('This device is this computer');
@@ -251,6 +257,25 @@ export class DaemonRegistry {
             entry.transport.close?.();
             this.entries.delete(id);
             this.#unavailable.delete(id);
+        }
+    }
+
+    /** Closes and removes all enrolled entries belonging to `connectionId` (e.g. after sign-out, removal, or account switch). */
+    dropConnection(connectionId: string): void {
+        this.#connectionRevisions.set(connectionId, (this.#connectionRevisions.get(connectionId) ?? 0) + 1);
+        for (const key of [...this.#pending.keys()]) {
+            if (parseEnrolledDaemonId(key)?.connectionId === connectionId) this.#pending.delete(key);
+        }
+        runInAction(() => {
+            for (const [id, entry] of [...this.entries]) {
+                if (entry.kind !== 'enrolled' || entry.connectionId !== connectionId) continue;
+                entry.transport.close?.();
+                this.entries.delete(id);
+                this.#unavailable.delete(id);
+            }
+        });
+        for (const key of [...this.#unavailable.keys()]) {
+            if (parseEnrolledDaemonId(key)?.connectionId === connectionId) this.#unavailable.delete(key);
         }
     }
 
