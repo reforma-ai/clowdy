@@ -2,7 +2,9 @@ import { resolveSupportedLocale, setLocale } from '@clowdy/i18n';
 import { observable, runInAction } from 'mobx';
 
 import { isLocaleChoice, type LocaleChoice, type LocaleSnapshot } from './bridge/locale';
+import { followPreferences, preferenceWritten } from './stores/followedPreferences';
 
+const LOCALE_KEY = 'clowdy:locale';
 const choice = observable.box<LocaleChoice>('system');
 let revision = 0;
 let pending = 0;
@@ -18,9 +20,19 @@ function apply(
 }
 function remember(next: LocaleChoice): void {
     try {
-        localStorage.setItem('clowdy:locale', next);
+        const isChange = localStorage.getItem(LOCALE_KEY) !== next;
+        localStorage.setItem(LOCALE_KEY, next);
+        if (isChange) preferenceWritten(LOCALE_KEY);
     } catch {
         /* Session still works */
+    }
+}
+function readStoredLocale(): LocaleChoice | undefined {
+    try {
+        const value = localStorage.getItem(LOCALE_KEY);
+        return isLocaleChoice(value) ? value : undefined;
+    } catch {
+        return undefined;
     }
 }
 export function getLocaleChoice(): LocaleChoice {
@@ -44,13 +56,7 @@ export function setLocaleChoice(next: LocaleChoice): void {
     });
 }
 export async function initLocale(): Promise<void> {
-    let stored: LocaleChoice | undefined;
-    try {
-        const value = localStorage.getItem('clowdy:locale');
-        if (isLocaleChoice(value)) stored = value;
-    } catch {
-        /* Use system */
-    }
+    const stored = readStoredLocale();
     apply(stored ?? 'system');
     window.desktop?.onLocaleChange?.((snapshot: LocaleSnapshot) => {
         if (pending) return;
@@ -59,7 +65,7 @@ export async function initLocale(): Promise<void> {
         apply(snapshot.choice, snapshot.locale);
     });
     window.addEventListener('storage', event => {
-        if (event.key === 'clowdy:locale' && isLocaleChoice(event.newValue) && !pending) apply(event.newValue);
+        if (event.key === LOCALE_KEY && isLocaleChoice(event.newValue) && !pending) apply(event.newValue);
     });
     window.addEventListener('languagechange', () => {
         if (choice.get() === 'system') setLocaleChoice('system');
@@ -81,3 +87,9 @@ export async function initLocale(): Promise<void> {
         /* Optional bridge on older shells */
     }
 }
+
+// Every start writes the language in use, so a kept `system` may be no choice: it is not offered to an account that has none.
+followPreferences([LOCALE_KEY], () => setLocaleChoice(readStoredLocale() ?? 'system'), {
+    isText: true,
+    isOffered: value => value !== 'system',
+});

@@ -10,9 +10,9 @@ Ask what its right value depends on.
 
 | It depends on | Kept in | Settings |
 | --- | --- | --- |
-| The screen, the window or the hardware in front of the person | The app, `localStorage` | Panel widths, what is open or folded, the last chat and Space, swipe to reply, microphone, Open with apps, notifications, link destinations |
+| The screen, the window or the hardware in front of the person | The app, `localStorage` | Color theme, Space switcher, side rails (labels or compact), panel widths, what is open or folded, the last chat and Space, swipe to reply, microphone, Open with apps, notifications, link destinations |
 | The computer the agents run on | Its daemon | Agent paths, sign-in, environment, permissions, browser access, sleep mode, thread and workflow limits, skills, MCP servers, folder setup, text and image providers. Drafts, read marks and chat order also live here (`CLO-857`) |
-| The person | The account | Theme, language, side panel order, labels and behavior, Info blocks, Space switcher, mascot, composer and chat list display, Enter, recaps, idle context, new chat defaults, diff view, smart mode, hidden files in the tree, delegation roles, Autopilot profiles, worktree start, branch prefix, attribution, Sync after commit, archive retention |
+| The person | The account | Language, side panel order and behavior, Info blocks, mascot, composer and chat list display, Enter, recaps, idle context, new chat defaults, diff view, smart mode, hidden files in the tree, delegation roles, Autopilot profiles, worktree start, branch prefix, attribution, Sync after commit, archive retention |
 
 The order of Spaces was in the account before (`PUT /v1/space-order`).
 
@@ -26,6 +26,8 @@ The order of Spaces was in the account before (`PUT /v1/space-order`).
 - Permissions never travel. They are cut from Autopilot profiles before the account gets them, and a device keeps its own when it takes a profile.
 - In a Space linked to an account, a value nobody set on the backend is no policy: the daemon uses its own choice. Before, the backend's defaults replaced the choice made in Settings.
 - A backend without the route (404) leaves everything as it was: each device keeps its own.
+
+- The Theme section of Settings > Appearance (color theme, Space switcher, side rails) stays on each device, by the user's decision: a tablet, a phone and a computer look right in different ways.
 
 ## Stages
 

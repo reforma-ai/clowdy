@@ -107,7 +107,7 @@ Existing settings are classified as follows:
 | Scope | Settings |
 | --- | --- |
 | Device UI | Window and panel sizes, what is open, navigation, notifications and hardware choices stay in the app |
-| Personal preferences (`/v1/preferences`) | Theme, language, panel and list layout, chat and diff behavior, new chat defaults, and the agent and Git habits the app writes to each device: Autopilot profiles without permissions, delegation, worktree start, branch prefix, attribution, Sync after commit, archive retention |
+| Personal preferences (`/v1/preferences`) | Language, panel order and list layout, chat and diff behavior, new chat defaults, and the agent and Git habits the app writes to each device: Autopilot profiles without permissions, delegation, worktree start, branch prefix, attribution, Sync after commit, archive retention |
 | Team policy, Space override | Branch prefix, PR attribution, delegation roles/model pool preferences and archive retention |
 | Worker configuration | Physical paths, clone mappings, thread/process/concurrency limits, installed providers/models, agent configuration, provider quota observations and per-machine model selection |
 | Worker security | Browser enablement/site access, filesystem/tool permissions and local credential use remain worker-local |

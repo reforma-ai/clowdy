@@ -1,6 +1,7 @@
 import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { makeAutoObservable } from 'mobx';
 
+import { followPreferences } from '../../stores/followedPreferences';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
 import type { QueuedMessageMode } from '@clowdy/protocol';
@@ -11,7 +12,7 @@ const chosenMode = (stored: unknown): QueuedMessageMode | undefined =>
     stored === 'queue' || stored === 'steer' ? stored : undefined;
 
 /**
- * What Enter does with a message while the agent works, a preference of this computer (Settings > Chat): steer the turn in flight, or wait for the next
+ * What Enter does with a message while the agent works, a preference of the person (Settings > Chat): steer the turn in flight, or wait for the next
  * turn. Cmd/Ctrl+Enter does the other. A keyboard on the screen has no such keys, so with one a message waits unless a choice was made. The composer sends the
  * mode with every message, so the daemon keeps no default of its own.
  */
@@ -30,6 +31,10 @@ export class BusyEnterPreference {
         return this.chosen ?? (usesScreenKeyboard() ? 'queue' : 'steer');
     }
 
+    reload(): void {
+        this.chosen = chosenMode(readStored(this.#storage, STORAGE_KEY));
+    }
+
     setMode(mode: QueuedMessageMode): void {
         this.chosen = mode;
         writeStored(this.#storage, STORAGE_KEY, mode);
@@ -37,6 +42,7 @@ export class BusyEnterPreference {
 }
 
 export const busyEnter = new BusyEnterPreference(browserStorage());
+followPreferences([STORAGE_KEY], () => busyEnter.reload());
 
 /** The mode of a message: Enter sends it the way the preference says, Cmd/Ctrl+Enter (`mod`) the other way. */
 export function sendMode(preference: QueuedMessageMode, mod: boolean): QueuedMessageMode {

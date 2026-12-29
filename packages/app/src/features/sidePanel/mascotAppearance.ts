@@ -1,5 +1,7 @@
 import { useSyncExternalStore } from 'react';
 
+import { followPreferences, preferenceWritten } from '../../stores/followedPreferences';
+
 export const shapes = {
     Triangle: 'M50 11 Q54 11 58 18 L90 74 Q95 84 84 84 H16 Q5 84 10 74 L42 18 Q46 11 50 11Z',
     Circle: 'M50 10a40 40 0 1 1 0 80 40 40 0 1 1 0-80',
@@ -62,5 +64,7 @@ export function setMascotAppearance(value: Partial<{ shape: Shape; color: Color 
         current = JSON.parse(snapshot());
     } catch {}
     localStorage.setItem(key, JSON.stringify({ ...current, ...value }));
+    preferenceWritten(key);
     window.dispatchEvent(new Event(event));
 }
+followPreferences([key], () => window.dispatchEvent(new Event(event)));

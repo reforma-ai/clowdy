@@ -1,5 +1,6 @@
 import { makeAutoObservable, observableRef } from 'mobx';
 
+import { followPreferences } from '../../stores/followedPreferences';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 import { SIDE_PANEL_TABS } from '../../stores/UiStore';
 
@@ -21,7 +22,7 @@ function normalized(value: unknown): SidePanelTab[] {
     return order;
 }
 
-/** One panel order for all projects on this computer. */
+/** One panel order for all projects, on every device of the person. */
 export class PanelOrder {
     /** The order the person chose, with every tab in it, the hidden ones at their places. */
     private chosen: SidePanelTab[];
@@ -33,6 +34,11 @@ export class PanelOrder {
         this.#storage = storage;
         this.chosen = normalized(readStored(storage, KEY));
         makeAutoObservable<PanelOrder, 'chosen' | 'hidden'>(this, { chosen: observableRef, hidden: observableRef });
+    }
+
+    /** Takes the order kept in storage again. */
+    reload(): void {
+        this.chosen = normalized(readStored(this.#storage, KEY));
     }
 
     /** The tabs the rail shows, in its order: the hidden ones are left out, and so is their digit. */
@@ -70,3 +76,4 @@ export class PanelOrder {
     }
 }
 export const panelOrder = new PanelOrder(browserStorage());
+followPreferences([KEY], () => panelOrder.reload());

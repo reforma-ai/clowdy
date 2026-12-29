@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable } from 'mobx';
 
+import { followPreferences } from '../../stores/followedPreferences';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
 export const SIDE_PANEL_MEMORY_MODES = ['global', 'space', 'place', 'chat'] as const;
@@ -42,14 +43,18 @@ const KEY = 'clowdy:side-panel-memory';
  * Defaults to per-folder/worktree so switching between worktrees keeps each workspace's own tool open.
  */
 export class PanelMemoryPreference {
-    mode: SidePanelMemoryMode;
+    mode: SidePanelMemoryMode = DEFAULT_PANEL_MEMORY_MODE;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage: KeyValueStorage | undefined) {
         this.#storage = storage;
-        const stored = readStored(storage, KEY);
-        this.mode = SIDE_PANEL_MEMORY_MODES.find(candidate => candidate === stored) ?? DEFAULT_PANEL_MEMORY_MODE;
+        this.reload();
         makeAutoObservable(this);
+    }
+
+    reload(): void {
+        const stored = readStored(this.#storage, KEY);
+        this.mode = SIDE_PANEL_MEMORY_MODES.find(candidate => candidate === stored) ?? DEFAULT_PANEL_MEMORY_MODE;
     }
 
     setMode(mode: SidePanelMemoryMode): void {
@@ -59,3 +64,4 @@ export class PanelMemoryPreference {
 }
 
 export const panelMemory = new PanelMemoryPreference(browserStorage());
+followPreferences([KEY], () => panelMemory.reload());
