@@ -2487,6 +2487,11 @@ export class BackendService implements BackendsBridge {
             this.#set(id, { status: 'unreachable', detail: describeSilence(response.message) });
     }
 
+    /** The backend answers and only asks to slow down: a working connection stays one. */
+    #observeLimit(id: string, { status, message: detail }: BackendLimitedError): void {
+        if (this.#entry(id).status !== 'connected') this.#set(id, { status, detail });
+    }
+
     async #target(id: string): Promise<{ target: BackendTarget } | { failure: BackendResponse }> {
         if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud && !this.#cloudStored()) {
             return {
@@ -2563,6 +2568,11 @@ export class BackendService implements BackendsBridge {
             if (error instanceof BackendCheckError && error.status === 'unauthorized') {
                 this.#set(id, { status: 'unauthorized', detail: error.message });
                 return { failure: { ok: false, status: 401, error: 'unauthorized', message: error.message } };
+            }
+
+            if (error instanceof BackendLimitedError) {
+                this.#observeLimit(id, error);
+                return { failure: { ok: false, status: 429, error: 'rate_limited', message: error.message } };
             }
 
             const message = error instanceof Error ? error.message : 'SSH connection failed';
@@ -2745,6 +2755,12 @@ export class BackendService implements BackendsBridge {
             // Too busy to check now says nothing about the backend: the status stays as it was.
             if (error instanceof BackendBusyError) return;
 
+            if (error instanceof BackendLimitedError) {
+                this.#observeLimit(id, error);
+
+                return;
+            }
+
             const { status, detail } = failureOf(error);
 
             this.#set(id, { status, detail });
@@ -2762,6 +2778,8 @@ export class BackendService implements BackendsBridge {
             if (response.status === 401 || response.status === 403) {
                 throw new BackendCheckError('unauthorized', 'The backend refused the credential');
             }
+
+            if (response.status === 429) throw new BackendLimitedError(response.message);
 
             // A refused protocol header, or a backend too old for the interactive session the credential's calls go over.
             if (response.error === 'protocol_mismatch') {
@@ -2847,6 +2865,13 @@ class BackendCheckError extends Error {
         message: string
     ) {
         super(message);
+    }
+}
+
+/** The account used up its requests for this minute. */
+class BackendLimitedError extends BackendCheckError {
+    constructor(message = 'Too many requests. Try again in a minute.') {
+        super('unreachable', message);
     }
 }
 

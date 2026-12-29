@@ -14,6 +14,17 @@ const COSTS: readonly (readonly [method: string, route: RegExp, cost: number])[]
 ];
 /** Chats and linked tasks in a machine's report that weigh as much as one write. */
 const ENTRIES_PER_WRITE = 50;
+/** Routes one window tells apart, and how many of them a journal line names. */
+const MAX_ROUTES = 40;
+const TOP_ROUTES = 6;
+
+interface Bucket {
+    used: number;
+    until: number;
+    /** What the allowance went on, by route. */
+    routes?: Map<string, number>;
+    reported?: true;
+}
 
 export interface BackendRequestLimits {
     /** `null` counts nothing. */
@@ -26,7 +37,7 @@ export interface BackendRequestLimits {
  * limit. Requests forwarded to a machine are bounded by the tunnel instead, and the live connection of a machine by itself.
  */
 export class BackendAccountLimits {
-    private readonly buckets = new Map<string, { used: number; until: number }>();
+    private readonly buckets = new Map<string, Bucket>();
 
     constructor(private readonly limits: BackendRequestLimits = { readsPerMinute: null, writesPerMinute: null }) {}
 
@@ -42,12 +53,23 @@ export class BackendAccountLimits {
 
     user(userId: string, method: string, path: string): void {
         const limit = this.limitOf(method);
-        const read = isRead(method);
+        const kind = isRead(method) ? 'read' : 'write';
         const cost = COSTS.find(([verb, route]) => verb === method && route.test(path))?.[2] ?? 1;
-        if (limit !== null && !this.take(`${read ? 'read' : 'write'}:${userId}`, limit, cost))
-            throw new BackendError('rate_limited', 'Too many requests. Try again in a minute.', {
-                key: 'daemon_too_many_requests',
-            });
+        const key = `${kind}:${userId}`;
+        if (limit === null || this.take(key, limit, cost, `${method} ${routeOf(path)}`)) return;
+        this.report(key, `Account ${userId} used up its ${limit} ${kind}s a minute`);
+        throw new BackendError('rate_limited', 'Too many requests. Try again in a minute.', {
+            key: 'daemon_too_many_requests',
+        });
+    }
+
+    /** Says once a window in the journal what used the allowance up: the refusals alone do not tell which client loops. */
+    private report(key: string, message: string): void {
+        const bucket = this.buckets.get(key);
+        if (!bucket || bucket.reported) return;
+        bucket.reported = true;
+        const top = [...(bucket.routes ?? [])].sort((a, b) => b[1] - a[1]).slice(0, TOP_ROUTES);
+        console.warn(`${message}: ${top.map(([route, used]) => `${route} ${used}`).join(', ')}`);
     }
 
     /**
@@ -65,7 +87,7 @@ export class BackendAccountLimits {
         return isRead(method) ? this.limits.readsPerMinute : this.limits.writesPerMinute;
     }
 
-    private take(key: string, limit: number, cost: number): boolean {
+    private take(key: string, limit: number, cost: number, route?: string): boolean {
         const now = Date.now();
         let bucket = this.buckets.get(key);
         if (!bucket || bucket.until <= now) {
@@ -81,8 +103,34 @@ export class BackendAccountLimits {
         // A costly request passes on an unused window even when the whole limit is smaller than its cost.
         if (bucket.used > 0 && bucket.used + cost > limit) return false;
         bucket.used += cost;
+        if (route !== undefined) {
+            bucket.routes ??= new Map();
+            const name = bucket.routes.has(route) || bucket.routes.size < MAX_ROUTES ? route : 'other';
+            bucket.routes.set(name, (bucket.routes.get(name) ?? 0) + cost);
+        }
         return true;
     }
 }
 
 const isRead = (method: string) => method === 'GET' || method === 'HEAD';
+
+/** The fixed words of the API's routes. Any other part of a path may be an account's own text, so it is not written down. */
+const ROUTE_WORDS = new Set(
+    `
+        v1 accept ai-members approve archive assignees attach attachments audit authorizations chats claims
+        client-trust code comments confirm connect controller-pairings credentials daemon decline delete-origin
+        directory ensure execute folders github icon identity import installations invitations labels local-chats
+        locations machine-chats machines members memberships memory mine organizations pairings physical-code
+        physical-confirm-desktop physical-requests preferences preview profile recovery redeem request requests
+        resolved revision revoke revoke-others session sessions settings setup space-order spaces state stream
+        summary task-attachment-usage task-retention tasks teams terminals transfer unarchive user users worker
+    `
+        .trim()
+        .split(/\s+/)
+);
+
+const routeOf = (path: string) =>
+    path
+        .split('/', 9)
+        .map(part => (part === '' || ROUTE_WORDS.has(part) ? part : ':id'))
+        .join('/');
