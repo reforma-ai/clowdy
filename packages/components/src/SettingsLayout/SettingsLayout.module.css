@@ -179,7 +179,7 @@
 
     .root[data-compact] {
         --settings-field-width: min(14rem, 100%);
-        /* The first row, the search field or Back, is level with the drawer's close button, which is over the end of it. */
+        /* The first row, the search field or the title with Back, is level with the drawer's close button, which is over the end of it. */
         --settings-close-inset: var(--drawer-close-inset, var(--spacing-8));
 
         padding: calc(var(--settings-close-inset) - 1px) 0 0;
@@ -216,13 +216,31 @@
         gap: var(--spacing-md);
     }
 
-    .root[data-compact] .back {
-        min-height: var(--spacing-30);
-    }
-
+    /* Back, the title and the action are in the row of the close button. An action that does not fit goes under the title. */
     .root[data-compact] .headerRow {
         flex-wrap: wrap;
         gap: var(--spacing-md);
+        padding-right: calc(var(--settings-close-inset) + var(--spacing-30) + var(--spacing-md) - var(--spacing-xl));
+    }
+
+    .compactTitle {
+        display: flex;
+        flex: 1 1 auto;
+        align-items: flex-start;
+        gap: var(--spacing-xs);
+        min-width: 0;
+    }
+
+    /* As far from the left edge as the close button is from the right one. */
+    .back {
+        flex-shrink: 0;
+        margin-left: calc(var(--settings-close-inset) - var(--spacing-xl));
+    }
+
+    /* The first line of the title is level with the arrow, also when the title takes two. */
+    .compactTitle .title {
+        padding-block: calc((var(--spacing-30) - 1.75rem) / 2);
+        overflow-wrap: anywhere;
     }
 
     .root[data-compact] .header::after {
@@ -239,8 +257,8 @@
         max-width: 100%;
     }
 
-    .back {
-        align-self: flex-start;
+    .root[data-compact] .headerAction:empty {
+        display: none;
     }
 
     .title {
