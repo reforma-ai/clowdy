@@ -1,4 +1,4 @@
-/** Schema 42 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 43 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -140,6 +140,18 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'index',
+        name: 'organization_resource_access_resource',
+        tbl_name: 'organization_resource_access',
+        sql: 'CREATE INDEX organization_resource_access_resource ON organization_resource_access(resourceType, resourceId)',
+    },
+    {
+        type: 'index',
+        name: 'organization_resource_members_user',
+        tbl_name: 'organization_resource_members',
+        sql: 'CREATE INDEX organization_resource_members_user ON organization_resource_members(teamId, userId)',
+    },
+    {
+        type: 'index',
         name: 'pending_signups_expiry',
         tbl_name: 'pending_signups',
         sql: 'CREATE INDEX pending_signups_expiry ON pending_signups(expiresAt)',
@@ -227,6 +239,12 @@ export const SQLITE_SCHEMA = [
         name: 'task_statuses_space',
         tbl_name: 'task_statuses',
         sql: 'CREATE INDEX task_statuses_space ON task_statuses(spaceId)',
+    },
+    {
+        type: 'index',
+        name: 'user_machine_preferences_machine',
+        tbl_name: 'user_machine_preferences',
+        sql: 'CREATE INDEX user_machine_preferences_machine ON user_machine_preferences(machineId)',
     },
     {
         type: 'table',
@@ -422,6 +440,24 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'organization_resource_access',
+        tbl_name: 'organization_resource_access',
+        sql: "CREATE TABLE organization_resource_access (\n        teamId TEXT NOT NULL REFERENCES teams(id),\n        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),\n        resourceId TEXT NOT NULL,\n        mode TEXT NOT NULL CHECK(mode IN ('owner','admins','all','selected')),\n        updatedAt INTEGER NOT NULL,\n        PRIMARY KEY(teamId, resourceType, resourceId)\n    )",
+    },
+    {
+        type: 'table',
+        name: 'organization_resource_epochs',
+        tbl_name: 'organization_resource_epochs',
+        sql: "CREATE TABLE organization_resource_epochs (\n        teamId TEXT NOT NULL,\n        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),\n        resourceId TEXT NOT NULL,\n        epoch INTEGER NOT NULL,\n        PRIMARY KEY(teamId, resourceType, resourceId)\n    )",
+    },
+    {
+        type: 'table',
+        name: 'organization_resource_members',
+        tbl_name: 'organization_resource_members',
+        sql: "CREATE TABLE organization_resource_members (\n        teamId TEXT NOT NULL,\n        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),\n        resourceId TEXT NOT NULL,\n        userId TEXT NOT NULL REFERENCES users(id),\n        PRIMARY KEY(teamId, resourceType, resourceId, userId),\n        FOREIGN KEY(teamId, resourceType, resourceId) REFERENCES organization_resource_access(teamId, resourceType, resourceId) ON DELETE CASCADE\n    )",
+    },
+    {
+        type: 'table',
         name: 'organization_routes',
         tbl_name: 'organization_routes',
         sql: "CREATE TABLE organization_routes (\n        teamId TEXT PRIMARY KEY REFERENCES teams(id),\n        shortId TEXT NOT NULL UNIQUE CHECK(length(shortId)=6 AND shortId NOT GLOB '*[^a-z0-9]*')\n    )",
@@ -593,6 +629,12 @@ export const SQLITE_SCHEMA = [
         name: 'teams',
         tbl_name: 'teams',
         sql: 'CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'user_machine_preferences',
+        tbl_name: 'user_machine_preferences',
+        sql: 'CREATE TABLE user_machine_preferences (\n        userId TEXT NOT NULL REFERENCES users(id),\n        machineId TEXT NOT NULL REFERENCES machines(id),\n        enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),\n        updatedAt INTEGER NOT NULL,\n        PRIMARY KEY(userId, machineId)\n    )',
     },
     {
         type: 'table',
@@ -1602,6 +1644,86 @@ export const TABLES: {
         ],
     },
     {
+        name: 'organization_resource_access',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'resourceType',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'resourceId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'mode',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'organization_resource_epochs',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'resourceType',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'resourceId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'epoch',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'organization_resource_members',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'resourceType',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'resourceId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 4,
+            },
+        ],
+    },
+    {
         name: 'organization_routes',
         columns: [
             {
@@ -2480,6 +2602,31 @@ export const TABLES: {
             {
                 name: 'name',
                 type: 'TEXT',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'user_machine_preferences',
+        columns: [
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'enabled',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
                 pk: 0,
             },
         ],

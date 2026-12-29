@@ -88,3 +88,47 @@ export const MACHINE_CONTROLLER_SCHEMA = `
         ON CONFLICT(machineId, credentialId) DO UPDATE SET epoch=epoch+1;
     END;
 `;
+
+/**
+ * v43: generic organization-level resource access policies (`owner`, `admins`, `all`, `selected`),
+ * explicit member grants for `selected` mode, and monotonic revocation epochs per `(teamId, resourceType, resourceId)`.
+ */
+export const ORGANIZATION_RESOURCE_ACCESS_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS organization_resource_access (
+        teamId TEXT NOT NULL REFERENCES teams(id),
+        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),
+        resourceId TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK(mode IN ('owner','admins','all','selected')),
+        updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(teamId, resourceType, resourceId)
+    );
+    CREATE INDEX IF NOT EXISTS organization_resource_access_resource ON organization_resource_access(resourceType, resourceId);
+    CREATE TABLE IF NOT EXISTS organization_resource_members (
+        teamId TEXT NOT NULL,
+        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),
+        resourceId TEXT NOT NULL,
+        userId TEXT NOT NULL REFERENCES users(id),
+        PRIMARY KEY(teamId, resourceType, resourceId, userId),
+        FOREIGN KEY(teamId, resourceType, resourceId) REFERENCES organization_resource_access(teamId, resourceType, resourceId) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS organization_resource_members_user ON organization_resource_members(teamId, userId);
+    CREATE TABLE IF NOT EXISTS organization_resource_epochs (
+        teamId TEXT NOT NULL,
+        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),
+        resourceId TEXT NOT NULL,
+        epoch INTEGER NOT NULL,
+        PRIMARY KEY(teamId, resourceType, resourceId)
+    );
+`;
+
+/** v43: per-account toggle controlling whether a user connects to and shows a machine in pickers. */
+export const USER_MACHINE_PREFERENCES_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS user_machine_preferences (
+        userId TEXT NOT NULL REFERENCES users(id),
+        machineId TEXT NOT NULL REFERENCES machines(id),
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+        updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(userId, machineId)
+    );
+    CREATE INDEX IF NOT EXISTS user_machine_preferences_machine ON user_machine_preferences(machineId);
+`;

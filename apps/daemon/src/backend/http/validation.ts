@@ -1,3 +1,4 @@
+import { BACKEND_RESOURCE_ACCESS_MODES } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BackendError } from '../errors';
@@ -179,4 +180,11 @@ export const setMemberSchema = z.strictObject({
     teamId: z.string(),
     userId: z.string(),
     membership: z.union([z.null(), roleSchema, membershipChangeSchema]),
+});
+
+export const resourceAccessModeSchema = z.enum(BACKEND_RESOURCE_ACCESS_MODES);
+
+export const resourceAccessInputSchema = z.strictObject({
+    mode: resourceAccessModeSchema,
+    userIds: z.array(z.string().min(1)).max(1000).optional(),
 });
