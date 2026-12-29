@@ -748,14 +748,12 @@ function SessionList({
     items,
     trust,
     pending,
-    onRevokeAccess,
     onSignOut,
 }: {
     title: string;
     items: SessionItem[];
     trust?: BackendClientTrustStatus;
     pending: boolean;
-    onRevokeAccess: (item: SessionItem) => void;
     onSignOut: (item: SessionItem) => void;
 }) {
     if (items.length === 0) return null;
@@ -768,7 +766,7 @@ function SessionList({
                     selectionMode="none"
                     className={styles.sessionList}
                     keyboardNavigationBehavior="tab"
-                    dependencies={[trust, pending, onRevokeAccess, onSignOut]}
+                    dependencies={[trust, pending, onSignOut]}
                     items={items}
                 >
                     {item => {
@@ -803,17 +801,6 @@ function SessionList({
                                         description={sessionDetails(system, item.updatedAt)}
                                     >
                                         <RowControls className={styles.inlineActions}>
-                                            {trusted && (
-                                                <Button
-                                                    size="sm"
-                                                    variant="filled"
-                                                    color="secondary"
-                                                    isDisabled={pending}
-                                                    onPress={() => onRevokeAccess(item)}
-                                                >
-                                                    {m.desktop_connections_revoke_access()}
-                                                </Button>
-                                            )}
                                             <Button
                                                 size="sm"
                                                 variant="filled"
@@ -837,7 +824,6 @@ function SessionList({
 }
 
 function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
-    const root = useRootStore();
     const [items, setItems] = useState<SessionItem[]>();
     const [trust, setTrust] = useState<BackendClientTrustStatus>();
     const { run, pending, setError, feedback } = useWebAction(webAuth);
@@ -893,36 +879,6 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
         );
     };
 
-    const revokeAccess = (item: SessionItem) =>
-        confirmSessionAction({
-            title: m.web_revoke_remote_access_title(),
-            description: describeSession(item),
-            message: m.web_revoke_remote_access_message(),
-            confirmLabel: m.desktop_connections_revoke_access(),
-            onConfirm: async () => {
-                const store = root.backends;
-                const connection = store?.activeRemote;
-                if (
-                    !store ||
-                    !connection ||
-                    connection.backendId !== webAuth.session.backendId ||
-                    connection.user?.id !== webAuth.session.userId
-                )
-                    throw new Error(m.web_account_changed_reopen_settings());
-                const clientId = clientIdOf(item);
-                await store.request(connection.id, 'DELETE', `/v1/client-trust/${encodeURIComponent(clientId)}`);
-                setTrust(
-                    current =>
-                        current && {
-                            ...current,
-                            trusted: current.id !== clientId && current.trusted,
-                            clients: current.clients.filter(client => client.id !== clientId),
-                        }
-                );
-                void store.refreshDirectory(connection);
-            },
-        });
-
     const signOut = (item: SessionItem) => {
         const endsLastDeviceSession =
             item.machineId && !items?.some(other => other.id !== item.id && other.machineId === item.machineId);
@@ -961,7 +917,7 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
         });
     };
 
-    const lists = { trust, pending, onRevokeAccess: revokeAccess, onSignOut: signOut };
+    const lists = { trust, pending, onSignOut: signOut };
 
     return (
         <SettingsLayout.Page>
