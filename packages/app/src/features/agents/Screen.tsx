@@ -74,14 +74,18 @@ export function Screen() {
     /** The Space whose folders took too long to read: its new chat no longer waits for them. */
     const [waitedForFolders, setWaitedForFolders] = useState<string | null>(null);
 
-    const removedDraftDaemonId =
-        ui.draft && ui.draftDaemonId && root.isRemovedDevice(ui.draftDaemonId) ? ui.draftDaemonId : undefined;
+    const removedPlaceDaemonId =
+        ui.checkout?.daemonId && root.isRemovedDevice(ui.checkout.daemonId)
+            ? ui.checkout.daemonId
+            : ui.draft && ui.draftDaemonId && root.isRemovedDevice(ui.draftDaemonId)
+              ? ui.draftDaemonId
+              : undefined;
     useEffect(() => {
-        const daemonId = ui.draftDaemonId;
-        if (removedDraftDaemonId && ui.draft && daemonId === removedDraftDaemonId && root.isRemovedDevice(daemonId)) {
+        const daemonId = ui.checkout?.daemonId ?? (ui.draft ? ui.draftDaemonId : null);
+        if (removedPlaceDaemonId && daemonId === removedPlaceDaemonId && root.isRemovedDevice(daemonId)) {
             ui.openChat(null);
         }
-    }, [root, ui, removedDraftDaemonId]);
+    }, [root, ui, removedPlaceDaemonId]);
 
     const activeBinding = root.activePlaceBinding(spaceProject.id);
     const requestedDaemonId = root.requestedDaemonId(spaceProject.id);

@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { CLIENT_CODE_REVISION_SCHEMA, CLIENT_NUMBER_MATCH_SCHEMA, CLIENT_TRUST_SCHEMA } from '../clientTrustSchema';
 import { TABLES } from './sqliteSchema';
 
@@ -947,9 +949,9 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_MCP_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (45)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (46)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -1134,7 +1136,35 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=45;`);
                 current = '45';
             }
-            if (current !== '45') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '45') {
+                const missing = await tx<{ spaceId: string; minPosition: string | null }[]>`
+                    SELECT ts."spaceId" AS "spaceId", MIN(s.position)::text AS "minPosition"
+                    FROM "task_spaces" ts
+                    LEFT JOIN "task_statuses" s ON s."spaceId" = ts."spaceId"
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM "task_statuses" b WHERE b."spaceId" = ts."spaceId" AND b.category = 'backlog'
+                    )
+                    GROUP BY ts."spaceId"
+                `;
+                for (const row of missing) {
+                    const minPosition = row.minPosition === null ? null : Number(row.minPosition);
+                    if (minPosition !== null && minPosition <= 0) {
+                        const shift = 1 - minPosition;
+                        await tx`UPDATE "task_statuses" SET position = position + ${shift} WHERE "spaceId" = ${row.spaceId}`;
+                    }
+                    const id = `sts_${randomUUID()}`;
+                    await tx`
+                        INSERT INTO "task_statuses" (id, "spaceId", name, category, position)
+                        VALUES (${id}, ${row.spaceId}, 'Backlog', 'backlog', 0)
+                    `;
+                    await tx`UPDATE "task_spaces" SET revision = revision + 1 WHERE "spaceId" = ${row.spaceId}`;
+                }
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46));
+                    UPDATE "clowdy_postgres_schema" SET "version"=46;`);
+                current = '46';
+            }
+            if (current !== '46') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

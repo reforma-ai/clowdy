@@ -341,6 +341,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             actor: { kind: 'system' },
             detail: { from: 44, to: 45, backup: expect.stringMatching(/^backend\.v44-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 45, to: 46, backup: expect.stringMatching(/^backend\.v45-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.
@@ -817,6 +822,7 @@ test('v36 upgrades cleanly through v37 with persistent idempotency_keys table an
         { detail: expect.stringContaining('"from":42,"to":43') },
         { detail: expect.stringContaining('"from":43,"to":44') },
         { detail: expect.stringContaining('"from":44,"to":45') },
+        { detail: expect.stringContaining('"from":45,"to":46') },
     ]);
 
     const actual = withSqlite(
@@ -949,8 +955,8 @@ test('v43 upgrades to v45 with preserved sessions, desktop metadata, icons and e
     legacy.close();
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(SCHEMA_VERSION).toBe(45);
-    expect(versionOf(path)).toBe(45);
+    expect(SCHEMA_VERSION).toBe(46);
+    expect(versionOf(path)).toBe(46);
     expect(versionOf(store.upgradeBackup!)).toBe(43);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(withSqlite(store, db => db.query('SELECT * FROM session_metadata').all())).toEqual([
@@ -1109,7 +1115,7 @@ test('v44 upgrades to v45 preserving existing machine resource access rows and e
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(dbPath)).toBe(45);
+    expect(versionOf(dbPath)).toBe(46);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(44);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 
@@ -1146,4 +1152,97 @@ test('v44 upgrades to v45 preserving existing machine resource access rows and e
             .sort((a, b) => a.name.localeCompare(b.name))
             .map(row => ({ ...row, sql: normalize(row.sql) }))
     );
+});
+
+test('v45 upgrades to v46 by backfilling Backlog first on existing Spaces without duplicating it', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-v45-upgrade-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const initial = await BackendStore.openSqlite(directory);
+    const local = (await initial.db.write(tx => initial.bootstrap(tx)))!;
+    const tasks = new BackendTasks(initial);
+    const legacySpace = await initial.db.write(tx =>
+        initial.createSpace(tx, local.client.principal, local.team.id, 'Legacy Space')
+    );
+    const spaceWithBacklog = await initial.db.write(tx =>
+        initial.createSpace(tx, local.client.principal, local.team.id, 'Already Backlog')
+    );
+    const uninitializedSpace = await initial.db.write(tx =>
+        initial.createSpace(tx, local.client.principal, local.team.id, 'Fresh Later')
+    );
+    // Initialize both active Spaces; then simulate a v45 database where legacySpace has only the 5 legacy statuses.
+    const existingTask = await initial.db.write(tx =>
+        tasks.create(tx, local.client.principal, legacySpace.id, { title: 'Keep my To do status' })
+    );
+    await initial.db.write(tx => tasks.board(tx, local.client.principal, spaceWithBacklog.id));
+    await initial.close();
+
+    const path = join(directory, 'backend.sqlite');
+    const legacy = new Database(path);
+    legacy.run("DELETE FROM task_statuses WHERE spaceId = ? AND category = 'backlog'", [legacySpace.id]);
+    legacy.run('UPDATE task_statuses SET position = position - 1 WHERE spaceId = ?', [legacySpace.id]);
+    const revBeforeLegacy = (
+        legacy.query('SELECT revision FROM task_spaces WHERE spaceId = ?').get(legacySpace.id) as { revision: number }
+    ).revision;
+    const revBeforeAlready = (
+        legacy.query('SELECT revision FROM task_spaces WHERE spaceId = ?').get(spaceWithBacklog.id) as {
+            revision: number;
+        }
+    ).revision;
+    legacy.exec('PRAGMA user_version=45');
+    legacy.close();
+
+    const upgraded = await BackendStore.openSqlite(directory);
+    cleanup.push(() => upgraded.close());
+    expect(versionOf(path)).toBe(46);
+    expect(versionOf(upgraded.upgradeBackup!)).toBe(45);
+    expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
+
+    const upgradedTasks = new BackendTasks(upgraded);
+    const legacyBoard = await upgraded.db.read(tx => upgradedTasks.board(tx, local.client.principal, legacySpace.id));
+    expect(legacyBoard.statuses.map(status => [status.name, status.category])).toEqual([
+        ['Backlog', 'backlog'],
+        ['To do', 'todo'],
+        ['In progress', 'active'],
+        ['Review', 'review'],
+        ['Done', 'done'],
+        ['Canceled', 'canceled'],
+    ]);
+    expect(legacyBoard.revision).toBe(revBeforeLegacy + 1);
+    expect(legacyBoard.tasks.find(task => task.id === existingTask.id)?.statusId).toBe(existingTask.statusId);
+    expect(
+        withSqlite(upgraded, db =>
+            db
+                .query('SELECT category, position FROM task_statuses WHERE spaceId = ? ORDER BY position')
+                .all(legacySpace.id)
+        )
+    ).toEqual([
+        { category: 'backlog', position: 0 },
+        { category: 'todo', position: 1 },
+        { category: 'active', position: 2 },
+        { category: 'review', position: 3 },
+        { category: 'done', position: 4 },
+        { category: 'canceled', position: 5 },
+    ]);
+
+    const alreadyBoard = await upgraded.db.read(tx =>
+        upgradedTasks.board(tx, local.client.principal, spaceWithBacklog.id)
+    );
+    expect(alreadyBoard.statuses.filter(status => status.category === 'backlog')).toHaveLength(1);
+    expect(alreadyBoard.revision).toBe(revBeforeAlready);
+
+    // Uninitialized Space stays absent until first access, when it gets all 6 default statuses.
+    expect(
+        withSqlite(upgraded, db => db.query('SELECT 1 FROM task_spaces WHERE spaceId = ?').get(uninitializedSpace.id))
+    ).toBeNull();
+    const freshBoard = await upgraded.db.write(tx =>
+        upgradedTasks.board(tx, local.client.principal, uninitializedSpace.id)
+    );
+    expect(freshBoard.statuses.map(status => status.category)).toEqual([
+        'backlog',
+        'todo',
+        'active',
+        'review',
+        'done',
+        'canceled',
+    ]);
 });

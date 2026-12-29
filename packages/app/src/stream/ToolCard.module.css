@@ -259,6 +259,10 @@
     cursor: zoom-in;
 }
 
+.preview:focus-visible {
+    @ruleset focus-ring;
+}
+
 .preview img {
     display: block;
     width: 100%;

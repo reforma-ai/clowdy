@@ -1,5 +1,7 @@
+import { Box } from '@clowdy/components/Box';
 import { Marker, MarkerContent } from '@clowdy/components/Marker';
 import * as m from '@clowdy/i18n/messages';
+import { SHARE_IMAGE_TOOL } from '@clowdy/protocol';
 import { Fragment, useEffect, useMemo, useState } from 'react';
 
 import { i18nDaemon } from '../shared/i18nDaemon';
@@ -149,6 +151,20 @@ export function StreamRow({
                 </Marker>
             );
         case 'tool':
+            if (body.name === SHARE_IMAGE_TOOL && body.images?.[0]) {
+                const title = (body.input as { title?: unknown } | null)?.title;
+                return (
+                    <Box paddingX="sm" align="start">
+                        <ToolImage
+                            image={body.images[0]}
+                            item={item}
+                            index={0}
+                            preview={typeof title === 'string' && title ? title : true}
+                        />
+                    </Box>
+                );
+            }
+
             // A call that started a sub-agent is that agent's card, a compaction is a quiet line of its own; every other call is a tool line.
             if (
                 body.name === COMPACT_TOOL ||

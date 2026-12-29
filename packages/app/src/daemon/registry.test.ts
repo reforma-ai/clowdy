@@ -983,4 +983,82 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         expect(session.agents).toEqual([]);
         expect(session.agentsStatus).toBe('loading');
     });
+
+    it('drops only the specified connection entries and cancels its in-flight opens on dropConnection', async () => {
+        const closed: string[] = [];
+        let resolveSlow!: (binding: import('../bridge/backends').BackendWorkspaceBinding) => void;
+        const registry = new DaemonRegistry(new FixtureTransport(), {
+            ensureWorkspace: ({ connectionId, machineId }) => {
+                if (connectionId === 'conn_a' && machineId === 'mach_slow') {
+                    return new Promise(resolve => {
+                        resolveSlow = resolve;
+                    });
+                }
+                return Promise.resolve({
+                    daemonId: enrolledDaemonId(connectionId, machineId),
+                    url: `http://127.0.0.1:41${connectionId === 'conn_a' ? '01' : '02'}`,
+                    token: 'tok',
+                    status: 'connected',
+                });
+            },
+            createEnrolledTransport: binding =>
+                Object.assign(new FixtureTransport(), {
+                    isLocal: false as const,
+                    close: () => {
+                        closed.push(binding.daemonId);
+                    },
+                }),
+        });
+
+        await registry.openEnrolled({ connectionId: 'conn_a', machineId: 'mach_1' });
+        await registry.openEnrolled({ connectionId: 'conn_b', machineId: 'mach_2' });
+        const slowOpen = registry.openEnrolled({ connectionId: 'conn_a', machineId: 'mach_slow' });
+
+        registry.dropConnection('conn_a');
+
+        expect(closed).toEqual([enrolledDaemonId('conn_a', 'mach_1')]);
+        expect(registry.entryOf(enrolledDaemonId('conn_a', 'mach_1'))).toBeUndefined();
+        expect(registry.entryOf(enrolledDaemonId('conn_b', 'mach_2'))?.status).toBe('connected');
+
+        resolveSlow({
+            daemonId: enrolledDaemonId('conn_a', 'mach_slow'),
+            url: 'http://127.0.0.1:4103',
+            token: 'tok',
+            status: 'connected',
+        });
+        await expect(slowOpen).rejects.toThrow('The remote device connection changed');
+        expect(registry.entryOf(enrolledDaemonId('conn_a', 'mach_slow'))).toBeUndefined();
+        registry.dispose();
+    });
+
+    it('falls back to a local project on startup when a remembered remote selection belongs to a signed-out connection', async () => {
+        const daemonId = enrolledDaemonId('cloud', 'mach_remote');
+        const storage = memoryStorage({
+            'clowdy:selected-project': JSON.stringify({ projectId: 'prj_remote_99', daemonId }),
+        });
+        const localTransport = new FixtureTransport();
+        const backends = new (await import('../features/backends/backendsStore')).Backends();
+        backends.apply([
+            {
+                id: 'cloud',
+                kind: 'remote',
+                builtin: true,
+                name: 'Clowdy Cloud',
+                url: 'https://cloud.clowdy.app',
+                backendId: null,
+                ca: null,
+                status: 'signedOut',
+                user: null,
+            },
+        ]);
+        const root = new RootStore(localTransport, { storage, backends });
+        try {
+            await root.load();
+            await vi.waitFor(() => expect(root.pendingRemoteSelection).toBeUndefined());
+            expect(root.selectedProjectId).not.toBe('prj_remote_99');
+            expect(root.daemons.entryOf(daemonId)).toBeUndefined();
+        } finally {
+            root.dispose();
+        }
+    });
 });

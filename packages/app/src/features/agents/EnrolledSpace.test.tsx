@@ -3705,4 +3705,210 @@ describe('Enrolled machines in one Space', () => {
             root.dispose();
         }
     });
+
+    it('drops remote devices, revoked headers, and remote selections after signing out to work locally', async () => {
+        localStorage.clear();
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const daemonId = 'enrolled:team:machine_build';
+        const ObservedScreen = observer(Screen);
+
+        const started = backends.start(bridge);
+        const stopLinks = root.watchLinks();
+        try {
+            await started.loaded;
+            const teamConnection = backends.connectionOf('team')!;
+            await backends.refreshDirectory(teamConnection);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.has(daemonId)).toBe(true));
+
+            const remoteBinding = root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId);
+            await remoteBinding?.state?.load();
+            const remoteChat = [...(remoteBinding?.state?.chats.values() ?? [])][0]!;
+            const ui = root.projectUi(FIXTURE_PROJECT_ID);
+
+            act(() => {
+                ui.openNewDraftWithDoc(plainTextToDoc('Remote unsent note'), null, null, daemonId);
+            });
+            const remoteDraftId = ui.draftId!;
+            act(() => {
+                ui.openChat(remoteChat.id);
+                ui.setSidePanelPlace({ folder: remoteBinding!.project.folders[0]! }, daemonId);
+            });
+
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+
+            expect(container.querySelector(`[data-device-header="${daemonId}"]`)).not.toBeNull();
+            expect(container.textContent).toContain(remoteChat.title);
+
+            // Main process stops workspaces (emitting `revoked`) and then emits the connection as `signedOut`.
+            act(() => {
+                root.applyWorkspaceStatus({ daemonId, status: 'revoked' });
+                backends.apply([{ ...teamConnection, status: 'signedOut', user: null }]);
+                root.continueWithoutAccount();
+            });
+
+            await vi.waitFor(() => expect(root.enrolled.has(daemonId)).toBe(false));
+            expect(root.daemons.entryOf(daemonId)).toBeUndefined();
+            expect(root.projectBindings(FIXTURE_PROJECT_ID).every(binding => binding.isLocal)).toBe(true);
+            expect(ui.chatId).toBeNull();
+            expect(ui.sidePanelPlace).toBeNull();
+            expect(root.isRemovedDevice(daemonId)).toBe(true);
+            // Remote draft stays in storage for when the user signs back in, but does not clutter the local sidebar.
+            expect(ui.newChatDrafts.get(remoteDraftId)).toBeDefined();
+            expect(container.querySelector(`[data-key="@draft:${remoteDraftId}"]`)).toBeNull();
+            expect(container.querySelector(`[data-device-header="${daemonId}"]`)).toBeNull();
+            expect(container.textContent).not.toContain(m.desktop_connections_remote_device());
+            expect(container.textContent).not.toContain(m.desktop_conversation_workspace_access_was_revoked());
+            expect(container.textContent).not.toContain(remoteChat.title);
+
+            // Late revoked status events arriving after sign-out must not recreate zombie daemon entries.
+            act(() => {
+                root.applyWorkspaceStatus({ daemonId, status: 'revoked' });
+            });
+            expect(root.daemons.entryOf(daemonId)).toBeUndefined();
+        } finally {
+            stopLinks();
+            started.stop();
+            root.dispose();
+        }
+    });
+
+    it('keeps enrolled peers while a backend is transiently unreachable, and drops them when the account changes', async () => {
+        localStorage.clear();
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const daemonId = 'enrolled:team:machine_build';
+
+        const started = backends.start(bridge);
+        const stopLinks = root.watchLinks();
+        try {
+            await started.loaded;
+            const teamConnection = backends.connectionOf('team')!;
+            await backends.refreshDirectory(teamConnection);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.has(daemonId)).toBe(true));
+
+            act(() => {
+                backends.apply([{ ...teamConnection, status: 'unreachable' }]);
+            });
+            expect(root.enrolled.has(daemonId)).toBe(true);
+            expect(root.daemons.entryOf(daemonId)).toBeDefined();
+
+            act(() => {
+                backends.apply([
+                    {
+                        ...teamConnection,
+                        status: 'connected',
+                        user: { id: 'usr_other', name: 'Other', email: 'other@example.com' },
+                    },
+                ]);
+            });
+            expect(root.enrolled.has(daemonId)).toBe(false);
+            expect(root.daemons.entryOf(daemonId)).toBeUndefined();
+        } finally {
+            stopLinks();
+            started.stop();
+            root.dispose();
+        }
+    });
+
+    it('preserves an active local draft when signing out after viewing a remote chat and resets settingsDaemonId in cloudOnly mode', async () => {
+        localStorage.clear();
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const daemonId = 'enrolled:team:machine_build';
+
+        const started = backends.start(bridge);
+        const stopLinks = root.watchLinks();
+        try {
+            await started.loaded;
+            const teamConnection = backends.connectionOf('team')!;
+            await backends.refreshDirectory(teamConnection);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.enrolled.has(daemonId)).toBe(true));
+
+            const remoteBinding = root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)!;
+            await remoteBinding.state?.load();
+            const remoteChat = [...(remoteBinding.state?.chats.values() ?? [])][0]!;
+            const ui = root.projectUi(FIXTURE_PROJECT_ID);
+
+            act(() => {
+                ui.openChat(remoteChat.id);
+                ui.openDraft([], null, null, null, root.daemons.primaryId);
+                ui.setSidePanelPlace({ folder: remoteBinding.project.folders[0]! }, daemonId);
+                root.ui.setSettingsDaemonId(daemonId);
+            });
+            const localDraftId = ui.draftId!;
+            expect(ui.draft).toBe(true);
+            expect(ui.chatId).toBe(remoteChat.id);
+
+            act(() => {
+                backends.apply([{ ...teamConnection, status: 'signedOut', user: null }]);
+            });
+
+            expect(ui.draft).toBe(true);
+            expect(ui.draftId).toBe(localDraftId);
+            expect(ui.draftDaemonId).toBe(root.daemons.primaryId);
+            expect(ui.chatId).toBeNull();
+            expect(ui.sidePanelPlace).toBeNull();
+            expect(root.ui.settingsDaemonId).toBe(root.daemons.primaryId);
+
+            // Retrying a signed-out device or ensuring a Space on it must not recreate a zombie entry.
+            await root.retryEnrolledDaemon(daemonId, FIXTURE_PROJECT_ID);
+            await expect(
+                root.ensureEnrolledSpace({
+                    connectionId: 'team',
+                    machineId: 'machine_build',
+                    backendId: 'backend_team',
+                    spaceId: 'space_site',
+                })
+            ).rejects.toThrow('Connection is signed out');
+            expect(root.daemons.entryOf(daemonId)).toBeUndefined();
+        } finally {
+            stopLinks();
+            started.stop();
+            root.dispose();
+        }
+
+        // cloudOnly mode must also reset settingsDaemonId when the account signs out.
+        const cloudSetup = createMultiMachineSetup({ cloudOnly: true });
+        const cloudStarted = cloudSetup.backends.start(cloudSetup.bridge);
+        try {
+            await cloudStarted.loaded;
+            const teamConnection = cloudSetup.backends.connectionOf('team')!;
+            cloudSetup.root.ui.setSettingsDaemonId(daemonId);
+            act(() => {
+                cloudSetup.backends.apply([{ ...teamConnection, status: 'signedOut', user: null }]);
+            });
+            expect(cloudSetup.root.ui.settingsDaemonId).toBe(cloudSetup.root.daemons.primaryId);
+        } finally {
+            cloudStarted.stop();
+            cloudSetup.root.dispose();
+        }
+    });
 });

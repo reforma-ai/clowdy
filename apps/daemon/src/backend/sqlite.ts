@@ -1,5 +1,5 @@
 import { Database } from 'bun:sqlite';
-import { randomBytes } from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 
@@ -39,7 +39,7 @@ import {
     TASK_SCHEMA,
 } from './taskSchema';
 
-export const SCHEMA_VERSION = 45;
+export const SCHEMA_VERSION = 46;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -831,6 +831,23 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 45) {
+        const backup = join(directory, `backend.v45-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 45) return;
+            backfillBacklogStatuses(db);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 45, to: 46, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=46');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -881,6 +898,30 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     `);
     db.exec(`PRAGMA user_version=${SCHEMA_VERSION}`);
     return { db, upgradeBackup };
+}
+
+function backfillBacklogStatuses(db: Database): void {
+    const missing = db
+        .query(
+            `SELECT ts.spaceId, MIN(s.position) AS minPosition
+             FROM task_spaces ts
+             LEFT JOIN task_statuses s ON s.spaceId = ts.spaceId
+             WHERE NOT EXISTS (
+                 SELECT 1 FROM task_statuses b WHERE b.spaceId = ts.spaceId AND b.category = 'backlog'
+             )
+             GROUP BY ts.spaceId`
+        )
+        .all() as { spaceId: string; minPosition: number | null }[];
+    for (const { spaceId, minPosition } of missing) {
+        if (minPosition !== null && minPosition <= 0) {
+            db.run('UPDATE task_statuses SET position = position + ? WHERE spaceId = ?', [1 - minPosition, spaceId]);
+        }
+        db.run(
+            "INSERT INTO task_statuses (id, spaceId, name, category, position) VALUES (?, ?, 'Backlog', 'backlog', 0)",
+            [`sts_${randomUUID()}`, spaceId]
+        );
+        db.run('UPDATE task_spaces SET revision = revision + 1 WHERE spaceId = ?', [spaceId]);
+    }
 }
 
 function backfillMachineChats(db: Database): void {

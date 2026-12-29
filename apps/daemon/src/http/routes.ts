@@ -81,7 +81,7 @@ import {
 } from '../db/clientState';
 import { getProject } from '../db/projects';
 import { childResults, getRun } from '../db/runs';
-import { getToolImage } from '../db/toolImages';
+import { getToolImage, getToolImageSource } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
@@ -116,6 +116,7 @@ import { checkRequestDestination } from '../git/pullRequestTarget';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
+import { readImageSource } from '../imageFiles';
 import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { detectLinuxDistro } from '../osRelease';
 import { chatCiRuns } from '../runs/ciRuns';
@@ -1144,9 +1145,11 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/runs\/([^/]+)\/items\/([^/]+)\/images\/([^/]+)$/,
-            handle: (request, _url, [runId, itemId, imageId]) => {
+            handle: async (request, _url, [runId, itemId, imageId]) => {
                 accessibleRun(request, runId);
-                const image = getToolImage(store.db, runId, itemId, imageId);
+                const stored = getToolImage(store.db, runId, itemId, imageId);
+                const source = !stored && getToolImageSource(store.db, runId, itemId, imageId);
+                const image = source ? await readImageSource(source) : stored;
                 if (!image) throw notFound('Image', imageId);
                 return new Response(new Blob([Uint8Array.from(image.data)]), {
                     headers: {

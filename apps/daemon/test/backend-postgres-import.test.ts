@@ -146,7 +146,7 @@ postgres('PostgreSQL snapshot import', () => {
         }
     );
 
-    test('upgrades PostgreSQL v43 to v44 with desktop metadata and organization icon ownership', async () => {
+    test('upgrades PostgreSQL from v43 with desktop metadata and organization icon ownership', async () => {
         await migratePostgres(sql);
         await sql`DROP TABLE organization_icons`;
         await sql`ALTER TABLE session_metadata DROP COLUMN platform, DROP COLUMN "machineId"`;
@@ -185,6 +185,60 @@ postgres('PostgreSQL snapshot import', () => {
         await migratePostgres(sql);
         expect(Array.from(await sql`SELECT "teamId", icon, "updatedAt" FROM organization_icons`)).toEqual([
             { teamId: 'team', icon: 'data:image/png;base64,AA==', updatedAt: 1n },
+        ]);
+    });
+
+    test('upgrades PostgreSQL v45 to v46 by backfilling Backlog first on existing Spaces without duplicating it', async () => {
+        await migratePostgres(sql);
+        await sql`INSERT INTO teams (id, name) VALUES ('team', 'Team')`;
+        await sql`INSERT INTO spaces (id, "teamId", name) VALUES ('space_legacy', 'team', 'Legacy'), ('space_backlog', 'team', 'Has Backlog'), ('space_empty', 'team', 'Uninitialized')`;
+        await sql`INSERT INTO task_spaces ("spaceId", prefix, "nextNumber", revision) VALUES ('space_legacy', 'LEG', 2, 5), ('space_backlog', 'BAC', 1, 3)`;
+        await sql`INSERT INTO task_statuses (id, "spaceId", name, category, position) VALUES
+            ('sts_leg_todo', 'space_legacy', 'To do', 'todo', 0),
+            ('sts_leg_active', 'space_legacy', 'In progress', 'active', 1),
+            ('sts_bac_backlog', 'space_backlog', 'Backlog', 'backlog', 0),
+            ('sts_bac_todo', 'space_backlog', 'To do', 'todo', 1)`;
+        await sql`UPDATE clowdy_postgres_schema SET version=45`;
+
+        await migratePostgres(sql);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        expect(
+            Array.from(
+                await sql`SELECT name, category, position FROM task_statuses WHERE "spaceId"='space_legacy' ORDER BY position`
+            )
+        ).toEqual([
+            { name: 'Backlog', category: 'backlog', position: 0n },
+            { name: 'To do', category: 'todo', position: 1n },
+            { name: 'In progress', category: 'active', position: 2n },
+        ]);
+        expect(
+            Array.from(
+                await sql`SELECT id, category, position FROM task_statuses WHERE "spaceId"='space_backlog' ORDER BY position`
+            )
+        ).toEqual([
+            { id: 'sts_bac_backlog', category: 'backlog', position: 0n },
+            { id: 'sts_bac_todo', category: 'todo', position: 1n },
+        ]);
+        expect(Array.from(await sql`SELECT "spaceId", revision FROM task_spaces ORDER BY "spaceId"`)).toEqual([
+            { spaceId: 'space_backlog', revision: 3n },
+            { spaceId: 'space_legacy', revision: 6n },
+        ]);
+
+        // Re-running migratePostgres at the current version is a no-op.
+        await migratePostgres(sql);
+        expect(
+            Array.from(
+                await sql`SELECT category, position FROM task_statuses WHERE "spaceId"='space_legacy' ORDER BY position`
+            )
+        ).toEqual([
+            { category: 'backlog', position: 0n },
+            { category: 'todo', position: 1n },
+            { category: 'active', position: 2n },
+        ]);
+        expect(Array.from(await sql`SELECT revision FROM task_spaces WHERE "spaceId"='space_legacy'`)).toEqual([
+            { revision: 6n },
         ]);
     });
 
