@@ -474,7 +474,15 @@ export class DaemonSession {
     async command(input: CommandInput, onSuccess?: (data: unknown) => void): Promise<CommandResult> {
         try {
             const result = await this.gatedTransport.command(input);
-            if (result.ok) onSuccess?.(result.data);
+            if (result.ok) {
+                onSuccess?.(result.data);
+                if (!this.#disposed && input.type === 'agents.refresh' && !input.failedOnly) {
+                    // A full refresh clears the daemon's catalog even when the agent details stay the same.
+                    // Custom agents require a separate explicit model probe.
+                    const providers = this.agents.filter(agent => !agent.custom).map(agent => agent.id);
+                    void this.models.reloadOpened(providers, { background: true });
+                }
+            }
             return result;
         } catch (error) {
             return {

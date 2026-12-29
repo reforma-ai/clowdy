@@ -20,6 +20,11 @@ interface NavSnapshot extends ProjectView {
     tasks: { scope: TaskId | null; archive: boolean; taskId: TaskId | null } | null;
 }
 
+/** A chat or new-chat draft that Ctrl+Tab can switch back to. */
+type RecentChatTarget = { kind: 'chat'; id: ChatId } | { kind: 'draft'; id: string };
+
+const sameRecentTarget = (a: RecentChatTarget, b: RecentChatTarget): boolean => a.kind === b.kind && a.id === b.id;
+
 /** Whether the project's tasks are in: a Space's from its backend, a local project's with its snapshot. */
 const tasksLoaded = (state: ProjectState) => (state.source ? state.source.loaded : state.status === 'ready');
 
@@ -47,7 +52,7 @@ export class NavHistory {
     private entries: NavSnapshot[] = [];
     /** The entry the window is on; `-1` before recording starts. */
     private index = -1;
-    private recentChats = new Map<ProjectId, ChatId[]>();
+    private recentChats = new Map<ProjectId, RecentChatTarget[]>();
     #disposers: Array<() => void> = [];
 
     constructor(private readonly host: NavHost) {
@@ -127,7 +132,11 @@ export class NavHistory {
         const previous = this.#previousChat();
         const projectId = this.host.selectedProjectId;
 
-        if (previous && projectId) this.host.ui.forProject(projectId).openChat(previous);
+        if (!previous || !projectId) return;
+
+        const ui = this.host.ui.forProject(projectId);
+        if (previous.kind === 'draft') ui.openDraftId(previous.id);
+        else ui.openChat(previous.id);
     }
 
     /** Cursor movement replaces the current task without creating a navigation step. */
@@ -175,7 +184,7 @@ export class NavHistory {
             ),
             reaction(
                 () => this.#visibleChat(),
-                visible => visible && this.#rememberChat(visible.projectId, visible.chatId),
+                visible => visible && this.#rememberChat(visible.projectId, visible.target),
                 { equals: compareStructural, fireImmediately: true }
             )
         );
@@ -227,15 +236,23 @@ export class NavHistory {
         this.#push(snapshot);
     }
 
-    #rememberChat(projectId: ProjectId, chatId: ChatId): void {
-        const recent = this.recentChats.get(projectId) ?? [];
+    #rememberChat(projectId: ProjectId, target: RecentChatTarget): void {
+        const ui = this.host.ui.forProject(projectId);
+        const recent = (this.recentChats.get(projectId) ?? []).filter(entry => {
+            if (entry.kind !== 'draft') return true;
+            const draft = ui.newChatDrafts.get(entry.id);
+            return Boolean(draft && !draft.deleting);
+        });
 
-        if (recent[0] !== chatId)
-            this.recentChats.set(projectId, [chatId, ...recent.filter(id => id !== chatId)].slice(0, 2));
+        if (!recent[0] || !sameRecentTarget(recent[0], target))
+            this.recentChats.set(
+                projectId,
+                [target, ...recent.filter(entry => !sameRecentTarget(entry, target))].slice(0, 2)
+            );
     }
 
-    /** Match the chat the screen actually shows, including its fallback when no chat is selected. */
-    #visibleChat(): { projectId: ProjectId; chatId: ChatId } | undefined {
+    /** Match the chat or new-chat draft the screen actually shows, including its fallback when nothing is selected. */
+    #visibleChat(): { projectId: ProjectId; target: RecentChatTarget } | undefined {
         const projectId = this.host.selectedProjectId;
 
         if (!projectId) return undefined;
@@ -247,10 +264,17 @@ export class NavHistory {
         const list = visibleChats([...state.chats.values()], ui.chatOrder);
         const selection = resolveSelection(state.chats, list, state.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout);
 
-        return selection.chat && !selection.run ? { projectId, chatId: selection.chat.id } : undefined;
+        if (selection.draft) {
+            const draft = ui.draftId ? ui.newChatDrafts.get(ui.draftId) : undefined;
+            return draft && !draft.deleting ? { projectId, target: { kind: 'draft', id: draft.id } } : undefined;
+        }
+
+        return selection.chat && !selection.run
+            ? { projectId, target: { kind: 'chat', id: selection.chat.id } }
+            : undefined;
     }
 
-    #previousChat(): ChatId | undefined {
+    #previousChat(): RecentChatTarget | undefined {
         const projectId = this.host.selectedProjectId;
 
         if (!projectId) return undefined;
@@ -259,10 +283,17 @@ export class NavHistory {
         if (recent.length < 2) return undefined;
 
         const state = this.host.projectState(projectId);
-        const current = this.#visibleChat()?.chatId;
-        const target = recent.find(id => id !== current);
-        const chat = target && state?.chats.get(target);
+        const ui = this.host.ui.forProject(projectId);
+        const current = this.#visibleChat()?.target;
+        const target = recent.find(entry => !current || !sameRecentTarget(entry, current));
+        if (!target) return undefined;
 
+        if (target.kind === 'draft') {
+            const draft = ui.newChatDrafts.get(target.id);
+            return draft && !draft.deleting ? target : undefined;
+        }
+
+        const chat = state?.chats.get(target.id);
         return chat && chat.archivedAt === undefined ? target : undefined;
     }
 

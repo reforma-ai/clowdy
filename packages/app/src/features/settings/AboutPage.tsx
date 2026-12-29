@@ -198,7 +198,7 @@ function appText({ shell, bundle, devRevision }: UpdateStatus): string {
 }
 
 function readingText(reading: Reading): string {
-    if (reading.status === 'checking') return `${m.desktop_settings_checking()}…`;
+    if (reading.status === 'checking') return m.desktop_settings_about_reading_version();
     if (reading.status === 'failed') return m.desktop_conversation_unavailable();
     if (/^[1-9]\d*$/.test(reading.version)) {
         return m.desktop_settings_about_bundle({ version: reading.version });

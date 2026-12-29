@@ -11,30 +11,3 @@
 :global(.dark) .card {
     background-color: var(--color-surface-float);
 }
-
-/* The name of a branch may be long: the title and how it ended come before it. */
-.cause {
-    max-width: 40cqi;
-    margin-inline-end: var(--spacing-sm);
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.causeLine {
-    display: none;
-}
-
-/* On a phone the header has room for the title and the time only, and the open card says what started it. */
-@container (max-width: 480px) {
-    .cause {
-        display: none;
-    }
-
-    /* Under the title. */
-    .causeLine {
-        display: block;
-        padding: 0 calc(var(--spacing-xs) + var(--spacing-md) + 1px) var(--spacing-md);
-        padding-inline-start: calc(var(--spacing-xs) + var(--spacing-md) + 1px + var(--spacing-14) + var(--spacing-sm));
-        overflow-wrap: anywhere;
-    }
-}

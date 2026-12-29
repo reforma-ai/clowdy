@@ -17,14 +17,14 @@ import { observer } from 'mobx-react-lite';
 import { type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, useId, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { useAgents, useProjectUi, useRootStore } from '../../stores';
+import { useAgents, useRootStore } from '../../stores';
 import { PathMenu, placeTarget, refreshFolderGit } from '../openWith';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { ChangeKindGlyph } from './ChangeKindGlyph';
 import styles from './CommitBox.module.css';
 import { commitDraftOf } from './CommitDraft';
 import { commitLabel, commitTarget, isFetchFirst, SYNC_WORDS } from './changesActions';
-import { abortMerge, askAgentToResolveConflicts } from './conflictActions';
+import { abortMerge } from './conflictActions';
 import { openDiscardDialog, openDiscardFilesDialog } from './DiscardDialog';
 import { discardChanges, discardFiles } from './discardChanges';
 import { discardableFiles } from './discardRules';
@@ -421,46 +421,6 @@ function ChangedFilesHeading({
     );
 }
 
-function ConflictActions({
-    abortDisabled,
-    abortPending,
-    onAbort,
-}: {
-    abortDisabled: boolean;
-    abortPending: boolean;
-    onAbort: () => void;
-}) {
-    const ui = useProjectUi();
-
-    return (
-        <div className={styles.conflictActions}>
-            <Button
-                variant="ghost"
-                color="primary"
-                size="xs"
-                truncate
-                aria-label={m.desktop_workspace_ask_agent_to_resolve_conflicts()}
-                onPress={() => askAgentToResolveConflicts(ui)}
-            >
-                <AiStar aria-hidden="true" />
-                <span className={styles.conflictActionLabel}>{m.desktop_git_ask_agent()}</span>
-            </Button>
-            <Button
-                variant="bordered"
-                color="secondary"
-                size="xs"
-                truncate
-                tooltip={m.desktop_workspace_abort_merge()}
-                isDisabled={abortDisabled}
-                isPending={abortPending}
-                onPress={onAbort}
-            >
-                <span className={styles.conflictActionLabel}>{m.desktop_git_conflict_cancel()}</span>
-            </Button>
-        </div>
-    );
-}
-
 function CommitSectionHeading({
     label,
     count,
@@ -678,13 +638,6 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                                 : conflicts
                             : count
                     }
-                />
-            )}
-            {showConflicts && (
-                <ConflictActions
-                    abortDisabled={!canAbortMerge}
-                    abortPending={remote.running === 'abort'}
-                    onAbort={() => abortMerge(remote, mayAbortMerge)}
                 />
             )}
 

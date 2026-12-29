@@ -265,6 +265,9 @@ export function syncButton(
             get label() {
                 return m.desktop_workspace_resolve_conflicts_text();
             },
+            get line() {
+                return m.desktop_workspace_resolve_conflicts_line();
+            },
             tone: 'danger',
             action: 'resolve_conflicts',
         };

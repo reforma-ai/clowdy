@@ -1,9 +1,10 @@
 import { Button } from '@clowdy/components/Button';
+import { Chip, type ChipTone } from '@clowdy/components/Chip';
 import { CollapsibleMotionContent } from '@clowdy/components/Collapsible';
 import { GridList, GridListItem } from '@clowdy/components/List';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import { Text } from '@clowdy/components/Text';
-import { TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
+import { Tooltip, TooltipContent, TooltipTrigger } from '@clowdy/components/Tooltip';
 import { ChevronDown } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { use, useCallback, useId, useRef, useState } from 'react';
@@ -263,6 +264,8 @@ export function ComposerBannerStatus({
 
 interface ComposerBannerHeaderProps extends ButtonProps {
     icon?: ReactNode;
+    /** A separate leading control positioned over the icon slot, such as an external link button. */
+    leadingAction?: ReactNode;
     summary?: ReactNode;
     expanded: boolean;
     /** A separate control, such as Stop all, that does not toggle the rows. */
@@ -275,13 +278,18 @@ export function ComposerBannerHeader({
     className,
     contentClassName,
     icon,
+    leadingAction,
     summary,
     expanded,
     action,
     ...props
 }: ComposerBannerHeaderProps) {
     return (
-        <div className={styles.header} data-has-action={action ? true : undefined}>
+        <div
+            className={styles.header}
+            data-has-action={action ? true : undefined}
+            data-has-leading-action={leadingAction ? true : undefined}
+        >
             <Button
                 {...props}
                 variant="filling"
@@ -291,11 +299,15 @@ export function ComposerBannerHeader({
                 contentClassName={cn(styles.headerContent, contentClassName)}
                 aria-expanded={expanded}
             >
-                {icon ? (
+                {icon || leadingAction ? (
                     <span className={styles.headerLeading}>
-                        <span className={styles.icon} aria-hidden>
-                            {icon}
-                        </span>
+                        {leadingAction ? (
+                            <span className={styles.iconSpacer} aria-hidden />
+                        ) : (
+                            <span className={styles.icon} aria-hidden>
+                                {icon}
+                            </span>
+                        )}
                         <Text variant="xs" weight="medium" className={styles.headerTitle}>
                             {children}
                         </Text>
@@ -310,7 +322,69 @@ export function ComposerBannerHeader({
                     <ChevronDown className="chevron next" aria-expanded={expanded} aria-hidden />
                 </span>
             </Button>
+            {leadingAction && <span className={styles.headerLeadingAction}>{leadingAction}</span>}
             {action && <span className={styles.headerAction}>{action}</span>}
         </div>
+    );
+}
+
+export type BannerSegmentStatus = 'completed' | 'in_progress' | 'pending' | 'failed' | 'cancelled' | 'skipped';
+
+export interface BannerSegmentItem {
+    key: string;
+    label: string;
+    status: BannerSegmentStatus;
+    statusLabel: string;
+    tone: ChipTone;
+}
+
+/** Compact pill progress indicators for banner headers, with a per-segment status tooltip. */
+export function ComposerBannerSegments({
+    items,
+    ariaLabel,
+    isStatic = false,
+    onToggle,
+}: {
+    items: readonly BannerSegmentItem[];
+    ariaLabel: string;
+    isStatic?: boolean;
+    onToggle?: () => void;
+}) {
+    return (
+        <span
+            className={styles.segments}
+            data-static={isStatic || undefined}
+            data-dense={items.length > 14 || undefined}
+            role="group"
+            aria-label={ariaLabel}
+            onClick={isStatic ? undefined : onToggle}
+        >
+            {items.map(({ key, label, status, statusLabel, tone }) => (
+                <Tooltip
+                    key={key}
+                    delay={150}
+                    warmUp
+                    placement="top"
+                    nonInteractiveTrigger
+                    content={
+                        <span className={styles.segmentTip}>
+                            <span>{label}</span>
+                            <Chip shape="pill" tone={tone} className={styles.segmentTipStatus}>
+                                {statusLabel}
+                            </Chip>
+                        </span>
+                    }
+                >
+                    <span
+                        className={styles.segmentHit}
+                        role="img"
+                        data-status={status}
+                        aria-label={`${label}, ${statusLabel}`}
+                    >
+                        <span className={styles.segment} aria-hidden />
+                    </span>
+                </Tooltip>
+            ))}
+        </span>
     );
 }

@@ -1797,9 +1797,10 @@ describe('Machines page', () => {
         const unavailable = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
         expect(unavailable.getAttribute('aria-disabled')).toBe('true');
         expect(unavailable.getAttribute('title')).toBe(m.desktop_connections_automatic_updates_unavailable());
+        expect(unavailable.querySelector('[data-switch-indicator]')).not.toBeNull();
     });
 
-    it('shows a loading spinner and an in-flight pending switch while saving automatic updates', async () => {
+    it('shows a disabled switch while loading and a pending switch while saving automatic updates', async () => {
         let resolveRead!: (value: { enabled: boolean }) => void;
         let resolveSave!: (value: { enabled: boolean }) => void;
         const ssh = mockBridge({
@@ -1826,7 +1827,9 @@ describe('Machines page', () => {
 
         await press(buttonNamed(container, `${BUILD.name} actions`));
         const loading = document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="auto-update"]')!;
-        expect(loading.querySelector('[role="status"]')).not.toBeNull();
+        expect(loading.getAttribute('aria-disabled')).toBe('true');
+        expect(loading.querySelector('[data-switch-indicator]')).not.toBeNull();
+        expect(loading.querySelector('[role="status"]')).toBeNull();
 
         resolveRead({ enabled: false });
         await settle();

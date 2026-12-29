@@ -86,7 +86,6 @@
 .dangerLabel {
     display: inline-flex;
     align-items: center;
-    justify-content: center;
     gap: var(--spacing-4);
     min-width: 0;
     max-width: 100%;

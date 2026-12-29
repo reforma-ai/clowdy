@@ -218,6 +218,18 @@ function isCommandResult(value: unknown): value is CommandResult {
     return typeof value === 'object' && value !== null && 'ok' in value && 'requestId' in value;
 }
 
+/** Only retry a schema refusal made before dispatch, when no other part of the policy was rejected. */
+function rejectsNewAutopilotOptions(error: Record<string, unknown> | null): boolean {
+    if (error?.code !== 'invalid' || error.message !== 'The command is not valid') return false;
+    if (!Array.isArray(error.details) || error.details.length !== 1) return false;
+
+    const issue = error.details[0] as { path?: unknown; message?: unknown } | undefined;
+    if (issue?.path !== 'autopilotPolicy' || typeof issue.message !== 'string') return false;
+
+    const keys = /^Unrecognized keys?: (.+)$/.exec(issue.message)?.[1];
+    return keys?.split(', ').every(key => key === '"continueTasks"' || key === '"ciWake"') ?? false;
+}
+
 /** The query a read of a place's git is asked with: the folder, the worktree when there is one, and what else the read takes (`undefined` values are left out). */
 function placeQuery({ folderId, workspaceId }: PlaceRef, more: Record<string, string | undefined> = {}): string {
     return new URLSearchParams(
@@ -2105,6 +2117,7 @@ export class HttpTransport implements Transport {
         // One id for the whole user action: a retry after a lost response must not act twice.
         const requestId = command.requestId ?? crypto.randomUUID();
         const body = { ...command, requestId };
+        const create = command.type === 'chat.create' ? command : undefined;
         const send = command.type === 'chat.send' ? command : undefined;
         const edit = command.type === 'chat.edit' ? command : undefined;
         let failure: unknown;
@@ -2153,6 +2166,23 @@ export class HttpTransport implements Transport {
                         : 'error' in errorRecord && errorRecord.error === 'invalid') &&
                     errorMessage === 'This daemon request body is not supported';
 
+                const rejectedAutopilotOptions =
+                    status === 400 && create?.autopilotPolicy !== undefined && rejectsNewAutopilotOptions(errorRecord);
+
+                if (rejectedAutopilotOptions && create?.autopilotPolicy) {
+                    const { continueTasks, ciWake, ...legacy } = create.autopilotPolicy;
+                    // Older daemons continue open tasks and wake on PR checks in active modes. They can also wake on
+                    // push failures in Manual, so a Manual policy with CI wakes off cannot be represented there.
+                    if (
+                        (continueTasks !== undefined || ciWake !== undefined) &&
+                        legacy.level !== 'off' &&
+                        continueTasks !== false &&
+                        (ciWake === undefined || ciWake === 'all')
+                    ) {
+                        return this.command({ ...create, requestId, autopilotPolicy: legacy });
+                    }
+                }
+
                 if (invalidUnsupportedBody && edit?.quotes?.length) {
                     const fallbackText = [edit.text.trim(), formatQuotesPrompt(edit.quotes)]
                         .filter(Boolean)
@@ -2189,7 +2219,7 @@ export class HttpTransport implements Transport {
                 }
 
                 // Mixed-version relay or worker refused a command it does not yet understand: tell the user to update the device without retrying.
-                if (unsupportedBody) {
+                if (unsupportedBody || rejectedAutopilotOptions) {
                     return {
                         ok: false,
                         requestId,

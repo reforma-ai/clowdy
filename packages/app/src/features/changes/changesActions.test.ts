@@ -221,6 +221,7 @@ describe('syncButton', () => {
         expect(sync(status({ origin: false, merging: { conflicts: 2 } }, null))).toEqual({
             kind: 'no_origin',
             label: 'Resolve conflicts',
+            line: 'Ask agent in chat',
             tone: 'danger',
             action: 'resolve_conflicts',
         });
@@ -250,6 +251,7 @@ describe('syncButton', () => {
         expect(sync(status({ merging: { conflicts: 2 } }))).toEqual({
             kind: 'blocked',
             label: 'Resolve conflicts',
+            line: 'Ask agent in chat',
             tone: 'danger',
             action: 'resolve_conflicts',
         });

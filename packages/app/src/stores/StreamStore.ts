@@ -32,6 +32,8 @@ export class RunStream {
     }
     olderBefore: number | undefined;
     loadingOlder = false;
+    /** Counts live user-authored messages arriving after load, without waking readers on assistant chunks. */
+    liveUserMessageCount = 0;
     /** The item ids in `seq` order. */
     readonly #ids = observable.array<string>([], { deep: false });
     readonly #byId = observable.map<string, StreamItem>({}, { deep: false });
@@ -234,6 +236,7 @@ export class RunStream {
 
     dispose(): void {
         this.status = 'idle';
+        this.liveUserMessageCount = 0;
         this.#fetches++;
         this.#read?.abort();
         this.#olderRead?.abort();
@@ -243,13 +246,13 @@ export class RunStream {
     upsert(item: StreamItem, cursor?: number): void {
         if (cursor !== undefined && cursor <= this.#eventCursor) return;
         if (this.#olderPending) this.#queue(this.#olderPending, { item, cursor });
-        if (
-            this.#entranceWatchers > 0 &&
-            (this.status === 'loading' || this.status === 'ready') &&
-            item.body.kind === 'user'
-        ) {
-            if (item.seq === this.#rewrittenSeq) this.#rewrittenSeq = undefined;
-            else if (!this.#byId.has(item.id)) this.#entrances.add(item.id);
+        if ((this.status === 'loading' || this.status === 'ready') && item.body.kind === 'user') {
+            if (item.seq === this.#rewrittenSeq) {
+                this.#rewrittenSeq = undefined;
+            } else if (!this.#byId.has(item.id)) {
+                if (!item.body.from) this.liveUserMessageCount++;
+                if (this.#entranceWatchers > 0) this.#entrances.add(item.id);
+            }
         }
         if (this.status === 'loading') this.#queue(this.#pending, { item, cursor });
         else if (this.status === 'ready') this.#put(item);

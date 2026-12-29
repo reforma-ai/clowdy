@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { workflowLine, worstOutcome } from './threadMessages';
+import { ciLine, workflowLine, worstOutcome } from './threadMessages';
 
 describe('worstOutcome', () => {
     it('is the one outcome when the threads share it', () => {
@@ -14,6 +14,22 @@ describe('worstOutcome', () => {
         expect(worstOutcome([{ outcome: 'interrupted' }, { outcome: 'failed' }, { outcome: 'finished' }])).toBe(
             'failed'
         );
+    });
+});
+
+describe('ciLine', () => {
+    const line = (state: 'passed' | 'failed' | 'missing', merged?: true) =>
+        ciLine({ kind: 'ci', title: '#12 Fix login', url: 'https://github.com/acme/app/pull/12', state, merged });
+
+    it('says how the CI ended', () => {
+        expect(line('passed')).toBe('CI passed: #12 Fix login');
+        expect(line('missing')).toBe('No CI result: #12 Fix login');
+    });
+
+    it('says that the pull request was merged, with how its runs ended when there are any', () => {
+        expect(line('passed', true)).toBe('Merged, CI passed: #12 Fix login');
+        expect(line('failed', true)).toBe('Merged, CI failed: #12 Fix login');
+        expect(line('missing', true)).toBe('Merged: #12 Fix login');
     });
 });
 

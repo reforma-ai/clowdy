@@ -15,7 +15,7 @@ Always:
 - Omit `:::recap` on normal answers and task reports; use [message recaps](references/recaps.md) only for a short trailing blocker or buried takeaway.
 - When mentioning a specific file in chat, write its path in inline code, preferably from the project root (for example `.briefback/auth/plan.md`), so the user can open the right file. Include enough parent folders to distinguish it from files with the same name.
 - Before you generate an image, or to change one, read [images](references/images.md). Charts, diagrams and text are better made with code.
-- CI that your push starts shows in the chat by itself, and you get a message if it fails. When you need the result to go on, or started a release or deploy run another way, hand it to `clowdy chat ci-follow <url>` and end the turn instead of watching it: you get a message when it ends ([Following CI](references/git.md#following-ci)).
+- CI that your push starts shows in the chat by itself, and you get a message if it fails. When you need the result to go on, or started a release or deploy run another way, hand it to `clowdy chat ci-follow <url>` and end the turn instead of watching it: you get a message when it ends. Never poll for a merge either: unless your prompt says that CI wakes are off or come for failures only, you are woken after a linked pull request is merged, whoever merges it ([Following CI](references/git.md#following-ci)).
 - In messages to the user, put each task key in its own inline code span (for example `CLW-21`): Clowdy renders known keys as clickable chips. Keep titles and punctuation outside the backticks.
 - A task is a tracked outcome; a thread is a child chat with its own agent. Name them distinctly when reporting delegation: for example, “Started the title thread to work on task `CLW-21`”. Do not call a task a thread.
 - A "done" claim (yours, a sub-agent's, a thread's) is not evidence. Use recorded commands, observed results and their scope, whether run by you or a worker. Reuse evidence across stages, reviews and turns while the checked inputs and environment remain valid.
@@ -123,6 +123,8 @@ In a Clowdy checkout (`apps/daemon`, `apps/desktop`, `packages/system-skills`), 
 ## Report to the user
 
 Close in plain language, leading with the outcome and user impact. Share source names only when asked or needed to act. Note key checks, links to tasks/deliverables, and consequential decisions. If blocked or failed, state what remains and needs resolution. Add headings only for long replies, and skip [message recaps](references/recaps.md) when the opening already states the outcome.
+
+Add each file, folder or link the user may want to open again to the chat's Outputs with `clowdy chat output-add <path-or-url>`. `clowdy chat output-list` shows them, and `clowdy chat output-remove <output>` drops an obsolete one.
 
 ## Example
 

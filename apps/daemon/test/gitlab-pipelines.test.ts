@@ -410,11 +410,18 @@ describe('GitLabPipelines', () => {
             failedRunIds: [7],
             merge: { commit: 'merge', branch: 'release/1.0' },
         });
+        expect(run.mergedAt).toBe(run.merge!.at);
         expect(run.jobs[0]?.failure?.[0]).toBe('FAIL b.test.ts');
 
         // Without a merge commit the branch was moved forward.
         expect((await readWith({ squash_commit_sha: 'squash' }, 'squash')).merge?.commit).toBe('squash');
         expect((await readWith({ merge_commit_sha: null }, 'abc')).merge?.commit).toBe('abc');
+
+        // GitLab is merging it at this moment.
+        const head_pipeline = { id: 7, project_id: 1, sha: 'abc', ref: 'fix' };
+        const locked = await readWith({ state: 'locked', merged_at: null, head_pipeline }, 'abc');
+        expect(locked.closed).toBeUndefined();
+        expect(locked.mergedAt).toBeUndefined();
     });
 
     test('finds the pipeline of a branch only while it goes on', async () => {

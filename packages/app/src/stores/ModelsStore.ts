@@ -144,6 +144,7 @@ export class AgentModelList {
                 : this.transport.getAgentModels(this.agentId));
 
             if (request !== this.#request) return;
+            if (models.state === 'error' && this.#keepCachedAfterFailure(background)) return;
 
             const fetchedAt = models.state === 'ok' ? (models.fetchedAt ?? this.#now()) : undefined;
             const normalized: AgentModels = models.state === 'ok' ? { ...models, fetchedAt } : models;
@@ -158,19 +159,25 @@ export class AgentModelList {
             this.#onUpdate?.(this.agentId, normalized);
         } catch (error) {
             if (request !== this.#request) return;
+            if (this.#keepCachedAfterFailure(background)) return;
 
             runInAction(() => {
-                if (background && this.models?.state === 'ok') {
-                    this.status = 'ready';
-                    this.#retryAt = this.#now() + this.#retryMs;
-                } else {
-                    this.status = 'failed';
-                    this.error = error;
-                }
+                this.status = 'failed';
+                this.error = error;
             });
         } finally {
             if (request === this.#request) this.#probing = false;
         }
+    }
+
+    #keepCachedAfterFailure(background: boolean): boolean {
+        if (!background || this.models?.state !== 'ok') return false;
+
+        runInAction(() => {
+            this.status = 'ready';
+            this.#retryAt = this.#now() + this.#retryMs;
+        });
+        return true;
     }
 
     /** Ends when the newest read has, however many started while this waited. */

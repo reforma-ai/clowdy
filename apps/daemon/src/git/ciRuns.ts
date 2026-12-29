@@ -60,6 +60,8 @@ export interface CiSnapshot {
     pullRequests?: number[];
     /** The pull request is merged or closed: the checks it had no longer matter to the chat. */
     closed?: boolean;
+    /** When it was merged, 0 when that is not known. A closed one without it was not. */
+    mergedAt?: number;
     /** The jobs are those that the merge of the pull request started: of which commit, when it was merged (0 when it is not known) and into which branch. `commit` stays the last one of the pull request. */
     merge?: { commit: string; at: number; branch?: string };
     /** It was merged a moment ago or the runs of the merge just ended: others may still start. */
@@ -519,6 +521,7 @@ export function parsePullRequestChecks(node: unknown, now = Date.now()): CiSnaps
         ...checks,
         ...(asString(pr.headRefOid) && { commit: asString(pr.headRefOid) }),
         ...(pr.state !== 'OPEN' && { closed: true }),
+        ...(pr.state === 'MERGED' && { mergedAt: mergedAt ?? 0 }),
         ...(afterMerge &&
             mergeCommit && { merge: { commit: mergeCommit, at: mergedAt ?? 0, ...(base && { branch: base }) } }),
         ...(settling && { settling }),

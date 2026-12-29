@@ -620,3 +620,38 @@ it.each(['count', 'bytes'])('fails recovery explicitly when queued feed changes 
     expect(texts(stream.items)).toEqual(['kept']);
     expect(stream.error).toContain('queue exceeded');
 });
+
+it('counts only new live user-authored messages and ignores history, assistant chunks, edits, and automated notices', async () => {
+    const store = new StreamStore({
+        getItems: async () => [{ id: 'u1', runId: 'r1', seq: 1, at: 1, body: { kind: 'user', text: 'history' } }],
+    } as unknown as Transport);
+    const stream = store.of('r1');
+    await stream.load();
+
+    const seen: number[] = [];
+    const stop = autorun(() => void seen.push(stream.liveUserMessageCount));
+
+    store.applyItem(item(2, 'assistant chunk', false));
+    store.applyItem({
+        id: 'notice',
+        runId: 'r1',
+        seq: 3,
+        at: 3,
+        body: { kind: 'user', text: 'Done', from: { kind: 'thread', chatId: 'c1', title: 'Helper' } },
+    });
+    store.applyItem({ id: 'u2', runId: 'r1', seq: 4, at: 4, body: { kind: 'user', text: 'live' } });
+    // Duplicate upsert of the same user item does not recount.
+    store.applyItem({ id: 'u2', runId: 'r1', seq: 4, at: 4, body: { kind: 'user', text: 'live' } });
+    // Rewriting a truncated seq does not count as a brand-new message.
+    store.applyTruncation('r1', 4);
+    store.applyItem({
+        id: 'u2-edit',
+        runId: 'r1',
+        seq: 4,
+        at: 5,
+        body: { kind: 'user', text: 'edited' },
+    });
+    stop();
+
+    expect(seen).toEqual([0, 1]);
+});
