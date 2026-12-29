@@ -12,6 +12,7 @@ import { toast } from '@clowdy/components/Toast';
 import { formatDateTime } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { Devices, Laptop, Mobile, Tablet } from '@clowdy/icons/16';
+import { Github, Gitlab, Google } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -43,6 +44,7 @@ type ProfilePatch = {
 };
 
 const PROVIDER_NAMES = { google: 'Google', github: 'GitHub', gitlab: 'GitLab' } as const;
+const PROVIDER_ICONS = { google: Google, github: Github, gitlab: Gitlab } as const;
 const formatTime = (at: number) => formatDateTime(at, { dateStyle: 'medium', timeStyle: 'short' });
 
 /** Decodes an uploaded PNG/JPEG client-side, cropping to 256x256 JPEG <= 64 KB to strip metadata. */
@@ -388,196 +390,233 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
     }, [webAuth, webAuth.session.userId, browserAccount, webAuth.capabilities.providers]);
 
     return (
-        <SettingsLayout.Section title={m.web_account_and_security()} searchId="account.security">
-            {feedback}
-            {notice && <Text role="status">{notice}</Text>}
-            <SettingsLayout.Card divided>
-                <SettingsLayout.Row
-                    searchId="account.email"
-                    title={m.web_email()}
-                    description={
-                        account?.login === null && emailVerification
-                            ? m.web_set_a_password_through_recovery_before_changing_your_email()
-                            : m.web_your_verified_email_is_used_for_account_recovery()
-                    }
-                >
-                    <div className={styles.inlineActions}>
-                        <Text variant="sm" color="secondary">
-                            {account?.email ?? m.web_no_verified_email()}
-                        </Text>
-                        {emailVerification && (
+        <>
+            <SettingsLayout.Section title={m.web_account_and_security()} searchId="account.security">
+                {feedback}
+                {notice && <Text role="status">{notice}</Text>}
+                <SettingsLayout.Card divided>
+                    <SettingsLayout.Row
+                        searchId="account.email"
+                        title={m.web_email()}
+                        description={
+                            account?.login === null && emailVerification
+                                ? m.web_set_a_password_through_recovery_before_changing_your_email()
+                                : m.web_your_verified_email_is_used_for_account_recovery()
+                        }
+                    >
+                        <div className={styles.inlineActions}>
+                            <Text variant="sm" color="secondary">
+                                {account?.email ?? m.web_no_verified_email()}
+                            </Text>
+                            {emailVerification && (
+                                <Button
+                                    size="sm"
+                                    isDisabled={!account || account.login === null}
+                                    aria-label={m.web_change_email()}
+                                    onPress={() => setEditingEmail(!editingEmail)}
+                                >
+                                    {m.web_change()}
+                                </Button>
+                            )}
+                        </div>
+                    </SettingsLayout.Row>
+
+                    {editingEmail && (
+                        <SettingsLayout.Block>
+                            <form
+                                className={styles.stack}
+                                onSubmit={event => {
+                                    event.preventDefault();
+                                    void run(async () => {
+                                        try {
+                                            await webAuth.request('email', { email, password });
+                                            setNotice(m.web_check_your_email_to_confirm_the_address());
+                                            setEditingEmail(false);
+                                        } finally {
+                                            setPassword('');
+                                        }
+                                    });
+                                }}
+                            >
+                                <Input
+                                    type="email"
+                                    aria-label={m.web_new_email_address()}
+                                    placeholder={m.web_new_email_address()}
+                                    value={email}
+                                    onChange={setEmail}
+                                    isRequired
+                                    maxLength={254}
+                                    isDisabled={pending}
+                                />
+                                <Input
+                                    type="password"
+                                    aria-label={m.web_current_password()}
+                                    placeholder={m.web_current_password()}
+                                    autoComplete="current-password"
+                                    value={password}
+                                    onChange={setPassword}
+                                    isRequired
+                                    maxLength={256}
+                                    isDisabled={pending}
+                                />
+                                <div className={styles.inlineActions}>
+                                    <Button type="submit" color="primary" isPending={pending}>
+                                        {m.web_verify_email()}
+                                    </Button>
+                                </div>
+                            </form>
+                        </SettingsLayout.Block>
+                    )}
+
+                    {passwordRecovery && (
+                        <SettingsLayout.Row
+                            title={m.web_password()}
+                            description={m.web_send_a_password_reset_link_to_your_verified_email()}
+                        >
                             <Button
                                 size="sm"
-                                isDisabled={!account || account.login === null}
-                                aria-label={m.web_change_email()}
-                                onPress={() => setEditingEmail(!editingEmail)}
+                                isDisabled={!account?.email || pending}
+                                onPress={() =>
+                                    void run(async () => {
+                                        await webAuth.request('recover', { email: account!.email });
+                                        setNotice(m.web_check_your_email_for_a_password_reset_link());
+                                    })
+                                }
                             >
-                                {m.web_change()}
+                                {m.web_send_reset_link()}
                             </Button>
-                        )}
-                    </div>
-                </SettingsLayout.Row>
+                        </SettingsLayout.Row>
+                    )}
 
-                {editingEmail && (
-                    <SettingsLayout.Block>
-                        <form
-                            className={styles.stack}
-                            onSubmit={event => {
-                                event.preventDefault();
-                                void run(async () => {
-                                    try {
-                                        await webAuth.request('email', { email, password });
-                                        setNotice(m.web_check_your_email_to_confirm_the_address());
-                                        setEditingEmail(false);
-                                    } finally {
-                                        setPassword('');
-                                    }
-                                });
-                            }}
+                    {!hasNativeSecurity && account && externalAccountUrl && (
+                        <SettingsLayout.Row
+                            title="Password & sign-in methods"
+                            description="Change your email, password, or linked accounts in your browser"
                         >
-                            <Input
-                                type="email"
-                                aria-label={m.web_new_email_address()}
-                                placeholder={m.web_new_email_address()}
-                                value={email}
-                                onChange={setEmail}
-                                isRequired
-                                maxLength={254}
-                                isDisabled={pending}
-                            />
-                            <Input
-                                type="password"
-                                aria-label={m.web_current_password()}
-                                placeholder={m.web_current_password()}
-                                autoComplete="current-password"
-                                value={password}
-                                onChange={setPassword}
-                                isRequired
-                                maxLength={256}
-                                isDisabled={pending}
-                            />
-                            <div className={styles.inlineActions}>
-                                <Button type="submit" color="primary" isPending={pending}>
-                                    {m.web_verify_email()}
-                                </Button>
+                            <LinkButton href={externalAccountUrl}>Manage in browser</LinkButton>
+                        </SettingsLayout.Row>
+                    )}
+                </SettingsLayout.Card>
+
+                <GridList className={styles.sessionEntry} aria-label={m.web_active_sessions()} selectionMode="none">
+                    <GridListItem id="sessions" textValue={m.web_active_sessions()} onAction={onOpenSessions}>
+                        <div className={styles.rowContent}>
+                            <div className={styles.sessionDetails}>
+                                <Text variant="heading-5">{m.web_active_sessions()}</Text>
+                                <Text variant="sm" color="secondary">
+                                    {m.web_devices_that_can_access_your_account()}
+                                </Text>
                             </div>
-                        </form>
-                    </SettingsLayout.Block>
-                )}
-
-                {passwordRecovery && (
-                    <SettingsLayout.Row
-                        title={m.web_password()}
-                        description={m.web_send_a_password_reset_link_to_your_verified_email()}
-                    >
-                        <Button
-                            size="sm"
-                            isDisabled={!account?.email || pending}
-                            onPress={() =>
-                                void run(async () => {
-                                    await webAuth.request('recover', { email: account!.email });
-                                    setNotice(m.web_check_your_email_for_a_password_reset_link());
-                                })
-                            }
-                        >
-                            {m.web_send_reset_link()}
-                        </Button>
-                    </SettingsLayout.Row>
-                )}
-
-                {!hasNativeSecurity && account && externalAccountUrl && (
-                    <SettingsLayout.Row
-                        title="Password & sign-in methods"
-                        description="Change your email, password, or linked accounts in your browser"
-                    >
-                        <LinkButton href={externalAccountUrl}>Manage in browser</LinkButton>
-                    </SettingsLayout.Row>
-                )}
-            </SettingsLayout.Card>
+                            <Text variant="sm" color="secondary">
+                                {sessionCount === undefined ? '' : m.web_active_sessions_count({ count: sessionCount })}{' '}
+                                ›
+                            </Text>
+                        </div>
+                    </GridListItem>
+                </GridList>
+            </SettingsLayout.Section>
 
             {hasNativeSecurity && (providers.length > 0 || (signInMethods && signInMethods.identities.length > 0)) && (
-                <SettingsLayout.Card>
-                    <SettingsLayout.Block className={styles.stack}>
-                        <Text variant="heading-5">{m.web_linked_accounts()}</Text>
-                        <Text variant="xs" color="secondary">
-                            {m.web_choose_how_you_sign_in_to_clowdy()}
+                <SettingsLayout.Section
+                    title={m.web_linked_accounts()}
+                    description={m.web_choose_how_you_sign_in_to_clowdy()}
+                >
+                    {!signInMethods ? (
+                        <Text role="status" color="secondary">
+                            {m.web_loading_sign_in_methods()}
                         </Text>
-                        {!signInMethods ? (
-                            <Text role="status" color="secondary">
-                                {m.web_loading_sign_in_methods()}
-                            </Text>
-                        ) : (
-                            <div className={styles.list}>
-                                <GridList
-                                    aria-label={m.web_connected_accounts()}
-                                    selectionMode="none"
-                                    keyboardNavigationBehavior="tab"
-                                >
-                                    {signInMethods.identities.map(identity => (
+                    ) : signInMethods.identities.length > 0 ? (
+                        <SettingsLayout.Card divided={false} className={styles.sessionCard}>
+                            <GridList
+                                aria-label={m.web_connected_accounts()}
+                                className={styles.sessionList}
+                                selectionMode="none"
+                                keyboardNavigationBehavior="tab"
+                                items={signInMethods.identities.map(identity => ({
+                                    ...identity,
+                                    id: identity.provider,
+                                }))}
+                                dependencies={[pending, signInMethods.password, providers]}
+                            >
+                                {identity => {
+                                    const ProviderIcon = PROVIDER_ICONS[identity.provider];
+                                    return (
                                         <GridListItem
                                             id={identity.provider}
                                             textValue={PROVIDER_NAMES[identity.provider]}
-                                            key={identity.provider}
                                         >
-                                            <div className={styles.rowContent}>
-                                                <Text>
-                                                    {PROVIDER_NAMES[identity.provider]}
-                                                    {identity.email ? ` (${identity.email})` : ''}
-                                                </Text>
-                                                <ConfirmButton
-                                                    size="sm"
-                                                    variant="filled"
-                                                    color="secondary"
-                                                    confirmLabel={m.web_disconnect()}
-                                                    confirmColor="danger"
-                                                    isDisabled={
-                                                        pending ||
-                                                        (!signInMethods.password &&
-                                                            !signInMethods.identities.some(
-                                                                other =>
-                                                                    other.provider !== identity.provider &&
-                                                                    providers.includes(other.provider)
-                                                            ))
+                                            <Slot as="div" slot="label">
+                                                <SettingsLayout.Row
+                                                    className={styles.sessionRow}
+                                                    icon={
+                                                        <span className={styles.sessionBadge}>
+                                                            <ProviderIcon size={16} aria-hidden />
+                                                        </span>
                                                     }
-                                                    onConfirm={() =>
-                                                        run(async () => {
-                                                            await webAuth.request('social/unlink', {
-                                                                provider: identity.provider,
-                                                            });
-                                                            await refreshProviders();
-                                                        })
-                                                    }
+                                                    title={PROVIDER_NAMES[identity.provider]}
+                                                    description={identity.email ?? undefined}
                                                 >
-                                                    {m.web_disconnect()}
-                                                </ConfirmButton>
-                                            </div>
+                                                    <RowControls className={styles.inlineActions}>
+                                                        <ConfirmButton
+                                                            size="sm"
+                                                            variant="filled"
+                                                            color="secondary"
+                                                            confirmLabel={m.web_disconnect()}
+                                                            confirmColor="danger"
+                                                            isDisabled={
+                                                                pending ||
+                                                                (!signInMethods.password &&
+                                                                    !signInMethods.identities.some(
+                                                                        other =>
+                                                                            other.provider !== identity.provider &&
+                                                                            providers.includes(other.provider)
+                                                                    ))
+                                                            }
+                                                            onConfirm={() =>
+                                                                run(async () => {
+                                                                    await webAuth.request('social/unlink', {
+                                                                        provider: identity.provider,
+                                                                    });
+                                                                    await refreshProviders();
+                                                                })
+                                                            }
+                                                        >
+                                                            {m.web_disconnect()}
+                                                        </ConfirmButton>
+                                                    </RowControls>
+                                                </SettingsLayout.Row>
+                                            </Slot>
                                         </GridListItem>
-                                    ))}
-                                </GridList>
-                            </div>
-                        )}
-                        {signInMethods &&
-                            providers.some(
-                                provider => !signInMethods.identities.some(identity => identity.provider === provider)
-                            ) && (
-                                <div>
-                                    <MenuTrigger>
-                                        <Button size="sm" isDisabled={pending}>
-                                            {m.web_add_account()}
-                                        </Button>
-                                        <Popover placement="bottom end">
-                                            <Menu aria-label={m.web_add_account()}>
-                                                {providers
-                                                    .filter(
-                                                        provider =>
-                                                            !signInMethods.identities.some(
-                                                                identity => identity.provider === provider
-                                                            )
-                                                    )
-                                                    .map(provider => (
+                                    );
+                                }}
+                            </GridList>
+                        </SettingsLayout.Card>
+                    ) : null}
+                    {signInMethods &&
+                        providers.some(
+                            provider => !signInMethods.identities.some(identity => identity.provider === provider)
+                        ) && (
+                            <SettingsLayout.ListActions>
+                                <MenuTrigger>
+                                    <Button variant="filled" color="secondary" size="sm" isDisabled={pending}>
+                                        {m.web_add_account()}
+                                    </Button>
+                                    <Popover placement="bottom start">
+                                        <Menu aria-label={m.web_add_account()}>
+                                            {providers
+                                                .filter(
+                                                    provider =>
+                                                        !signInMethods.identities.some(
+                                                            identity => identity.provider === provider
+                                                        )
+                                                )
+                                                .map(provider => {
+                                                    const ProviderIcon = PROVIDER_ICONS[provider];
+                                                    return (
                                                         <MenuItem
                                                             key={provider}
                                                             id={provider}
+                                                            icon={<ProviderIcon size={14} aria-hidden />}
                                                             text={PROVIDER_NAMES[provider]}
                                                             onAction={() =>
                                                                 void run(async () => {
@@ -607,30 +646,16 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                                                                 })
                                                             }
                                                         />
-                                                    ))}
-                                            </Menu>
-                                        </Popover>
-                                    </MenuTrigger>
-                                </div>
-                            )}
-                    </SettingsLayout.Block>
-                </SettingsLayout.Card>
+                                                    );
+                                                })}
+                                        </Menu>
+                                    </Popover>
+                                </MenuTrigger>
+                            </SettingsLayout.ListActions>
+                        )}
+                </SettingsLayout.Section>
             )}
-            <GridList className={styles.sessionEntry} aria-label={m.web_active_sessions()} selectionMode="none">
-                <GridListItem id="sessions" textValue={m.web_active_sessions()} onAction={onOpenSessions}>
-                    <div className={styles.rowContent}>
-                        <div className={styles.sessionDetails}>
-                            <Text variant="heading-5">{m.web_active_sessions()}</Text>
-                            <Text variant="sm" color="secondary">
-                                {m.web_devices_that_can_access_your_account()}
-                            </Text>
-                        </div>
-                        <Text variant="sm" color="secondary">
-                            {sessionCount === undefined ? '' : m.web_active_sessions_count({ count: sessionCount })} ›
-                        </Text>
-                    </div>
-                </GridListItem>
-            </GridList>
+
             <div className={styles.inlineActions}>
                 <Button
                     color="secondary"
@@ -672,7 +697,7 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                     {m.web_sign_out()}
                 </Button>
             </div>
-        </SettingsLayout.Section>
+        </>
     );
 }
 
@@ -815,17 +840,23 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
     const root = useRootStore();
     const [items, setItems] = useState<SessionItem[]>();
     const [trust, setTrust] = useState<BackendClientTrustStatus>();
-    const { run, pending, feedback } = useWebAction(webAuth);
+    const { run, pending, setError, feedback } = useWebAction(webAuth);
     useEffect(() => {
         let active = true;
-        void run(async () => {
-            const loaded = await loadSessions(webAuth);
-            if (active) setItems(loaded);
-        });
+        setError('');
+        void loadSessions(webAuth)
+            .then(loaded => {
+                if (active) setItems(loaded);
+            })
+            .catch(cause => {
+                if (!active) return;
+                if (webAuth.statusOfError?.(cause) === 401) webAuth.onAccountChange();
+                setError(cause instanceof Error ? cause.message : m.web_couldn_t_complete_this_request());
+            });
         return () => {
             active = false;
         };
-    }, [webAuth]);
+    }, [webAuth, setError]);
 
     const confirmSessionAction = (
         options: Pick<OpenConfirmModalOptions, 'title' | 'description' | 'message' | 'confirmLabel' | 'onConfirm'>
@@ -848,7 +879,18 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
 
     const describeSession = (item: SessionItem) => {
         const { title, system } = sessionInfo(item);
-        return [title, sessionDetails(system, item.updatedAt)].filter(Boolean).join(', ');
+        const details = sessionDetails(system, item.updatedAt);
+        return (
+            <>
+                {title}
+                {details && (
+                    <>
+                        <br />
+                        {details}
+                    </>
+                )}
+            </>
+        );
     };
 
     const revokeAccess = (item: SessionItem) =>
@@ -882,23 +924,24 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
         });
 
     const signOut = (item: SessionItem) => {
-        const disconnectsDevice =
-            item.machineId &&
-            (item.current || !items?.some(other => other.id !== item.id && other.machineId === item.machineId));
+        const endsLastDeviceSession =
+            item.machineId && !items?.some(other => other.id !== item.id && other.machineId === item.machineId);
+        let message = m.web_sign_out_desktop_session_message();
+        if (item.path === 'revoke') message = m.desktop_connections_sign_out_browser_message();
+        else if (endsLastDeviceSession) message = m.web_sign_out_remote_device_message();
+        else if (item.current) message = m.web_sign_out_current_desktop_message();
         confirmSessionAction({
             title: m.web_sign_out_session_title(),
             description: describeSession(item),
-            message: disconnectsDevice
-                ? m.web_sign_out_remote_device_message()
-                : item.path === 'revoke'
-                  ? m.desktop_connections_sign_out_browser_message()
-                  : m.web_sign_out_desktop_session_message(),
+            message,
             confirmLabel: m.web_sign_out(),
             onConfirm: async () => {
                 await webAuth.request(item.current ? 'logout' : item.path, item.current ? {} : { id: item.id });
                 if (item.current) webAuth.onSignedOut();
                 else {
-                    setItems(current => current?.filter(session => session.path !== item.path || session.id !== item.id));
+                    setItems(current =>
+                        current?.filter(session => session.path !== item.path || session.id !== item.id)
+                    );
                     void run(async () => setItems(await loadSessions(webAuth)));
                 }
             },
@@ -906,11 +949,9 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
     };
 
     const signOutOthers = () => {
-        const currentMachine = items?.find(item => item.current)?.machineId;
-        const disconnectsDevices = items?.some(item => item.machineId && item.machineId !== currentMachine);
         confirmSessionAction({
             title: m.web_sign_out_others_title(),
-            message: disconnectsDevices ? m.web_sign_out_others_remote_message() : m.web_sign_out_others_message(),
+            message: m.web_sign_out_others_remote_message(),
             confirmLabel: m.web_sign_out_others(),
             onConfirm: async () => {
                 await webAuth.request('revoke-others', {});
@@ -945,7 +986,7 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
                     )
                 }
             >
-                {!items && <Text role="status">{m.web_loading_sessions()}</Text>}
+                {!items && !feedback && <Text role="status">{m.web_loading_sessions()}</Text>}
                 {items?.length === 0 && <SettingsLayout.EmptyCard label={m.web_no_active_sessions()} />}
                 {!!items?.length && (
                     <SettingsLayout.Page>
