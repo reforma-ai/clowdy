@@ -35,7 +35,18 @@
     "emails_trust_recovery_lead": "Enter this code in the signed-in client that requested remote access.",
     "emails_trust_recovery_note": "This code expires in 10 minutes. If you didn't request it, ignore this email.",
     "emails_invited_subject": "You’re invited to join {organization} on Clowdy",
+    "emails_invited_headline": "You’re invited",
     "emails_invited_lead": "Join {organization} with the email address that received this invitation.",
     "emails_invited_action": "Open invitation",
-    "emails_invited_note": "If you weren’t expecting this invitation, you can ignore this email."
+    "emails_invited_note": "If you weren’t expecting this invitation, you can ignore this email.",
+    "emails_login_subject": "New sign-in to your Clowdy account",
+    "emails_login_headline": "New sign-in",
+    "emails_login_lead": "A new sign-in just occurred on your Clowdy account.",
+    "emails_login_method_label": "Sign-in method",
+    "emails_login_method_password": "Password",
+    "emails_login_device_label": "Device",
+    "emails_login_ip_label": "IP address",
+    "emails_login_time_label": "Time",
+    "emails_login_action": "Review sessions",
+    "emails_login_note": "If this was you, you can ignore this email. If you don't recognize this sign-in, open your account settings to sign out other sessions and change your password."
 }

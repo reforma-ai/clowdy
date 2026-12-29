@@ -11,6 +11,7 @@ export * from './browserAnnotations';
 export * from './browserSettings';
 export * from './browserTunnel';
 export * from './ciRuns';
+export * from './clientDevice';
 export * from './clientState';
 export * from './commands';
 export * from './database';

@@ -13,6 +13,7 @@ import { GITHUB_ENDPOINTS, GOOGLE_ENDPOINTS } from '../src/backend/socialProvide
 import { BackendStore } from '../src/backend/store';
 
 import type { BackendAuthCapabilities } from '@clowdy/protocol';
+import type { BackendMailMessage } from '../src/backend/mail';
 import type { BackendPublicAuthConfig } from '../src/backend/publicAuthConfig';
 
 const cleanup: (() => unknown)[] = [];
@@ -149,8 +150,10 @@ async function fakeProviders() {
     return { fetch, grant, requests };
 }
 
-/** A backend whose public origin is its own loopback address, with both providers configured and no mail. */
-async function backend(options: { registration?: boolean; providers?: ('google' | 'github')[] } = {}) {
+/** A backend whose public origin is its own loopback address, with both providers configured and optional mail. */
+async function backend(
+    options: { registration?: boolean; providers?: ('google' | 'github')[]; mail?: BackendMailMessage[] } = {}
+) {
     const store = await BackendStore.openSqlite(temporary('backend-social-'));
     cleanup.push(() => store.close());
     const local = (await store.db.write(tx => store.bootstrap(tx)))!;
@@ -160,7 +163,11 @@ async function backend(options: { registration?: boolean; providers?: ('google' 
     const config: BackendPublicAuthConfig = { registration: options.registration ?? true, social };
     const server = startBackend(store, {
         web: { respond: () => undefined },
-        publicAuth: { config, social: { fetch: providers.fetch } },
+        publicAuth: {
+            config,
+            social: { fetch: providers.fetch },
+            ...(options.mail && { mailer: { send: async message => void options.mail!.push(message) } }),
+        },
     });
     cleanup.push(() => server.stop(true));
     const origin = `http://127.0.0.1:${server.port}`;
@@ -667,4 +674,27 @@ test('a newer round trip replaces the older one, starts are limited per peer, re
     for (let i = 0; i < 40 && status === 200; i++)
         status = (await page.call('/auth/social/start', { provider: 'github', intent: 'sign-in' })).status;
     expect(status).toBe(429);
+});
+
+// Break: notify on first-time social auto-registration, or omit the alert on returning social sign-in.
+test('returning social sign-ins send a new-login email while first-time auto-registration does not', async () => {
+    const mail: BackendMailMessage[] = [];
+    const { browser, origin } = await backend({ mail });
+    const page = browser();
+    const person = { sub: 'google-sub-alert', email: 'social-alert@example.com', email_verified: true, name: 'Ada' };
+
+    const first = await page.roundTrip('google', 'sign-in', person);
+    expect((await page.exchange(first.fragment.get('social')!)).status).toBe(200);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(mail).toHaveLength(0);
+
+    const second = await page.roundTrip('google', 'sign-in', person);
+    expect((await page.exchange(second.fragment.get('social')!)).status).toBe(200);
+    await new Promise(resolve => setTimeout(resolve, 20));
+    expect(mail).toHaveLength(1);
+    expect(mail[0]!.to).toBe('social-alert@example.com');
+    expect(mail[0]!.subject).toBe('New sign-in to your Clowdy account');
+    expect(mail[0]!.text).toContain('Google');
+    expect(mail[0]!.text).toContain(`${origin}/account`);
+    expect(mail[0]!.html).toContain(`href="${origin}/account"`);
 });

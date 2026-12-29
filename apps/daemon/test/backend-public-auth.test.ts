@@ -352,11 +352,13 @@ test('password recovery by email replaces the password and signs out everywhere'
     if (desktop.status !== 'complete') throw new Error('Expected a Desktop credential');
 
     expect((await call('/auth/recover', { email: 'nobody@example.com' })).body).toEqual({ ok: true });
+    const beforeRecover = mail.length;
     expect((await call('/auth/recover', { email: 'cy@example.com' })).body).toEqual({ ok: true });
     await flush();
-    expect(mail).toHaveLength(2);
-    expect(mail[1]!.to).toBe('cy@example.com');
-    const token = tokenIn(mail[1], 'reset')!;
+    expect(mail).toHaveLength(beforeRecover + 1);
+    const resetMail = mail.at(-1)!;
+    expect(resetMail.to).toBe('cy@example.com');
+    const token = tokenIn(resetMail, 'reset')!;
     expect((await call('/auth/reset', { token, password: 'short' })).status).toBe(400);
     expect((await call('/auth/reset', { token, password: 'a brand new synthetic password' })).body).toEqual({
         ok: true,
@@ -368,13 +370,15 @@ test('password recovery by email replaces the password and signs out everywhere'
     ).rejects.toThrow();
     expect((await signIn('cy@example.com')).status).toBe(401);
     expect((await signIn('cy@example.com', 'a brand new synthetic password')).status).toBe(200);
+    await flush();
 
     // A disabled account gets no recovery mail.
+    const beforeDisabled = mail.length;
     await store.db.write(tx => store.setUserDisabled(tx, { kind: 'admin', backendId: store.backendId }, userId, true));
     rawDb(store).run('DELETE FROM email_links');
     await call('/auth/recover', { email: 'cy@example.com' });
     await flush();
-    expect(mail).toHaveLength(2);
+    expect(mail).toHaveLength(beforeDisabled);
 });
 
 // Break: let a session holder guess the account password through the email change.
@@ -438,9 +442,11 @@ test('a legacy username account keeps signing in and can add a verified address'
         PASSWORD
     );
     expect((await signIn('other')).status).toBe(200);
+    await flush();
+    const beforeDeniedEmail = mail.length;
     expect((await call('/auth/email', { email: 'alice@example.com', password: PASSWORD })).body).toEqual({ ok: true });
     await flush();
-    expect(mail).toHaveLength(1);
+    expect(mail).toHaveLength(beforeDeniedEmail);
     // Signing in requires a session for account and Organization routes.
     await signIn('nobody');
     expect((await call('/auth/organizations', { name: 'Anonymous' })).status).toBe(401);
@@ -1039,5 +1045,131 @@ test('the native invitation route mails the same canonical link and preserves li
         ['recipient@example.com'],
         invitation.token,
     ]);
+    expect(mail[0]!.html).toContain('>You’re invited</h1>');
     expect([linkOnly.status, (await linkOnly.json()).delivery]).toEqual([200, undefined]);
+});
+
+// Break: skip login notifications on password or Desktop sign-ins, notify on first-time signup, or fail username-only login.
+test('new sign-ins via password and Desktop notify the verified email while initial signup and unverified accounts stay quiet', async () => {
+    const store = await BackendStore.openSqlite(temporary('backend-login-mail-'));
+    cleanup.push(() => store.close());
+    const local = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const auth = new BackendAuth(store);
+    const mail: BackendMailMessage[] = [];
+    cleanup.push(() => {
+        for (const message of mail) expectLetter(message);
+    });
+    const config: BackendPublicAuthConfig = { registration: true };
+    const server = startBackend(store, {
+        trustProxy: true,
+        web: { respond: () => undefined },
+        publicAuth: { config, mailer: { send: async message => void mail.push(message) } },
+    });
+    cleanup.push(() => server.stop(true));
+    const origin = `http://127.0.0.1:${server.port}`;
+    config.publicOrigin = origin;
+
+    // 1. Initial verified signup opens a session without sending a new-login alert.
+    const startRes = await fetch(`${origin}/auth/register/start`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ email: 'ada@example.com', name: 'Ada', password: PASSWORD }),
+    });
+    expect(startRes.status).toBe(200);
+    await flush();
+    expect(mail).toHaveLength(1);
+    const signupCode = /code is (\d{6})/.exec(mail[0]!.text)![1];
+    const signupCookie = startRes.headers.get('set-cookie')!.split(';')[0]!;
+    const verifyRes = await fetch(`${origin}/auth/register/verify`, {
+        method: 'POST',
+        headers: { origin, cookie: signupCookie, 'content-type': 'application/json' },
+        body: JSON.stringify({ code: signupCode, locale: 'ru' }),
+    });
+    expect(verifyRes.status).toBe(200);
+    await flush();
+    expect(mail).toHaveLength(1);
+
+    // 2. Password login sends a localized login alert with method, browser/OS, forwarded IP, UTC time, and /account link.
+    const loginRes = await fetch(`${origin}/auth/login`, {
+        method: 'POST',
+        headers: {
+            origin,
+            'content-type': 'application/json',
+            'user-agent':
+                'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/130.0.0.0 Safari/537.36',
+            'x-forwarded-for': '198.51.100.24',
+        },
+        body: JSON.stringify({ login: 'ada@example.com', password: PASSWORD }),
+    });
+    expect(loginRes.status).toBe(200);
+    await flush();
+    expect(mail).toHaveLength(2);
+    const browserNotice = mail[1]!;
+    expect(browserNotice.to).toBe('ada@example.com');
+    expect(browserNotice.subject).toBe('Новый вход в ваш аккаунт Clowdy');
+    expect(browserNotice.text).toContain('Пароль');
+    expect(browserNotice.text).toContain('Chrome, macOS');
+    expect(browserNotice.text).toContain('198.51.100.24');
+    expect(browserNotice.text).toContain(`${origin}/account`);
+    expect(browserNotice.html).toContain('lang="ru"');
+    expect(browserNotice.html).toContain('Chrome, macOS');
+    expect(browserNotice.html).toContain('198.51.100.24');
+    expect(browserNotice.html).toContain(`href="${origin}/account"`);
+
+    // 3. Completing a Desktop authorization sends a Clowdy Desktop alert with platform, IP, and /account link.
+    const loginJson = (await loginRes.json()) as { csrf: string; proof: string };
+    const sessionCookie = loginRes.headers.get('set-cookie')!.split(';')[0]!;
+    const state = 'd'.repeat(43);
+    const desktopStart = await fetch(`${origin}/auth/desktop/start`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', 'x-clowdy-backend-protocol': '1' },
+        body: JSON.stringify({ state }),
+    });
+    const started = (await desktopStart.json()) as { id: string; pollSecret: string; verificationCode: string };
+    const authRes = await fetch(`${origin}/auth/desktop/authorize`, {
+        method: 'POST',
+        headers: {
+            origin,
+            cookie: sessionCookie,
+            'x-clowdy-proof': loginJson.proof,
+            'x-clowdy-csrf': loginJson.csrf,
+            'content-type': 'application/json',
+        },
+        body: JSON.stringify({ id: started.id, state, consent: true, code: started.verificationCode }),
+    });
+    expect(authRes.status).toBe(200);
+    const pollRes = await fetch(`${origin}/auth/desktop/poll`, {
+        method: 'POST',
+        headers: {
+            'content-type': 'application/json',
+            'x-clowdy-backend-protocol': '1',
+            'user-agent': 'Clowdy/1.0 (Macintosh; Intel Mac OS X 10_15_7)',
+            'x-forwarded-for': '203.0.113.9',
+        },
+        body: JSON.stringify({ id: started.id, pollSecret: started.pollSecret, state }),
+    });
+    expect((await pollRes.json()).status).toBe('complete');
+    await flush();
+    expect(mail).toHaveLength(3);
+    const desktopNotice = mail[2]!;
+    expect(desktopNotice.to).toBe('ada@example.com');
+    expect(desktopNotice.text).toContain('Clowdy Desktop');
+    expect(desktopNotice.text).toContain('macOS');
+    expect(desktopNotice.text).toContain('203.0.113.9');
+    expect(desktopNotice.html).toContain(`href="${origin}/account"`);
+
+    // 4. An account without a verified email signs in without attempting mail delivery.
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'noemail',
+        PASSWORD
+    );
+    const unverifiedRes = await fetch(`${origin}/auth/login`, {
+        method: 'POST',
+        headers: { origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ login: 'noemail', password: PASSWORD }),
+    });
+    expect(unverifiedRes.status).toBe(200);
+    await flush();
+    expect(mail).toHaveLength(3);
 });

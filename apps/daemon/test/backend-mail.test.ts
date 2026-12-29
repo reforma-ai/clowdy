@@ -49,6 +49,29 @@ test('a letter shows only the parts it has', () => {
     expect(html).not.toContain('Or paste this link');
 });
 
+// Break: overflow narrow viewports with 9-character codes or leave detail rows unescaped.
+test('a letter scales longer verification codes and escapes detail rows', () => {
+    const html = renderLetterHtml(
+        {
+            subject: 'Remote',
+            headline: 'Confirm remote access',
+            lead: 'Enter code',
+            code: 'ABCD-EFGH',
+            details: [
+                { label: 'Method', value: 'Password' },
+                { label: 'Device', value: 'Chrome <test>' },
+                { label: 'Empty', value: '   ' },
+            ],
+            note: 'Note',
+        },
+        ORIGIN
+    );
+    expect(html).toContain('font-size:24px;line-height:32px;font-weight:600;letter-spacing:4px');
+    expect(html).toContain('>ABCD-EFGH</p>');
+    expect(html).toContain('Chrome &lt;test&gt;');
+    expect(html).not.toContain('>Empty<');
+});
+
 const temporary = (prefix: string) => {
     const dir = mkdtempSync(join(tmpdir(), prefix));
     cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
