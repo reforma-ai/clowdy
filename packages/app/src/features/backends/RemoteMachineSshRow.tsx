@@ -587,7 +587,14 @@ export function RemoteMachineSshRow({
         : cloudAutoUpdate;
 
     return (
-        <SettingsLayout.Card divided className={styles.sshItem} aria-label={displayName}>
+        <SettingsLayout.Card
+            divided
+            className={styles.sshItem}
+            aria-label={displayName}
+            data-settings-search-id={
+                paired ? `machines.machine.${paired.machine.id}` : `machines.ssh.${environment.id}`
+            }
+        >
             <div className={styles.pairedRow}>
                 <div className={styles.pairedDevice}>
                     <div className={styles.pairedBadge} aria-hidden>
@@ -687,7 +694,11 @@ export function RemoteMachineSshRow({
                                 {(status.state === 'idle' || canRetry) && (
                                     <MenuItem
                                         id="connect"
-                                        text={canRetry ? 'Reconnect' : m.desktop_connections_connect()}
+                                        text={
+                                            canRetry
+                                                ? m.desktop_connections_reconnect()
+                                                : m.desktop_connections_connect()
+                                        }
                                         icon={<Plug />}
                                         isDisabled={isInstallationRunning || running === 'connect'}
                                     />

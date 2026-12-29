@@ -318,6 +318,23 @@ function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
     return undefined;
 }
 
+/** Keeps SettingsLayout stack cleared when UiStore switches pages externally. */
+function SettingsJumpSync() {
+    const { ui } = useRootStore();
+    const { jumpTo } = useSettingsLayout();
+    const request = ui.settingsJumpRequest;
+    const handled = useRef(0);
+
+    useEffect(() => {
+        if (!request || request.token === handled.current) return;
+        handled.current = request.token;
+        jumpTo({ pageId: request.pageId, targetId: request.targetId });
+        ui.clearSettingsJumpRequest(request.token);
+    }, [request, jumpTo, ui]);
+
+    return null;
+}
+
 const WEB_EXCLUDED_SETTINGS_PAGES = new Set<SettingsPage>([
     'dictation',
     'browser',
@@ -419,6 +436,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
             <SettingsPageStackReset pageId={page.id} />
+            <SettingsJumpSync />
             <SettingsLayout.Sidebar
                 aria-label={m.desktop_settings_pages()}
                 search={{

@@ -551,11 +551,14 @@
 }
 
 .deviceHeader {
+    position: relative;
     display: flex;
     align-items: center;
+    gap: var(--spacing-xs);
     min-width: 0;
     min-height: 0;
-    padding: var(--spacing-12) var(--spacing-4) var(--spacing-6);
+    padding: var(--spacing-12) calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2) var(--spacing-6)
+        var(--spacing-4);
     cursor: pointer;
     user-select: none;
     transition: color var(--transition-duration-fast);
@@ -570,7 +573,8 @@
 }
 
 .deviceHeader:hover,
-.deviceHeader:focus-within {
+.deviceHeader:focus-within,
+.deviceHeader[data-open] {
     color: var(--color-text);
 }
 
@@ -641,12 +645,12 @@
     @ruleset focus-ring;
 }
 
-.deviceHeader:is(:hover, :focus-within) .deviceToggle {
+.deviceHeader:is(:hover, :focus-within, [data-open]) .deviceToggle {
     opacity: 1;
     pointer-events: auto;
 }
 
-.deviceHeader:is(:hover, :focus-within) .deviceIcon {
+.deviceHeader:is(:hover, :focus-within, [data-open]) .deviceIcon {
     opacity: 0;
     pointer-events: none;
 }
@@ -673,6 +677,35 @@
     color: var(--color-secondary-muted-text);
     text-overflow: ellipsis;
     white-space: nowrap;
+}
+
+.deviceActions {
+    flex: none;
+    height: var(--spacing-16);
+}
+
+.deviceAction {
+    /* Keep the 24px action centered on the 16px icon/text track so hover never changes header height. */
+    margin-block: calc((var(--spacing-16) - var(--spacing-24)) / 2);
+}
+
+@media (hover: hover) {
+    .deviceHeader:not(:is(:hover, :focus-within, [data-open])) .deviceActions {
+        position: absolute;
+        inset-inline-end: calc((var(--clowdy-listbox-item-height) - var(--spacing-24)) / 2);
+        visibility: hidden;
+        pointer-events: none;
+    }
+
+    .deviceHeader:is(:hover, :focus-within, [data-open]) .deviceStatus {
+        margin-inline-end: 0;
+    }
+}
+
+@media (hover: none) {
+    .deviceHeader .deviceStatus {
+        margin-inline-end: 0;
+    }
 }
 
 .deviceStatus[data-status='offline'] {
