@@ -1,5 +1,5 @@
 import { createServer } from 'node:http';
-import { PROTOCOL_HEADER, PROTOCOL_VERSION, terminalTokenProtocol } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, PROTOCOL_HEADER, PROTOCOL_VERSION, terminalTokenProtocol } from '@clowdy/protocol';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
@@ -640,6 +640,126 @@ describe('HttpTransport commands', () => {
 
         expect(result).toMatchObject({ ok: false, requestId: 'session-handoff-1', error: { code: 'unavailable' } });
         expect(calls).toHaveLength(1);
+    });
+
+    it('creates a chat with the equivalent policy when an older daemon rejects the new Copilot fields', async () => {
+        const { continueTasks, ciWake, ...legacy } = defaultAutopilotPolicy('safe');
+        const command = { type: 'chat.create', projectId: 'p1', requestId: 'create-1', mode: 'autopilot' } as const;
+        const accepted = { ok: true, requestId: command.requestId, data: { chat: { id: 'c1' } } };
+        const { fetchImpl, calls } = scriptedFetch([
+            json(
+                {
+                    ok: false,
+                    requestId: command.requestId,
+                    error: {
+                        code: 'invalid',
+                        message: 'The command is not valid',
+                        details: [{ path: 'autopilotPolicy', message: 'Unrecognized keys: "continueTasks", "ciWake"' }],
+                    },
+                },
+                400
+            ),
+            json(accepted),
+        ]);
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+
+        await expect(
+            transport.command({ ...command, autopilotPolicy: { ...legacy, continueTasks, ciWake } })
+        ).resolves.toEqual(accepted);
+        expect(calls.map(call => JSON.parse(String(call.init.body)))).toEqual([
+            { ...command, autopilotPolicy: { ...legacy, continueTasks, ciWake } },
+            { ...command, autopilotPolicy: legacy },
+        ]);
+    });
+
+    it.each([
+        {
+            name: 'task continuation disabled',
+            policy: { ...defaultAutopilotPolicy('safe'), continueTasks: false },
+            mode: 'autopilot',
+        },
+        {
+            name: 'CI failures only',
+            policy: { ...defaultAutopilotPolicy('safe'), ciWake: 'failures' },
+            mode: 'autopilot',
+        },
+        { name: 'Manual defaults', policy: defaultAutopilotPolicy('off'), mode: 'default' },
+        {
+            name: 'implicit Manual CI default',
+            policy: { ...defaultAutopilotPolicy('off'), ciWake: undefined },
+            mode: 'default',
+        },
+    ] as const)(
+        'keeps the selected Agent mode restrictions when the daemon needs an update ($name)',
+        async ({ policy, mode }) => {
+            const { fetchImpl, calls } = scriptedFetch([
+                json(
+                    {
+                        ok: false,
+                        requestId: 'create-2',
+                        error: {
+                            code: 'invalid',
+                            message: 'The command is not valid',
+                            details: [
+                                {
+                                    path: 'autopilotPolicy',
+                                    message:
+                                        policy.ciWake === undefined
+                                            ? 'Unrecognized key: "continueTasks"'
+                                            : 'Unrecognized keys: "continueTasks", "ciWake"',
+                                },
+                            ],
+                        },
+                    },
+                    400
+                ),
+            ]);
+            const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+
+            const result = await transport.command({
+                type: 'chat.create',
+                projectId: 'p1',
+                requestId: 'create-2',
+                mode,
+                autopilotPolicy: policy,
+            });
+
+            expect({ result, attempts: calls.length }).toMatchObject({
+                result: {
+                    ok: false,
+                    requestId: 'create-2',
+                    error: { code: 'unavailable', details: { reason: 'unsupported' } },
+                },
+                attempts: 1,
+            });
+        }
+    );
+
+    it('returns the original refusal when a new chat has another invalid field', async () => {
+        const requestId = 'create-3';
+        const refused = {
+            ok: false,
+            requestId,
+            error: {
+                code: 'invalid',
+                message: 'The command is not valid',
+                details: [
+                    { path: 'projectId', message: 'Invalid project ID' },
+                    { path: 'autopilotPolicy', message: 'Unrecognized keys: "continueTasks", "ciWake"' },
+                ],
+            },
+        };
+        const { fetchImpl, calls } = scriptedFetch([json(refused, 400)]);
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+
+        const result = await transport.command({
+            type: 'chat.create',
+            requestId,
+            projectId: '',
+            autopilotPolicy: defaultAutopilotPolicy('safe'),
+        });
+
+        expect({ result, attempts: calls.length }).toEqual({ result: refused, attempts: 1 });
     });
 
     it.each([
