@@ -926,7 +926,7 @@ describe('ToolCard', () => {
         {
             command: 'rg first src && rg second src; bun run test first; bun run test second; rg third src',
             output: '1 pass\n0 fail',
-            title: `${m.desktop_shell_search_code()} ×2; ${m.desktop_shell_test()} ×2; ${m.desktop_shell_search_code()}`,
+            title: `${m.desktop_shell_repeated({ action: m.desktop_shell_search_code(), count: 2 })}; ${m.desktop_shell_repeated({ action: m.desktop_shell_test(), count: 2 })}; ${m.desktop_shell_search_code()}`,
         },
     ])('summarizes $command and keeps its original output available', async ({ command, output, title }) => {
         await draw({ name: 'exec_command', input: { cmd: command }, output });

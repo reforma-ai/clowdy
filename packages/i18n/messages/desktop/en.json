@@ -3179,6 +3179,16 @@
     "desktop_activity_text_truncated_count": "Truncated ({count} characters total)",
     "desktop_activity_text_truncated": "Truncated",
     "desktop_shell_search_code": "Searching code",
+    "desktop_shell_repeated": [
+        {
+            "declarations": ["input action", "input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{action} {count} time",
+                "category=*": "{action} {count} times"
+            }
+        }
+    ],
     "desktop_shell_explore_code": "Exploring code",
     "desktop_shell_git_stat": "Git diff summary",
     "desktop_shell_git_check": "Git whitespace check",

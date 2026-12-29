@@ -3273,6 +3273,17 @@
     "desktop_activity_text_truncated_count": "Текст сокращён (всего символов: {count})",
     "desktop_activity_text_truncated": "Текст сокращён",
     "desktop_shell_search_code": "Поиск по коду",
+    "desktop_shell_repeated": [
+        {
+            "declarations": ["input action", "input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{action} {count} раз",
+                "category=few": "{action} {count} раза",
+                "category=*": "{action} {count} раз"
+            }
+        }
+    ],
     "desktop_shell_explore_code": "Изучение кода",
     "desktop_shell_git_stat": "Сводка изменений Git",
     "desktop_shell_git_check": "Проверка пробелов в Git",

@@ -3181,6 +3181,16 @@
     "desktop_activity_text_truncated_count": "Texto recortado ({count} caracteres en total)",
     "desktop_activity_text_truncated": "Texto recortado",
     "desktop_shell_search_code": "Buscando en el código",
+    "desktop_shell_repeated": [
+        {
+            "declarations": ["input action", "input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{action} {count} vez",
+                "category=*": "{action} {count} veces"
+            }
+        }
+    ],
     "desktop_shell_explore_code": "Explorando el código",
     "desktop_shell_git_stat": "Resumen de cambios de Git",
     "desktop_shell_git_check": "Comprobación de espacios de Git",

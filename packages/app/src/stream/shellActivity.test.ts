@@ -61,7 +61,7 @@ describe('shell command activity', () => {
         });
         const search = m.desktop_shell_search_code();
         expect(activity && shellActivityLabel(activity)).toBe(
-            `${search} ×2; ${search} | ${search} || ${search}; ${search}`
+            `${m.desktop_shell_repeated({ action: search, count: 2 })}; ${search} | ${search} || ${search}; ${search}`
         );
     });
 
