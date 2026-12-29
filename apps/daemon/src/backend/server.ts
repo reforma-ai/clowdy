@@ -105,16 +105,11 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
 
     const auth = new BackendAuth(store);
     const publicAccounts = publicAuth && new BackendPublicAccounts(auth, publicAuth.config, publicAuth.mailer);
-    const browserAuth = new BackendAuthHttp(
-        auth,
-        undefined,
-        publicAccounts,
-        publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social),
-        async machineIds => {
-            for (const id of machineIds) hub.disconnect(id);
-            await tunnel.sweep();
-        }
-    );
+    const social = publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social);
+    const browserAuth = new BackendAuthHttp(auth, undefined, publicAccounts, social, async machineIds => {
+        for (const id of machineIds) hub.disconnect(id);
+        await tunnel.sweep();
+    });
     const github = new BackendGitHub(store);
     const idempotency = new BackendIdempotency();
     const invitations = new BackendInvitations(store);
@@ -148,6 +143,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         accountLimits,
         publicAccounts,
         publicAuth,
+        social,
         github,
         githubIssuer,
         idempotency,

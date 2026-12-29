@@ -146,7 +146,9 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                           return [{ id: 'sess_1', current: true, expiresAt: Date.now() + 3600_000 }];
                       }
                       if (path === 'credentials') {
-                          return otherSessionsSignedOut ? [] : [{ id: 'cred_1', expiresAt: null }];
+                          return otherSessionsSignedOut
+                              ? []
+                              : [{ id: 'cred_1', expiresAt: null, machineId: 'machine_1' }];
                       }
                       if (path === 'revoke-others') {
                           otherSessionsSignedOut = true;
@@ -372,7 +374,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(container.textContent).toContain('Account');
         expect(container.textContent).toContain('Organization');
         expect(container.querySelector('nav[aria-label]')?.textContent).not.toContain('People');
-        expect(buttonNamed(container, m.web_sign_out())).toBeDefined();
+        expect(buttonNamed(container, m.web_sign_out())).toBeUndefined();
     });
 
     it('offers desktop sign-out from Account', async () => {
@@ -405,7 +407,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(onSignedOut).toHaveBeenCalledTimes(1);
     });
 
-    it('updates the profile, manages active sessions, and signs out from the web settings sidebar', async () => {
+    it('updates the profile, manages active sessions, and signs out from Account on web', async () => {
         await createFixture(true);
         await act(async () => {
             root.ui.openSettings('account');
@@ -421,19 +423,15 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(nameInput.value).toBe('Ada Lovelace');
 
         await act(async () => {
+            nameInput.focus();
             setInputValue(nameInput, 'Grace Hopper');
             await flush();
         });
-
-        const saveButton = Array.from(container.querySelectorAll('button')).find(btn =>
-            btn.textContent?.includes('Save changes')
-        );
-        expect(saveButton).toBeDefined();
-
         await act(async () => {
-            saveButton!.closest('form')!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true }));
+            nameInput.blur();
             await flush();
         });
+
         expect(requests.some(r => r.path === 'profile' && (r.body as { name?: string })?.name === 'Grace Hopper')).toBe(
             true
         );
@@ -447,7 +445,10 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         const signOutOthers = buttonNamed(container, 'Sign out others');
         expect(signOutOthers).toBeDefined();
         await press(signOutOthers);
-        await press(signOutOthers);
+        const bulkDialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]')!;
+        expect(bulkDialog.textContent).toContain(m.web_sign_out_others_remote_message());
+        expect(requests.some(r => r.path === 'revoke-others')).toBe(false);
+        await press(buttonNamed(bulkDialog, m.web_sign_out_others()));
         await act(flush);
         expect(requests.some(r => r.path === 'revoke-others')).toBe(true);
         expect(container.textContent).not.toContain(m.web_desktop_apps());
@@ -455,7 +456,13 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(container.textContent).toContain('Current session');
         expect(onSignedOut).not.toHaveBeenCalled();
 
+        await press(buttonNamed(container, 'Account'));
+        await act(flush);
         await press(buttonNamed(container, m.web_sign_out()));
+        await act(flush);
+        const dialog = document.body.querySelector<HTMLElement>('[role="alertdialog"]');
+        expect(dialog?.textContent).toContain(m.desktop_connections_sign_out_browser_message());
+        await press(buttonNamed(dialog!, m.desktop_connections_sign_out()));
         await act(flush);
         expect(onSignedOut).toHaveBeenCalledTimes(1);
     });
@@ -463,7 +470,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
     it('lists desktop apps with their system and name above browsers, and signs one out', async () => {
         await createFixture(true);
         const apps = [
-            { id: 'cred_old', expiresAt: null, updatedAt: 1_000 },
+            { id: 'cred_old', expiresAt: null, updatedAt: 1_000, machineId: 'machine_pc' },
             {
                 id: 'cred_pc',
                 expiresAt: null,
@@ -487,7 +494,11 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
                         updatedAt: 1_000,
                     },
                 ];
-            if (path === 'credential-revoke') apps.splice(1);
+            if (path === 'credential-revoke')
+                apps.splice(
+                    apps.findIndex(item => item.id === (body as { id: string }).id),
+                    1
+                );
             return request(path, body);
         }) as typeof request;
         root.ui.openSettings('account');
@@ -512,11 +523,25 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
 
         const signOut = pc.querySelector('button');
         await press(signOut);
-        expect(signOut!.textContent).toContain(m.web_sign_out_app());
+        const dialog = () => document.body.querySelector<HTMLElement>('[role="alertdialog"]')!;
+        expect(dialog().textContent).toContain(m.web_sign_out_desktop_session_message());
+        expect(dialog().textContent).not.toContain(m.web_sign_out_remote_device_message());
+        await press(buttonNamed(dialog(), m.common_cancel()));
+        expect(requests.some(r => r.path === 'credential-revoke')).toBe(false);
+
+        const oldApp = list(m.web_desktop_apps()).querySelectorAll('[role="row"]')[1]!;
+        await press(oldApp.querySelector('button'));
+        await press(buttonNamed(dialog(), m.web_sign_out()));
+        expect(requests).toContainEqual({ path: 'credential-revoke', body: { id: 'cred_old' } });
+
         await press(signOut);
+        expect(dialog().textContent).toContain('MAKSIMKACHUE7A6');
+        expect(dialog().textContent).toContain(m.web_sign_out_remote_device_message());
+        expect(requests).not.toContainEqual({ path: 'credential-revoke', body: { id: 'cred_pc' } });
+        await press(buttonNamed(dialog(), m.web_sign_out()));
         await act(flush);
         expect(requests).toContainEqual({ path: 'credential-revoke', body: { id: 'cred_pc' } });
-        expect(titles(m.web_desktop_apps())).toEqual([m.web_desktop_app()]);
+        expect(list(m.web_desktop_apps())).toBeNull();
         expect(onSignedOut).not.toHaveBeenCalled();
     });
 

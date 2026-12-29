@@ -1,8 +1,15 @@
 import { BACKEND_PROTOCOL_VERSION } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { sessionDeviceSchema } from '../../auth/schemas';
+import {
+    authRequestEmailSchema,
+    authSocialUnlinkSchema,
+    emailLocaleSchema,
+    sessionDeviceSchema,
+} from '../../auth/schemas';
+import { queryOne } from '../../database';
 import { BackendError } from '../../errors';
+import { explicitLocale } from '../../locale';
 import { AUTH_RATE_ACCOUNT_LIMIT } from '../rateLimit';
 import { emptyBodySchema, parseJson, profileUpdateSchema } from '../validation';
 import { AfterBackendCommit } from './types';
@@ -47,9 +54,93 @@ const revokeByIdSchema = z.strictObject({
 });
 
 export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[] {
-    const { store, auth, limiter, profiles, clientTrust, hub, tunnel } = services;
+    const { store, auth, limiter, profiles, publicAccounts, publicAuth, social, clientTrust, hub, tunnel } = services;
+    const publicOrigin = () => publicAuth?.config.publicOrigin ?? '';
 
     return [
+        [
+            'GET',
+            /^\/v1\/account$/,
+            async ({ tx, actor }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const origin = publicOrigin();
+                const caps = publicAccounts?.capabilities(origin);
+                const account = publicAccounts
+                    ? await publicAccounts.account(tx, actor.userId)
+                    : (await queryOne<{ id: string; name: string }>(tx, 'SELECT id, name FROM users WHERE id=$1', [
+                          actor.userId,
+                      ])) && {
+                          id: actor.userId,
+                          name: (await queryOne<{ name: string }>(tx, 'SELECT name FROM users WHERE id=$1', [
+                              actor.userId,
+                          ]))!.name,
+                          login: null,
+                          email: null,
+                      };
+                if (!account) throw new BackendError('not_found');
+                return {
+                    ...account,
+                    capabilities: {
+                        providers: caps?.providers ?? [],
+                        emailVerification: Boolean(caps?.emailVerification),
+                        passwordRecovery: Boolean(caps?.passwordRecovery),
+                    },
+                };
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/account\/email$/,
+            async ({ tx, actor, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const origin = publicOrigin();
+                if (!publicAccounts?.capabilities(origin).emailVerification) throw new BackendError('not_found');
+                limiter.consume(`user:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const { email, password } = parseJson(body, authRequestEmailSchema);
+                const locale = explicitLocale(body.locale) ?? (await store.preferredLocale(tx, actor.userId)) ?? 'en';
+                return new AfterBackendCommit(() =>
+                    publicAccounts.requestEmail(origin, actor.userId, email, password, locale)
+                );
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/account\/recover$/,
+            async ({ tx, actor, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const origin = publicOrigin();
+                if (!publicAccounts?.capabilities(origin).passwordRecovery) throw new BackendError('not_found');
+                limiter.consume(`user:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const { email } = parseJson(body, emailLocaleSchema);
+                const account = await publicAccounts.account(tx, actor.userId);
+                if (!account.email || account.email.toLowerCase() !== email.trim().toLowerCase()) {
+                    throw new BackendError('invalid', 'Use your verified account email');
+                }
+                const verifiedEmail = account.email;
+                const locale = explicitLocale(body.locale) ?? (await store.preferredLocale(tx, actor.userId)) ?? 'en';
+                return new AfterBackendCommit(() => publicAccounts.recover(origin, verifiedEmail, locale));
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/account\/social\/identities$/,
+            async ({ tx, actor }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                if (!social) throw new BackendError('not_found');
+                return social.signIn(tx, actor.userId);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/account\/social\/unlink$/,
+            async ({ tx, actor, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                if (!social) throw new BackendError('not_found');
+                limiter.consume(`user:${actor.userId}`, AUTH_RATE_ACCOUNT_LIMIT);
+                const { provider } = parseJson(body, authSocialUnlinkSchema);
+                return social.unlink(tx, publicOrigin(), actor.userId, provider);
+            },
+        ],
         [
             'PUT',
             /^\/v1\/session\/device$/,

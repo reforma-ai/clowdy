@@ -8,6 +8,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout, useSettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { formatDateTime } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { Devices, Laptop, Mobile, Tablet } from '@clowdy/icons/16';
@@ -23,8 +24,10 @@ import { describeClientAgent } from '../../backends/clientDevice';
 import { systemIcon } from '../../backends/DeviceIcon';
 import { leavesOrganizations, sharedOrganizationNames } from '../../backends/sharedOrganizations';
 import { UserAvatar } from '../../backends/UserAvatar';
+import { useDraftField } from '../useDraftField';
 import styles from './AccountPage.module.css';
 
+import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type {
     BackendAccountSignIn,
     BackendBrowserAccount,
@@ -116,15 +119,12 @@ function useWebAction(webAuth: WebAuthBridge) {
 
 function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge; onRefreshBackends?: () => void }) {
     const [profile, setProfile] = useState<BackendBrowserProfile>();
-    const [name, setName] = useState('');
-    const [avatar, setAvatar] = useState<ProfilePatch['avatar']>();
+    const [pendingAvatar, setPendingAvatar] = useState(false);
     const [error, setError] = useState('');
-    const [notice, setNotice] = useState('');
     const [failedSrc, setFailedSrc] = useState<string>();
-    const [pending, setPending] = useState(false);
     const upload = useRef<HTMLInputElement>(null);
-    const busy = useRef(false);
     const mounted = useRef(true);
+    const savingName = useRef(false);
 
     useEffect(() => {
         mounted.current = true;
@@ -137,10 +137,7 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
         let active = true;
         const expectedUserId = webAuth.session.userId;
         setProfile(undefined);
-        setName('');
-        setAvatar(undefined);
         setError('');
-        setNotice('');
         setFailedSrc(undefined);
         void webAuth
             .request<BackendBrowserProfile>('profile')
@@ -151,7 +148,6 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
                     throw new Error(m.web_account_changed_reopen_settings());
                 }
                 setProfile(value);
-                setName(value.name);
             })
             .catch(cause => {
                 if (webAuth.statusOfError?.(cause) === 401) webAuth.onAccountChange();
@@ -162,24 +158,52 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
         };
     }, [webAuth, webAuth.session.userId]);
 
-    async function run(action: () => Promise<void>) {
-        if (busy.current) return;
-        busy.current = true;
-        setPending(true);
-        setError('');
-        setNotice('');
+    const saveProfile = async (patch: ProfilePatch): Promise<boolean> => {
         try {
-            await action();
+            const saved = await webAuth.request<BackendBrowserProfile>('profile', patch);
+            if (saved.id !== webAuth.session.userId) {
+                webAuth.onAccountChange();
+                throw new Error(m.web_account_changed_reopen_settings());
+            }
+            if (!mounted.current) return false;
+            setProfile(saved);
+            setFailedSrc(undefined);
+            setError('');
+            webAuth.onProfileChange?.(saved);
+            onRefreshBackends?.();
+            return true;
         } catch (cause) {
             if (webAuth.statusOfError?.(cause) === 401) webAuth.onAccountChange();
-            if (mounted.current) setError(cause instanceof Error ? cause.message : m.web_couldn_t_save_your_profile());
-        } finally {
-            busy.current = false;
-            if (mounted.current) setPending(false);
+            const message = cause instanceof Error ? cause.message : m.web_couldn_t_save_your_profile();
+            if (mounted.current) setError(message);
+            toast.error({ message });
+            return false;
         }
-    }
+    };
 
-    const shown = avatar ?? profile?.avatar;
+    const saveAvatar = async (next: BackendProfileAvatarUpdate) => {
+        if (!profile || pendingAvatar) return;
+        setPendingAvatar(true);
+        try {
+            await saveProfile({ name: profile.name, avatar: next });
+        } finally {
+            if (mounted.current) setPendingAvatar(false);
+        }
+    };
+
+    const { fieldProps } = useDraftField(profile?.name ?? '', async draft => {
+        const trimmed = draft.trim();
+        if (!profile || !trimmed || trimmed === profile.name) return true;
+        if (savingName.current) return false;
+        savingName.current = true;
+        try {
+            return !(await saveProfile({ name: trimmed }));
+        } finally {
+            savingName.current = false;
+        }
+    });
+
+    const shown = profile?.avatar;
     const src =
         shown?.kind === 'upload'
             ? shown.dataUrl
@@ -194,44 +218,55 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
                     {error}
                 </Text>
             )}
-            {notice && <Text role="status">{notice}</Text>}
             {!profile && !error && <Text role="status">{m.web_loading_profile()}</Text>}
-            <form
-                onSubmit={event => {
-                    event.preventDefault();
-                    void run(async () => {
-                        if (!profile || !name.trim()) return;
-                        const saved = await webAuth.request<BackendBrowserProfile>('profile', {
-                            name: name.trim(),
-                            ...(avatar ? { avatar } : {}),
-                        });
-                        if (saved.id !== webAuth.session.userId) {
-                            webAuth.onAccountChange();
-                            throw new Error(m.web_account_changed_reopen_settings());
-                        }
-                        if (!mounted.current) return;
-                        setProfile(saved);
-                        setName(saved.name);
-                        setAvatar(undefined);
-                        setNotice(m.web_profile_saved());
-                        webAuth.onProfileChange?.(saved);
-                        onRefreshBackends?.();
-                    });
-                }}
-            >
-                <SettingsLayout.Card divided>
-                    <SettingsLayout.Row
-                        title={m.web_avatar()}
-                        description={m.web_upload_an_image_to_represent_your_profile()}
+            <SettingsLayout.Card>
+                <SettingsLayout.Row
+                    title={m.web_name()}
+                    description={m.web_your_name_as_it_will_appear_to_others()}
+                    controlWidth="16rem"
+                >
+                    <Input
+                        {...fieldProps}
+                        type="text"
+                        aria-label={m.web_name()}
+                        maxLength={200}
+                        size="sm"
+                        variant="bordered"
+                        className={styles.nameField}
+                        isDisabled={!profile}
                     >
-                        <div className={styles.inlineActions}>
+                        <span slot="prefix" className={styles.iconSlot} onClick={event => event.stopPropagation()}>
+                            <input
+                                ref={upload}
+                                hidden
+                                type="file"
+                                accept="image/png,image/jpeg"
+                                aria-label={m.web_avatar_image()}
+                                onChange={event => {
+                                    const file = event.target.files?.[0];
+                                    event.target.value = '';
+                                    if (file) {
+                                        void prepareAvatar(file)
+                                            .then(dataUrl => saveAvatar({ kind: 'upload', dataUrl }))
+                                            .catch(cause => {
+                                                const message =
+                                                    cause instanceof Error
+                                                        ? cause.message
+                                                        : m.web_couldn_t_save_your_profile();
+                                                if (mounted.current) setError(message);
+                                                toast.error({ message });
+                                            });
+                                    }
+                                }}
+                            />
                             <MenuTrigger>
                                 <Button
-                                    size="md"
                                     variant="transparent"
+                                    size="sm"
                                     iconOnly
+                                    className={styles.avatarButton}
                                     aria-label={m.web_change_avatar()}
-                                    isDisabled={!profile || pending}
+                                    isDisabled={!profile || pendingAvatar}
                                 >
                                     {src && failedSrc !== src ? (
                                         <img
@@ -242,10 +277,14 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
                                             onError={() => setFailedSrc(src)}
                                         />
                                     ) : (
-                                        <UserAvatar userId={webAuth.session.userId} size="sm" />
+                                        <UserAvatar
+                                            userId={webAuth.session.userId}
+                                            size="sm"
+                                            className={styles.profileAvatar}
+                                        />
                                     )}
                                 </Button>
-                                <Popover placement="bottom end">
+                                <Popover placement="bottom start">
                                     <Menu aria-label={m.web_avatar_options()}>
                                         <MenuItem
                                             id="upload"
@@ -257,86 +296,28 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
                                                 id="gravatar"
                                                 text={m.web_use_gravatar()}
                                                 description={m.web_shares_a_hash_of_your_verified_email_when_saved()}
-                                                onAction={() => setAvatar({ kind: 'gravatar' })}
+                                                onAction={() => void saveAvatar({ kind: 'gravatar' })}
                                             />
                                         )}
                                         {shown?.kind !== 'gaze' && (
                                             <MenuItem
                                                 id="remove"
                                                 text={m.web_remove()}
-                                                onAction={() => setAvatar({ kind: 'gaze' })}
+                                                onAction={() => void saveAvatar({ kind: 'gaze' })}
                                             />
                                         )}
                                     </Menu>
                                 </Popover>
                             </MenuTrigger>
-                            {avatar?.kind === 'gravatar' && (
-                                <Text variant="xs" color="secondary">
-                                    {m.web_gravatar_selected()}
-                                </Text>
-                            )}
-                            <input
-                                ref={upload}
-                                hidden
-                                type="file"
-                                accept="image/png,image/jpeg"
-                                aria-label={m.web_avatar_image()}
-                                onChange={event => {
-                                    const file = event.target.files?.[0];
-                                    event.target.value = '';
-                                    if (file) {
-                                        void run(async () =>
-                                            setAvatar({ kind: 'upload', dataUrl: await prepareAvatar(file) })
-                                        );
-                                    }
-                                }}
-                            />
-                        </div>
-                    </SettingsLayout.Row>
-
-                    <SettingsLayout.Row
-                        title={m.web_name()}
-                        description={m.web_your_name_as_it_will_appear_to_others()}
-                        controlWidth="16rem"
-                    >
-                        <Input
-                            type="text"
-                            aria-label={m.web_name()}
-                            value={name}
-                            onChange={setName}
-                            isRequired
-                            maxLength={200}
-                            isDisabled={!profile || pending}
-                        />
-                    </SettingsLayout.Row>
-
-                    {profile && (name !== profile.name || avatar) && (
-                        <SettingsLayout.Block className={styles.saveRow}>
-                            <Button
-                                type="submit"
-                                color="primary"
-                                isPending={pending}
-                                isDisabled={!profile || !name.trim() || (name === profile.name && !avatar)}
-                            >
-                                {m.web_save_changes()}
-                            </Button>
-                        </SettingsLayout.Block>
-                    )}
-                </SettingsLayout.Card>
-            </form>
+                        </span>
+                    </Input>
+                </SettingsLayout.Row>
+            </SettingsLayout.Card>
         </SettingsLayout.Section>
     );
 }
 
-function SecuritySection({
-    webAuth,
-    onOpenSessions,
-    showSignOut,
-}: {
-    webAuth: WebAuthBridge;
-    onOpenSessions: () => void;
-    showSignOut: boolean;
-}) {
+function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; onOpenSessions: () => void }) {
     const root = useRootStore();
     const [sessionCount, setSessionCount] = useState<number>();
     useEffect(() => {
@@ -357,9 +338,11 @@ function SecuritySection({
     const [notice, setNotice] = useState('');
     const [signInMethods, setSignInMethods] = useState<BackendAccountSignIn>();
     const { run, pending, setError, feedback } = useWebAction(webAuth);
-    const { emailVerification, passwordRecovery, providers } = webAuth.capabilities;
     const browserAccount = webAuth.capabilities.browserAccount !== false;
     const externalAccountUrl = webAuth.capabilities.externalAccountUrl;
+    const effectiveCapabilities = account?.capabilities ?? webAuth.capabilities;
+    const { emailVerification, passwordRecovery, providers } = effectiveCapabilities;
+    const hasNativeSecurity = browserAccount || Boolean(account?.capabilities);
 
     const refreshProviders = async () => {
         setSignInMethods(await webAuth.request<BackendAccountSignIn>('social/identities'));
@@ -375,23 +358,25 @@ function SecuritySection({
         setPassword('');
         setNotice('');
         setError('');
-        void Promise.all([
-            webAuth.request<BackendBrowserAccount>('account'),
-            browserAccount && providers.length > 0
-                ? webAuth.request<BackendAccountSignIn>('social/identities').catch(cause => {
-                      if (webAuth.statusOfError?.(cause) === 404) return { password: true, identities: [] };
-                      throw cause;
-                  })
-                : Promise.resolve({ password: true, identities: [] } satisfies BackendAccountSignIn),
-        ])
-            .then(([loadedAccount, loadedMethods]) => {
+        void webAuth
+            .request<BackendBrowserAccount>('account')
+            .then(async loadedAccount => {
                 if (!active) return;
                 if (loadedAccount.id !== expectedUserId) {
                     webAuth.onAccountChange();
                     throw new Error(m.web_account_changed_reopen_settings());
                 }
                 setAccount(loadedAccount);
-                setSignInMethods(loadedMethods);
+                const resolvedProviders = loadedAccount.capabilities?.providers ?? webAuth.capabilities.providers;
+                const canLoadMethods =
+                    (browserAccount || Boolean(loadedAccount.capabilities)) && resolvedProviders.length > 0;
+                const loadedMethods = canLoadMethods
+                    ? await webAuth.request<BackendAccountSignIn>('social/identities').catch(cause => {
+                          if (webAuth.statusOfError?.(cause) === 404) return { password: true, identities: [] };
+                          throw cause;
+                      })
+                    : ({ password: true, identities: [] } satisfies BackendAccountSignIn);
+                if (active) setSignInMethods(loadedMethods);
             })
             .catch(cause => {
                 if (webAuth.statusOfError?.(cause) === 401) webAuth.onAccountChange();
@@ -400,7 +385,7 @@ function SecuritySection({
         return () => {
             active = false;
         };
-    }, [webAuth, webAuth.session.userId, browserAccount, providers.length]);
+    }, [webAuth, webAuth.session.userId, browserAccount, webAuth.capabilities.providers]);
 
     return (
         <SettingsLayout.Section title={m.web_account_and_security()} searchId="account.security">
@@ -500,7 +485,7 @@ function SecuritySection({
                     </SettingsLayout.Row>
                 )}
 
-                {!browserAccount && externalAccountUrl && (
+                {!hasNativeSecurity && account && externalAccountUrl && (
                     <SettingsLayout.Row
                         title="Password & sign-in methods"
                         description="Change your email, password, or linked accounts in your browser"
@@ -510,7 +495,7 @@ function SecuritySection({
                 )}
             </SettingsLayout.Card>
 
-            {browserAccount && (providers.length > 0 || (signInMethods && signInMethods.identities.length > 0)) && (
+            {hasNativeSecurity && (providers.length > 0 || (signInMethods && signInMethods.identities.length > 0)) && (
                 <SettingsLayout.Card>
                     <SettingsLayout.Block className={styles.stack}>
                         <Text variant="heading-5">{m.web_linked_accounts()}</Text>
@@ -541,8 +526,10 @@ function SecuritySection({
                                                 </Text>
                                                 <ConfirmButton
                                                     size="sm"
-                                                    variant="bordered"
+                                                    variant="filled"
+                                                    color="secondary"
                                                     confirmLabel={m.web_disconnect()}
+                                                    confirmColor="danger"
                                                     isDisabled={
                                                         pending ||
                                                         (!signInMethods.password &&
@@ -594,6 +581,14 @@ function SecuritySection({
                                                             text={PROVIDER_NAMES[provider]}
                                                             onAction={() =>
                                                                 void run(async () => {
+                                                                    if (!browserAccount && externalAccountUrl) {
+                                                                        window.open(
+                                                                            externalAccountUrl,
+                                                                            '_blank',
+                                                                            'noopener,noreferrer'
+                                                                        );
+                                                                        return;
+                                                                    }
                                                                     const result = await webAuth.request<{
                                                                         url: string;
                                                                     }>('social/start', { provider, intent: 'link' });
@@ -636,47 +631,47 @@ function SecuritySection({
                     </div>
                 </GridListItem>
             </GridList>
-            {showSignOut && (
-                <div className={styles.inlineActions}>
-                    <Button
-                        color="secondary"
-                        variant="filled"
-                        size="sm"
-                        isPending={pending}
-                        onPress={() => {
-                            const store = root.backends;
-                            const connection = store?.connectionOfBackend(webAuth.session.backendId);
-                            const isCloud = !connection || connection.id === CLOUD_BACKEND_CONNECTION_ID;
-                            const directory = connection ? store?.directories.get(connection.id) : undefined;
-                            const thisDevice =
-                                connection && store
-                                    ? directory?.machines.find(machine =>
-                                          isThisComputer(machine, connection.backendId, store.worker.memberships)
-                                      )
-                                    : undefined;
-                            const name = connection?.name ?? CLOUD_BACKEND_NAME;
-                            openConfirmModal({
-                                title: m.desktop_connections_sign_out_of_v0({ v0: name }),
-                                message: [
-                                    isCloud
-                                        ? m.desktop_connections_sign_out_cloud_message()
-                                        : m.desktop_connections_sign_out_server_message(),
-                                    ...leavesOrganizations(sharedOrganizationNames(thisDevice, directory?.teams)),
-                                ].join(' '),
-                                confirmLabel: m.desktop_connections_sign_out(),
-                                destructive: true,
-                                errorIn: 'dialog',
-                                onConfirm: async () => {
-                                    await webAuth.request('logout', {});
-                                    webAuth.onSignedOut();
-                                },
-                            });
-                        }}
-                    >
-                        {m.web_sign_out()}
-                    </Button>
-                </div>
-            )}
+            <div className={styles.inlineActions}>
+                <Button
+                    color="secondary"
+                    variant="filled"
+                    size="sm"
+                    isPending={pending}
+                    onPress={() => {
+                        const store = root.backends;
+                        const connection = store?.connectionOfBackend(webAuth.session.backendId);
+                        const isCloud = !connection || connection.id === CLOUD_BACKEND_CONNECTION_ID;
+                        const directory = connection ? store?.directories.get(connection.id) : undefined;
+                        const thisDevice =
+                            connection && store
+                                ? directory?.machines.find(machine =>
+                                      isThisComputer(machine, connection.backendId, store.worker.memberships)
+                                  )
+                                : undefined;
+                        const name = connection?.name ?? CLOUD_BACKEND_NAME;
+                        openConfirmModal({
+                            title: m.desktop_connections_sign_out_of_v0({ v0: name }),
+                            message: root.isWebPage
+                                ? m.desktop_connections_sign_out_browser_message()
+                                : [
+                                      isCloud
+                                          ? m.desktop_connections_sign_out_cloud_message()
+                                          : m.desktop_connections_sign_out_server_message(),
+                                      ...leavesOrganizations(sharedOrganizationNames(thisDevice, directory?.teams)),
+                                  ].join(' '),
+                            confirmLabel: m.desktop_connections_sign_out(),
+                            destructive: true,
+                            errorIn: 'dialog',
+                            onConfirm: async () => {
+                                await webAuth.request('logout', {});
+                                webAuth.onSignedOut();
+                            },
+                        });
+                    }}
+                >
+                    {m.web_sign_out()}
+                </Button>
+            </div>
         </SettingsLayout.Section>
     );
 }
@@ -735,8 +730,8 @@ function SessionList({
     items: SessionItem[];
     trust?: BackendClientTrustStatus;
     pending: boolean;
-    onRevokeAccess: (clientId: string) => Promise<void>;
-    onSignOut: (item: SessionItem) => Promise<void>;
+    onRevokeAccess: (item: SessionItem) => void;
+    onSignOut: (item: SessionItem) => void;
 }) {
     if (items.length === 0) return null;
 
@@ -748,7 +743,7 @@ function SessionList({
                     selectionMode="none"
                     className={styles.sessionList}
                     keyboardNavigationBehavior="tab"
-                    dependencies={[trust, pending]}
+                    dependencies={[trust, pending, onRevokeAccess, onSignOut]}
                     items={items}
                 >
                     {item => {
@@ -784,30 +779,26 @@ function SessionList({
                                     >
                                         <RowControls className={styles.inlineActions}>
                                             {trusted && (
-                                                <ConfirmButton
+                                                <Button
                                                     size="sm"
                                                     variant="filled"
                                                     color="secondary"
                                                     isDisabled={pending}
-                                                    confirmLabel={m.desktop_connections_revoke_access()}
-                                                    confirmColor="danger"
-                                                    onConfirm={() => onRevokeAccess(clientId)}
+                                                    onPress={() => onRevokeAccess(item)}
                                                 >
                                                     {m.desktop_connections_revoke_access()}
-                                                </ConfirmButton>
+                                                </Button>
                                             )}
-                                            <ConfirmButton
+                                            <Button
                                                 size="sm"
                                                 variant="filled"
                                                 color="secondary"
                                                 isDisabled={pending}
                                                 className={styles.sessionSignOut}
-                                                confirmLabel={item.machineId ? m.web_sign_out_app() : m.web_sign_out()}
-                                                confirmColor="danger"
-                                                onConfirm={() => onSignOut(item)}
+                                                onPress={() => onSignOut(item)}
                                             >
                                                 {m.web_sign_out()}
-                                            </ConfirmButton>
+                                            </Button>
                                         </RowControls>
                                     </SettingsLayout.Row>
                                 </Slot>
@@ -836,35 +827,98 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
         };
     }, [webAuth]);
 
-    const revokeAccess = (clientId: string) =>
-        run(async () => {
-            const store = root.backends;
-            const connection = store?.activeRemote;
-            if (
-                !store ||
-                !connection ||
-                connection.backendId !== webAuth.session.backendId ||
-                connection.user?.id !== webAuth.session.userId
-            )
-                return;
-            await store.request(connection.id, 'DELETE', `/v1/client-trust/${encodeURIComponent(clientId)}`);
-            setTrust(
-                current =>
-                    current && {
-                        ...current,
-                        trusted: current.id !== clientId && current.trusted,
-                        clients: current.clients.filter(client => client.id !== clientId),
-                    }
-            );
-            void store.refreshDirectory(connection);
+    const confirmSessionAction = (
+        options: Pick<OpenConfirmModalOptions, 'title' | 'description' | 'message' | 'confirmLabel' | 'onConfirm'>
+    ) => {
+        openConfirmModal({
+            ...options,
+            destructive: true,
+            initialFocus: 'cancel',
+            errorIn: 'dialog',
+            onConfirm: async () => {
+                try {
+                    await options.onConfirm();
+                } catch (cause) {
+                    if (webAuth.statusOfError?.(cause) === 401) webAuth.onAccountChange();
+                    throw cause;
+                }
+            },
+        });
+    };
+
+    const describeSession = (item: SessionItem) => {
+        const { title, system } = sessionInfo(item);
+        return [title, sessionDetails(system, item.updatedAt)].filter(Boolean).join(', ');
+    };
+
+    const revokeAccess = (item: SessionItem) =>
+        confirmSessionAction({
+            title: m.web_revoke_remote_access_title(),
+            description: describeSession(item),
+            message: m.web_revoke_remote_access_message(),
+            confirmLabel: m.desktop_connections_revoke_access(),
+            onConfirm: async () => {
+                const store = root.backends;
+                const connection = store?.activeRemote;
+                if (
+                    !store ||
+                    !connection ||
+                    connection.backendId !== webAuth.session.backendId ||
+                    connection.user?.id !== webAuth.session.userId
+                )
+                    throw new Error(m.web_account_changed_reopen_settings());
+                const clientId = clientIdOf(item);
+                await store.request(connection.id, 'DELETE', `/v1/client-trust/${encodeURIComponent(clientId)}`);
+                setTrust(
+                    current =>
+                        current && {
+                            ...current,
+                            trusted: current.id !== clientId && current.trusted,
+                            clients: current.clients.filter(client => client.id !== clientId),
+                        }
+                );
+                void store.refreshDirectory(connection);
+            },
         });
 
-    const signOut = (item: SessionItem) =>
-        run(async () => {
-            await webAuth.request(item.current ? 'logout' : item.path, item.current ? {} : { id: item.id });
-            if (item.current) webAuth.onSignedOut();
-            else setItems(await loadSessions(webAuth));
+    const signOut = (item: SessionItem) => {
+        const disconnectsDevice =
+            item.machineId &&
+            (item.current || !items?.some(other => other.id !== item.id && other.machineId === item.machineId));
+        confirmSessionAction({
+            title: m.web_sign_out_session_title(),
+            description: describeSession(item),
+            message: disconnectsDevice
+                ? m.web_sign_out_remote_device_message()
+                : item.path === 'revoke'
+                  ? m.desktop_connections_sign_out_browser_message()
+                  : m.web_sign_out_desktop_session_message(),
+            confirmLabel: m.web_sign_out(),
+            onConfirm: async () => {
+                await webAuth.request(item.current ? 'logout' : item.path, item.current ? {} : { id: item.id });
+                if (item.current) webAuth.onSignedOut();
+                else {
+                    setItems(current => current?.filter(session => session.path !== item.path || session.id !== item.id));
+                    void run(async () => setItems(await loadSessions(webAuth)));
+                }
+            },
         });
+    };
+
+    const signOutOthers = () => {
+        const currentMachine = items?.find(item => item.current)?.machineId;
+        const disconnectsDevices = items?.some(item => item.machineId && item.machineId !== currentMachine);
+        confirmSessionAction({
+            title: m.web_sign_out_others_title(),
+            message: disconnectsDevices ? m.web_sign_out_others_remote_message() : m.web_sign_out_others_message(),
+            confirmLabel: m.web_sign_out_others(),
+            onConfirm: async () => {
+                await webAuth.request('revoke-others', {});
+                setItems(current => current?.filter(item => item.current));
+                void run(async () => setItems(await loadSessions(webAuth)));
+            },
+        });
+    };
 
     const lists = { trust, pending, onRevokeAccess: revokeAccess, onSignOut: signOut };
 
@@ -879,23 +933,15 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
                 gap="xl"
                 action={
                     items?.some(item => !item.current) && (
-                        <ConfirmButton
+                        <Button
                             color="secondary"
                             variant="filled"
                             size="sm"
-                            aria-label={m.web_sign_out_others()}
                             isDisabled={pending}
-                            confirmLabel={m.web_sign_out_others()}
-                            confirmColor="danger"
-                            onConfirm={() =>
-                                run(async () => {
-                                    await webAuth.request('revoke-others', {});
-                                    setItems(await loadSessions(webAuth));
-                                })
-                            }
+                            onPress={signOutOthers}
                         >
                             {m.web_sign_out_others()}
-                        </ConfirmButton>
+                        </Button>
                     )
                 }
             >
@@ -957,7 +1003,6 @@ export const AccountPage = observer(function AccountPage() {
                 <ProfileSection webAuth={webAuth} onRefreshBackends={() => void root.backends?.refresh()} />
                 <SecuritySection
                     webAuth={webAuth}
-                    showSignOut={!root.isWebPage}
                     onOpenSessions={() => push({ id: 'sessions', label: sessionsLabel })}
                 />
             </SettingsLayout.Page>

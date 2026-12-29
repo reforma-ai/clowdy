@@ -12,6 +12,7 @@ import type { BackendProfiles } from '../../profiles';
 import type { BackendPublicAccounts } from '../../publicAccounts';
 import type { BackendPublicAuthConfig } from '../../publicAuthConfig';
 import type { BackendSettingsService } from '../../settings';
+import type { BackendSocialAuth } from '../../social';
 import type { BackendStore } from '../../store';
 import type { BackendTaskRetention } from '../../taskRetention';
 import type { BackendExecution, BackendTasks } from '../../tasks';
@@ -49,6 +50,7 @@ export interface BackendRouteServices {
     accountLimits: BackendAccountLimits;
     publicAccounts?: BackendPublicAccounts;
     publicAuth?: { config: BackendPublicAuthConfig; mailer?: BackendMailer };
+    social?: BackendSocialAuth;
     github: BackendGitHub;
     githubIssuer?: TeamGitHubIssuer;
     idempotency: BackendIdempotency;

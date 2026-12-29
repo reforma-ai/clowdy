@@ -213,6 +213,9 @@ it.each([
     }
     if (source === 'Account') {
         await press('Sign out');
+        const dialog = document.body.querySelector('[role="alertdialog"]');
+        expect(dialog).not.toBeNull();
+        await press('Sign out', dialog!);
     } else {
         const label = source === 'Other sessions' ? 'Sign out others' : 'Sign out';
         const row =
@@ -224,7 +227,9 @@ it.each([
         expect(row).toBeDefined();
         await press(label, row);
         expect(writes).toEqual([]);
-        await press(label, row);
+        const dialog = document.body.querySelector('[role="alertdialog"]');
+        expect(dialog).not.toBeNull();
+        await press(label, dialog!);
     }
     expect(writes).toEqual([path]);
     if (id) expect(bodies[0]).toContain(id);

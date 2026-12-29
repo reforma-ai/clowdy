@@ -1,7 +1,41 @@
+@reference '@clowdy/styles/rulesets';
+
+.nameField {
+    overflow: hidden;
+}
+
+.iconSlot {
+    position: relative;
+    align-self: stretch;
+    width: var(--clowdy-input-height);
+    margin-inline-start: calc(var(--clowdy-input-padding-inline) * -1);
+    border-inline-end: 1px solid var(--color-secondary-muted-border);
+    overflow: hidden;
+}
+
+.avatarButton {
+    --clowdy-button-height: 100%;
+    --clowdy-button-min-width: 0;
+
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    padding: 0;
+    border: 0;
+    border-radius: calc(var(--clowdy-input-radius) * var(--squircle-radius-factor) - 1px) 0 0
+        calc(var(--clowdy-input-radius) * var(--squircle-radius-factor) - 1px);
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.profileAvatar {
+    --clowdy-avatar-size: 20px;
+}
+
 .avatarImg {
-    width: 30px;
-    height: 30px;
-    border-radius: var(--radius-md);
+    width: 20px;
+    height: 20px;
+    border-radius: var(--radius-sm);
     object-fit: cover;
 }
 
@@ -98,7 +132,6 @@
     color: var(--color-text);
 }
 
-/* Room for the longer confirmation of a linked device, so the buttons of all rows are one width. */
 .sessionSignOut {
     min-width: 6rem;
 }

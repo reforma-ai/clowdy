@@ -909,6 +909,14 @@ export interface BackendRoutes {
         body: { name?: string; avatar?: BackendProfileAvatarUpdate };
         response: BackendBrowserProfile;
     };
+    'GET /v1/account': { response: BackendBrowserAccount };
+    'POST /v1/account/email': {
+        body: { email: string; password: string; locale?: 'en' | 'es' | 'ru' };
+        response: { ok: true };
+    };
+    'POST /v1/account/recover': { body: { email: string; locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
+    'GET /v1/account/social/identities': { response: BackendAccountSignIn };
+    'POST /v1/account/social/unlink': { body: { provider: BackendSocialProviderId }; response: BackendAccountSignIn };
     'GET /v1/client-trust': { response: BackendClientTrustStatus };
     'POST /v1/client-trust/request': {
         body: { name?: string; numberMatch?: boolean };
@@ -1166,6 +1174,8 @@ export interface BackendBrowserAccount {
     login: string | null;
     /** The verified email address, or `null`. */
     email: string | null;
+    /** Account security capabilities reported by `/v1/account` for native clients. */
+    capabilities?: Pick<BackendAuthCapabilities, 'providers' | 'emailVerification' | 'passwordRecovery'>;
 }
 export interface BackendAuthRoutes {
     'GET /auth/capabilities': { response: BackendAuthCapabilities };
