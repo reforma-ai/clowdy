@@ -150,10 +150,7 @@ export const interactiveClientFrameSchema = z.discriminatedUnion('type', [
 ]);
 
 export type InteractiveRequest = z.infer<typeof interactiveRequestSchema>;
-export type InteractiveCancel = z.infer<typeof interactiveCancelSchema>;
 export type InteractiveSubscribe = z.infer<typeof interactiveSubscribeSchema>;
-export type InteractiveUnsubscribe = z.infer<typeof interactiveUnsubscribeSchema>;
-export type InteractiveClientFrame = z.infer<typeof interactiveClientFrameSchema>;
 
 export interface InteractiveLimits {
     maxRequestBytes: number;

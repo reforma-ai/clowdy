@@ -299,6 +299,29 @@ test('409 stops retries, invalidates optimistic cache and retains failed depende
     expect(f.requests.filter(request => request.method === 'POST')).toHaveLength(1);
 });
 
+test('a setting nobody chose for a Space leaves the choice of this computer', async () => {
+    const f = fixture();
+    const store = f.pair();
+    const policies = new SpaceSettingsPolicies(f.dataDir).policies;
+    const answer = (sources: Record<string, string>) =>
+        store.cacheResponse('backend', 'space', '', '/v1/spaces/space/settings/resolved', {
+            values: { branchPrefix: 'clowdy', archiveRetention: 30 },
+            sources,
+        });
+    answer({ branchPrefix: 'default', archiveRetention: 'default' });
+    expect(cachedSpaceBranchPrefix(f.dataDir, 'project')).toBeUndefined();
+    expect(policies.of('project')).toBeUndefined();
+    expect(policies.all()).toEqual([]);
+
+    answer({ branchPrefix: 'space', archiveRetention: 'team' });
+    expect(cachedSpaceBranchPrefix(f.dataDir, 'project')).toBe('clowdy');
+    expect(policies.of('project')).toBe(30);
+
+    answer({ branchPrefix: 'default', archiveRetention: 'default' });
+    store.releaseSpace('backend', 'space');
+    expect(policies.atLeast('project')).toBeUndefined();
+});
+
 test('memory index and bodies, queued create/delete and resolved settings survive restart', async () => {
     const f = fixture();
     await settingsForProject(f.dataDir, 'project');

@@ -268,7 +268,7 @@ export class GitLabPipelines {
 
         const snapshot = await this.#readPipelineOf(repo, commit, branch, known);
 
-        return snapshot && { ...snapshot, merge: { commit, at: timeOf(mr.merged_at) ?? 0 } };
+        return snapshot && { ...snapshot, merge: { commit, at: timeOf(mr.merged_at) ?? 0, branch } };
     }
 
     /** The newest pipeline that the push of a commit to a branch started: no jobs while there is none. */

@@ -227,30 +227,6 @@ export function docToPlainText(doc: ComposerDoc, serializeMention?: RichInputMen
     return parts.join('');
 }
 
-export function docHasMentions(doc: ComposerDoc): boolean {
-    let found = false;
-
-    walk(doc, node => {
-        if (node.type === 'composerMention') {
-            found = true;
-        }
-    });
-
-    return found;
-}
-
-export function docHasList(doc: ComposerDoc): boolean {
-    let found = false;
-
-    walk(doc, node => {
-        if (node.type === 'bulletList' || node.type === 'orderedList') {
-            found = true;
-        }
-    });
-
-    return found;
-}
-
 export function docMentions(doc: ComposerDoc): ComposerMentionAttrs[] {
     const out: ComposerMentionAttrs[] = [];
 
@@ -396,22 +372,6 @@ export function upsertMentionInDoc(doc: ComposerDoc, mention: ComposerMentionAtt
 
     inline.push(...mentionNodes(mention));
     last.content = inline;
-
-    return next;
-}
-
-/** Insert a mention at the start of the first paragraph. Replaces an existing chip with the same id. */
-export function prependMentionInDoc(doc: ComposerDoc, mention: ComposerMentionAttrs): ComposerDoc {
-    const next = removeMentionsByIds(doc, [mention.id]);
-    const paragraphs = next.content ?? [];
-    let first = paragraphs[0];
-
-    if (first?.type !== 'paragraph') {
-        first = { type: 'paragraph', content: [] };
-        next.content = [first, ...paragraphs];
-    }
-
-    first.content = [...mentionNodes(mention), ...(first.content ?? [])];
 
     return next;
 }

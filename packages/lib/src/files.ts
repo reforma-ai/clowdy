@@ -37,67 +37,6 @@ export function formatFileSize(bytes: number, options?: FormatFileSizeOptions): 
     return `${mb.toFixed(1)} MB`;
 }
 
-/** `URL.createObjectURL`, or `null` when the API is unavailable. */
-export function createObjectURL(source: Blob | MediaSource): string | null {
-    if (typeof URL === 'undefined' || typeof URL.createObjectURL !== 'function') {
-        return null;
-    }
-
-    return URL.createObjectURL(source);
-}
-
-/** Revoke a `blob:` object URL; no-op for other strings / missing API. */
-export function revokeObjectURL(url: string | null | undefined): void {
-    if (!url || !url.startsWith('blob:') || typeof URL === 'undefined' || typeof URL.revokeObjectURL !== 'function') {
-        return;
-    }
-
-    URL.revokeObjectURL(url);
-}
-
-/** Prefer image extensions from a MIME / media type string. */
-export function extensionForMediaType(mediaType: string): string {
-    const type = mediaType.toLowerCase();
-
-    if (type.includes('jpeg') || type.includes('jpg')) {
-        return 'jpg';
-    }
-
-    if (type.includes('webp')) {
-        return 'webp';
-    }
-
-    if (type.includes('gif')) {
-        return 'gif';
-    }
-
-    if (type.includes('svg')) {
-        return 'svg';
-    }
-
-    if (type.includes('png')) {
-        return 'png';
-    }
-
-    return 'png';
-}
-
-const MEDIA_TYPE_BY_EXTENSION: Record<string, string> = {
-    jpg: 'image/jpeg',
-    jpeg: 'image/jpeg',
-    png: 'image/png',
-    webp: 'image/webp',
-    gif: 'image/gif',
-    svg: 'image/svg+xml',
-};
-
-/** MIME for a known image extension; `undefined` when unknown. */
-export function mediaTypeForExtension(ext: string): string | undefined {
-    const normalized = ext.replace(/^\./, '').toLowerCase();
-
-    return MEDIA_TYPE_BY_EXTENSION[normalized];
-}
-
 /**
  * Collect {@link File}s from a drag/drop or clipboard {@link DataTransfer}.
  * Prefers `files`; falls back to `items` of kind `file`.

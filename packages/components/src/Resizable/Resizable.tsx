@@ -18,8 +18,6 @@ import {
     Panel,
     type PanelImperativeHandle,
     Separator,
-    useDefaultLayout,
-    useGroupRef,
     usePanelRef,
 } from 'react-resizable-panels';
 
@@ -201,7 +199,5 @@ export {
     ResizableHandle,
     ResizablePanel,
     ResizablePanelGroup,
-    useDefaultLayout,
-    useGroupRef,
     usePanelRef,
 };

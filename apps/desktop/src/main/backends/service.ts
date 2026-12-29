@@ -287,7 +287,6 @@ export interface WorkspaceContext {
 export class BackendService implements BackendsBridge {
     readonly #tunnels?: BackendTunnels;
     readonly #blocked = new Set<string>();
-    readonly #workspaceInvalidations = new Set<(id: string) => void>();
     readonly #workspaces = new Map<string | symbol, WorkspaceConnection>();
     readonly #workspaceOwners = new Map<string | symbol, string>();
     readonly #workspaceVersions = new Map<string | symbol, object>();
@@ -659,23 +658,6 @@ export class BackendService implements BackendsBridge {
         void this.#signIn?.flow.cancel();
         this.#tunnels?.dispose();
         this.#pool.dispose();
-    }
-
-    onWorkspaceInvalidated(listener: (connectionId: string) => void): () => void {
-        this.#workspaceInvalidations.add(listener);
-        return () => {
-            this.#workspaceInvalidations.delete(listener);
-        };
-    }
-
-    #invalidateWorkspace(id: string): void {
-        for (const listener of this.#workspaceInvalidations) {
-            try {
-                listener(id);
-            } catch {
-                this.#log('A workspace invalidation listener failed');
-            }
-        }
     }
 
     async selectWorkspace(connectionId: string, machineId: string, signal?: AbortSignal): Promise<WorkspaceSelection> {
@@ -1499,7 +1481,6 @@ export class BackendService implements BackendsBridge {
 
     #workspaceMutation<T>(id: string | undefined, operation: () => Promise<T>): Promise<T> {
         if (!id) return this.#exclusive(operation);
-        this.#invalidateWorkspace(id);
         this.#workspaceMutations.set(id, (this.#workspaceMutations.get(id) ?? 0) + 1);
         const stopping = this.#stopWorkspaceBounded(id);
         // Reserve the credential queue now so a later request cannot pass a pending edit, removal, or sign-out.
@@ -2127,7 +2108,6 @@ export class BackendService implements BackendsBridge {
 
     /** Ends a saved connection's transport: its SSH tunnel and its kept-alive sockets. */
     #disconnect(id: string): void {
-        this.#invalidateWorkspace(id);
         void this.stopWorkspace(id);
         this.#tunnels?.close(id);
         this.#pool.close(id);
@@ -2268,7 +2248,6 @@ export class BackendService implements BackendsBridge {
         if (!stored.ssh) this.#blocked.delete(stored.id);
         this.#tokens.set(stored.id, signed.token);
         // Sockets opened for the replaced credential end with it.
-        this.#invalidateWorkspace(stored.id);
         await this.#stopWorkspaceBounded(stored.id);
         this.#pool.close(stored.id);
         this.#entries.set(stored.id, {
@@ -2508,6 +2487,11 @@ export class BackendService implements BackendsBridge {
             this.#set(id, { status: 'unreachable', detail: describeSilence(response.message) });
     }
 
+    /** The backend answers and only asks to slow down: a working connection stays one. */
+    #observeLimit(id: string, { status, message: detail }: BackendLimitedError): void {
+        if (this.#entry(id).status !== 'connected') this.#set(id, { status, detail });
+    }
+
     async #target(id: string): Promise<{ target: BackendTarget } | { failure: BackendResponse }> {
         if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud && !this.#cloudStored()) {
             return {
@@ -2584,6 +2568,11 @@ export class BackendService implements BackendsBridge {
             if (error instanceof BackendCheckError && error.status === 'unauthorized') {
                 this.#set(id, { status: 'unauthorized', detail: error.message });
                 return { failure: { ok: false, status: 401, error: 'unauthorized', message: error.message } };
+            }
+
+            if (error instanceof BackendLimitedError) {
+                this.#observeLimit(id, error);
+                return { failure: { ok: false, status: 429, error: 'rate_limited', message: error.message } };
             }
 
             const message = error instanceof Error ? error.message : 'SSH connection failed';
@@ -2766,6 +2755,12 @@ export class BackendService implements BackendsBridge {
             // Too busy to check now says nothing about the backend: the status stays as it was.
             if (error instanceof BackendBusyError) return;
 
+            if (error instanceof BackendLimitedError) {
+                this.#observeLimit(id, error);
+
+                return;
+            }
+
             const { status, detail } = failureOf(error);
 
             this.#set(id, { status, detail });
@@ -2783,6 +2778,8 @@ export class BackendService implements BackendsBridge {
             if (response.status === 401 || response.status === 403) {
                 throw new BackendCheckError('unauthorized', 'The backend refused the credential');
             }
+
+            if (response.status === 429) throw new BackendLimitedError(response.message);
 
             // A refused protocol header, or a backend too old for the interactive session the credential's calls go over.
             if (response.error === 'protocol_mismatch') {
@@ -2868,6 +2865,13 @@ class BackendCheckError extends Error {
         message: string
     ) {
         super(message);
+    }
+}
+
+/** The account used up its requests for this minute. */
+class BackendLimitedError extends BackendCheckError {
+    constructor(message = 'Too many requests. Try again in a minute.') {
+        super('unreachable', message);
     }
 }
 

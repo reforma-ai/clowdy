@@ -75,7 +75,7 @@ async function createSideChat(
     const store = sideChatsOf(storeKey);
     const selectionVersion = store.start();
     if (store.docked) {
-        store.rememberPanelTab(panelTabBeforeAsk(currentProject, ui));
+        store.rememberPanelTab(panelTabBeforeAsk(root.ui, currentProject, ui));
         ui.openSidePanelTab('sideChats');
     }
     try {

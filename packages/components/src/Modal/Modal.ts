@@ -1509,10 +1509,6 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         });
     }
 
-    updateView() {
-        // Not implemented in base class
-    }
-
     /**
      * Select a tab by ID
      */
@@ -1749,21 +1745,6 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
     }
 
     /**
-     * Shake it
-     */
-    shake(duration = 300) {
-        if (!this.overlay) {
-            return;
-        }
-
-        this.overlay.classList.add('shake');
-
-        setTimeout(() => {
-            this.overlay.classList.remove('shake');
-        }, duration);
-    }
-
-    /**
      * Make window unactive
      */
     @action
@@ -1825,13 +1806,6 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         }
 
         parent.enable({ focus: above.length === 0 });
-    }
-
-    /**
-     * sets the flag that modal is saved
-     */
-    saved() {
-        this.isSaved = true;
     }
 
     /**

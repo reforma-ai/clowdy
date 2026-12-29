@@ -60,8 +60,8 @@ export interface CiSnapshot {
     pullRequests?: number[];
     /** The pull request is merged or closed: the checks it had no longer matter to the chat. */
     closed?: boolean;
-    /** The jobs are those that the merge of the pull request started: of which commit, and when it was merged (0 when it is not known). `commit` stays the last one of the pull request. */
-    merge?: { commit: string; at: number };
+    /** The jobs are those that the merge of the pull request started: of which commit, when it was merged (0 when it is not known) and into which branch. `commit` stays the last one of the pull request. */
+    merge?: { commit: string; at: number; branch?: string };
     /** It was merged a moment ago or the runs of the merge just ended: others may still start. */
     settling?: true;
     /** The branch whose push started the runs. `commit` is the one that was pushed. */
@@ -114,7 +114,7 @@ const CHECKS_FRAGMENT = [
 export const GITHUB_CHECKS_QUERY = [
     'query($owner: String!, $name: String!, $number: Int!) {',
     'repository(owner: $owner, name: $name) { pullRequest(number: $number) {',
-    'number title url state headRefOid mergedAt',
+    'number title url state headRefOid baseRefName mergedAt',
     'commits(last: 1) { nodes { commit { ...checks } } }',
     'mergeCommit { oid ...checks }',
     '} } }',
@@ -213,6 +213,7 @@ export const ciRunOf = (snapshot: CiSnapshot): CiRun => ({
     jobs: snapshot.jobs,
     ...(isCiFinished(snapshot.state) && snapshot.failedRunIds.length > 0 && { canRerun: true }),
     ...(snapshot.merge && { afterMerge: true }),
+    ...(snapshot.merge?.branch && { mergedInto: snapshot.merge.branch }),
     ...(snapshot.push && { afterPush: snapshot.push.branch }),
     ...(snapshot.settling && { settling: true }),
 });
@@ -502,6 +503,7 @@ export function parsePullRequestChecks(node: unknown, now = Date.now()): CiSnaps
     const merge = pr.state === 'MERGED' ? asObject(pr.mergeCommit) : undefined;
     const mergeCommit = asString(merge?.oid);
     const mergedAt = timeOf(pr.mergedAt);
+    const base = asString(pr.baseRefName);
     // A branch that was moved forward has one commit for both, and nothing tells their checks apart.
     const ofMerge =
         mergeCommit && mergeCommit !== pr.headRefOid
@@ -517,7 +519,8 @@ export function parsePullRequestChecks(node: unknown, now = Date.now()): CiSnaps
         ...checks,
         ...(asString(pr.headRefOid) && { commit: asString(pr.headRefOid) }),
         ...(pr.state !== 'OPEN' && { closed: true }),
-        ...(afterMerge && mergeCommit && { merge: { commit: mergeCommit, at: mergedAt ?? 0 } }),
+        ...(afterMerge &&
+            mergeCommit && { merge: { commit: mergeCommit, at: mergedAt ?? 0, ...(base && { branch: base }) } }),
         ...(settling && { settling }),
     };
 }

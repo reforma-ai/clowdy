@@ -25,7 +25,6 @@ const FINISHED = "state IN ('completed','failed','expired')";
 
 /** Reasons a request never reached its machine; a chat command after one of them is not delivered either (except a withdrawal). */
 export const REVOKED = 'Access to the machine was revoked';
-export const WITHDRAWN = 'Withdrawn by its sender';
 export const MACHINE_REQUEST_RETENTION_MS = 7 * 24 * 60 * 60 * 1000;
 
 interface RequestRow {
@@ -254,23 +253,6 @@ export async function listOutgoingMachineRequests(
         });
     }
     return envelopes;
-}
-
-/** The requester takes back a request that was never put on a connection. */
-export async function withdrawMachineRequest(
-    tx: BackendTransaction,
-    ctx: MachinePolicyContext,
-    actor: BackendPrincipal,
-    machineId: string,
-    requestId: string
-): Promise<void> {
-    const userId = requireClientUserId(ctx.store, actor);
-    const changes = await tx.execute(
-        'UPDATE machine_requests SET state=\'failed\', error=$1, "updatedAt"=$2 WHERE "machineId"=$3 AND "requesterUserId"=$4 AND id=$5 AND state=\'pending\'',
-        [WITHDRAWN, Date.now(), machineId, userId, requestId]
-    );
-    if (!changes)
-        throw new BackendError('conflict', 'Only a command that has not reached the machine can be withdrawn');
 }
 
 export async function markMachineRequestDelivered(

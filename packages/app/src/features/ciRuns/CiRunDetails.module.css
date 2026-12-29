@@ -27,6 +27,13 @@
     color: var(--color-danger);
 }
 
+/* A block, so that a long title still ends in an ellipsis. */
+.runningTitle {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .bars {
     display: flex;
     gap: var(--spacing-xxs);
@@ -76,6 +83,8 @@
     --clowdy-listbox-item-padding-inline: calc(var(--spacing-md) + 1px);
     --clowdy-listbox-item-padding: var(--spacing-xs) var(--clowdy-listbox-item-padding-inline);
 
+    /* The names start on the header's column too. */
+    --clowdy-listbox-item-start-gap: var(--spacing-sm);
     --clowdy-listbox-item-copy-gap: var(--spacing-xxs);
     /* The first of two lines stands as in a row that has one. */
     --clowdy-listbox-item-stacked-padding-block: calc((var(--spacing-30) - var(--leading-sm)) / 2);
@@ -212,22 +221,4 @@
 
 .foot {
     height: var(--spacing-xs);
-}
-
-/* The name of a branch may be long: the title and how it ended come before it. */
-.cause {
-    display: inline-block;
-    max-width: 40cqi;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    vertical-align: bottom;
-    margin-inline-end: var(--spacing-2);
-}
-
-/* On a phone only the start of a branch would fit. */
-@container (max-width: 480px) {
-    .cause[data-push] {
-        display: none;
-    }
 }

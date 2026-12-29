@@ -12,11 +12,6 @@ export interface SortableTreeNode<T> {
     level: number;
 }
 
-export interface SortableTreeTarget {
-    key: Key;
-    dropPosition: 'on' | 'before' | 'after';
-}
-
 interface BuildSortableTreeOptions<T> {
     getTextValue: (item: T) => string;
     getKey?: (item: T, path: readonly number[]) => string;
@@ -77,64 +72,6 @@ export function findSortableTreeNode<T>(nodes: readonly SortableTreeNode<T>[], k
     return null;
 }
 
-export function moveSortableTreeNodes<T>(
-    nodes: readonly SortableTreeNode<T>[],
-    keys: ReadonlySet<Key>,
-    target: SortableTreeTarget
-): SortableTreeNode<T>[] {
-    const movableKeys = removeDescendantKeys(nodes, keys);
-    const extracted: SortableTreeNode<T>[] = [];
-    const remaining = extractSortableTreeNodes(nodes, movableKeys, extracted);
-
-    if (extracted.length === 0) {
-        return [...nodes];
-    }
-
-    const targetNode = findSortableTreeNode(remaining, target.key);
-
-    if (!targetNode || (target.dropPosition === 'on' && !targetNode.canHaveChildren)) {
-        return [...nodes];
-    }
-
-    const inserted = insertSortableTreeNodes(remaining, target, extracted);
-
-    return inserted ?? [...nodes];
-}
-
-export function moveSortableTreeNodesToCollection<T>(
-    nodes: readonly SortableTreeNode<T>[],
-    keys: ReadonlySet<Key>,
-    parentKey: Key | null
-): SortableTreeNode<T>[] {
-    const movableKeys = removeDescendantKeys(nodes, keys);
-    const extracted: SortableTreeNode<T>[] = [];
-    const remaining = extractSortableTreeNodes(nodes, movableKeys, extracted);
-
-    if (extracted.length === 0) {
-        return [...nodes];
-    }
-
-    if (parentKey == null) {
-        return refreshSortableTreeMetadata([...remaining, ...extracted.map(node => ({ ...node, parent: null }))]);
-    }
-
-    const parent = findSortableTreeNode(remaining, parentKey);
-
-    if (!parent?.canHaveChildren) {
-        return [...nodes];
-    }
-
-    const inserted = mapSortableTreeNode(remaining, parentKey, node => ({
-        ...node,
-        children: refreshSortableTreeMetadata([
-            ...node.children,
-            ...extracted.map(item => ({ ...item, parent: node.value })),
-        ]),
-    }));
-
-    return inserted ?? [...nodes];
-}
-
 export function moveSortableTreeNodeToIndex<T>(
     nodes: readonly SortableTreeNode<T>[],
     key: Key,
@@ -188,25 +125,6 @@ export function moveSortableTreeNodeToIndex<T>(
     return inserted ?? [...nodes];
 }
 
-function removeDescendantKeys<T>(
-    nodes: readonly SortableTreeNode<T>[],
-    keys: ReadonlySet<Key>,
-    ancestorSelected = false,
-    result = new Set<Key>()
-): Set<Key> {
-    for (const node of nodes) {
-        const selected = keys.has(node.id);
-
-        if (selected && !ancestorSelected) {
-            result.add(node.id);
-        }
-
-        removeDescendantKeys(node.children, keys, ancestorSelected || selected, result);
-    }
-
-    return result;
-}
-
 function extractSortableTreeNodes<T>(
     nodes: readonly SortableTreeNode<T>[],
     keys: ReadonlySet<Key>,
@@ -228,52 +146,6 @@ function extractSortableTreeNodes<T>(
     }
 
     return refreshSortableTreeMetadata(remaining);
-}
-
-function insertSortableTreeNodes<T>(
-    nodes: readonly SortableTreeNode<T>[],
-    target: SortableTreeTarget,
-    inserted: readonly SortableTreeNode<T>[]
-): SortableTreeNode<T>[] | null {
-    if (target.dropPosition === 'on') {
-        return mapSortableTreeNode(nodes, target.key, node => ({
-            ...node,
-            children: refreshSortableTreeMetadata([
-                ...node.children,
-                ...inserted.map(item => ({ ...item, parent: node.value })),
-            ]),
-        }));
-    }
-
-    for (let index = 0; index < nodes.length; index += 1) {
-        const node = nodes[index];
-
-        if (!node) {
-            continue;
-        }
-
-        if (node.id === target.key) {
-            const insertionIndex = target.dropPosition === 'before' ? index : index + 1;
-            const nextNodes = [...nodes];
-            const parent = node.parent;
-
-            nextNodes.splice(insertionIndex, 0, ...inserted.map(item => ({ ...item, parent })));
-
-            return refreshSortableTreeMetadata(nextNodes);
-        }
-
-        const nextChildren = insertSortableTreeNodes(node.children, target, inserted);
-
-        if (nextChildren) {
-            const nextNodes = [...nodes];
-
-            nextNodes[index] = { ...node, children: nextChildren };
-
-            return refreshSortableTreeMetadata(nextNodes);
-        }
-    }
-
-    return null;
 }
 
 function mapSortableTreeNode<T>(

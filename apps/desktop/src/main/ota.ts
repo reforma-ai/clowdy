@@ -107,6 +107,8 @@ export interface OtaOptions {
     feed: string;
     /** The immutable bootstrap assets published with this shell. */
     bootstrapFeed?: string;
+    /** The key those assets are signed with on every channel; without one, `publicKey`. */
+    bootstrapPublicKey?: string;
     fetch: (url: string, init?: { signal?: AbortSignal }) => Promise<Response>;
     /**
      * The bundle version the running daemon reports, if one runs: its folder is never deleted. Rejects when a daemon runs
@@ -135,8 +137,8 @@ export type Ota = ReturnType<typeof createOta>;
  * (`fromOlderBundle`): it may have moved the database past what the previous bundle's daemon opens.
  */
 export function createOta(options: OtaOptions) {
-    const { own, updates, log = () => undefined } = options;
-    let { publicKey, feed, bootstrapFeed } = options;
+    const { own, updates, bootstrapFeed, log = () => undefined } = options;
+    let { publicKey, feed } = options;
     let generation = 0;
     const trustedKeys = [...new Set([options.publicKey, ...(options.trustedPublicKeys ?? [])].filter(Boolean))];
     const bundles = path.join(updates, 'bundles');
@@ -372,15 +374,18 @@ export function createOta(options: OtaOptions) {
         installBudget: 'per-source' | 'shared' = 'per-source'
     ): Promise<number | null> {
         const selectedGeneration = generation;
-        const selectedKey = publicKey;
+        const sources = [
+            { source: feed, key: publicKey },
+            { source: bootstrapFeed, key: options.bootstrapPublicKey ?? publicKey },
+        ];
         const errors: Array<{ source: string; message: string }> = [];
 
         const candidates = await Promise.all(
-            [feed, bootstrapFeed]
-                .filter((source): source is string => Boolean(source))
-                .map(async source => {
+            sources
+                .filter((item): item is { source: string; key: string } => Boolean(item.source))
+                .map(async ({ source, key }) => {
                     try {
-                        return await candidate(source, waiting, selectedKey);
+                        return await candidate(source, waiting, key);
                     } catch (error) {
                         errors.push({ source, message: errorText(error) });
                         return undefined;
@@ -668,12 +673,11 @@ export function createOta(options: OtaOptions) {
         get enabled() {
             return enabled();
         },
-        async setChannel(config: { publicKey: string; feed: string; bootstrapFeed?: string }): Promise<void> {
+        async setChannel(config: { publicKey: string; feed: string }): Promise<void> {
             generation++;
             await checking?.catch(() => undefined);
             publicKey = config.publicKey;
             feed = config.feed;
-            bootstrapFeed = config.bootstrapFeed;
             installedVersion = null;
             if (!onTrial) {
                 await changeState(state =>

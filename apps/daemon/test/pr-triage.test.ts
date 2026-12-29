@@ -548,8 +548,9 @@ describe('evaluatePullRequestTriage', () => {
             expect(ready.prompt).toContain(
                 'gh pr merge https://github.com/acme/app/pull/10 --merge --match-head-commit c1'
             );
-            expect(ready.prompt).toContain('deployments');
-            expect(ready.prompt).toContain('Changesets');
+            // The steps are in the skill, so the message does not repeat them.
+            expect(ready.prompt).toContain('orchestrate/references/git.md');
+            expect(ready.reason).toEqual({ kind: 'merge', number: 10 });
 
             const link = { triageCycles: ready.nextCycles, triageFingerprint: ready.fingerprint };
             expect(evaluate(link)).toEqual({ action: 'noop' });
@@ -587,6 +588,7 @@ describe('evaluatePullRequestTriage', () => {
             );
             if (commented.action !== 'wake') throw new Error(`expected a wake, got ${commented.action}`);
             expect(commented.prompt).toContain('Hold this until Monday');
+            expect(commented.reason).toEqual({ kind: 'triage', number: 10, conflicts: false, comments: true });
             expect(commented.prompt).toContain('already told you that this commit is ready');
 
             const link = { triageFingerprint: commented.fingerprint };

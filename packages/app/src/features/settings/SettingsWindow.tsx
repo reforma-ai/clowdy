@@ -17,7 +17,6 @@ import {
     Page,
     PaintBucket,
     RobotMessage,
-    Team,
     User,
     Version,
     WorktreeFolder,

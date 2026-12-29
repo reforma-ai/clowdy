@@ -42,10 +42,8 @@ import {
     deleteAttachmentsOfProject,
     getAttachment,
     insertAttachment,
-    listTaskAttachments,
     markAttachmentsSent,
     markAttachmentsUnsent,
-    setAttachmentTask,
     unsentAttachmentIdsBefore,
 } from '../db/attachments';
 import { getChat } from '../db/chats';
@@ -1176,114 +1174,6 @@ export class AttachmentsService {
             .run(chatId, chatId);
 
         this.store.afterCommit(() => ids.forEach(id => this.removeFolder(id)));
-    }
-
-    /** The file the task holds and where its bytes are; `not_found` for a file of another task and for one whose bytes are gone. */
-    readOfTask(taskId: string, attachmentId: string): { record: AttachmentRecord; path: string } {
-        const record = getAttachment(this.store.db, attachmentId);
-
-        if (!record || record.taskId !== taskId) {
-            throw notFound('Attachment', attachmentId);
-        }
-
-        const path = this.pathOf(record);
-
-        if (!existsSync(path)) {
-            throw notFound('The file of attachment', attachmentId);
-        }
-
-        return { record, path };
-    }
-
-    /** The files the task holds, oldest first. */
-    listOfTask(taskId: string): AttachmentRecord[] {
-        return listTaskAttachments(this.store.db, taskId);
-    }
-
-    /**
-     * Puts a file of the project on the task and returns the task's row. An unsent upload or a chat's file is linked: the bytes stay where they are, and a
-     * chat's file is then held by both. A file another task holds is copied, because one row holds one task. A file the task holds already comes back as
-     * it is. Call it in a transaction; the caller announces the change.
-     */
-    linkToTask(
-        projectId: string,
-        taskId: string,
-        attachmentId: string,
-        createdBy: Actor,
-        now = Date.now()
-    ): AttachmentRecord {
-        const record = this.require(projectId, attachmentId);
-
-        if (record.annotationDraftId) {
-            throw conflict('A browser comment image cannot go to a task');
-        }
-
-        if (!existsSync(this.pathOf(record))) {
-            throw notFound('The file of attachment', attachmentId);
-        }
-
-        if (record.taskId === taskId) {
-            return record;
-        }
-
-        if (countTaskAttachments(this.store.db, taskId) >= MAX_TASK_ATTACHMENTS) {
-            throw tooManyTaskFiles();
-        }
-
-        if (!record.taskId) {
-            setAttachmentTask(this.store.db, record.id, taskId, now, createdBy);
-
-            return { ...record, taskId, taskCreatedBy: createdBy, createdAt: now };
-        }
-
-        const id = newId('att');
-        const folder = join(this.root, id);
-
-        this.store.afterRollback(() => this.removeFolder(id));
-
-        try {
-            mkdirSync(folder, { recursive: true, mode: 0o700 });
-            copyFileSync(this.pathOf(record), join(folder, record.name), constants.COPYFILE_FICLONE);
-        } catch (error) {
-            this.removeFolder(id);
-            throw error;
-        }
-
-        const { chatId: _chatId, runId: _runId, ...source } = record;
-        const copy: AttachmentRecord = { ...source, id, taskId, taskCreatedBy: createdBy, createdAt: now };
-
-        insertAttachment(this.store.db, copy);
-
-        return copy;
-    }
-
-    /**
-     * Takes the file off the task. A file no chat holds becomes an unsent upload again, stamped now, so it is kept a day (an undo links it back) and then
-     * swept; a chat's file only loses the task. `not_found` for a file the task does not hold. Call it in a transaction.
-     */
-    unlinkFromTask(taskId: string, attachmentId: string, now = Date.now()): AttachmentRecord {
-        const record = getAttachment(this.store.db, attachmentId);
-
-        if (!record || record.taskId !== taskId) {
-            throw notFound('Attachment', attachmentId);
-        }
-
-        setAttachmentTask(this.store.db, record.id, null, record.chatId ? undefined : now);
-
-        return record;
-    }
-
-    /**
-     * Lets go of the files of a task that is being deleted: a file no chat holds goes, the row now and the folder once the transaction commits; a chat's
-     * file stays with its chat. Call it in the transaction that deletes the task.
-     */
-    removeOfTask(taskId: string): void {
-        const records = listTaskAttachments(this.store.db, taskId);
-        const removed = records.filter(record => !record.chatId).map(record => record.id);
-
-        records.filter(record => record.chatId).forEach(record => setAttachmentTask(this.store.db, record.id, null));
-        removed.forEach(id => deleteAttachment(this.store.db, id));
-        this.store.afterCommit(() => removed.forEach(id => this.removeFolder(id)));
     }
 
     /** Drops every file of a project, unsent ones too: the rows now, the folders once the transaction commits. Call it in the transaction that deletes the project. */

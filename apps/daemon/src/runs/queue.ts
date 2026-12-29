@@ -5,7 +5,7 @@ import { chatIdsWithQueue, getChat } from '../db/chats';
 import { getRun } from '../db/runs';
 import { requireChat, saveChat } from '../domain/chats';
 import { appendItem } from '../domain/items';
-import { placeQueued, queueOf, settleSteers, userItemOf, withQueue } from '../domain/queue';
+import { indexAfter, placeQueued, queueOf, settleSteers, userItemOf, withQueue } from '../domain/queue';
 import {
     assertChatAvailable,
     assertNoPendingChatChange,
@@ -48,6 +48,8 @@ export interface QueueDeps {
 /** A message for a busy orchestrator, as `sendMessage` read it. */
 export interface QueueInput {
     mode: QueuedMessageMode;
+    /** The messages it stood after before the person took it out to edit it (`indexAfter`); at the end of its kind when left out. */
+    queueAfter?: readonly string[];
     text: string;
     /** The files, claimed already; the queue keeps them for the message. */
     files: readonly AttachmentRecord[];
@@ -148,7 +150,10 @@ export class ChatQueue {
 
         // The files belong to the chat from now on, so the message box can let go of them and the sweep of unsent files leaves them alone.
         attachments.markSent([...(input.annotationFiles ?? []), ...input.files], chat.id, run.id);
-        saveChat(store, withQueue(chat, placeQueued(queueOf(chat), item), chat.queuePaused));
+        const queue = queueOf(chat);
+        const index = input.queueAfter && indexAfter(queue, item.mode, input.queueAfter);
+
+        saveChat(store, withQueue(chat, placeQueued(queue, item, index), chat.queuePaused));
 
         if (item.mode === 'steer') {
             store.afterCommit(() => {

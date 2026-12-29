@@ -177,12 +177,6 @@
     letter-spacing: 0.08em;
 }
 
-.stack {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-md);
-}
-
 .waiting {
     display: flex;
     align-items: center;

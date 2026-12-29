@@ -19,9 +19,6 @@ export class HostedPointer {
     #lease?: ReturnType<typeof setTimeout>;
     #cleaning: Promise<void> = Promise.resolve();
     constructor(private readonly host: PointerHost) {}
-    get pressed(): boolean {
-        return !!this.#held;
-    }
     cancel(): Promise<void> {
         this.host.cancelled?.();
         this.#epoch++;

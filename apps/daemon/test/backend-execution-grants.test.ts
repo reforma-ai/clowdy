@@ -1,6 +1,5 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import {
-    BACKEND_PROTOCOL_VERSION,
     BACKEND_WORKSPACE_LIVE_OPERATIONS,
     isOpaqueClientId,
     WORKSPACE_CONTRACT_REVISION,

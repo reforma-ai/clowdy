@@ -24,7 +24,6 @@ import { useSlotContextProps } from '../Slot';
 import styles from './Select.module.css';
 
 import type { ReactNode } from 'react';
-import type { ListLayoutOptions } from 'react-aria-components';
 import type { ListBoxSize } from '../List';
 
 export type SelectSize = 'xs' | 'sm' | 'md' | 'lg';

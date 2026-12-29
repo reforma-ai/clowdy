@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-29
+
+- Your settings follow your account. Side panel order and Info blocks, language, chat, chat list, diff and new chat preferences are the same on every device you sign in to, and so are Autopilot profiles, delegation, worktree start, branch prefix, attribution, Sync after commit and when archived chats are deleted. A device that was offline catches up when it connects. The color theme, the Space switcher and the side rails stay on each device, as do Autopilot permissions, sign-ins, paths and limits.
+
 ## 2026-12-28
 
 - Invite people to an Organization by email. The link shows the invited address, helps people switch accounts or sign up, and accepts only an account with that verified address.

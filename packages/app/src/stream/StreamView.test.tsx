@@ -95,13 +95,18 @@ it('identifies an automatic continuation in the conversation', async () => {
         root.render(
             <StreamView
                 items={[
-                    item(1, { kind: 'user', text: 'Continue the work', from: { kind: 'autopilot' } }),
+                    item(1, {
+                        kind: 'user',
+                        text: 'Words for the agent',
+                        from: { kind: 'autopilot', reason: { kind: 'merge', number: 129 } },
+                    }),
                     item(2, { kind: 'user', text: 'My message' }),
                 ]}
             />
         )
     );
-    expect(container.textContent).toContain('Autopilot: Continue the work');
+    expect(container.textContent).toContain('Autopilot: PR #129 is ready to merge');
+    expect(container.textContent).not.toContain('Words for the agent');
     expect(container.textContent).toContain('My message');
     expect(container.textContent).not.toContain('Autopilot: My message');
 });

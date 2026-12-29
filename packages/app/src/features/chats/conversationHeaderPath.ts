@@ -1,4 +1,4 @@
-import { ancestorChats, ancestorRuns, chatOfRun } from '../agents/agentTree';
+import { ancestorChats, ancestorRuns } from '../agents/agentTree';
 
 import type { Chat, ChatId, Run, RunId } from '@clowdy/protocol';
 

@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { PROTOCOL_HEADER, PROTOCOL_VERSION, terminalTokenProtocol } from '@clowdy/protocol';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
     COMMUNICATION_DELAY_MS,
@@ -71,8 +71,6 @@ function scriptedFetch(script: Array<Response | Error | ((call: FetchCall) => Re
 
     return { fetchImpl, calls };
 }
-
-const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
     it('warns until admission, distinguishes a server queue and clears on execution without replay', async () => {
@@ -655,6 +653,23 @@ describe('HttpTransport commands', () => {
 
         await expect(transport.command({ ...command, idleContextThreshold: 200_000 })).resolves.toEqual(accepted);
         expect(calls.map(call => JSON.parse(String(call.init.body)))).toEqual([
+            { ...command, idleContextThreshold: 200_000 },
+            command,
+        ]);
+    });
+
+    it('sends an edited message to the end of the queue when an older remote tunnel refuses its place', async () => {
+        const command = { type: 'chat.send', chatId: 'c1', text: 'Edited', requestId: 'edit-1' } as const;
+        const refusal = { error: 'invalid', message: 'This daemon request body is not supported' };
+        const accepted = { ok: true, requestId: command.requestId, data: {} };
+        const { fetchImpl, calls } = scriptedFetch([json(refusal, 400), json(refusal, 400), json(accepted)]);
+        const transport = new TestHttpTransport({ url: 'http://d', token: 't', fetch: fetchImpl });
+
+        await expect(
+            transport.command({ ...command, queueAfter: ['q1'], idleContextThreshold: 200_000 })
+        ).resolves.toEqual(accepted);
+        expect(calls.map(call => JSON.parse(String(call.init.body)))).toEqual([
+            { ...command, queueAfter: ['q1'], idleContextThreshold: 200_000 },
             { ...command, idleContextThreshold: 200_000 },
             command,
         ]);

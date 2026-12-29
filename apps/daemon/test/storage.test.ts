@@ -2,7 +2,6 @@ import { Database } from 'bun:sqlite';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { existsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { LOCAL_TASK_ASSIGNEE_ID } from '@clowdy/protocol';
 
 import { clearChatFolders, getChat, getChatLastRun, setChatLastRun, upsertChat } from '../src/db/chats';
 import { openDatabase } from '../src/db/connection';
@@ -15,7 +14,6 @@ import { newId } from '../src/ids';
 import { Store } from '../src/store';
 import { cleanTempDirs, tempDir } from './helpers';
 
-import type { Task, TaskComment } from '@clowdy/protocol';
 import type { Migration } from '../src/db/migrations';
 
 afterAll(cleanTempDirs);

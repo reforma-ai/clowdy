@@ -20,12 +20,6 @@ export interface Session {
     /** Short-lived in-memory bearer token for `/v1/*` and machine tunnels; never written to persistent storage. */
     apiToken?: string;
 }
-export interface Access {
-    id: string;
-    expiresAt: number | null;
-    /** The browser session this page is signed in with (browser sessions only). */
-    current?: boolean;
-}
 export interface DesktopRequest {
     id: string;
     state: string;

@@ -1,4 +1,3 @@
-import { Chip } from '@clowdy/components/Chip';
 import { observer } from 'mobx-react-lite';
 import { Fragment, isValidElement, use, useEffect, useState } from 'react';
 
@@ -6,7 +5,7 @@ import { usePlaceTransport } from '../../../daemon/usePlaceTransport';
 import { ATTACHMENT_REFERENCE, CHAT_REFERENCE, COMMENT_REFERENCE } from '../../../features/chats/attachmentReferences';
 import { SkillChip } from '../../../features/chats/MentionChip';
 import { currentPlace, placePath } from '../../../features/sidePanel/currentPlace';
-import { useProjectState, useProjectUi, useRootStore } from '../../../stores';
+import { useProjectState, useProjectUi } from '../../../stores';
 import { StreamLinksContext } from '../../StreamLinks';
 import { pathForCheckout } from '../../toolView';
 import {

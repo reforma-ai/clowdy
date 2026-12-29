@@ -204,7 +204,7 @@ describe('the checks of a pull request in its row', () => {
         vi.useFakeTimers();
         await act(async () => counter().click());
         await act(async () => vi.advanceTimersByTimeAsync(0));
-        expect(dialog()?.textContent).toContain('After mergePassed in');
+        expect(dialog()?.textContent).toContain('After merge to main');
 
         await act(async () => vi.advanceTimersByTimeAsync(CI_POLL_MS));
         expect(read).toHaveBeenCalledTimes(2);

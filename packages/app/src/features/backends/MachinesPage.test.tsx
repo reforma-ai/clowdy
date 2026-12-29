@@ -36,6 +36,7 @@ import type {
     SleepMode,
     WorkerBackendMembership,
 } from '@clowdy/protocol';
+import type { RemoteStatus } from '../../bridge/remote';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -1386,6 +1387,59 @@ describe('Machines page', () => {
         expect(sshRow.querySelector('[role="alert"]')?.textContent).toBe('Permission denied (publickey)');
         await press(buttonNamed(sshRow, 'Reconnect'));
         expect(ssh.connect).toHaveBeenCalledWith(BUILD.id);
+    });
+
+    describe('what an SSH connection asks and tells', () => {
+        const FINGERPRINT = 'SHA256:nThbg6kXUpJWGl7E1IGOCspRomTxdCARLviKw6E5SY8';
+
+        async function drawSsh(status: RemoteStatus) {
+            const ssh = mockBridge({ environments: [BUILD], statuses: { [BUILD.id]: status } });
+            const startedRemote = remoteEnvironments.start(ssh);
+            stopRemote = startedRemote.stop;
+            await startedRemote.loaded;
+            await draw([CLOUD_IN], [MINE]);
+
+            return { ssh, row: container.querySelector('[role="listitem"] [aria-label="Build server"]')! };
+        }
+
+        it('asks to compare the host key before the first connection, and trusts exactly what it showed', async () => {
+            const { ssh, row } = await drawSsh({
+                state: 'needs-trust',
+                keyType: 'ssh-ed25519',
+                fingerprint: FINGERPRINT,
+            });
+
+            expect(text(row)).toContain('Needs trust');
+            expect(text(row)).toContain('build.example.com');
+            expect(text(row)).toContain('ssh-ed25519');
+            expect(row.querySelector('[aria-label="Fingerprint"]')?.textContent).toContain(FINGERPRINT);
+
+            await press(buttonNamed(row, 'Trust and connect'));
+            expect(ssh.trust).toHaveBeenCalledExactlyOnceWith(BUILD.id, FINGERPRINT);
+        });
+
+        it('cancels a host-key prompt by disconnecting, without trusting the key', async () => {
+            const { ssh, row } = await drawSsh({
+                state: 'needs-trust',
+                keyType: 'ssh-ed25519',
+                fingerprint: FINGERPRINT,
+            });
+
+            await press(buttonNamed(row, 'Cancel'));
+            expect(ssh.disconnect).toHaveBeenCalledExactlyOnceWith(BUILD.id);
+            expect(ssh.trust).not.toHaveBeenCalled();
+        });
+
+        it('shows how long a lost connection has been down and the reason the main process gave', async () => {
+            const { row } = await drawSsh({
+                state: 'reconnecting',
+                since: Date.now() - 134_000,
+                reason: 'The tunnel dropped, and the run in progress was interrupted',
+            });
+
+            expect(text(row)).toMatch(/Reconnecting for 2m 1\ds/);
+            expect(text(row)).toContain('the run in progress was interrupted');
+        });
     });
 
     it('keeps the version mismatch warning when SSH reaches an incompatible server', async () => {

@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable } from 'mobx';
 
+import { followPreferences } from '../../stores/followedPreferences';
 import { browserStorage, type KeyValueStorage, readStored, removeStored, writeStored } from '../../stores/storage';
 
 import type { Transport } from '../../daemon/transport';
@@ -13,22 +14,26 @@ const WRAP_LINES_KEY = 'clowdy:wrap-lines-by-default';
 const SMART_MODE_KEY = 'clowdy:smart-mode';
 const PR_ATTRIBUTION_KEY = 'clowdy:pull-request-attribution';
 
-/** Source Control preferences of this window, the same for every Space and device. */
+/** Source Control preferences of the person, the same for every Space and device. */
 export class SourceControlPreferences {
-    collapseDiffs: boolean;
+    collapseDiffs = true;
     /** Where a place's Changes tab starts: with the viewed files left out of the list, and with long lines wrapped. The toolbar's own buttons are a choice for one place and override these. */
-    hideViewed: boolean;
-    wrapLines: boolean;
-    smartMode: boolean;
+    hideViewed = false;
+    wrapLines = false;
+    smartMode = true;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage?: KeyValueStorage) {
         this.#storage = storage;
-        this.collapseDiffs = readStored(storage, COLLAPSE_DIFFS_KEY) !== false;
-        this.hideViewed = readStored(storage, HIDE_VIEWED_KEY) === true;
-        this.wrapLines = readStored(storage, WRAP_LINES_KEY) === true;
-        this.smartMode = readStored(storage, SMART_MODE_KEY) !== false;
+        this.reload();
         makeAutoObservable(this);
+    }
+
+    reload(): void {
+        this.collapseDiffs = readStored(this.#storage, COLLAPSE_DIFFS_KEY) !== false;
+        this.hideViewed = readStored(this.#storage, HIDE_VIEWED_KEY) === true;
+        this.wrapLines = readStored(this.#storage, WRAP_LINES_KEY) === true;
+        this.smartMode = readStored(this.#storage, SMART_MODE_KEY) !== false;
     }
 
     setCollapseDiffs(collapse: boolean): void {
@@ -53,6 +58,9 @@ export class SourceControlPreferences {
 }
 
 export const sourceControlPreferences = new SourceControlPreferences(browserStorage());
+followPreferences([COLLAPSE_DIFFS_KEY, HIDE_VIEWED_KEY, WRAP_LINES_KEY, SMART_MODE_KEY], () =>
+    sourceControlPreferences.reload()
+);
 
 /** Drop the legacy opt-out after the daemon has accepted a choice. A failed delete must not leave the opt-out to migrate again. */
 function clearLegacyPullRequestAttribution(): void {

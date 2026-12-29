@@ -15,47 +15,26 @@ import {
     readTaskAttachment,
     uploadTaskAttachment,
 } from './tasks/attachments';
-import {
-    findStartableTask,
-    initializeSpaceFor,
-    listTaskSpaces,
-    prepareSpace,
-    readSpaceRevision,
-    readTaskBoard,
-    readTaskDetail,
-} from './tasks/board';
-import {
-    addTaskLocation,
-    claimTask,
-    insertTaskClaim,
-    removeTaskLocation,
-    settleTaskClaim,
-    updateTaskLocation,
-} from './tasks/claims';
+import { initializeSpaceFor, prepareSpace, readSpaceRevision, readTaskBoard, readTaskDetail } from './tasks/board';
+import { addTaskLocation, claimTask, removeTaskLocation, settleTaskClaim, updateTaskLocation } from './tasks/claims';
 import { addTaskComment, deleteTaskComment, editTaskComment } from './tasks/comments';
 import { assertChatOwner, NeedsSpaceInitError } from './tasks/context';
 import { createSpaceFolder, deleteSpaceFolder, listSpaceFolders, updateSpaceFolder } from './tasks/folders';
 import { importSpaceTasks } from './tasks/import';
 import { createTaskLabel, deleteTaskLabel, updateTaskLabel } from './tasks/labels';
 import {
-    findLinkableTask,
-    readChatTasks,
     readLinkedTasks,
     readTaskActivity,
-    readTaskChats,
     recordLocalTaskChat,
     registerMachineChat,
-    requireOwnMachineChat,
     upsertMachineChats,
 } from './tasks/machineChats';
 import { createTask, removeTask, updateTask } from './tasks/mutations';
 
 import type {
-    BackendActor,
     BackendChatActivityEntry,
     BackendFolder,
     BackendPrincipal,
-    BackendSpace,
     BackendSpaceImport,
     BackendSpaceImportResult,
     BackendTask,
@@ -99,10 +78,6 @@ export class BackendTasks {
 
     // --- Board, spaces & read views ---
 
-    spaces(tx: BackendTransaction, principal: BackendPrincipal): Promise<BackendSpace[]> {
-        return listTaskSpaces(this.ctx, tx, principal);
-    }
-
     revision(
         tx: BackendTransaction,
         principal: BackendPrincipal,
@@ -129,10 +104,6 @@ export class BackendTasks {
         options?: TaskReadOptions
     ): Promise<BackendTaskDetail> {
         return readTaskDetail(this.ctx, tx, principal, spaceId, reference, options);
-    }
-
-    startable(tx: BackendTransaction, spaceId: string, reference: string): Promise<TaskRow & { key: string }> {
-        return findStartableTask(tx, spaceId, reference);
     }
 
     initializeSpaceFor(tx: BackendTransaction, principal: BackendPrincipal, spaceId: string): Promise<void> {
@@ -192,18 +163,6 @@ export class BackendTasks {
         execution: BackendExecution
     ): Promise<BackendTaskClaim> {
         return claimTask(this.ctx, tx, principal, spaceId, reference, execution);
-    }
-
-    insertClaim(
-        tx: BackendTransaction,
-        row: TaskRow,
-        spaceId: string,
-        machineId: string,
-        chatId: string,
-        runId: string | undefined,
-        actor: BackendActor
-    ): Promise<BackendTaskClaim> {
-        return insertTaskClaim(this.ctx, tx, row, spaceId, machineId, chatId, runId, actor);
     }
 
     settleClaim(
@@ -433,20 +392,6 @@ export class BackendTasks {
 
     // --- Machine chats & activity ---
 
-    linkable(tx: BackendTransaction, spaceId: string, reference: string): Promise<TaskRow> {
-        return findLinkableTask(tx, spaceId, reference);
-    }
-
-    requireOwnChat(
-        tx: BackendTransaction,
-        principal: BackendPrincipal,
-        spaceId: string,
-        chatId: string,
-        options?: TaskReadOptions
-    ): Promise<void> {
-        return requireOwnMachineChat(this.ctx, tx, principal, spaceId, chatId, options);
-    }
-
     registerMachineChat(
         tx: BackendTransaction,
         principal: BackendPrincipal,
@@ -466,14 +411,6 @@ export class BackendTasks {
         return upsertMachineChats(this.ctx, tx, machineId, entries);
     }
 
-    taskChats(
-        tx: BackendTransaction,
-        spaceId: string,
-        reference: string
-    ): Promise<{ chatIds: string[]; claimChatId: string | null }> {
-        return readTaskChats(tx, spaceId, reference);
-    }
-
     recordLocalChat(
         tx: BackendTransaction,
         principal: BackendPrincipal,
@@ -483,10 +420,6 @@ export class BackendTasks {
         body: Record<string, unknown>
     ): Promise<{ taskId: string; localChatId: string; runStatus: string | null }> {
         return recordLocalTaskChat(this.ctx, tx, principal, spaceId, reference, execution, body);
-    }
-
-    chatTasks(tx: BackendTransaction, spaceId: string, chatId: string): Promise<BackendTask[]> {
-        return readChatTasks(this.ctx, tx, spaceId, chatId);
     }
 
     linkedTasks(

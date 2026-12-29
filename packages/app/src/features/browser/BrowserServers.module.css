@@ -95,8 +95,3 @@
     border: 1px solid var(--color-secondary-border);
     border-radius: var(--radius-lg);
 }
-
-.wrapped {
-    display: block;
-    white-space: normal;
-}

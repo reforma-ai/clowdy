@@ -205,10 +205,6 @@ const RESPONSE_HEADERS = new Set([
     'x-accel-buffering',
 ]);
 
-export function classifyWorkspaceAdapterRoute(method: unknown, target: unknown, transport: unknown) {
-    return classifyBackendWorkspaceRoute(method, target, transport);
-}
-
 export class WorkspaceConnection {
     readonly #selection: Readonly<WorkspaceSelection>;
     readonly #secret = randomBytes(32).toString('hex');

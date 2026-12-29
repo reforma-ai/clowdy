@@ -7,13 +7,11 @@ import { ArrowUpRight, TerminalSquare } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 
 import { StatusDot } from '../../shared';
-import { SiteIcon } from '../browser/SiteIcon';
 import { ServerPreview } from './ServerPreview';
 import styles from './ServerRow.module.css';
 import { serverTypeIcon } from './serverIcon';
 import {
     SERVER_CONTROL_GLYPH,
-    type ServerType,
     serverAddress,
     serverCaption,
     serverDotTone,
@@ -22,7 +20,6 @@ import {
 } from './serverRows';
 
 import type { ServerInfo, ServerStatus } from '@clowdy/protocol';
-import type { ReactNode } from 'react';
 import type { ServerRow } from './serversStore';
 import type { ServerActions } from './useServers';
 

@@ -168,8 +168,6 @@ export type TextProps<E extends TextElement = 'span'> = TextOwnProps & {
     ref?: Ref<HTMLElementTagNameMap[E]>;
 } & Omit<ComponentPropsWithoutRef<E>, keyof TextOwnProps | 'color'>;
 
-export { TextContext };
-
 export function Text<E extends TextElement = 'span'>({
     as: Component = 'span' as E,
     variant,

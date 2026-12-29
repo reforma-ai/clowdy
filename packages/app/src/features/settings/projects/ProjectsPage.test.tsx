@@ -3,7 +3,6 @@ import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
 import { NO_PROJECT_ICON } from '@clowdy/protocol';
 import { runInAction } from 'mobx';
-import { observer } from 'mobx-react-lite';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

@@ -234,28 +234,6 @@ export function renderActivityBadge(counts: Counts, scale: Scale, look: BadgeLoo
     return raster.bitmap();
 }
 
-/** Row icons of the dropdown: the header row's dot and draft pen, in a menu that may be light or dark. */
-const ROW_HEIGHT = 16;
-const ROW_DOT = 8;
-const ROW_PEN_AT = 12;
-/** A mid gray that reads on light and dark menus alike; a template image cannot also carry the colored dot. */
-const ROW_PEN: Rgb = [0x8e, 0x8e, 0x93];
-
-export type RowStatus = 'working' | 'inside' | 'unread' | 'attention' | undefined;
-
-/** A fixed-width icon so every title starts in the same column; `withPen` widens it for menus that list drafts. */
-export function renderActivityRowIcon(status: RowStatus, draft: boolean, withPen: boolean, scale: Scale): Bitmap {
-    const raster = new Raster(
-        (withPen ? ROW_PEN_AT + mask('pen', 1).width : ROW_DOT) * scale,
-        ROW_HEIGHT * scale,
-        scale
-    );
-    if (status === 'inside') raster.dot(0, ROW_DOT, BADGE_TONES.working, true);
-    else if (status) raster.dot(0, ROW_DOT, BADGE_TONES[status]);
-    if (draft && withPen) raster.stamp('pen', (status ? ROW_PEN_AT : 0) * scale, ROW_PEN);
-    return raster.bitmap();
-}
-
 /** A plain 8-bit RGBA PNG; nativeImage takes PNG with an explicit scale factor. */
 export function encodePng(width: number, height: number, rgba: Uint8Array): Buffer {
     const chunk = (type: string, data: Buffer) => {

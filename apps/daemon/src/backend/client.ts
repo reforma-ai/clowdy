@@ -124,10 +124,6 @@ export class BackendTaskClient {
         private readonly execution: BackendExecution = {}
     ) {}
 
-    get spaceId(): string {
-        return this.link.spaceId;
-    }
-
     /** The chat this client acts for as the backend knows it (the backend chat of a routed one). */
     get chatId(): string | undefined {
         return this.execution.chatId;

@@ -183,6 +183,12 @@ Retain all versioned archives indefinitely; retries accept only byte-identical
 assets. A complete existing server release plus a desktop gate that requires no
 publication skips rebuilding; interrupted uploads are retried.
 
+While the shell gate skips OTA, `ota-dev` keeps its last bundle. A Nightly app that got a
+newer shell takes the bundle of that shell's own release, checked with the Stable key,
+and returns to `ota-dev` once a newer bundle is there. Bundle numbers count commits, so after
+a shell release that did not come from `next`, merge `main` into `next` and publish Nightly:
+until then the bundle of that release can have the higher number and lack work of `next`.
+
 The Linux server tab in Cloud & Devices uses the desktop's release channel for
 new installations. GitHub Pages publishes `install-dev.sh` from the same source
 as `install.sh`, with the repository's Dev public key embedded. Run the Pages

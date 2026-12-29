@@ -1,7 +1,7 @@
 /**
- * The app bundle: the part of Clowdy that updates over the air, built from one commit. The packaged app carries one copy
- * (`build.ts`): the renderer inside the ASAR, the daemon and the system skills in `Resources/bundle`. An OTA bundle
- * (`buildOtaBundle`, published by `publish-ota.ts`) is all three in one folder, packed into `bundle-<version>.tar.gz`:
+ * The app bundle: the part of Clowdy that updates over the air, built from one commit. The packaged app carries none and
+ * downloads one on its first start. An OTA bundle (`buildOtaBundle`, published by `publish-ota.ts`) is one folder, packed
+ * into `bundle-<version>.tar.gz`:
  *
  *   renderer/                             the renderer, served from `app://clowdy`
  *   daemon/main.js, mcp-stdio.js, clowdy.js   the daemon and the two programs an agent starts, run by the Bun the shell ships (`bun-runtime.ts`)

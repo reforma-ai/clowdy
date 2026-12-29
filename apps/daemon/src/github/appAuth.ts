@@ -315,15 +315,6 @@ export class GitHubAppAuth {
         return this.exclusive(() => this.accessToken()).then(token => this.installations(token, generation));
     }
 
-    listRepositories(installationId: number) {
-        const generation = this.authGeneration;
-        return this.exclusive(() => this.accessToken()).then(async token => {
-            if (!(await this.installations(token, generation)).some(item => item.id === installationId))
-                throw new GitHubAppError('denied');
-            return this.repositories(installationId, token, generation);
-        });
-    }
-
     private async installUrl(owner: string, repo: string): Promise<string> {
         try {
             // Public metadata only: never broaden the user's token to discover an ungranted private repository.

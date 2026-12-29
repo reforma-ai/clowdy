@@ -14,6 +14,7 @@ import type {
     AutopilotLevelProfiles,
     ClowdyEvent,
     CommandResult,
+    DelegationSettings,
     Project,
     ProjectId,
     RootSnapshot,
@@ -75,6 +76,8 @@ export class DaemonSession {
     worktreeStartRevision = 0;
     autopilotProfiles: Partial<AutopilotLevelProfiles> = {};
     autopilotProfilesRevision = 0;
+    /** As the last snapshot or this window's last save has it. */
+    delegation: DelegationSettings = {};
     agents: AgentInfo[] = [];
     agentsStatus: 'loading' | 'ready' | 'failed' = 'loading';
     agentsError = '';
@@ -82,6 +85,7 @@ export class DaemonSession {
     cursor = 0;
     syncStatus: SyncStatus = 'connected';
     bannerVisible = false;
+    #delegationRevision = 0;
     #feedLive = false;
     /** What the feed told since it was lost, until the snapshot that says what of it still holds is there. */
     #missed?: ClowdyEvent[];
@@ -329,6 +333,12 @@ export class DaemonSession {
         this.autopilotProfilesRevision++;
     }
 
+    setDelegation(value: DelegationSettings, expectedRevision?: number): void {
+        if (expectedRevision !== undefined && expectedRevision !== this.#delegationRevision) return;
+        this.delegation = value;
+        this.#delegationRevision++;
+    }
+
     /** Refreshes the project catalog without restarting the feed or open streams. A read older than the feed is taken again. */
     async refreshProjects(active: () => boolean): Promise<RootSnapshot | undefined> {
         const revision = this.reloadRevision;
@@ -440,6 +450,7 @@ export class DaemonSession {
         if (!isActive()) return undefined;
         const worktreeRevision = this.worktreeStartRevision;
         const profilesRevision = this.autopilotProfilesRevision;
+        const delegationRevision = this.#delegationRevision;
         const snapshot = await this.gatedTransport.getRootSnapshot();
         if (!isActive()) return undefined;
         runInAction(() => beforeReload(snapshot));
@@ -456,6 +467,7 @@ export class DaemonSession {
         if (loaded.includes(false)) throw new Error('A space did not reload');
         this.setWorktreeStart(snapshot.worktreeStart ?? 'checkout', worktreeRevision);
         this.setAutopilotProfiles(snapshot.autopilotProfiles ?? {}, profilesRevision);
+        this.setDelegation(snapshot.delegation ?? {}, delegationRevision);
         return isActive() ? snapshot : undefined;
     }
 

@@ -366,7 +366,7 @@ An Organization over its text quota keeps everything it has. New tasks, comments
 
 An account over its machine limit keeps the machines it has and can pair them again. A new one is refused until another is removed.
 
-All windows and machines of an account share its request limits. The live connection of each machine has the same allowance of its own: past it the machine stays connected, and its reports on chats are written more slowly. Over a request limit the backend answers `429` with `Retry-After`, and the app and the agent tools send the change again later. Requests forwarded to a machine are not counted here: the tunnel has limits of its own.
+All windows and machines of an account share its request limits. The live connection of each machine has the same allowance of its own: past it the machine stays connected, and its reports on chats are written more slowly. Over a request limit the backend answers `429` with `Retry-After`, and the app and the agent tools send the change again later. For an account over the limit of its reads or its writes, the backend writes one line a minute to its journal (`journalctl --user -u clowdy-backend`) with the account's ID and the routes that used that limit up. A machine connection that is slowed down is not written there. Requests forwarded to a machine are not counted here: the tunnel has limits of its own.
 
 ## Where things are
 

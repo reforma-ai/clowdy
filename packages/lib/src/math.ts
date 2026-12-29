@@ -10,27 +10,6 @@ export function clamp(min: number, value: number, max: number): number {
 }
 
 /**
- * Linear interpolation of a number
- *
- * lerp(20, 80, 0.5) -> 40
- * @param a - First number
- * @param b - Second number
- * @param ratio - Ratio
- */
-export const lerp = (a: number, b: number, ratio: number): number => a * (1 - ratio) + b * ratio;
-
-/**
- * Returns the number of decimal places for a step value (e.g. 0.01 → 2, 1 → 0).
- */
-export function getPrecision(step: number): number {
-    if (step >= 1 || !Number.isFinite(step) || step <= 0) {
-        return 0;
-    }
-
-    return Math.max(0, Math.ceil(-Math.log10(step)));
-}
-
-/**
  * Rounds value to the nearest multiple of step.
  * When base is given, rounds to step values offset by base (e.g. step 5, base 2 → 2, 7, 12...).
  */

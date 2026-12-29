@@ -65,18 +65,7 @@ import type { Store } from '../store';
 import type { WorkflowHost } from './host';
 import type { JsonValue, WorkflowMeta } from './types';
 
-export {
-    INTERRUPTED_BY_RESTART,
-    MAX_ATTEMPTS,
-    MAX_CHILD_WORKFLOWS,
-    MAX_LABEL_CHARS,
-    MAX_LOG_LINES,
-    MAX_PROMPT_BYTES,
-    MAX_RESULT_BYTES,
-    NOTICE_MAX_TRIES,
-    NOTICE_RETRY_MS,
-    RETRY_DELAYS_MS,
-} from './context';
+export { MAX_LOG_LINES } from './context';
 
 export type { Delay } from './context';
 

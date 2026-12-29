@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { makeAutoObservable } from 'mobx';
 
+import { followPreferences } from '../../stores/followedPreferences';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
 const FINISHED_KEY = 'clowdy:show-finished-threads';
@@ -14,19 +15,23 @@ const WORK_PROGRESS_KEY = 'clowdy:show-chat-work-progress';
  * the person shows them there.
  */
 export class ChatListPreferences {
-    showFinishedThreads: boolean;
-    showWorkingSummary: boolean;
-    showUnusedWorktrees: boolean;
-    showWorkProgress: boolean;
+    showFinishedThreads = false;
+    showWorkingSummary = true;
+    showUnusedWorktrees = false;
+    showWorkProgress = true;
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage: KeyValueStorage | undefined) {
         this.#storage = storage;
-        this.showFinishedThreads = readStored(storage, FINISHED_KEY) === true;
-        this.showWorkingSummary = readStored(storage, WORKING_SUMMARY_KEY) !== false;
-        this.showUnusedWorktrees = readStored(storage, SHOW_UNUSED_WORKTREES_KEY) === true;
-        this.showWorkProgress = readStored(storage, WORK_PROGRESS_KEY) !== false;
+        this.reload();
         makeAutoObservable(this);
+    }
+
+    reload(): void {
+        this.showFinishedThreads = readStored(this.#storage, FINISHED_KEY) === true;
+        this.showWorkingSummary = readStored(this.#storage, WORKING_SUMMARY_KEY) !== false;
+        this.showUnusedWorktrees = readStored(this.#storage, SHOW_UNUSED_WORKTREES_KEY) === true;
+        this.showWorkProgress = readStored(this.#storage, WORK_PROGRESS_KEY) !== false;
     }
 
     setShowFinishedThreads(show: boolean): void {
@@ -51,6 +56,9 @@ export class ChatListPreferences {
 }
 
 export const chatListPreferences = new ChatListPreferences(browserStorage());
+followPreferences([FINISHED_KEY, WORKING_SUMMARY_KEY, SHOW_UNUSED_WORKTREES_KEY, WORK_PROGRESS_KEY], () =>
+    chatListPreferences.reload()
+);
 
 /** One option of the Agents list: the Display menu and Settings > Chat both draw it from here, so each has one name and one description. */
 export interface ChatListOption {

@@ -1645,7 +1645,7 @@ export class CiRuns {
     }
 
     #send(chatId: string, record: CiRunRecord, state: CiEndState, text: string): void {
-        const { snapshot, watch, target } = record;
+        const { snapshot, target } = record;
 
         sendMessage(this.deps, chatId, {
             text,

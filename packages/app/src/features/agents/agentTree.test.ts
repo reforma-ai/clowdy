@@ -7,7 +7,6 @@ import {
     agentsWorkingInside,
     ancestorChats,
     ancestorRuns,
-    archivedChats,
     archiveGroups,
     busySubagents,
     chatDotTone,
@@ -188,15 +187,6 @@ describe('the groups of the list by folder', () => {
         // A folder the project no longer has handed its chats back to the main one.
         expect(where('gone')).toEqual(['f-web', 'web']);
         expect(where('ghost')).toBeUndefined();
-    });
-});
-
-describe('archivedChats', () => {
-    it('lists only the archived chats, the one put away last first', () => {
-        const list = [{ ...chats[0], archivedAt: 5 }, chats[1], { ...chats[2], archivedAt: 9 }];
-
-        expect(archivedChats(list).map(candidate => candidate.id)).toEqual(['chat-3', 'chat-1']);
-        expect(archivedChats([chats[1]])).toEqual([]);
     });
 });
 
@@ -1109,7 +1099,7 @@ describe('isFinishedThread and isActiveThread', () => {
     });
 });
 
-describe('visibleChats and archivedChats, with threads', () => {
+describe('visibleChats, with threads', () => {
     const thread = (id: string, parentChatId: string, rest: Partial<Chat> = {}): Chat => ({
         ...chat(id),
         parentChatId,
@@ -1127,18 +1117,6 @@ describe('visibleChats and archivedChats, with threads', () => {
         const list = [{ ...chats[0], archivedAt: 3 }, thread('t', 'chat-1'), thread('orphan', 'gone')];
 
         expect(visibleChats(list).map(candidate => candidate.id)).toEqual(['t', 'orphan']);
-    });
-
-    it('lists a thread put away with its parent nowhere on its own, and one put away alone by its title', () => {
-        const list = [
-            { ...chats[0], archivedAt: 5 },
-            thread('with-parent', 'chat-1', { archivedAt: 5 }),
-            thread('deeper', 'with-parent', { archivedAt: 5 }),
-            chats[1],
-            thread('alone', 'chat-2', { archivedAt: 7 }),
-        ];
-
-        expect(archivedChats(list).map(candidate => candidate.id)).toEqual(['alone', 'chat-1']);
     });
 });
 

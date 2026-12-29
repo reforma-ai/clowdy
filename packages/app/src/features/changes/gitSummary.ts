@@ -3,7 +3,6 @@ import { formatFileSize } from '@clowdy/lib';
 
 import type { TextColor } from '@clowdy/components/Text';
 import type { GitChangedFile, GitChangeKind, GitPullRequestState } from '@clowdy/protocol';
-import type { BranchSummary } from './gitFacts';
 
 /** How a pull request's state is worded. */
 export const PULL_REQUEST_STATE_LABEL: Record<GitPullRequestState, string> = {
@@ -80,14 +79,6 @@ export function splitPath(path: string): { folder: string; name: string } {
 
     return { folder: path.slice(0, cut), name: path.slice(cut) };
 }
-
-/** Whether the branch has files to show against its base: there is a base to count from, and something changed. */
-export const hasBranchFiles = (summary: BranchSummary | undefined): summary is BranchSummary =>
-    summary !== undefined && summary.baseState === 'ready' && summary.files > 0;
-
-/** The branch's totals as the signs `+104 −38` write them (a real minus sign, as the tool cards have it). */
-export const additionsWords = (summary: BranchSummary) => (summary.additions ? `+${summary.additions}` : '');
-export const deletionsWords = (summary: BranchSummary) => (summary.deletions ? `−${summary.deletions}` : '');
 
 /** `13 files`, `1 file`. */
 export const filesWords = (count: number) => m.common_file_count({ count });

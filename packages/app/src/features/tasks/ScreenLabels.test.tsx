@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { BLOCKED_LABEL_COLOR, MAX_TASK_LABEL_NAME, TASK_LABEL_COLORS } from '@clowdy/protocol';
+import { MAX_TASK_LABEL_NAME, TASK_LABEL_COLORS } from '@clowdy/protocol';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 

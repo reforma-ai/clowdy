@@ -535,21 +535,6 @@ export function chatFolder(
     return folder && { folder, name: folderNames(folders)[index] ?? folder.path };
 }
 
-/**
- * The chats the archive lists, the one put away last first. A thread put away with its parent is part of the parent's cascade and has no entry of
- * its own; one put away alone, while its parent is in use, has one.
- */
-export function archivedChats(chatList: readonly Chat[]): (Chat & { archivedAt: number })[] {
-    const archived = new Set(chatList.filter(chat => chat.archivedAt !== undefined).map(chat => chat.id));
-
-    return chatList
-        .filter(
-            (chat): chat is Chat & { archivedAt: number } =>
-                chat.archivedAt !== undefined && (chat.parentChatId === undefined || !archived.has(chat.parentChatId))
-        )
-        .sort((a, b) => b.archivedAt - a.archivedAt);
-}
-
 export type ArchiveGroupId = 'today' | 'yesterday' | 'week' | 'older';
 
 /** The archive's chats put away in one stretch of days, under its title. */
@@ -576,7 +561,7 @@ function archiveGroupOf(days: number): ArchiveGroupId {
 }
 
 /**
- * The archive's chats (`archivedChats`) in groups by the calendar day they were put away: today, yesterday, the 7 days before, and older. The order of the chats is
+ * The archive's chats in groups by the calendar day they were put away: today, yesterday, the 7 days before, and older. The order of the chats is
  * kept, the last one first, and a group with no chat is left out. `now` is for tests.
  */
 export function archiveGroups(chats: readonly (Chat & { archivedAt: number })[], now = Date.now()): ArchiveGroup[] {

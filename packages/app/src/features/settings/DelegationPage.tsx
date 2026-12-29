@@ -21,12 +21,14 @@ import {
     isLegacyDelegationRole,
     removeDelegationRole,
 } from '@clowdy/protocol';
+import { toJS } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
 import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
+import { devicePreferences } from '../../stores/devicePreferences';
 import { ModelPicker, type PickerProvider } from '../chats/ModelPicker';
 import { legalEffort, levelLabel, modelRow } from '../chats/modelSelection';
 import { useModelChoice } from '../chats/useModelChoice';
@@ -409,6 +411,16 @@ export const DelegationPage = observer(function DelegationPage() {
         };
     }, [transport]);
 
+    // The account's settings reach the device while the page is open. An edit under way is newer.
+    const delivered = root.sessionForTransport(transport)?.delegation;
+    useEffect(() => {
+        if (!delivered || !current.current || current.current !== confirmed.current) return;
+        const taken = toJS(delivered);
+        current.current = taken;
+        confirmed.current = taken;
+        setSettings(taken);
+    }, [delivered]);
+
     useEffect(() => {
         if (!settings) return;
         const engines = new Set(
@@ -430,6 +442,9 @@ export const DelegationPage = observer(function DelegationPage() {
                 const result = await daemonCommand(root, transport, { type: 'settings.setDelegation', settings: next });
                 if (result.ok) {
                     confirmed.current = next;
+                    const session = root.sessionForTransport(transport);
+                    session?.setDelegation(next);
+                    devicePreferences.choose('delegation', next, session);
                     return;
                 }
                 toast.error({ message: displayError(result.error) });
@@ -487,7 +502,11 @@ export const DelegationPage = observer(function DelegationPage() {
 
     return (
         <SettingsLayout.Page description={m.desktop_settings_copy_choose_agents_and_limits_for_delegation()}>
-            <SettingsLayout.Section title={m.desktop_settings_copy_thread_roles()} searchId="delegation.roles">
+            <SettingsLayout.Section
+                title={m.desktop_settings_copy_thread_roles()}
+                description={devicePreferences.isShared ? m.desktop_settings_window_section_description() : undefined}
+                searchId="delegation.roles"
+            >
                 <SettingsLayout.Card divided>
                     {delegationProfiles(settings ?? {}).map(profile => {
                         const role = profile.id;

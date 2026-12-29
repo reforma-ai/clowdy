@@ -31,9 +31,6 @@ interface Failure {
     error: { code: string; message: string; details?: { hint?: string } };
 }
 
-/** A shell word for `text`, which no character of it can end. */
-const quoted = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
-
 /** The one `git` the stand-in uses to make a repository on its "GitHub": the real one, by its path, since the stand-in's `PATH` holds little else. */
 const GIT = REAL_GIT;
 

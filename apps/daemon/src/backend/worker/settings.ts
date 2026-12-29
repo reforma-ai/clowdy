@@ -1,7 +1,9 @@
+import { DEFAULT_BRANCH_PREFIX } from '@clowdy/protocol';
+
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../client';
 import { releaseDeletedSpaces } from './deletedSpaces';
 
-import type { BackendResolvedSettings } from '@clowdy/protocol';
+import type { ArchiveRetention, BackendResolvedSettings, BackendSettings } from '@clowdy/protocol';
 import type { RetentionPolicies } from '../../retention';
 
 /** Shared choices for a linked execution. Failure never falls back to local app_settings.
@@ -16,14 +18,25 @@ export async function settingsForProject(
     return new BackendTaskClient(link).request<BackendResolvedSettings>('GET', '/settings/resolved');
 }
 
-/** Resolves a linked Space's branch prefix asynchronously; returns `undefined` for unlinked projects. */
+/**
+ * The setting as the account, the Space or the Organization chose it. `undefined` when nobody did: the backend then answers with its own default, which is no
+ * policy, and the choice of this computer holds.
+ */
+export function chosenSetting<K extends keyof BackendSettings>(
+    settings: BackendResolvedSettings,
+    key: K
+): BackendSettings[K] | undefined {
+    return settings.sources?.[key] === 'default' ? undefined : settings.values[key];
+}
+
+/** Resolves a linked Space's branch prefix asynchronously; `undefined` for unlinked projects and where nobody chose one, so the prefix of this computer holds. */
 export async function spaceBranchPrefix(dataDir: string, projectId: string): Promise<string | undefined> {
     if (!backendLinkOf(dataDir, projectId)) return undefined;
     try {
         const settings = await settingsForProject(dataDir, projectId);
-        return settings?.values.branchPrefix ?? 'clowdy';
+        return settings && chosenSetting(settings, 'branchPrefix');
     } catch {
-        return persistedSettings(dataDir, projectId)?.values.branchPrefix ?? 'clowdy';
+        return cachedSpaceBranchPrefix(dataDir, projectId);
     }
 }
 
@@ -32,10 +45,14 @@ function persistedSettings(dataDir: string, projectId: string): BackendResolvedS
     return link ? workerStoreFor(dataDir).settingsOf(link.membership.backendId, link.spaceId) : undefined;
 }
 
-/** Synchronous cached Space branch prefix for transaction-bound thread creation; returns `undefined` when unlinked. */
+/**
+ * Synchronous cached Space branch prefix for transaction-bound thread creation; `undefined` when unlinked and where nobody chose one. A Space whose settings were
+ * never read may have a prefix this computer does not know, so it gets the default.
+ */
 export function cachedSpaceBranchPrefix(dataDir: string, projectId: string): string | undefined {
     if (!backendLinkOf(dataDir, projectId)) return undefined;
-    return persistedSettings(dataDir, projectId)?.values.branchPrefix ?? 'clowdy';
+    const settings = persistedSettings(dataDir, projectId);
+    return settings ? chosenSetting(settings, 'branchPrefix') : DEFAULT_BRANCH_PREFIX;
 }
 
 /**
@@ -47,16 +64,19 @@ export class SpaceSettingsPolicies {
     constructor(private readonly dataDir: string) {}
 
     readonly policies: RetentionPolicies = {
-        of: projectId =>
-            workerStoreFor(this.dataDir).linkOf(projectId)
-                ? (persistedSettings(this.dataDir, projectId)?.values.archiveRetention ?? 'never')
-                : undefined,
+        of: projectId => (workerStoreFor(this.dataDir).linkOf(projectId) ? this.#retentionOf(projectId) : undefined),
         atLeast: projectId => workerStoreFor(this.dataDir).releasedRetention(projectId),
         all: () =>
             workerStoreFor(this.dataDir)
                 .projectLinks()
-                .map(({ projectId }) => persistedSettings(this.dataDir, projectId)?.values.archiveRetention ?? 'never'),
+                .flatMap(({ projectId }) => this.#retentionOf(projectId) ?? []),
     };
+
+    /** Deletes nothing while the Space's settings are unknown: it may keep its chats longer than this computer does. */
+    #retentionOf(projectId: string): ArchiveRetention | undefined {
+        const settings = persistedSettings(this.dataDir, projectId);
+        return settings ? chosenSetting(settings, 'archiveRetention') : 'never';
+    }
 
     start(refreshMs = 10 * 60_000): void {
         void this.refresh();

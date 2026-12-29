@@ -4233,6 +4233,8 @@ export function fixtureCiRuns(now: number): ChatCiRun[] {
             ...run('cci_4', 'c-3', {
                 title: '#206 Show the price while typing',
                 state: 'passed',
+                afterMerge: true,
+                mergedInto: 'main',
                 startedAt: at(-700),
                 finishedAt: at(-530),
                 jobs: jobs.map(each => ({ ...each, steps: [] })),
@@ -4299,7 +4301,7 @@ export function fixturePullRequestCi(pr: GitPullRequest, now: number): CiRun {
         startedAt,
         ...(state !== 'running' && { finishedAt: now - 20_000 }),
         ...(state === 'failed' && { canRerun: true }),
-        ...(pr.state === 'merged' && { afterMerge: true }),
+        ...(pr.state === 'merged' && { afterMerge: true, mergedInto: pr.base }),
         jobs,
     };
 }

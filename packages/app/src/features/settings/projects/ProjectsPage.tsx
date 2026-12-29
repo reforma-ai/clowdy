@@ -5,7 +5,7 @@ import { formatList } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { Plus } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useMemo } from 'react';
+import { useEffect } from 'react';
 
 import { openAddProject } from '../../../shell/projectDialogs';
 import { slotOfProject } from '../../../shell/projectSwitch';

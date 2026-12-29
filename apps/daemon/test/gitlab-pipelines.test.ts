@@ -408,7 +408,7 @@ describe('GitLabPipelines', () => {
             settling: true,
             state: 'failed',
             failedRunIds: [7],
-            merge: { commit: 'merge' },
+            merge: { commit: 'merge', branch: 'release/1.0' },
         });
         expect(run.jobs[0]?.failure?.[0]).toBe('FAIL b.test.ts');
 

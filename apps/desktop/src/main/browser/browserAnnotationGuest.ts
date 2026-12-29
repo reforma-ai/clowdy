@@ -123,7 +123,6 @@ function guestController(): Controller {
     let cursorStyle = '';
     let cursorSheet: CSSStyleSheet | undefined;
     let selectionSheet: CSSStyleSheet | undefined;
-    let selectionAccent = '';
     let accent = '#6d6af8';
     let currentCursor = '';
     let nativeOwned: { anchor: Node; focus: Node; anchorOffset: number; focusOffset: number } | undefined;

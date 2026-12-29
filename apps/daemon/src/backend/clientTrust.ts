@@ -127,8 +127,6 @@ async function liveIdentity(tx: BackendTransaction, userId: string, id: string):
 }
 export class BackendClientTrust {
     constructor(readonly store: BackendStore) {}
-    static approved = clientTrustApproved;
-    static epoch = clientTrustEpoch;
     private async current(tx: BackendTransaction, userId: string, credentialId: string | null) {
         return await clientIdentity(tx, userId, credentialId);
     }

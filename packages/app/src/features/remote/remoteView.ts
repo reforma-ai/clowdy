@@ -17,11 +17,6 @@ export function thisComputerInSentence(platform = globalThis.window?.desktop?.pl
         : m.desktop_connections_this_mac_sentence();
 }
 
-/** Why an action that acts on this computer's disk or programs is off while the window works on a remote environment. */
-export function localOnlyHint(): string {
-    return m.desktop_connections_available_on_v0_only({ v0: thisComputerInSentence() });
-}
-
 /** `user@host:port` as the person would type it to `ssh`, with the port always said and an IPv6 address in brackets. */
 export function addressOf({ host, user, port }: Pick<RemoteEnvironment, 'host' | 'user' | 'port'>): string {
     const name = host.includes(':') ? `[${host}]` : host;

@@ -257,7 +257,12 @@ describe('CiRuns', () => {
             await meanwhile?.();
             await end();
 
-            return git(path, 'rev-parse', 'HEAD');
+            const commit = git(path, 'rev-parse', 'HEAD');
+            // A busy computer takes longer to look for it. One that no chat gets is never there.
+            for (let i = 0; i < 15 && !records(chat).some(({ watch }) => watch.push?.commit === commit); i++)
+                await Bun.sleep(100);
+
+            return commit;
         }
 
         const records = (chat: Chat) => listCiRuns(h.store.db, chat.id);

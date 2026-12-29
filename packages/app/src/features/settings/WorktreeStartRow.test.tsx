@@ -38,6 +38,8 @@ it('defaults to checkout and persists the selected base policy in the daemon', a
         expect(button().textContent).toBe('Base branch');
         expect((await transport.getRootSnapshot()).worktreeStart).toBe('base');
         expect(otherWindow.worktreeStart).toBe('base');
+        // Kept for the person's other devices.
+        expect(localStorage.getItem('clowdy:devices-worktree-start')).toBe('"base"');
     } finally {
         act(() => view.unmount());
         container.remove();

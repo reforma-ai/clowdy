@@ -1,36 +1,24 @@
 import {
     getMachine,
     listMachines,
-    MACHINE_REMOVED,
     recordMachineHello,
     recordMachineSeen,
     revokeMachine,
     updateMachine,
 } from './machines/lifecycle';
-import {
-    createMachineControllerPairing,
-    createMachinePairing,
-    redeemMachineControllerPairing,
-    redeemMachinePairing,
-    revokeMachineController,
-} from './machines/pairing';
+import { createMachinePairing, redeemMachinePairing } from './machines/pairing';
 import {
     acknowledgeMachineRequest,
     createMachineRequest,
-    expireMachineRequests,
     getMachineRequest,
     listOutgoingMachineRequests,
     MACHINE_REQUEST_RETENTION_MS,
     markMachineRequestDelivered,
-    REVOKED,
     recordMachineRequestResult,
-    WITHDRAWN,
-    withdrawMachineRequest,
 } from './machines/requests';
 import { authorizeWorkspaceAccess } from './machines/workspaceGrants';
 
 import type {
-    BackendControllerPairing,
     BackendCredential,
     BackendId,
     BackendMachine,
@@ -47,7 +35,7 @@ import type { BackendWorkspaceAuthorization } from './machines/workspaceGrants';
 import type { BackendStore } from './store';
 
 export type { BackendWorkspaceAuthorization };
-export { MACHINE_REMOVED, MACHINE_REQUEST_RETENTION_MS, REVOKED, WITHDRAWN };
+export { MACHINE_REQUEST_RETENTION_MS };
 
 const MACHINE_CLEANUP_INTERVAL_MS = 60000;
 
@@ -106,35 +94,6 @@ export class BackendMachines {
         return redeemMachinePairing(tx, this.context, body);
     }
 
-    createControllerPairing(
-        tx: BackendTransaction,
-        actor: BackendPrincipal,
-        machineId: string
-    ): Promise<BackendControllerPairing> {
-        return createMachineControllerPairing(tx, this.context, actor, machineId);
-    }
-
-    redeemControllerPairing(
-        tx: BackendTransaction,
-        actor: BackendPrincipal,
-        credentialId: string | null,
-        body: Record<string, unknown>,
-        online: (machineId: string) => boolean
-    ): Promise<{
-        machine: BackendMachineView;
-    }> {
-        return redeemMachineControllerPairing(tx, this.context, actor, credentialId, body, online);
-    }
-
-    revokeController(
-        tx: BackendTransaction,
-        actor: BackendPrincipal,
-        machineId: string,
-        controllerId: unknown
-    ): Promise<void> {
-        return revokeMachineController(tx, this.context, actor, machineId, controllerId);
-    }
-
     // --- Machine lifecycle ---
 
     list(
@@ -190,10 +149,6 @@ export class BackendMachines {
 
     // --- Durable request queue ---
 
-    expire(tx: BackendTransaction, machineId: string): Promise<void> {
-        return expireMachineRequests(tx, this.context, machineId);
-    }
-
     createRequest(
         tx: BackendTransaction,
         actor: BackendPrincipal,
@@ -214,10 +169,6 @@ export class BackendMachines {
 
     outgoing(tx: BackendTransaction, machineId: string): Promise<BackendRequestEnvelope[]> {
         return listOutgoingMachineRequests(tx, this.context, machineId);
-    }
-
-    withdraw(tx: BackendTransaction, actor: BackendPrincipal, machineId: string, requestId: string): Promise<void> {
-        return withdrawMachineRequest(tx, this.context, actor, machineId, requestId);
     }
 
     delivered(tx: BackendTransaction, machineId: string, wireId: string): Promise<void> {

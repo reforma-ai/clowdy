@@ -7,7 +7,6 @@ import { ChevronRight } from '@clowdy/icons/8';
 import { Archive, ArrowDown, Close, Copy, Folder, Follow, Globe, NewChat, Search, Terminal } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 
-import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { useOpenFileInBrowser } from '../browser/useOpenFileInBrowser';
 import { openInFiles } from '../files/openInFiles';

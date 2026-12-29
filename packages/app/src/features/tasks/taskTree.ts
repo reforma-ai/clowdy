@@ -97,10 +97,6 @@ export class TaskTree {
         }
     }
 
-    get(taskId: TaskId): Task | undefined {
-        return this.#byId.get(taskId);
-    }
-
     /** The task `task` is inside, when the set holds it. */
     parentOf(task: Pick<Task, 'id' | 'parentId'>): Task | undefined {
         return task.parentId === undefined || task.parentId === task.id ? undefined : this.#byId.get(task.parentId);

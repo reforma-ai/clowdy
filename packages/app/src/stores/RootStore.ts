@@ -17,7 +17,6 @@ import {
     type CommandInput,
     type CommunicationStatus,
     type FeedStatus,
-    isUnknownRequest,
     isUnsupportedRefusal,
     type Transport,
     TransportError,
@@ -64,6 +63,7 @@ import { displayError } from '../shared/i18nDaemon';
 import { ActivityStore } from './ActivityStore';
 import { BrowserSettingsStore } from './BrowserSettingsStore';
 import { DaemonSession, sortProjects } from './DaemonSession';
+import { devicePreferences } from './devicePreferences';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
 import { HiddenFoldersStore, toKeyList } from './hiddenFolders';
@@ -86,7 +86,7 @@ import {
     type UiOrderPreserveScope,
     UiStore,
 } from './UiStore';
-import { type WorkspaceBinding, workspaceBinding } from './WorkspaceBinding';
+import { workspaceBinding } from './WorkspaceBinding';
 
 import type {
     ActivityChat,
@@ -102,7 +102,6 @@ import type {
     BackendSpace,
     BackendSpaceEnsureResult,
     BackendSpaceOrderInput,
-    Chat,
     ChatId,
     ChatReadState,
     ChatReadUpdate,
@@ -822,6 +821,7 @@ export class RootStore {
         if (result.ok) {
             const saved = (result.data as { profiles?: Partial<AutopilotLevelProfiles> } | undefined)?.profiles;
             if (saved) session.setAutopilotProfiles(saved);
+            if (!silent) devicePreferences.choose('autopilotProfiles', session.autopilotProfiles, session);
             return true;
         }
         session.setAutopilotProfiles(previous);
@@ -2190,6 +2190,18 @@ export class RootStore {
     }
 
     /** The registered session behind a raw, gated, or unavailable daemon transport. */
+    /** The devices of the person that are connected and have been read: this computer, and the machines their accounts say they own. */
+    get ownSessions(): DaemonSession[] {
+        return [...this.daemons.sessions.values()].filter(session => {
+            if (session.phase !== 'ready' || this.daemons.entryOf(session.daemonId)?.status !== 'connected')
+                return false;
+            if (session === this.primarySession) return true;
+            const enrolled = parseEnrolledDaemonId(session.daemonId);
+            const machines = enrolled && this.#backends?.directories.get(enrolled.connectionId)?.machines;
+            return machines?.find(({ id }) => id === enrolled?.machineId)?.workspace?.access === 'owner';
+        });
+    }
+
     sessionForTransport(transport: Transport | undefined): DaemonSession | undefined {
         return this.daemons.sessionForTransport(transport);
     }
@@ -2261,12 +2273,6 @@ export class RootStore {
 
     gitlabFor(transport?: Transport): GitLabStore {
         return (this.sessionForTransport(transport) ?? this.#unavailableSession).gitlab;
-    }
-
-    /** Returns the daemon home directory (`~`) for the target place's daemon. */
-    homeFor(target?: PlaceTransportTarget & { transport?: Transport }): string | undefined {
-        const transport = target?.transport ?? this.transportFor(target);
-        return homeFolder.forTransport(transport);
     }
 
     /** Retries connecting to a remembered remote/enrolled selection. */

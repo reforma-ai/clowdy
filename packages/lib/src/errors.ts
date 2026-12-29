@@ -37,28 +37,3 @@ export function errorMessage(error: unknown, fallback?: string): string {
 
     return fallback ?? m.common_unknown_error();
 }
-
-/** Message from the direct `Error.cause` link (one level — not a full chain walk). */
-export function errorCauseMessage(error: unknown): string | undefined {
-    if (error == null || typeof error !== 'object' || !('cause' in error)) {
-        return undefined;
-    }
-
-    const { cause } = error as { cause?: unknown };
-
-    if (cause instanceof Error) {
-        return readErrorMessage(cause.message);
-    }
-
-    const fromString = readErrorMessage(cause);
-
-    if (fromString) {
-        return fromString;
-    }
-
-    if (cause != null && typeof cause === 'object' && 'message' in cause) {
-        return readErrorMessage((cause as { message?: unknown }).message);
-    }
-
-    return undefined;
-}

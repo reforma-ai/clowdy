@@ -3,7 +3,7 @@ import { Popover, useRowContextMenu } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Archive, EditPen, EyeOff, Folder, NewChat, Terminal, WorktreeFolder } from '@clowdy/icons/14';
+import { EditPen, EyeOff, Folder, NewChat, Terminal, WorktreeFolder } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';

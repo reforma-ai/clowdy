@@ -1,5 +1,6 @@
 import { makeAutoObservable } from 'mobx';
 
+import { followPreferences } from '../../stores/followedPreferences';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
 /** Reorderable sections inside the Info panel scroll area, in default top-to-bottom order. */
@@ -110,6 +111,13 @@ export class InfoPanelPreferences {
         makeAutoObservable(this);
     }
 
+    /** Takes the sections again. What is folded is a matter of this window. */
+    reload(): void {
+        this.order = normalizedOrder(readStored(this.#storage, ORDER_KEY));
+        this.visible = normalizedVisibility(readStored(this.#storage, VISIBLE_KEY));
+        this.showTaskOutputs = readStored(this.#storage, TASK_OUTPUTS_KEY) !== false;
+    }
+
     isShown(section: InfoPanelSection): boolean {
         return this.visible[section];
     }
@@ -156,3 +164,4 @@ export class InfoPanelPreferences {
 }
 
 export const infoPanelPreferences = new InfoPanelPreferences(browserStorage());
+followPreferences([ORDER_KEY, VISIBLE_KEY, TASK_OUTPUTS_KEY], () => infoPanelPreferences.reload());

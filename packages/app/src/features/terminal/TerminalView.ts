@@ -122,15 +122,6 @@ export class TerminalView implements TerminalViewHandle {
         this.#syncQuote();
     }
 
-    /** The selected buffer rows, as the log numbers them, or nothing when the selection is empty or blank. */
-    selection(): QuotedRows | undefined {
-        return this.#readSelection();
-    }
-
-    focus(): void {
-        this.#xterm?.focus();
-    }
-
     /** Fits the xterm to its host and tells the shell the new size; a hidden (0×0) host is ignored. */
     fit(): void {
         const host = this.#host;
