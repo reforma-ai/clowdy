@@ -4,8 +4,8 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 
+import styles from '../../shared/ComposerButtonRing.module.css';
 import { ComposerSend, type ComposerSendProps } from './ComposerSend';
-import styles from './ComposerSend.module.css';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -26,28 +26,28 @@ it('keeps the same button and ring from sending through running and stopping', a
         await draw();
         const button = container.querySelector('button')!;
         await draw({ isPending: true, blocked: true });
-        const ring = container.querySelector(`.${styles.stopRing}`);
+        const ring = container.querySelector(`.${styles.ring}`);
         expect(ring).not.toBeNull();
         expect(container.querySelector('button')).toBe(button);
         await act(async () => button.click());
         expect(onSend).not.toHaveBeenCalled();
 
         await draw({ canSend: false, running: true, isPending: true });
-        expect(container.querySelector(`.${styles.stopRing}`)).toBe(ring);
+        expect(container.querySelector(`.${styles.ring}`)).toBe(ring);
         await draw({ canSend: false, running: true });
         expect(container.querySelector('button')).toBe(button);
         expect(button.getAttribute('aria-label')).toBe('Stop');
-        expect(container.querySelector(`.${styles.stopRing}`)).toBe(ring);
+        expect(container.querySelector(`.${styles.ring}`)).toBe(ring);
         await act(async () => button.click());
         expect(onStop).toHaveBeenCalledOnce();
 
         await draw({ canSend: false, running: true, isStopping: true });
-        expect(container.querySelector(`.${styles.stopRing}`)).toBe(ring);
+        expect(container.querySelector(`.${styles.ring}`)).toBe(ring);
         await act(async () => button.click());
         expect(onStop).toHaveBeenCalledOnce();
 
         await draw({ canSend: false });
-        expect(container.querySelector(`.${styles.stopRing}`)).toBeNull();
+        expect(container.querySelector(`.${styles.ring}`)).toBeNull();
         expect(button.disabled).toBe(true);
     } finally {
         act(() => root.unmount());

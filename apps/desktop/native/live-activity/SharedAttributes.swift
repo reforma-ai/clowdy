@@ -1,6 +1,12 @@
 import ActivityKit
 import Foundation
 
+public struct QuestionCountdown: Codable, Hashable, Sendable {
+    public var from: Double
+    public var at: Double
+    public var sampledAt: Double?
+}
+
 public struct ClowdyActivityAttributes: ActivityAttributes, Sendable {
     /// Mirrors `NativeIslandEntry` in `packages/app/src/bridge/nativeActivity.ts`: a row ready to draw.
     public struct Entry: Codable, Hashable, Sendable {
@@ -18,6 +24,7 @@ public struct ClowdyActivityAttributes: ActivityAttributes, Sendable {
         public var tone: String // "success", "warning", "danger", "accent", "neutral"
         public var ring: Bool
         public var live: Bool
+        public var autoAnswer: QuestionCountdown?
         public var progress: Progress?
         public var projectId: String
         public var chatId: String
@@ -44,14 +51,19 @@ public struct ClowdyActivityAttributes: ActivityAttributes, Sendable {
         public var drafts: Int
         public var headline: String
         public var groups: [Group]
+        public var autoAnswer: QuestionCountdown?
 
-        public init(working: Int, unread: Int, attention: Int, drafts: Int, headline: String, groups: [Group]) {
+        public init(
+            working: Int, unread: Int, attention: Int, drafts: Int, headline: String, groups: [Group],
+            autoAnswer: QuestionCountdown? = nil
+        ) {
             self.working = working
             self.unread = unread
             self.attention = attention
             self.drafts = drafts
             self.headline = headline
             self.groups = groups
+            self.autoAnswer = autoAnswer
         }
 
         /// An activity can outlive an update of the app, so a state of an earlier version still opens.
@@ -63,6 +75,7 @@ public struct ClowdyActivityAttributes: ActivityAttributes, Sendable {
             drafts = try container.decode(Int.self, forKey: .drafts)
             headline = try container.decode(String.self, forKey: .headline)
             groups = try container.decodeIfPresent([Group].self, forKey: .groups) ?? []
+            autoAnswer = try container.decodeIfPresent(QuestionCountdown.self, forKey: .autoAnswer)
         }
     }
 
@@ -86,6 +99,7 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
         public var projectIconPath: String
         public var projectId: String
         public var chatId: String
+        public var autoAnswer: QuestionCountdown?
 
         public init(
             kind: String,
@@ -96,7 +110,8 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
             projectPersonal: Bool = false,
             projectIconPath: String = "",
             projectId: String = "",
-            chatId: String = ""
+            chatId: String = "",
+            autoAnswer: QuestionCountdown? = nil
         ) {
             self.kind = kind
             self.title = title
@@ -107,6 +122,7 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
             self.projectIconPath = projectIconPath
             self.projectId = projectId
             self.chatId = chatId
+            self.autoAnswer = autoAnswer
         }
 
         public init(from decoder: Decoder) throws {
@@ -118,6 +134,7 @@ public struct ClowdyAlertAttributes: ActivityAttributes, Sendable {
             projectHue = try container.decodeIfPresent(Int.self, forKey: .projectHue) ?? -1
             projectPersonal = try container.decodeIfPresent(Bool.self, forKey: .projectPersonal) ?? false
             projectIconPath = try container.decodeIfPresent(String.self, forKey: .projectIconPath) ?? ""
+            autoAnswer = try container.decodeIfPresent(QuestionCountdown.self, forKey: .autoAnswer)
             projectId = try container.decodeIfPresent(String.self, forKey: .projectId) ?? ""
             chatId = try container.decodeIfPresent(String.self, forKey: .chatId) ?? ""
         }

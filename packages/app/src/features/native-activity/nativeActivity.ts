@@ -54,6 +54,7 @@ export function nativeActivitySnapshot(
                 .filter(entry => ready || entry.draft)
                 .map(entry => {
                     const working = activity.countsForSpace({ ...space, entries: [entry] }).working > 0;
+                    const autoAnswer = ready && entry.attention && activity.runs.get(entry.id)?.autoAnswer;
                     return {
                         id: entry.id,
                         title: entry.title,
@@ -69,6 +70,7 @@ export function nativeActivitySnapshot(
                         working: ready && working,
                         unread: ready && !!entry.unread,
                         attention: ready && !!entry.attention,
+                        ...(autoAnswer && { autoAnswer }),
                         draft: !!entry.draft,
                         context: !!entry.context,
                     };

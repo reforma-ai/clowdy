@@ -170,19 +170,25 @@ export function causeOf({ afterMerge, mergedInto, afterPush }: CiRun): string | 
 export function CiRunSummary({
     run,
     besideMark,
+    statusOnly,
     className,
 }: {
     run: CiRun;
     /** Its mark stands in the same line: the time alone says how one that passed went. */
     besideMark?: boolean;
+    statusOnly?: boolean;
     className?: string;
 }) {
-    const ended = run.state === 'passed' && run.finishedAt !== undefined ? durationOf(run, run.finishedAt) : undefined;
+    const ended =
+        !statusOnly && run.state === 'passed' && run.finishedAt !== undefined
+            ? durationOf(run, run.finishedAt)
+            : undefined;
     const took = ended === undefined ? undefined : formatDuration(ended);
-    const words = ciSummary(run, took);
+    const words = statusOnly ? STATE_WORDS[run.state]() : ciSummary(run, took);
+    const color = run.state === 'failed' ? 'danger' : statusOnly && run.state === 'passed' ? 'success' : 'secondary';
 
     return (
-        <Text variant="xs" color={run.state === 'failed' ? 'danger' : 'secondary'} className={className}>
+        <Text variant="xs" color={color} className={className}>
             {besideMark && took !== undefined ? (
                 <>
                     <span aria-hidden>{took}</span>

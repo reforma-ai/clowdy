@@ -253,6 +253,7 @@ export interface DesktopNotification {
     body: string;
     projectId: string;
     chatId: string;
+    runId?: string;
     daemonId?: string;
 }
 

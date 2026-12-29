@@ -10,7 +10,7 @@ import type { CSSProperties } from 'react';
 
 /** The dot of a question that will answer itself, in a ring that empties as its time runs out. The label and the tooltip say the time left. */
 export function AutoAnswerDot({
-    autoAnswer: { from, at },
+    autoAnswer,
     label,
     placement,
     className,
@@ -20,9 +20,7 @@ export function AutoAnswerDot({
     placement?: TooltipProps['placement'];
     className?: string;
 }) {
-    // The ring is small, so a step every few seconds looks continuous. The last minute is told in seconds.
-    const left = Math.max(0, at - useNow(at - Date.now() > 65_000 ? 5000 : 1000));
-    const share = at > from ? Math.min(1, left / (at - from)) : 0;
+    const left = useAutoAnswerRemaining(autoAnswer.at);
     const timeLeft = autoAnswerCountdown(left);
 
     return (
@@ -36,14 +34,34 @@ export function AutoAnswerDot({
             placement={placement}
         >
             <span className={className} role="img" aria-label={`${label}, ${timeLeft}`} tabIndex={-1}>
-                <span
-                    className={styles.ring}
-                    style={{ '--auto-answer-left': `${Math.round(share * 1000) / 10}%` } as CSSProperties}
-                >
-                    <StatusDot tone="accent" size="sm" />
-                </span>
+                <AutoAnswerMark autoAnswer={autoAnswer} remainingMs={left} />
             </span>
         </Tooltip>
+    );
+}
+
+export function useAutoAnswerRemaining(at: number): number {
+    // The ring is small, so a step every few seconds looks continuous. The last minute is told in seconds.
+    return Math.max(0, at - useNow(at - Date.now() > 65_000 ? 5000 : 1000));
+}
+
+export function AutoAnswerMark({
+    autoAnswer: { from, at },
+    remainingMs,
+}: {
+    autoAnswer: AutoAnswerCountdown;
+    remainingMs: number;
+}) {
+    if (remainingMs <= 0 || at <= from) return <StatusDot tone="accent" />;
+    const share = Math.min(1, remainingMs / (at - from));
+    return (
+        <span
+            aria-hidden
+            className={styles.ring}
+            style={{ '--auto-answer-left': `${Math.round(share * 1000) / 10}%` } as CSSProperties}
+        >
+            <span className={styles.center} />
+        </span>
     );
 }
 

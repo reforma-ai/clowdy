@@ -62,6 +62,21 @@ describe('islandGroups', () => {
         ]);
     });
 
+    it('drops the countdown when a question still needs attention after its timer is cleared', () => {
+        const autoAnswer = { from: 1_000, at: 61_000 };
+        const root = rootWith(
+            { one: [chat('asks', { attention: true })] },
+            { asks: { status: 'waiting_user', autoAnswer } }
+        );
+
+        expect(islandGroups(root)[0].entries[0]).toMatchObject({ tone: 'accent', autoAnswer });
+
+        delete root.activity.runs.get('asks')!.autoAnswer;
+        const entry = islandGroups(root)[0].entries[0];
+        expect(entry.tone).toBe('accent');
+        expect(entry.autoAnswer).toBeUndefined();
+    });
+
     it('leaves out drafts, and the rows that matter least when the island is full', () => {
         const root = rootWith(
             {

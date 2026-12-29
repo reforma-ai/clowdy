@@ -9,7 +9,7 @@ import { cardViewOf, rememberCardView } from './ciRunMemory';
 import type { ChatCiRun } from '@clowdy/protocol';
 
 /**
- * CI the chat follows: one collapsed line by default with the forge link icon on the left and compact job progress segments on the right, expanding on click to show jobs, logs, and actions.
+ * CI the chat follows: a collapsed line with the forge link and a status summary or job segments, expanding on click to show jobs, logs, and actions.
  * Without a handler its button is not there.
  */
 export function CiRunCard({
@@ -25,7 +25,7 @@ export function CiRunCard({
     onRerun?: () => Promise<unknown>;
 }) {
     const isPullRequest = run.kind === 'checks';
-    const hasJobs = run.jobs.length > 0;
+    const showSegments = run.jobs.length > 1;
     const [view, setView] = useState(() => cardViewOf(run.id));
     const lastCollapse = useRef(collapseSignal);
     const change = (next: Partial<typeof view>) => {
@@ -61,10 +61,14 @@ export function CiRunCard({
                                         <CiLinkButton url={run.url} title={run.title} isPullRequest={isPullRequest} />
                                     }
                                     expanded={state.isExpanded}
-                                    aria-label={hasJobs ? `${run.title}, ${ciRunSummary(run)}` : undefined}
-                                    summary={hasJobs ? undefined : <CiRunSummary run={run} />}
+                                    aria-label={showSegments ? `${run.title}, ${ciRunSummary(run)}` : undefined}
+                                    summary={
+                                        showSegments ? undefined : (
+                                            <CiRunSummary run={run} statusOnly={run.jobs.length === 1} />
+                                        )
+                                    }
                                     action={
-                                        hasJobs ? (
+                                        showSegments ? (
                                             <JobSegments run={run} onToggle={() => change({ open: !open })} />
                                         ) : undefined
                                     }
