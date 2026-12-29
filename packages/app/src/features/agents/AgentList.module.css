@@ -667,6 +667,8 @@
     /* A long status gives way first, so the device name stays readable in a narrow sidebar. */
     flex-shrink: 1;
     min-width: 0;
+    /* Ends where the icons of the chat rows end. */
+    margin-inline: auto var(--spacing-4);
     overflow: hidden;
     color: var(--color-secondary-muted-text);
     text-overflow: ellipsis;
