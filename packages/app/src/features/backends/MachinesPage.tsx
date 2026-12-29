@@ -498,15 +498,17 @@ export const MachinesPage = observer(function MachinesPage() {
 
     const accountActions = (connection: BackendConnection, target: BackendMachineView) => (
         <>
-            <Tooltip content={m.org_devices_use()}>
-                <Switch
-                    size="sm"
-                    aria-label={m.device_sharing_use_device({ device: target.name })}
-                    isSelected={target.accountEnabled !== false}
-                    isPending={pendingPreference === target.id}
-                    isDisabled={pendingPreference !== undefined}
-                    onChange={enabled => void toggleAccount(connection, target, enabled)}
-                />
+            <Tooltip content={m.device_sharing_use_account_tooltip()} placement="top" nonInteractiveTrigger>
+                <span style={{ display: 'inline-flex' }}>
+                    <Switch
+                        size="sm"
+                        aria-label={m.device_sharing_use_device({ device: target.name })}
+                        isSelected={target.accountEnabled !== false}
+                        isPending={pendingPreference === target.id}
+                        isDisabled={pendingPreference !== undefined}
+                        onChange={enabled => void toggleAccount(connection, target, enabled)}
+                    />
+                </span>
             </Tooltip>
             {canShare(connection, target) && (
                 <Button variant="bordered" size="sm" onPress={() => shareMachine(connection, target)}>

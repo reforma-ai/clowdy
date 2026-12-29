@@ -4716,5 +4716,6 @@
     ],
     "device_sharing_toggle": "Поделиться с {organization}",
     "device_sharing_use_device": "Использовать {device} в этом аккаунте",
+    "device_sharing_use_account_tooltip": "Использовать это устройство в твоём аккаунте. Выключение отключает его в твоих приложениях и пикерах, не затрагивая других участников.",
     "device_sharing_detach_only": "Ты можешь убрать это устройство из организации"
 }

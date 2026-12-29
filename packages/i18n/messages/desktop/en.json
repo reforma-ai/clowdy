@@ -4555,5 +4555,6 @@
     ],
     "device_sharing_toggle": "Share with {organization}",
     "device_sharing_use_device": "Use {device} on this account",
+    "device_sharing_use_account_tooltip": "Use this device on your account. Turning this off disconnects your apps and hides it from your pickers without affecting other members.",
     "device_sharing_detach_only": "You can remove this device from this organization"
 }

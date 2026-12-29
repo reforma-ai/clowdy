@@ -4561,5 +4561,6 @@
     ],
     "device_sharing_toggle": "Compartir con {organization}",
     "device_sharing_use_device": "Usar {device} en esta cuenta",
+    "device_sharing_use_account_tooltip": "Usa este dispositivo en tu cuenta. Al desactivarlo se desconecta de tus aplicaciones y selectores sin afectar a otros miembros.",
     "device_sharing_detach_only": "Puedes quitar este dispositivo de esta organización"
 }

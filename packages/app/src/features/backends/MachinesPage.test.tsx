@@ -2482,4 +2482,22 @@ describe('Machines page', () => {
         expect(attached).toBe(true);
         expect(buttonNamed(dialog, m.org_devices_access())).toBeDefined();
     });
+
+    it('shows the account-scope tooltip when hovering the remote device switch', async () => {
+        await draw([CLOUD_IN], [MINE, OTHER]);
+
+        const toggle = container.querySelector<HTMLInputElement>(
+            `input[aria-label="${m.device_sharing_use_device({ device: OTHER.name })}"]`
+        );
+        const wrapper = toggle?.closest('label')?.parentElement;
+        expect(wrapper?.tagName).toBe('SPAN');
+
+        const pointer = { bubbles: true, pointerType: 'mouse', isPrimary: true };
+        act(() => {
+            document.dispatchEvent(new PointerEvent('pointermove', pointer));
+            wrapper!.dispatchEvent(new PointerEvent('pointerover', pointer));
+        });
+        await act(async () => void (await new Promise(resolve => setTimeout(resolve, 650))));
+        expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(m.device_sharing_use_account_tooltip());
+    });
 });
