@@ -35,6 +35,7 @@ import {
 } from '../workspace/wire';
 import { type WorkerExecutionGrantChannel, WorkerExecutionGrantClient } from './executionGrants';
 import { startSocketHeartbeat } from './heartbeat';
+import { ReconnectDelay } from './reconnectDelay';
 
 import type { SpaceEnsurePayload } from './spaceEnsure';
 import type { WorkerMembership } from './store';
@@ -110,9 +111,7 @@ export function connectWorkspace(
     spaceEnsure?: WorkspaceSpaceEnsure,
     options?: ConnectWorkspaceOptions
 ): () => void {
-    const baseDelay = options?.backoffMs ?? 500;
-    const maxDelay = options?.maxBackoffMs ?? 30_000;
-    let delay = baseDelay;
+    const delay = new ReconnectDelay(options?.backoffMs ?? 500, options?.maxBackoffMs ?? 30_000);
     let stopped = false;
     let socket: WebSocket;
     let retry: ReturnType<typeof setTimeout> | undefined;
@@ -292,7 +291,7 @@ export function connectWorkspace(
         const control = (msg: Record<string, unknown>) => {
             if (msg.type === 'bound' && !bound) {
                 bound = true;
-                delay = baseDelay;
+                delay.reset();
                 executionGrantVersion = negotiateExecutionGrantVersion(msg.executionGrantVersion);
                 const negotiated = negotiateBackendWorkspaceOperations(msg.operations);
                 const allowHostedTargets = options?.hostedBrowserTargets === true && executionGrantVersion >= 1;
@@ -414,10 +413,7 @@ export function connectWorkspace(
             if (stopHeartbeat === heartbeat.stop) stopHeartbeat = undefined;
             heartbeat.stop();
             cancelAll();
-            if (!stopped) {
-                retry = setTimeout(open, delay);
-                delay = Math.min(delay * 2, maxDelay);
-            }
+            if (!stopped) retry = setTimeout(open, delay.next());
         };
     };
     open();

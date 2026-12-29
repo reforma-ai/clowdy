@@ -627,6 +627,7 @@ describe('Cloud worker execution grant authority (CLO-1031)', () => {
                 nonOwnerSent.push(msg);
                 return true;
             },
+            awaitReturn: async () => undefined,
             opaqueClientId: () => 'cli_0123456789abcdef0123456789abcdef',
         });
         const nonOwnerCallId = crypto.randomUUID();
@@ -1163,6 +1164,7 @@ describe('Cloud worker execution grant authority (CLO-1031)', () => {
             isStopped: () => false,
             getPeer: id => (id === p.machine.id ? fakePeer.peer : undefined),
             send: (peer, msg) => peer.send(JSON.stringify(msg)) !== 0,
+            awaitReturn: async () => undefined,
             opaqueClientId: () => clientId,
         });
         const callId = crypto.randomUUID();

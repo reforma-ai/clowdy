@@ -21,6 +21,8 @@ export interface TunnelHost {
     readonly store: BackendStore;
     isStopped(): boolean;
     getPeer(machineId: string): TunnelPeer | undefined;
+    /** Waits for a device that just left (`DeviceReturns`); resolves at once for any other. */
+    awaitReturn(machineId: string, userId: string, signal: AbortSignal): Promise<void>;
     send(peer: TunnelPeer, message: Record<string, unknown>): boolean;
     /** Derives a private per-tunnel opaque client ID (`cli_<32-hex>`) without exposing credentials or session IDs. */
     opaqueClientId(machineId: string, userId: string, identity: string): string;

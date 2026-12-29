@@ -5,6 +5,7 @@ import {
     getBackendWorkspaceOperation,
     isBackendWorkspaceLiveOperation,
     REMOTE_BROWSER_CONTROL_OPERATION,
+    REMOTE_BROWSER_TURN_REST,
     validateBackendWorkspaceJsonBody,
     WORKSPACE_INCOMPATIBLE_ERROR,
     workspaceCommandRevision,
@@ -30,6 +31,7 @@ import {
     MAX_ACTOR_REQUESTS,
     MAX_ACTOR_STREAMS,
     MAX_MACHINE_REQUESTS,
+    MAX_TUNNEL_REQUESTS,
     MAX_USER_REQUESTS,
     pickHeaders,
     REQUEST_HEADERS,
@@ -42,7 +44,6 @@ import type { WorkerSpaceFolderAttachRequest, WorkerSpaceFolderPlaceRequest } fr
 import type { BackendMachines } from '../machines';
 import type { LiveRequestAuthority } from './executionGrants';
 
-const MAX_TUNNEL_REQUESTS = 512;
 const DEADLINE_MARGIN_MS = 2000;
 const MAX_IDLE_SECONDS = 250;
 const MAX_STREAM_LIFETIME_MS = 12 * 60 * 60 * 1000;
@@ -122,6 +123,11 @@ export class TunnelRequestProxy {
             machineId
         );
         const opaqueClientId = this.host.opaqueClientId(machineId, access.userId, clientIdentity);
+        // Told at once: a client asking why its socket was refused (a plain request to the socket's route), and a desktop that holds back a message
+        // it can send without this answer.
+        const urgent = (rest === 'interactive' && !websocket) || rest === REMOTE_BROWSER_TURN_REST;
+        if (!urgent && !this.host.getPeer(machineId)?.data.ready)
+            await this.host.awaitReturn(machineId, access.userId, request.signal);
         const peer = this.host.getPeer(machineId);
         if (!peer?.data.ready) throw new BackendError('conflict', 'The machine is offline');
 
