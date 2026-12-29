@@ -62,6 +62,8 @@ export interface MessageInput {
     attachmentIds?: readonly string[];
     /** How a message to a busy orchestrator reaches it; `queue` by default. */
     mode?: QueuedMessageMode;
+    /** Where it waits for a busy orchestrator, when it was in the queue before the person edited it (`QueueInput.queueAfter`). */
+    queueAfter?: readonly string[];
     editorContext?: Extract<Command, { type: 'chat.send' }>['editorContext'];
     browserContext?: Extract<Command, { type: 'chat.send' }>['browserContext'];
     annotations?: Extract<Command, { type: 'chat.send' }>['annotations'];
@@ -389,6 +391,7 @@ export function sendMessage(
     if (!isAtRest(run)) {
         queue.enqueue({ ...chat, updatedAt: now }, run, {
             mode: input.mode ?? 'queue',
+            queueAfter: input.queueAfter,
             text,
             files,
             annotationFiles: images,

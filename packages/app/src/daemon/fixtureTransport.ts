@@ -372,6 +372,11 @@ function placeQueued(queue: readonly QueuedMessage[], item: QueuedMessage, index
     return [...steers, ...turns];
 }
 
+/** The place of an edited message among its own kind: after the last of the messages it stood after, as the daemon finds it. */
+function indexAfter(queue: readonly QueuedMessage[], mode: QueuedMessageMode, after: readonly string[]): number {
+    return queue.filter(entry => entry.mode === mode).findLastIndex(entry => after.includes(entry.id)) + 1;
+}
+
 /** The overrides of an agent without the parts that are not set, or none at all when nothing is left. */
 function withoutEmpty(overrides: AgentOverrides): AgentOverrides | undefined {
     const { path, env } = overrides;
@@ -4732,7 +4737,8 @@ export class FixtureTransport implements Transport {
                     command.reply,
                     command.annotations,
                     command.annotationRevision,
-                    command.sessionHandoff
+                    command.sessionHandoff,
+                    command.queueAfter
                 );
             case 'chat.removeQueued':
                 return this.#removeQueued(command.chatId, command.itemId, command.keepFiles === true);
@@ -5403,7 +5409,8 @@ export class FixtureTransport implements Transport {
         reply?: ReplyReference,
         annotations: import('@clowdy/protocol').BrowserAnnotation[] = [],
         annotationRevision?: number,
-        sessionHandoff?: Extract<CommandInput, { type: 'chat.send' }>['sessionHandoff']
+        sessionHandoff?: Extract<CommandInput, { type: 'chat.send' }>['sessionHandoff'],
+        queueAfter?: readonly string[]
     ): Outcome {
         const data = this.#data;
         const chat = data.chats.find(candidate => candidate.id === chatId);
@@ -5468,7 +5475,9 @@ export class FixtureTransport implements Transport {
                 createdAt: Date.now(),
             };
 
-            chat.queue = placeQueued(chat.queue ?? [], item);
+            const queue = chat.queue ?? [];
+
+            chat.queue = placeQueued(queue, item, queueAfter && indexAfter(queue, mode, queueAfter));
             this.#emit(chat.projectId, { type: 'chat.upserted', chat });
 
             if (mode === 'steer') this.#later(STEER_MS, () => this.#takeSteer(chat.id, item.id));

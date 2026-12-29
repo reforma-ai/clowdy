@@ -5,7 +5,7 @@ import { STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
 
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
-import { placeQueued, settleSteers } from '../src/domain/queue';
+import { indexAfter, placeQueued, settleSteers } from '../src/domain/queue';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { STOPPED_TURN_MESSAGE } from '../src/runs/prompts';
 import { isAtRest } from '../src/runs/queue';
@@ -1149,6 +1149,29 @@ describe('the queue commands', () => {
         expect(queue().map(item => item.text)).toEqual(['steer', 'one', 'two', 'three']);
     });
 
+    test('an edited message goes back to its place, though the queue moved on meanwhile', async () => {
+        const { h, chat, send, queue, start, release, engine } = await setup();
+
+        await start();
+        ['one', 'two', 'three'].forEach(text => send(text));
+
+        const [one, two] = queue();
+
+        h.ok('chat.removeQueued', { chatId: chat.id, itemId: two.id, keepFiles: true });
+        send('two, edited', { queueAfter: [one.id] });
+
+        expect(queue().map(item => item.text)).toEqual(['one', 'two, edited', 'three']);
+
+        const edited = queue()[1];
+
+        h.ok('chat.removeQueued', { chatId: chat.id, itemId: edited.id, keepFiles: true });
+        release(1);
+        await waitFor(() => engine.turns.length === 2 && queue().length === 1, 'the head of the queue to go');
+        send('two, edited again', { queueAfter: [one.id] });
+
+        expect(queue().map(item => item.text)).toEqual(['two, edited again', 'three']);
+    });
+
     test('holds a waiting message if its provider is disabled before the turn ends', async () => {
         const { h, send, queue, chatNow, start, release, engine } = await setup();
         const runId = await start();
@@ -1221,6 +1244,15 @@ describe('queue rules', () => {
             ['a', 'steer'],
             ['b', 'steer'],
         ]);
+    });
+
+    test('an edited message stands after what was before it among its own kind, a steer that became a next turn included', () => {
+        const queue = [item('a', 'steer'), item('b', 'queue'), item('c', 'queue')];
+
+        expect(indexAfter(queue, 'queue', ['a', 'b'])).toBe(1);
+        expect(indexAfter(queue, 'queue', ['a'])).toBe(0);
+        expect(indexAfter(settleSteers(queue), 'queue', ['a'])).toBe(1);
+        expect(indexAfter(queue, 'queue', ['gone'])).toBe(0);
     });
 
     test('at rest the steers become the next turns, in their order', () => {

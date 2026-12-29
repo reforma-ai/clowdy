@@ -202,8 +202,17 @@ function transferDraft(from: string, to: string, doc: ComposerDoc, withFiles: bo
     const destination = existingState(to);
     const source = existingState(from);
     const files = withFiles ? filesOf(from) : destination.files;
-    if (!transitionExisting(to, { ...destination, doc, files })) return false;
-    if (!transitionExisting(from, { ...source, doc: emptyDraft, files: withFiles ? [] : source.files })) {
+    // The place in the queue belongs to the words, so it goes where they go.
+    const queuePlace = source.queuePlace ?? destination.queuePlace;
+    if (!transitionExisting(to, { ...destination, doc, files, queuePlace })) return false;
+    if (
+        !transitionExisting(from, {
+            ...source,
+            doc: emptyDraft,
+            files: withFiles ? [] : source.files,
+            queuePlace: undefined,
+        })
+    ) {
         updateExisting(to, destination);
         return false;
     }
@@ -227,7 +236,7 @@ export function dropDraft(key: string): void {
     const wasDirty = hasDraftWords(draftOf(key));
     drafts.set(key, emptyDraft);
     if (persistent(key)) {
-        updateExisting(key, { doc: emptyDraft });
+        updateExisting(key, { doc: emptyDraft, queuePlace: undefined });
         notifyComposerDraftChanged(key, { immediate: true });
     }
     docListeners.get(key)?.forEach(listener => listener());

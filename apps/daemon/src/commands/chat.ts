@@ -370,6 +370,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             text: command.text,
             attachmentIds: command.attachmentIds,
             mode: command.mode === 'handoff' ? undefined : command.mode,
+            queueAfter: command.queueAfter,
             editorContext: command.editorContext,
             browserContext: command.browserContext,
             annotations: command.annotations,

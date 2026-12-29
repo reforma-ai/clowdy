@@ -459,10 +459,17 @@ export class ComposerDraftSync {
         const current = existingState(key);
         const uploading = current.files.filter(file => file.status === 'uploading');
         const empty = emptyComposerDoc();
+        // The echo of this device's own delete finds the box empty, and the person may be writing the message anew; words taken away here went elsewhere.
+        const takenAway = !isSyncedComposerDraftEmpty(
+            toSyncedComposerDoc(current.doc),
+            toSyncedDraftFiles(current.files),
+            toSyncedReplyMessage(current.reply)
+        );
         updateExisting(key, {
             doc: empty,
             files: uploading,
             reply: undefined,
+            ...(takenAway && { queuePlace: undefined }),
         });
         localBridge.syncDoc?.(key, empty);
         localBridge.syncFiles?.(key, uploading);

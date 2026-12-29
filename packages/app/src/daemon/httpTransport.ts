@@ -2146,7 +2146,9 @@ export class HttpTransport implements Transport {
                 // Older workspace gateways and workers can reject these fields before delivering the message.
                 if (
                     send &&
-                    (send.mode === 'handoff' || send.idleContextThreshold !== undefined) &&
+                    (send.mode === 'handoff' ||
+                        send.queueAfter !== undefined ||
+                        send.idleContextThreshold !== undefined) &&
                     status === 400 &&
                     errorRecord &&
                     ('code' in errorRecord
@@ -2154,6 +2156,10 @@ export class HttpTransport implements Transport {
                         : 'error' in errorRecord && errorRecord.error === 'invalid') &&
                     errorMessage === 'This daemon request body is not supported'
                 ) {
+                    // The newest field goes first: a gateway that refuses it may still know the other. The message then waits at the end of the queue.
+                    if (send.queueAfter !== undefined) {
+                        return this.command({ ...send, requestId, queueAfter: undefined });
+                    }
                     if (send.mode !== 'handoff') {
                         return this.command({ ...send, requestId, idleContextThreshold: undefined });
                     }
