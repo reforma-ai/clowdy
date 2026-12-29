@@ -1,6 +1,5 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
@@ -9,14 +8,11 @@ import { BrowserBroker } from '../src/browser/broker';
 import { writeAutopilotProfiles } from '../src/db/appSettings';
 import { getProject } from '../src/db/projects';
 import { upsertRun } from '../src/db/runs';
-import { insertWorkspace } from '../src/db/workspaces';
 import { setChatAutopilot } from '../src/domain/chats';
 import { appendItem } from '../src/domain/items';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { ToolBridge } from '../src/engine/acp/bridge';
 import { AgentRegistry } from '../src/engine/acp/registry';
-import { newId } from '../src/ids';
-import { planUpdateTool } from '../src/runs/plan-tool';
 import { toolsFor } from '../src/runs/tools';
 import {
     cleanTempDirs,
@@ -25,13 +21,12 @@ import {
     ScriptEngine,
     scriptEngines,
     startHarness,
-    tempDir,
     toolDeps,
     untilAborted,
     waitFor,
 } from './helpers';
 
-import type { Project, Run } from '@clowdy/protocol';
+import type { Run } from '@clowdy/protocol';
 import type { Harness, Script } from './helpers';
 
 afterAll(cleanTempDirs);

@@ -21,7 +21,7 @@ import {
     waitFor,
 } from './helpers';
 
-import type { Chat, ChatWorkspace, Project, Task } from '@clowdy/protocol';
+import type { Chat, ChatWorkspace, Project } from '@clowdy/protocol';
 import type { Harness } from './helpers';
 
 const harnesses: Harness[] = [];

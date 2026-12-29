@@ -17,7 +17,6 @@ import { referenceFromRow } from './references';
 
 import type {
     BackendPrincipal,
-    BackendSpace,
     BackendTask,
     BackendTaskBoard,
     BackendTaskComment,
@@ -233,14 +232,6 @@ export async function hydrateTasks(
 
 export async function hydrateTask(ctx: TaskContext, tx: BackendTransaction, row: TaskRow): Promise<BackendTask> {
     return (await hydrateTasks(ctx, tx, row.spaceId, [row]))[0]!;
-}
-
-export async function listTaskSpaces(
-    ctx: TaskContext,
-    tx: BackendTransaction,
-    principal: BackendPrincipal
-): Promise<BackendSpace[]> {
-    return await ctx.store.spaces(tx, principal);
 }
 
 export async function readSpaceRevision(

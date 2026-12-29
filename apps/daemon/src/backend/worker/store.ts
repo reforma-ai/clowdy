@@ -645,10 +645,6 @@ export class WorkerStore {
         ).map(row => row.backendId);
     }
 
-    hasLocalTaskChats(): boolean {
-        return this.db.query('SELECT 1 FROM local_task_chats LIMIT 1').get() !== null;
-    }
-
     private receiptOf(row: Record<string, unknown> | null): WorkerReceipt | null {
         if (!row) return null;
         return {

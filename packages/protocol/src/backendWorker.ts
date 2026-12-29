@@ -54,14 +54,6 @@ export interface WorkerBackendLinkRequest {
     spaceId: string;
 }
 
-/** Body of `POST /v1/backend-worker/map-folder`. */
-export interface WorkerMapFolderRequest {
-    backendId: BackendId;
-    spaceId: string;
-    folderId: string;
-    rootPath: string;
-}
-
 const spaceFolderScope = {
     backendId: z.string().min(1).max(200),
     spaceId: z.string().min(1).max(200),

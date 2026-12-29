@@ -87,10 +87,6 @@ export class Collector {
         return true;
     }
 
-    get isEmpty(): boolean {
-        return this.count === 0;
-    }
-
     /** The files in path order, the lines of each in file order (the order they were added in). */
     result(): FsSearchResult {
         const files = [...this.files]

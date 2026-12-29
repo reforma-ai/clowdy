@@ -9,8 +9,6 @@ import {
     browserStateMessageSchema,
 } from './browser';
 
-/** Version of the negotiated scoped remote Desktop browser controller wire contract. */
-export const REMOTE_BROWSER_CONTROL_VERSION = 1;
 export const REMOTE_BROWSER_CONTROL_SUBPROTOCOL = 'clowdy.browser-control.v1';
 export const REMOTE_BROWSER_CONTROL_OPERATION = 'remote-browser-control';
 export const REMOTE_BROWSER_CONTROL_PATH = '/v1/browser/remote-control';
@@ -113,5 +111,4 @@ export const remoteBrowserControlDesktopMessageSchema = z.discriminatedUnion('ty
     browserResultMessageSchema,
     browserStateMessageSchema,
 ]);
-export type RemoteBrowserControlDesktopMessage = z.infer<typeof remoteBrowserControlDesktopMessageSchema>;
 export type BrowserStateMessage = z.infer<typeof browserStateMessageSchema>;

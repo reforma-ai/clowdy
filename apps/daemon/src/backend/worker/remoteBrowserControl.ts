@@ -98,7 +98,6 @@ interface RegistryEntry {
  */
 export class RemoteBrowserControllerRegistry {
     readonly #entries = new Map<string, RegistryEntry>();
-    readonly #listeners = new Set<() => void>();
     readonly #maxTotal: number;
     readonly #maxPerBackend: number;
 
@@ -113,21 +112,6 @@ export class RemoteBrowserControllerRegistry {
 
     listScopes(): Readonly<RemoteBrowserControllerScope>[] {
         return [...this.#entries.values()].filter(e => !e.session.signal.aborted).map(e => e.session.scope);
-    }
-
-    subscribe(listener: () => void): () => void {
-        this.#listeners.add(listener);
-        return () => this.#listeners.delete(listener);
-    }
-
-    #notify(): void {
-        for (const listener of [...this.#listeners]) {
-            try {
-                listener();
-            } catch {
-                // Listener isolation.
-            }
-        }
     }
 
     /**
@@ -152,7 +136,6 @@ export class RemoteBrowserControllerRegistry {
             if (entry.session.scope.backendId === session.scope.backendId) onBackend++;
         }
         if (this.#entries.size >= this.#maxTotal || onBackend >= this.#maxPerBackend) {
-            if (existing) this.#notify();
             return null;
         }
 
@@ -165,17 +148,14 @@ export class RemoteBrowserControllerRegistry {
             entry.closed = true;
             if (this.#entries.get(key) === entry) {
                 this.#entries.delete(key);
-                this.#notify();
             }
         };
 
         session.signal.addEventListener('abort', remove, { once: true });
-        this.#notify();
 
         return {
             onHello: hello => {
                 inner?.onHello?.(hello);
-                this.#notify();
             },
             onResult: message => {
                 inner?.onResult?.(message);
@@ -222,7 +202,6 @@ export class RemoteBrowserControllerRegistry {
             entry.closed = true;
             entry.session.close(reason);
         }
-        if (all.length > 0) this.#notify();
     }
 }
 

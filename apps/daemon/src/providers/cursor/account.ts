@@ -3,7 +3,7 @@ import { join } from 'node:path';
 
 import { runProgram } from '../../process/run';
 
-import type { AgentAccount, AgentUsage, AgentUsageWindow } from '@clowdy/protocol';
+import type { AgentAccount, AgentUsageWindow } from '@clowdy/protocol';
 import type { ProbeContext, Provider, ProviderRead } from '../types';
 
 const API = 'https://api2.cursor.sh/aiserver.v1.DashboardService';

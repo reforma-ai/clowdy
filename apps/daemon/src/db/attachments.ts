@@ -162,31 +162,8 @@ export function unsentAttachmentIdsBefore(db: Database, before: number): string[
         .map(row => row.id);
 }
 
-/** The files a task holds, oldest first. */
-export function listTaskAttachments(db: Database, taskId: string): AttachmentRecord[] {
-    return (
-        db.query('SELECT * FROM attachments WHERE task_id = ? ORDER BY created_at, id').all(taskId) as AttachmentRow[]
-    ).map(toRecord);
-}
-
 export function countTaskAttachments(db: Database, taskId: string): number {
     return (db.query('SELECT COUNT(*) AS n FROM attachments WHERE task_id = ?').get(taskId) as { n: number }).n;
-}
-
-/**
- * Links the file to a task, or (`taskId` null) takes it off its task. `now` also stamps `created_at`: when a task takes the file, and when a file no chat
- * holds goes back to being an unsent upload, so the sweep of unsent files gives it a full day.
- */
-export function setAttachmentTask(
-    db: Database,
-    id: string,
-    taskId: string | null,
-    now?: number,
-    createdBy?: Actor
-): void {
-    db.query(
-        'UPDATE attachments SET task_id = ?, task_created_by = ?, created_at = COALESCE(?, created_at) WHERE id = ?'
-    ).run(taskId, taskId && createdBy ? JSON.stringify(createdBy) : null, now ?? null, id);
 }
 
 export function allAttachmentIds(db: Database): Set<string> {

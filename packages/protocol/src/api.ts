@@ -71,8 +71,6 @@ export interface HistoryChanges {
     reset?: StreamItem[];
 }
 
-export type AnnotationDraftState = { state: 'unbound' | 'discarded' } | { state: 'bound'; chatId: string };
-
 /** A volatile prediction for the successful completion of one run. Never part of its stream or event log. */
 export interface RunPromptSuggestion {
     finishedAt: number;

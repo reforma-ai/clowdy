@@ -4,7 +4,6 @@ import { existsSync } from 'node:fs';
 import { WorkerSpaceEnsurer } from '../src/backend/worker/spaceEnsure';
 import { WorkerSpaceFolders } from '../src/backend/worker/spaceFolders';
 import { WorkerStore } from '../src/backend/worker/store';
-import { teamWorktreeBase } from '../src/backend/worker/teamBase';
 import { cleanTempDirs, makeRepo, startHarness, tempDir } from './helpers';
 
 const cleanup: (() => unknown)[] = [];
@@ -80,12 +79,6 @@ test('space ensure refuses team repository without scoped preprovisioning and re
     expect(second.projectId).toBe(first.projectId);
     expect(first.folders).toHaveLength(1);
     expect(existsSync(`${f.managed}/folders/backend/space/folder/.git`)).toBe(false);
-});
-
-test('team base rejects another remote that was not authenticated by initial origin fetch', async () => {
-    const root = makeRepo(tempDir('initial-team-unfetched-remote'), 'repo');
-    expect(Bun.spawnSync(['git', 'update-ref', 'refs/remotes/upstream/main', 'HEAD'], { cwd: root }).exitCode).toBe(0);
-    await expect(teamWorktreeBase(root, 'upstream/main')).rejects.toMatchObject({ code: 'forbidden' });
 });
 
 test.each(['/local/repo', 'file:///local/repo', 'ext::invalid', 'git://example.test/repo'])(

@@ -33,7 +33,7 @@ import type { TerminalId } from './terminals';
  *                                            the port already answers and the program is not this server's: the port is never changed. `conflict` (`details.reason: 'limit'`)
  *                                            past `MAX_TERMINALS` running terminals, and `unavailable` as `GET` says. A `not_found` that carries `details.reason: 'unlisted'`
  *                                            is the name no file lists; any other `not_found` is the project, folder or worktree that is not there.
- * POST /v1/servers/stop                   -> ServerInfo. Body `ServerStopRequest`. Ends the server's process tree (the terminal ends and is forgotten). A server that
+ * POST /v1/servers/stop                   -> ServerInfo. Body `ServerStartRequest` without `input`. Ends the server's process tree (the terminal ends and is forgotten). A server that
  *                                            is not running is answered as it is, so a second stop is nothing; one that is `external` is not this daemon's to stop
  *                                            (`conflict`, `details.reason: 'external'`); a link is answered as it is, as it has no process. `not_found` for a name no file lists and
  *                                            no server of the daemon has.
@@ -155,9 +155,6 @@ export interface ServerStartRequest {
     name: string;
     input?: ServerInputSubmission;
 }
-
-/** The body of `POST /v1/servers/stop`: the same as a start. */
-export type ServerStopRequest = Omit<ServerStartRequest, 'input'>;
 
 /** The files a place lists its servers in, the first one the stronger. */
 export const SERVER_FILES = ['.clowdy/launch.json', '.claude/launch.json'] as const;

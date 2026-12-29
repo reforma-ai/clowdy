@@ -44,9 +44,3 @@ export interface WorkflowLimits {
 
 /** Where a run stands. The last four are final: a final run is never changed. */
 export type WorkflowRunState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
-
-/** Where one call stands. `interrupted` is a call a restart found running. */
-export type WorkflowCallState = 'queued' | 'running' | 'succeeded' | 'failed' | 'cancelled' | 'interrupted';
-
-/** Whether the origin was told that the run ended. */
-export type WorkflowNotice = 'pending' | 'delivered' | 'abandoned';

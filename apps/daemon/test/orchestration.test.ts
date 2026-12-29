@@ -1,23 +1,14 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { defaultAutopilotPolicy, LAST_USED, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
+import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { getChat } from '../src/db/chats';
 import { infoPath, lockPath } from '../src/instance';
-import {
-    boundNote,
-    computerUsePrompt,
-    firstMessage,
-    skillPrompt,
-    systemPrompt,
-    taskMessage,
-} from '../src/runs/prompts';
+import { computerUsePrompt, firstMessage, skillPrompt, systemPrompt, taskMessage } from '../src/runs/prompts';
 import { toolsFor } from '../src/runs/tools';
-import { isolated } from './gitRepos';
 import {
     cleanTempDirs,
-    git,
     latch,
     restartHarness,
     ScriptEngine,
@@ -27,7 +18,6 @@ import {
     toolDeps,
     untilAborted,
     waitFor,
-    withAttribution,
 } from './helpers';
 
 import type { Chat, Project, Task } from '@clowdy/protocol';
@@ -39,9 +29,6 @@ const harnesses: Harness[] = [];
 
 /** A turn's system prompt before the system skill catalog after it, whose descriptions may name commands themselves. */
 const framed = (prompt: string | undefined) => prompt?.split('System skills are plain files')[0];
-
-/** What the agent is told of the task its chat is bound to. */
-const bound = (key: string) => boundNote({ key } as Task);
 
 afterEach(async () => {
     await Promise.all(harnesses.splice(0).map(h => h.stop().catch(() => undefined)));

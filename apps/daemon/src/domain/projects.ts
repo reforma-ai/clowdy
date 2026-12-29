@@ -28,7 +28,7 @@ import { getRunWork, setRunWork } from '../db/runs';
 import { deleteViewedOutsideFolders } from '../db/viewed';
 import { listWorkflowRuns } from '../db/workflowRuns';
 import { listWorkspaceUses } from '../db/workspaces';
-import { conflict, invalid, notFound, unavailable } from '../errors';
+import { conflict, invalid, notFound } from '../errors';
 import { isBelow } from '../fs/paths';
 import { parseRemote } from '../git/githubRemote';
 import { initRepository } from '../git/init';

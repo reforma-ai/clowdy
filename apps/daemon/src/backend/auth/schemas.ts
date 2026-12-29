@@ -2,7 +2,7 @@ import { backendSettingsSchema } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { digest } from '../crypto';
-import { roleSchema, safeNonNegativeInt, spaceAccessSchema } from '../http/validation';
+import { safeNonNegativeInt } from '../http/validation';
 
 import type { JsonObject } from '../http/validation';
 

@@ -10,7 +10,6 @@ import {
 
 import { BrowserBroker } from '../src/browser/broker';
 import { listItems } from '../src/db/items';
-import { ToolLedger } from '../src/engine/acp/mapper-core';
 import { resultImage } from '../src/engine/tool-result';
 import { beginBrowserCall, finishBrowserCall, recordBrowserAction } from '../src/runs/browser-history';
 import { browserTools } from '../src/runs/browser-tools';

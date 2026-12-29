@@ -28,7 +28,6 @@ import { sendMessage } from './messages';
 import type {
     AutopilotLevelProfiles,
     AutopilotPolicy,
-    BackendTaskBoard,
     Chat,
     ChatPullRequestLink,
     GitChecks,
@@ -552,7 +551,7 @@ export class PrTriageService {
     }
 
     #isChatBusy(chat: Chat): boolean {
-        const { store, runs } = this.deps;
+        const { runs } = this.deps;
         const run: Run | undefined = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
         if (run && !isTerminalRunStatus(run.status)) return true;
         if (queueOf(chat).length > 0 || chat.queuePaused !== undefined) return true;

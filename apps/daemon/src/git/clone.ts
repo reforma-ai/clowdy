@@ -19,12 +19,6 @@ export { CloneOutput, type CloneStep };
 /** A clone of a large repository over a slow line takes a while; past this a clone that is still going is a hung one, and it is stopped and cleaned up. */
 export const CLONE_TIMEOUT_MS = 30 * 60_000;
 
-/** The least time between two progress steps of one phase that are not its last: git prints a line at every percent, which a window does not need. */
-const STEP_INTERVAL_MS = 100;
-
-/** The most lines of what git printed besides its progress that are kept: only one of them is ever shown. */
-const MAX_KEPT_LINES = 200;
-
 // biome-ignore lint/suspicious/noControlCharactersInRegex: an address or a path with a control character is refused
 const CONTROL = /[\x00-\x1f\x7f]/;
 

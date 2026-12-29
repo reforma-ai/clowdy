@@ -6,7 +6,6 @@ import { STOPPED_TOOL, STOPPED_TOOL_MESSAGE } from '@clowdy/protocol';
 import { getChat } from '../src/db/chats';
 import { listItems } from '../src/db/items';
 import { indexAfter, placeQueued, settleSteers } from '../src/domain/queue';
-import { projectSnapshot } from '../src/domain/snapshots';
 import { STOPPED_TURN_MESSAGE } from '../src/runs/prompts';
 import { isAtRest } from '../src/runs/queue';
 import { STOPPED_TO_SEND_REASON } from '../src/runs/transitions';

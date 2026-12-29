@@ -16,7 +16,7 @@ import type { DefineHost, Engine, SandboxLimits, SandboxWording, ScriptProblem }
 import type { AgentOptions, JsonValue, WorkflowLimits } from './types';
 
 // The engine moved to `sandbox/engine.ts`, which the browser's script tool shares; what other files and tests import from here stays here.
-export { SANDBOX_LIMITS, type SandboxLimits, sandboxStats } from '../sandbox/engine';
+export { type SandboxLimits, sandboxStats } from '../sandbox/engine';
 
 /** The longest `log()` message handed to the host, in characters (spec section 3.2). */
 const MAX_LOG_CHARS = 2000;
@@ -162,11 +162,6 @@ export class WorkflowScheduler {
     /** Aborts when the run must stop because of `failure`. */
     get stopSignal(): AbortSignal {
         return this.stopper.signal;
-    }
-
-    /** The number of `agent()` calls invoked so far. */
-    get calls(): number {
-        return this.invoked;
     }
 
     /** Takes the number of the next call, now: numbering is the order of invocation, before any queueing. */

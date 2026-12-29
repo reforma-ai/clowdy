@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 import { openDatabase } from '../src/db/connection';
@@ -14,7 +14,6 @@ import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir } from '.
 
 import type {
     GitBranchPullRequests,
-    GitChecks,
     GitHubRepo,
     GitPullRequest,
     GitPullRequestInfo,
@@ -218,14 +217,6 @@ const historyNode = (number: number, state = 'OPEN', extra: Record<string, unkno
     isCrossRepository: false,
     headRepositoryOwner: { login: 'acme' },
     ...extra,
-});
-
-const checkRun = (name: string, status: string, conclusion: string | null) => ({
-    __typename: 'CheckRun',
-    name,
-    status,
-    conclusion,
-    startedAt: '2026-11-20T10:00:00Z',
 });
 
 /** A place at a checkout, as `resolvePlace` makes one for a folder. */
