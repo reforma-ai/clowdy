@@ -298,7 +298,7 @@ it('keeps "always" across launches, refusals too, until it is taken back', async
     refused(await answer);
     refused(await f.client({ origin: { kind: 'terminal', id: 'shell' } }).login());
     expect(f.shown).toHaveLength(1);
-    expect(statSync(f.file).mode & 0o777).toBe(0o600);
+    if (process.platform !== 'win32') expect(statSync(f.file).mode & 0o777).toBe(0o600);
     sharing.stop();
 
     const next = fixture();
