@@ -225,10 +225,25 @@ No page max-width or marketing grid in the product shell. Workspace and editor a
 
 A phone is `COMPACT_SCREEN_QUERY` in `@clowdy/lib/compactScreen`: a screen under 768px, or a short touch one. The desktop window is never that narrow. `AppShell` gives it `MobileShell`, which is made of the same screens as the wide shell.
 
-- Three views slide: the chat list over the left part, the chat, the tools over the whole screen. The app opens on the chat. Buttons at the top of the chat open the sides, and so does a swipe with two fingers. One finger keeps its own swipes: reply, switch the space, scroll wide content.
+- Three views slide: the chat list over the left part, the chat, the tools over the whole screen. The app opens on the chat. Buttons at the top of the chat open the sides, and so does a swipe with two fingers. One finger opens the list with a swipe to the right from the left half of the chat, and closes it with a swipe to the left over the chat beside it. Its other swipes stay: reply, switch the space, scroll wide content.
+- The Spaces stand in a row over the chat list, whatever Settings say (`SpaceSwitcher`): an icon for each with the dots of what goes on in it, so all of them are in sight at once. A press opens a Space and a swipe over the list goes to the next one. The row stays put while the lists slide, and scrolls when there are more than fit. Under it are the name of the open Space and its menu. The archive, the hidden folders, search and Settings are at the bottom, in a thumb's reach.
 - The tools are Info, Changes, Tasks, Files and Docs, in a bar at the bottom with Chat first. Files and Docs are view only. Ask `ui.hasPanelTab(tab)` before offering a tool, so nothing leads to one that is not there.
-- A feature does not ask for the screen size. What differs lives in the shell and the layout components: `ScreenLayout`, `SplitView` (one column at a time), `Modal` (a bottom drawer, unless `compact: 'window'`) and `SettingsLayout` (the list, then the page with Back).
-- Bar buttons are 40px and fields have 16px text, below which Safari zooms into them. An action shown on hover needs another way on `(hover: none)`.
+- The handle of a drawer stands over the window, on the dimmed page, so the window keeps its own edges: the close button is 8px from the top and from the side. A pull or a tap on the handle closes the drawer. In Settings the search field and Back share the row of the close button.
+- A feature does not ask for the screen size. What differs lives in the shell and the layout components: `ScreenLayout`, `SplitView` (one column at a time), `Modal` (a bottom drawer, unless `compact: 'window'`, as the image preview is) and `SettingsLayout` (the list, then the page with Back).
+- The root size is 125% on a phone, so everything in `rem` is larger: text, spacing, controls and icons. Code that lays out by numbers takes them through `remPixels` (`@clowdy/lib/css-units`).
+- The sides of the chat are narrower than on a desktop (`--page-inline-inset`), so its words start under the button of the list.
+- A press on a folder in the chat list opens its page, where New chat is, so its row has no button for one. The chevron after the name folds it.
+- The title of the chat has its pull request or its commits at the end of the line, before the button of the tools, since the list that says it is out of sight. `ChatCheckoutBadge` does this.
+- After them are the limits of the provider picked in the message box, the mark and the percent (`ChatUsageStatus`), since a phone has no title band. A press shows the limits of that provider alone. The page of a new chat has the badge in the same place, and it follows the model picker.
+- A toast stands in the bar over the chat, between the buttons at its corners, as low as the bar allows (`base.css`). More words make it longer down, and a swipe up or to the right takes it away. On a desktop toasts are at the bottom right. The look is one and belongs to `Toast`: a tile at the start with the type's icon or the spinner, and buttons as high as the tile. A place changes only its measures (`--toast-mark`, `--toast-inset` and the others on the region).
+- The web page does not zoom under two fingers (`apps/web/src/index.html` and `base.css`): they slide the views.
+- Fields have 16px text in Safari on iOS, below which it zooms into them. Other browsers keep the size of the text around them.
+- An action shown on hover is always shown on `(hover: none)`, or has another way there. A chevron that takes the place of an icon stands beside it. Hover cards ignore a finger and open for `:focus-visible` only.
+- In Settings a select, a field and a segmented control are always under their text, as wide as the row, and a switch is always at its end. `SettingsLayout.Row` and `Section` do this.
+- A popover that opens at the side of its trigger, a submenu for one, opens under it on a narrow screen. `Popover` does this.
+- Text selected with a finger has the system's own menu over it, which a page can neither move nor hide. Our buttons for a selection stand at the top of the chat instead. With a mouse they are at the words and follow the scroll. `SelectionReply` does this.
+
+What depends on the keyboard asks `usesScreenKeyboard()` (`@clowdy/lib/screenKeyboard`), not the screen size or the touch: a tablet has the wide layout and a drawn keyboard, and may have a real one connected. With a drawn keyboard an opened chat or list takes no focus, Enter is a new line, a message to a busy agent waits in the queue unless Settings say otherwise, and neither a shortcut nor the Shortcuts page is shown (`html[data-screen-keyboard]`).
 
 ## Elevation & Depth
 
@@ -283,6 +298,21 @@ Chat chips: 20px tall, `sm` squircle, muted stone fill, 11px type (`text-xs`); a
 - **Shadow Strategy:** none. Press on hoverable cards: `translate 0 2px` + `scale(0.98)`
 - **Border:** 1px; active/selected uses Terracotta
 - **Internal Padding:** caller-owned (Box), not baked into Card
+
+#### Head and rows
+
+Two layouts cover a small card with a head. Start from the one that fits instead of adding up paddings by eye.
+
+- **Card with pressable rows** (Shortcuts of a new browser tab, `BrowserServers.module.css`): 4px of card padding around the plates of the rows, 8px of inline padding in the head and in each row, a head 40px high with its text and button centred, `sm` (30px) icon buttons in the head. Each further section repeats the 40px head under a 1px line.
+- **Card to read** (Space card, work progress; `ProjectCard.module.css`, `WorkProgressPill.module.css`): 12px on every side, 1px line under the head with 12px above and below it, rows 6–8px apart. One line, under the head; the rows after it are not divided.
+
+In both:
+
+- **The text or the control sets the height, not both.** A button or key capsule taller than the heading gets a negative margin or a fixed head height, so it does not push the heading down.
+- **A corner control has equal room at the top and at the right**, measured to its hover plate, not to its glyph.
+- **One left line** for the heading, the icons of the rows and the text of a note; **one left line** for the texts after the icons, also when a row has a dot in place of an icon.
+- **One centre line** for every control at the right end, whatever its size: a 24px and a 30px button share the middle, so the larger one has 3px less inset.
+- **The room that shows is what counts.** The line box adds about 4px above the capitals and nested paddings add up: compare the distance from the card's edge to the letters with the distance to the left edge and to the first row.
 
 ### Inputs / Fields
 

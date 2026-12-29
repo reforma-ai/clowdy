@@ -7,15 +7,14 @@ import { showNotificationToast } from './notificationToast';
 
 import type { RootStore } from '../../stores/RootStore';
 
-it('keeps an in-app notification until the window is focused and opens its chat', () => {
+it('keeps a background notification until focus, shows its source Space and opens its chat', () => {
     const info = vi.spyOn(toast, 'show').mockReturnValue('toast');
     const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(false);
     const openChat = vi.fn();
 
     const root = {
-        projects: [{ id: 'p1', name: 'Clowdy' }],
-        uiProjectIdFor: (id: string) => id,
-        projectState: () => undefined,
+        uiProjectIdFor: () => 'clowdy-space',
+        projectById: (id: string) => (id === 'clowdy-space' ? { id, name: 'Clowdy' } : undefined),
         activity: { open: openChat },
     } as unknown as RootStore;
     notificationPreferences.setScope('chats');
@@ -44,7 +43,7 @@ it('drops a queued notification if notifications are disabled before the window 
     notificationPreferences.setScope('chats');
     showNotificationToast(
         { kind: 'completion', title: 'Example', body: 'Chat finished', projectId: 'p1', chatId: 'c1' },
-        { projects: [], uiProjectIdFor: (id: string) => id, projectState: () => undefined } as unknown as RootStore
+        { uiProjectIdFor: (id: string) => id, projectById: () => undefined } as unknown as RootStore
     );
     notificationPreferences.setScope('none');
     focus.mockReturnValue(true);
@@ -60,7 +59,7 @@ it('shows attention notifications with the accent tone', () => {
     notificationPreferences.setScope('chats');
     showNotificationToast(
         { kind: 'attention', title: 'Example', body: 'Chat needs your attention', projectId: 'p1', chatId: 'c1' },
-        { projects: [], uiProjectIdFor: (id: string) => id, projectState: () => undefined } as unknown as RootStore
+        { uiProjectIdFor: (id: string) => id, projectById: () => undefined } as unknown as RootStore
     );
     expect(show).toHaveBeenCalledWith(expect.objectContaining({ type: 'accent' }));
     vi.restoreAllMocks();
@@ -75,9 +74,8 @@ it.each([
     vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     notificationPreferences.setScope('chats');
     showNotificationToast({ title: 'Example', body, projectId: 'p1', chatId: 'c1' }, {
-        projects: [],
         uiProjectIdFor: (id: string) => id,
-        projectState: () => undefined,
+        projectById: () => undefined,
     } as unknown as RootStore);
     expect(show).toHaveBeenCalledWith(expect.objectContaining({ type }));
     vi.restoreAllMocks();

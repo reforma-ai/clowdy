@@ -12,11 +12,12 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/12';
-import { Business, HomeFilled, Plus } from '@clowdy/icons/14';
+import { Plus } from '@clowdy/icons/14';
 import { NO_PROJECT_ICON } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useRef, useState } from 'react';
 
+import { OrganizationIcon } from '../../../shared/OrganizationIcon';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useProjectIcon, useRootStore } from '../../../stores';
 import { backends, SpaceSyncRow, spaceSyncStatus } from '../../backends';
@@ -67,7 +68,6 @@ export const ProjectDetail = observer(function ProjectDetail({
           ? (name: string) => renameProject(root, root.transport, project, name)
           : undefined;
     const isUnsynced = local && backends.available && !spaceSyncStatus(backends, project.id).isSyncedRemote;
-    const showOrganization = Boolean(admin && choice && !project.personal);
     const canEditFolders =
         !root.cloudOnly ||
         (!project.personal && Boolean(spaceFolderConnection(root, root.spaceForUiProject(project.id))));
@@ -85,8 +85,21 @@ export const ProjectDetail = observer(function ProjectDetail({
                                     {...(local ? folderIcon(root, project) : accountIcon(choice, admin))}
                                 />
                             )}
-                            {showOrganization && choice && admin && <OrganizationRow choice={choice} admin={admin} />}
-                            {isUnsynced && <SpaceSyncRow projectId={project.id} projectName={project.name} />}
+                            {choice && !project.personal && <OrganizationRow choice={choice} admin={admin} />}
+                            {isUnsynced && (
+                                <SpaceSyncRow
+                                    projectId={project.id}
+                                    projectName={project.name}
+                                    onConnected={() => {
+                                        const daemonId = root.daemonIdForTransport(root.transport);
+                                        if (!daemonId) return;
+                                        void root
+                                            .refreshAttachedSpace(daemonId)
+                                            .then(() => root.syncProjectFolders(root.transport, project.id))
+                                            .catch(() => root.scheduleSharedRefresh());
+                                    }}
+                                />
+                            )}
                             {!project.personal && <ShownHereRow project={project} />}
                         </SettingsLayout.Card>
                     )}
@@ -187,7 +200,35 @@ function NameRow({ project, onRename, onUpload, onReset }: NameRowProps) {
     );
 }
 
-function OrganizationRow({ choice: { space }, admin }: { choice: SharedSpace; admin: SpaceAdmin }) {
+/** The organization the Space is in. Its administrator can move the Space to another one, everyone else only sees it. */
+const OrganizationRow = observer(function OrganizationRow({
+    choice: { space },
+    admin,
+}: {
+    choice: SharedSpace;
+    admin?: SpaceAdmin;
+}) {
+    const root = useRootStore();
+
+    if (!admin) {
+        const organization = root.organizations.find(org => org.id === space.teamId);
+        return (
+            organization && (
+                <SettingsLayout.Row
+                    title={m.desktop_connections_team()}
+                    description={m.desktop_space_in_organization_description()}
+                >
+                    <span className={styles.sharedName}>
+                        <OrganizationIcon organization={organization} />
+                        <Text variant="sm" truncate>
+                            {organization.name}
+                        </Text>
+                    </span>
+                </SettingsLayout.Row>
+            )
+        );
+    }
+
     const currentOrg = admin.organizations.find(org => org.id === space.teamId);
     const canChange = admin.canCreateOrganization || admin.organizations.length > 1;
 
@@ -243,19 +284,7 @@ function OrganizationRow({ choice: { space }, admin }: { choice: SharedSpace; ad
                             : undefined
                     }
                 >
-                    {org => (
-                        <ListBoxItem
-                            id={org.id}
-                            text={org.name}
-                            icon={
-                                org.personal ? (
-                                    <HomeFilled width={14} height={14} />
-                                ) : (
-                                    <Business width={14} height={14} />
-                                )
-                            }
-                        />
-                    )}
+                    {org => <ListBoxItem id={org.id} text={org.name} icon={<OrganizationIcon organization={org} />} />}
                 </Select>
             ) : (
                 <Text variant="sm" color="secondary" truncate>
@@ -264,7 +293,7 @@ function OrganizationRow({ choice: { space }, admin }: { choice: SharedSpace; ad
             )}
         </SettingsLayout.Row>
     );
-}
+});
 
 function CreateOrganizationAndMoveDialog({
     spaceName,

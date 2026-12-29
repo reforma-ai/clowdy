@@ -969,3 +969,75 @@ function rawDb(store: BackendStore): Database {
     }
     return db;
 }
+
+test('a mailed invitation on a closed backend requires the invited address and supports verified signup', async () => {
+    const { local, auth, store, mail, call, signIn, jar } = await backend({ mode: 'closed' });
+    await auth.setup(
+        await store.db.write(tx => auth.setupLink(tx, local.admin.principal, local.user.id)),
+        'inviter',
+        PASSWORD
+    );
+    await signIn('inviter');
+    const issue = await call('/auth/invitations', {
+        teamId: local.team.id,
+        role: 'member',
+        spaceAccess: 'all',
+        email: 'Invitee@Example.com',
+    });
+    expect([issue.status, issue.body.delivery, mail.at(-1)?.to]).toEqual([200, 'sent', 'invitee@example.com']);
+    const token = tokenIn(mail.at(-1), 'invite')!;
+    expect(issue.body.token).toBe(token);
+    expect((await call('/auth/invitations/inspect', { token })).body.inviteeEmail).toBe('invitee@example.com');
+    expect((await call('/auth/invitations/accept', { token })).status).toBe(403);
+    expect((await call('/auth/invitations/accept', { id: issue.body.id })).status).toBe(403);
+    await call('/auth/logout', {});
+    jar.cookie = jar.proof = jar.csrf = undefined;
+    expect((await call('/auth/invitations/accept', { token })).status).toBe(401);
+    expect(
+        (await call('/auth/invitations/register', { token, name: 'Invitee', login: 'invitee', password: PASSWORD }))
+            .status
+    ).toBe(403);
+    const signup = { email: 'invitee@example.com', name: 'Invitee', password: PASSWORD };
+    expect((await call('/auth/register/start', signup)).status).toBe(404);
+    expect(
+        (await call('/auth/register/start', { ...signup, email: 'other@example.com', invitationToken: token })).status
+    ).toBe(403);
+    const started = await call('/auth/register/start', { ...signup, invitationToken: token });
+    expect(started.status).toBe(200);
+    await flush();
+    const code = /code is (\d{6})/.exec(mail.at(-1)?.text ?? '')?.[1];
+    expect([mail.at(-1)?.to, code]).toEqual(['invitee@example.com', expect.any(String)]);
+    jar.cookie = started.response.headers.get('set-cookie')!.split(';')[0];
+    expect((await call('/auth/register/verify', { code })).status).toBe(404);
+    expect((await call('/auth/register/verify', { code: 'invalid', invitationToken: token })).status).toBe(409);
+    const verified = await call('/auth/register/verify', { code, invitationToken: token });
+    expect(verified.status).toBe(200);
+    jar.cookie = jar.proof = jar.csrf = undefined;
+    expect((await signIn('invitee@example.com')).status).toBe(200);
+    expect((await call('/auth/invitations/accept', { token })).status).toBe(200);
+    expect((await call('/auth/invitations/accept', { token })).status).toBe(409);
+});
+
+test('the native invitation route mails the same canonical link and preserves link-only issuance', async () => {
+    const { local, origin, mail } = await backend({ mode: 'closed' });
+    const issue = (email?: string) =>
+        fetch(origin + '/v1/invitations', {
+            method: 'POST',
+            headers: {
+                Authorization: `Bearer ${local.client.token}`,
+                'x-clowdy-backend-protocol': '1',
+                'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ teamId: local.team.id, role: 'member', spaceAccess: 'all', email }),
+        });
+    const mailed = await issue('recipient@example.com');
+    const invitation = await mailed.json();
+    const linkOnly = await issue();
+    expect([mailed.status, invitation.delivery, mail.map(message => message.to), tokenIn(mail[0], 'invite')]).toEqual([
+        200,
+        'sent',
+        ['recipient@example.com'],
+        invitation.token,
+    ]);
+    expect([linkOnly.status, (await linkOnly.json()).delivery]).toEqual([200, undefined]);
+});

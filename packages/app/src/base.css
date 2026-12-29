@@ -39,15 +39,228 @@ body:has([data-side-rail-shown]) {
     --clowdy-toast-max-width: max(0px, calc(100vw - var(--clowdy-toast-right) - var(--spacing-12)));
 }
 
-/* On a phone a toast stands over the message box or the bar of tools, so what the hand is on stays free. */
-body:has([data-mobile-shell]) {
-    --clowdy-toast-bottom: calc(7rem + env(safe-area-inset-bottom));
+/*
+ * On a phone a toast is a low plate in the bar over the chat, at the middle of the line and between the buttons at its corners. More words make it longer down, and the next one stands
+ * under it. The newest is the highest.
+ */
+body:has([data-mobile-shell]) [data-toast-region] {
+    --toast-mark: var(--spacing-22);
+    --toast-icon: var(--spacing-14);
+    --toast-inset: 3px;
+    --toast-gap: var(--spacing-6);
+    --toast-text: var(--text-sm);
+    --toast-leading: var(--leading-sm);
+    /* The bar's height and the plate's, as `MobileShell` and the lines below have them. */
+    --toast-bar: var(--spacing-44);
+    --clowdy-toast-max-width: min(30rem, calc(100vw - 2 * var(--toast-bar)));
+
+    top: calc(env(safe-area-inset-top) + (var(--toast-bar) - var(--toast-mark) - 2 * var(--toast-inset) - 2px) / 2);
+    bottom: auto;
+    left: var(--spacing-12);
+    flex-direction: column;
+    align-items: center;
+    /* The region is as wide as the screen now: beside a toast the page takes the taps. */
+    pointer-events: none;
 }
 
-/* Safari on a phone zooms the page into a field whose text is smaller than 16px, and does not zoom back. */
+body:has([data-mobile-shell]) [data-toast] {
+    max-width: var(--clowdy-toast-max-width);
+    pointer-events: auto;
+    /* A swipe up takes it away, and the page has nothing to scroll here. */
+    touch-action: none;
+    animation-name: toast-drop;
+}
+
+/* It is over by itself, and a swipe takes it away before that: the words have the room of the button. */
+body:has([data-mobile-shell]) [data-toast-status] {
+    padding-right: var(--spacing-sm);
+}
+
+body:has([data-mobile-shell]) [data-toast-status] [slot='title'] {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+body:has([data-mobile-shell]) [data-toast-status] button[slot='close'] {
+    display: none;
+}
+
+/* A bar of progress needs a length; words take their own. */
+body:has([data-mobile-shell]) [data-toast]:not(:has([role='progressbar'])) {
+    min-width: 0;
+}
+
+@keyframes toast-drop {
+    from {
+        translate: 0 calc(-1 * var(--spacing-24));
+        opacity: 0;
+    }
+}
+
+/* The page is drawn for a mouse, close and small. On a phone everything in `rem` is larger: the text is 16px, and what a finger presses grows with it. */
 @media (max-width: 767px) and (pointer: coarse), (pointer: coarse) and (max-height: 500px) {
-    html:root body :is(input, textarea, [contenteditable='true']) {
-        font-size: 1rem;
+    html {
+        font-size: 125%;
+    }
+}
+
+/* An icon has its size in px, as attributes. On a phone it keeps its proportion to the text, unless a stylesheet gives it another size. */
+@media (max-width: 767px) and (pointer: coarse), (pointer: coarse) and (max-height: 500px) {
+    @layer base {
+        :where(.clowdy-icon[width='8']) {
+            width: 0.5rem;
+        }
+
+        :where(.clowdy-icon[width='9']) {
+            width: 0.5625rem;
+        }
+
+        :where(.clowdy-icon[width='10']) {
+            width: 0.625rem;
+        }
+
+        :where(.clowdy-icon[width='11']) {
+            width: 0.6875rem;
+        }
+
+        :where(.clowdy-icon[width='12']) {
+            width: 0.75rem;
+        }
+
+        :where(.clowdy-icon[width='13']) {
+            width: 0.8125rem;
+        }
+
+        :where(.clowdy-icon[width='14']) {
+            width: 0.875rem;
+        }
+
+        :where(.clowdy-icon[width='15']) {
+            width: 0.9375rem;
+        }
+
+        :where(.clowdy-icon[width='16']) {
+            width: 1rem;
+        }
+
+        :where(.clowdy-icon[width='17']) {
+            width: 1.0625rem;
+        }
+
+        :where(.clowdy-icon[width='18']) {
+            width: 1.125rem;
+        }
+
+        :where(.clowdy-icon[width='19']) {
+            width: 1.1875rem;
+        }
+
+        :where(.clowdy-icon[width='20']) {
+            width: 1.25rem;
+        }
+
+        :where(.clowdy-icon[width='21']) {
+            width: 1.3125rem;
+        }
+
+        :where(.clowdy-icon[width='22']) {
+            width: 1.375rem;
+        }
+
+        :where(.clowdy-icon[width='23']) {
+            width: 1.4375rem;
+        }
+
+        :where(.clowdy-icon[width='24']) {
+            width: 1.5rem;
+        }
+
+        :where(.clowdy-icon[height='8']) {
+            height: 0.5rem;
+        }
+
+        :where(.clowdy-icon[height='9']) {
+            height: 0.5625rem;
+        }
+
+        :where(.clowdy-icon[height='10']) {
+            height: 0.625rem;
+        }
+
+        :where(.clowdy-icon[height='11']) {
+            height: 0.6875rem;
+        }
+
+        :where(.clowdy-icon[height='12']) {
+            height: 0.75rem;
+        }
+
+        :where(.clowdy-icon[height='13']) {
+            height: 0.8125rem;
+        }
+
+        :where(.clowdy-icon[height='14']) {
+            height: 0.875rem;
+        }
+
+        :where(.clowdy-icon[height='15']) {
+            height: 0.9375rem;
+        }
+
+        :where(.clowdy-icon[height='16']) {
+            height: 1rem;
+        }
+
+        :where(.clowdy-icon[height='17']) {
+            height: 1.0625rem;
+        }
+
+        :where(.clowdy-icon[height='18']) {
+            height: 1.125rem;
+        }
+
+        :where(.clowdy-icon[height='19']) {
+            height: 1.1875rem;
+        }
+
+        :where(.clowdy-icon[height='20']) {
+            height: 1.25rem;
+        }
+
+        :where(.clowdy-icon[height='21']) {
+            height: 1.3125rem;
+        }
+
+        :where(.clowdy-icon[height='22']) {
+            height: 1.375rem;
+        }
+
+        :where(.clowdy-icon[height='23']) {
+            height: 1.4375rem;
+        }
+
+        :where(.clowdy-icon[height='24']) {
+            height: 1.5rem;
+        }
+    }
+}
+
+/* No keys to press on a keyboard that is drawn on the screen, so nothing says which. */
+html[data-screen-keyboard] :is([data-hotkey], [data-hotkey-sequence]) {
+    display: none;
+}
+
+/* Safari on a phone zooms the page into a field whose text is smaller than 16px, and does not zoom back. No other browser does, so there a field keeps its size. */
+@supports (-webkit-touch-callout: none) {
+    @media (max-width: 767px) and (pointer: coarse), (pointer: coarse) and (max-height: 500px) {
+        html:root body :is(input, textarea, [contenteditable='true']) {
+            font-size: 16px;
+        }
+
+        html:root body textarea {
+            line-height: 1.375rem;
+        }
     }
 }
 
@@ -191,13 +404,15 @@ html[data-space-switch]::view-transition-new(space-panel) {
 
 /*
  * A toast is on a layer of its own (`toast-region`), above the plates' pictures, which would otherwise cover it while they fade. It is not part of the
- * page's picture: it shows as it is now, whole, and does not fade with them.
+ * page's picture: it shows as it is now, whole, and does not fade with them. So does the shade over the chat beside a phone's list (`chat-scrim`).
  */
-html[data-space-switch]::view-transition-old(toast-region) {
+html[data-space-switch]::view-transition-old(toast-region),
+html[data-space-switch]::view-transition-old(chat-scrim) {
     display: none;
 }
 
-html[data-space-switch]::view-transition-new(toast-region) {
+html[data-space-switch]::view-transition-new(toast-region),
+html[data-space-switch]::view-transition-new(chat-scrim) {
     animation: none;
 }
 

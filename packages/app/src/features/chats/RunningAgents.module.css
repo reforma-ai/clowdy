@@ -7,6 +7,11 @@
         var(--clowdy-listbox-item-padding-inline);
 }
 
+/* The 40px heading of the Info panel brings the room above the first row (see `.listRows` in ComposerBanner.module.css). */
+.backgroundList[data-variant='popover'] {
+    margin-block-start: 0;
+}
+
 .status {
     cursor: default;
 }

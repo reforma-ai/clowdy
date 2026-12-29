@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { Play } from '@clowdy/icons/12';
 import { when } from 'mobx';
 
 import { isLocalAddress } from '../../bridge/linkDestinations';
@@ -99,7 +100,7 @@ export async function startServer(
     const servers = store.of(key);
     const release = store.observe(key);
     const title = m.desktop_workspace_server_start_named({ name });
-    const progress = toast.progress({ title, total: 1, initialValue: null, format: () => title });
+    const progress = toast.progress({ title, icon: Play, initialValue: null });
 
     try {
         let started: ServerInfo;

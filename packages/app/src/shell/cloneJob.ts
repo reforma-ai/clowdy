@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { GitFolder } from '@clowdy/icons/14';
 
 import { type Transport, TransportError } from '../daemon/transport';
 import { showGitFailure } from '../features/changes/GitFailureDialog';
@@ -102,7 +103,7 @@ export class CloneJob {
             ? undefined
             : toast.progress({
                   title: m.desktop_settings_clone_pending(),
-                  total: 100,
+                  icon: GitFolder,
                   initialValue: null,
                   format: () => {
                       const { label, percent } = this.#progress;
@@ -122,7 +123,7 @@ export class CloneJob {
                     if (next.movedTo) this.movedTo = next.movedTo;
 
                     this.#progress = { label: next.label, ...(percent !== undefined && { percent }) };
-                    progress?.update(percent ?? null);
+                    progress?.update(null);
 
                     for (const listener of this.#listeners) listener();
                 },

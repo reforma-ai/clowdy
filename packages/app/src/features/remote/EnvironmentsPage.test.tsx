@@ -103,20 +103,6 @@ describe('Environments page', () => {
         expect(bridge.disconnect).toHaveBeenCalledExactlyOnceWith('env_build');
     });
 
-    it('tells a restarted server apart: the notice the main process sends is on the card', async () => {
-        await draw(
-            stateOf('env_build', {
-                state: 'connected',
-                serverVersion: '0.1.0',
-                protocol: 4,
-                notice: 'The server was restarted, so the runs in progress were interrupted',
-            })
-        );
-
-        expect(text(card('Build server'))).toContain('The server restarted');
-        expect(text(card('Build server'))).toContain('the runs in progress were interrupted');
-    });
-
     it('asks the person to compare the host key before the first connection, and trusts exactly what it showed', async () => {
         const bridge = await draw(
             stateOf('env_build', { state: 'needs-trust', keyType: 'ssh-ed25519', fingerprint: FINGERPRINT })

@@ -3,36 +3,20 @@ import { PopoverScroll } from '@clowdy/components/Popover';
 import * as m from '@clowdy/i18n/messages';
 import { Archive, ArrowDown, ArrowUp, EditPen, NewChat, Split, Trash } from '@clowdy/icons/14';
 
+import type { Chat } from '@clowdy/protocol';
+import type { ChatActions } from './useChatActions';
+
 export interface ChatMenuProps {
-    /** Why the chat can be neither archived nor deleted now (its agents, or the agents of its threads, are working); absent when it can. */
-    busy?: string;
+    chat: Chat;
+    actions: ChatActions;
     /** Closes the popover the menu is in. Called before the action runs. */
     onClose: () => void;
-    onRename: () => void;
-    onFork: () => void;
-    onHandoff: () => void;
-    onDownload: () => void;
-    canBranch: boolean;
-    canFork: boolean;
-    onPromote?: () => void;
-    onArchive: () => void;
-    onDelete: () => void;
 }
 
-/** What can be done to a chat in the list: the content of its `⋯` popover and of its right-click menu. */
-export function ChatMenu({
-    busy,
-    onClose,
-    onRename,
-    onFork,
-    onHandoff,
-    onDownload,
-    canBranch,
-    canFork,
-    onPromote,
-    onArchive,
-    onDelete,
-}: ChatMenuProps) {
+/** What can be done to a chat: the content of the `⋯` popover and of the right-click menu of its row in the list, and of the `⋯` after its title. */
+export function ChatMenu({ chat, actions, onClose }: ChatMenuProps) {
+    const busy = actions.busy(chat);
+
     return (
         <PopoverScroll>
             <Menu
@@ -41,28 +25,33 @@ export function ChatMenu({
                 onAction={key => {
                     onClose();
 
-                    if (key === 'fork') onFork();
-                    else if (key === 'handoff') onHandoff();
-                    else if (key === 'download') onDownload();
-                    else if (key === 'rename') onRename();
-                    else if (key === 'promote') onPromote?.();
-                    else if (key === 'archive') onArchive();
-                    else if (key === 'delete') onDelete();
+                    if (key === 'fork') actions.branch(chat, false);
+                    else if (key === 'handoff') actions.branch(chat, true);
+                    else if (key === 'download') actions.download(chat);
+                    else if (key === 'rename') actions.rename(chat);
+                    else if (key === 'promote') actions.promote(chat);
+                    else if (key === 'archive') actions.archive(chat);
+                    else if (key === 'delete') actions.remove(chat);
                 }}
             >
-                <MenuItem id="fork" icon={<Split />} text={m.desktop_conversation_fork()} isDisabled={!canFork} />
+                <MenuItem
+                    id="fork"
+                    icon={<Split />}
+                    text={m.desktop_conversation_fork()}
+                    isDisabled={!actions.canFork(chat)}
+                />
                 <MenuItem
                     id="handoff"
                     icon={<NewChat />}
                     text={m.desktop_conversation_hand_off_to_a_new_chat()}
-                    isDisabled={!canBranch}
+                    isDisabled={!chat.orchestratorRunId}
                 />
                 <MenuItem id="download" icon={<ArrowDown />} text={m.desktop_settings_copy_download()} />
                 <MenuSeparator />
                 <MenuItem id="rename" icon={<EditPen />} textValue={m.common_rename()}>
                     {m.common_rename()}
                 </MenuItem>
-                {onPromote && (
+                {chat.parentChatId && (
                     <MenuItem
                         id="promote"
                         icon={<ArrowUp />}

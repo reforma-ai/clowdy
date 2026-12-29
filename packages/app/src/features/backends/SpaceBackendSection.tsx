@@ -68,9 +68,11 @@ export function spaceSyncStatus(store: Backends, projectId: string) {
 export const SpaceSyncRow = observer(function SpaceSyncRow({
     projectId,
     projectName,
+    onConnected,
 }: {
     projectId: string;
     projectName: string;
+    onConnected: () => void;
 }) {
     const [retrying, setRetrying] = useState(false);
     const [connecting, setConnecting] = useState(false);
@@ -92,10 +94,12 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
     if (!backends.available || isSyncedRemote) return null;
 
     const signInHint = m.desktop_connections_sign_in_to_access_synced_space({ v0: targetName });
+    const localSpaceHint = m.desktop_space_only_here_description();
+    const canSignIn = needsSignIn || (!link && !backends.hasSignedInAccount);
     const canRetry = connection?.status === 'unreachable' && !connection.ssh;
 
     const describe = () => {
-        if (!link && backends.workerStatus === 'ready') return m.desktop_space_only_here_description();
+        if (!link && backends.workerStatus === 'ready') return localSpaceHint;
 
         if (needsSignIn) return signInHint;
 
@@ -130,7 +134,8 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
             !currentActive ||
             !isConnected(currentActive) ||
             currentActive.id !== connection.id ||
-            currentActive.backendId !== connection.backendId
+            currentActive.backendId !== connection.backendId ||
+            currentActive.user?.id !== connection.user?.id
         ) {
             throw new Error(m.desktop_connections_backend_unavailable());
         }
@@ -144,6 +149,7 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
             await discardSpace(backends, prepared);
             throw new Error(result.message);
         }
+        onConnected();
     };
 
     const connect = async () => {
@@ -178,11 +184,13 @@ export const SpaceSyncRow = observer(function SpaceSyncRow({
 
     return (
         <SettingsLayout.Row title={m.desktop_connections_sync_with_v0({ v0: targetName })} description={describe()}>
-            {needsSignIn && (
+            {canSignIn && (
                 <Button
                     variant="bordered"
                     size="sm"
-                    onPress={() => openCloudSignInDialog({ store: backends, description: signInHint })}
+                    onPress={() =>
+                        openCloudSignInDialog({ store: backends, description: link ? signInHint : localSpaceHint })
+                    }
                 >
                     {m.desktop_connections_sign_in()}
                 </Button>

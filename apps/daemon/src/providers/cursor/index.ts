@@ -1,7 +1,9 @@
 import { commitMessageSetting } from '../../engine/acp/catalog';
 import { cursorAccount } from './account';
 import { cursorCommitMessage } from './commitRecipe';
+import { cursorImages } from './image';
 import { cursorModels } from './models';
+import { cursorNativeImages } from './native-images';
 import { cursorPullRequest } from './prRecipe';
 import { cursorSubagents } from './subagents';
 import { cursorChatTitle } from './titleRecipe';
@@ -21,12 +23,17 @@ export const cursor: Provider = {
     pullRequest: { kind: 'comparison', outputLimitIsTooLarge: true, run: cursorPullRequest },
     commitMessage: { kind: 'custom', run: cursorCommitMessage },
     chatTitle: { kind: 'custom', run: cursorChatTitle },
+    images: cursorImages,
     spec: {
         id: 'cursor',
         name: 'Cursor',
         questionToolTitles: ['MCP: tool'],
         programs: ['cursor-agent', 'agent'],
-        launch: { kind: 'binary', args: ['acp'] },
+        // Cursor opens no session in a folder it was not told to trust, and over ACP it has no way to ask. A folder a run works in is one the person gave Clowdy (or a worktree or clone of
+        // it), so it is trusted (checked on 2026.12.23). The permission preset decides what the agent may do there, as before.
+        launch: { kind: 'binary', args: ['--trust', 'acp'] },
+        ownImages: true,
+        nativeImages: cursorNativeImages,
         login: 'cursor-agent login',
         planTools: 'cli',
         settings: [commitMessageSetting('Cursor')],
@@ -36,6 +43,9 @@ export const cursor: Provider = {
         isolation: { env: 'CURSOR_CONFIG_DIR', dir: 'cursor', platforms: ['darwin'] },
         clientMeta: { parameterizedModelPicker: true, subagents: {} },
         v1Subagents: cursorSubagents,
+        // Cursor has no switch for its own `AskQuestion` over ACP. The question comes as a permission request with an answer in each option, so allowing it would answer
+        // for the person: it is dismissed, Cursor tells the model so, and the model goes on (read in the bundle of 2026.12.23).
+        cancelPermissionRequest: ({ options }) => options.some(option => option.optionId === '__ask_question_skip__'),
     },
     ...cursorAccount,
     models: cursorModels,

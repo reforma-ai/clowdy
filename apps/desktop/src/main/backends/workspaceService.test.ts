@@ -10,8 +10,9 @@ import {
 import { afterEach, expect, it, vi } from 'vitest';
 
 import { CloudBrowserTunnelError } from '../remote/browserCloudProxy';
-import { type CloudBrowserControlClient, CloudBrowserControlError } from '../remote/browserControlCloud';
+import { type CloudBrowserControlClient } from '../remote/browserControlCloud';
 import { openSshBrowserProxy } from '../remote/browserSshProxy';
+import { CloudSocketError } from '../remote/cloudSocket';
 import { BackendPool } from './client';
 import { BackendSecrets } from './secrets';
 import { BackendService, type BackendServiceDeps } from './service';
@@ -953,6 +954,7 @@ it('holds lost SSH tabs on their error across panel remount and space switches e
                 };
             };
             return {
+                annotation: async () => ({ active: false }),
                 execute: cmd => {
                     if (cmd.type === 'space') space = cmd.space;
                     if (cmd.type === 'new') {
@@ -1194,7 +1196,7 @@ it('keeps remote browser controller opt-in by default and binds it to the verifi
         remoteBrowserControlEnabled: true,
         workspaceOperations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
         openCloudBrowserControl: async () => {
-            throw new CloudBrowserControlError('Rejected', 403);
+            throw new CloudSocketError('Rejected', 403);
         },
     });
     const rejTarget = { connectionId: rejected.selection.connectionId, machineId: 'machine' };

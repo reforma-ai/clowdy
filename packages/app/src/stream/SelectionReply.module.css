@@ -1,6 +1,7 @@
 /*
  * The Reply button over a selection: a small float, as the lists that open from the message box are. `position: fixed` in the window (the box is
  * in the body, so no ancestor's transform or filter moves its origin) and placed by `SelectionReply`, which sets `left` and `top`.
+ * For a selection made with a finger it is in the list, at the edge `SelectionReply` names.
  */
 .box {
     position: fixed;
@@ -16,6 +17,19 @@
     background: var(--color-surface-float);
     box-shadow: 0 var(--spacing-16) var(--spacing-32) 0 var(--color-dark-a10);
     user-select: none;
+}
+
+.box[data-selection-toolbar='pinned'] {
+    position: absolute;
+    top: var(--spacing-8);
+    left: 50%;
+    width: max-content;
+    translate: -50% 0;
+}
+
+.box[data-selection-toolbar='pinned'][data-edge='bottom'] {
+    top: auto;
+    bottom: calc(var(--composer-inset, 0px) + var(--spacing-8));
 }
 
 :global(.dark) .box {

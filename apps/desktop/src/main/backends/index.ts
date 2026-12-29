@@ -94,6 +94,7 @@ export async function createBackendService({
         ...(sshBrowserRoute && { sshBrowserRoute }),
         cloudBrowserEnabled,
         remoteBrowserControlEnabled: process.platform === 'darwin',
+        sshRelayEnabled: process.platform === 'darwin',
         log,
     });
 }

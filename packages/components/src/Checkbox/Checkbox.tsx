@@ -6,15 +6,18 @@ import styles from './Checkbox.module.css';
 
 import type { ReactNode } from 'react';
 
-export type CheckboxSize = 'sm' | 'md' | 'lg';
+export type CheckboxSize = 'xs' | 'sm' | 'md' | 'lg';
+export type CheckboxColor = 'primary' | 'contrast';
 
 const CHECK_ICON: Record<CheckboxSize, ReactNode> = {
+    xs: <CheckXsmall />,
     sm: <CheckXsmall />,
     md: <CheckSmall />,
     lg: <Check />,
 };
 
 const MIXED_ICON: Record<CheckboxSize, ReactNode> = {
+    xs: <MixedCheckXsmalll />,
     sm: <MixedCheckXsmalll />,
     md: <MixedCheckSmall />,
     lg: <MixedCheck />,
@@ -22,11 +25,13 @@ const MIXED_ICON: Record<CheckboxSize, ReactNode> = {
 
 export interface CheckboxProps extends Omit<RACCheckboxProps, 'className' | 'children'> {
     size?: CheckboxSize;
+    /** The fill of the ticked box. `contrast` is the neutral ink, for a list of ticks that should stay quiet. */
+    color?: CheckboxColor;
     className?: RACCheckboxProps['className'];
     children?: ReactNode;
 }
 
-export function Checkbox({ size = 'md', className, children, ...props }: CheckboxProps) {
+export function Checkbox({ size = 'md', color = 'primary', className, children, ...props }: CheckboxProps) {
     return (
         <RACCheckbox
             {...props}
@@ -34,6 +39,7 @@ export function Checkbox({ size = 'md', className, children, ...props }: Checkbo
                 cn(styles.root, typeof className === 'function' ? className(renderProps) : className)
             }
             data-size={size}
+            data-color={color}
         >
             {renderProps => (
                 <>

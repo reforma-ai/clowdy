@@ -27,6 +27,7 @@ import { ArchiveRetentionRow } from './ArchiveRetentionRow';
 import { InfoPanelSettings } from './InfoPanelSettings';
 import { autopilotLevelOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
+import { ImageGenerationRows } from './providers/ImageGenerationRows';
 import { providerAgents } from './providers/providerView';
 import { ReadFailed } from './ReadFailed';
 import { DeviceSettingsSection } from './SettingsDaemonScope';
@@ -261,7 +262,10 @@ function DeviceChatRows() {
     return (
         <>
             {agents.length > 0 ? (
-                <ChatTitlesRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
+                <>
+                    <ChatTitlesRow agents={providerAgents(agents)} isDisabled={status === 'loading'} />
+                    <ImageGenerationRows agents={providerAgents(agents)} isDisabled={status === 'loading'} />
+                </>
             ) : (
                 <SettingsLayout.Row
                     searchId="chat.title-provider"

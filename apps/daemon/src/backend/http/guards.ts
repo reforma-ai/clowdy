@@ -206,7 +206,7 @@ export const isCredentialRateLimitedRoute = (method: string, pathname: string): 
     // A provider callback spends a one-time state and calls the provider: counted per peer as well.
     /^\/auth\/social\/[^/]+\/callback$/.test(pathname);
 
-function acceptsGzip(request: Request): boolean {
+export function acceptsGzip(request: Request): boolean {
     const header = request.headers.get('accept-encoding');
     if (!header) return false;
     let gzipQ: number | undefined;

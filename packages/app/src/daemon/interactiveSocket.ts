@@ -9,7 +9,7 @@ import {
     terminalTokenProtocol,
 } from '@clowdy/protocol';
 
-import { type FeedStatus, TransportError, type TransportFailure } from './transport';
+import { type FeedStatusListener, TransportError, type TransportFailure } from './transport';
 
 import type {
     ClowdyEvent,
@@ -155,7 +155,7 @@ interface Subscription {
     /** The last cursor applied: where the feed resumes after a reconnect. */
     cursor: number;
     onEvent: (event: ClowdyEvent) => void;
-    onStatus: (status: FeedStatus) => void;
+    onStatus: FeedStatusListener;
     live: boolean;
     /** When the `subscribe` went out on the current socket; a subscription unconfirmed past `SOCKET_PROBE_TIMEOUT_MS` drops the socket. */
     sentAt?: number;
@@ -206,6 +206,8 @@ export class InteractiveSocket {
     #socket: SocketLike | undefined;
     #ready = false;
     #limits: InteractiveLimits = INTERACTIVE_LIMITS;
+    /** The daemon of the open socket takes `skipItems`; an older one refuses a frame that has it. */
+    #canSkipItems = false;
     readonly #queue: Pending[] = [];
     #queuedBytes = 0;
     #drain: ReturnType<typeof setTimeout> | undefined;
@@ -242,6 +244,11 @@ export class InteractiveSocket {
     /** Requests on the socket or waiting for it, and subscriptions: for tests and diagnostics. */
     get load(): { inFlight: number; queued: number; subscriptions: number } {
         return { inFlight: this.#inFlight.size, queued: this.#queue.length, subscriptions: this.#subscriptions.size };
+    }
+
+    /** The daemon refused this session, so nothing connects until `reset`, or `reviveAuth` after a 401. */
+    get stopped(): boolean {
+        return this.#fatal !== undefined;
     }
 
     /** Serialized bytes of the requests waiting to be sent: for tests and diagnostics. */
@@ -333,11 +340,7 @@ export class InteractiveSocket {
     }
 
     /** Follows the daemon's change feed after `cursor` on this session. Returns what ends the subscription. */
-    subscribe(
-        cursor: number,
-        onEvent: (event: ClowdyEvent) => void,
-        onStatus: (status: FeedStatus) => void
-    ): () => void {
+    subscribe(cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: FeedStatusListener): () => void {
         const subscription: Subscription = { id: this.#nextId('sub'), cursor, onEvent, onStatus, live: false };
         this.#subscriptions.set(subscription.id, subscription);
         if (this.#ready) this.#sendSubscribe(subscription);
@@ -512,6 +515,7 @@ export class InteractiveSocket {
         }
         switch (frame.type) {
             case 'ready':
+                this.#canSkipItems = frame.canSkipItems === true;
                 return this.#onReady(frame.protocol, frame.limits);
             case 'request-state': {
                 const pending = this.#inFlight.get(frame.id);
@@ -545,7 +549,7 @@ export class InteractiveSocket {
                 subscription.live = true;
                 subscription.sentAt = undefined;
                 this.#backoff = SOCKET_RECONNECT_MIN_MS;
-                return subscription.onStatus('connected');
+                return subscription.onStatus('connected', frame.itemsSkipped);
             }
             case 'event': {
                 const subscription = this.#subscriptions.get(frame.id);
@@ -677,6 +681,7 @@ export class InteractiveSocket {
                 type: 'subscribe',
                 id: subscription.id,
                 cursor: subscription.cursor,
+                ...(this.#canSkipItems && { skipItems: true }),
             })
         );
     }

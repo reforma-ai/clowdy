@@ -14,6 +14,10 @@ const API_VERSION = '2022-11-28';
 const REQUEST_TIMEOUT_MS = 10_000;
 const MAX_ANSWER_CHARS = 2 * 1024 * 1024;
 
+/** How long a file may take, and how much of its end is kept: a job's log can be many megabytes and says at its end why the job failed. */
+const FILE_TIMEOUT_MS = 30_000;
+const MAX_FILE_CHARS = 4 * 1024 * 1024;
+
 /** What the app shows when GitHub cannot be read, in our own words: GitHub's own text is never passed on. */
 export const RATE_LIMIT = "GitHub's rate limit is reached";
 export const NOT_VISIBLE = "GitHub doesn't show this repository to the connected account";
@@ -123,6 +127,63 @@ export class GitHubApi {
             owner,
             name
         );
+    }
+
+    /**
+     * The end of the file that a path of `owner/name` leads to (the log of a job), or nothing when there is none. GitHub answers with an address of its storage: that is asked without the
+     * token, which goes only to `GITHUB_API_ORIGIN`.
+     */
+    file(owner: string, name: string, path: string): Promise<string | undefined> {
+        return this.#guard(
+            async () => {
+                const address = await this.#tokens.withRepositoryToken(owner, name, token =>
+                    this.#addressOf(token, path)
+                );
+
+                return address === undefined ? undefined : this.#endOf(address);
+            },
+            owner,
+            name
+        );
+    }
+
+    async #addressOf(token: string, path: string): Promise<string | undefined> {
+        const url = new URL(path, GITHUB_API_ORIGIN);
+        if (!path.startsWith('/repos/') || url.origin !== GITHUB_API_ORIGIN || url.pathname !== path)
+            throw new Error('Invalid GitHub API path');
+
+        const response = await this.#fetch(url.href, {
+            headers: { Authorization: `Bearer ${token}`, 'X-GitHub-Api-Version': API_VERSION, 'User-Agent': 'Clowdy' },
+            redirect: 'manual',
+            signal: AbortSignal.any([this.#stopper.signal, AbortSignal.timeout(this.#timeoutMs)]),
+        }).catch(() => undefined);
+        await response?.body?.cancel();
+        const location = response?.status === 302 ? response.headers.get('location') : undefined;
+
+        return location?.startsWith('https://') ? location : undefined;
+    }
+
+    async #endOf(address: string): Promise<string | undefined> {
+        try {
+            const response = await this.#fetch(address, {
+                redirect: 'error',
+                signal: AbortSignal.any([this.#stopper.signal, AbortSignal.timeout(FILE_TIMEOUT_MS)]),
+            });
+
+            if (!response.ok || !response.body) return undefined;
+
+            const decoder = new TextDecoder();
+            let text = '';
+
+            for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+                text += decoder.decode(chunk, { stream: true });
+                if (text.length > 2 * MAX_FILE_CHARS) text = text.slice(-MAX_FILE_CHARS);
+            }
+
+            return text.slice(-MAX_FILE_CHARS);
+        } catch {
+            return undefined;
+        }
     }
 
     /** Runs `run` with calls authorized for the connected account itself (`/user`, `/user/orgs`), never for a repository's operation. */

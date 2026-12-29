@@ -8,6 +8,15 @@
    ============================================ */
 
     .region {
+        /* The measures of a toast, which a host may change: the tile of its icon, which its buttons are as high as, the icon in the tile, how far they are from the edges, the room
+           beside the tile, and the line of text. */
+        --toast-mark: var(--spacing-28);
+        --toast-icon: var(--spacing-16);
+        --toast-inset: var(--spacing-4);
+        --toast-gap: var(--spacing-8);
+        --toast-text: var(--text-md);
+        --toast-leading: var(--leading-md);
+
         position: fixed;
         /* A host can place the region inside its own window chrome. */
         bottom: var(--clowdy-toast-bottom, var(--spacing-12));
@@ -32,6 +41,8 @@
    ============================================ */
 
     .toast {
+        --toast-foreground: var(--color-contrast-content);
+
         position: relative;
         touch-action: pan-y;
         overscroll-behavior-x: contain;
@@ -40,15 +51,15 @@
         max-width: min(400px, var(--clowdy-toast-max-width, calc(100vw - var(--spacing-24))));
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto auto;
-        align-items: center;
-        gap: var(--spacing-sm);
-        border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+        align-items: start;
+        gap: var(--spacing-xs);
+        border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
-        padding: var(--spacing-sm);
+        padding: var(--toast-inset);
         /* Inverted against the page, same idea as the desktop-app offer. */
         background: var(--color-contrast);
         border: 1px solid color-mix(in srgb, var(--color-contrast-content) 16%, transparent);
-        color: var(--color-contrast-content);
+        color: var(--toast-foreground);
         outline: none;
         forced-color-adjust: none;
         animation: slide-in-from-right 400ms;
@@ -58,9 +69,10 @@
     }
 
     .toast[data-contrast='false'] {
+        --toast-foreground: var(--color-text);
+
         background: var(--color-surface);
         border-color: var(--color-surface-border);
-        color: var(--color-text);
     }
 
     /* `:not(...)` keeps these above the Button's own `.button[data-variant][data-color]` colors, which a bare `.close[data-variant]` lost to. */
@@ -124,27 +136,53 @@
     .toast:has(.pressTarget) .close,
     .toast:has(.pressTarget) .action {
         position: relative;
+        pointer-events: auto;
     }
 
     .body {
         grid-area: 1 / 1;
         display: flex;
-        align-items: center;
-        gap: var(--spacing-md);
+        align-items: flex-start;
+        gap: var(--toast-gap);
         min-width: 0;
-        padding: var(--spacing-xxs);
     }
 
-    .line {
+    /* The tile uses the toast's text color unless its type supplies a status color. */
+    .mark {
+        display: flex;
+        align-items: center;
         flex-shrink: 0;
-        width: var(--spacing-xs);
-        align-self: stretch;
-        border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+        justify-content: center;
+        width: var(--toast-mark);
+        height: var(--toast-mark);
+        border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
+        background-color: color-mix(in srgb, currentColor 14%, transparent);
+        color: var(--toast-type-color, currentColor);
     }
 
-    .toast[data-type='default'] .line {
-        display: none;
+    .mark > svg {
+        width: var(--toast-icon);
+        height: var(--toast-icon);
+    }
+
+    .mark[data-toast-spinner] {
+        color: inherit;
+    }
+
+    .region .mark[data-toast-spinner] > * {
+        --spinner-size: calc(var(--toast-icon) - var(--spacing-2));
+    }
+
+    .region .toast button[data-size],
+    .region .toast a[data-size] {
+        --clowdy-button-size: var(--toast-mark);
+    }
+
+    /* A state that is over at once does not flash. */
+    .toast[data-toast-status] {
+        animation-delay: 200ms;
+        animation-fill-mode: backwards;
     }
 
     .toast[data-focus-visible] {
@@ -161,6 +199,8 @@
         flex-direction: column;
         min-width: 0;
         flex: 1 1 auto;
+        /* One line is as high as the tile, and more of them keep as far from the edges. */
+        padding-block: calc((var(--toast-mark) - var(--toast-leading)) / 2);
         overflow-wrap: anywhere;
     }
 
@@ -171,9 +211,33 @@
         min-width: 0;
     }
 
+    .content[data-title-action] {
+        padding-block: 0;
+    }
+
+    .titleRow {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: var(--spacing-xxs) var(--toast-gap);
+    }
+
     .progress {
         --clowdy-progress-track: color-mix(in srgb, currentColor 15%, transparent);
         --clowdy-progress-fill: currentColor;
+    }
+
+    .toast[data-toast-progress] {
+        --toast-icon: var(--spacing-12);
+    }
+
+    .toast .shimmerTitle {
+        --shimmer-highlight: var(--toast-foreground);
+        --shimmer-text: color-mix(in srgb, var(--toast-foreground) 72%, transparent);
+
+        @media (prefers-reduced-motion: reduce) {
+            -webkit-text-fill-color: var(--toast-foreground);
+        }
     }
 
     .close {
@@ -192,7 +256,6 @@
 
         .close {
             grid-area: 1 / 2;
-            align-self: start;
         }
 
         .actions {
@@ -202,39 +265,38 @@
         }
     }
 
-    .content [slot='title'] {
+    .content :is([slot='title'], [slot='description']) {
         @ruleset typography-heading-5;
+        font-size: var(--toast-text);
+        line-height: var(--toast-leading);
     }
 
-    .content [slot='description'] {
-        @ruleset typography-text-md;
-    }
-
-    .content [slot='title'] + [slot='description'] {
+    .content :is([slot='title'], .titleRow) + [slot='description'] {
+        font-weight: 400;
         opacity: 0.8;
     }
 
     /* ============================================
-   TYPE VARIANTS (line color only)
+   TYPE VARIANTS (the color of the icon)
    ============================================ */
 
-    .toast[data-type='info'] .line {
-        background: var(--color-primary);
+    .toast[data-type='info'] {
+        --toast-type-color: var(--color-primary);
     }
 
-    .toast[data-type='accent'] .line {
-        background: var(--color-accent);
+    .toast[data-type='accent'] {
+        --toast-type-color: var(--color-accent);
     }
 
-    .toast[data-type='warning'] .line {
-        background: var(--color-warning);
+    .toast[data-type='warning'] {
+        --toast-type-color: var(--color-warning);
     }
 
-    .toast[data-type='success'] .line {
-        background: var(--color-success);
+    .toast[data-type='success'] {
+        --toast-type-color: var(--color-success);
     }
 
-    .toast[data-type='error'] .line {
-        background: var(--color-danger);
+    .toast[data-type='error'] {
+        --toast-type-color: var(--color-danger);
     }
 }

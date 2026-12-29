@@ -1,0 +1,29 @@
+.details {
+    display: grid;
+    grid-template-columns: max-content minmax(0, 1fr);
+    gap: var(--spacing-md) var(--spacing-xl);
+    align-items: baseline;
+    margin: 0;
+}
+
+.value {
+    margin: 0;
+}
+
+.footer {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.remember {
+    --clowdy-select-width: 13rem;
+}
+
+.answers {
+    display: flex;
+    gap: var(--spacing-md);
+    margin-inline-start: auto;
+}

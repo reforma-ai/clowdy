@@ -1,7 +1,9 @@
+import { isHtmlPreview } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { messageWithFiles } from '../attachments/message';
 import { withResultFiles } from '../engine/tool-result';
+import { withIcons } from './preview-icons';
 import { formatAutoAnswerNote } from './service';
 import { defineTool } from './tool-kit';
 
@@ -27,6 +29,23 @@ function normalizeOptionLabel(label: string, recommended?: boolean): { label: st
     };
 }
 
+const PREVIEW_LIMIT = 40_000;
+
+/** What an HTML preview may not hold: it is a fragment run in a frame without a network. */
+function previewProblem(preview: string): string | undefined {
+    if (!isHtmlPreview(preview)) return undefined;
+    if (/<(?:!doctype|html|head|body)\b/i.test(preview)) {
+        return 'preview must be an HTML fragment, not a full document (no <html>, <head>, <body> or <!DOCTYPE>)';
+    }
+    if (/<script\b[^>]*\ssrc\s*=/i.test(preview)) {
+        return 'preview cannot load a script; write it inline in a <script> tag';
+    }
+    if (/<(?:link|meta|base|iframe|object|embed)\b/i.test(preview)) {
+        return 'preview must not load or embed anything (no <link>, <meta>, <base>, <iframe>, <object> or <embed>)';
+    }
+    return undefined;
+}
+
 const optionSchema = z.object({
     id: z.string().trim().min(1).describe('Unique option id'),
     label: z
@@ -41,6 +60,17 @@ const optionSchema = z.object({
         .optional()
         .describe(
             'True on an option you recommend: shows a check mark beside it instead of writing "(Recommended)" in the label'
+        ),
+    preview: z
+        .string()
+        .max(PREVIEW_LIMIT)
+        .superRefine((preview, ctx) => {
+            const message = previewProblem(preview);
+            if (message) ctx.addIssue({ code: 'custom', message });
+        })
+        .optional()
+        .describe(
+            'Optional, and most questions go without it: what this option looks like, for a choice the user can only make by eye (layouts, visual styles, code side by side). Leave it out when words are enough. Give it to every option of the question, with the same content and size where possible. Prefer the shortest form that shows the difference: Markdown with ASCII art or code in a fenced block, and an HTML fragment that starts with a tag only when colours, spacing or behaviour are what is chosen. The cards stand side by side; HTML is laid out 480px wide and made smaller to fit, so draw few, large elements. HTML: Tailwind v4 classes (dark: follows the theme) or inline styles; theme colours text, muted, border, surface, fill, accent and accent-text, as classes (bg-surface, text-muted) or variables (var(--surface)); icons <i data-lucide="search" class="size-4"></i> with any Lucide name. Inline <script> with plain JavaScript runs once the user opens the mockup, without storage or network; add it only when the behaviour is the question. The card shows the HTML as it is before any script. No remote files, libraries or full documents; for a photo use a plain block'
         ),
 });
 
@@ -100,6 +130,16 @@ const askUserSchema = z
         }
     });
 
+type OptionInput = z.infer<typeof optionSchema>;
+
+/** The HTML previews that have a place for an icon, with it drawn. */
+async function previewsWithIcons(options: readonly OptionInput[]): Promise<Map<OptionInput, string>> {
+    const drawn = options.filter(option => option.preview?.includes('data-lucide') && isHtmlPreview(option.preview));
+    const previews = await withIcons(drawn.map(option => option.preview!));
+
+    return new Map(drawn.map((option, index) => [option, previews[index]!]));
+}
+
 function resolveSingleOption(question: QuestionEntry, raw: string): string {
     if (question.multiSelect) return raw;
     return question.options.find(candidate => candidate.id === raw)?.label ?? raw;
@@ -109,9 +149,10 @@ function resolveSingleOption(question: QuestionEntry, raw: string): string {
 export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: ToolDeps, run: Run): ToolDefinition {
     return defineTool(
         ASK_USER,
-        'Asks all independent questions in one card and waits for the answers. Ask dependent questions in a later call. Offer concrete options, mark your recommendation with recommended: true, and set multiSelect when several options can apply. Decide routine matters yourself.',
+        'Asks all independent questions in one card and waits for the answers. Ask dependent questions in a later call. Offer concrete options, mark your recommendation with recommended: true, and set multiSelect when several options can apply. Most questions need words only; a preview is for the rare choice that has to be made by eye. Decide routine matters yourself.',
         askUserSchema,
         async (input, signal, directQuestion) => {
+            const previews = await previewsWithIcons(input.questions.flatMap(question => question.options));
             const normalized: QuestionEntry[] = input.questions.map(question => ({
                 id: question.id,
                 ...(question.label && { label: question.label }),
@@ -126,6 +167,7 @@ export function askUserTool({ runs, pauseQuestion, directQuestionDefault }: Tool
                         label: normalizedOption.label,
                         ...(description && { description }),
                         ...(normalizedOption.recommended && { recommended: true }),
+                        ...(option.preview?.trim() && { preview: previews.get(option) ?? option.preview }),
                     };
                 }),
             }));

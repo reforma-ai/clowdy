@@ -17,6 +17,7 @@ import type { BrowserActionRequest, BrowserContext, BrowserResult } from '@clowd
 import type { WebContents } from 'electron';
 import type { BrowserViews } from './browser';
 import type { BrowserAgentLease as Lease } from './browserAgentLease';
+import type { TabDebuggerHold } from './tabDebugger';
 
 type Phase = 'active' | 'paused' | 'handed_off';
 type Notification = Phase | 'ended';
@@ -209,10 +210,29 @@ export class BrowserAgent {
     }
 
     bind(view: BrowserViews): void {
+        view.hasAgentLease = id =>
+            [...this.#leases.values()].some(lease => lease.view === view && lease.tab === id && !lease.ended);
         view.hasBackgroundLease = id =>
             [...this.#leases.values()].some(
                 lease => lease.view === view && lease.tab === id && !lease.awaitingSelectedPage
             );
+        view.endAgentForClose = async id => {
+            for (const lease of [...this.#leases.values()]) {
+                if (lease.view !== view || lease.tab !== id) continue;
+                this.state(lease.id, 'ended');
+                this.end(lease.id);
+            }
+            const deadline = Date.now() + RESOURCE_CLEANUP_TIMEOUT_MS;
+            while (
+                Date.now() < deadline &&
+                ([...this.#leases.values()].some(lease => lease.view === view && lease.tab === id) ||
+                    [...this.#quarantined].some(
+                        lease => lease.view === view && lease.tab === id && !lease.resourceCleanupFailed
+                    ))
+            ) {
+                await new Promise(resolve => setTimeout(resolve, 20));
+            }
+        };
         view.onAgentInput = contents => {
             for (const lease of this.#leases.values())
                 if (lease.contents === contents && !lease.input) {
@@ -385,18 +405,7 @@ export class BrowserAgent {
     #finishDetach(lease: Lease): void {
         if (lease.detached) return;
         if (lease.contents.isDestroyed() && lease.inventory) void lease.inventory.dispose();
-        let attached = true;
-        try {
-            if (!lease.contents.isDestroyed() && lease.contents.debugger.isAttached()) lease.contents.debugger.detach();
-            attached = !lease.contents.isDestroyed() && lease.contents.debugger.isAttached();
-        } catch {
-            try {
-                attached = !lease.contents.isDestroyed() && lease.contents.debugger.isAttached();
-            } catch {
-                // An unknown debugger state cannot be safely reused.
-            }
-        }
-        if (attached) {
+        if (!lease.debuggerHold.release()) {
             lease.resourceCleanupFailed = true;
             this.#quarantined.add(lease);
             lease.view.agentChanged();
@@ -406,8 +415,6 @@ export class BrowserAgent {
         this.#quarantined.delete(lease);
         lease.cleanup();
         lease.snapshot.detached();
-        // The overrides of a size ended with the session that carried them: the tab takes the debugger back and sets them again.
-        lease.view.restoreEmulation?.(lease.tab);
         lease.view.agentChanged();
     }
     async #dismissOnEnd(lease: Lease): Promise<void> {
@@ -918,16 +925,9 @@ export class BrowserAgent {
             this.#otherOwnerToRelease(request.chatId, view, tab.id);
             if (request.action.tabId && tab.contents.getURL().startsWith('file:') && !previous?.local)
                 throw new Error(BROWSER_ERROR.localAttachmentRequired);
-            // A page drawn at a chosen size is carried by the tab's own debugger session. That session makes room for this lease's, and the size goes through the new one.
-            view.lendDebugger?.(tab.id);
-            try {
-                if (tab.contents.debugger.isAttached()) throw new Error(BROWSER_ERROR.debuggerUnavailable);
-                tab.contents.debugger.attach('1.3');
-            } catch (error) {
-                view.restoreEmulation?.(tab.id);
-                throw error;
-            }
-            view.restoreEmulation?.(tab.id);
+            const session = view.tabDebugger(tab.id);
+            if (!session) throw new Error(BROWSER_ERROR.debuggerUnavailable);
+            const debuggerHold: TabDebuggerHold = session.acquire('agent');
             let snapshot = this.#snapshots.get(tab.contents);
             if (!snapshot) {
                 snapshot = new BrowserSnapshot();
@@ -996,6 +996,7 @@ export class BrowserAgent {
                 cursorFault: false,
                 resourceCleanupFailed: false,
                 detaching: false,
+                debuggerHold,
             };
             const current = lease;
             current.cleanup = observeLeaseEvents(current, {

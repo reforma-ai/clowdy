@@ -16,7 +16,7 @@ import type {
  * - `empty`: this computer, and no environment saved
  * - `list`: two environments saved, this computer in use
  * - `needs-trust`: connecting to the first one waits for the host key to be trusted
- * - `connected`: working on the first one; `&notice` adds the restart notice the main process sends when the server was restarted meanwhile
+ * - `connected`: working on the first one
  * - `reconnecting`: the connection to the first one dropped two minutes ago
  * - `failed`: it failed; `&failure=<RemoteFailure>` says how (`unreachable` by default)
  *
@@ -67,8 +67,6 @@ const FAILURE_MESSAGES: Record<RemoteFailure, string> = {
     unknown: 'The connection closed unexpectedly',
 };
 
-const RESTART_NOTICE = 'The server was restarted while Clowdy was away, so the runs in progress were interrupted';
-
 const RECONNECT_REASON =
     'The connection dropped. Work on the server keeps running, and a turn in progress was interrupted';
 
@@ -85,12 +83,7 @@ function failureOf(search: string): RemoteFailure {
 }
 
 /** What the scenario's connection ends in, for the environment that was connected. */
-function outcomeOf(
-    scenario: FixtureRemoteScenario,
-    failure: RemoteFailure,
-    now: () => number,
-    notice = false
-): RemoteStatus {
+function outcomeOf(scenario: FixtureRemoteScenario, failure: RemoteFailure, now: () => number): RemoteStatus {
     switch (scenario) {
         case 'needs-trust':
             return { state: 'needs-trust', keyType: 'ssh-ed25519', fingerprint: FIXTURE_FINGERPRINT };
@@ -103,7 +96,6 @@ function outcomeOf(
                 state: 'connected',
                 serverVersion: '0.1.0',
                 protocol: 4,
-                ...(notice && { notice: RESTART_NOTICE }),
             };
     }
 }
@@ -121,7 +113,6 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
     if (!scenario) return undefined;
 
     const failure = failureOf(search);
-    const notice = new URLSearchParams(search).has('notice');
     const listeners = new Set<(state: RemoteState) => void>();
     const trusted = new Set<string>();
     let state: RemoteState = {
@@ -132,7 +123,7 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
     if (scenario !== 'empty' && scenario !== 'list') {
         state = {
             ...state,
-            statuses: { [FIXTURE_ENVIRONMENTS[0]!.id]: outcomeOf(scenario, failure, now, notice) },
+            statuses: { [FIXTURE_ENVIRONMENTS[0]!.id]: outcomeOf(scenario, failure, now) },
         };
     }
 
@@ -184,7 +175,7 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
             await pause(500);
 
             // A host that was trusted in this session does not ask again.
-            const outcome = outcomeOf(scenario, failure, now, notice);
+            const outcome = outcomeOf(scenario, failure, now);
 
             set({
                 ...state,
@@ -192,7 +183,7 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
                     ...state.statuses,
                     [id]:
                         outcome.state === 'needs-trust' && trusted.has(id)
-                            ? outcomeOf('connected', failure, now, notice)
+                            ? outcomeOf('connected', failure, now)
                             : outcome,
                 },
             });
@@ -223,7 +214,7 @@ export function fixtureRemote(search: string, now: () => number = Date.now): Fix
             await pause(500);
             set({
                 ...state,
-                statuses: { ...state.statuses, [id]: outcomeOf('connected', failure, now, notice) },
+                statuses: { ...state.statuses, [id]: outcomeOf('connected', failure, now) },
             });
         },
         onChange: listener => {

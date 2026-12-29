@@ -1,5 +1,8 @@
 import * as m from '@clowdy/i18n/messages';
 import {
+    deviceBrowserTabReplySchema,
+    deviceBrowserTabRequestSchema,
+    deviceBrowserTabsSchema,
     hostedBrowserReplySchema,
     hostedBrowserTargetReplySchema,
     INTERACTIVE_SOCKET_PATH,
@@ -19,7 +22,7 @@ import { TerminalSocket } from './terminalStream';
 import {
     type CommandInput,
     type CommunicationStatus,
-    type FeedStatus,
+    type FeedStatusListener,
     type GitCloneProgress,
     type GitHubRepositoryAccessMode,
     type GitStashDiff,
@@ -42,13 +45,16 @@ import type {
     Attachment,
     BrowserSettings,
     BrowserSiteAccess,
+    ChatCiRun,
     ChatId,
+    ChatImageOutput,
     ChatOutput,
     ChatPullRequestItem,
     ChatPullRequestLink,
     ChatReadState,
     ChatReadUpdate,
     ChatWorkspaceRemoval,
+    CiRun,
     ClowdyEvent,
     CommandResult,
     DatabaseCompactResult,
@@ -160,6 +166,8 @@ import type {
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
     WorkspaceId,
+    WorktreeNamesDocument,
+    WorktreeNamesUpdate,
 } from '@clowdy/protocol';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 
@@ -295,6 +303,50 @@ function commandErrorCodeFor(status: number, error: Record<string, unknown>): Er
     }
 }
 
+/**
+ * Space snapshots a transport reads over HTTP at once. Each takes one of the 16 requests Cloud lets an account have open on a device
+ * (`MAX_ACTOR_REQUESTS`), which the sockets and terminals of all its windows share, and a reload asks for every loaded Space together.
+ */
+export const HTTP_SNAPSHOTS_AT_ONCE = 3;
+/** A snapshot over HTTP that brings nothing for this long hangs on a dead connection. Bytes that arrive slowly are not a stall. */
+export const HTTP_SNAPSHOT_STALL_MS = 30_000;
+
+/** Runs up to `limit` jobs at once, the others in the order they came. */
+function takeTurns(limit: number): <T>(job: () => Promise<T>) => Promise<T> {
+    const waiting: Array<() => void> = [];
+    let running = 0;
+    return async job => {
+        // A job that ends hands its place to the next one, so `running` stays as it is then.
+        if (running >= limit) await new Promise<void>(resolve => waiting.push(resolve));
+        else running++;
+        try {
+            return await job();
+        } finally {
+            const next = waiting.shift();
+            if (next) next();
+            else running--;
+        }
+    };
+}
+
+/** Its `signal` aborts once a wait between `begin` and `end` takes longer than `ms`. */
+function stallGuard(ms: number): { signal: AbortSignal; begin: () => void; end: () => void } {
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const end = () => clearTimeout(timer);
+    return {
+        signal: controller.signal,
+        begin: () => {
+            end();
+            timer = setTimeout(
+                () => controller.abort(new TransportError('The answer of the daemon stopped arriving', 504)),
+                ms
+            );
+        },
+        end,
+    };
+}
+
 /** Track only pending reads. A slow consumer is not a stalled connection. */
 export function monitorBody(
     response: Response,
@@ -401,7 +453,8 @@ export class HttpTransport implements Transport {
     readonly #watchTimers = new Map<symbol, ReturnType<typeof setTimeout>>();
     /** The bodies of the shared reads under way, by route (`#shared`). */
     readonly #underWay = new Map<string, { answer: Promise<unknown>; taken: boolean }>();
-    #omitTasksSupported = true;
+    #snapshotQuerySupported = true;
+    readonly #snapshotTurn = takeTurns(HTTP_SNAPSHOTS_AT_ONCE);
     readonly #foreground: InteractiveSocket;
     readonly #background: InteractiveSocket;
     readonly #files = new Set<WeakRef<HttpFileSystem>>();
@@ -434,6 +487,9 @@ export class HttpTransport implements Transport {
                 ...this.#channel,
                 capabilities: {
                     ...this.#channel.capabilities,
+                    deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
+                        operation => workspaceOperations.includes(operation)
+                    ),
                     hostedBrowserStream: workspaceOperations.includes('hosted-browser-stream'),
                     hostedBrowserTargets:
                         workspaceOperations.includes('hosted-browser-target') &&
@@ -576,6 +632,8 @@ export class HttpTransport implements Transport {
             signal?: AbortSignal;
             headers?: Record<string, string>;
             httpOnly?: boolean;
+            /** Over HTTP, gives up once nothing arrived for this long. */
+            stallMs?: number;
         } = {}
     ): Promise<{ status: number; body: unknown }> {
         if (method !== 'GET') this.#underWay.clear();
@@ -585,6 +643,9 @@ export class HttpTransport implements Transport {
         const socket = gitRead || lane === 'background' ? this.#background : this.#foreground;
         const serialized = options.body === undefined ? undefined : JSON.stringify(options.body);
         const http = async () => {
+            const stall = options.stallMs === undefined ? undefined : stallGuard(options.stallMs);
+            const signal = stall?.signal ?? options.signal;
+            stall?.begin();
             const response = await this.#fetch(this.#base + path, {
                 ...(method !== 'GET' && { method }),
                 headers: {
@@ -592,9 +653,10 @@ export class HttpTransport implements Transport {
                     ...(serialized !== undefined && { 'content-type': 'application/json' }),
                 },
                 ...(serialized !== undefined && { body: serialized }),
-                ...(options.signal && { signal: options.signal }),
-            });
-            const decoded = this.#body(response).json();
+                ...(signal && { signal }),
+            }).finally(stall?.end);
+            const body = this.#body(response);
+            const decoded = (stall ? monitorBody(body, stall.begin, stall.end) : body).json();
             const tolerant =
                 response.status >= 400 ||
                 response.status === 204 ||
@@ -681,6 +743,9 @@ export class HttpTransport implements Transport {
             body?: unknown;
             signal?: AbortSignal;
             headers?: Record<string, string>;
+            httpOnly?: boolean;
+            /** Over HTTP, gives up once nothing arrived for this long. */
+            stallMs?: number;
         } = {}
     ): Promise<T> {
         const answer = await this.#answer(method, path, options);
@@ -808,6 +873,9 @@ export class HttpTransport implements Transport {
             ...this.#channel,
             capabilities: {
                 ...this.#channel.capabilities,
+                deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
+                    operation => workspaceOperations?.includes(operation)
+                ),
                 hostedBrowserStream: workspaceOperations?.includes('hosted-browser-stream') ?? false,
                 hostedBrowserTargets:
                     !!workspaceOperations?.includes('hosted-browser-target') &&
@@ -816,7 +884,7 @@ export class HttpTransport implements Transport {
         };
         // A refresh must never share a read that belonged to the previous daemon address.
         this.#underWay.clear();
-        this.#omitTasksSupported = true;
+        this.#snapshotQuerySupported = true;
         this.#foreground.reset();
         this.#background.reset();
     }
@@ -824,13 +892,11 @@ export class HttpTransport implements Transport {
     /** Updates the bearer token without changing the target URL (e.g. a refreshed browser session token). */
     setToken(token: string): void {
         if (this.#token === token) return;
-        this.#hostedGeneration++;
-        for (const reference of this.#hosted) reference.deref()?.setToken();
         this.#token = token;
         this.#headers = headersFor(token, this.#channel);
         this.#underWay.clear();
-        this.#omitTasksSupported = true;
-        // Keep already-open sockets connected; only revive sockets that stopped after a 401 refusal.
+        this.#snapshotQuerySupported = true;
+        // Keep already-open sockets and streamed pages connected; only revive sockets that stopped after a 401 refusal.
         this.#foreground.reviveAuth();
         this.#background.reviveAuth();
         this.#visitSockets('setToken');
@@ -858,6 +924,10 @@ export class HttpTransport implements Transport {
         this.#foreground.wake();
         this.#background.wake();
         this.#visitSockets('wake');
+    }
+
+    get feedStopped(): boolean {
+        return this.#background.stopped;
     }
 
     #visitSockets(action: 'wake' | 'setToken' | 'close'): void {
@@ -1354,6 +1424,14 @@ export class HttpTransport implements Transport {
         return this.#read(`${ROUTES.projectGitPullRequestTitle(projectId)}?url=${encodeURIComponent(url)}`);
     }
 
+    getPullRequestCi(projectId: ProjectId, url: string): Promise<{ ci?: CiRun }> {
+        return this.#read(`${ROUTES.projectGitPullRequestCi(projectId)}?url=${encodeURIComponent(url)}`);
+    }
+
+    async rerunPullRequestCi(projectId: ProjectId, url: string): Promise<void> {
+        await this.#rpc('POST', ROUTES.projectGitPullRequestCiRerun(projectId), { body: { url } });
+    }
+
     getGitBranchPullRequests(
         projectId: ProjectId,
         folderId: FolderId,
@@ -1393,7 +1471,10 @@ export class HttpTransport implements Transport {
         return this.#rpc('DELETE', route);
     }
 
-    getChatOutputs(projectId: ProjectId, chatId: ChatId): Promise<{ outputs: ChatOutput[] }> {
+    getChatOutputs(
+        projectId: ProjectId,
+        chatId: ChatId
+    ): Promise<{ outputs: ChatOutput[]; images?: ChatImageOutput[] }> {
         return this.#get(ROUTES.projectChatOutputs(projectId, chatId));
     }
 
@@ -1404,22 +1485,45 @@ export class HttpTransport implements Transport {
         );
     }
 
+    getChatCi(projectId: ProjectId, chatId: ChatId): Promise<{ runs: ChatCiRun[] }> {
+        return this.#get(ROUTES.projectChatCi(projectId, chatId));
+    }
+
+    async rerunChatCi(projectId: ProjectId, chatId: ChatId, id: string): Promise<void> {
+        await this.#rpc('POST', ROUTES.projectChatCiRerun(projectId, chatId), { body: { id } });
+    }
+
     getChatWorkspaceRemoval(chatId: ChatId): Promise<ChatWorkspaceRemoval> {
         return this.#get(ROUTES.chatWorkspace(chatId));
     }
 
     async getProjectSnapshot(projectId: ProjectId, query?: ProjectSnapshotQuery): Promise<ProjectSnapshot> {
         const route = ROUTES.projectSnapshot(projectId);
-        if (!query?.omitTasks || !this.#omitTasksSupported) return this.#shared(route);
+        // The one answer that grows with a device's whole history: Cloud compresses it over HTTP, and on the socket it would hold back the feed and the
+        // answers that show the connection lives.
+        const read = (path: string): Promise<ProjectSnapshot> =>
+            this.#channel.kind === 'cloud-web'
+                ? this.#shared(path, () =>
+                      this.#snapshotTurn(() =>
+                          this.#rpc('GET', path, { httpOnly: true, stallMs: HTTP_SNAPSHOT_STALL_MS })
+                      )
+                  )
+                : this.#shared(path);
+        const params = Object.entries(query ?? {}).flatMap(([name, value]) => (value ? [`${name}=1`] : []));
+        if (params.length === 0 || !this.#snapshotQuerySupported) return read(route);
         try {
-            return await this.#shared(`${route}?omitTasks=1`);
+            return await read(`${route}?${params.join('&')}`);
         } catch (error) {
             if (isUnknownRequest(error)) {
-                this.#omitTasksSupported = false;
-                return this.#shared(route);
+                this.#snapshotQuerySupported = false;
+                return read(route);
             }
             throw error;
         }
+    }
+
+    getChildResults(runId: RunId): Promise<Record<RunId, string>> {
+        return this.#get(ROUTES.runChildResults(runId));
     }
 
     getPromptSuggestion(runId: string): Promise<RunPromptSuggestion | null> {
@@ -1756,6 +1860,22 @@ export class HttpTransport implements Transport {
         );
     }
 
+    async getDeviceBrowserTabs(projectId: ProjectId, signal?: AbortSignal) {
+        if (!this.capabilities.deviceBrowserTabs) throw new Error('Device browser tabs are not advertised');
+        return deviceBrowserTabsSchema.parse(await this.#get(ROUTES.deviceBrowserTabs(projectId), undefined, signal));
+    }
+
+    async deviceBrowserTab(
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').DeviceBrowserTabRequest,
+        signal?: AbortSignal
+    ) {
+        if (!this.capabilities.deviceBrowserTabs) throw new Error('Device browser tabs are not advertised');
+        return deviceBrowserTabReplySchema.parse(
+            await this.#write(ROUTES.deviceBrowserTabs(projectId), deviceBrowserTabRequestSchema.parse(request), signal)
+        );
+    }
+
     async hostedBrowser(
         projectId: ProjectId,
         request: import('@clowdy/protocol').HostedBrowserRequest,
@@ -1895,6 +2015,10 @@ export class HttpTransport implements Transport {
     async saveProjectUiOrder(projectId: ProjectId, order: ProjectUiOrderInput): Promise<ProjectUiOrder> {
         const route = ROUTES.projectUiOrder(projectId);
         return this.#rpc('PUT', route, { body: order });
+    }
+
+    async saveProjectWorktreeNames(projectId: ProjectId, update: WorktreeNamesUpdate): Promise<WorktreeNamesDocument> {
+        return this.#rpc('PUT', ROUTES.projectWorktreeNames(projectId), { body: update });
     }
 
     getDatabaseInfo: Transport['getDatabaseInfo'] = this.#endpoint('getDatabaseInfo');
@@ -2074,11 +2198,7 @@ export class HttpTransport implements Transport {
         throw failure;
     }
 
-    subscribe(
-        cursor: number,
-        onEvent: (event: ClowdyEvent) => void,
-        onStatus: (status: FeedStatus) => void
-    ): () => void {
+    subscribe(cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: FeedStatusListener): () => void {
         return this.#background.subscribe(cursor, onEvent, onStatus);
     }
 
@@ -2095,10 +2215,10 @@ export class HttpTransport implements Transport {
     }
 
     /** Share in-flight reads, giving each caller its own mutable decoded copy. The copy is only made for the second caller on: a big answer takes longer to copy than to parse. */
-    #shared<T>(route: string): Promise<T> {
+    #shared<T>(route: string, request = () => this.#rpc<unknown>('GET', route)): Promise<T> {
         let read = this.#underWay.get(route);
         if (!read) {
-            const pending = { answer: this.#rpc<unknown>('GET', route), taken: false };
+            const pending = { answer: request(), taken: false };
             read = pending;
             this.#underWay.set(route, pending);
             const forget = () => {

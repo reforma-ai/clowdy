@@ -2,6 +2,7 @@ import type { Command, CommandType, Project } from '@clowdy/protocol';
 import type { ActorContext } from '../actor';
 import type { AttachmentsService } from '../attachments/service';
 import type { BrowserBroker } from '../browser/broker';
+import type { DesktopTabs } from '../browser/desktop-tabs';
 import type { HostedBrowser } from '../browser/hosted';
 import type { HostedExecutions } from '../browser/hostedExecution';
 import type { HostedBrowserTargets } from '../browser/hostedTargets';
@@ -21,6 +22,7 @@ import type { CommitMessages } from '../git/message';
 import type { GitPublish as NativeGitPublish } from '../git/nativePublish';
 import type { GitPublish } from '../git/publish';
 import type { PullRequests } from '../git/pullRequest';
+import type { PullRequestCi } from '../git/pullRequestCi';
 import type { GitRemote } from '../git/remote';
 import type { SshKeyService } from '../git/sshKey';
 import type { GitSwitch } from '../git/switch';
@@ -36,6 +38,7 @@ import type { ModelCatalog } from '../providers/models';
 import type { ProvidersService } from '../providers/service';
 import type { ArchiveRetentionService } from '../retention';
 import type { Autopilot } from '../runs/autopilot';
+import type { CiRuns } from '../runs/ciRuns';
 import type { RunDriver } from '../runs/driver';
 import type { PrTriageService } from '../runs/prTriage';
 import type { ChatQueue } from '../runs/queue';
@@ -61,6 +64,7 @@ export interface Services {
     /** Caller identity for actor-scoped queries, command ownership, and command idempotency caching. */
     actor?: ActorContext;
     browser: BrowserBroker;
+    desktopTabs?: DesktopTabs;
     hostedExecutions?: HostedExecutions;
     remoteBrowserTurns?: RemoteBrowserTurns;
     /** Request-scoped authority for the exact direct command that presented a Cloud reservation. */
@@ -83,6 +87,10 @@ export interface Services {
     queue: ChatQueue;
     /** The nudge to an Autopilot orchestrator that stopped with its tasks still open; the person's messages reset its count. */
     autopilot: Autopilot;
+    /** Follows the CI of chats and tells their agents how it ended. */
+    ciRuns: CiRuns;
+    /** Reads and keeps the CI of pull requests, for the chats, the rows and the triage alike. */
+    pullRequestCi: PullRequestCi;
     /** Background PR triage poller for chat-linked PRs under Autopilot delivery. */
     prTriage: PrTriageService;
     /** Threads: chats an agent of another chat starts and drives with its `thread_*` tools. */

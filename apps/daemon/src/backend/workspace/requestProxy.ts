@@ -11,6 +11,7 @@ import {
 } from '@clowdy/protocol';
 
 import { BackendError } from '../errors';
+import { acceptsGzip } from '../http/guards';
 import {
     authorizeTunnelWorkspace,
     TUNNEL_VALIDATION_CACHE_MS,
@@ -71,6 +72,17 @@ interface PendingRequest {
     resolve: (response: Response) => void;
     reject: (error: unknown) => void;
     timer: ReturnType<typeof setTimeout>;
+}
+
+/** A device sends its JSON as it is, and a Space with thousands of chats is megabytes of it to a phone. */
+function compressed(request: Request, answer: Response): Response {
+    if (!answer.body || !answer.headers.get('content-type')?.startsWith('application/json') || !acceptsGzip(request))
+        return answer;
+    const headers = new Headers(answer.headers);
+    headers.set('content-encoding', 'gzip');
+    headers.append('vary', 'Accept-Encoding');
+    const gzip = new CompressionStream('gzip') as ReadableWritablePair<Uint8Array, Uint8Array>;
+    return new Response(answer.body.pipeThrough(gzip), { status: answer.status, headers });
 }
 
 /**
@@ -361,7 +373,8 @@ export class TunnelRequestProxy {
         const idleSeconds = Math.max(60, Math.ceil((spec.deadlineMs + DEADLINE_MARGIN_MS) / 1000) + 10);
         keepOpen(isStream || idleSeconds > MAX_IDLE_SECONDS ? 0 : idleSeconds);
         const answer = await response;
-        if (route.operation !== 'health' || !answer.ok) return answer;
+        if (isStream) return answer;
+        if (route.operation !== 'health' || !answer.ok) return compressed(request, answer);
 
         const health = await readCapped(answer.body, 16 * 1024, request.signal);
         if (typeof health === 'string')

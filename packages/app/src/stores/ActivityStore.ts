@@ -74,6 +74,7 @@ interface ActivityContext {
     projectState: (projectId: ProjectId) => ProjectState | undefined;
     uiProjectId?: (projectId: ProjectId) => ProjectId;
     connected: (daemonId?: string) => boolean;
+    loading?: () => boolean;
     isLocalDaemon?: (daemonId?: string) => boolean;
     isRemovedDevice?: (daemonId: string) => boolean;
     syncReadState?: (daemonId: string | undefined, projectId: ProjectId, update: ChatReadUpdate) => void;
@@ -179,10 +180,9 @@ export class ActivityStore {
     }
 
     get status(): 'loading' | 'ready' | 'unavailable' {
-        if (!this.loaded && this.#sources.size === 0) return 'loading';
-        return [...this.#sources].some(([id, source]) => source.supported && this.context.connected(id))
-            ? 'ready'
-            : 'unavailable';
+        if ([...this.#sources].some(([id, source]) => source.supported && this.context.connected(id))) return 'ready';
+        if ((!this.loaded && this.#sources.size === 0) || this.context.loading?.()) return 'loading';
+        return 'unavailable';
     }
 
     chatCompletionsForDaemon(daemonId = this.primaryId): boolean {

@@ -55,6 +55,8 @@ export interface HostedStreamOptions {
     scope: string;
     /** An agent's tab to watch, instead of a page of the user's own. */
     target?: HostedBrowserTarget;
+    /** A session attached to an app tab, released when the viewer leaves. */
+    deviceAttachment?: boolean;
     place?: PlaceRef;
     events: HostedViewerEvents;
 }
@@ -107,10 +109,13 @@ export class HostedStreamViewer implements HostedViewer {
     #commandId?: number;
     #area?: Size;
     #resizing?: Size;
+    #requestedArea?: Size;
 
     constructor(options: HostedStreamOptions) {
         this.#options = options;
-        const session = options.target ?? retainedHostedSession(options.transport, options.scope);
+        const session =
+            options.target ??
+            (options.deviceAttachment ? undefined : retainedHostedSession(options.transport, options.scope));
         this.#sessionId = session?.sessionId ?? crypto.randomUUID();
         this.#url = session?.url ?? '';
         if (session) this.#attach();
@@ -152,7 +157,9 @@ export class HostedStreamViewer implements HostedViewer {
                 if (target.sessionId !== sessionId) throw new Error('Browser target changed');
                 await transport.selectHostedBrowserTarget(projectId, { sessionId, tabId: target.tabId, place }, signal);
             }
-            if (this.#live && connection === this.#connection) this.#attach();
+            if (connection !== this.#connection) return;
+            if (this.#live) this.#attach();
+            else this.#fail(new Error('Browser connection changed'));
         } catch (error) {
             if (connection === this.#connection) this.#fail(error);
         }
@@ -194,6 +201,7 @@ export class HostedStreamViewer implements HostedViewer {
         this.#command = undefined;
         this.#commandId = undefined;
         this.#resizing = undefined;
+        this.#requestedArea = undefined;
     }
 
     surface(image: HTMLImageElement | null): void {
@@ -225,6 +233,8 @@ export class HostedStreamViewer implements HostedViewer {
         }
         this.#report({ url: frame.url, favicon: this.#favicon, controls: frame.controls });
         this.#paint();
+        // An address given before the first picture waits for it, and the panel shows no picture until the address is open.
+        if (this.#command) this.#flush();
     }
 
     #report(page: HostedPageInfo): void {
@@ -312,6 +322,7 @@ export class HostedStreamViewer implements HostedViewer {
     /** The page still has another size than the panel, unless the user chose its size. */
     #needsSize(): boolean {
         if (!this.#area || !this.#displayed || this.#displayed.controls.viewport) return false;
+        if (this.#options.deviceAttachment && sameSize(this.#requestedArea, this.#area)) return false;
         const { crop } = this.#displayed;
         return Math.abs(crop.width - this.#area.width) > 1 || Math.abs(crop.height - this.#area.height) > 1;
     }
@@ -417,6 +428,7 @@ export class HostedStreamViewer implements HostedViewer {
         if (!this.#connected || !this.#stream || !this.#live || this.#draining || this.#commandId !== undefined) return;
         if (this.#outstanding >= MAX_OUTSTANDING) return;
         const resize = this.#needsSize() && !sameSize(this.#resizing, this.#area);
+        if (resize) this.#requestedArea = this.#area;
         if (this.#command || resize) {
             // Another command can come after the resize, but the size the user picks replaces it.
             const command: HostedPageCommand =
@@ -480,7 +492,7 @@ export class HostedStreamViewer implements HostedViewer {
     detach(): void {
         if (this.#abort.signal.aborted) return;
         const { transport, scope, target } = this.#options;
-        const keep = this.#live && this.#established && !target;
+        const keep = this.#live && this.#established && !target && !this.#options.deviceAttachment;
         this.#leave();
         if (!keep) return;
         const sessions = retained.get(transport) ?? new Map<string, RetainedSession>();

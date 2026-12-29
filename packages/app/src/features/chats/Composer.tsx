@@ -10,6 +10,7 @@ import {
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Clip, CollapseAll, ExpandAll, SignIn } from '@clowdy/icons/14';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import {
     chatModeForAutopilotLevel,
     rebindNewChatDraftKey,
@@ -97,6 +98,7 @@ import {
     withQuoteLast,
     withTextFirst,
 } from './composerDrafts';
+import { useReportComposerEngine } from './composerEngine';
 import {
     type DraftFile,
     draftImageGallery,
@@ -473,7 +475,7 @@ export function Composer({
     useLayoutEffect(() => {
         const returningFromQuestion = !hidden && hiddenDraftKey.current === key;
         hiddenDraftKey.current = hidden ? key : undefined;
-        if (!returningFromQuestion || draftLocked) return;
+        if (!returningFromQuestion || draftLocked || usesScreenKeyboard()) return;
 
         const active = box.current?.ownerDocument.activeElement;
         if (active && active !== active.ownerDocument.body && !active.closest('[inert], :disabled')) return;
@@ -526,6 +528,13 @@ export function Composer({
         initialModel: start?.initialModel,
         onModelPick: start?.onModelPick,
     });
+    useReportComposerEngine(
+        // The window knows a new chat by the space in its sidebar, whose ID on another device is a different one.
+        editMode || simplified
+            ? undefined
+            : (chat?.id ?? newChatDraftKey(start?.draftScopeProjectId ?? start?.projectId)),
+        model.choice?.engine
+    );
     const attach = useComposerFiles(
         key,
         deviceReady ? (chat?.projectId ?? start?.projectId) : undefined,
@@ -1901,7 +1910,8 @@ export function Composer({
                                 triggers={triggers}
                                 renderMention={MentionChip}
                                 serializeMention={serializeMention}
-                                autoFocus={!hidden && !draftLocked}
+                                // A chat that opens is to be read first: the focus would bring a keyboard on the screen up over it. An edit was asked for.
+                                autoFocus={!hidden && !draftLocked && (Boolean(editMode) || !usesScreenKeyboard())}
                                 revealSelection={collapsed}
                                 className={styles.field}
                                 minHeight={minLines ? minLines * LINE_HEIGHT : undefined}

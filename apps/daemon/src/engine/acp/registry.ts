@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join } from 'node:path';
 import {
     COMMIT_MESSAGE_SETTING_ID,
     DEFAULT_GLOBAL_PERMISSION,
+    DEFAULT_IMAGE_GENERATION,
     followedPreset,
     GLOBAL_PERMISSION_PRESETS,
     PERMISSION_PRESET_NAMES,
@@ -27,6 +28,7 @@ import type {
     AgentSetting,
     CommitMessageProvider,
     GlobalPermissionPresetId,
+    ImageGenerationChoice,
     PermissionPresetId,
 } from '@clowdy/protocol';
 import type { NodeChoice } from '../../providers/node-runtime';
@@ -73,6 +75,7 @@ export interface ResolvedAgent {
     roleContext?: AgentSpec['roleContext'];
     /** `AgentSpec.systemPromptMeta`: the `_meta` of the session requests that carries the system prompt, for an agent that takes it there. */
     systemPromptMeta?: AgentSpec['systemPromptMeta'];
+    withoutQuestionTool?: AgentSpec['withoutQuestionTool'];
     /** `AgentSpec.systemPromptEnv`: how the system prompt reaches an agent through the environment it starts with. */
     systemPromptEnv?: AgentSpec['systemPromptEnv'];
     /** The `_meta` of the client capabilities in `initialize` (see `AgentSpec.clientMeta`). */
@@ -82,6 +85,8 @@ export interface ResolvedAgent {
     /** `AgentSpec.resumeModelConfigId`: a confirmed model selection fallback for an otherwise opaque resumed session. */
     resumeModelConfigId?: string;
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
+    /** `AgentSpec.nativeImages`: the calls of the agent's own image tool and where their images are. */
+    nativeImages?: AgentSpec['nativeImages'];
     cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
     /** The message that makes the agent compact its conversation (`AgentSpec.compact`). */
     compact?: string;
@@ -101,6 +106,8 @@ interface Stored {
     shared?: Partial<Record<'subagents' | 'nativeWorkflows' | 'promptSuggestions', boolean>>;
     /** The provider the person chose to write the title of a chat whose agent gives none; absent for the first words of the message. */
     chatTitleProvider?: string;
+    /** Who generates images for the agents that cannot; absent for the default (`DEFAULT_IMAGE_GENERATION`). */
+    imageGeneration?: ImageGenerationChoice;
     /** What every agent without a choice of its own runs on (Settings > Chat); absent for Full access. */
     permission?: GlobalPermissionPresetId;
 }
@@ -528,6 +535,47 @@ export class AgentRegistry {
         });
     }
 
+    /** The providers that can generate an image for another agent, in the automatic order (`ImageCapability.priority`). */
+    imageProviders(): Provider[] {
+        return this.providers
+            .filter(provider => provider.images)
+            .sort((a, b) => a.images!.priority - b.images!.priority);
+    }
+
+    /** Whether the agent has an image tool of its own (`AgentSpec.ownImages`). */
+    hasOwnImages(id: string): boolean {
+        return this.spec(id)?.ownImages === true;
+    }
+
+    /** What the agent is told of its image sub-agent where native sub-agents are off (`NativeImageAdapter.subagentNote`). */
+    imageSubagentNote(id: string): string | undefined {
+        return this.spec(id)?.nativeImages?.subagentNote;
+    }
+
+    /** Who generates images for the agents that cannot. A stored provider that no longer can stays the choice, which the app shows as unavailable: a prompt never goes to one the person did not choose. */
+    imageGeneration(): ImageGenerationChoice {
+        return this.stored.imageGeneration ?? DEFAULT_IMAGE_GENERATION;
+    }
+
+    /** Saves the one choice in `agents.json`, which a restart keeps. */
+    setImageGeneration(choice: ImageGenerationChoice): void {
+        const named =
+            choice.mode === 'off' ? [] : [choice.mode === 'provider' ? choice.provider : null, choice.fallback];
+
+        for (const id of named) {
+            if (id !== null && !this.imageProviders().some(provider => provider.spec.id === id))
+                throw new AgentRegistryError('invalid', 'The selected agent cannot generate images');
+        }
+
+        if (choice.mode === 'provider' && choice.fallback === choice.provider)
+            throw new AgentRegistryError('invalid', 'The fallback must be another agent');
+
+        this.change(() => {
+            if (choice.mode === 'automatic' && choice.fallback === null) delete this.stored.imageGeneration;
+            else this.stored.imageGeneration = choice;
+        });
+    }
+
     /** Provider declarations for services that execute and inspect these same agents. */
     providerDeclarations(): readonly Provider[] {
         return this.providers;
@@ -764,11 +812,13 @@ export class AgentRegistry {
             ...(spec.denyNativeTools && { denyNativeTools: spec.denyNativeTools }),
             ...(spec.roleContext && { roleContext: spec.roleContext }),
             ...(spec.systemPromptMeta && { systemPromptMeta: spec.systemPromptMeta }),
+            ...(spec.withoutQuestionTool && { withoutQuestionTool: spec.withoutQuestionTool }),
             ...(spec.systemPromptEnv && { systemPromptEnv: spec.systemPromptEnv }),
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
             ...(spec.strictModelSelection && { strictModelSelection: true }),
             ...(spec.resumeModelConfigId && { resumeModelConfigId: spec.resumeModelConfigId }),
             ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
+            ...(spec.nativeImages && { nativeImages: spec.nativeImages }),
             ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
             ...(spec.compact && { compact: spec.compact }),
             ...(spec.fork && { fork: true }),
@@ -881,6 +931,12 @@ export class AgentRegistry {
                 chatTitles: {
                     selected: this.chatTitleProvider() === entry.id,
                     ...(provider.ownModel && { ownModel: true as const }),
+                },
+            }),
+            ...(provider?.images && {
+                imageGeneration: {
+                    ...(provider.images.edits && { edits: true as const }),
+                    choice: this.imageGeneration(),
                 },
             }),
             ...(provider?.textNote && { textNote: provider.textNote }),
@@ -1089,9 +1145,25 @@ function parseStored(data: unknown, specs: readonly AgentSpec[]): Stored {
         ...(shared && { shared }),
         ...(typeof record.chatTitleProvider === 'string' &&
             AGENT_ID.test(record.chatTitleProvider) && { chatTitleProvider: record.chatTitleProvider }),
+        ...storedImageGeneration(record.imageGeneration),
         ...(isGlobalPreset(record.permission) &&
             record.permission !== DEFAULT_GLOBAL_PERMISSION && { permission: record.permission }),
     };
+}
+
+/** The choice of `agents.setImageGeneration` as the file holds it; one that is not a choice is left out, which is the default. */
+function storedImageGeneration(value: unknown): Pick<Stored, 'imageGeneration'> {
+    if (!isRecord(value)) return {};
+    if (value.mode === 'off') return { imageGeneration: { mode: 'off' } };
+
+    const id = (name: unknown) => (typeof name === 'string' && AGENT_ID.test(name) ? name : null);
+    const fallback = id(value.fallback);
+    const provider = id(value.provider);
+
+    if (value.mode === 'provider' && provider !== null)
+        return { imageGeneration: { mode: 'provider', provider, fallback: fallback === provider ? null : fallback } };
+
+    return value.mode === 'automatic' ? { imageGeneration: { mode: 'automatic', fallback } } : {};
 }
 
 const settingValue = (setting: AgentSettingSpec, override: AgentOverride): boolean =>

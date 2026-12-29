@@ -40,6 +40,7 @@ export function ComposerBannerList({
     header,
     interactive = true,
     onAction,
+    renderEmptyState,
     children,
     onDragStart,
     listRef,
@@ -48,6 +49,7 @@ export function ComposerBannerList({
     header?: ReactNode;
     interactive?: boolean;
     onAction?: (id: string) => void;
+    renderEmptyState?: () => ReactNode;
     children: ReactNode;
     onDragStart?: (event: DragEvent<HTMLDivElement>) => void;
     listRef?: React.RefObject<HTMLDivElement | null>;
@@ -61,6 +63,7 @@ export function ComposerBannerList({
                 interactive={interactive}
                 className={styles.list}
                 onAction={onAction ? key => onAction(String(key)) : undefined}
+                renderEmptyState={renderEmptyState}
             >
                 {children}
             </GridList>
@@ -70,7 +73,7 @@ export function ComposerBannerList({
     if (variant === 'popover')
         return (
             <CollapsibleMotionContent>
-                <div className={styles.listRows}>
+                <div className={styles.listRows} data-variant={variant}>
                     {header && <div className={styles.listNote}>{header}</div>}
                     {list}
                 </div>

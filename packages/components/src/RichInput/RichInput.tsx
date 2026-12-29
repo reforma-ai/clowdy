@@ -1,4 +1,5 @@
 import * as m from '@clowdy/i18n/messages';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { observer } from 'mobx-react-lite';
 
 ('use client');
@@ -447,7 +448,8 @@ export const RichInput = observer(function RichInput({
     };
 
     bridge.triggers = triggers;
-    bridge.submitOnEnter = submitOnEnter;
+    // A keyboard on the screen has no Shift+Enter for a new line, so its Enter is one, and a button sends.
+    bridge.submitOnEnter = submitOnEnter && !usesScreenKeyboard();
     bridge.placeholder = placeholder;
     bridge.suggestion = disabled ? undefined : suggestion;
     bridge.onChange = onChange;

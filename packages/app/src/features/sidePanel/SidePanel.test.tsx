@@ -1087,7 +1087,8 @@ describe('the Changes item of the rail', () => {
         const tip = await tooltipText();
 
         expect(tip.startsWith('Changes')).toBe(true);
-        expect(tip).toMatch(/Draft PR #\d+, checks are running2 commits to push3 uncommitted files$/);
+        // The branch has commits to push too, but updating it from its base comes first.
+        expect(tip).toMatch(/Draft PR #\d+, checks are running1 commit to merge from main3 uncommitted files$/);
     });
 
     it('says the pull request that merged, and the commits to merge from the base, in its tooltip', async () => {

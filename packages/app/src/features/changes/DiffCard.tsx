@@ -32,12 +32,14 @@ function Body({
     body,
     file,
     onRetry,
+    onDrawn,
     wrap,
     extensions,
 }: {
     body: CardBody;
     file: GitChangedFile;
     onRetry: () => void;
+    onDrawn: () => void;
     wrap: boolean;
     extensions?: ReturnType<typeof useAddToChat>;
 }) {
@@ -70,6 +72,7 @@ function Body({
                     extensions={extensions}
                     estimatedLines={estimatedLines(file)}
                     wrap={wrap}
+                    onDrawn={onDrawn}
                 />
             );
     }
@@ -108,6 +111,8 @@ export function DiffCard({
     const { near, known, height } = useNearViewport(element);
     // Whether the focus is in the card: a card is not emptied under a focused control, which would drop the focus to the page.
     const [focused, setFocused] = useState(false);
+    // Whether the diff stands since the card was last built: until then the card holds the height it had.
+    const [drawn, setDrawn] = useState(false);
     const contextMenu = useContextMenu();
     // An eager card is built before the scroller has said where it is; its texts still wait for that.
     const built = near || focused || (eager && !known);
@@ -131,6 +136,7 @@ export function DiffCard({
 
     useEffect(() => {
         if (built) builtOpen.current = open;
+        else setDrawn(false);
     }, [built, open]);
 
     const renamedFrom =
@@ -141,9 +147,18 @@ export function DiffCard({
     const gone = file.kind === 'deleted';
     // An empty card is the size it had when it went far, while it is as open as it was then, or the size it will likely take.
     const kept = height !== undefined && builtOpen.current === open ? height : undefined;
-    const box = built
-        ? undefined
-        : ((kept === undefined ? { '--diff-lines': estimatedLines(file) } : { height: kept }) as CSSProperties);
+    const body = cardBody(file, entry, previous);
+    // A card that comes back is no shorter than it was until its diff is drawn again: at the size of a guess, it would pull what is on screen after it.
+    const waiting = open && !drawn && (body.kind === 'loading' || body.kind === 'diff');
+    const box = (
+        built
+            ? waiting && kept !== undefined
+                ? { minHeight: kept }
+                : undefined
+            : kept === undefined
+              ? { '--diff-lines': estimatedLines(file) }
+              : { height: kept }
+    ) as CSSProperties | undefined;
 
     // The card is one element whether it is built or empty, so the scroller's anchoring keeps a card on screen in its place while the cards around it change their height.
     return (
@@ -222,6 +237,7 @@ export function DiffCard({
                         <Separator orientation="vertical" spacing={0} className={styles.divider} aria-hidden="true" />
                         <Checkbox
                             size="sm"
+                            color="contrast"
                             className={styles.viewed}
                             isSelected={viewed}
                             isDisabled={model.readonlyTarget && !model.viewedWritable}
@@ -241,10 +257,11 @@ export function DiffCard({
                     {open && (
                         <div className={styles.body}>
                             <CardBody
-                                body={cardBody(file, entry, previous)}
+                                body={body}
                                 file={file}
                                 wrap={model.wrapLines}
                                 onRetry={() => model.sides.retry(request)}
+                                onDrawn={() => setDrawn(true)}
                             />
                         </div>
                     )}

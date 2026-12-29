@@ -28,6 +28,17 @@ export function clowdyCommand(name: string, input: unknown): ClowdyCommand | und
     return { group, operation, args, externalInput: args.some(arg => /^--[^=]+-file(?:=|$)/.test(arg)) };
 }
 
+/** True when a shell tool call runs `clowdy image generate` (excluding `--help`), whose own `image_generation` card renders in the stream. */
+export function isImageGenerateCommand(name: string, input: unknown): boolean {
+    const command = clowdyCommand(name, input);
+    return (
+        command?.group === 'image' &&
+        command.operation === 'generate' &&
+        !command.args.includes('--help') &&
+        !command.args.includes('-h')
+    );
+}
+
 /** The body of the one quoted heredoc a command string ends with (`<<'EOF'` … `EOF`), as the command read it. */
 function heredocOf(command: string | readonly string[] | undefined): string | undefined {
     if (typeof command !== 'string' || !command.includes('\n')) return undefined;

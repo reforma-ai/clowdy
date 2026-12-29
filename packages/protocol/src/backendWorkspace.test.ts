@@ -72,6 +72,42 @@ describe('workspace route boundary', () => {
         }
     });
 
+    test('admits owner-only desktop browser tab routes and refuses local app socket or invalid bodies', () => {
+        const sessionId = 'a8db1f5c-94a2-49c7-a2c0-b2b6d29cc9a5';
+        const route = '/v1/projects/prj_1/browser-tabs';
+        expect(classifyBackendWorkspaceRoute('GET', route, 'http')).toMatchObject({
+            operation: 'device-browser-tabs',
+            ownerOnly: true,
+        });
+        expect(classifyBackendWorkspaceRoute('POST', route, 'http')).toMatchObject({
+            operation: 'device-browser-tab',
+            ownerOnly: true,
+        });
+        expect(classifyBackendWorkspaceRoute('GET', `${route}?extra=1`, 'http')).toBeNull();
+        expect(classifyBackendWorkspaceRoute('POST', route, 'websocket')).toBeNull();
+        for (const transport of ['http', 'sse', 'websocket'] as const) {
+            expect(classifyBackendWorkspaceRoute('GET', '/v1/browser/tabs', transport)).toBeNull();
+        }
+        for (const valid of [
+            { action: 'attach', sessionId, tabId: 'tab_1' },
+            { action: 'open', sessionId, url: 'https://example.test/page' },
+            { action: 'close', tabId: 'tab_1' },
+        ]) {
+            expect(
+                JSON.parse(parseBackendWorkspaceBody('device-browser-tab', JSON.stringify(valid)) ?? 'null')
+            ).toEqual(valid);
+        }
+        for (const bad of [
+            { action: 'open', sessionId, url: 'file:///tmp/secret.html' },
+            { action: 'open', sessionId, url: 'https://user:pass@example.test/' },
+            { action: 'attach', sessionId: 'not-a-uuid', tabId: 'tab_1' },
+            { action: 'close', tabId: 'tab_1', extra: true },
+            { action: 'detach', tabId: 'tab_1' },
+        ]) {
+            expect(parseBackendWorkspaceBody('device-browser-tab', JSON.stringify(bad))).toBeNull();
+        }
+    });
+
     test.each(['discover', 'attach'])('admits owner-only Space folder %s on HTTP', action => {
         const target = `/v1/backend-worker/space-folders/${action}`;
         expect(classifyBackendWorkspaceRoute('POST', target, 'http')).toMatchObject({
@@ -286,6 +322,8 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/path/resolve?folderId=fld_1&path=', 'path-resolve'],
         ['GET', '/v1/projects/prj_1/snapshot', 'project-snapshot'],
         ['GET', '/v1/projects/prj_1/snapshot?omitTasks=1', 'project-snapshot'],
+        ['GET', '/v1/projects/prj_1/snapshot?omitTasks=1&omitResults=1', 'project-snapshot'],
+        ['GET', '/v1/runs/run_1/child-results', 'run-child-results'],
         ['GET', '/v1/projects/prj_1/worktrees', 'project-worktrees'],
         ['GET', '/v1/projects/prj_1/worktrees?fresh=1', 'project-worktrees'],
         ['GET', '/v1/projects/prj_1/docs?workspaceId=wsp_1', 'project-docs'],
@@ -315,6 +353,11 @@ describe('standard project operations', () => {
             '/v1/projects/prj_1/git/pull-request-title?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1',
             'git-pull-request-title',
         ],
+        [
+            'GET',
+            '/v1/projects/prj_1/git/pull-request-ci?url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1',
+            'git-pull-request-ci',
+        ],
         ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main', 'git-pull-requests'],
         ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch=main&view=badge', 'git-pull-requests'],
         ['GET', '/v1/projects/prj_1/chats/cht_1/pull-requests', 'chat-pull-requests-list'],
@@ -326,6 +369,7 @@ describe('standard project operations', () => {
         ],
         ['GET', '/v1/projects/prj_1/chats/cht_1/outputs', 'chat-outputs-list'],
         ['DELETE', '/v1/projects/prj_1/chats/cht_1/outputs?id=cho_1', 'chat-outputs-remove'],
+        ['GET', '/v1/projects/prj_1/chats/cht_1/ci', 'chat-ci-list'],
         ['GET', '/v1/projects/prj_1/git/viewed?folderId=fld_1&scope=uncommitted', 'git-viewed'],
     ])('classifies %s %s', (method, target, operation) => {
         expect(classifyBackendWorkspaceRoute(method, target, 'http')).toEqual({
@@ -372,6 +416,7 @@ describe('standard project operations', () => {
         ['GET', '/v1/projects/prj_1/git/pull-request'],
         ['GET', '/v1/projects/prj_1/git/pull-request?folderId=fld_1&branch=main'],
         ['GET', '/v1/projects/prj_1/git/pull-request-title'],
+        ['GET', '/v1/projects/prj_1/git/pull-request-ci'],
         ['GET', '/v1/projects/prj_1/git/pull-requests'],
         ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1'],
         ['GET', '/v1/projects/prj_1/git/pull-requests?folderId=fld_1&branch='],
@@ -935,6 +980,7 @@ describe('client state sync routes and bodies', () => {
         ['PUT', '/v1/projects/prj_1/new-chat-drafts/drf_1', 'new-chat-draft-put'],
         ['DELETE', '/v1/projects/prj_1/new-chat-drafts/drf_1', 'new-chat-draft-delete'],
         ['PUT', '/v1/projects/prj_1/ui-order', 'project-ui-order-put'],
+        ['PUT', '/v1/projects/prj_1/worktree-names', 'project-worktree-names-put'],
     ] as const)('admits non-owner-only %s %s as %s', (method, target, operation) => {
         expect(classifyBackendWorkspaceRoute(method, target, 'http')).toEqual({
             operation,
@@ -943,6 +989,22 @@ describe('client state sync routes and bodies', () => {
             target,
         });
         expect(BACKEND_WORKSPACE_LIVE_OPERATIONS).toContain(operation);
+    });
+
+    test('validates a worktree name update before it reaches the worker', () => {
+        const route = 'project-worktree-names-put';
+        const payload = {
+            names: [{ keys: ['/worktrees/one', '/alias/one'], name: '' }, { keys: ['/worktrees/two'] }],
+        };
+        expect(JSON.parse(parseBackendWorkspaceBody(route, JSON.stringify(payload))!)).toEqual(payload);
+        expect(parseBackendWorkspaceBody(route, JSON.stringify({ ...payload, import: true }))).toBeNull();
+        expect(parseBackendWorkspaceBody(route, '{"names":[{"keys":[],"name":"Name"}]}')).toBeNull();
+        expect(
+            parseBackendWorkspaceBody(route, '{"names":[{"keys":["/other"],"name":"Name","projectId":"prj_2"}]}')
+        ).toBeNull();
+        expect(
+            parseBackendWorkspaceBody(route, JSON.stringify({ names: [{ keys: ['/other'], name: 'a'.repeat(4097) }] }))
+        ).toBeNull();
     });
 
     test.each([

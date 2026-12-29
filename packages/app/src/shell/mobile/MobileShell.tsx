@@ -2,25 +2,25 @@ import { Button } from '@clowdy/components/Button';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Message } from '@clowdy/icons/14';
-import { Settings } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
-import { createContext, use, useEffect, useRef, useState } from 'react';
+import { createContext, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { SpaceSwitcher } from '../../features/agents/SpaceSwitcher';
-import { spaceSwitcher } from '../../features/agents/spaceSwitcherPreference';
 import { ClientTrustNotice } from '../../features/backends/ClientTrustNotice';
+import { newChatDraftKey } from '../../features/chats/composerDrafts';
+import { composerEngine } from '../../features/chats/composerEngine';
 import { ActivePlaceProvider, PanelTabItems, SidePanelContent, useSidePanel } from '../../features/sidePanel';
 import { PanelIcon } from '../../features/sidePanel/PanelIcon';
 import { ScreenLayoutContext } from '../../shared';
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
 import { RailItem } from '../../shared/RailItem';
 import { useRootStore } from '../../stores';
-import { OrganizationSwitcher } from '../OrganizationSwitcher';
 import { Outlet } from '../Outlet';
-import { SearchButton } from '../SearchButton';
 import { ShellOverlays } from '../ShellOverlays';
+import { ChatUsageStatus } from '../UsageStatus';
 import { useShellServices } from '../useShellServices';
+import { MobileListActions } from './MobileListActions';
 import styles from './MobileShell.module.css';
 import { type MobileView, useViewSwipe } from './useViewSwipe';
 
@@ -29,12 +29,20 @@ import type { SidebarLayoutProps } from '../../shared';
 /** How long a view takes to slide in or out, in milliseconds. The stylesheet has the same number. */
 const SLIDE = 240;
 
-/** Where the left view takes the screen's column. */
-const ColumnSlotContext = createContext<HTMLElement | null>(null);
+/** Where the left view takes the screen's column, and how it hears that there is one. */
+const ColumnSlotContext = createContext<{ slot: HTMLElement | null; onColumn: (present: boolean) => void }>({
+    slot: null,
+    onColumn: () => {},
+});
 
 /** A screen with a column on the left: the page stays here and its column goes to the left view. */
 function MobileScreenLayout({ sidebar, children }: SidebarLayoutProps) {
-    const slot = use(ColumnSlotContext);
+    const { slot, onColumn } = use(ColumnSlotContext);
+
+    useLayoutEffect(() => {
+        onColumn(true);
+        return () => onColumn(false);
+    }, [onColumn]);
 
     return (
         <>
@@ -63,7 +71,7 @@ function useLinger(active: boolean): boolean {
 
 /**
  * The shell of a phone: the list of chats, the chat and the tools are three views side by side, one on show at a time. The window opens on the chat. The list slides in over its left
- * part and the tools take its whole place; buttons at the top of the chat open them, and so does a swipe with two fingers. The views draw the same screens the wide shell does.
+ * part and the tools take its whole place; buttons at the top of the chat open them, and so does a swipe with two fingers. One finger opens and closes the list. The views draw the same screens the wide shell does.
  */
 export const MobileShell = observer(function MobileShell() {
     useAppLocale();
@@ -71,9 +79,14 @@ export const MobileShell = observer(function MobileShell() {
     const { ui } = root;
     const { available, open, tab } = useSidePanel();
     const [slot, setSlot] = useState<HTMLElement | null>(null);
+    const [hasColumn, setHasColumn] = useState(false);
+    const column = useMemo(() => ({ slot, onColumn: setHasColumn }), [slot]);
     const track = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLElement>(null);
-    const ready = root.phase === 'ready';
+    const shade = useRef<HTMLButtonElement>(null);
+    const ready = root.phase === 'ready' && !root.isWebInitialLoading;
+    // A space with nothing to list, or one that is out of reach, has no column. The way to the others is still there.
+    const drawsFallback = ready && !hasColumn;
     const view: MobileView = ready && ui.chatListOpen ? 'list' : ready && open ? 'tools' : 'chat';
 
     useShellServices();
@@ -87,6 +100,7 @@ export const MobileShell = observer(function MobileShell() {
     };
     const dragging = useViewSwipe(track, {
         view,
+        shade,
         has: next => ready && (next !== 'tools' || available),
         offsetOf: of =>
             of === 'list' ? (list.current?.offsetWidth ?? 0) : of === 'tools' ? -(track.current?.offsetWidth ?? 0) : 0,
@@ -103,47 +117,34 @@ export const MobileShell = observer(function MobileShell() {
                     aria-label={m.desktop_settings_copy_chats()}
                     inert={view !== 'list'}
                 >
-                    {ready && (
-                        <header className={styles.listBar}>
-                            <div className={styles.listTools}>
-                                <OrganizationSwitcher />
-                                <span className={styles.space} />
-                                {root.projectScreenReady && root.hasActivePlace && <SearchButton />}
-                                <Button
-                                    variant="filling"
-                                    size="sm"
-                                    iconOnly
-                                    aria-label={m.desktop_settings_command_open_settings()}
-                                    onPress={() => ui.openSettings()}
-                                >
-                                    <Settings aria-hidden />
-                                </Button>
-                            </div>
-                            {spaceSwitcher.mode !== 'selector' && <SpaceSwitcher />}
-                        </header>
-                    )}
+                    {drawsFallback && <SpaceSwitcher touch />}
                     <div ref={setSlot} className={styles.slot} />
+                    {drawsFallback && (
+                        <div className={styles.fallbackActions}>
+                            <MobileListActions />
+                        </div>
+                    )}
                 </aside>
 
                 <main className={styles.chat} inert={view !== 'chat'}>
                     {ready && <ClientTrustNotice />}
                     <div className={styles.page} data-has-bar={ready || undefined}>
                         {ready && <ChatBar hasTools={available} onShow={show} />}
-                        <ColumnSlotContext value={slot}>
+                        <ColumnSlotContext value={column}>
                             <ScreenLayoutContext value={MobileScreenLayout}>
                                 <Outlet />
                             </ScreenLayoutContext>
                         </ColumnSlotContext>
                     </div>
                 </main>
-                {view === 'list' && (
-                    <button
-                        type="button"
-                        className={styles.scrim}
-                        aria-label={m.desktop_conversation_chat()}
-                        onClick={() => show('chat')}
-                    />
-                )}
+                <button
+                    ref={shade}
+                    type="button"
+                    className={styles.scrim}
+                    aria-label={m.desktop_conversation_chat()}
+                    inert={view !== 'list'}
+                    onClick={() => show('chat')}
+                />
 
                 <section className={styles.tools} aria-label={m.desktop_conversation_tools()} inert={view !== 'tools'}>
                     {drawsTools && (
@@ -184,7 +185,9 @@ const ChatBar = observer(function ChatBar({
     hasTools: boolean;
     onShow: (view: MobileView) => void;
 }) {
-    const { activity } = useRootStore();
+    const { activity, selectedProjectId } = useRootStore();
+    // The page of a new chat has no title, so the limits of the provider picked there stand in the bar itself.
+    const draftEngine = selectedProjectId ? composerEngine(newChatDraftKey(selectedProjectId)) : undefined;
     const spaces = activity.status === 'ready' ? activity.spaces : [];
 
     return (
@@ -207,6 +210,11 @@ const ChatBar = observer(function ChatBar({
                     />
                 </span>
             </div>
+            {draftEngine && (
+                <div className={styles.usage}>
+                    <ChatUsageStatus engine={draftEngine} />
+                </div>
+            )}
             {hasTools && (
                 <div className={styles.toTools}>
                     <Button

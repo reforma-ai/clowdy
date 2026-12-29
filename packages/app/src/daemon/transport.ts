@@ -10,13 +10,16 @@ import type {
     Attachment,
     BrowserSettings,
     BrowserSiteAccess,
+    ChatCiRun,
     ChatId,
+    ChatImageOutput,
     ChatOutput,
     ChatPullRequestItem,
     ChatPullRequestLink,
     ChatReadState,
     ChatReadUpdate,
     ChatWorkspaceRemoval,
+    CiRun,
     ClowdyEvent,
     Command,
     CommandResult,
@@ -116,6 +119,8 @@ import type {
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
     WorkspaceId,
+    WorktreeNamesDocument,
+    WorktreeNamesUpdate,
 } from '@clowdy/protocol';
 import type { TransportCapabilities } from './channelConfig';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -148,6 +153,9 @@ export type StreamTarget = { runId: RunId } | { chatId: ChatId };
  *   the caller reloads its snapshots and subscribes again.
  */
 export type FeedStatus = 'connected' | 'reconnecting' | 'resync';
+
+/** `itemsSkipped` comes with `connected`: the gap was long, so its `stream.item` events are not sent and the streams on screen have to be read again. */
+export type FeedStatusListener = (status: FeedStatus, itemsSkipped?: boolean) => void;
 
 /** Safe, aggregate diagnostics; never includes request paths, bodies, credentials or file names. */
 export interface CommunicationRequest {
@@ -203,6 +211,8 @@ export type AnnotationDraftStatus = { state: 'unbound' | 'discarded' } | { state
 
 export interface ProjectSnapshotQuery {
     omitTasks?: boolean;
+    /** Leaves `Run.result` out; a sub-agent that has one says so with `hasResult`, and `getChildResults` reads it. An older device sends them all. */
+    omitResults?: boolean;
 }
 
 /** The only way the UI talks to a daemon. */
@@ -222,6 +232,8 @@ export interface Transport {
     subscribeCommunication?: (listener: (status: CommunicationStatus) => void) => () => void;
     /** Reconnects dropped sockets and probes active ones after sleep or a network change. */
     wake?: () => void;
+    /** The device refused the feed's connection: neither `wake` nor `subscribe` brings it back, only a new address or token does. */
+    readonly feedStopped?: boolean;
     /** Updates the in-memory bearer token without dropping open sockets. */
     setToken?: (token: string) => void;
     /** Updates the target daemon address and bearer token after a move or restart. */
@@ -574,6 +586,10 @@ export interface Transport {
     ) => Promise<GitPullRequestInfo>;
     /** The title of a pull or merge request by its address, or none when it is not of a repository of the space or cannot be read. */
     getPullRequestTitle: (projectId: ProjectId, url: string) => Promise<{ title?: string }>;
+    /** The CI of a pull or merge request by its address, with its jobs; none when it is not of a repository of the space. Read again when `pullRequest.ci.changed` arrives. Rejects on a device whose daemon does not know it. */
+    getPullRequestCi: (projectId: ProjectId, url: string) => Promise<{ ci?: CiRun }>;
+    /** Starts its failed jobs again, with the account of the device. */
+    rerunPullRequestCi: (projectId: ProjectId, url: string) => Promise<void>;
     /** The pull requests of a named source branch, whether or not the local branch or its checkout exists. */
     getGitBranchPullRequests: (
         projectId: ProjectId,
@@ -594,9 +610,16 @@ export interface Transport {
         branch?: string
     ) => Promise<{ link: ChatPullRequestLink }>;
     unlinkChatPullRequest: (projectId: ProjectId, chatId: ChatId, url: string) => Promise<{ removed: boolean }>;
-    /** What agents added to the chat's Outputs, its threads included. Read again when `chat.outputs.changed` arrives. Rejects on a device whose daemon does not know outputs. */
-    getChatOutputs: (projectId: ProjectId, chatId: ChatId) => Promise<{ outputs: ChatOutput[] }>;
+    /** What agents added to the chat's Outputs, its threads included, plus generated images (omitted by older daemons). Read again when `chat.outputs.changed` arrives. Rejects on a device whose daemon does not know outputs. */
+    getChatOutputs: (
+        projectId: ProjectId,
+        chatId: ChatId
+    ) => Promise<{ outputs: ChatOutput[]; images?: ChatImageOutput[] }>;
     removeChatOutput: (projectId: ProjectId, chatId: ChatId, outputId: string) => Promise<{ removed: boolean }>;
+    /** The CI the chat follows, as it was last read: that of its threads too for a top-level chat. Read again when `chat.ci.changed` arrives. Rejects on a device whose daemon does not follow CI. */
+    getChatCi: (projectId: ProjectId, chatId: ChatId) => Promise<{ runs: ChatCiRun[] }>;
+    /** Starts the failed jobs of a run again, with the GitHub account of the device. */
+    rerunChatCi: (projectId: ProjectId, chatId: ChatId, id: string) => Promise<void>;
     /**
      * Whether the chat's worktree may be removed together with the chat, which is what `chat.delete`'s `removeWorkspace` asks for: Clowdy made it, no other chat uses it, nothing in it
      * is uncommitted and its work is merged into its base. Read when the delete dialog opens, never pushed: a tree changes in a terminal or by an agent, and the daemon checks again
@@ -604,16 +627,14 @@ export interface Transport {
      */
     getChatWorkspaceRemoval: (chatId: ChatId) => Promise<ChatWorkspaceRemoval>;
     /** Follows the change feed after `cursor`. Returns what ends the subscription. */
-    subscribe: (
-        cursor: number,
-        onEvent: (event: ClowdyEvent) => void,
-        onStatus: (status: FeedStatus) => void
-    ) => () => void;
+    subscribe: (cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: FeedStatusListener) => () => void;
     /**
      * Sends a command. The request id is made once per call and kept across the transport's own retries, so the
      * daemon acts once. A command the daemon refused resolves with `ok: false`; a daemon out of reach rejects.
      */
     command: (command: CommandInput) => Promise<CommandResult>;
+    /** What the sub-agents a run started reported, by their run. */
+    getChildResults: (runId: RunId) => Promise<Record<RunId, string>>;
     getPromptSuggestion: (runId: string) => Promise<RunPromptSuggestion | null>;
     getHistoryChanges?: (
         runId: string,
@@ -712,6 +733,7 @@ export interface Transport {
     deleteNewChatDraft?: (projectId: ProjectId, draftId: string) => Promise<void>;
     /** Upserts per-actor sidebar worktree and root chat order (`PUT /v1/projects/:id/ui-order`). */
     saveProjectUiOrder?: (projectId: ProjectId, order: ProjectUiOrderInput) => Promise<ProjectUiOrder>;
+    saveProjectWorktreeNames?: (projectId: ProjectId, update: WorktreeNamesUpdate) => Promise<WorktreeNamesDocument>;
     /** The icon the daemon finds in the project's main folder (a favicon, an app icon), or `undefined` when there is none. */
     getProjectIcon: (projectId: ProjectId) => Promise<Blob | undefined>;
     /** The skills agents get: system and user ones, and with a project also that project's. */
@@ -760,6 +782,15 @@ export interface Transport {
         request: import('@clowdy/protocol').HostedBrowserRunTargetRequest,
         signal?: AbortSignal
     ) => Promise<import('@clowdy/protocol').HostedBrowserTarget>;
+    getDeviceBrowserTabs?: (
+        projectId: ProjectId,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').DeviceBrowserTabs>;
+    deviceBrowserTab?: (
+        projectId: ProjectId,
+        request: import('@clowdy/protocol').DeviceBrowserTabRequest,
+        signal?: AbortSignal
+    ) => Promise<import('@clowdy/protocol').DeviceBrowserTabReply>;
     hostedBrowser?: (
         projectId: ProjectId,
         request: import('@clowdy/protocol').HostedBrowserRequest,

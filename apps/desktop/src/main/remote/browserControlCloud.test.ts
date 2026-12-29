@@ -12,7 +12,8 @@ import {
 import { describe, expect, it } from 'vitest';
 import { type WebSocket, WebSocketServer } from 'ws';
 
-import { CloudBrowserControlClient, CloudBrowserControlError } from './browserControlCloud';
+import { CloudBrowserControlClient } from './browserControlCloud';
+import { CloudSocketError } from './cloudSocket';
 
 interface StubRelay {
     url: string;
@@ -115,13 +116,13 @@ describe('CloudBrowserControlClient', () => {
                 { url: 'http://example.com', token: 'tok', machineId: 'mch_1', handlers: noop },
                 lifetime.signal
             )
-        ).rejects.toThrow(CloudBrowserControlError);
+        ).rejects.toThrow(CloudSocketError);
         await expect(
             CloudBrowserControlClient.connect(
                 { url: 'https://example.com?token=leak', token: 'tok', machineId: 'mch_1', handlers: noop },
                 lifetime.signal
             )
-        ).rejects.toThrow(CloudBrowserControlError);
+        ).rejects.toThrow(CloudSocketError);
 
         const relay = await startStubControlRelay({ rejectStatus: 403 });
         try {
@@ -134,8 +135,8 @@ describe('CloudBrowserControlClient', () => {
             } catch (error) {
                 caught = error;
             }
-            expect(caught).toBeInstanceOf(CloudBrowserControlError);
-            expect((caught as CloudBrowserControlError).statusCode).toBe(403);
+            expect(caught).toBeInstanceOf(CloudSocketError);
+            expect((caught as CloudSocketError).statusCode).toBe(403);
         } finally {
             await relay.close();
         }

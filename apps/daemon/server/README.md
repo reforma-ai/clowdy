@@ -328,7 +328,10 @@ before connecting a provider. Desktop authorization still requires explicit cons
 
 With email delivery configured, users can register by confirming their email,
 recover a password, and add or change their verified address. Existing username
-accounts and invitations remain supported. Password recovery revokes existing
+accounts and invitation links without an email remain supported. Organization admins
+can send invitations by email. An email invitation requires a matching verified
+address, and recipients can create an account with that address even in closed mode.
+Password recovery revokes existing
 browser sessions and Desktop credentials.
 
 Each email is sent as plain text with an HTML version (`src/backend/mailLetter.ts`,
@@ -402,6 +405,7 @@ The files of the package:
 | `ctl.ts` | The helper the script runs with the bundled Bun, shipped as `lib/ctl.js`: unit text, health, backup |
 | `unit.ts` | The systemd unit as text, with the escaping systemd needs |
 | `test-host/` | A Docker host with systemd and sshd for trying all of this, see `test-host/host.sh` |
+| `test-host/ssh-keys.sh` | Lets two such hosts log in to each other only with the SSH keys of this Mac, to try Settings > Security > SSH keys from this Mac by hand: `up`, then `ssh docker-2` in a chat or terminal of the first |
 
 The package's `daemon/` folder also holds the roles' entries: `backend.js`, `backend-admin.js` and `machine.js` (`scripts/server-bundle.ts`). Its `web/` folder holds the backend's web pages, built by `apps/web`'s Vite config (see Web pages).
 

@@ -7,17 +7,6 @@ import { backends } from '../../backends';
 import type { BackendBrowserDirectory, BackendBrowserOrganization } from '@clowdy/protocol';
 import type { WebAuthBridge } from '../../../bridge/webAuth';
 
-export function resolveOrganization(
-    organizations: readonly BackendBrowserOrganization[],
-    requestedId: string | null
-): BackendBrowserOrganization | undefined {
-    if (requestedId) {
-        const match = organizations.find(org => org.id === requestedId || org.shortId === requestedId);
-        if (match) return match;
-    }
-    return organizations[0];
-}
-
 export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
     const root = useRootStore();
     const [data, setData] = useState<BackendBrowserDirectory>();
@@ -36,6 +25,15 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
         },
         [root]
     );
+
+    /** Shows an organization that was just created before the account is read again. */
+    const add = useCallback((created: BackendBrowserOrganization) => {
+        setData(current =>
+            current && !current.organizations.some(org => org.id === created.id)
+                ? { ...current, organizations: [...current.organizations, created] }
+                : current
+        );
+    }, []);
 
     useEffect(() => {
         setData(undefined);
@@ -80,13 +78,11 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
     }, [webAuth, webAuth?.session.userId, revision, root]);
 
     const verifiedData = data && webAuth && data.account.id === webAuth.session.userId ? data : undefined;
-    const requestedOrgId = root.ui.settingsOrganizationId ?? root.activeOrganizationId;
-    const organization = verifiedData ? resolveOrganization(verifiedData.organizations, requestedOrgId) : undefined;
-    const requestedMissing =
-        Boolean(verifiedData && root.ui.settingsOrganizationId) &&
-        !verifiedData?.organizations.some(
-            org => org.id === root.ui.settingsOrganizationId || org.shortId === root.ui.settingsOrganizationId
-        );
+    const requestedOrgId = root.ui.settingsOrganizationId;
+    const organization = verifiedData?.organizations.find(
+        org => org.id === requestedOrgId || org.shortId === requestedOrgId
+    );
+    const requestedMissing = Boolean(verifiedData && !refreshing && requestedOrgId && !organization);
 
     return {
         data: verifiedData,
@@ -95,5 +91,6 @@ export function useOrganizationDirectory(webAuth: WebAuthBridge | undefined) {
         error,
         refreshing,
         reload,
+        add,
     };
 }

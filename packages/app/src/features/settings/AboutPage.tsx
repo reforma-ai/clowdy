@@ -137,6 +137,7 @@ function UpdatesSection() {
                     >
                         <Select
                             aria-label={m.desktop_settings_release_channel()}
+                            size="sm"
                             selectedKey={update.channel}
                             onSelectionChange={(key: unknown) => {
                                 if (key !== 'stable' && key !== 'dev') return;
@@ -146,7 +147,7 @@ function UpdatesSection() {
                             }}
                             items={[
                                 { id: 'stable', label: 'Stable' },
-                                { id: 'dev', label: 'Dev' },
+                                { id: 'dev', label: 'Nightly' },
                             ]}
                         >
                             {item => <ListBoxItem id={item.id}>{item.label}</ListBoxItem>}

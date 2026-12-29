@@ -5,6 +5,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { Broom } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { useEffect, useState } from 'react';
 
@@ -261,7 +262,11 @@ export function confirmTidyWorktrees({
             : undefined;
     let accepted: TidySelection | undefined;
     const run = async ({ deleteBranches, origins }: TidySelection) => {
-        const progress = toast.progress({ title: m.desktop_workspace_removing_worktrees(), total: previews.length });
+        const progress = toast.progress({
+            title: m.desktop_workspace_removing_worktrees(),
+            icon: Broom,
+            total: previews.length,
+        });
         try {
             let removed = 0;
             const errors: string[] = [];

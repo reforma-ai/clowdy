@@ -12,6 +12,8 @@ export interface NormalizedOption {
     label: string;
     description?: string;
     recommended: boolean;
+    /** What the option would look like, as Markdown or an HTML fragment. */
+    preview?: string;
 }
 
 export interface NormalizedQuestion {
@@ -85,6 +87,7 @@ export function normalizeQuestions(question: QuestionBody): NormalizedQuestion[]
                         description: option.description ?? option.consequence,
                     }),
                     recommended: option.recommended === true || question.recommended === option.id,
+                    ...(option.preview && { preview: option.preview }),
                 })),
             };
         });
@@ -104,6 +107,7 @@ export function normalizeQuestions(question: QuestionBody): NormalizedQuestion[]
                     description: option.description ?? option.consequence,
                 }),
                 recommended: option.recommended === true || question.recommended === option.id,
+                ...(option.preview && { preview: option.preview }),
             })),
         },
     ];

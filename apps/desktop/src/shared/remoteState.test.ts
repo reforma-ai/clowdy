@@ -35,7 +35,6 @@ describe('parseRemoteState', () => {
         { state: 'connecting' },
         { state: 'needs-trust', keyType: 'ssh-ed25519', fingerprint: 'SHA256:abc' },
         { state: 'connected', serverVersion: '1.2.3', protocol: 1 },
-        { state: 'connected', serverVersion: '1.2.3', protocol: 1, notice: 'Restarted' },
         { state: 'reconnecting', since: 1, reason: 'Dropped' },
         { state: 'failed', failure: 'auth', message: 'Refused' },
     ])('takes the status %j as it is', status => {
@@ -47,12 +46,14 @@ describe('parseRemoteState', () => {
     test('leaves out fields the contract does not have, so nothing extra reaches the page', () => {
         const parsed = parseRemoteState({
             environments: [{ ...ENVIRONMENT, token: 'secret' }],
-            statuses: { [ENVIRONMENT.id]: { state: 'idle', extra: true } },
+            statuses: {
+                [ENVIRONMENT.id]: { state: 'connected', serverVersion: '1.2.3', protocol: 1, notice: 'Restarted' },
+            },
             token: 'secret',
         });
 
         expect(JSON.stringify(parsed)).not.toContain('secret');
-        expect(parsed?.statuses[ENVIRONMENT.id]).toEqual({ state: 'idle' });
+        expect(parsed?.statuses[ENVIRONMENT.id]).toEqual({ state: 'connected', serverVersion: '1.2.3', protocol: 1 });
     });
 
     test('preserves direct connection type while withholding the credential', () => {

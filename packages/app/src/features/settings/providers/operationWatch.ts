@@ -1,5 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { Refresh } from '@clowdy/icons/14';
+import { Download } from '@clowdy/icons/16';
 import { reaction } from 'mobx';
 
 import type { AgentMaintenance } from '@clowdy/protocol';
@@ -47,7 +49,7 @@ function progress(watch: Watch, agent: Pick<Subject, 'name'>) {
     if (!watch.visible && !watch.progress) {
         watch.progress = toast.progress({
             title: agent.name,
-            total: 1,
+            icon: watch.action === 'install' ? Download : Refresh,
             initialValue: null,
             format: () => (watch.action === 'install' ? 'Installing…' : 'Updating…'),
         });

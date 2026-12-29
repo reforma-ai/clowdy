@@ -1,0 +1,37 @@
+@reference '@clowdy/styles/rulesets';
+
+.dialog {
+    display: flex;
+    flex-direction: column;
+    min-height: 0;
+    overflow-y: auto;
+    outline: none;
+}
+
+/* The marks of the header and of the jobs stand in one column, and the button stands as far from the edge as from the top. */
+.header {
+    display: flex;
+    align-items: center;
+    flex-shrink: 0;
+    gap: var(--spacing-8);
+    padding: var(--spacing-xs);
+    padding-inline-start: calc(var(--spacing-xs) + var(--spacing-md) + 1px);
+}
+
+.title {
+    flex: 1;
+    min-width: 0;
+}
+
+.note {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    padding: 0 calc(var(--spacing-xs) + var(--spacing-md) + 1px) var(--spacing-md);
+}
+
+.spinner {
+    flex-shrink: 0;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}

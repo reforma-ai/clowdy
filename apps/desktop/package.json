@@ -3,7 +3,7 @@
     "productName": "Clowdy Dev",
     "private": true,
     "license": "Apache-2.0",
-    "version": "0.1.13",
+    "version": "0.1.14",
     "description": "Clowdy desktop app",
     "type": "module",
     "main": "dist/main/index.cjs",
@@ -25,6 +25,7 @@
         "@clowdy/components": "workspace:*",
         "@clowdy/constants": "workspace:*",
         "@clowdy/file-manager": "workspace:*",
+        "@clowdy/i18n": "workspace:*",
         "@clowdy/icons": "workspace:*",
         "@clowdy/lib": "workspace:*",
         "@clowdy/protocol": "workspace:*",
@@ -36,7 +37,7 @@
         "react-dom": "^19.2.8",
         "snappyjs": "0.7.0",
         "ws": "8.23.0",
-        "@clowdy/i18n": "workspace:*"
+        "zod": "^4.6.7"
     },
     "devDependencies": {
         "@clowdy/config-typescript": "workspace:*",

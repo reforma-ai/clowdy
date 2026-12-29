@@ -18,6 +18,11 @@ class SpaceSwitcherPreference {
         makeAutoObservable(this);
     }
 
+    /** The layout a window has. A phone has no title band and no rail: its list of chats always has the tabs over it. */
+    modeIn({ compact }: { compact: boolean }): SpaceSwitcherMode {
+        return compact ? 'tabs' : this.mode;
+    }
+
     setMode(mode: SpaceSwitcherMode) {
         this.mode = mode;
         writeStored(browserStorage(), KEY, mode);

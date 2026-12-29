@@ -19,13 +19,12 @@
     user-select: text;
 }
 
-/* The tick of every file and the merge headings align with the rows. */
+/* The heading keeps the edges of the form, and the rows' ticks and names stand on the same lines. */
 .header {
     display: flex;
     align-items: center;
     gap: var(--spacing-md);
     min-height: var(--spacing-24);
-    padding-inline: var(--spacing-xs);
 }
 
 .header > h3 {
@@ -56,7 +55,7 @@
  */
 .rows .header {
     margin-top: var(--spacing-sm);
-    padding-inline: var(--spacing-lg);
+    padding-inline: var(--spacing-md);
 }
 
 /* Give each action room for its label. Stack the actions when they cannot share a row. */
@@ -64,7 +63,6 @@
     display: flex;
     flex-wrap: wrap;
     gap: var(--spacing-xs);
-    padding-inline: var(--spacing-xs);
 }
 
 .conflictActions > button {
@@ -82,6 +80,11 @@
     align-items: baseline;
     gap: var(--spacing-sm);
     min-width: 0;
+}
+
+/* The plate starts `.rows`' padding from the panel's edge, and this inset brings its content to the form's edge. */
+.fileList {
+    --clowdy-listbox-item-padding-inline: var(--spacing-md);
 }
 
 /* Counts take space only while the row is active, so paths have room at rest. */

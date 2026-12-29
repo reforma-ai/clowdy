@@ -30,7 +30,6 @@ import { folderHiddenKeys } from './hiddenFoldersView';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { openRenameWorktree } from './RenameWorktreeDialog';
 import { samePath, worktreeLabel } from './workspaceChoice';
-import { worktreeNameScope } from './worktreeCards';
 
 import type { Chat, ChatWorkspace } from '@clowdy/protocol';
 import type { DragEvent, MouseEvent } from 'react';
@@ -207,13 +206,13 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         : (card.pending || card.missing) && !liveCardBranch && !liveCardHead
           ? m.desktop_conversation_worktree()
           : worktreeLabel({ branch: liveCardBranch, head: liveCardHead });
-    const space = card.isLocal === false ? root.spaceForUiProject(ui.projectId) : undefined;
-    const nameScope = worktreeNameScope(project.id, card.daemonId, space);
+    const daemonId = card.daemonId ?? root.resolveDaemonId({ projectId: project.id });
+    const nameScope = root.worktreeNamesScope(project.id, daemonId);
     const nameKeys = [card.key, ...(card.orderAliases ?? [])];
     const names = root.ui.worktreeNames;
     const savedName = card.main ? undefined : names.find(nameScope, nameKeys);
     useEffect(() => {
-        if (savedName && nameKeys.some(key => !savedName.keys.includes(key))) names.save(nameScope, nameKeys);
+        if (!card.main && nameKeys.length > 1) void names.save(nameScope, nameKeys)?.catch(() => undefined);
     });
     const name = savedName?.name ?? branch;
     const title = name ? `${card.folderName}, ${name}` : card.folderName;
@@ -286,9 +285,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                     {name && (
                         <>
                             <span className={styles.worktreeDivider} aria-hidden="true" />
-                            <span className={`${styles.title} ${styles.worktreeBranch}`} title={name}>
-                                {name}
-                            </span>
+                            <span className={`${styles.title} ${styles.worktreeBranch}`}>{name}</span>
                         </>
                     )}
                 </span>
@@ -341,13 +338,16 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                             </ProjectProvider>
                         </ProjectUiProvider>
                     )}
-                    <RowActionButton
-                        className={styles.worktreeNewChat}
-                        icon={<NewChat />}
-                        label={m.desktop_chat_new_in_worktree({ title })}
-                        isDisabled={!cardAvailable}
-                        onPress={newChat}
-                    />
+                    {/* A phone has the room for the name: the page of the folder, a press on the row away, starts a chat. */}
+                    {!root.ui.compact && (
+                        <RowActionButton
+                            className={styles.worktreeNewChat}
+                            icon={<NewChat />}
+                            label={m.desktop_chat_new_in_worktree({ title })}
+                            isDisabled={!cardAvailable}
+                            onPress={newChat}
+                        />
+                    )}
                     {busyTerminalCount > 0 && root.ui.hasPanelTab('terminal') && (
                         <RowActionButton
                             className={styles.worktreeTerminal}
@@ -384,27 +384,29 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                             />
                         </span>
                     )}
-                    {card.main && cardAvailable && daemonConnected && secondaryReady ? (
-                        <FolderCheckoutBadge
-                            key={JSON.stringify([card.daemonId, project.id, card.folder.id, card.folder.path])}
-                            branchKey={branchKey}
-                            className={styles.pullRequests}
-                            projectId={project.id}
-                            folder={card.folder}
-                            transport={cardTransport}
-                            worktree={card.actual}
-                            aheadMenu={aheadMenu}
-                        />
-                    ) : (
-                        <BranchPullRequestBadge
-                            branchKey={currentBranchKey}
-                            className={styles.pullRequests}
-                            visible
-                            crossWorktree={false}
-                            worktree={currentWorktree}
-                            aheadMenu={aheadMenu}
-                        />
-                    )}
+                    <PlaceTransportProvider value={cardTransport}>
+                        {card.main && cardAvailable && daemonConnected && secondaryReady ? (
+                            <FolderCheckoutBadge
+                                key={JSON.stringify([card.daemonId, project.id, card.folder.id, card.folder.path])}
+                                branchKey={branchKey}
+                                className={styles.pullRequests}
+                                projectId={project.id}
+                                folder={card.folder}
+                                transport={cardTransport}
+                                worktree={card.actual}
+                                aheadMenu={aheadMenu}
+                            />
+                        ) : (
+                            <BranchPullRequestBadge
+                                branchKey={currentBranchKey}
+                                className={styles.pullRequests}
+                                visible
+                                crossWorktree={false}
+                                worktree={currentWorktree}
+                                aheadMenu={aheadMenu}
+                            />
+                        )}
+                    </PlaceTransportProvider>
                 </RowControls>
             }
         />

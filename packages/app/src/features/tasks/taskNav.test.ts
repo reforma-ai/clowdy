@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { DEFAULT_TASK_REFERENCE_FOLDER_ID } from '@clowdy/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -11,6 +12,8 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore } from '../../stores';
+import { Backends } from '../backends/backendsStore';
+import { BackendTaskSource } from '../backends/taskSource';
 import { filesManagerOf } from '../files/openInFiles';
 import { filesStoreOf } from '../files/useFilesStore';
 import { openReference, taskNav } from './taskNav';
@@ -24,6 +27,8 @@ vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 const FOLDER = { id: 'fld_car_rental', path: '/Users/dev/car-rental' };
 
 let store: RootStore;
+let fixture: FixtureTransport;
+let backends: Backends;
 
 const project = () => store.selectedProject!;
 const ui = () => store.ui.forProject(FIXTURE_PROJECT_ID);
@@ -38,9 +43,9 @@ const tabsOf = async (place: Place, kind: 'files' | 'docs') =>
 beforeEach(async () => {
     localStorage.clear();
     toasts.error.mockClear();
-    store = new RootStore(
-        new FixtureTransport({ data: withFixtureWorktrees(withFixtureWorkspace(createFixtureData())) })
-    );
+    fixture = new FixtureTransport({ data: withFixtureWorktrees(withFixtureWorkspace(createFixtureData())) });
+    backends = new Backends();
+    store = new RootStore(fixture, { backends });
     await store.load();
     store.selectProject(FIXTURE_PROJECT_ID);
 });
@@ -85,6 +90,35 @@ describe('opening a reference of a task', () => {
 
         expect(await tabsOf(worktree(), 'files')).toEqual(['src/booking/weekend.ts']);
         expect(await tabsOf({ folder: FOLDER }, 'files')).toEqual([]);
+    });
+
+    it('opens a shared output saved as a bare path in the chat worktree', async () => {
+        project().source = new BackendTaskSource(
+            { backendId: 'backend', spaceId: 'space', uiProjectId: FIXTURE_PROJECT_ID },
+            backends
+        );
+        ui().openChat(FIXTURE_WORKSPACE_CHAT_ID);
+        ui().setSidePanelPlace({ folder: FOLDER });
+
+        expect(await open(DEFAULT_TASK_REFERENCE_FOLDER_ID, '.briefback/weekend-surcharge/plan.md')).toBe(true);
+        expect(await tabsOf(worktree(), 'docs')).toEqual(['.briefback/weekend-surcharge/plan.md']);
+        expect(ui().sidePanelTab).toBe('docs');
+        expect(toasts.error).not.toHaveBeenCalled();
+    });
+
+    it('uses the device binding ahead of another checkout with the same name', async () => {
+        const source = new BackendTaskSource(
+            { backendId: 'backend', spaceId: 'space', uiProjectId: FIXTURE_PROJECT_ID },
+            backends
+        );
+        source.folders.set('shared', { id: 'shared', spaceId: 'space', name: 'car-rental-api', git: null });
+        project().source = source;
+        vi.spyOn(fixture, 'discoverSpaceFolders').mockResolvedValue({
+            folders: [{ folderId: 'shared', linkedPath: FOLDER.path, candidates: [] }],
+        });
+
+        expect(await open('shared', 'README.md')).toBe(true);
+        expect(await tabsOf({ folder: FOLDER }, 'files')).toEqual(['README.md']);
     });
 
     it('says a file is in another folder of the space when the window is not on that folder, and opens nothing', async () => {

@@ -17,7 +17,8 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
 import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
-import { DeviceStatusPill } from '../../shell/DeviceStatusPill';
+import { DeviceStatusToast } from '../../shell/DeviceStatusToast';
+import { deviceStatusText } from '../../shell/deviceStatusText.testing';
 import { Shell } from '../../shell/Shell';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
@@ -42,6 +43,7 @@ import { worktreeKey } from './worktreeCards';
 
 import type { BackendMachineView, Project, RootSnapshot, WorkerSpaceFolderAttachRequest } from '@clowdy/protocol';
 import type { BackendConnection, BackendsBridge, BackendWorkspaceBinding } from '../../bridge/backends';
+import type { KeyValueStorage } from '../../stores/storage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -56,8 +58,6 @@ function makeRemoteSnapshot(project: Project, home = '/home/build'): RootSnapsho
 
 describe('Enrolled machines in one Space', () => {
     let container: HTMLDivElement;
-    /** What the title band's pill says, or `undefined` while it is absent. */
-    const devicePill = () => container.querySelector('[data-device-pill]')?.textContent;
     let reactRoot: Root;
     let localTransport: FixtureTransport;
     let remoteTransport: FixtureTransport;
@@ -103,7 +103,12 @@ describe('Enrolled machines in one Space', () => {
         vi.restoreAllMocks();
     });
 
-    function createMultiMachineSetup(opts?: { prelinked?: boolean; snapshot?: Partial<RootSnapshot> }) {
+    function createMultiMachineSetup(opts?: {
+        prelinked?: boolean;
+        snapshot?: Partial<RootSnapshot>;
+        cloudOnly?: boolean;
+        storage?: KeyValueStorage;
+    }) {
         const connection: BackendConnection = {
             id: 'team',
             kind: 'remote',
@@ -149,6 +154,13 @@ describe('Enrolled machines in one Space', () => {
                 if (method === 'GET' && path === '/v1/teams') {
                     return { ok: true, status: 200, body: [{ id: 'team_design', name: 'Design team' }] };
                 }
+                if (opts?.cloudOnly && method === 'GET' && path === '/v1/spaces') {
+                    return {
+                        ok: true,
+                        status: 200,
+                        body: [{ id: 'space_site', name: 'Site', teamId: 'team_design', createdAt: 10 }],
+                    };
+                }
                 if (method === 'POST' && path === '/v1/machines/machine_build/spaces/space_site/ensure') {
                     ensureCalls.push(path);
                     return {
@@ -184,6 +196,8 @@ describe('Enrolled machines in one Space', () => {
 
         const root = new RootStore(localTransport, {
             backends,
+            cloudOnly: opts?.cloudOnly,
+            storage: opts?.storage,
             ensureWorkspace: async ({ connectionId, machineId }): Promise<BackendWorkspaceBinding> => ({
                 daemonId: `enrolled:${connectionId}:${machineId}`,
                 url: 'http://127.0.0.1:49999',
@@ -562,6 +576,106 @@ describe('Enrolled machines in one Space', () => {
         }
     });
 
+    it('shows explicitly saved worktree names in the web header without copying old local names', async () => {
+        const nativeId = 'prj_remote';
+        const daemonId = 'enrolled:team:machine_build';
+        const path = '/home/build/site-dev';
+        const key = worktreeKey('fld_remote', path);
+        const localScope = JSON.stringify([nativeId, 'local']);
+        const webScope = JSON.stringify(['backend_team', 'space_site', 'machine_build']);
+        const storage = (scope: string, name: string): KeyValueStorage => {
+            const names = [{ name, keys: [key] }];
+            const data = new Map([[`clowdy:worktree-names:${scope}`, JSON.stringify(names)]]);
+            return { getItem: key => data.get(key) ?? null, setItem: (key, value) => void data.set(key, value) };
+        };
+        const {
+            root: web,
+            backends,
+            bridge,
+        } = createMultiMachineSetup({
+            prelinked: true,
+            cloudOnly: true,
+            storage: storage(webScope, 'Old browser name'),
+        });
+        const desktop = new RootStore(overrideTransport(remoteTransport, { isLocal: true }), {
+            storage: storage(localScope, 'Old desktop name'),
+        });
+        const started = backends.start(bridge);
+        try {
+            await started.loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            await web.load();
+            await web.refreshSharedSpaces(true);
+            const uiId = web.sharedProject(web.allSharedSpaces[0]!).id;
+            web.selectProject(uiId, { instant: true });
+            await web.ensureEnrolledSpace({
+                connectionId: 'team',
+                machineId: 'machine_build',
+                backendId: 'backend_team',
+                spaceId: 'space_site',
+            });
+            const binding = await vi.waitFor(() => {
+                const binding = web.projectBindings(uiId).find(binding => binding.daemonId === daemonId);
+                expect(binding?.state).toBeDefined();
+                return binding!;
+            });
+            const project = binding.state!;
+            await project.load();
+            const folder = project.project.folders[0];
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={web}>
+                        <ProjectUiProvider value={web.ui.forProject(uiId)}>
+                            <ProjectProvider value={project}>
+                                <GridList aria-label="Worktrees">
+                                    <WorktreeCardHeader
+                                        card={{
+                                            key,
+                                            path,
+                                            branch: 'kachurun/dev',
+                                            folder,
+                                            folderName: 'site',
+                                            daemonId,
+                                            isLocal: false,
+                                            missing: false,
+                                            pending: false,
+                                            used: true,
+                                            roots: [],
+                                            linkedChats: [],
+                                        }}
+                                        collapsed={false}
+                                        onToggle={() => {}}
+                                        archivedChats={[]}
+                                    />
+                                </GridList>
+                            </ProjectProvider>
+                        </ProjectUiProvider>
+                    </RootStoreProvider>
+                )
+            );
+            const row = () => container.querySelector('[data-chat-move-place]');
+            expect(row()?.textContent).toContain('kachurun/dev');
+
+            await act(async () => {
+                await desktop.load();
+                await desktop.projectState(nativeId)?.load();
+            });
+            expect(desktop.ui.worktreeNames.find(localScope, [key])).toBeUndefined();
+            expect(row()?.textContent).toContain('kachurun/dev');
+
+            await act(async () => desktop.ui.worktreeNames.save(localScope, [key], 'Dev'));
+            await vi.waitFor(() => expect(row()?.textContent).toContain('Dev'));
+            expect(row()?.querySelector('[title="Dev"]')).toBeNull();
+
+            await act(async () => desktop.ui.worktreeNames.save(localScope, Array<string>(20).fill(key), ''));
+            await vi.waitFor(() => expect(row()?.textContent).toContain('kachurun/dev'));
+        } finally {
+            desktop.dispose();
+            web.dispose();
+            started.stop();
+        }
+    });
+
     it.each([false, true])(
         'waits for the card device to connect before observing terminals (local: %s)',
         async isLocal => {
@@ -899,7 +1013,7 @@ describe('Enrolled machines in one Space', () => {
             await act(async () =>
                 reactRoot.render(
                     <RootStoreProvider value={root}>
-                        <DeviceStatusPill />
+                        <DeviceStatusToast />
                         <ProjectUiProvider value={ui}>
                             <ProjectProvider value={spaceProject}>
                                 <PlaceTransportProvider value={localTransport}>
@@ -929,16 +1043,16 @@ describe('Enrolled machines in one Space', () => {
         await renderList();
         expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
 
-        // A loaded device that starts reconnecting shows in the title band's pill only once that lasts.
+        // A loaded device that starts reconnecting shows in the toast only once that lasts.
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
         try {
             act(() => root.applyWorkspaceStatus({ daemonId: 'enrolled:team:machine_build', status: 'connecting' }));
             await renderList();
-            expect(devicePill()).toBeUndefined();
+            expect(deviceStatusText()).toBeUndefined();
             act(() => {
                 vi.advanceTimersByTime(3000);
             });
-            expect(devicePill()).toBe(m.desktop_reconnecting_name({ name: 'Build box' }));
+            expect(deviceStatusText()).toBe(m.desktop_reconnecting_name({ name: 'Build box' }));
         } finally {
             vi.useRealTimers();
         }
@@ -2060,14 +2174,14 @@ describe('Enrolled machines in one Space', () => {
         await act(async () => {
             reactRoot.render(
                 <RootStoreProvider value={root}>
-                    <DeviceStatusPill />
+                    <DeviceStatusToast />
                     <Screen />
                 </RootStoreProvider>
             );
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(devicePill()).toBe(m.desktop_syncing_name({ name: 'Build box' }));
+        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Build box' }));
         expect(
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();
@@ -2076,12 +2190,12 @@ describe('Enrolled machines in one Space', () => {
             root.applyRemoteDevicesPaused(true);
             reactRoot.render(
                 <RootStoreProvider value={root}>
-                    <DeviceStatusPill />
+                    <DeviceStatusToast />
                     <Screen />
                 </RootStoreProvider>
             );
         });
-        expect(devicePill()).toBeUndefined();
+        expect(deviceStatusText()).toBeUndefined();
         expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
         expect(root.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
         expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(choice => choice.daemonId)).toEqual(['local']);

@@ -46,6 +46,7 @@ export interface LayerHost {
     signal: AbortSignal;
     deps: Pick<
         SessionDeps,
+        | 'env'
         | 'costs'
         | 'clientVersion'
         | 'initializeTimeoutMs'

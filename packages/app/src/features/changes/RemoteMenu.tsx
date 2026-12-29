@@ -5,13 +5,13 @@ import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Attention } from '@clowdy/icons/12';
-import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChevronRight, Refresh } from '@clowdy/icons/14';
+import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChevronRight, Refresh, Undo } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useNow } from '../../shared/useNow';
-import { useProjectState, useRootStore } from '../../stores';
+import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openEffects } from '../openWith';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
@@ -32,6 +32,7 @@ import {
     syncButton,
     syncIntegration,
 } from './changesActions';
+import { abortMerge, askAgentToResolveConflicts } from './conflictActions';
 import { forgeWords } from './forgeWords';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import { GitHubModeMenu } from './GitHubModeMenu';
@@ -62,26 +63,26 @@ function SyncWords({ label, line, tone }: SyncCopy) {
         setCopy({ current: { label, line, tone }, outgoing: current.label === label ? outgoing : current });
     }
 
-    const words = ({ label, line, tone }: SyncCopy) => (
-        <>
-            <Text
-                variant="xs"
-                weight="medium"
-                color={tone === 'warning' ? 'warning' : undefined}
-                truncate
-                className={styles.label}
-            >
-                {label}
-            </Text>
-            {line &&
-                (tone === 'danger' ? (
-                    <span className={styles.dangerLine}>
-                        <Attention aria-hidden="true" className={styles.lineIcon} />
-                        <Text variant="xs" color="danger" truncate className={styles.line}>
-                            {line}
-                        </Text>
-                    </span>
-                ) : (
+    const words = ({ label, line, tone }: SyncCopy) =>
+        tone === 'danger' ? (
+            <span className={styles.dangerLabel}>
+                <Attention aria-hidden="true" className={styles.lineIcon} />
+                <Text variant="xs" weight="medium" color="danger" truncate className={styles.label}>
+                    {label}
+                </Text>
+            </span>
+        ) : (
+            <>
+                <Text
+                    variant="xs"
+                    weight="medium"
+                    color={tone === 'warning' ? 'warning' : undefined}
+                    truncate
+                    className={styles.label}
+                >
+                    {label}
+                </Text>
+                {line && (
                     <Text
                         variant="xs"
                         color={tone === 'warning' ? 'warning' : 'secondary'}
@@ -90,9 +91,9 @@ function SyncWords({ label, line, tone }: SyncCopy) {
                     >
                         {line}
                     </Text>
-                ))}
-        </>
-    );
+                )}
+            </>
+        );
 
     return (
         <span className={styles.words}>
@@ -253,6 +254,7 @@ export function RemoteMenu({
     hasOpenPullRequest?: boolean;
 }) {
     const root = useRootStore();
+    const ui = useProjectUi();
     const transport = usePlaceTransport();
     const remote = useRemoteActions(facts);
     const repository = useCreateRepository(facts);
@@ -375,8 +377,15 @@ export function RemoteMenu({
         if (current !== undefined) void remote.sync({ branch: current });
     };
 
+    const hasConflicts = () => {
+        const now = facts.status.value;
+        return now?.isRepository === true && (now.merging?.conflicts ?? 0) > 0;
+    };
+    const mayAbortMerge = () => hasConflicts() && !remote.busy;
+
     const run = (key: string) => {
-        if (key === 'merge-from' || key === 'merge-into') {
+        if (key === 'abort') abortMerge(remote, mayAbortMerge);
+        else if (key === 'merge-from' || key === 'merge-into') {
             const options = branchMergeOptions(facts, transport, checkoutBranch);
             if (options && !facts.switching && !facts.creatingPullRequest) {
                 mergeRequest.current?.abort();
@@ -431,7 +440,8 @@ export function RemoteMenu({
                         const request = new AbortController();
                         mergeRequest.current = request;
                         void openBaseMerge(options, recommendation.branch, request.signal);
-                    } else if (view.action === 'sync') sync();
+                    } else if (view.action === 'resolve_conflicts') askAgentToResolveConflicts(ui);
+                    else if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);
                 }}
                 // Everything in the menu is of a repository: the folder that is none has the one button.
@@ -446,6 +456,16 @@ export function RemoteMenu({
                         size="sm"
                         onAction={key => run(String(key))}
                     >
+                        {hasConflicts() && (
+                            <MenuItem
+                                id="abort"
+                                icon={<Undo />}
+                                text={m.desktop_workspace_abort_merge()}
+                                isDanger
+                                isDisabled={!mayAbortMerge()}
+                            />
+                        )}
+                        {hasConflicts() && <MenuSeparator />}
                         {actions.map(action => (
                             <RemoteActionMenuItem
                                 key={action.id}

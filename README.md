@@ -49,7 +49,9 @@ The installer downloads the latest release and checks its checksum. You can also
 
 Open Clowdy, install or sign in to a supported agent, add a Space with your project folders, and start a chat. Choose a worktree and an agent mode in the composer.
 
-The **Release channel** setting in **About** lets you choose Stable or daily Dev updates from `next`. Compatible desktop updates apply on relaunch (awaiting release integration).
+On Desktop, **Continue without signing in** opens a local workspace for your folders and configured agents (awaiting release integration). Sign in for tasks, shared memory, sync and collaboration. To use an existing local Space with your account, open its settings and choose **Connect**. The folders and chats already on the device stay with that Space.
+
+The **Release channel** setting in **About** lets you choose Stable or daily Nightly updates from `next`. Compatible desktop updates apply on relaunch (awaiting release integration).
 
 ## What makes Clowdy different
 
@@ -118,7 +120,9 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Steer or queue — your choice.** Keep writing while an agent is working. Steer sends new instructions as soon as the agent can receive them; Queue lets it finish its current turn before starting the next. Queue several follow-ups, reorder or edit them, or send one early. Choose your preferred behavior in Settings → Chat and use Cmd+Enter on macOS or Ctrl+Enter on Windows for the other option.
 
-**Outputs in one place** (awaiting integration): The Info panel lists the files, folders and links a chat, its threads and its tasks produced, so a plan, report or preview is one click away.
+**Outputs in one place** (awaiting integration): The Info panel lists the files, folders, links and generated images a chat, its threads and its tasks produced, so a plan, report, image preview or link is one click away.
+
+**Image generation from any agent** (awaiting integration): Agents without an image tool of their own can generate and edit images through Codex, Antigravity or Cursor. Choose the image provider and an optional fallback in Settings → Chat. Generated images appear as native cards in the conversation and open in the gallery preview from Outputs.
 
 **Live work progress** (awaiting integration): When an agent reports a structured checklist, the Info panel shows every step above Tasks and Agents, the message box can show the same panel based on Settings → Chat, and chat rows plus the activity menu wrap their status dot in a progress pill with a step-list card on hover. Short requests without a checklist show the regular working indicator.
 
@@ -141,7 +145,7 @@ A monorepo, frontend and backend in separate repositories, or a dozen unrelated 
 
 The main Git action adapts to your branch. Start a sync, fetch and integrate upstream changes, or merge a finished feature into the main worktree with a single action. Merge from your base branch and optionally sync the result. No need to remember a chain of terminal commands.
 
-Fetch, pull, push and publish with visible ahead/behind counts and progress. Review diffs and commits, generate commit messages and pull request descriptions, publish repositories and create GitHub pull requests in the same panel. Managed branch stashes preserve unfinished changes while you switch branches.
+Fetch, pull, push and publish with visible ahead/behind counts and progress. Review diffs and commits, generate commit messages and pull request descriptions, publish repositories and create GitHub pull requests in the same panel. Follow pull request checks, releases and deploys as a live card in the chat, and Clowdy wakes the agent when they end. Managed branch stashes preserve unfinished changes while you switch branches.
 
 Sync can recommend a pull or merge request for a protected comparison branch and a local merge preview for an unprotected branch. Merge into also offers request generation against the published branch selected in the dialog (awaiting integration).
 
@@ -187,6 +191,7 @@ Clowdy brings the developer tools and the conversation together:
 - **Ask:** Open a separate side conversation or ask about selected text. Dock it or let it float without interrupting your main chat.
 - **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. New tabs show project shortcuts and recent pages from the current session, with matches in the address bar as you type (awaiting integration). Background use of tabs the agent already controls while you switch Spaces is awaiting integration. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits. Manage app approvals in Computer Use settings.
 - **Device browser (preview, awaiting integration):** Open pages using the selected device's network, including its `localhost`. On macOS, Desktop opens a native Browser tab over verified SSH or Clowdy Cloud for eligible devices. Tabs stay open when you hide the panel or switch worktrees. The Linux device preview streams page updates, supports typing, in-page drag and drop and responsive layouts, and offers browser installation to the device owner. See [Linux server setup](apps/daemon/server/README.md#device-browser-preview).
+- **Your Mac's tabs on the web (awaiting integration):** Open Clowdy in a browser anywhere to see and use the tabs that are open in the Clowdy app on your Mac, with their pages and sign-ins, also while the Mac is locked. The app has to be running there.
 - **Shared native tabs (macOS preview, awaiting integration):** With an authorized Cloud connection, an agent running on an enrolled device can open an approved page in the native Browser or attach to the selected tab. Take over the same page when you need it. Chats connected through SSH continue to send their messages over SSH.
 - **Shared hosted tabs (preview, awaiting integration):** On a supported Linux device connected through Cloud, an agent can open a hosted page or attach to the selected hosted tab after approval. Open the same page in Browser, leave the agent working while the panel is hidden, or interact with the page to take back control.
 - **Preview servers:** Start project commands and development servers, then open their configured URLs. Chat Markdown renders Mermaid diagrams.
@@ -204,6 +209,8 @@ Each device keeps its own agents, memory, worktree and storage settings. Choose 
 
 The web version works on a phone too (awaiting integration): swipe with two fingers, or use the buttons at the top, to move between your chats, the open chat and its tools. Review and commit changes, manage tasks and read files. Terminal, Browser and Ask need a larger screen.
 
+A Linux device connected through Cloud can log in to your servers and sign commits with the SSH keys of your Mac, without having them (awaiting integration). The keys stay in Secretive, 1Password, your SSH agent or `~/.ssh`, and your Mac asks you before it signs. Switch it on under **SSH keys from this Mac** in Settings → Security.
+
 In **Settings → Cloud & Devices**, turn off **Connect to remote devices** to pause outgoing device connections on this desktop and keep your saved devices for later.
 
 **Remote control (preview):** Approve each new browser or desktop session once for all your enrolled machines with Remote access enabled. Approve the first session from an enrolled machine. For later sessions, enter the number shown by the new client in Clowdy on a trusted device. Review sign-ins and revoke remote access in **Account → Active sessions**.
@@ -211,6 +218,8 @@ In **Settings → Cloud & Devices**, turn off **Connect to remote devices** to p
 The backend tunnels requests from authorized desktop clients directly to an enrolled machine's native daemon API (`POST /v1/machines/:id/daemon/v1/*`), so standard chats, worktrees, Files, Docs, Terminal, Changes, search, and dev server controls work across machines from one window. Machine workspace access is private by default. An explicit grant gives another member access as the machine’s OS account, scoped to their own chats on shared Spaces.
 
 Hosted backends can opt into public account registration, verified email, password recovery, Google and GitHub sign-in, and self-service Organizations. Each backend keeps its own accounts. Verified public accounts receive a Personal organization, and signed-in browsers and Desktop clients share Cloud Account, Organization, People and Space settings—with canonical Personal Space merging, synced Space icons, cross-Organization Space moves, an Organization switcher for multi-Organization accounts, and sidebar invitation cards—leaving chat creation locked in a web Space until a paired execution machine is online. Clowdy Cloud sign-in, remote device pairing, remote execution and team collaboration are in preview; end-to-end cross-device workflows are not yet fully verified. Persistent interactive connections support incremental chat recovery after reconnect. See the [installation guide](./INSTALL.md#linux) and [server reference](./apps/daemon/server/README.md).
+
+Organization invitations can be sent by email on backends with mail configured. Recipients sign in or create an account with the invited address and can only accept with that verified address (awaiting integration).
 
 ### No tracking. Your agents, your accounts.
 

@@ -2,6 +2,7 @@ import { MemoryFileSystem } from '@clowdy/file-manager/memory';
 import {
     ACTIVE_RUN_STATUSES,
     activeWorkPlanRunIds,
+    applyWorktreeNames,
     branchNameProblem,
     branchPrefixOf,
     branchPrefixProblem,
@@ -35,6 +36,7 @@ import {
     syncedComposerDocHasContent,
     syncedComposerDocText,
     turnScopeTrees,
+    worktreeNamesUpdateSchema,
     writesCommitMessages,
 } from '@clowdy/protocol';
 
@@ -54,6 +56,7 @@ import {
     type FixtureData,
     fixtureChatOutputs,
     fixtureChatWorkspace,
+    fixtureCiRuns,
     fixtureFolderGit,
     fixtureGitChanges,
     fixtureGitFile,
@@ -61,6 +64,7 @@ import {
     fixtureGitStatus,
     fixtureHasCommit,
     fixtureProjectWorktrees,
+    fixturePullRequestCi,
     fixtureViewedProblem,
     fixtureWorkspaceLog,
 } from './fixtureData';
@@ -74,7 +78,7 @@ import { FixtureGitPublish } from './fixtureGitPublish';
 import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
 import { FixtureGitWrites, type FixtureGitWritesOptions } from './fixtureGitWrites';
 import { fail, type Outcome, ok } from './fixtureOutcome';
-import { FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
+import { FIXTURE_GEN_PREFIX, FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fixtureScreenshot';
 import { FixtureServers, type FixtureServersOptions } from './fixtureServers';
 import { FixtureSshKey } from './fixtureSshKey';
 import { FixtureTasks } from './fixtureTasks';
@@ -107,7 +111,9 @@ import type {
     BrowserSettings,
     BrowserSiteAccess,
     Chat,
+    ChatCiRun,
     ChatId,
+    ChatImageOutput,
     ChatOutput,
     ChatPullRequestItem,
     ChatPullRequestLink,
@@ -115,6 +121,7 @@ import type {
     ChatReadUpdate,
     ChatWorkspace,
     ChatWorkspaceRemoval,
+    CiRun,
     ClowdyEvent,
     CommandResult,
     DatabaseCompactResult,
@@ -137,6 +144,7 @@ import type {
     GitBranchPullRequestView,
     GitChangedFile,
     GitChanges,
+    GitChecks,
     GitCloneRequest,
     GitCloneTarget,
     GitCommitResult,
@@ -156,6 +164,7 @@ import type {
     GitMessage,
     GitPublishRequest,
     GitPublishResult,
+    GitPullRequest,
     GitPullRequestArchiveRequest,
     GitPullRequestCreateTarget,
     GitPullRequestInfo,
@@ -228,6 +237,8 @@ import type {
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
     WorkspaceId,
+    WorktreeNamesDocument,
+    WorktreeNamesUpdate,
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
 import type { FixtureGitLabScript } from './fixtureGitLabSetup';
@@ -394,6 +405,15 @@ function fixtureFolderArchiveKey(projectId: string, removed: ReadonlySet<string>
     return JSON.stringify([projectId, [...removed].sort(), chats.map(chat => chat.id).sort()]);
 }
 
+/** CI whose failed jobs wait to run again. */
+function restartedFixtureCi<T extends CiRun>({ finishedAt: _, canRerun: __, ...run }: T): T {
+    const jobs = run.jobs.map(job =>
+        job.state === 'failed' ? { id: job.id, name: job.name, state: 'waiting' as const, steps: [] } : job
+    );
+
+    return { ...run, state: 'running', startedAt: Date.now(), jobs } as unknown as T;
+}
+
 export class FixtureTransport implements Transport {
     isLocal = true;
     readonly hasLocalTasks = true;
@@ -456,7 +476,11 @@ export class FixtureTransport implements Transport {
     readonly #mergeConflicts = new Map<string, Extract<GitBranchMergeResult, { state: 'conflicts' }>>();
     readonly #archivedPullRequests = new Map<string, boolean>();
     readonly #chatPullRequests = new Map<ChatId, ChatPullRequestLink[]>();
-    #chatOutputs: ChatOutput[] = fixtureChatOutputs();
+    #chatOutputs: ChatOutput[];
+    #chatImageOutputs: ChatImageOutput[];
+    #ciRuns: ChatCiRun[] = fixtureCiRuns(Date.now());
+    /** The CI of the pull requests that a row has shown, by address. */
+    readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
     readonly #chatCompletions: boolean;
     readonly #readSyncEnabled: boolean;
     readonly #readStates = new Map<ProjectId, ChatReadState>();
@@ -464,6 +488,7 @@ export class FixtureTransport implements Transport {
     readonly #composerDrafts = new Map<string, SyncedComposerDraft>();
     readonly #newChatDrafts = new Map<string, SyncedNewChatDraft>();
     readonly #uiOrders = new Map<ProjectId, ProjectUiOrder>();
+    readonly #worktreeNames = new Map<ProjectId, WorktreeNamesDocument>();
 
     constructor({
         data = createFixtureData(),
@@ -551,6 +576,9 @@ export class FixtureTransport implements Transport {
                 run.finishedAt = Date.now();
             }
         }
+
+        this.#chatOutputs = [...fixtureChatOutputs(), ...structuredClone(data.chatOutputs ?? [])];
+        this.#chatImageOutputs = structuredClone(data.chatImageOutputs ?? []);
 
         this.#tasks = new FixtureTasks(data, {
             emit: (projectId, event) => this.#emit(projectId, event),
@@ -856,6 +884,22 @@ export class FixtureTransport implements Transport {
         };
         this.#uiOrders.set(projectId, saved);
         this.#emit(projectId, { type: 'projectOrder.upserted', uiOrder: structuredClone(saved) });
+        return structuredClone(saved);
+    }
+
+    async saveProjectWorktreeNames(projectId: ProjectId, update: WorktreeNamesUpdate): Promise<WorktreeNamesDocument> {
+        this.#project(projectId);
+        const parsed = worktreeNamesUpdateSchema.safeParse(update);
+        if (!parsed.success) throw new TransportError('Invalid worktree names', 400);
+
+        const current = this.#worktreeNames.get(projectId) ?? { names: [], revision: 0 };
+        const names = applyWorktreeNames(current.names, parsed.data, current.revision + 1);
+        if (names.length === current.names.length && names.every((name, index) => name === current.names[index]))
+            return structuredClone(current);
+
+        const saved = { names, revision: current.revision + 1 };
+        this.#worktreeNames.set(projectId, saved);
+        this.#emit(projectId, { type: 'worktreeNames.upserted', worktreeNames: structuredClone(saved) });
         return structuredClone(saved);
     }
 
@@ -1932,7 +1976,40 @@ export class FixtureTransport implements Transport {
 
         if (!answer) throw new TransportError(FIXTURE_PULL_REQUEST_UNAVAILABLE, 503);
 
-        return structuredClone(answer);
+        const pr = answer.isRepository ? answer.pullRequest : undefined;
+
+        if (!pr) return structuredClone(answer);
+
+        return structuredClone({ ...answer, pullRequest: { ...pr, checks: this.#knownCi(pr).checks } });
+    }
+
+    /** The CI of a pull request that an answer names, the same for every answer after it. */
+    #knownCi(pr: GitPullRequest): { ci: CiRun; checks: GitChecks } {
+        const known = this.#pullRequestCi.get(pr.url) ?? {
+            ci: fixturePullRequestCi(pr, Date.now()),
+            checks: pr.checks,
+        };
+        this.#pullRequestCi.set(pr.url, known);
+
+        return known;
+    }
+
+    async getPullRequestCi(_projectId: ProjectId, url: string): Promise<{ ci?: CiRun }> {
+        const known = this.#pullRequestCi.get(url);
+
+        return structuredClone({ ...(known && { ci: known.ci }) });
+    }
+
+    async rerunPullRequestCi(projectId: ProjectId, url: string): Promise<void> {
+        const known = this.#pullRequestCi.get(url);
+
+        if (!known) throw new TransportError('There are no failed jobs to run again', 409);
+
+        const { failing, ...rest } = known.checks;
+        const checks = { ...rest, state: 'pending' as const, failing: 0, pending: rest.pending + failing };
+
+        this.#pullRequestCi.set(url, { ci: restartedFixtureCi(known.ci), checks });
+        this.#emit(projectId, { type: 'pullRequest.ci.changed', url, checks });
     }
 
     async getPullRequestTitle(_projectId: ProjectId, url: string): Promise<{ title?: string }> {
@@ -1957,6 +2034,7 @@ export class FixtureTransport implements Transport {
         if (!answer.isRepository) return { branch, access: 'no_remote', pullRequests: [] };
 
         const { access, repo, pullRequest, provider } = answer;
+        if (pullRequest) this.#knownCi(pullRequest);
         const explicit = this.#data.branchPullRequests?.[folder.path]?.[branch];
         const history = explicit ?? (pullRequest ? [pullRequest] : []);
         const pullRequests =
@@ -2099,19 +2177,42 @@ export class FixtureTransport implements Transport {
         return { removed };
     }
 
-    async getChatOutputs(projectId: ProjectId, chatId: ChatId): Promise<{ outputs: ChatOutput[] }> {
+    async getChatOutputs(
+        projectId: ProjectId,
+        chatId: ChatId
+    ): Promise<{ outputs: ChatOutput[]; images?: ChatImageOutput[] }> {
         const rootId = this.#rootChatId(projectId, chatId);
         const outputs = this.#chatOutputs.filter(output => output.chatId === rootId);
-        return { outputs: structuredClone(outputs) };
+        const images = this.#chatImageOutputs.filter(output => output.chatId === rootId);
+        return { outputs: structuredClone(outputs), images: structuredClone(images) };
     }
 
     async removeChatOutput(projectId: ProjectId, chatId: ChatId, outputId: string): Promise<{ removed: boolean }> {
         const rootId = this.#rootChatId(projectId, chatId);
-        const next = this.#chatOutputs.filter(output => output.chatId !== rootId || output.id !== outputId);
-        const removed = next.length !== this.#chatOutputs.length;
-        this.#chatOutputs = next;
+        const nextOutputs = this.#chatOutputs.filter(output => output.chatId !== rootId || output.id !== outputId);
+        const nextImages = this.#chatImageOutputs.filter(output => output.chatId !== rootId || output.id !== outputId);
+        const removed =
+            nextOutputs.length !== this.#chatOutputs.length || nextImages.length !== this.#chatImageOutputs.length;
+        this.#chatOutputs = nextOutputs;
+        this.#chatImageOutputs = nextImages;
         if (removed) this.#emit(projectId, { type: 'chat.outputs.changed', chatId: rootId });
         return { removed };
+    }
+
+    async getChatCi(projectId: ProjectId, chatId: ChatId): Promise<{ runs: ChatCiRun[] }> {
+        const rootId = this.#rootChatId(projectId, chatId);
+        const runs = this.#ciRuns.filter(
+            run => run.chatId === rootId && (chatId === rootId || run.sourceChatId === chatId)
+        );
+        return { runs: structuredClone(runs) };
+    }
+
+    async rerunChatCi(projectId: ProjectId, chatId: ChatId, id: string): Promise<void> {
+        const rootId = this.#rootChatId(projectId, chatId);
+        this.#ciRuns = this.#ciRuns.map(run => {
+            return run.id === id && run.chatId === rootId ? restartedFixtureCi(run) : run;
+        });
+        this.#emit(projectId, { type: 'chat.ci.changed', chatId: rootId });
     }
 
     /** The folder a git read names and what the fixture's git says of it, and the worktree when the read names one (judged as the daemon judges a place). */
@@ -2411,7 +2512,13 @@ export class FixtureTransport implements Transport {
             tasks: omitTasks
                 ? []
                 : data.tasks.filter(task => task.projectId === projectId && task.archivedAt === undefined),
-            runs: data.runs.filter(run => run.projectId === projectId),
+            runs: data.runs
+                .filter(run => run.projectId === projectId)
+                .map(({ result, ...run }) =>
+                    query?.omitResults && run.parentRunId
+                        ? { ...run, ...(result && { hasResult: true }) }
+                        : { ...run, ...(result !== undefined && { result }) }
+                ),
             chatTaskLinks: data.chatTaskLinks.filter(link => chatIds.has(link.chatId)),
             runTaskLinks: data.runTaskLinks.filter(link => runIds.has(link.runId)),
             ...((this.#draftSyncEnabled || this.#composerDrafts.size > 0 || this.#newChatDrafts.size > 0) && {
@@ -2419,6 +2526,7 @@ export class FixtureTransport implements Transport {
                 newChatDrafts: [...this.#newChatDrafts.values()].filter(draft => draft.projectId === projectId),
             }),
             ...(this.#uiOrders.has(projectId) && { uiOrder: structuredClone(this.#uiOrders.get(projectId)!) }),
+            worktreeNames: this.#worktreeNames.get(projectId) ?? { names: [], revision: 0 },
         });
     }
 
@@ -2457,6 +2565,12 @@ export class FixtureTransport implements Transport {
         return outcome.ok
             ? { ok: true, requestId, data: outcome.data }
             : { ok: false, requestId, error: outcome.error };
+    }
+
+    async getChildResults(runId: RunId): Promise<Record<RunId, string>> {
+        return Object.fromEntries(
+            this.#data.runs.flatMap(run => (run.parentRunId === runId && run.result ? [[run.id, run.result]] : []))
+        );
     }
 
     async getPromptSuggestion(): Promise<null> {
@@ -2778,6 +2892,7 @@ export class FixtureTransport implements Transport {
             fileSystem = new MemoryFileSystem({
                 ...fixtureFileContents(this.#data.files[root] ?? this.#data.files[folder.path] ?? []),
                 ...documents,
+                ...(this.#data.binaryFiles?.[root] ?? this.#data.binaryFiles?.[folder.path]),
                 ...(launchFile !== undefined && { '.clowdy/launch.json': launchFile }),
             });
             this.#fileSystems.set(key, fileSystem);
@@ -2804,7 +2919,8 @@ export class FixtureTransport implements Transport {
     }
 
     async getToolImage(_runId: RunId, _itemId: string, imageId: string): Promise<Blob> {
-        if (!imageId.startsWith(FIXTURE_SHOT_PREFIX)) throw new Error('Image not found');
+        if (!imageId.startsWith(FIXTURE_SHOT_PREFIX) && !imageId.startsWith(FIXTURE_GEN_PREFIX))
+            throw new Error('Image not found');
 
         return fixtureScreenshot(imageId);
     }
@@ -4997,6 +5113,27 @@ export class FixtureTransport implements Transport {
                 this.#agentsChanged();
 
                 return ok({ provider: command.provider });
+            }
+            case 'agents.setImageGeneration': {
+                const capable = data.agents.filter(agent => agent.imageGeneration);
+                const { choice } = command;
+
+                if (choice.mode === 'provider') {
+                    if (!capable.some(agent => agent.id === choice.provider))
+                        return fail('invalid', 'The selected agent cannot generate images');
+                    if (choice.fallback && choice.fallback === choice.provider)
+                        return fail('invalid', 'Fallback cannot be the same as the chosen provider');
+                }
+                if (choice.mode !== 'off' && choice.fallback && !capable.some(agent => agent.id === choice.fallback))
+                    return fail('invalid', 'The selected fallback agent cannot generate images');
+
+                for (const agent of capable) {
+                    agent.imageGeneration = { ...agent.imageGeneration, choice };
+                }
+
+                this.#agentsChanged();
+
+                return ok({ choice });
             }
             case 'agent.maintain': {
                 const agent = data.agents.find(candidate => candidate.id === command.id);

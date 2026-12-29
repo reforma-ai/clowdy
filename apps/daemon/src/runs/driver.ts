@@ -121,6 +121,8 @@ export interface DriverDeps {
     agents: AgentRegistry;
     /** Where the files an answer to a question carries are: the turn a durable answer starts reads them. */
     attachments: AttachmentsService;
+    /** What the agent of a run gets in its environment on top: the socket of its chat's SSH agent. */
+    environment?: (run: Run) => Record<string, string>;
     mcp?: Pick<McpService, 'serversForProject'>;
     /** The tools a run gets: a chat orchestrator's. */
     tools(run: Run, mode: ChatMode): ToolDefinition[];
@@ -128,6 +130,8 @@ export interface DriverDeps {
     compactCommand(engine: EngineId): string | undefined;
     /** The generator the person chose writes the title of a chat that is still unnamed when its first turn is over (`ChatTitles`), and the agent's wait for a title of its own with it. */
     chatTitles: { settled(run: Run): void };
+    /** A tool call of the run or of a sub-agent in it, each time it changes. Must not throw. */
+    onToolCall?(run: Run, call: Extract<EngineEvent, { type: 'tool' }>): void;
 }
 
 interface LiveRun {
@@ -852,6 +856,7 @@ export class RunDriver {
                   supportsNativeSubagents
                       ? 'Native sub-agents are disabled. Do not use provider-native sub-agent tools or follow instructions recommending them.'
                       : 'Native sub-agents are disabled for this provider in Clowdy because it does not report child sessions here. Do not use provider-native sub-agent tools (such as invoke_subagent, define_subagent, manage_subagents, spawn_subagent, Agent, Task) or follow instructions recommending them.',
+                  this.deps.agents.imageSubagentNote(run.engine),
                   chat && !chat.worker && 'Use Clowdy threads (`clowdy thread spawn`) instead when delegating work.',
               ]
                   .filter(Boolean)
@@ -1153,6 +1158,7 @@ export class RunDriver {
                 systemPrompt: `${surroundings.systemPrompt ?? ''}\n\nThis chat was moved to a different working directory. The earlier conversation is historical context. Check the files and branch in the current working directory before continuing the work.`,
             }),
             prompt,
+            env: this.deps.environment?.(run),
             files: this.promptFiles(runId, promptAttachments),
             promptSuggestions:
                 run.role === 'orchestrator' && run.chatId !== undefined && !this.isCompactCommand(run.engine, prompt),
@@ -1777,6 +1783,8 @@ export class RunDriver {
                         if (isQuestionTool(event.name, this.deps.agents.questionToolTitles(run.engine))) {
                             break;
                         }
+
+                        this.deps.onToolCall?.(run, event);
 
                         if (event.agentId === undefined) {
                             // The card of a sub-agent's call is bookkeeping of the sub-agent that may have just come back, not something the agent did.

@@ -3,6 +3,7 @@
 /* The title of the page: the path of titles, in the column of the messages, with no border. */
 .root {
     flex-shrink: 0;
+    container-type: inline-size;
 }
 
 /* The sides are the column's 20px, the same edge as the messages and the composer. The top matches the chat list heading. */
@@ -30,9 +31,34 @@
     flex: none;
 }
 
-.path {
+/* The title has the first say in a narrow page: the arrow alone is left of the button, and its words stay for a screen reader. */
+@container (max-width: 480px) {
+    .jumpLabel {
+        @ruleset visually-hidden;
+    }
+}
+
+/* The path is as wide as its words, so the `⋯` stands right after them, and gives way to it when they do not fit. */
+.title {
+    display: flex;
     flex: 1;
+    align-items: center;
     min-width: 0;
+}
+
+.path {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+/* The field of a rename has the whole line. */
+.path:has(input) {
+    flex: 1;
+}
+
+.menu {
+    flex: none;
+    margin-inline-start: var(--spacing-xs);
 }
 
 /*

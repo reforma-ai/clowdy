@@ -12,11 +12,14 @@ import { BROWSER_TUNNEL_OPERATION, BROWSER_TUNNEL_PATH } from './browserTunnel';
 import {
     chatIdFromComposerDraftKey,
     chatReadUpdateSchema,
+    MAX_WORKTREE_NAMES_BYTES,
     projectUiOrderInputSchema,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
+    worktreeNamesUpdateSchema,
 } from './clientState';
 import { type CommandType, commandSchema } from './commands';
+import { deviceBrowserTabRequestSchema } from './desktopTabs';
 import { MAX_FS_QUERY_LENGTH } from './fs';
 import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
 import { GITHUB_TOOL_IDS } from './github';
@@ -37,6 +40,7 @@ import {
 } from './remoteBrowserControl';
 import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
+import { SSH_RELAY_OPERATION, SSH_RELAY_PATH } from './sshRelay';
 import { isTerminalSize } from './terminals';
 
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
@@ -115,6 +119,8 @@ const MEMBER_COMMAND = { access: 'member' } as const;
 /** Admitted since contract revision 2: the worker of an older device does not know them. */
 const OWNER_COMMAND_2 = { access: 'owner', since: 2 } as const;
 const MEMBER_COMMAND_2 = { access: 'member', since: 2 } as const;
+/** Admitted since contract revision 3. */
+const OWNER_COMMAND_3 = { access: 'owner', since: 3 } as const;
 const localOnlyCommand = (reason: string) => ({ access: 'local-only', reason }) as const;
 
 const RETIRED_TASKS_REASON = 'Tasks are managed by the collaboration backend';
@@ -200,6 +206,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'agents.setPermission': OWNER_COMMAND,
     'agents.setCommitMessageProvider': OWNER_COMMAND,
     'agents.setChatTitleProvider': OWNER_COMMAND,
+    'agents.setImageGeneration': OWNER_COMMAND_3,
 
     // Settings
     'settings.setDelegation': OWNER_COMMAND_2,
@@ -573,6 +580,21 @@ const OPERATION_SPECS = [
         required: ['sessionId', 'version'],
         body: 'bytes',
     }),
+    // The tabs of the device's own desktop app. A tab is attached to a session, which `hosted-browser-stream` then shows.
+    defineOp({
+        operation: 'device-browser-tabs',
+        method: 'GET',
+        path: `${P}/browser-tabs`,
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'device-browser-tab',
+        method: 'POST',
+        path: `${P}/browser-tabs`,
+        ownerOnly: true,
+        bodySchema: deviceBrowserTabRequestSchema,
+        maxBodyBytes: 4096,
+    }),
     defineOp({
         operation: 'hosted-browser-setup-get',
         method: 'GET',
@@ -591,7 +613,7 @@ const OPERATION_SPECS = [
         operation: 'project-snapshot',
         method: 'GET',
         path: `${P}/snapshot`,
-        query: { omitTasks: boolFlag },
+        query: { omitTasks: boolFlag, omitResults: boolFlag },
     }),
     defineOp({
         operation: 'project-folder-removal',
@@ -664,6 +686,7 @@ const OPERATION_SPECS = [
         method: 'GET',
         path: `/v1/runs/${ID_TEXT}/prompt-suggestion`,
     }),
+    defineOp({ operation: 'run-child-results', method: 'GET', path: `/v1/runs/${ID_TEXT}/child-results` }),
 
     // --- Attachments & browser annotations ---
     defineOp({
@@ -736,6 +759,13 @@ const OPERATION_SPECS = [
         method: 'PUT',
         path: `${P}/ui-order`,
         bodySchema: projectUiOrderInputSchema,
+    }),
+    defineOp({
+        operation: 'project-worktree-names-put',
+        method: 'PUT',
+        path: `${P}/worktree-names`,
+        bodySchema: worktreeNamesUpdateSchema,
+        maxBodyBytes: MAX_WORKTREE_NAMES_BYTES,
     }),
 
     // --- Local Git operations (accessible to both machine owner and granted member) ---
@@ -824,6 +854,14 @@ const OPERATION_SPECS = [
         deadlineMs: SLOW_DEADLINE_MS,
     }),
     defineOp({
+        operation: 'git-pull-request-ci',
+        method: 'GET',
+        path: `${P}/git/pull-request-ci`,
+        query: { url: value => value.length >= 1 && text(2048)(value) },
+        required: ['url'],
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
         operation: 'git-pull-requests',
         method: 'GET',
         path: `${P}/git/pull-requests`,
@@ -875,6 +913,11 @@ const OPERATION_SPECS = [
         path: `${P}/chats/${ID_TEXT}/outputs`,
         query: { id },
         required: ['id'],
+    }),
+    defineOp({
+        operation: 'chat-ci-list',
+        method: 'GET',
+        path: `${P}/chats/${ID_TEXT}/ci`,
     }),
 
     // --- Owner-only GitHub/remote Git operations (blocked for granted members at both tunnel endpoints) ---
@@ -940,6 +983,22 @@ const OPERATION_SPECS = [
         operation: 'git-pull-request-create',
         method: 'POST',
         path: `${P}/git/pull-request/create`,
+        ownerOnly: true,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-pull-request-ci-rerun',
+        method: 'POST',
+        path: `${P}/git/pull-request-ci/rerun`,
+        ownerOnly: true,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'chat-ci-rerun',
+        method: 'POST',
+        path: `${P}/chats/${ID_TEXT}/ci/rerun`,
         ownerOnly: true,
         deadlineMs: GIT_WRITE_DEADLINE_MS,
         bodySchema: jsonRecord$,
@@ -1044,6 +1103,15 @@ const OPERATION_SPECS = [
         method: 'GET',
         transport: 'websocket',
         path: REMOTE_BROWSER_CONTROL_PATH,
+        ownerOnly: true,
+        desktopOnly: true,
+        body: 'bytes',
+    }),
+    defineOp({
+        operation: SSH_RELAY_OPERATION,
+        method: 'GET',
+        transport: 'websocket',
+        path: SSH_RELAY_PATH,
         ownerOnly: true,
         desktopOnly: true,
         body: 'bytes',

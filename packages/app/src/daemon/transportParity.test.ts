@@ -68,6 +68,8 @@ function createRecorder(isLocal = false) {
         if (url.pathname.endsWith('/browser-preview')) {
             return Response.json({});
         }
+        if (url.pathname.endsWith('/browser-tabs'))
+            return Response.json(method === 'GET' ? { state: 'open', tabs: [] } : { closed: true });
         if (url.pathname.endsWith('/browser-target')) {
             const parsed = body ? (JSON.parse(body) as { action?: string }) : {};
             if (parsed.action === 'select') return Response.json({ generation: 'gen_1' });
@@ -98,7 +100,12 @@ function createRecorder(isLocal = false) {
         url: 'http://127.0.0.1:4310',
         token: 'parity-token',
         isLocal,
-        workspaceOperations: ['hosted-browser-stream', 'hosted-browser-target'],
+        workspaceOperations: [
+            'hosted-browser-stream',
+            'hosted-browser-target',
+            'device-browser-tabs',
+            'device-browser-tab',
+        ],
         fetch: fetchImpl,
         sleep: async () => undefined,
     });
@@ -200,6 +207,10 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
     'agents.setSharedSetting': { type: 'agents.setSharedSetting', id: 'subagents', enabled: true },
     'agents.setCommitMessageProvider': { type: 'agents.setCommitMessageProvider', provider: 'claude' },
     'agents.setChatTitleProvider': { type: 'agents.setChatTitleProvider', provider: 'claude' },
+    'agents.setImageGeneration': {
+        type: 'agents.setImageGeneration',
+        choice: { mode: 'automatic', fallback: null },
+    },
     'agents.setPermission': { type: 'agents.setPermission', preset: 'ask' },
     'settings.setDelegation': { type: 'settings.setDelegation', settings: { preferParentProvider: true } },
     'settings.setWorkflowConcurrency': { type: 'settings.setWorkflowConcurrency', value: 4 },
@@ -222,6 +233,8 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
  * Adding a method to `HttpTransport` fails the parity test until it is placed here or in `LOCAL_ONLY_HTTP_METHODS`.
  */
 const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<unknown>> = {
+    getDeviceBrowserTabs: t => t.getDeviceBrowserTabs('prj_1'),
+    deviceBrowserTab: t => t.deviceBrowserTab('prj_1', { action: 'close', tabId: 'tab_1' }),
     getRootSnapshot: t => t.getRootSnapshot(),
     getProjectsInfo: t => t.getProjectsInfo('prj_1'),
     getFolderRemovalPreview: t => t.getFolderRemovalPreview('prj_1', 'fld_1'),
@@ -296,6 +309,8 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     getProjectWorktrees: t => t.getProjectWorktrees('prj_1'),
     getGitPullRequest: t => t.getGitPullRequest('prj_1', PLACE),
     getPullRequestTitle: t => t.getPullRequestTitle('prj_1', 'https://github.com/acme/app/pull/1'),
+    getPullRequestCi: t => t.getPullRequestCi('prj_1', 'https://github.com/acme/app/pull/1'),
+    rerunPullRequestCi: t => t.rerunPullRequestCi('prj_1', 'https://github.com/acme/app/pull/1'),
     getGitBranchPullRequests: t => t.getGitBranchPullRequests('prj_1', 'fld_1', 'main'),
     setGitPullRequestArchived: t =>
         t.setGitPullRequestArchived('prj_1', {
@@ -310,8 +325,11 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     unlinkChatPullRequest: t => t.unlinkChatPullRequest('prj_1', 'cht_1', 'https://github.com/acme/app/pull/1'),
     getChatOutputs: t => t.getChatOutputs('prj_1', 'cht_1'),
     removeChatOutput: t => t.removeChatOutput('prj_1', 'cht_1', 'cho_1'),
+    getChatCi: t => t.getChatCi('prj_1', 'cht_1'),
+    rerunChatCi: t => t.rerunChatCi('prj_1', 'cht_1', 'cci_1'),
     getChatWorkspaceRemoval: t => t.getChatWorkspaceRemoval('cht_1'),
-    getProjectSnapshot: t => t.getProjectSnapshot('prj_1', { omitTasks: true }),
+    getProjectSnapshot: t => t.getProjectSnapshot('prj_1', { omitTasks: true, omitResults: true }),
+    getChildResults: t => t.getChildResults('run_1'),
     getPromptSuggestion: t => t.getPromptSuggestion('run_1'),
     getHistory: t => t.getHistory('run_1'),
     getHistoryChanges: t => t.getHistoryChanges('run_1', '1:1:a'),
@@ -402,6 +420,7 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
             worktreeMoves: [],
             chatOrder: [],
         }),
+    saveProjectWorktreeNames: t => t.saveProjectWorktreeNames('prj_1', { names: [{ keys: ['path'], name: 'Dev' }] }),
     getDatabaseInfo: t => t.getDatabaseInfo(),
     compactDatabase: t => t.compactDatabase(),
     getHealth: t => t.getHealth(),

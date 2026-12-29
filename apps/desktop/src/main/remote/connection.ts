@@ -671,7 +671,6 @@ export class RemoteConnection {
             state: 'connected',
             serverVersion: adopted.health.version,
             protocol: adopted.health.protocol,
-            ...(restarted && { notice: RESTART_NOTICE }),
             ...(adopted.health.distro && { distro: adopted.health.distro }),
         });
 
@@ -793,7 +792,3 @@ export class RemoteConnection {
         }
     }
 }
-
-/** Said with the next `connected` after the daemon on the host was restarted. */
-export const RESTART_NOTICE =
-    'The daemon on the host was restarted, so runs that were in progress were interrupted. Your chats and files are as they were.';

@@ -35,7 +35,7 @@ import { useFolderRepository } from './useFolderRepository';
 import { type CreateChat, useMainBranch } from './useMainBranch';
 import { WorkspaceChips } from './WorkspaceChips';
 import { effectiveChoice } from './workspaceChoice';
-import { worktreeCards, worktreeKey, worktreeNameScope } from './worktreeCards';
+import { worktreeCards, worktreeKey } from './worktreeCards';
 
 import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
@@ -189,13 +189,7 @@ export const DraftChat = observer(function DraftChat({
     const folderId = target && !target.isMain ? target.folder.id : undefined;
     const targetFolderId = target?.folder.id;
     const daemonId = selectedDaemonId ?? binding?.daemonId ?? root.resolveDaemonId({ projectId: project.id });
-    const draftDevice = machineChoices?.find(device => device.daemonId === daemonId);
-    const localDevice = draftDevice?.isLocal ?? binding?.isLocal ?? daemonId === root.primarySession?.daemonId;
-    const nameScope = worktreeNameScope(
-        project.id,
-        daemonId,
-        localDevice ? undefined : root.spaceForUiProject(ui.projectId)
-    );
+    const nameScope = root.worktreeNamesScope(project.id, daemonId);
     const repository = useFolderRepository(project.id, placeReady ? targetFolderId : undefined, daemonId);
     const canSetUpGit =
         repository.status === 'failed' &&
@@ -329,13 +323,7 @@ export const DraftChat = observer(function DraftChat({
     // While devices are still loading on initial Space landing (`deferOpenDraft`), wait for user input or loading to settle so arriving chats are not hijacked into a draft.
     useEffect(() => {
         if (!deferOpenDraft && !ui.draft && !ui.chatId && !ui.runId) {
-            ui.openDraft(
-                [],
-                null,
-                newChatDefaults.worktree === 'new' ? { mode: 'new' } : null,
-                null,
-                defaultDraftDaemonId
-            );
+            ui.settleOnDraft(null, newChatDefaults.worktree === 'new' ? { mode: 'new' } : null, defaultDraftDaemonId);
             if (ui.draftId) onClaimImplicitDraft?.(ui.draftId, ui.navigationVersion);
         }
     }, [deferOpenDraft, ui, defaultDraftDaemonId, onClaimImplicitDraft]);

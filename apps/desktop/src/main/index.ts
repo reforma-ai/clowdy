@@ -69,6 +69,7 @@ import { installBrowserPermissions } from './browser/browserPermissions';
 import { popupAction, refreshBrowserPopupLocales } from './browser/browserPopup';
 import { attachBrowserRendererLifecycle } from './browser/browserRendererLifecycle';
 import { BrowserSessionStore } from './browser/browserSessionStore';
+import { DesktopTabs } from './browser/desktopTabs';
 import { DeviceBrowserAgent } from './browser/deviceBrowserAgent';
 import { parseWindowBrowserCommand, registerDeviceBrowserIpc } from './browser/deviceBrowserIpc';
 import { isDeviceBrowserSession, openDeviceBrowserProfile } from './browser/deviceBrowserProfile';
@@ -83,7 +84,7 @@ import { showDaemonError } from './daemonDialog';
 import { daemonHoldsLock } from './daemonFiles';
 import { type DaemonKeeper, daemonBundle } from './daemonKeeper';
 import { connectDaemon, daemonRuntime, forwardConnectionLogs, startKeeper } from './daemonLifecycle';
-import { registerIpc } from './ipc';
+import { assertTrustedSender, registerIpc } from './ipc';
 import { initLocale } from './locale';
 import { daemonCaller } from './localProcess';
 import { createMcpOAuthBroker } from './mcpOAuth';
@@ -112,6 +113,7 @@ import {
     windowsBuild,
 } from './security';
 import { createSpeechService, microphoneAccess } from './speech';
+import { startSshKeyLending } from './ssh';
 
 disableSpeculativeDns(app.commandLine);
 
@@ -186,6 +188,11 @@ const closingBrowserWindows = new Set<number>();
 const browsers = new Map<number, BrowserViews>();
 /** Tabs that browse through other devices. Kept apart from `browsers`, which is what the agent, the previews and the saved session read. */
 let deviceBrowsers: DeviceBrowsers | undefined;
+
+function browserViewsOf(window: BrowserWindow): BrowserViews[] {
+    const local = browsers.get(window.id);
+    return [...(local ? [local] : []), ...(deviceBrowsers?.viewsOf(window) ?? [])];
+}
 let remoteBrowserControllers: RemoteBrowserControllers | undefined;
 const browserActiveChats = new Map<number, string>();
 const browserInitializations = new Map<number, Promise<BrowserViews>>();
@@ -602,7 +609,8 @@ function start(): void {
             const window = BrowserWindow.fromWebContents(event.sender);
             if (!window) throw new Error('Browser window unavailable');
             if ((browserActiveChats.get(window.id) ?? null) !== chatId)
-                browsers.get(window.id)?.activeAnnotationChatChanged(chatId as string | null);
+                for (const browser of browserViewsOf(window))
+                    browser.activeAnnotationChatChanged(chatId as string | null);
             if (typeof chatId === 'string') browserActiveChats.set(window.id, chatId);
             else browserActiveChats.delete(window.id);
         });
@@ -919,9 +927,13 @@ function start(): void {
                 open: (daemonId, signal) => backends.openBrowserRoute(daemonId, signal),
             },
             openProfile: openDeviceBrowserProfile,
-            createViews: (window, partition, daemonId, notify) =>
-                new BrowserViews(window, partition, notify, { routed: { daemonId } }),
+            createViews: (window, partition, daemonId, notify, notifyAnnotation) =>
+                new BrowserViews(window, partition, notify, { routed: { daemonId }, notifyAnnotation }),
             publish: (window, target, state) => window.webContents.send(IPC_CHANNELS.deviceBrowserState, target, state),
+            publishAnnotation: (window, target, event) => {
+                if (!window.isDestroyed() && !window.webContents.isDestroyed())
+                    window.webContents.send(IPC_CHANNELS.deviceBrowserAnnotationResult, target, event);
+            },
             routeChanged: (window, target) => {
                 if (!window.isDestroyed()) window.webContents.send(IPC_CHANNELS.deviceBrowserRouteChanged, target);
             },
@@ -959,11 +971,22 @@ function start(): void {
             usable: routedWindowUsable,
         });
         remoteBrowserControllers = routedControllers;
+        const sshKeys =
+            process.platform === 'darwin'
+                ? startSshKeyLending({
+                      ipcMain,
+                      backends,
+                      assertTrusted: event => assertTrustedSender(event, trustedOrigin),
+                      windows: trustedAppWindows,
+                      showApp: () => showActivityWindow(),
+                  })
+                : undefined;
 
         backends.onWorkspaceStatus(event => {
             toAppWindows(BACKEND_CHANNELS.workspaceStatus, event);
             routedBrowsers.routesChanged();
             routedControllers.sync();
+            sshKeys?.sync();
         });
         app.on('will-quit', () => {
             routedControllers.dispose();
@@ -972,6 +995,7 @@ function start(): void {
         backends.onChange(connections => {
             toAppWindows(BACKEND_CHANNELS.changed, connections);
             routedControllers.sync();
+            sshKeys?.sync();
         });
         backends.onSignInChange(pending => toAppWindows(BACKEND_CHANNELS.signInChanged, pending));
         const remotePauseFile = path.join(app.getPath('userData'), 'remote-devices-paused');
@@ -1067,6 +1091,22 @@ function start(): void {
                 await browserAgent.closeCreatedTab(chatId, spaceId, tabId, browser, signal);
             }
         );
+        const desktopTabs = new DesktopTabs({
+            views: async () => {
+                if (quitRequested || restartRequested || !browserSession || browserSessionGate?.busy) return [];
+                const windows = trustedAppWindows().filter(window => !closingBrowserWindows.has(window.id));
+                const local: BrowserViews[] = [];
+                for (const window of windows) {
+                    if (!browsers.has(window.id) && browserInitializations.has(window.id))
+                        await browserInitializations.get(window.id)?.catch(() => undefined);
+                    if (window.isDestroyed() || closingBrowserWindows.has(window.id)) continue;
+                    const browser = browsers.get(window.id);
+                    if (browser && !browser.closingAll) local.push(browser);
+                }
+                return local;
+            },
+            enabled: () => !quitRequested && !restartRequested && !!browserSession && !browserSessionGate?.busy,
+        });
         let controlRefresh = false;
         const refreshControl = async () => {
             if (controlRefresh) return;
@@ -1074,8 +1114,10 @@ function start(): void {
             try {
                 const address = await attachDaemon(context).then(info => info && daemonAddress(info));
                 browserControl.setDaemon(address, false);
+                desktopTabs.setDaemon(address);
             } catch {
                 browserControl.setDaemon(undefined, false);
+                desktopTabs.setDaemon(undefined);
             } finally {
                 controlRefresh = false;
             }
@@ -1085,6 +1127,7 @@ function start(): void {
         app.on('will-quit', () => {
             clearInterval(controlTimer);
             browserControl.close();
+            desktopTabs.close();
         });
         // Set when the keeper starts, below; a page cannot ask for a replacement before it has loaded.
         let keeper: DaemonKeeper | undefined;
@@ -1123,7 +1166,7 @@ function start(): void {
             checkForUpdates: () => menuOptions.updateCheck?.start(),
             getUpdateStatus: () => ({ ...updateStatus }),
             setReleaseChannel: channel => {
-                if (!canSelectDev) throw new Error('The Dev release channel is unavailable in this build');
+                if (!canSelectDev) throw new Error('The Nightly release channel is unavailable in this build');
                 const change = channelChange
                     .catch(() => undefined)
                     .then(async () => {
@@ -1379,7 +1422,9 @@ function openWindow(): BrowserWindow {
     }
     attachContextMenu(window);
     attachRendererRecovery(window);
-    const releaseSpace = () => browsers.get(window.id)?.annotationSpaceReleased();
+    const releaseSpace = () => {
+        for (const browser of browserViewsOf(window)) browser.annotationSpaceReleased();
+    };
     attachAskOverlay(window);
     attachAnnotationSurface(window, releaseSpace);
     window.on('blur', releaseSpace);
@@ -1390,7 +1435,7 @@ function openWindow(): BrowserWindow {
                 !input.meta &&
                 !input.control &&
                 !input.alt &&
-                browsers.get(window.id)?.annotationSpaceFromWindow()
+                browserViewsOf(window).some(browser => browser.annotationSpaceFromWindow())
             )
                 event.preventDefault();
         }

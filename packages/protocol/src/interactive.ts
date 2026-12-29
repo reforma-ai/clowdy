@@ -136,6 +136,8 @@ export const interactiveSubscribeSchema = z.strictObject({
     /** The last cursor the client applied; absent follows from the newest event (live only). */
     cursor: z.number().int().nonnegative().optional(),
     projectId: z.string().min(1).max(200).optional(),
+    /** After a long gap, leave out the `stream.item` events in it (`subscribed.itemsSkipped`). Only for a server that says `canSkipItems`: an older one refuses the frame. */
+    skipItems: z.literal(true).optional(),
 });
 
 export const interactiveUnsubscribeSchema = z.strictObject({ v: version, type: z.literal('unsubscribe'), id: frameId });
@@ -184,6 +186,8 @@ export interface InteractiveReady {
     session: string;
     protocol: number;
     limits: InteractiveLimits;
+    /** The server takes `skipItems` in a `subscribe`. */
+    canSkipItems?: true;
 }
 
 /** The route's answer: its HTTP status and its JSON body (`null` when it had none). */
@@ -248,6 +252,8 @@ export interface InteractiveSubscribed {
     type: 'subscribed';
     id: string;
     cursor: number;
+    /** The gap was long, so its `stream.item` events do not follow: the client reads the streams it shows again. Every other event does. */
+    itemsSkipped?: true;
 }
 
 /** One event of a subscription: the same `ClowdyEvent` that `GET /v1/events` sends as an SSE frame's data. */

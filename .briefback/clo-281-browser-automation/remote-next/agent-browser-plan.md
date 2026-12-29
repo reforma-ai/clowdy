@@ -12,7 +12,7 @@
 
 - Use a shared run grant, action dispatcher, and implementation of page operations for native Electron and hosted Chromium. Extract the portable portions of the existing executor in small slices. The host adapters supply tab attachment, DevTools commands and events, and host-specific input, viewport and capture primitives.
 - The user and the agent act on the same tab, with the existing takeover behavior. The viewer's pixel delivery is independent of action execution and can detach while a run still has its hosted tab. Closing the tab or revoking its grant ends browser work.
-- For a device-routed native tab, separate the browser action channel from the tab's network egress. The Desktop executes the same action against the specific routed tab. Allow it only after the native network isolation checks pass. Bind the grant to the enrolled device, client and route generation in addition to the run and tab.
+- For a device-routed native tab, separate the browser action channel from the tab's network egress. The Desktop executes the same action against the specific routed tab. Verify its device proxy, and carry forward the accepted WebRTC TCP DNS limitation on stock Electron. Bind the grant to the enrolled device, client and route generation in addition to the run and tab.
 - When the Desktop client disconnects or its grant is revoked, cancel pending browser work and stop delivering results from that attachment. Browser actions return unavailable and the run can continue with its other tools. Another attachment requires a fresh grant. A queued action must never be replayed or silently select a local tab or a hosted replacement. When Desktop is expected to go away, a run can start with a hosted tab on its own device.
 
 ## CLO-1020 — Shared executor on the daemon's device
@@ -49,17 +49,27 @@ The [execution capture slice](clo-1027-capture-report.md) records an authenticat
 
 The [runtime slice](clo-1027-runtime-report.md) exercises both actions through the existing computer tool, authenticated worker and sandboxed Chromium. The production provider remains off while CLO-1028 adds and verifies authorized selection and same-session display.
 
+### CLO-1031 — Retain revocable Cloud execution authority
+
+The relay currently authenticates a client and checks its credential and trust epochs for a live request. The worker receives only the owner identity and accessible Spaces. The authorization record is removed when the HTTP request ends, while an agent may retain the hosted tab after the viewer detaches.
+
+Reuse the relay's workspace authorization, epoch and worker-peer checks for a bounded execution lease kept by the backend. The worker receives an opaque reference and originating client identity suitable for comparing an authorized selection. Credentials stay on the backend. Bind validation and revocation to the original credential, client trust, owner, Space, machine and worker peer. A missing lease or a changed connection does not authorize a replacement. Verify both revocation with no live viewer and normal agent continuation after an authorized viewer detaches. Negotiate the capability and preserve legacy workspace and Browser routes.
+
+Delivered in `ce116a533` on `kachurun/devices`. Independent review passed after checking revocation on a database read failure. The verified standalone slice includes the target operation and schema used by the capability gate, which defaults off. CLO-1028 owns provider enablement and same-session Browser verification.
+
 ### CLO-1028 — Surface the same hosted tab in Browser
 
-Depends on CLO-1027. Pass a server-authorized selection and session reference through the existing Browser panel and device transport. Represent requested new tabs separately from manual tabs in the same place. Preserve the actual attached page through viewer detach and revoke its grant on explicit tab close. Show an agent-controlled hosted tab even in Desktop without granting access to the separate device-routed native browser. Verify both paths on a disposable enrolled relay in the actual panel, including ordinary site approval, worktree switching and manual takeover. Coordinate shared viewer edits once CLO-1026 releases the input stage.
+Depends on CLO-1027 and CLO-1031 for production enablement. Pass a server-authorized selection and session reference through the existing Browser panel and device transport. Bind the selection to the originating client as well as the execution and place. Keep the presentation lifetime separate from the agent grant, so a completed or relinquished run does not close an already visible authorized tab. An explicit close revokes the grant. Show an agent-controlled hosted tab even in Desktop without granting access to the separate device-routed native browser. Verify both paths on a disposable enrolled relay in the actual panel, including ordinary site approval, worktree switching and manual takeover.
 
-- [ ] Exercise the same agent sequence in Electron and hosted Chromium, covering navigation, inspection, clicks, typing, screenshots and takeover in the tab the user sees.
-- [ ] Verify the hosted agent continues when the viewer hides or disconnects. Verify takeover stops input and late results in both hosts.
-- [ ] Confirm a host-specific primitive can report unsupported without adding a second tool or a parallel implementation of common commands.
+The [opt-in checkpoint](clo-1028-integration-report.md) passed the disposable enrolled relay and real Browser panel checks and is pushed as `98f46fe5b`. The [default activation](clo-1028-default-report.md) is in `b077cc00c`. Eligible Linux Cloud workers now support hosted turns on standard startup. The real panel opened the retained tab, and modern stream input took control and fenced the next agent action. A turn without negotiated grant support keeps its preexisting provider path. A hosted turn whose grant fails or is lost fails closed.
+
+- [x] Exercise the same agent sequence in Electron and hosted Chromium, covering navigation, inspection, clicks, typing, screenshots and takeover in the tab the user sees.
+- [x] Verify the hosted agent continues when the viewer hides or disconnects. Verify takeover stops input and late results in both hosts.
+- [x] Confirm a host-specific primitive can report unsupported without adding a second tool or a parallel implementation of common commands.
 
 ## CLO-936 — Device-routed Desktop control
 
-Depends on CLO-1020, CLO-935 and CLO-982. Use the same action executor against a verified device-routed tab. Add the authorized connection from the remote daemon to the Desktop controller for SSH and for Cloud-capable devices once CLO-1012 is verified. Keep the current manual native and hosted modes available while agent admission is gated.
+Depends on CLO-1020 and CLO-935. The [native controller plan](clo-936-plan.md) covers transport, the routed tab adapter and run admission on stock Electron. Keep the current manual native and hosted modes available while agent admission is verified.
 
 - [ ] Exercise the real authenticated controller path with two disposable devices. Switching worktrees preserves the original grant's scope. Hiding the panel alone leaves the tab and grant usable.
 - [ ] Disconnect Desktop during a pending action. Verify the tool reports unavailable, the run can use its other tools, and late actions/results cannot cross into a replacement connection or tab.

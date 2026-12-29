@@ -3,6 +3,7 @@
     flex-direction: column;
     gap: var(--spacing-md);
     width: 17rem;
+    max-width: 100%;
     outline: none;
 }
 

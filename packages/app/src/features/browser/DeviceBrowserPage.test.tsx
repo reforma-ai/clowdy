@@ -3,11 +3,16 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
 import DeviceBrowserPage from './DeviceBrowserPage';
+import DeviceBrowserTabsPage from './DeviceBrowserTabsPage';
 import { openHostedBrowserLink } from './hostedBrowserLinks';
 
 import type { BrowserState, DeviceBrowserStatus, DeviceBrowserTarget } from '../../bridge/browser';
 import type { DeviceTabs } from './BrowserTab';
+
+vi.mock('../sidePanel/ClosePanelButton', () => ({ ClosePanelButton: () => null }));
 
 const shown = vi.hoisted(() => ({ states: [] as unknown[] }));
 
@@ -55,7 +60,7 @@ function bridge(...answers: DeviceBrowserStatus[]) {
     return { device, command, listeners };
 }
 
-async function mount() {
+async function mount(hosted = <p>Device preview</p>) {
     const container = document.createElement('div');
     document.body.append(container);
     const tree = createRoot(container);
@@ -65,7 +70,7 @@ async function mount() {
                 daemonId={target.daemonId}
                 uiProjectId="prj_ui"
                 projectId={target.space}
-                hosted={<p>Device preview</p>}
+                hosted={hosted}
             />
         )
     );
@@ -131,4 +136,16 @@ it('opens a link that waited for the panel on the device, never in the local tab
     await mount();
     expect(device.command).toHaveBeenCalledExactlyOnceWith(target, { type: 'new', url: 'http://localhost:5173/' });
     expect(command).not.toHaveBeenCalled();
+});
+
+it('keeps native device pages ahead of the app-tab hosted fallback', async () => {
+    const get = vi.fn(async () => ({ state: 'closed' as const }));
+    const transport = overrideTransport(new FixtureTransport(), { getDeviceBrowserTabs: get });
+    const hosted = <DeviceBrowserTabsPage transport={transport} projectId="prj_ui" deviceName="Mac" fallback={null} />;
+    bridge('native');
+    expect((await mount(hosted)).textContent).toBe('Native tabs');
+    expect(get).not.toHaveBeenCalled();
+    bridge('unsupported');
+    await mount(hosted);
+    expect(get).toHaveBeenCalledOnce();
 });

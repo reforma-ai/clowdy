@@ -3,6 +3,7 @@ import { useCallback, useEffect } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
+import { pullRequestCiOf } from '../ciRuns/pullRequestCi';
 import { pullRequestNumber } from './forgeWords';
 
 import type { ChatId, ChatPullRequestItem, ProjectId } from '@clowdy/protocol';
@@ -26,12 +27,20 @@ export function rootChatIdOf(project: ProjectState | undefined, chatId: ChatId |
 
 type ChatPullRequestTransport = Pick<Transport, 'getChatPullRequests' | 'unlinkChatPullRequest'>;
 const MAX_IDLE = 32;
+/** How many rows of a list read their links at once: a device answers few such requests at a time, and the open chat needs them too. */
+const ROWS_AT_ONCE = 2;
+/** A row that comes into view again does not read what was read this recently. */
+const ROW_FRESH_MS = 60_000;
 
 class ChatPullRequestFact {
     known: ChatPullRequestItem[] = [];
     /** Whether a read has ended, also in a failure: until then an empty list says nothing. */
     settled = false;
     readonly unlinking = new Set<string>();
+    /** Where the read that gave `known` stands among what the device said of CI. */
+    readSeq = 0;
+    /** The last read that was answered. */
+    lastRead?: { revision: number; at: number };
     #pending?: { revision: number; request: Promise<void> };
 
     constructor(
@@ -44,23 +53,34 @@ class ChatPullRequestFact {
             chatId: false,
             transport: false,
             known: observableRef,
+            lastRead: false,
         });
     }
 
     get items(): readonly ChatPullRequestItem[] {
-        return this.unlinking.size ? this.known.filter(item => !this.unlinking.has(item.link.url)) : this.known;
+        const ci = pullRequestCiOf(this.transport);
+        const shown = this.unlinking.size ? this.known.filter(item => !this.unlinking.has(item.link.url)) : this.known;
+
+        return shown.map(item => {
+            const checks = item.pr && ci.latest(item.link.url, item.pr.checks, this.readSeq);
+
+            return item.pr && checks !== item.pr.checks ? { ...item, pr: { ...item.pr, checks } } : item;
+        });
     }
 
     refresh(revision: number, force = false): Promise<void> {
         if (!force && this.#pending?.revision === revision) return this.#pending.request;
 
+        const seq = pullRequestCiOf(this.transport).next();
         const request = this.transport
             .getChatPullRequests(this.projectId, this.chatId)
             .then(({ items }) => {
                 if (this.#pending?.request !== request) return;
 
-                const previous = new Map(this.known.map(item => [item.link.url, item.pr]));
+                this.lastRead = { revision, at: Date.now() };
+                const previous = new Map(this.items.map(item => [item.link.url, item.pr]));
                 runInAction(() => {
+                    this.readSeq = seq;
                     this.known = items.map(item => {
                         const lastKnown = previous.get(item.link.url);
                         return item.stale && lastKnown && (!item.pr?.base || lastKnown.updatedAt >= item.pr.updatedAt)
@@ -107,6 +127,8 @@ class ChatPullRequestFact {
 
 class ChatPullRequests {
     readonly #slots = new Map<string, { fact: ChatPullRequestFact; observers: number }>();
+    readonly #waiting = new Map<ChatPullRequestFact, number>();
+    #active = 0;
 
     constructor(private readonly transport: ChatPullRequestTransport) {}
 
@@ -118,6 +140,31 @@ class ChatPullRequests {
             this.#slots.set(key, slot);
         }
         return slot.fact;
+    }
+
+    /** Reads the links for a row of a list once it is its turn, unless they were just read. */
+    refreshInTurn(fact: ChatPullRequestFact, revision: number): void {
+        const { lastRead } = fact;
+        if (lastRead?.revision === revision && Date.now() - lastRead.at < ROW_FRESH_MS) return;
+
+        this.#waiting.set(fact, revision);
+        this.#pump();
+    }
+
+    #pump(): void {
+        for (const [fact, revision] of this.#waiting) {
+            if (this.#active >= ROWS_AT_ONCE) return;
+
+            this.#waiting.delete(fact);
+            // The row went out of view while it waited.
+            if (!this.#slots.get(JSON.stringify([fact.projectId, fact.chatId]))?.observers) continue;
+
+            this.#active++;
+            void fact.refresh(revision).finally(() => {
+                this.#active--;
+                this.#pump();
+            });
+        }
     }
 
     observe(fact: ChatPullRequestFact): () => void {
@@ -151,10 +198,13 @@ export function useChatPullRequests({
     projectId,
     chatId,
     refreshKey,
+    inTurn = false,
 }: {
     projectId: ProjectId;
     chatId?: ChatId;
     refreshKey?: string | number;
+    /** For a row of a list: reads after the rows before it, and not again right away. */
+    inTurn?: boolean;
 }) {
     const transport = usePlaceTransport();
     const root = useRootStore();
@@ -167,8 +217,10 @@ export function useChatPullRequests({
 
     useEffect(() => (fact ? store.observe(fact) : undefined), [store, fact]);
     useEffect(() => {
-        if (fact) void fact.refresh(revision);
-    }, [fact, revision, refreshKey]);
+        if (!fact) return;
+        if (inTurn) store.refreshInTurn(fact, revision);
+        else void fact.refresh(revision);
+    }, [store, fact, revision, refreshKey, inTurn]);
 
     const unlink = useCallback((url: string) => fact?.unlink(url, revision), [fact, revision]);
     return { items: fact?.items ?? [], settled: fact?.settled ?? true, unlink };

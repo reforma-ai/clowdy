@@ -1,6 +1,15 @@
 .overlay:before {
     backdrop-filter: blur(24px);
-    animation: lightbox-backdrop-in 200ms ease-out both;
+    opacity: calc(1 - var(--lightbox-fade, 0));
+    transition: opacity var(--transition-duration-fast) var(--ease);
+    /* Not `both`: once it is over, the opacity above is what counts. */
+    animation: lightbox-backdrop-in 200ms ease-out backwards;
+}
+
+/* The picture is under the finger while it is pulled down. */
+.overlay:global([data-lightbox-pulling]):before,
+.overlay:global([data-lightbox-pulling]) .viewer {
+    transition: none;
 }
 
 /* Let the shared overlay scroll the entire preview, including long images. */
@@ -23,6 +32,8 @@
     height: auto;
     max-height: none;
     flex: none;
+    /* The room around the picture is the backdrop's: a press there closes. */
+    pointer-events: none;
 }
 
 .overlay:global([data-modal-overlay]) :global([data-modal-data]) {
@@ -44,6 +55,7 @@
     position: fixed;
     top: var(--spacing-xl);
     right: var(--spacing-xl);
+    pointer-events: auto;
 }
 
 @layer components {
@@ -51,6 +63,16 @@
         display: flex;
         gap: var(--spacing-md);
         max-width: 100%;
+        translate: 0 var(--lightbox-pull, 0px);
+        transition: translate var(--transition-duration-fast) var(--ease);
+    }
+
+    .thumbs,
+    .caption,
+    .image,
+    .stage:not([data-status='loaded']),
+    .stage[data-small-image] {
+        pointer-events: auto;
     }
 
     .thumbs {
@@ -96,6 +118,16 @@
         object-fit: cover;
     }
 
+    .thumbPlaceholder {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        height: 100%;
+        background: var(--color-secondary);
+        color: var(--color-secondary-muted-text);
+    }
+
     /* The image leaves room for the caption, so the viewer still fits the screen. */
     .picture {
         --lightbox-caption: var(--lightbox-title-height);
@@ -132,20 +164,35 @@
         min-width: var(--lightbox-stage-size);
         min-height: var(--lightbox-stage-size);
         max-width: 100%;
-        overflow: hidden;
+        border-radius: var(--radius-lg);
+    }
+
+    /* As large as its image, which is never narrower than a caption needs unless it is a long one. */
+    .stage[data-status='loaded']:not([data-small-image]) {
+        min-width: 0;
+        min-height: 0;
+    }
+
+    .stage[data-status='loaded'][data-long] {
+        min-width: 12rem;
+    }
+
+    .stage:not([data-status='loaded']),
+    .stage[data-small-image],
+    .image {
         border-radius: var(--radius-lg);
         box-shadow: var(--shadow-xl);
+    }
+
+    /* The checkerboard is what shows through the image, so it is only behind it. A small image has a frame of it. */
+    .image,
+    .stage[data-small-image] {
         background-color: var(--color-white);
         background-image: repeating-conic-gradient(
             color-mix(in srgb, var(--color-black) 8%, transparent) 0% 25%,
             transparent 0% 50%
         );
         background-size: 1rem 1rem;
-    }
-
-    /* No checkerboard until the image is there: a pending or failed stage is the plain window. */
-    .stage:not([data-status='loaded']) {
-        background: none;
     }
 
     .stage[data-status='loading'] .image {
@@ -190,6 +237,9 @@
         width: 80%;
         height: 80%;
         max-height: none;
+        border-radius: 0;
+        box-shadow: none;
+        background: none;
         object-fit: contain;
     }
 }
@@ -207,6 +257,11 @@
     .overlay:before {
         animation: none;
     }
+
+    .overlay:before,
+    .viewer {
+        transition: none;
+    }
 }
 
 /* --tablet-max */
@@ -220,16 +275,44 @@
         right: var(--spacing-md);
     }
 
-    /* The strip lies under the image, so the image gives up its height instead of its width. */
+    .overlay:global([data-modal-overlay]) .window:global([data-modal-window]) {
+        width: 100%;
+    }
+
+    /* The image is in the middle of the screen, with equal room over it and for the caption under it. */
+    .viewer {
+        display: grid;
+        grid-template-rows: 1fr auto 1fr auto;
+        grid-template-columns: minmax(0, 1fr);
+        gap: 0;
+        min-height: var(--lightbox-content-height);
+    }
+
+    /* The strip is at the bottom, so the image gives up its height instead of its width. */
     .viewer:has(.thumbs) {
         --lightbox-strip: calc(var(--lightbox-thumb-size) + 2 * var(--spacing-xs) + var(--spacing-lg));
+    }
 
-        flex-direction: column-reverse;
+    .viewer .picture {
+        display: contents;
+    }
+
+    .viewer .stage {
+        grid-row: 2;
+        justify-self: center;
+    }
+
+    .viewer .caption {
+        grid-row: 3;
+        margin-top: var(--spacing-lg);
+        text-align: center;
     }
 
     .viewer .thumbs {
+        grid-row: 4;
         flex-direction: row;
         max-height: none;
+        margin-top: var(--spacing-lg);
         overflow: auto hidden;
     }
 }

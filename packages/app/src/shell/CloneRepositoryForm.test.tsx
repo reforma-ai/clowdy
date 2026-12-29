@@ -328,7 +328,8 @@ describe('Clone repository', () => {
         expect(document.querySelector('button[aria-label="Close"]')).toBeNull();
         act(() => clone.calls[0].progress!({ label: 'Receiving objects', percent: 42 }));
         await settle();
-        expect(bar()?.getAttribute('aria-valuenow')).toBe('42');
+        expect(bar()).toBeNull();
+        expect(document.querySelector('[data-toast-region]')?.textContent).toContain('Receiving objects 42%');
         await act(async () => clone.settle().resolve('/Users/dev/code/booking-api'));
         expect(onAdd).toHaveBeenCalledExactlyOnceWith(['/Users/dev/code/booking-api']);
     });

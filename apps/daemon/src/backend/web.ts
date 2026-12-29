@@ -1,5 +1,6 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
+import { PREVIEW_FRAME_PAGE, PREVIEW_FRAME_PATH, PREVIEW_FRAME_POLICY } from '@clowdy/protocol/previewFrame';
 
 /**
  * The backend's web pages (`apps/web`): static files the server package ships in `web/`, read into memory once at start.
@@ -52,7 +53,7 @@ const CONTENT_POLICY = [
     "font-src 'self'",
     "img-src 'self' data: blob: https://gravatar.com",
     "connect-src 'self' ws: wss:",
-    'frame-src blob:',
+    "frame-src 'self' blob:",
     "worker-src 'self' blob:",
     "media-src 'self' blob:",
     "base-uri 'none'",
@@ -95,18 +96,24 @@ export function loadBackendWeb(folder: string): BackendWeb | undefined {
     const index = files.get('/index.html');
     if (!index) return undefined;
     files.set('/', index);
+    const previewFrame = {
+        body: new TextEncoder().encode(PREVIEW_FRAME_PAGE),
+        type: TYPES['.html']!,
+        immutable: false,
+    };
 
     return {
         respond(method, pathname) {
             if (method !== 'GET' && method !== 'HEAD') return undefined;
-            const file = files.get(pathname) ?? (isSpaRoute(pathname) ? index : undefined);
+            const framed = pathname === PREVIEW_FRAME_PATH;
+            const file = framed ? previewFrame : (files.get(pathname) ?? (isSpaRoute(pathname) ? index : undefined));
             if (!file) return undefined;
             return new Response(method === 'HEAD' ? null : file.body, {
                 headers: {
                     'content-type': file.type,
                     'content-length': String(file.body.byteLength),
                     'cache-control': file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
-                    'content-security-policy': CONTENT_POLICY,
+                    'content-security-policy': framed ? PREVIEW_FRAME_POLICY : CONTENT_POLICY,
                     'x-content-type-options': 'nosniff',
                     'referrer-policy': 'no-referrer',
                     'cross-origin-opener-policy': 'same-origin',

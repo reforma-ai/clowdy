@@ -13,7 +13,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { More, Plus } from '@clowdy/icons/14';
+import { Clip, More, Plus } from '@clowdy/icons/14';
 import { useEffect, useRef, useState } from 'react';
 
 import { useCommands } from '../../hotkeys';
@@ -57,18 +57,21 @@ export function TaskAttachments({
     };
     const uploadBatch = async (files: readonly File[]) => {
         setPending(true);
+        let uploaded = 0;
         let progress: ReturnType<typeof toast.progress> | undefined;
         const timer = setTimeout(() => {
             progress = toast.progress({
                 title: m.desktop_workspace_attaching_files(),
+                icon: Clip,
                 total: files.length,
-                initialValue: null,
+                initialValue: uploaded,
             });
         }, 700);
         try {
-            for (const [index, file] of files.entries()) {
+            for (const file of files) {
                 await uploadTaskFile(root, project, taskId, file);
-                progress?.update(index + 1);
+                uploaded += 1;
+                progress?.update(uploaded);
             }
         } catch (error) {
             toast.error({ message: error instanceof Error ? error.message : String(error) });

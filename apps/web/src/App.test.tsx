@@ -1083,3 +1083,54 @@ it('authorizes desktop loopback after password login without rotating CSRF on fo
     expect(assign).toHaveBeenCalledWith('http://127.0.0.1:54321/callback?state=proof&grant=login-grant');
     expect(host.querySelector('[role="alert"]')).toBeNull();
 });
+
+it('shows the invited email and lets a signed-in wrong recipient return to invitation sign-in', async () => {
+    window.history.replaceState(null, '', '/#invite=email-invitation');
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    let signedIn = true;
+    vi.stubGlobal('fetch', async (path: string) => {
+        if (path === '/auth/invitations/inspect')
+            return Response.json({
+                organization: { id: 'acme', name: 'Acme' },
+                role: 'member',
+                spaceAccess: 'all',
+                spaces: [],
+                inviteeEmail: 'invitee@example.test',
+            });
+        if (path === '/auth/session')
+            return signedIn
+                ? Response.json({ backendId: 'backend', userId: 'wrong', csrf: 'csrf', expiresAt: 1000 })
+                : Response.json({}, { status: 401 });
+        if (path === '/auth/directory')
+            return Response.json({ account: { id: 'wrong', name: 'Wrong account', email: 'someone@example.test' } });
+        if (path === '/auth/capabilities')
+            return Response.json({
+                mode: 'closed',
+                publicOrigin: window.location.origin,
+                emailVerification: true,
+                providers: [],
+            });
+        if (path === '/auth/logout') {
+            signedIn = false;
+            return Response.json({ ok: true });
+        }
+        return Response.json({}, { status: 404 });
+    });
+    const { App } = await import('./App');
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+    await act(async () => root.render(<App />));
+    expect(host.textContent).toContain('invitee@example.test');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('different account');
+    const buttons = () => [...host.querySelectorAll('button')];
+    expect(buttons().some(button => visibleName(button) === 'Accept invitation')).toBe(false);
+    const switchButton = buttons().find(button => visibleName(button) === 'Sign out and use another account')!;
+    await act(async () => switchButton.click());
+    const emailInput = host.querySelector<HTMLInputElement>('input[type="email"]')!;
+    expect([emailInput.value, emailInput.readOnly, window.location.hash]).toEqual(['invitee@example.test', true, '']);
+    const createButton = buttons().find(button => visibleName(button) === 'Create an account')!;
+    await act(async () => createButton.click());
+    expect(host.querySelector<HTMLInputElement>('input[type="email"]')?.value).toBe('invitee@example.test');
+});

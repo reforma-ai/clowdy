@@ -12,14 +12,14 @@ import { useAppLocale } from '@clowdy/i18n/react';
 import { Server } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
-import { type FormEvent, type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { type BackendSignInInput, CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
 import { ScreenLoader } from '../../shared/ScreenLoader';
 import { useRootStore } from '../../stores';
 import { reasonOf } from '../remote/remoteActions';
 import { backendFieldProblems, normalizeBackendUrl } from './BackendDialog';
-import { accountOf, type Backends, isAway } from './backendsStore';
+import { accountOf, type Backends } from './backendsStore';
 import { connectionName, isConnected } from './backendsView';
 import { SignInButton } from './CloudSignInHero';
 import styles from './DesktopAuthGate.module.css';
@@ -36,32 +36,41 @@ export function authGateOf(backends: Backends): AuthGate | undefined {
 
     if (!backends.loaded) return backends.readFailed ? 'failed' : 'loading';
 
-    if (backends.connections.some(connection => isConnected(connection) || isAway(connection))) return undefined;
+    if (backends.hasSignedInAccount) return undefined;
 
     // A saved credential of an account not known yet is being checked.
     return backends.connections.some(({ status }) => status === 'starting') ? 'loading' : 'signIn';
 }
 
-/** The desktop workspace, once someone is signed in; the sign-in page until then. The web app has its own. */
+/** Opens the desktop workspace after signing in or choosing to work locally. The web app has its own gate. */
 export const DesktopAuthGate = observer(function DesktopAuthGate({ children }: { children: ReactNode }) {
     const root = useRootStore();
     const { backends } = root;
-    const gate = backends && !root.cloudOnly ? authGateOf(backends) : undefined;
+    const gate = backends && !root.cloudOnly && !root.isUsingLocalWorkspace ? authGateOf(backends) : undefined;
     const isClosed = gate === 'signIn' || gate === 'failed';
+    const signedIn = !root.cloudOnly && backends?.hasSignedInAccount === true;
+    const wasSignedIn = useRef(signedIn);
 
     useEffect(() => {
-        if (!isClosed) return;
+        const signedOut = wasSignedIn.current && !signedIn;
+        wasSignedIn.current = signedIn;
+        if (!isClosed && !signedOut) return;
 
         // What was open over the workspace belongs to the account that is gone.
         root.ui.closeSettings();
         for (const modal of [...Modal.opened].reverse()) modal.close(false);
-    }, [isClosed, root]);
+    }, [isClosed, root, signedIn]);
 
     if (!backends || !gate) return children;
 
     if (gate === 'loading') return <ScreenLoader fullScreen />;
 
-    return gate === 'failed' ? <ReadingFailed /> : <SignInPage backends={backends} />;
+    const continueLocally = () => root.continueWithoutAccount();
+    return gate === 'failed' ? (
+        <ReadingFailed onContinue={continueLocally} />
+    ) : (
+        <SignInPage backends={backends} onContinue={continueLocally} />
+    );
 });
 
 function AuthPage({
@@ -104,12 +113,35 @@ function AuthPage({
     );
 }
 
-function ReadingFailed() {
+function ContinueWithoutAccount({ disabled, onContinue }: { disabled?: boolean; onContinue: () => void }) {
+    const descriptionId = useId();
+    return (
+        <div className={styles.local}>
+            <Button
+                aria-describedby={descriptionId}
+                variant="bordered"
+                color="secondary"
+                size="lg"
+                fullWidth
+                isDisabled={disabled}
+                onPress={onContinue}
+            >
+                {m.desktop_connections_gate_continue_locally()}
+            </Button>
+            <Text id={descriptionId} variant="sm" color="secondary">
+                {m.desktop_connections_gate_local_limits()}
+            </Text>
+        </div>
+    );
+}
+
+function ReadingFailed({ onContinue }: { onContinue: () => void }) {
     return (
         <AuthPage title={m.desktop_connections_gate_title()} caption={m.desktop_connections_gate_reading_failed()}>
             <Button size="lg" color="contrast" fullWidth onPress={() => location.reload()}>
                 {m.common_retry()}
             </Button>
+            <ContinueWithoutAccount onContinue={onContinue} />
         </AuthPage>
     );
 }
@@ -135,7 +167,13 @@ function signInTarget({ connections }: Backends, preferredId: string | null): Ba
     );
 }
 
-const SignInPage = observer(function SignInPage({ backends }: { backends: Backends }) {
+const SignInPage = observer(function SignInPage({
+    backends,
+    onContinue,
+}: {
+    backends: Backends;
+    onContinue: () => void;
+}) {
     const { bridge } = backends;
     const [preferredId, setPreferredId] = useState<string | null>(null);
     const target = signInTarget(backends, preferredId);
@@ -243,6 +281,7 @@ const SignInPage = observer(function SignInPage({ backends }: { backends: Backen
                     {reasonOf(failure)}
                 </Text>
             )}
+            <ContinueWithoutAccount disabled={signingIn} onContinue={onContinue} />
         </AuthPage>
     );
 });

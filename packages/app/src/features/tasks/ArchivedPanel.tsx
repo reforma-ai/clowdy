@@ -155,7 +155,7 @@ export function ArchivedPanel({ task, crumbs }: ArchivedPanelProps) {
                     folders={project.source ? project.referenceFolders : project.project.folders}
                     artifacts={!project.source && artifacts.status === 'ready' ? artifacts.artifacts : undefined}
                     onRetryArtifacts={!project.source && artifacts.status === 'failed' ? retryArtifacts : undefined}
-                    canOpenFiles={!project.source}
+                    resolvesSharedFolders={!!project.source}
                     onOpen={reference => void nav.openReference(reference)}
                     onOpenDoc={path => nav.openDoc(path)}
                 />

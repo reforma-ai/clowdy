@@ -3,40 +3,34 @@ import { CLEAR_EMULATION, emulationCommands } from '@clowdy/protocol/browserEmul
 import type { EmulationCommand } from '@clowdy/protocol/browserEmulation';
 import type { WebContents } from 'electron';
 import type { BrowserViewport } from '../../shared/browserDevices';
+import type { TabDebugger, TabDebuggerHold } from './tabDebugger';
 
 /**
- * Draws a tab's page at the size the person or the agent chose. It is one mechanism for both: the DevTools protocol's `Emulation` domain, because it is the one way to get
- * a size, a pixel ratio, touch and a user agent that Chromium keeps through every navigation (a cross-process one too, applied before the new page runs its first script).
- * `webContents.enableDeviceEmulation` was tried first and does not: it is lost when the page changes renderer, and it has no touch.
+ * Draws a tab's page at the size the person, the agent, or a preview/remote surface chose. It is one mechanism for all:
+ * the DevTools protocol's `Emulation` domain, because it is the one way to get a size, a pixel ratio, touch and a user
+ * agent that Chromium keeps through every navigation (a cross-process one too, applied before the new page runs its first
+ * script).
  *
- * What it costs: the protocol's overrides last only as long as the session that set them, and a tab has one debugger. So the tab's own session is kept here for as long as a
- * size is set, and the agent, which attaches a session for the length of a lease, is handed the tab (`lend`) and gives it back (`restore`): while it has the debugger, the
- * agent's session carries the same overrides.
- */
-
-/**
- * The emulation of one tab: what it should be (`want`) and who is carrying it. The session is the tab's own unless another holds the debugger (the agent, for a lease),
- * and then it is that session that gets the messages. Nothing here attaches a debugger to a tab that has no size.
+ * The tab's shared `TabDebugger` owns the single Chromium debugger session, so emulation acquires a hold while a size
+ * is set and releases it when cleared; agent leases and remote viewers share that same session without interruption.
  */
 export class TabEmulation {
     readonly #contents: WebContents;
+    readonly #session: TabDebugger;
+    #hold: TabDebuggerHold | undefined;
     #viewport: BrowserViewport | undefined;
-    /** What the page is drawn at: the chosen size, or the panel's size while the page is a compact preview of itself. */
+    /** What the page is drawn at: the chosen size, or the panel/auto size while shown as a preview or remote background tab. */
     #drawn: BrowserViewport | undefined;
     #scale = 1;
-    /** Whether the debugger on the tab is the one this class attached. */
-    #owned = false;
     /** The messages last sent, to send nothing when the layout has not changed. */
     #sent = '';
 
-    constructor(contents: WebContents) {
+    constructor(contents: WebContents, session: TabDebugger) {
         this.#contents = contents;
-        // A session that ends by itself (the page's process went) is no longer ours, and what it carried is gone.
-        contents.debugger.on('detach', () => {
-            if (this.#owned) {
-                this.#owned = false;
-                this.#sent = '';
-            }
+        this.#session = session;
+        session.onDetach(() => {
+            this.#hold = undefined;
+            this.#sent = '';
         });
     }
 
@@ -60,34 +54,18 @@ export class TabEmulation {
         this.#sync();
     }
 
-    /** The agent is about to attach: the tab's own session goes, so the debugger is free. What the page is drawn at is carried again once the agent has attached. */
-    lend(): void {
-        this.#detach();
-        this.#sent = '';
-    }
-
-    /** The agent's session is attached (or ended): the overrides go through whichever session there is now. */
-    restore(): void {
-        this.#sent = '';
-        this.#sync();
-    }
-
     /** The tab is closing: it must not hold the debugger, nor take one again. */
     release(): void {
         this.#viewport = undefined;
         this.#drawn = undefined;
-        this.#detach();
-        this.#sent = '';
-    }
-
-    #detach(): void {
-        if (!this.#owned) return;
-        this.#owned = false;
-        try {
-            if (!this.#contents.isDestroyed() && this.#contents.debugger.isAttached()) this.#contents.debugger.detach();
-        } catch {
-            // A session that is already gone has nothing left to end.
+        const hold = this.#hold;
+        this.#hold = undefined;
+        if (hold && !hold.released) {
+            if (this.#session.holderCount > 1 && !this.#contents.isDestroyed() && this.#contents.debugger.isAttached())
+                this.#send(CLEAR_EMULATION);
+            hold.release();
         }
+        this.#sent = '';
     }
 
     #sync(): void {
@@ -96,25 +74,24 @@ export class TabEmulation {
         const viewport = this.#drawn;
         const key = viewport ? JSON.stringify([viewport, this.#scale]) : '';
         if (key === this.#sent) return;
-        let attached = false;
-        try {
-            attached = contents.debugger.isAttached();
-        } catch {
-            return;
-        }
         if (!viewport) {
             this.#sent = '';
-            // The tab's own session ends with what it carried. Another session (the agent's lease) is cleared by hand.
-            if (this.#owned) this.#detach();
-            else if (attached) this.#send(CLEAR_EMULATION);
+            const hold = this.#hold;
+            this.#hold = undefined;
+            if (hold && !hold.released) {
+                // Other holders keep the session alive, so overrides must be cleared explicitly before releasing.
+                if (this.#session.holderCount > 1 && contents.debugger.isAttached()) this.#send(CLEAR_EMULATION);
+                hold.release();
+            } else if (this.#session.holderCount > 0 && contents.debugger.isAttached()) {
+                this.#send(CLEAR_EMULATION);
+            }
             return;
         }
-        if (!attached) {
+        if (!this.#hold || this.#hold.released) {
             try {
-                contents.debugger.attach('1.3');
-                this.#owned = true;
+                this.#hold = this.#session.acquire('emulation');
             } catch {
-                // The debugger is taken by something that is not ours, or the page is going: the next change or navigation tries again.
+                // The debugger is taken by something outside our owner, or the page is going.
                 return;
             }
         }

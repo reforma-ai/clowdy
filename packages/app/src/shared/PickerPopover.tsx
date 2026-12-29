@@ -285,7 +285,7 @@ export function PickerList({
                                                             {option.action}
                                                         </span>
                                                         {option.shortcut && (
-                                                            <kbd className={styles.shortcut} aria-hidden>
+                                                            <kbd className={styles.shortcut} data-hotkey="" aria-hidden>
                                                                 {option.shortcut}
                                                             </kbd>
                                                         )}
@@ -299,7 +299,7 @@ export function PickerList({
                                                             />
                                                         )}
                                                         {option.shortcut && (
-                                                            <kbd className={styles.shortcut} aria-hidden>
+                                                            <kbd className={styles.shortcut} data-hotkey="" aria-hidden>
                                                                 {option.shortcut}
                                                             </kbd>
                                                         )}

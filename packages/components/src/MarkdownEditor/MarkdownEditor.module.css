@@ -158,17 +158,17 @@
         }
 
         h1 {
-            font-size: 26px;
+            font-size: 1.625rem;
         }
 
         h2 {
             padding-bottom: var(--spacing-6);
             border-bottom: 1px solid var(--color-secondary-muted);
-            font-size: 21px;
+            font-size: 1.3125rem;
         }
 
         h3 {
-            font-size: 17px;
+            font-size: 1.0625rem;
         }
 
         h4,

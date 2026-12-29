@@ -1,6 +1,7 @@
 import { BACKEND_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 export interface TransportCapabilities {
+    deviceBrowserTabs?: boolean;
     /** Exact hosted target resolution; absent until an authenticated provider is enabled */
     hostedBrowserTargets?: boolean;
     /** Explicit hosted-browser-stream operation advertisement; absent means HTTP polling */

@@ -33,6 +33,8 @@ const PRINT_SOCKET = `printf '${MARKER}%s${MARKER}' "$SSH_AUTH_SOCK"`;
 export interface WriteEnvironmentOptions {
     /** The environment the daemon runs in, read at each call: the base of every write's, and the `PATH` `ssh` is looked for on. */
     env?: () => Env;
+    /** The stand-in agent that also reaches a desktop's keys (`SshAgents`): used where `ssh` names no agent of its own. */
+    shared?: () => string | undefined;
     platform?: NodeJS.Platform;
     /** What `~` is in an `IdentityAgent` path. */
     home?: string;
@@ -66,6 +68,7 @@ export function remoteHost(address: string): string | undefined {
  */
 export class WriteEnvironment {
     readonly #env: () => Env;
+    readonly #shared: () => string | undefined;
     readonly #platform: NodeJS.Platform;
     readonly #home: string;
     readonly #sshTimeoutMs: number;
@@ -76,12 +79,14 @@ export class WriteEnvironment {
 
     constructor({
         env = () => process.env,
+        shared = () => undefined,
         platform = process.platform,
         home = homedir(),
         sshTimeoutMs = SSH_TIMEOUT_MS,
         shellTimeoutMs = SHELL_TIMEOUT_MS,
     }: WriteEnvironmentOptions = {}) {
         this.#env = env;
+        this.#shared = shared;
         this.#platform = platform;
         this.#home = home;
         this.#sshTimeoutMs = sshTimeoutMs;
@@ -120,8 +125,17 @@ export class WriteEnvironment {
 
         const named = await asked;
 
-        if (named !== undefined) return named;
+        return named ?? this.#shared() ?? this.#shellAgent(env);
+    }
 
+    /** The agent this account has on its own, which a stand-in agent puts first: the login shell's, else the inherited one. */
+    async ownAgent(): Promise<string | undefined> {
+        const env = inheritedEnv(this.#env());
+
+        return (await this.#shellAgent(env)) ?? env.SSH_AUTH_SOCK;
+    }
+
+    #shellAgent(env: Record<string, string>): Promise<string | undefined> {
         this.#fromShell ??= this.#askShell(env);
 
         return this.#fromShell;

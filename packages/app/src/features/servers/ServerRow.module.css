@@ -3,7 +3,7 @@
  * The row's own 8px padding then wraps both evenly: the same inset above, below and to the right of a button.
  */
 .row {
-    --clowdy-listbox-item-end-inset: var(--spacing-8);
+    --clowdy-listbox-item-end-inset: var(--server-row-end-inset, var(--spacing-8));
     --clowdy-listbox-item-copy-gap: 0px;
     /* What is at the end (the address and the buttons) takes the room it needs and the name gives way, instead of the end spilling over the name once it passes 60% of the row. */
     --clowdy-listbox-item-end-max-width: none;

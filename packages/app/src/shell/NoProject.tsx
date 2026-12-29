@@ -4,8 +4,10 @@ import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 
 import { InvitationCard } from '../features/agents/InvitationCard';
+import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
 import { useRootStore } from '../stores';
 import styles from './Message.module.css';
+import { ProjectSelect } from './ProjectSelect';
 import { openAddProject } from './projectDialogs';
 
 /** The empty state for a window without a project. */
@@ -15,16 +17,15 @@ export const NoProject = observer(function NoProject() {
 
     return (
         <div className={styles.message}>
-            <Text variant="heading-2">{orgEmpty ? `No Spaces in ${orgEmpty.name}` : m.desktop_add_space()}</Text>
-            <Text color="secondary">
-                {orgEmpty
-                    ? 'Create a Space in this Organization or switch Organizations above'
-                    : m.desktop_space_empty()}
+            <Text variant="heading-2">
+                {orgEmpty ? m.web_no_spaces_in_organization({ organization: orgEmpty.name }) : m.desktop_add_space()}
             </Text>
+            {!orgEmpty && <Text color="secondary">{m.desktop_space_empty()}</Text>}
             <div className={styles.actions}>
                 <Button color="primary" onPress={() => openAddProject(root)}>
-                    {orgEmpty ? 'Create Space' : m.desktop_add_space_action()}
+                    {orgEmpty ? m.web_create_space() : m.desktop_add_space_action()}
                 </Button>
+                {spaceSwitcher.modeIn(root.ui) === 'selector' && root.shownProjects.length > 0 && <ProjectSelect />}
             </div>
             {root.pendingInvitations.length > 0 && <InvitationCard />}
         </div>

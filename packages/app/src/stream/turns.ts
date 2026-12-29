@@ -2,6 +2,7 @@ import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 
 import { browserNavigationUrl, isVisualAction } from './browserTool';
+import { isImageGenerateCommand } from './clowdyActivity';
 import { COMPACT_TOOL } from './compaction';
 import { isImageView } from './imageViews';
 import { isSubagentTool } from './subagents';
@@ -155,6 +156,39 @@ const isAllowedApproval = (item: StreamItem) =>
     item.body.state === 'decided' &&
     (item.body.decision === 'allow_once' || item.body.decision === 'allow_always');
 
+/**
+ * Drops `clowdy image generate` shell rows that are already represented by an `image_generation` card in the same turn.
+ * The daemon writes the card while the command runs, so a command's card comes after it, and the later commands are matched first. A card of an agent's own image tool (no `count`) is no
+ * command's. A failed shell command stays visible when no failed image card shows the failure.
+ */
+function dropPairedImageCommands(turn: StreamItem[]): StreamItem[] {
+    const cards = turn.flatMap(({ body }, index) =>
+        body.kind === 'tool' &&
+        isImageGenerationTool(body.name) &&
+        typeof (body.input as { count?: unknown } | null)?.count === 'number'
+            ? [{ index, failed: body.state === 'error' || Boolean(body.imageError) }]
+            : []
+    );
+    if (cards.length === 0) return turn;
+
+    const paired = new Set<StreamItem>();
+
+    for (const [index, item] of [...turn.entries()].reverse()) {
+        if (item.body.kind !== 'tool' || !isImageGenerateCommand(item.body.name, item.body.input)) continue;
+
+        const failed = item.body.state === 'error';
+        const after = cards.filter(card => card.index > index);
+        const card = after.find(each => each.failed === failed) ?? (failed ? undefined : after[0]);
+
+        if (card) {
+            cards.splice(cards.indexOf(card), 1);
+            paired.add(item);
+        }
+    }
+
+    return paired.size === 0 ? turn : turn.filter(item => !paired.has(item));
+}
+
 /** The turns of a stream, each starting at a message of the person's (the first may start earlier). A request that was allowed is left out. */
 function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
     const turns: StreamItem[][] = [];
@@ -166,7 +200,7 @@ function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
         else turns.at(-1)!.push(item);
     }
 
-    return turns;
+    return turns.map(dropPairedImageCommands);
 }
 
 /** The blocks of each turn the person has written past, by the turn's first item, with the items they were made of. */

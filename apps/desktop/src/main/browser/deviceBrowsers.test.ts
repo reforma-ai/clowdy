@@ -43,6 +43,7 @@ function fakeViews(notify: (state: BrowserState) => void) {
         };
     };
     return {
+        annotation: async () => ({ active: false }),
         execute: vi.fn((command: BrowserCommand) => {
             if (command.type === 'space') space = command.space;
             if (command.type === 'new') {

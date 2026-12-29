@@ -38,7 +38,7 @@ describe('fixtureRemote', () => {
         expect(await status('?remote=failed&failure=nope')).toMatchObject({ failure: 'unreachable' });
     });
 
-    it('has been down for two minutes in the `reconnecting` scenario, and carries the restart notice when asked', async () => {
+    it('has been down for two minutes in the `reconnecting` scenario', async () => {
         const status = (search: string) =>
             fixtureRemote(search, () => 1_000_000)!
                 .bridge.state()
@@ -46,7 +46,6 @@ describe('fixtureRemote', () => {
 
         expect(await status('?remote=reconnecting')).toMatchObject({ state: 'reconnecting', since: 866_000 });
         expect(await status('?remote=connected')).not.toHaveProperty('notice');
-        expect(await status('?remote=connected&notice')).toHaveProperty('notice');
     });
 
     it('connects, asks to trust, and connects for good once the shown fingerprint is trusted', async () => {

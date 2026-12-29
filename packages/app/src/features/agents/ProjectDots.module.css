@@ -1,8 +1,9 @@
 .dots {
     display: flex;
     justify-content: safe center;
-    flex-shrink: 0;
+    min-width: 0;
     overflow-x: auto;
+    scrollbar-width: none;
     padding: 0 var(--spacing-2);
 }
 
@@ -29,6 +30,10 @@
         opacity 120ms ease-out;
 }
 
+.dot[data-organization-start] {
+    margin-inline-start: var(--spacing-xs);
+}
+
 .dot[aria-current] span {
     opacity: 1;
 }
@@ -37,6 +42,18 @@
 .dot[data-hovered] span {
     width: 14px;
     opacity: 1;
+}
+
+/* Larger for a finger. */
+@media (pointer: coarse) {
+    .dot {
+        padding-inline: var(--spacing-6);
+    }
+
+    .dot span {
+        width: 8px;
+        height: 8px;
+    }
 }
 
 @media (prefers-reduced-motion: reduce) {

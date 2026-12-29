@@ -111,6 +111,13 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy thread tell <thread> "Use the v2 endpoint instead"         # into its running turn when its agent can take it',
         'clowdy thread tell <thread> --mode queue "Then update the docs"  # its next turn',
     ],
+    image_generate: [
+        'clowdy image generate "A flat green leaf on white" --aspect square   # the user sees it in the chat; the answer has a path where you can look at it',
+        'clowdy image generate "Make the sky darker" --reference ./hero.png --save assets/hero-dark.png   # changes an image, and saves the file the task needs',
+        "clowdy image generate --count 3 <<'EOF'                              # three variants, a long prompt from stdin",
+        '<the prompt>',
+        'EOF',
+    ],
     thread_wait: ['clowdy thread wait <thread> --timeout-seconds 60  # a short wait only'],
     thread_output: ['clowdy thread output <thread>'],
     thread_stop: ['clowdy thread stop <thread>'],

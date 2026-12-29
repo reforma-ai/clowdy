@@ -559,6 +559,30 @@ it('shows streamed frames, acknowledges each one it painted and closes the tab o
     expect(revoke).toHaveBeenCalledWith('blob:hosted-frame');
 });
 
+it('shows why a page did not open when the connection changed meanwhile', async () => {
+    let refuse!: (error: Error) => void;
+    const fixture: Transport = new FixtureTransport();
+    const transport = overrideTransport(fixture, {
+        capabilities: {
+            ...(fixture.capabilities ?? resolveChannelConfig({ isLocal: false }).capabilities),
+            hostedBrowserStream: true,
+        },
+        hostedBrowserGeneration: 0,
+        hostedBrowser: () =>
+            new Promise<HostedBrowserReply>((_resolve, reject) => {
+                refuse = reject;
+            }),
+        openHostedBrowserStream: vi.fn(),
+    });
+    draw(transport, 'device-a');
+    await enter('https://example.com/');
+    Object.assign(transport, { hostedBrowserGeneration: 1 });
+    await typeAddress('https://example.com/other');
+    await act(async () => refuse(new TransportError('Browser preview is unavailable on this device', 503)));
+    expect(container.textContent).toContain('Browser preview is unavailable on this device');
+    expect(container.textContent).not.toContain(m.common_loading());
+});
+
 it('keeps the latest page address after expiry and reopens it only on explicit reload', async () => {
     const browser = vi.fn(async (_project: string, action: HostedBrowserRequest) => {
         if (action.action === 'open') return { frame: { jpeg: 'YWJj', url: 'http://localhost:5173/redirected' } };

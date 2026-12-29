@@ -5,6 +5,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { spaceSwitcher } from '../../features/agents/spaceSwitcherPreference';
 import { editDraftKey } from '../../features/chats/composerDrafts';
 import { filesOf, setFiles } from '../../features/chats/composerFiles';
 import { RootStore, RootStoreProvider } from '../../stores';
@@ -68,19 +69,20 @@ const resize = (small: boolean) =>
         phone = small;
         for (const listener of [...screenListeners]) listener();
     });
-const swipe = (from: number, to: number) =>
+const swipe = (from: number, to: number, { count = 2, target = track() as HTMLElement, back = to } = {}) =>
     act(async () => {
-        const touch = (type: string, at: number, timeStamp: number, fingers = 2) => {
+        const touch = (type: string, at: number, timeStamp: number, fingers = count) => {
             const event = new Event(type, { bubbles: true, cancelable: true });
             const touches = [at, at + 60].slice(0, fingers).map(clientX => ({ clientX, clientY: 300 }));
             Object.defineProperty(event, 'touches', { value: touches });
             Object.defineProperty(event, 'timeStamp', { value: timeStamp });
-            track().dispatchEvent(event);
+            target.dispatchEvent(event);
         };
         touch('touchstart', from, 0);
         touch('touchmove', (from + to) / 2, 40);
         touch('touchmove', to, 80);
-        touch('touchend', to, 90, 1);
+        if (back !== to) touch('touchmove', back, 120);
+        touch('touchend', back, 130, count - 1);
     });
 
 describe('MobileShell', () => {
@@ -127,6 +129,140 @@ describe('MobileShell', () => {
         expect(view()).toBe('chat');
 
         width.mockRestore();
+    });
+
+    describe('with one finger', () => {
+        beforeEach(() => {
+            vi.spyOn(HTMLElement.prototype, 'offsetWidth', 'get').mockReturnValue(300);
+        });
+        afterEach(() => {
+            vi.restoreAllMocks();
+        });
+
+        it('opens the list from the left half of the chat and closes it over the chat', async () => {
+            await swipe(40, 240, { count: 1 });
+            expect(view()).toBe('list');
+
+            // Over the list the finger switches the space.
+            await swipe(280, 100, { count: 1 });
+            expect(view()).toBe('list');
+            await swipe(340, 140, { count: 1 });
+            expect(view()).toBe('chat');
+        });
+
+        it('darkens the chat as far as the list is out, until the finger lets go', async () => {
+            const shade = track().querySelector<HTMLElement>(
+                `:scope > button[aria-label="${m.desktop_conversation_chat()}"]`
+            )!;
+            const steps: number[] = [];
+            const note = () => void steps.push(Number(shade.style.opacity));
+            expect(shade.inert).toBe(true);
+
+            container.addEventListener('touchmove', note);
+            await swipe(40, 240, { count: 1 });
+            container.removeEventListener('touchmove', note);
+
+            expect(steps[0]).toBeGreaterThan(0);
+            expect(steps[1]).toBeGreaterThan(steps[0]!);
+            expect(steps[1]).toBeLessThan(1);
+            expect(shade.style.opacity).toBe('');
+            expect(shade.inert).toBe(false);
+        });
+
+        it('leaves the right half, a swipe to the left and the tools alone', async () => {
+            await swipe(160, 300, { count: 1 });
+            expect(view()).toBe('chat');
+            await swipe(140, 10, { count: 1 });
+            expect(view()).toBe('chat');
+
+            await press(m.desktop_conversation_tools());
+            await swipe(40, 240, { count: 1 });
+            expect(view()).toBe('tools');
+        });
+
+        it('stays on the chat when the finger comes back past its start', async () => {
+            await swipe(120, 200, { count: 1, back: 5 });
+            expect(view()).toBe('chat');
+            expect(track().style.transform).toBe('');
+        });
+
+        it('leaves a field alone while it is typed in', async () => {
+            const field = document.createElement('textarea');
+            container.querySelector('main')!.append(field);
+
+            field.focus();
+            await swipe(40, 240, { count: 1, target: field });
+            expect(view()).toBe('chat');
+
+            field.blur();
+            await swipe(40, 240, { count: 1, target: field });
+            expect(view()).toBe('list');
+            field.remove();
+        });
+    });
+
+    it('has the spaces over the list and no dots under it, whatever the wide shell has', async () => {
+        const spaces = () => [...container.querySelectorAll('aside button[data-space-card-row]')];
+
+        for (const mode of ['rail', 'selector', 'tabs'] as const) {
+            spaceSwitcher.setMode(mode);
+            await resize(false);
+            await resize(true);
+            expect(spaces()).toHaveLength(store.projects.length);
+            expect(container.querySelector('aside [data-project-dot]')).toBeNull();
+            expect(container.querySelector(`aside [aria-label="${m.desktop_settings_space_one()}"]`)).toBeNull();
+        }
+
+        const current = spaces().filter(space => space.getAttribute('aria-current') === 'page');
+        expect(current.map(space => space.getAttribute('data-space-card-row'))).toEqual([store.selectedProjectId]);
+    });
+
+    it('opens a space with one press, and stays on the list', async () => {
+        await press(m.desktop_settings_copy_chats());
+        const other = store.projects.find(project => project.id !== store.selectedProjectId)!;
+        const space = container.querySelector<HTMLElement>(`aside [data-space-card-row="${other.id}"]`)!;
+
+        await act(async () => space.click());
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        });
+        expect(store.selectedProjectId).toBe(other.id);
+        expect(view()).toBe('list');
+        localStorage.clear();
+    });
+
+    it('has search and settings once, under the list', async () => {
+        const footer = container.querySelector('aside [data-sidebar-footer]')!;
+
+        for (const label of [m.desktop_settings_copy_search(), m.desktop_settings_command_open_settings()]) {
+            const buttons = container.querySelectorAll(`aside button[aria-label="${label}"]`);
+            expect(buttons).toHaveLength(1);
+            expect(footer.contains(buttons[0]!)).toBe(true);
+        }
+    });
+
+    it('starts a chat in a folder from its page, not from its row in the list', async () => {
+        await press(m.desktop_settings_copy_chats());
+        const row = container.querySelector<HTMLElement>('aside [role="row"][data-chat-move-place]')!;
+        const labels = [...row.querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
+
+        expect(labels).toEqual([expect.stringContaining(m.desktop_conversation_collapse())]);
+    });
+
+    it('stays on the list when a space with no chat is shown for the first time', async () => {
+        await press(m.desktop_settings_copy_chats());
+        const empty = store.projects.find(project => project.personal)!;
+
+        await act(async () => {
+            store.selectProject(empty.id, { instant: true, remember: false });
+        });
+        await act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 50));
+        });
+
+        expect(store.selectedProjectUi!.draft).toBe(true);
+        expect(store.selectedProjectId).toBe(empty.id);
+        expect(view()).toBe('list');
     });
 
     it('comes back to the chat when one is chosen in the list', async () => {

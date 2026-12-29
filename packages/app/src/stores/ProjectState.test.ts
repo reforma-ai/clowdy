@@ -56,7 +56,7 @@ describe('ProjectState', () => {
             listUpdates++;
         });
         try {
-            state.applySnapshot(structuredClone(await transport.getProjectSnapshot(state.id)));
+            state.applySnapshot(structuredClone(await transport.getProjectSnapshot(state.id, { omitResults: true })));
             expect([state.project, state.chats, state.tasks, state.runs, state.statuses, state.labels]).toEqual(before);
             expect(state.chats).toBe(before[1]);
             expect(state.tasks).toBe(before[2]);

@@ -26,7 +26,7 @@ const tasksLoaded = (state: ProjectState) => (state.source ? state.source.loaded
 /** What the history needs of the root store. */
 interface NavHost {
     readonly projects: readonly Project[];
-    readonly navigationProjects?: readonly Project[];
+    readonly allNavigationProjects?: readonly Project[];
     readonly selectedProjectId: ProjectId | null;
     readonly ui: UiStore;
     selectProject: (projectId: ProjectId) => void;
@@ -294,7 +294,7 @@ export class NavHistory {
 
     /** A closed draft returns only to a place still visible in the current project. */
     #availableInProject(entry: NavSnapshot): boolean {
-        if (!(this.host.navigationProjects ?? this.host.projects).some(project => project.id === entry.projectId))
+        if (!(this.host.allNavigationProjects ?? this.host.projects).some(project => project.id === entry.projectId))
             return false;
         if (entry.draft)
             return Boolean(entry.draftId && this.host.ui.forProject(entry.projectId).newChatDrafts.get(entry.draftId));
@@ -331,7 +331,7 @@ export class NavHistory {
     #exists(entry: NavSnapshot): boolean {
         const { projectId, chatId, runId, draft, draftId } = entry;
         if (!this.#tasksExist(entry)) return false;
-        if (!(this.host.navigationProjects ?? this.host.projects).some(project => project.id === projectId))
+        if (!(this.host.allNavigationProjects ?? this.host.projects).some(project => project.id === projectId))
             return false;
 
         if (draft && draftId) return this.host.ui.forProject(projectId).newChatDrafts.get(draftId) !== undefined;

@@ -1,4 +1,51 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
+
 import type { Provider } from './types';
+
+const QUESTION_TOOL = 'AskUserQuestion';
+
+/**
+ * Adds Kimi's own question tool to the tools that are off. `KIMI_CODE_TOOLS_DISABLED` (2.11.0 and newer, ignored before) replaces `[tools] disabled` of the person's
+ * `config.toml`, so their list is carried over. A file that cannot be read leaves everything as it is: the question is then dismissed when it comes (`cancelPermissionRequest`).
+ */
+export function kimiWithoutQuestions(
+    env: Readonly<Record<string, string>>,
+    platform: NodeJS.Platform = process.platform
+): Record<string, string> | undefined {
+    let disabled = env.KIMI_CODE_TOOLS_DISABLED?.split(',')
+        .map(name => name.trim())
+        .filter(Boolean);
+
+    if (!disabled?.length) {
+        try {
+            disabled = configuredDisabled(env, platform);
+        } catch {
+            return undefined;
+        }
+    }
+
+    return { KIMI_CODE_TOOLS_DISABLED: [...new Set([...disabled, QUESTION_TOOL])].join(',') };
+}
+
+function configuredDisabled(env: Readonly<Record<string, string>>, platform: NodeJS.Platform): string[] {
+    // As Node's `homedir()`, which Kimi asks: a `HOME` that Git Bash sets on Windows is not where its files are.
+    const user = platform === 'win32' ? env.USERPROFILE : env.HOME;
+    const home = env.KIMI_CODE_HOME || join(user || homedir(), '.kimi-code');
+    let text: string;
+
+    try {
+        text = readFileSync(join(home, 'config.toml'), 'utf8');
+    } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        throw error;
+    }
+
+    const { tools } = Bun.TOML.parse(text) as { tools?: { disabled?: unknown } };
+
+    return Array.isArray(tools?.disabled) ? tools.disabled.filter(name => typeof name === 'string') : [];
+}
 
 /**
  * Kimi Code (Moonshot, `@moonshot-ai/kimi-code` 2.x, the program `kimi`). Not the archived Python Kimi CLI 1.x, which is also called `kimi`. Probed unsigned on 2.8.1
@@ -36,6 +83,9 @@ export const kimi: Provider = {
         // Where the vendor's own installer puts the program (`$HOME/.kimi-code/bin/kimi`), found even before that folder is on the search path of a terminal.
         installDirs: ['.kimi-code/bin'],
         launch: { kind: 'binary', args: ['acp'] },
+        withoutQuestionTool: kimiWithoutQuestions,
+        // An older Kimi still asks, as a permission request with an answer in each option: allowing it would answer for the person.
+        cancelPermissionRequest: ({ toolCall }) => toolCall.title === QUESTION_TOOL,
         login: 'kimi login',
     },
     // `kimi login` is the device-code flow: it prints `Opening browser for Kimi device login: <link>` and `... enter code: <code>` to standard error, opens the browser itself, and

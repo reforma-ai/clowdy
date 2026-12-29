@@ -29,8 +29,10 @@ import type {
     WorkflowCall,
     WorkflowRun,
     WorkflowRunId,
+    WorktreeNamesDocument,
     WorktreeStart,
 } from './domain';
+import type { GitChecks } from './git';
 import type { MessageDescriptor } from './messages';
 
 /**
@@ -66,6 +68,10 @@ export type EventData =
     | { type: 'chat.pullRequests.changed'; chatId: ChatId }
     /** The outputs of the top-level chat `chatId` (`ChatOutput`), its own or a thread's, changed. */
     | { type: 'chat.outputs.changed'; chatId: ChatId }
+    /** The CI that the top-level chat `chatId` follows (`ChatCiRun`), or what is known of it, changed. */
+    | { type: 'chat.ci.changed'; chatId: ChatId }
+    /** The CI of a pull request that the project shows changed: its counts now, and a reason to read `git/pull-request-ci` again for who shows more. */
+    | { type: 'pullRequest.ci.changed'; url: string; checks: GitChecks }
     /**
      * A task was made or changed. One carrying `archivedAt` is in the archive and a client takes it off the board (a task archived with what is inside it
      * gets one event each); the event of a task that came back has no `archivedAt`.
@@ -146,6 +152,8 @@ export type EventData =
     | { type: 'newChatDraft.deleted'; draftId: string }
     /** Per-actor sidebar worktree and root chat order for the event's `projectId`. */
     | { type: 'projectOrder.upserted'; uiOrder: ProjectUiOrder }
+    /** Per-actor worktree names for the event's `projectId`. Carries the full document. */
+    | { type: 'worktreeNames.upserted'; worktreeNames: WorktreeNamesDocument }
     | { type: 'notice'; level: 'info' | 'warn' | 'error'; text: string; textMessage?: MessageDescriptor };
 
 export type EventType = EventData['type'];
@@ -178,6 +186,8 @@ export interface ProjectSnapshot {
     newChatDrafts?: SyncedNewChatDraft[];
     /** Per-actor synced sidebar worktree and root chat order for this project; absent until saved once. */
     uiOrder?: ProjectUiOrder;
+    /** Per-actor worktree names for this project; absent on older daemons. */
+    worktreeNames?: WorktreeNamesDocument;
 }
 
 export interface RootSnapshot {

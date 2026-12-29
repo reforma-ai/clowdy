@@ -27,6 +27,7 @@ export interface SettingsSearchContext {
     cloudOnly?: boolean;
     hasRemoteAccess?: boolean;
     hasRemoteDevices?: boolean;
+    hasSshKeys?: boolean;
     hasReleaseChannel?: boolean;
     canClearBrowsingData?: boolean;
     hasComputerUse?: boolean;
@@ -258,6 +259,24 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description:
             m.desktop_settings_extra_the_first_message_of_a_chat_that_its_agent_does_not_name_itself_is_sent_to_this_provider_to_write_a_short_title,
         options: () => [m.desktop_settings_chat_first_words()],
+    },
+    {
+        id: 'chat.image-provider',
+        pageId: 'chat',
+        targetId: 'chat.image-provider',
+        label: m.desktop_settings_image_provider,
+        description: m.desktop_settings_image_provider_description,
+        options: () => [m.desktop_settings_image_automatic(), m.desktop_settings_image_off()],
+        keywords: 'image generation fallback',
+    },
+    {
+        id: 'chat.image-fallback',
+        pageId: 'chat',
+        targetId: 'chat.image-fallback',
+        label: m.desktop_settings_image_fallback,
+        description: m.desktop_settings_image_fallback_description,
+        options: () => [m.desktop_settings_copy_none()],
+        keywords: 'image generation provider',
     },
     {
         id: 'chat.agents-list',
@@ -863,10 +882,19 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_copy_provider_config_files,
     },
 
-    // System Access
+    // Security
+    {
+        id: 'security.ssh-keys',
+        pageId: 'security',
+        targetId: 'security.ssh-keys',
+        label: m.desktop_ssh_share,
+        description: m.desktop_ssh_share_description,
+        keywords: 'secretive 1password yubikey agent forward sign touch id',
+        when: context => context.hasSshKeys === true,
+    },
     {
         id: 'system-access.accessibility',
-        pageId: 'system-access',
+        pageId: 'security',
         targetId: 'system-access.accessibility',
         label: m.desktop_settings_copy_accessibility,
         description: m.desktop_settings_extra_lets_computer_control_interact_with_apps,
@@ -874,7 +902,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
     },
     {
         id: 'system-access.screen',
-        pageId: 'system-access',
+        pageId: 'security',
         targetId: 'system-access.screen',
         label: m.desktop_settings_copy_screen_recording,
         description: m.desktop_settings_extra_lets_computer_control_capture_screenshots,
@@ -882,7 +910,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
     },
     {
         id: 'system-access.microphone',
-        pageId: 'system-access',
+        pageId: 'security',
         targetId: 'system-access.microphone',
         label: m.desktop_settings_copy_microphone,
         description: m.desktop_settings_extra_lets_voice_dictation_record_audio_on_this_computer,
@@ -890,14 +918,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
     },
     {
         id: 'system-access.notifications',
-        pageId: 'system-access',
+        pageId: 'security',
         targetId: 'system-access.notifications',
         label: m.desktop_notifications,
         when: context => context.isDarwin !== false,
     },
     {
         id: 'system-access.disk',
-        pageId: 'system-access',
+        pageId: 'security',
         targetId: 'system-access.disk',
         label: m.desktop_settings_copy_full_disk_access,
         description: m.desktop_settings_extra_may_be_needed_to_import_safari_data,
@@ -946,8 +974,8 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'about.release-channel',
         label: m.desktop_settings_release_channel,
         description: m.desktop_settings_release_channel_description,
-        options: () => ['Stable', 'Dev'],
-        keywords: 'stable dev',
+        options: () => ['Stable', 'Nightly'],
+        keywords: 'stable nightly dev',
         when: context => context.hasReleaseChannel !== false,
     },
     {
@@ -1006,6 +1034,21 @@ export function buildDynamicSettingsEntries({
                 pageId: 'chat',
                 label: m.desktop_settings_copy_title_provider,
                 options: () => titleAgents.map(agent => agent.name),
+            });
+        }
+        const imageAgents = usableAgents.filter(agent => agent.imageGeneration);
+        if (imageAgents.length > 0) {
+            dynamic.push({
+                id: 'chat.image-provider',
+                pageId: 'chat',
+                label: m.desktop_settings_image_provider,
+                options: () => imageAgents.map(agent => agent.name),
+            });
+            dynamic.push({
+                id: 'chat.image-fallback',
+                pageId: 'chat',
+                label: m.desktop_settings_image_fallback,
+                options: () => imageAgents.map(agent => agent.name),
             });
         }
         for (const agent of agents) {

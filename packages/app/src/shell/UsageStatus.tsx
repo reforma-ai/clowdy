@@ -220,7 +220,7 @@ function badgeLabel(agent: AgentInfo, now: number): string {
  * would say is already on the badge, and its label is for a screen reader.
  * A press opens the popover of the `PopoverTrigger` it sits in, which also sets its `aria-expanded` and gives it back the focus.
  */
-function UsageBadge({ agent, now }: { agent: AgentInfo; now: number }) {
+function UsageBadge({ agent, now, inChat }: { agent: AgentInfo; now: number; inChat?: boolean }) {
     const headline = headlineWindow(agent);
     const week = weeklyMark(agent);
     const hot = scopedHotWindow(agent);
@@ -234,6 +234,7 @@ function UsageBadge({ agent, now }: { agent: AgentInfo; now: number }) {
             size="sm"
             color={color}
             className={styles.badge}
+            data-in-chat={inChat || undefined}
             data-muted={(percent === undefined && !hot) || undefined}
             aria-label={label}
         >
@@ -409,3 +410,39 @@ export const UsageStatus = observer(function UsageStatus() {
 
     return providers.length > 0 ? <UsageBadges providers={providers} transport={transport} /> : null;
 });
+
+/**
+ * The limits in the header of a chat on a phone, which has no title band: the badge and the popover of the provider the chat runs on, and no other. Nothing for a provider that has
+ * no limits to show.
+ */
+export const ChatUsageStatus = observer(function ChatUsageStatus({ engine }: { engine: string | undefined }) {
+    const root = useRootStore();
+    const transport = useUsageTransport(root);
+    const { agents } = daemonAgentsState(root, transport);
+    const agent = agents.find(({ id }) => id === engine);
+
+    useUsagePolling(root, transport);
+
+    return agent && isUsableProvider(agent) && hasUsageToShow(agent) ? (
+        <ChatUsageBadge agent={agent} transport={transport} />
+    ) : null;
+});
+
+function ChatUsageBadge({ agent, transport }: { agent: AgentInfo; transport: Transport }) {
+    const root = useRootStore();
+    const now = useNow();
+    const { isRefreshing, refresh } = useUsageRefresh(root, transport);
+
+    return (
+        <PopoverTrigger>
+            <UsageBadge agent={agent} now={now} inChat />
+            <UsagePopover
+                agent={agent}
+                now={now}
+                isRefreshing={isRefreshing}
+                onRefresh={() => void refresh()}
+                transport={transport}
+            />
+        </PopoverTrigger>
+    );
+}

@@ -2140,6 +2140,19 @@ describe('the window of a phone', () => {
         expect(ui.chatListOpen).toBe(false);
     });
 
+    it('keeps the list on show when a draft is opened because the space has nothing else, and leaves it for one the person asks for', () => {
+        const ui = phone();
+        const project = ui.forProject('p');
+
+        ui.setChatListOpen(true);
+        project.settleOnDraft(null, null);
+        expect(project.draft).toBe(true);
+        expect(ui.chatListOpen).toBe(true);
+
+        project.openDraft();
+        expect(ui.chatListOpen).toBe(false);
+    });
+
     it('knows whether Settings was opened on a page', () => {
         const ui = phone();
 

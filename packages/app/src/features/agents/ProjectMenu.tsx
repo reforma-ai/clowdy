@@ -33,7 +33,7 @@ const layouts = [
 ] as const;
 
 /** Project actions and the display options for its chat list. */
-export function ProjectMenu() {
+export function ProjectMenu({ size = 'sm' }: { size?: 'sm' | 'md' }) {
     const projectState = useProjectState();
     const project = projectState.project;
     const [archiveOpen, setArchiveOpen] = useState(false);
@@ -49,7 +49,7 @@ export function ProjectMenu() {
                 <Button
                     ref={menuButton}
                     variant="filling"
-                    size="sm"
+                    size={size}
                     iconOnly
                     aria-label={m.desktop_conversation_space_menu()}
                     tooltip={m.desktop_conversation_space_menu()}

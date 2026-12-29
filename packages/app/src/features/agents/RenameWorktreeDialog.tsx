@@ -6,10 +6,12 @@ import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import * as m from '@clowdy/i18n/messages';
 import { useState } from 'react';
 
+import { displayError } from '../../shared/i18nDaemon';
+
 interface RenameWorktreeProps {
     name: string;
     placeholder: string;
-    onSave: (name: string) => void;
+    onSave: (name: string) => void | Promise<void>;
 }
 
 export function openRenameWorktree(props: RenameWorktreeProps): void {
@@ -19,18 +21,31 @@ export function openRenameWorktree(props: RenameWorktreeProps): void {
 function RenameWorktreeForm({ name, placeholder, onSave }: RenameWorktreeProps) {
     const { modal } = useModalContext();
     const [draft, setDraft] = useState(name);
+    const [pending, setPending] = useState(false);
+    const [error, setError] = useState<string>();
     const changed = draft.trim() !== name;
 
     return (
         <DialogLayout
             title={m.desktop_worktree_rename()}
-            onSubmit={() => {
-                if (!changed) return;
-                onSave(draft.trim());
+            onSubmit={async () => {
+                if (!changed || pending) return;
+                modal.setDismissable(false);
+                setPending(true);
+                setError(undefined);
+                try {
+                    await onSave(draft.trim());
+                } catch (error) {
+                    setError(displayError(error));
+                    return;
+                } finally {
+                    setPending(false);
+                    modal.setDismissable(true);
+                }
                 modal.cancel();
             }}
             actions={
-                <Button type="submit" color="contrast" fullWidth isDisabled={!changed}>
+                <Button type="submit" color="contrast" fullWidth isDisabled={!changed} isPending={pending}>
                     {m.common_save()}
                 </Button>
             }
@@ -44,8 +59,11 @@ function RenameWorktreeForm({ name, placeholder, onSave }: RenameWorktreeProps) 
                     value={draft}
                     onChange={setDraft}
                     placeholder={placeholder}
+                    isReadOnly={pending}
+                    isInvalid={error !== undefined}
                     autoSelect
                 />
+                <FormField.Error>{error}</FormField.Error>
             </FormField>
         </DialogLayout>
     );

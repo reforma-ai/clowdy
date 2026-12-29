@@ -82,6 +82,11 @@ export interface AgentSpec {
     launch: Launch;
     /** Variables the agent is always started with. */
     env?: Record<string, string>;
+    /**
+     * Takes the agent's own question tool away for a session, so that questions come only through `ask_user`: the variables to add, given everything the
+     * process would start with (the person's own values among them, which are added to and never replaced). `undefined` leaves the environment as it is.
+     */
+    withoutQuestionTool?: (env: Readonly<Record<string, string>>) => Record<string, string> | undefined;
     /** What a person runs in a terminal to sign in. */
     login?: string;
     /** Sent as the `_meta` of `session/new`: options the agent's adapter reads (Claude's adapter takes SDK options under `claudeCode.options`). */
@@ -131,6 +136,10 @@ export interface AgentSpec {
      * model, a refusal of the value) ends the run before its prompt, as a model that is not offered does. A new session and an agent without this are not affected.
      */
     resumeModelConfigId?: string;
+    /** The agent has an image tool of its own, so Clowdy does not offer it `image_generate`. */
+    ownImages?: true;
+    /** ACP v1 only: how the calls of the agent's own image tool are recognized, and where their images are, for an agent that sends no image content (`NativeImages`). */
+    nativeImages?: import('./native-images').NativeImageAdapter;
     /** Provider-specific ACP v1 child-session wire extension. */
     v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** Cancel provider-specific requests that cannot be represented faithfully by Clowdy's approval UI. */

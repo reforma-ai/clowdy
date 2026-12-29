@@ -9,6 +9,9 @@ import {
     browserSettingsUpdateSchema,
     chatReadUpdateSchema,
     commandSchema,
+    deviceBrowserTabReplySchema,
+    deviceBrowserTabRequestSchema,
+    deviceBrowserTabsSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     GITHUB_TOOL_IDS,
     hostedBrowserRequestSchema,
@@ -16,6 +19,7 @@ import {
     hostedBrowserTargetRequestSchema,
     MAX_ATTACHMENT_BYTES,
     MAX_BROWSER_COMMENTS,
+    MAX_WORKTREE_NAMES_BYTES,
     mainFolder,
     PROTOCOL_VERSION,
     parseArchiveRetention,
@@ -28,6 +32,7 @@ import {
     SSH_KEY_TYPES,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
+    worktreeNamesUpdateSchema,
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
@@ -66,17 +71,20 @@ import {
     upsertComposerDraft,
     upsertNewChatDraft,
     upsertProjectUiOrder,
+    upsertWorktreeNames,
 } from '../db/clientState';
-import { getRun } from '../db/runs';
+import { getProject } from '../db/projects';
+import { childResults, getRun } from '../db/runs';
 import { getToolImage } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
 import { readDocsTree } from '../docs/tree';
-import { chatOutputs, removeChatOutput } from '../domain/chatOutputs';
+import { chatImageOutputs, chatOutputs, removeChatOutput } from '../domain/chatOutputs';
 import {
     linkChatPullRequest,
     listHydratedChatPullRequests,
+    pullRequestInSpace,
     readPullRequestTitle,
     tryLinkChatPullRequest,
     unlinkChatPullRequest,
@@ -96,6 +104,7 @@ import { CommandError, conflict, invalid, notFound, unavailable } from '../error
 import { GitAvatarCache } from '../git/avatar';
 import { placeBranches } from '../git/branches';
 import { placeChanges, placeFile } from '../git/changes';
+import { ciRunOf } from '../git/ciRuns';
 import { placeHistory } from '../git/history';
 import { checkRequestDestination } from '../git/pullRequestTarget';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
@@ -103,6 +112,7 @@ import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
 import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { detectLinuxDistro } from '../osRelease';
+import { chatCiRuns } from '../runs/ciRuns';
 import { briefbackStatus, checkBriefbackUpdate, installBriefback } from '../skills/briefback';
 import { backendWorkerRoutes } from './backendWorker';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT, readJson, readText } from './body';
@@ -125,6 +135,7 @@ import type {
     WorkflowRunDetail,
     WorkflowRunsPage,
 } from '@clowdy/protocol';
+import type { HostedSessionScope } from '../browser/hosted';
 import type { Services } from '../commands';
 import type { ViewedPlace } from '../db/viewed';
 import type { Place } from '../domain/places';
@@ -163,6 +174,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/browser-settings$/,
     /^\/v1\/browser-preview\/setup$/,
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
+    /^\/v1\/projects\/[^/]+\/browser-tabs$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
     /^\/v1\/git-auto-sync$/,
     /^\/v1\/server-update$/,
@@ -216,6 +228,8 @@ const pullRequestArchiveBody = z.object({
 });
 
 /** How many paths a file search answers with when it is not told, and the most it ever does. */
+/** How old a reading of a pull request's CI may be for a client that looks at it. */
+const CI_AGE_MS = 10_000;
 const DEFAULT_FILE_LIMIT = 40;
 const MAX_FILE_LIMIT = 100;
 
@@ -460,6 +474,86 @@ export function createRoutes(context: RouteContext): Route[] {
         return scope;
     };
 
+    const desktopTabsScope = (actor: ActorContext, projectId: string): HostedSessionScope | undefined => {
+        const workerScope = actor.workerScope;
+        if (!workerScope) return undefined;
+        const { backendId, machineId, enrollmentId, spaceIds } = workerScope;
+        const worker = workerStoreFor(services.config.dataDir);
+        const initialLink = worker.linkOf(projectId);
+        const linked =
+            !!initialLink &&
+            initialLink.membership.backendId === backendId &&
+            initialLink.membership.machineId === machineId;
+        const closed = new AbortController();
+        const assertCurrent = () => {
+            closed.signal.throwIfAborted();
+            if (!getProject(store.db, projectId) || worker.isClosed)
+                throw unavailable('The browser preview has closed');
+            if (enrollmentId && worker.membershipGeneration(backendId) !== enrollmentId)
+                throw unavailable('The browser preview has closed');
+            const membership = worker.membership(backendId);
+            if (!membership || membership.machineId !== machineId) throw unavailable('The browser preview has closed');
+            if (linked) {
+                const currentLink = worker.linkOf(projectId);
+                if (
+                    !currentLink ||
+                    currentLink.membership.backendId !== backendId ||
+                    currentLink.membership.machineId !== machineId ||
+                    currentLink.spaceId !== initialLink.spaceId ||
+                    !spaceIds.has(currentLink.spaceId)
+                )
+                    throw unavailable('The browser preview has closed');
+            }
+        };
+        let disposed = false;
+        let offMembership = () => {};
+        let offLink = () => {};
+        let offProject = () => {};
+        const dispose = () => {
+            if (disposed) return;
+            disposed = true;
+            offMembership();
+            offLink();
+            offProject();
+            if (!closed.signal.aborted) closed.abort();
+        };
+        const check = () => {
+            try {
+                assertCurrent();
+            } catch {
+                dispose();
+            }
+        };
+        offMembership = worker.subscribeMemberships(changedId => {
+            if (changedId === backendId) check();
+        });
+        if (linked) {
+            offLink = worker.subscribeLinks(changedId => {
+                if (changedId === projectId) check();
+            });
+        }
+        offProject = store.subscribe(events => {
+            if (events.some(event => event.data.type === 'project.deleted' && event.projectId === projectId)) check();
+        });
+        check();
+        return {
+            lifetime: closed.signal,
+            assertCurrent,
+            authorize: async currentActor => {
+                assertCurrent();
+                if (
+                    !currentActor.owner ||
+                    currentActor.userId !== actor.userId ||
+                    currentActor.workerScope?.backendId !== backendId ||
+                    currentActor.workerScope?.machineId !== machineId ||
+                    currentActor.workerScope?.enrollmentId !== enrollmentId
+                )
+                    throw unavailable('The browser preview has closed');
+            },
+            closed: dispose,
+        };
+    };
+
     const baseRoutes: Route[] = [
         ...serverRoutes(context),
         ...worktreeRemovalRoutes(context),
@@ -562,6 +656,60 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (!services.hostedBrowser) throw unavailable('Browser preview is unavailable on this device');
                 const result = await services.hostedBrowser.request(actorOf(request), id, action, request.signal);
                 return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/browser-tabs$/,
+            handle: async (request, _url, [id]) => {
+                requireProject(store, id);
+                if (!readBrowserEnabled(store.db)) throw unavailable('The built-in browser is turned off in Settings');
+                if (!services.desktopTabs)
+                    return Response.json({ state: 'none' }, { headers: { 'cache-control': 'no-store' } });
+                const result = await services.desktopTabs.list(id, request.signal);
+                return Response.json(deviceBrowserTabsSchema.parse(result), {
+                    headers: { 'cache-control': 'no-store' },
+                });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/browser-tabs$/,
+            handle: async (request, _url, [id]) => {
+                const action = await readJson(
+                    request,
+                    deviceBrowserTabRequestSchema,
+                    backendWorkspaceMaxBodyBytes('device-browser-tab')
+                );
+                requireProject(store, id);
+                if (!readBrowserEnabled(store.db)) throw unavailable('The built-in browser is turned off in Settings');
+                if (!services.desktopTabs || !services.hostedBrowser)
+                    throw unavailable('Desktop browser tabs are unavailable on this device');
+                if (action.action === 'close') {
+                    const result = await services.desktopTabs.closeTab(id, action.tabId, request.signal);
+                    return Response.json(deviceBrowserTabReplySchema.parse(result), {
+                        headers: { 'cache-control': 'no-store' },
+                    });
+                }
+                const actor = actorOf(request);
+                const scope = desktopTabsScope(actor, id);
+                const result = await services.hostedBrowser.attachDesktop(
+                    actor,
+                    id,
+                    action.sessionId,
+                    async (signal, onClose) => {
+                        const tabId =
+                            action.action === 'open'
+                                ? (await services.desktopTabs!.open(id, action.url, signal)).tabId
+                                : action.tabId;
+                        return services.desktopTabs!.attach(id, tabId, signal, onClose);
+                    },
+                    request.signal,
+                    scope
+                );
+                return Response.json(deviceBrowserTabReplySchema.parse(result), {
+                    headers: { 'cache-control': 'no-store' },
+                });
             },
         },
         {
@@ -783,8 +931,8 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: (request, url, [id]) => {
                 const { dataDir } = services.config;
                 const worker = WorkerStore.exists(dataDir) ? workerStoreFor(dataDir) : undefined;
-                const omitTasks = url.searchParams.get('omitTasks') === '1';
-                return json(projectSnapshot(store, id, actorOf(request), worker, { omitTasks }));
+                const omitResults = url.searchParams.get('omitResults') === '1';
+                return json(projectSnapshot(store, id, actorOf(request), worker, { omitResults }));
             },
         },
         {
@@ -897,6 +1045,21 @@ export function createRoutes(context: RouteContext): Route[] {
                 } finally {
                     if (changes) forgetTreeReads();
                 }
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/runs\/([^/]+)\/child-results$/,
+            handle: (request, _url, [id]) => {
+                const actor = actorOf(request);
+                const run = getRun(store.db, id);
+                if (
+                    !run ||
+                    !canAccessProject(actor, run.projectId) ||
+                    !isOwnerVisible(getRunOwner(store.db, run.id), actor)
+                )
+                    throw notFound('Run', id);
+                return json(childResults(store.db, id));
             },
         },
         {
@@ -1223,11 +1386,15 @@ export function createRoutes(context: RouteContext): Route[] {
                 const place = gitPlaceOf(id, url, actorOf(request));
                 const destination = url.searchParams.get('destination') ?? undefined;
                 if (destination !== undefined) await checkRequestDestination(place.path, destination);
-                const info = await services.pullRequests.read(
+                const info = await services.pullRequestCi.withChecks(
+                    id,
                     place,
-                    true,
-                    destination,
-                    url.searchParams.get('destinationFresh') === '1'
+                    await services.pullRequests.read(
+                        place,
+                        true,
+                        destination,
+                        url.searchParams.get('destinationFresh') === '1'
+                    )
                 );
                 return json(
                     destination !== undefined && info.isRepository && !info.requestDestination
@@ -1246,7 +1413,12 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (chat.projectId !== id) throw notFound('Chat', chatId);
                 context.keepOpen(request);
                 return json({
-                    items: await listHydratedChatPullRequests(store, services.pullRequests, chatId),
+                    items: await listHydratedChatPullRequests(
+                        store,
+                        services.pullRequests,
+                        chatId,
+                        services.pullRequestCi
+                    ),
                 });
             },
         },
@@ -1290,7 +1462,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 assertProjectAccess(actor, id);
                 const chat = requireChat(store, chatId, actor);
                 if (chat.projectId !== id) throw notFound('Chat', chatId);
-                return json({ outputs: chatOutputs(store, chatId) });
+                return json({ outputs: chatOutputs(store, chatId), images: chatImageOutputs(store, chatId) });
             },
         },
         {
@@ -1302,6 +1474,30 @@ export function createRoutes(context: RouteContext): Route[] {
                 const chat = requireChat(store, chatId, actor);
                 if (chat.projectId !== id) throw notFound('Chat', chatId);
                 return json({ removed: removeChatOutput(store, chatId, url.searchParams.get('id') ?? '') });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/ci$/,
+            handle: (request, _url, [id, chatId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                return json({ runs: chatCiRuns(store, chatId) });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/chats\/([^/]+)\/ci\/rerun$/,
+            handle: async (request, _url, [id, chatId]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const chat = requireChat(store, chatId, actor);
+                if (chat.projectId !== id) throw notFound('Chat', chatId);
+                const run = await readJson(request, z.strictObject({ id: z.string().min(1).max(100) }));
+                await services.ciRuns.rerun(chatId, run.id);
+                return json({ ok: true });
             },
         },
         {
@@ -1320,6 +1516,49 @@ export function createRoutes(context: RouteContext): Route[] {
                     actor
                 );
                 return json({ ...(title && { title }) });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request-ci$/,
+            handle: async (request, url, [id]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const project = requireProject(store, id);
+                context.keepOpen(request);
+                const found = await pullRequestInSpace(
+                    store,
+                    project,
+                    url.searchParams.get('url') ?? '',
+                    actor,
+                    services.pullRequestCi
+                );
+                if (!found) return json({});
+                services.pullRequestCi.watch(id, found.link.url);
+                const { snapshot } = await services.pullRequestCi.read(found.place, found.link, {
+                    maxAgeMs: CI_AGE_MS,
+                });
+                return json({ ci: ciRunOf(snapshot) });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/projects\/([^/]+)\/git\/pull-request-ci\/rerun$/,
+            handle: async (request, _url, [id]) => {
+                const actor = actorOf(request);
+                assertProjectAccess(actor, id);
+                const { url } = await readJson(request, z.strictObject({ url: z.string().min(1).max(2048) }));
+                const found = await pullRequestInSpace(
+                    store,
+                    requireProject(store, id),
+                    url,
+                    actor,
+                    services.pullRequestCi
+                );
+                if (!found) throw notFound('Pull request', url);
+                services.pullRequestCi.watch(id, found.link.url);
+                await services.pullRequestCi.rerun(found.place, found.link);
+                return json({ ok: true });
             },
         },
         {
@@ -2102,6 +2341,15 @@ export function createRoutes(context: RouteContext): Route[] {
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, projectUiOrderInputSchema);
                 return json(upsertProjectUiOrder(store, id, body, actorOf(request)));
+            },
+        },
+        {
+            method: 'PUT',
+            pattern: /^\/v1\/projects\/([^/]+)\/worktree-names$/,
+            maxBody: MAX_WORKTREE_NAMES_BYTES,
+            handle: async (request, _url, [id]) => {
+                const body = await readJson(request, worktreeNamesUpdateSchema, MAX_WORKTREE_NAMES_BYTES);
+                return json(upsertWorktreeNames(store, id, body, actorOf(request)));
             },
         },
         {

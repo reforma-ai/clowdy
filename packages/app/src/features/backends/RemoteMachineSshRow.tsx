@@ -11,6 +11,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { EditPen, LinkBroken, More, Plug, Refresh, Trash } from '@clowdy/icons/14';
+import { Download } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
 
 import { openEnvironmentDialog } from '../remote/EnvironmentDialog';
@@ -177,7 +178,7 @@ function RemoveMachineModal({
                 }
                 const progress = toast.progress({
                     title: m.desktop_ssh_uninstalling_server(),
-                    total: 1,
+                    icon: Trash,
                     initialValue: null,
                 });
                 try {
@@ -413,7 +414,7 @@ export function RemoteMachineSshRow({
                 void call('install', async () => {
                     const progress = toast.progress({
                         title: m.desktop_connections_installing_server(),
-                        total: 1,
+                        icon: Download,
                         initialValue: null,
                     });
                     try {
@@ -432,7 +433,7 @@ export function RemoteMachineSshRow({
             void call('update', async () => {
                 const progress = toast.progress({
                     title: m.desktop_connections_updating_server(),
-                    total: 1,
+                    icon: Refresh,
                     initialValue: null,
                 });
                 try {
@@ -451,7 +452,7 @@ export function RemoteMachineSshRow({
         setCheckingUpdate(true);
         const progress = toast.progress({
             title: m.desktop_connections_check_for_server_updates(),
-            total: 1,
+            icon: Refresh,
             initialValue: null,
         });
         void bridge
@@ -533,11 +534,7 @@ export function RemoteMachineSshRow({
         !managedUpdate && status.state === 'connected' && !updating && !isUninstalling && updateCheck?.available
     );
     const showNotice = Boolean(
-        !installing &&
-            !isUninstalling &&
-            (status.state === 'needs-trust' ||
-                status.state === 'reconnecting' ||
-                (status.state === 'connected' && Boolean(status.notice)))
+        !installing && !isUninstalling && (status.state === 'needs-trust' || status.state === 'reconnecting')
     );
     const showDetails = showNotInstalled || showFailureRow || showUpdateAvailable || showNotice;
     const failureText =

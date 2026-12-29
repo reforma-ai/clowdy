@@ -1,14 +1,16 @@
 import { Button } from '@clowdy/components/Button';
 import { GridList } from '@clowdy/components/List';
 import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
+import { hasChecks } from '../ciRuns/ciRun';
+import { PullRequestCiPopover } from '../ciRuns/PullRequestCiPopover';
 import styles from './BranchPullRequestList.module.css';
 import { partitionPullRequests } from './branchPullRequests';
-import { forgeWords } from './forgeWords';
+import { forgeWords, pullRequestNumber } from './forgeWords';
 import { PullRequestChip } from './PullRequestChip';
 
-import type { GitChecks, GitPullRequest, GitPullRequestSummary } from '@clowdy/protocol';
+import type { GitChecks, GitPullRequest, GitPullRequestSummary, ProjectId } from '@clowdy/protocol';
 
 export interface PullRequestRow extends GitPullRequestSummary {
     checks?: GitChecks;
@@ -47,30 +49,48 @@ export function pullRequestRows(
 }
 
 export function BranchPullRequestList({
+    projectId,
     rows,
     provider,
     onOpen,
 }: {
+    projectId: ProjectId;
     rows: readonly PullRequestRow[];
     /** `gitlab` for merge requests. */
     provider?: 'gitlab';
     onOpen?: () => void;
 }) {
     const [expanded, setExpanded] = useState(false);
+    const [checksOf, setChecksOf] = useState<string>();
+    /** The row whose checks are open: the popover stands at its edge, whatever is in the row. */
+    const checksRow = useRef<Element | null>(null);
     const { visible, archived } = partitionPullRequests(rows);
+    const checked = rows.find(pr => pr.url === checksOf && hasChecks(pr.checks));
+
+    // A push takes the checks away, and an archived row itself: the popover has nothing to stand at, and is not to open again by itself.
+    useEffect(() => {
+        if (checksOf !== undefined && !(checked && checksRow.current?.isConnected)) setChecksOf(undefined);
+    });
     if (!rows.length) return null;
 
     const words = forgeWords(provider);
+    const providerOf = (pr: PullRequestRow) =>
+        pr.provider === 'gitlab' ? 'gitlab' : pr.provider === 'github' ? undefined : provider;
     const row = (pr: PullRequestRow) => (
         <PullRequestChip
             key={pr.url}
             pr={pr}
             stale={pr.stale}
             statusUnknown={pr.statusUnknown}
-            provider={pr.provider === 'gitlab' ? 'gitlab' : pr.provider === 'github' ? undefined : provider}
+            provider={providerOf(pr)}
             sourceLabel={pr.sourceLabel}
             triagePausedReason={pr.triagePausedReason}
+            checksOpen={pr === checked}
             onOpen={onOpen}
+            onShowChecks={button => {
+                checksRow.current = button.closest('[role="row"]') ?? button;
+                setChecksOf(pr.url);
+            }}
             onUnlink={pr.onUnlink}
         />
     );
@@ -108,6 +128,16 @@ export function BranchPullRequestList({
                         </GridList>
                     )}
                 </>
+            )}
+            {checked && (
+                <PullRequestCiPopover
+                    key={checked.url}
+                    projectId={projectId}
+                    url={checked.url}
+                    title={checked.title || pullRequestNumber(checked.number, providerOf(checked))}
+                    triggerRef={checksRow}
+                    onClose={() => setChecksOf(undefined)}
+                />
             )}
         </div>
     );

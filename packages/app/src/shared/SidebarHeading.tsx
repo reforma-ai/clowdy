@@ -21,7 +21,13 @@ export interface SidebarHeadingProps {
 export function SidebarHeading({ title, children, className, ref }: SidebarHeadingProps) {
     return (
         <div ref={ref} className={cn(styles.heading, className)}>
-            {typeof title === 'string' ? <Text variant={SCREEN_TITLE}>{title}</Text> : title}
+            {typeof title === 'string' ? (
+                <Text variant={SCREEN_TITLE} truncate>
+                    {title}
+                </Text>
+            ) : (
+                title
+            )}
             {children && <div className={styles.actions}>{children}</div>}
         </div>
     );

@@ -83,9 +83,10 @@
     min-width: 0;
 }
 
-.dangerLine {
+.dangerLabel {
     display: inline-flex;
     align-items: center;
+    justify-content: center;
     gap: var(--spacing-4);
     min-width: 0;
     max-width: 100%;
@@ -99,10 +100,6 @@
 .root[data-sync-tone='danger'] button[data-disabled='true'] {
     opacity: 1;
     --clowdy-button-bg: color-mix(in srgb, var(--color-secondary) 40%, transparent);
-}
-
-.root[data-sync-tone='danger'] button[data-disabled='true'] .label {
-    opacity: var(--opacity-disabled);
 }
 
 .githubAccess {

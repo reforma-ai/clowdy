@@ -65,7 +65,10 @@ function device(isLocal: boolean, chats: Chat[] = [], runs: Run[] = []) {
         runs: runs as ActivityRun[],
         read: {} as Record<string, string>,
         cursor: 100,
-        status: (_status: FeedStatus): void => undefined,
+        status: (_status: FeedStatus, _itemsSkipped?: boolean): void => undefined,
+        connects: true,
+        stopped: false,
+        subscribed: (_cursor: number): void => undefined,
         emit: (_event: ClowdyEvent): void => undefined,
         push: (cursor: number, data: ClowdyEvent['data']) =>
             control.emit({ cursor, at: cursor, projectId: PROJECT, data }),
@@ -88,16 +91,18 @@ function device(isLocal: boolean, chats: Chat[] = [], runs: Run[] = []) {
                     },
                 });
             },
-            subscribe: (_cursor, onEvent, onStatus) => {
+            subscribe: (cursor, onEvent, onStatus) => {
                 control.feeds++;
+                control.subscribed(cursor);
                 control.emit = onEvent;
                 control.status = onStatus;
-                queueMicrotask(() => onStatus('connected'));
+                if (control.connects) queueMicrotask(() => onStatus('connected'));
                 return () => undefined;
             },
         }),
         { isLocal }
     );
+    Object.defineProperty(base, 'feedStopped', { get: () => control.stopped });
     return { transport, control };
 }
 
@@ -296,6 +301,59 @@ describe('a feed that was lost', () => {
         mac.gate = undefined;
         await pause(RESYNC_STALL_MS + FEED_RECOVERY_MS);
         expect(mac.feeds).toBeGreaterThan(feeds);
+    });
+
+    it('goes on from its cursor when the network was gone for long, and takes nothing again', async () => {
+        const { root, mac } = await setup();
+        await root.load();
+        await pause(200);
+        const cursors: number[] = [];
+        mac.subscribed = cursor => void cursors.push(cursor);
+        mac.push(140, { type: 'agents.changed' });
+        const { snapshots } = mac;
+        mac.connects = false;
+        mac.status('reconnecting');
+        await pause(FEED_RECOVERY_MS * 3);
+        expect(cursors).toEqual([140, 140, 140]);
+        expect(mac.snapshots).toBe(snapshots);
+        expect(root.syncStatus).toBe('reconnecting');
+    });
+
+    it('reloads when the device refused the feed, which the cursor cannot bring back', async () => {
+        const { root, mac } = await setup();
+        await root.load();
+        await pause(200);
+        const { snapshots } = mac;
+        mac.stopped = true;
+        mac.status('reconnecting');
+        await pause(FEED_RECOVERY_MS);
+        expect(mac.snapshots).toBe(snapshots + 1);
+    });
+
+    it('reads the opened streams again until that works when the feed skipped their messages', async () => {
+        const { root, mac } = await setup();
+        await root.load();
+        await pause(200);
+        const { streams } = root;
+        const reload = vi.spyOn(streams, 'reloadAll').mockResolvedValue(undefined);
+        mac.status('reconnecting');
+        mac.status('connected');
+        await pause(10_000);
+        expect(reload).not.toHaveBeenCalled();
+
+        // The link breaks under the read: the next connection reads again, though it skipped nothing itself.
+        reload.mockRejectedValueOnce(new Error('Lost'));
+        mac.status('reconnecting');
+        mac.status('connected', true);
+        mac.status('reconnecting');
+        await pause(10_000);
+        expect(reload).toHaveBeenCalledTimes(1);
+        reload.mockRejectedValueOnce(new Error('Busy'));
+        mac.status('connected');
+        await pause(10_000);
+        expect(reload).toHaveBeenCalledTimes(3);
+        await pause(60_000);
+        expect(reload).toHaveBeenCalledTimes(3);
     });
 
     const chat = { id: 'c1', projectId: PROJECT, title: 'A chat', orchestratorRunId: 'r1' } as Chat;

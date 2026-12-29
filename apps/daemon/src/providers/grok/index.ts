@@ -11,6 +11,10 @@ export const grok: Provider = {
         name: 'Grok Build',
         programs: ['grok'],
         launch: { kind: 'binary', args: ['agent', 'stdio'] },
+        // Takes away its own `ask_user_question`: read before its variable and its config (`upload/turn.rs` and `agent_ops.rs` of the public source; not run here).
+        sessionMeta: { askUserQuestion: false },
+        // Its docs list `image_gen` and `image_edit`; not run here, nobody was signed in.
+        ownImages: true,
         login: 'grok login --device-auth',
     },
     // `grok update --check --json` says whether a newer release exists and `grok update` installs it, whichever way Grok was installed.

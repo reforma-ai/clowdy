@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import * as m from '@clowdy/i18n/messages';
-import { BROWSER_ERROR } from '@clowdy/protocol';
+import { BROWSER_ERROR, DESKTOP_TABS_MAX_TABS } from '@clowdy/protocol';
 import {
     BaseWindow,
     clipboard,
@@ -21,7 +21,7 @@ import { fitViewport } from '../../shared/browserDevices';
 import { setAnnotationSurfacePageVisible } from './annotationSurface';
 import { browserUrl, browserUserUrl } from './browserAddressPolicy';
 import { BrowserAnnotationController } from './browserAnnotationController';
-import { closeBrowserContents, refuseAgentBeforeUnload } from './browserClose';
+import { closeBrowserContents, refuseAgentBeforeUnload, VIEWER_ANSWERS_MS } from './browserClose';
 import { controlledPages, registerControlledPage } from './browserControlledPages';
 import { isRemoteLoopback } from './browserControlPolicy';
 import { installBluetoothChooser } from './browserDevices';
@@ -29,10 +29,12 @@ import { TabEmulation } from './browserEmulation';
 import { loadBrowserFavicon } from './browserFavicon';
 import { createBrowserPopup, focusPopupAddress } from './browserPopup';
 import { stepZoomPercent, zoomKeyStep, zoomLevel, zoomPercent } from './browserZoom';
+import { TabDebugger } from './tabDebugger';
 
+import type { DesktopTab, DesktopTabSize } from '@clowdy/protocol';
 import type { BrowserWindow, Session, WebContents } from 'electron';
 import type { BrowserBounds, BrowserCommand, BrowserState, BrowserTabState } from '../../shared/browser';
-import type { BrowserAnnotationCommand } from '../../shared/browserAnnotation';
+import type { BrowserAnnotationCommand, BrowserAnnotationEvent } from '../../shared/browserAnnotation';
 import type { BrowserViewport } from '../../shared/browserDevices';
 import type { ControlledPageCallbacks } from './browserControlledPages';
 import type { SavedBrowserSession } from './browserSessionStore';
@@ -64,11 +66,15 @@ interface Tab {
     find?: { text: string; ordinal: number; matches: number; requestId: number };
     /** How many times the find bar of this tab was asked for. The window focuses the field when it grows. */
     findRequests: number;
-    /** The size the page is drawn at, which belongs to the tab and is not saved. Its debugger session is kept here for as long as a size is set. */
+    /** The tab's shared debugger session owner, held by emulation, agents and remote viewers. */
+    debugger: TabDebugger;
+    /** The size the page is drawn at, which belongs to the tab and is not saved. */
     emulation: TabEmulation;
     /** The last on-screen surface, reused in the background to keep the page layout. */
     surface?: TabSurface;
     backgroundWindow?: BaseWindow;
+    /** Tracks host transitions so active remote screencasts restart when the view reparents. */
+    hostState?: 'visible' | 'background' | 'hidden';
 }
 
 interface TabSurface {
@@ -97,6 +103,34 @@ const ROUTED_WEBRTC_POLICY = 'disable_non_proxied_udp';
 function withoutFragment(url: string): string {
     const hash = url.indexOf('#');
     return hash === -1 ? url : url.slice(0, hash);
+}
+
+/** A web URL safe to disclose and attach to from another device. */
+function webTabUrl(address: string): string | null {
+    if (!address || address.length > 2048) return null;
+    const url = URL.parse(address);
+    return url &&
+        (url.protocol === 'http:' || url.protocol === 'https:') &&
+        url.hostname &&
+        !url.username &&
+        !url.password
+        ? address
+        : null;
+}
+
+const MAX_REMOTE_FAVICON_LENGTH = 8 * 1024;
+const REMOTE_FAVICON_PATTERN = /^data:image\//;
+
+function sameViewport(a: BrowserViewport | undefined, b: BrowserViewport | undefined): boolean {
+    if (a === b) return true;
+    if (!a || !b) return false;
+    return (
+        a.width === b.width &&
+        a.height === b.height &&
+        a.mobile === b.mobile &&
+        a.deviceScaleFactor === b.deviceScaleFactor &&
+        a.device === b.device
+    );
 }
 
 /** A selected tab URL that an agent can attach to (either a local file or a web page). */
@@ -174,10 +208,15 @@ export class BrowserViews {
     #panelArea: { width: number; height: number } | null = null;
     readonly #annotations: BrowserAnnotationController;
     readonly #visibilityWaiters = new Set<() => void>();
+    readonly #remoteViewers = new Map<string, Map<string, { width: number; height: number } | undefined>>();
+    readonly #remoteInputAt = new Map<string, number>();
+    readonly #layoutListeners = new Set<(id: string, hostChanged: boolean) => void>();
     onAgentInput?: (contents: WebContents) => void;
     onAgentCommand?: (id: string, command: 'pause' | 'resume' | 'done' | 'retry' | 'close') => void;
     agentState?: (id: string) => BrowserTabState['control'];
+    hasAgentLease?: (id: string) => boolean;
     hasBackgroundLease?: (id: string) => boolean;
+    endAgentForClose?: (id: string) => Promise<void>;
 
     registerControlledPage(contents: WebContents, callbacks: ControlledPageCallbacks): () => void {
         return registerControlledPage(contents, callbacks);
@@ -244,15 +283,48 @@ export class BrowserViews {
         );
     }
 
+    #hasRemoteViewer(id: string): boolean {
+        return (this.#remoteViewers.get(id)?.size ?? 0) > 0;
+    }
+
+    #remoteAutoSizeOf(id: string): { width: number; height: number } | undefined {
+        const viewers = this.#remoteViewers.get(id);
+        if (!viewers) return undefined;
+        let latest: { width: number; height: number } | undefined;
+        for (const size of viewers.values()) if (size) latest = size;
+        return latest;
+    }
+
     #backgroundSurface(tab: Tab): TabSurface | undefined {
         if (tab.error !== null || (this.#closingAll && !tab.backgroundWindow)) return undefined;
         const state = this.agentState?.(tab.id);
         const backgroundLease = this.hasBackgroundLease?.(tab.id);
+        const remoteViewer = this.#hasRemoteViewer(tab.id);
         // A page already in the background still needs frames for pause, handoff and pending cleanup.
         const keepHost =
             tab.backgroundWindow && (backgroundLease || (state?.phase === 'isolated' && state.isolation !== 'cleanup'));
-        if ((backgroundLease && state?.phase === 'active') || keepHost)
+        if ((backgroundLease && state?.phase === 'active') || keepHost || remoteViewer) {
+            const autoSize = remoteViewer && !tab.emulation.viewport ? this.#remoteAutoSizeOf(tab.id) : undefined;
+            if (autoSize) {
+                const { workArea, scaleFactor } = screen.getDisplayMatching(this.#window.getBounds());
+                const area = {
+                    x: 0,
+                    y: 0,
+                    width: Math.max(1, Math.min(autoSize.width, workArea.width)),
+                    height: Math.max(1, Math.min(autoSize.height, workArea.height)),
+                };
+                return {
+                    area,
+                    previewViewport: {
+                        width: autoSize.width,
+                        height: autoSize.height,
+                        mobile: false,
+                        deviceScaleFactor: scaleFactor,
+                    },
+                };
+            }
             return (tab.surface ??= { area: { x: 0, y: 0, ...(this.#panelArea ?? PREVIEW_FALLBACK_AREA) } });
+        }
         return undefined;
     }
 
@@ -338,10 +410,17 @@ export class BrowserViews {
         if (this.#agentClosing.has(contents.id)) throw new Error('Browser tab is already closing');
         // A close is refused while a debugger is attached; the tab's own session is not the agent's to wait for.
         const sized = tab.emulation.viewport;
+        const wasHosted = !!tab.backgroundWindow;
         tab.emulation.release();
-        // A page that refuses to close stays open, and keeps the size it had (a preview's too).
+        if (wasHosted) this.#releaseBackgroundTab(tab);
+        // A page that refuses to close stays open, and keeps the size it had (a preview's or remote viewer's too).
         const keepSize = () => {
-            if ((!sized && !this.#previewFor(tab)) || contents.isDestroyed() || !this.#tabs.includes(tab)) return;
+            if (
+                (!sized && !wasHosted && !this.#previewFor(tab) && !this.#hasRemoteViewer(tab.id)) ||
+                contents.isDestroyed() ||
+                !this.#tabs.includes(tab)
+            )
+                return;
             this.#setViewport(tab, sized);
             this.#show();
             this.#emit();
@@ -380,14 +459,227 @@ export class BrowserViews {
         this.#emit();
     }
 
-    /** The agent is about to attach its debugger to this tab: the tab's own session, which carries the size the page is drawn at, makes room. */
-    lendDebugger(id: string): void {
-        this.#tabs.find(tab => tab.id === id)?.emulation.lend();
+    /** The shared debugger session owner for a tab. */
+    tabDebugger(id: string): TabDebugger | undefined {
+        return this.#tabs.find(tab => tab.id === id)?.debugger;
     }
 
-    /** The agent's session on this tab began or ended: the size the page is drawn at is carried by whichever session there is now. */
-    restoreEmulation(id: string): void {
-        this.#tabs.find(tab => tab.id === id)?.emulation.restore();
+    /** Tabs of a space as served to another device; non-web pages never disclose url, title or favicon. */
+    desktopTabs(space: string): DesktopTab[] {
+        if (this.#routed || this.#closingAll) return [];
+        const own = this.#tabsOf(space).filter(tab => !tab.view.webContents.isDestroyed());
+        const selectedId = space === this.#space ? this.#selected : (this.#selection.get(space) ?? own[0]?.id ?? null);
+        return own.slice(0, DESKTOP_TABS_MAX_TABS).map((tab): DesktopTab => {
+            const rawUrl = tab.view.webContents.getURL() || tab.savedUrl || '';
+            const url = webTabUrl(rawUrl);
+            const rawTitle = url ? tab.view.webContents.getTitle() || tab.savedTitle || '' : '';
+            const title = rawTitle ? rawTitle.slice(0, 512) : undefined;
+            const favicon =
+                url &&
+                typeof tab.favicon === 'string' &&
+                tab.favicon.length <= MAX_REMOTE_FAVICON_LENGTH &&
+                REMOTE_FAVICON_PATTERN.test(tab.favicon)
+                    ? tab.favicon
+                    : undefined;
+            const state = this.agentState?.(tab.id);
+            const controlled = this.hasAgentLease
+                ? this.hasAgentLease(tab.id)
+                : state?.phase === 'active' || state?.phase === 'paused';
+            return {
+                tabId: tab.id,
+                ...(url && { url }),
+                ...(title && { title }),
+                ...(favicon && { favicon }),
+                selected: tab.id === selectedId,
+                controlled,
+            };
+        });
+    }
+
+    /** Opens a new web tab in `space` without changing the selection or focusing the app window. */
+    openDesktopTab(space: string, address: string): { tabId: string } {
+        if (this.#routed || this.#closingAll) throw new Error('Browser is unavailable');
+        const url = webTabUrl(address);
+        if (!url || !browserUrl(url)) throw new Error('Invalid browser address');
+        if (this.#tabsOf(space).length >= DESKTOP_TABS_MAX_TABS) throw new Error('Too many browser tabs are open');
+        const tab = this.#create(undefined, false, space, undefined, false);
+        tab.savedUrl = url;
+        void tab.view.webContents.loadURL(url).catch(() => undefined);
+        this.#show();
+        this.#emit();
+        return { tabId: tab.id };
+    }
+
+    /** True when this window currently shows `space`. */
+    showsSpace(space: string): boolean {
+        return this.#space === space;
+    }
+
+    /** True when the tab is currently displayed on screen in the app window (not hidden or in the background host). */
+    isTabOnShow(id: string): boolean {
+        const tab = this.#tabs.find(item => item.id === id);
+        return (
+            !!tab &&
+            !tab.view.webContents.isDestroyed() &&
+            !tab.backgroundWindow &&
+            tab.container.getVisible() &&
+            this.#windowVisible()
+        );
+    }
+
+    /** True while an agent lease is active or paused on this tab. */
+    isTabControlled(id: string): boolean {
+        if (this.hasAgentLease) return this.hasAgentLease(id);
+        const phase = this.agentState?.(id)?.phase;
+        return phase === 'active' || phase === 'paused';
+    }
+
+    /** Closes a tab of `space`: ends any agent lease as the app does, then closes while respecting `beforeunload`. */
+    async closeDesktopTab(space: string, id: string): Promise<boolean> {
+        if (this.#routed || this.#closingAll) throw new Error('Browser is unavailable');
+        const tab = this.#tabs.find(item => item.space === space && item.id === id);
+        if (!tab) throw new Error('Browser tab is unavailable');
+        const contents = tab.view.webContents;
+        if (contents.isDestroyed()) return true;
+        await this.endAgentForClose?.(tab.id);
+        if (contents.isDestroyed() || !this.#tabs.includes(tab)) return true;
+        if (this.agentState?.(tab.id)?.phase === 'isolated') {
+            tab.emulation.release();
+            this.#releaseBackgroundTab(tab);
+            const destroyed = new Promise<boolean>(resolve => {
+                if (contents.isDestroyed()) resolve(true);
+                else contents.once('destroyed', () => resolve(true));
+            });
+            contents.close();
+            return destroyed;
+        }
+        return this.closeAgentTab(space, id);
+    }
+
+    /** Resolves an existing local tab for a remote attachment, loading a lazy restored tab on demand. */
+    desktopTab(
+        space: string,
+        id: string
+    ): { id: string; contents: WebContents; debugger: TabDebugger; url: string } | undefined {
+        if (this.#routed || this.#closingAll) return undefined;
+        const tab = this.#tabs.find(
+            item => item.space === space && item.id === id && !item.view.webContents.isDestroyed()
+        );
+        if (!tab) return undefined;
+        const url = tab.view.webContents.getURL() || tab.savedUrl || '';
+        if (tab.lazy) {
+            tab.lazy = false;
+            void tab.view.webContents.loadURL(tab.savedUrl ?? 'about:blank').catch(() => undefined);
+        }
+        return { id: tab.id, contents: tab.view.webContents, debugger: tab.debugger, url };
+    }
+
+    holdRemoteViewer(id: string, holderId: string, autoSize?: { width: number; height: number }): void {
+        let viewers = this.#remoteViewers.get(id);
+        if (!viewers) {
+            viewers = new Map();
+            this.#remoteViewers.set(id, viewers);
+            this.#keepDrawing(id, true);
+        }
+        // Re-insert so the most recent viewer's autoSize takes precedence.
+        viewers.delete(holderId);
+        viewers.set(holderId, autoSize);
+        this.#show();
+    }
+
+    releaseRemoteViewer(id: string, holderId: string): void {
+        const viewers = this.#remoteViewers.get(id);
+        if (!viewers) return;
+        viewers.delete(holderId);
+        if (viewers.size === 0 && this.#remoteViewers.delete(id)) this.#keepDrawing(id, false);
+        this.#show();
+    }
+
+    /**
+     * macOS counts every window as hidden while the display is off or the screen is locked, the background host too.
+     * A page then draws nothing, also after a click, unless its throttling is off.
+     */
+    #keepDrawing(id: string, on: boolean): void {
+        const contents = this.#tabs.find(item => item.id === id)?.view.webContents;
+        if (contents && !contents.isDestroyed()) contents.setBackgroundThrottling(!on);
+    }
+
+    /** Applies a remote viewer's chosen device viewport (shared with the app) or hidden-tab autoSize. */
+    setDesktopViewport(
+        id: string,
+        viewport: BrowserViewport | null,
+        autoSize: { width: number; height: number },
+        holderId: string
+    ): DesktopTabSize {
+        const tab = this.#tabs.find(item => item.id === id);
+        if (!tab || tab.view.webContents.isDestroyed()) throw new Error('Browser tab is unavailable');
+        let viewers = this.#remoteViewers.get(id);
+        if (!viewers) {
+            viewers = new Map();
+            this.#remoteViewers.set(id, viewers);
+            this.#keepDrawing(id, true);
+        }
+        viewers.delete(holderId);
+        viewers.set(holderId, { width: autoSize.width, height: autoSize.height });
+        const nextViewport = viewport ?? undefined;
+        if (!sameViewport(tab.emulation.viewport, nextViewport)) {
+            this.onAgentInput?.(tab.view.webContents);
+            this.#setViewport(tab, nextViewport);
+        }
+        this.#show();
+        this.#emit();
+        return this.desktopTabSize(id);
+    }
+
+    /** The page's current size in CSS pixels and its chosen device viewport, if any. */
+    desktopTabSize(id: string): DesktopTabSize {
+        const tab = this.#tabs.find(item => item.id === id);
+        if (!tab) throw new Error('Browser tab is unavailable');
+        const viewport = tab.emulation.viewport;
+        if (viewport) {
+            return {
+                width: viewport.width,
+                height: viewport.height,
+                viewport: {
+                    width: viewport.width,
+                    height: viewport.height,
+                    deviceScaleFactor: viewport.deviceScaleFactor,
+                    mobile: viewport.mobile,
+                    ...(viewport.device !== undefined && { device: viewport.device }),
+                },
+            };
+        }
+        const surface = tab.backgroundWindow ? this.#backgroundSurface(tab) : this.#visibleSurface(tab);
+        const layout = surface ? this.#layout(tab, undefined, surface) : undefined;
+        const drawn = layout?.drawn;
+        const bounds = tab.view.getBounds();
+        const fallback = tab.surface?.area ?? this.#panelArea ?? PREVIEW_FALLBACK_AREA;
+        const width =
+            drawn?.width ??
+            (layout && layout.width > 0 ? layout.width : bounds.width > 0 ? bounds.width : fallback.width);
+        const height =
+            drawn?.height ??
+            (layout && layout.height > 0 ? layout.height : bounds.height > 0 ? bounds.height : fallback.height);
+        return { width: Math.max(1, width), height: Math.max(1, height), viewport: null };
+    }
+
+    /** Reports deliberate user input on a tab through the same path as input in the app window. */
+    reportUserInput(id: string): void {
+        const tab = this.#tabs.find(item => item.id === id);
+        if (!tab || tab.view.webContents.isDestroyed()) return;
+        this.#remoteInputAt.set(id, Date.now());
+        this.onAgentInput?.(tab.view.webContents);
+    }
+
+    /** A person on another device is leaving the page, or nobody can see it here. */
+    #leftByRemoteViewer(id: string): boolean {
+        if (!this.#hasRemoteViewer(id)) return false;
+        return !this.isTabOnShow(id) || Date.now() - (this.#remoteInputAt.get(id) ?? 0) <= VIEWER_ANSWERS_MS;
+    }
+
+    onTabLayout(listener: (id: string, hostChanged: boolean) => void): () => void {
+        this.#layoutListeners.add(listener);
+        return () => this.#layoutListeners.delete(listener);
     }
 
     /** What the page is drawn at for the agent: the size it chose or the person did, or the size of the area the page fills. */
@@ -497,15 +789,16 @@ export class BrowserViews {
         window: BrowserWindow,
         session: Session,
         notify: (state: BrowserState) => void,
-        options: { routed?: RoutedViews } = {}
+        options: { routed?: RoutedViews; notifyAnnotation?: (event: BrowserAnnotationEvent) => void } = {}
     ) {
         this.#window = window;
         this.#routed = options.routed;
         this.#annotations = new BrowserAnnotationController(
-            event => {
-                if (!window.isDestroyed() && !window.webContents.isDestroyed())
-                    window.webContents.send(IPC_CHANNELS.browserAnnotationResult, event);
-            },
+            options.notifyAnnotation ??
+                (event => {
+                    if (!window.isDestroyed() && !window.webContents.isDestroyed())
+                        window.webContents.send(IPC_CHANNELS.browserAnnotationResult, event);
+                }),
             () => nativeTheme.shouldUseDarkColors
         );
         this.#session = session;
@@ -687,6 +980,7 @@ export class BrowserViews {
     #show(): void {
         let pageVisible = false;
         const windowVisible = this.#windowVisible();
+        const layoutUpdates: Array<{ id: string; hostChanged: boolean }> = [];
         this.#annotations.stopUnless(this.#selected, !this.#selected || !this.agentState?.(this.#selected));
         for (const tab of this.#tabs) {
             // The search belongs to the page that is selected: another tab, or another space, ends it.
@@ -723,18 +1017,34 @@ export class BrowserViews {
                 });
                 tab.view.setBounds({ x: 0, y: top, width: rect.width, height: rect.viewHeight });
                 tab.emulation.set(tab.emulation.viewport, rect.scale, rect.drawn);
-            } else if (!tab.emulation.viewport && (tab.id !== this.#selected || tab.space !== this.#space))
-                // A page that was the preview and is no longer the selected one gives the panel's size back, and the debugger it took for it: nothing about it is on show.
+            } else if (!tab.emulation.viewport) {
+                // A page that is no longer shown anywhere gives its preview/autoSize override and debugger back.
                 tab.emulation.set(undefined, 1);
+            }
             tab.container.setVisible(!!rect);
+            const nextHost: 'visible' | 'background' | 'hidden' = rect
+                ? background
+                    ? 'background'
+                    : 'visible'
+                : 'hidden';
+            const hostChanged = tab.hostState !== undefined && tab.hostState !== nextHost;
+            tab.hostState = nextHost;
+            if (this.#hasRemoteViewer(tab.id)) layoutUpdates.push({ id: tab.id, hostChanged });
             if (visible && !this.agentState?.(tab.id)) pageVisible = true;
         }
-        // The surface belongs to the window's local pages; routed ones have no annotations.
-        if (!this.#routed) setAnnotationSurfacePageVisible(this.#window, pageVisible);
+        setAnnotationSurfacePageVisible(this.#window, this, pageVisible);
         this.#notifyVisibilityWaiters();
+        for (const update of layoutUpdates)
+            for (const listener of [...this.#layoutListeners]) listener(update.id, update.hostChanged);
     }
 
-    #create(existing: WebContents | undefined, activate: boolean, space: string | null, initialLocalUrl?: string): Tab {
+    #create(
+        existing: WebContents | undefined,
+        activate: boolean,
+        space: string | null,
+        initialLocalUrl?: string,
+        selectIfEmpty = true
+    ): Tab {
         if (this.#routed && existing) throw new Error('A routed page cannot be adopted');
         const view = new WebContentsView(
             existing
@@ -768,6 +1078,7 @@ export class BrowserViews {
         container.addChildView(mask);
         mask.addChildView(view);
         const contents = view.webContents;
+        const tabDebugger = new TabDebugger(contents);
         const tab: Tab = {
             id: randomUUID(),
             view,
@@ -777,16 +1088,19 @@ export class BrowserViews {
             error: null,
             space,
             findRequests: 0,
-            emulation: new TabEmulation(contents),
+            debugger: tabDebugger,
+            emulation: new TabEmulation(contents, tabDebugger),
         };
         this.#tabs.push(tab);
         container.setVisible(false);
         this.#window.contentView.addChildView(container);
         if (space !== null && space === this.#space) {
-            if (activate || this.#selected === null) this.#selected = tab.id;
-        } else if (activate || !this.#selection.has(space)) this.#selection.set(space, tab.id);
+            if (activate || (selectIfEmpty && this.#selected === null)) this.#selected = tab.id;
+        } else if (activate || (selectIfEmpty && !this.#selection.has(space))) this.#selection.set(space, tab.id);
         this.#secure(contents, initialLocalUrl);
         contents.once('destroyed', () => {
+            this.#remoteViewers.delete(tab.id);
+            this.#remoteInputAt.delete(tab.id);
             const closed = this.#userClosing.get(contents.id);
             this.#userClosing.delete(contents.id);
             if (closed && !this.#closingAll) {
@@ -856,6 +1170,8 @@ export class BrowserViews {
         contents.on('did-navigate', () => {
             tab.savedUrl = contents.getURL();
             tab.savedTitle = undefined;
+            // Chromium draws each new page in a widget of its own, which starts with throttling on.
+            if (this.#hasRemoteViewer(tab.id)) this.#keepDrawing(tab.id, true);
             // A page that was left, or loaded again, has none of the matches the bar counted.
             this.#endFind(tab);
             this.#emit();
@@ -1057,6 +1373,12 @@ export class BrowserViews {
                 } catch {
                     // A failed notification leaves navigation blocked without a native dialog.
                 }
+                return;
+            }
+            // The native question stops the whole app until someone at this computer answers it.
+            const tab = this.#tabs.find(item => item.view.webContents === contents);
+            if (tab && !this.#userClosing.has(contents.id) && this.#leftByRemoteViewer(tab.id)) {
+                event.preventDefault();
                 return;
             }
             const window = this.windowFor(contents.id);
@@ -1625,6 +1947,7 @@ export class BrowserViews {
         this.#closedTabs.length = 0;
         this.#userClosing.clear();
         this.#annotations.stop();
+        setAnnotationSurfacePageVisible(this.#window, this, false);
         this.#closingAll = true;
         for (const tab of this.#tabs.splice(0)) {
             this.#releaseBackgroundTab(tab);

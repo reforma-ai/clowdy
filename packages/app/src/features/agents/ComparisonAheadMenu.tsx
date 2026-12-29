@@ -3,7 +3,7 @@ import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ArrowDownRight, ArrowUp, ArrowUpRight, ChevronRight } from '@clowdy/icons/14';
+import { ArrowDownRight, ArrowUp, ArrowUpRight, ChevronRight, CommitPush } from '@clowdy/icons/14';
 import { Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
@@ -110,9 +110,8 @@ const ComparisonAheadMenuLoaded = observer(function ComparisonAheadMenuLoaded({
             const progressLabel = m.desktop_workspace_pushing_origin();
             const progress = toast.progress({
                 title: progressLabel,
-                total: 1,
+                icon: CommitPush,
                 initialValue: null,
-                format: () => progressLabel,
             });
             void remote
                 .push(pushTarget, { report: false })

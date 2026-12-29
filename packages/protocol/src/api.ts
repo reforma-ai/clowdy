@@ -112,6 +112,7 @@ export interface RunPromptSuggestion {
  *                                            until the local desktop closes the response. The first line is a JSON command result.
  * POST /v1/commands                       -> body Command, answers CommandResult
  * GET  /v1/runs/:id/prompt-suggestion    -> RunPromptSuggestion | null (volatile, only for its current successful completion)
+ * GET  /v1/runs/:id/child-results        -> Record<RunId, string> (the `result` of the sub-agents this run started)
  * GET  /v1/runs/:id/items?history=changes&cursor=CURSOR -> HistoryChanges
  * GET  /v1/runs/:id/items?history=page&before=SEQ -> HistoryPage (before optional, latest by default)
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)
@@ -149,6 +150,10 @@ export interface RunPromptSuggestion {
  * GET  /v1/projects/:id/git/pull-requests?folderId=&branch= -> GitBranchPullRequests (open and draft pull requests and recent history from a source branch, independent of its current tip or checkout, with optional view=badge for a single PR).
  *                                            The last complete answer is kept on disk and marked stale when GitHub cannot be read.
  * GET  /v1/projects/:id/git/pull-request-title?url= -> { title?: string } (the title of a pull or merge request by its address, when it is of a repository of the space's folders and the site can be asked).
+ * GET  /v1/projects/:id/git/pull-request-ci?url= -> { ci?: CiRun } (the checks of a pull or merge request by its address with their jobs, steps and failures; none when it is not of a
+ *                                            repository of the space's folders). It is the same reading that `GitPullRequest.checks` counts and that a chat follows, and
+ *                                            `pullRequest.ci.changed` says when to read it again.
+ * POST /v1/projects/:id/git/pull-request-ci/rerun -> { ok: true } (body { url }: starts its failed jobs again).
  * POST /v1/projects/:id/git/pull-requests/archive -> GitBranchPullRequests (body GitPullRequestArchiveRequest: locally archive a merged or closed pull request, or restore it).
  *                                            Shared by every chat on the branch; changes no GitHub state.
  * GET  /v1/projects/:id/git/viewed?folderId=&workspaceId=&scope= -> GitViewedMark[] (the files the person marked as viewed in a scope of the place, each with the revision it had
@@ -217,6 +222,7 @@ export interface RunPromptSuggestion {
  * PUT /v1/projects/:id/new-chat-drafts/:draftId -> SyncedNewChatDraft (upserts per-actor new-chat draft)
  * DELETE /v1/projects/:id/new-chat-drafts/:draftId -> { ok: true; deleted: boolean } (deletes per-actor new-chat draft)
  * PUT /v1/projects/:id/ui-order            -> ProjectUiOrder (upserts per-actor sidebar worktree and chat order)
+ * PUT /v1/projects/:id/worktree-names      -> WorktreeNamesDocument (merges per-actor worktree display names)
  * GET  /v1/projects/:id/icon              -> the icon found in the project's main folder (a favicon, an app icon: SVG, PNG or ICO, at most
  *                                            512 KB), with its media type; `not_found` when there is none, and for the personal space. The
  *                                            icon the person uploaded is `ProjectSettings.icon`, which the app shows first
@@ -270,6 +276,7 @@ export const ROUTES = {
     hostedBrowser: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/browser-preview`,
     hostedBrowserTarget: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/browser-target`,
     hostedBrowserSetup: '/v1/browser-preview/setup',
+    deviceBrowserTabs: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/browser-tabs`,
     gitAutoSync: '/v1/git-auto-sync',
     pullRequestAttribution: '/v1/pull-request-attribution',
     archiveRetention: '/v1/archive-retention',
@@ -283,6 +290,7 @@ export const ROUTES = {
     events: '/v1/events',
     commands: '/v1/commands',
     runPromptSuggestion: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/prompt-suggestion`,
+    runChildResults: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/child-results`,
     runItems: (runId: string) => `/v1/runs/${encodeURIComponent(runId)}/items`,
     toolImage: (runId: string, itemId: string, imageId: string) =>
         `/v1/runs/${encodeURIComponent(runId)}/items/${encodeURIComponent(itemId)}/images/${encodeURIComponent(imageId)}`,
@@ -307,6 +315,9 @@ export const ROUTES = {
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request/create`,
     projectGitPullRequestTitle: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request-title`,
+    projectGitPullRequestCi: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request-ci`,
+    projectGitPullRequestCiRerun: (projectId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/git/pull-request-ci/rerun`,
     projectGitPullRequests: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests`,
     projectGitPullRequestArchive: (projectId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/git/pull-requests/archive`,
@@ -314,6 +325,10 @@ export const ROUTES = {
         `/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/pull-requests`,
     projectChatOutputs: (projectId: string, chatId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/outputs`,
+    projectChatCi: (projectId: string, chatId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/ci`,
+    projectChatCiRerun: (projectId: string, chatId: string) =>
+        `/v1/projects/${encodeURIComponent(projectId)}/chats/${encodeURIComponent(chatId)}/ci/rerun`,
     projectGitCommit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/commit`,
     projectGitInit: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/init`,
     projectGitPublish: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/publish`,
@@ -367,6 +382,7 @@ export const ROUTES = {
     projectNewChatDraft: (projectId: string, draftId: string) =>
         `/v1/projects/${encodeURIComponent(projectId)}/new-chat-drafts/${encodeURIComponent(draftId)}`,
     projectUiOrder: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/ui-order`,
+    projectWorktreeNames: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/worktree-names`,
     projectIcon: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/icon`,
     projectFs: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/fs`,
     terminals: '/v1/terminals',

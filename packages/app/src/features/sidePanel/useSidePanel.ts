@@ -39,7 +39,7 @@ export function useSidePanel(): SidePanelControl {
 
     return {
         available: ui !== undefined,
-        railShown: root.phase === 'ready',
+        railShown: root.phase === 'ready' && !root.isWebInitialLoading,
         open: (ui?.sidePanelOpen === true && !hiddenInfo) || fallback,
         tab: fallback ? 'info' : (ui?.sidePanelTab ?? 'files'),
         expanded: ui?.sidePanelCoversChat === true,

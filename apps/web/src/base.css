@@ -5,3 +5,10 @@ body {
     @ruleset typography-text-md;
     background: var(--color-background);
 }
+
+/* The page is an app: two fingers slide its views and do not zoom it. Safari on iOS zooms whatever the viewport tag says, and follows this. */
+@media (pointer: coarse) {
+    html {
+        touch-action: pan-x pan-y;
+    }
+}

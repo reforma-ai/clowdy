@@ -25,6 +25,11 @@ const SWALLOW_TAIL = 250;
 export interface SwipeOptions {
     /** How many fingers on a touch screen make the swipe: one, or two where one finger already does something else. */
     fingers?: 1 | 2;
+    /**
+     * Whether one finger may make a swipe of two as well, asked as it goes sideways: `from` is where it came down and `pull` is the way it went. The swipe then keeps to that
+     * way: taken back past its start, it stays there.
+     */
+    alone?: (from: { x: number; target: EventTarget | null }, pull: number) => boolean;
 }
 
 /** Where the fingers are together: their middle. */
@@ -69,7 +74,11 @@ function zoom(): number {
  * even while the previous one is still animating. Without the shell's stream (Windows, an older shell), DOM wheels drive
  * the swipe and it ends when they go quiet.
  */
-export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers, { fingers = 1 }: SwipeOptions = {}) {
+export function attachHorizontalSwipe(
+    node: HTMLElement,
+    handlers: SwipeHandlers,
+    { fingers = 1, alone }: SwipeOptions = {}
+) {
     const bridge = window.desktop?.nativeScroll;
     const native = Boolean(bridge?.available);
     let tracker: SwipeTracker | null = null;
@@ -82,6 +91,11 @@ export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers
     let wheelTail = false;
     let wheelTailTimer: ReturnType<typeof setTimeout> | undefined;
     let touch = { x: 0, y: 0 };
+    /** How many fingers hold this swipe, and where they came down. */
+    let held = 0;
+    let from = 0;
+    /** The way one finger keeps to, 0 for a swipe that goes both ways. */
+    let way = 0;
 
     const reset = () => {
         clearTimeout(wheelTimer);
@@ -89,7 +103,10 @@ export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers
         source = null;
         origin = null;
         started = false;
+        way = 0;
     };
+    /** Where the content is now. */
+    const pulled = (x: number) => (way && Math.sign(x) !== way ? 0 : x);
     const abort = () => {
         const claimed = started;
         reset();
@@ -97,7 +114,7 @@ export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers
     };
     const release = (t: number) => {
         if (!tracker || !started) return reset();
-        const { x } = tracker;
+        const x = pulled(tracker.x);
         const velocity = tracker.velocity(t);
         reset();
         handlers.release(x, velocity);
@@ -120,17 +137,22 @@ export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers
         const axis = tracker.move(dx, dy, t);
         if (axis !== 'horizontal') return false;
         if (before === 'pending') {
-            if (scrollsSideways(origin, node, tracker.x)) {
+            const single = source === 'touch' && held < fingers;
+            if (
+                scrollsSideways(origin, node, tracker.x) ||
+                (single && !alone?.({ x: from, target: origin }, tracker.x))
+            ) {
                 tracker.axis = 'vertical';
                 return false;
             }
+            if (single) way = Math.sign(tracker.x);
             started = true;
             // The press the finger began on a row or a button is over, or lifting the finger would press it.
             if (source === 'touch')
                 origin?.dispatchEvent(new PointerEvent('pointercancel', { bubbles: true, pointerType: 'touch' }));
             tracker.shift(handlers.start());
         }
-        handlers.move(tracker.x);
+        handlers.move(pulled(tracker.x));
         return true;
     };
     const overlayOpen = () => Boolean(document.querySelector(SWIPE_OVERLAYS));
@@ -230,20 +252,19 @@ export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers
     };
 
     const touchStart = (event: TouchEvent) => {
-        if (event.touches.length !== fingers) {
-            if (source === 'touch') abort();
-            return;
-        }
-        if (source) return;
-        if (overlayOpen()) return;
+        const count = event.touches.length;
+        if (source === 'touch' && count !== held) abort();
+        if (source || (count !== fingers && !(alone && count === 1)) || overlayOpen()) return;
         tracker = new SwipeTracker(0, 8);
         source = 'touch';
         origin = event.target;
         touch = middleOf(event.touches);
+        held = count;
+        from = touch.x;
     };
     const touchMove = (event: TouchEvent) => {
         if (source !== 'touch') return;
-        if (event.touches.length !== fingers) return abort();
+        if (event.touches.length !== held) return abort();
         const { x, y } = middleOf(event.touches);
         const owned = step(x - touch.x, y - touch.y, event.timeStamp);
         touch = { x, y };
@@ -251,7 +272,7 @@ export function attachHorizontalSwipe(node: HTMLElement, handlers: SwipeHandlers
     };
     const touchEnd = (event: TouchEvent) => {
         if (source !== 'touch') return;
-        if (event.touches.length >= fingers) abort();
+        if (event.touches.length >= held) abort();
         else release(event.timeStamp);
     };
     const touchCancel = () => {

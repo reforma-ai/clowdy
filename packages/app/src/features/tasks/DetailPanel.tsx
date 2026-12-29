@@ -278,7 +278,7 @@ export function DetailPanel({ task, crumbs, taskRuns, titleRef, onOpenSubtasks, 
                     references={references}
                     folders={source ? project.referenceFolders : project.project.folders}
                     artifacts={!source && artifacts.status === 'ready' ? artifacts.artifacts : undefined}
-                    canOpenFiles={!source}
+                    resolvesSharedFolders={!!source}
                     onOpen={reference => void nav.openReference(reference)}
                     onOpenDoc={path => nav.openDoc(path)}
                     onRemove={

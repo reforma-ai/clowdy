@@ -6,7 +6,7 @@ import type { BackendFolder, Project, ProjectFolder, ProjectInfo, WorkerBackendL
 import type { Transport } from '../../daemon/transport';
 import type { Backends } from './backendsStore';
 
-const syncQueues = new Map<string, Promise<void>>();
+const syncQueues = new Map<string, Promise<boolean>>();
 
 /** Portable Git sources match `apps/daemon/src/workspace-provisioning/gitRemote.ts`: HTTPS or SSH without embedded secrets. */
 export function isPortableGitUrl(value: unknown): value is string {
@@ -75,7 +75,7 @@ export async function spaceFolderBindings(
     );
 }
 
-function serializeSync(key: string, work: () => Promise<void>): Promise<void> {
+function serializeSync(key: string, work: () => Promise<boolean>): Promise<boolean> {
     const previous = syncQueues.get(key) ?? Promise.resolve();
     const next = previous
         .catch(() => undefined)
@@ -90,7 +90,7 @@ function serializeSync(key: string, work: () => Promise<void>): Promise<void> {
 /**
  * Gives a project's linked backend the folders of its device and their `origin` git URLs. A folder taken out of the Space on one
  * device stays in the account, since the other devices may work in it.
- * Never throws; intended for Space creation, folder add/remove, and background reconciliation.
+ * Returns whether reconciliation succeeded. An unavailable backend does not block local folder changes.
  */
 export function syncLocalSpaceFolders({
     backends,
@@ -109,10 +109,10 @@ export function syncLocalSpaceFolders({
     /** Folders that are not on the disk now. They say nothing of their repository, and the Space keeps what it has. */
     goneFolderIds?: ReadonlySet<string>;
     refreshSource?: () => void;
-}): Promise<void> {
+}): Promise<boolean> {
     const link = linkOf(project.id);
     const connection = link && backends.connectionOfBackend(link.backendId);
-    if (!link || !connection || !isConnected(connection)) return Promise.resolve();
+    if (!link || !connection || !isConnected(connection)) return Promise.resolve(false);
 
     const key = `${link.backendId}:${link.spaceId}:${project.id}`;
     return serializeSync(key, async () => {
@@ -132,7 +132,7 @@ export function syncLocalSpaceFolders({
                 linkOf(project.id)?.spaceId !== link.spaceId ||
                 linkOf(project.id)?.backendId !== link.backendId
             )
-                return;
+                return false;
             const protectedIds = new Set(bindings.values());
             const names = folderNames(project.folders);
             let changed = false;
@@ -185,8 +185,10 @@ export function syncLocalSpaceFolders({
             }
 
             if (changed) refreshSource?.();
+            return true;
         } catch {
             // Backends offline or missing folder routes must never break device Space operations.
+            return false;
         }
     });
 }

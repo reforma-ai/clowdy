@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+
 import { notFound, unauthorized } from './errors';
 
 import type { Database } from 'bun:sqlite';
@@ -28,6 +30,16 @@ export interface ActorContext {
 }
 
 export const LOCAL_OWNER_ACTOR: ActorContext = { owner: true };
+
+const ownersWork = new AsyncLocalStorage<boolean>();
+
+/** Runs `work`, and what it starts, for the machine's owner or for somebody else (a member whose chat or request it is). */
+export function actingFor<T>(owner: boolean, work: () => T): T {
+    return ownersWork.run(owner, work);
+}
+
+/** Whether what runs now is known to be the owner's. False for work nobody asked for, so what only the owner may use stays out of it. */
+export const isOwnersWork = (): boolean => ownersWork.getStore() === true;
 
 export function requestActor(context: { actorOf?(request: Request): ActorContext }, request: Request): ActorContext {
     return context.actorOf?.(request) ?? LOCAL_OWNER_ACTOR;

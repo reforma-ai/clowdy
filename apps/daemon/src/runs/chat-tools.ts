@@ -6,13 +6,13 @@ import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/cli
 import { getChat, searchChats } from '../db/chats';
 import { getItem, itemSeqOf, listMessagesBefore } from '../db/items';
 import { getRun } from '../db/runs';
-import { addChatOutput, chatOutputs, removeChatOutput, spellChatOutput } from '../domain/chatOutputs';
+import { addChatOutput, chatImageOutputs, chatOutputs, removeChatOutput, spellChatOutput } from '../domain/chatOutputs';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../domain/chatPullRequests';
-import { conflict, invalid, notFound } from '../errors';
+import { conflict, invalid, notFound, unavailable } from '../errors';
 import { threadState } from './threads';
 import { defineTool, taskRef } from './tool-kit';
 
-import type { Run, StreamItem } from '@clowdy/protocol';
+import type { QuestionOption, Run, StreamItem } from '@clowdy/protocol';
 import type { ToolDefinition } from '../engine/types';
 import type { ToolDeps } from './tool-kit';
 
@@ -22,6 +22,11 @@ const MAX_LIMIT = 50;
 const MAX_READ_BYTES = 32_700;
 
 /** Only conversation content is visible to the reader and its search. */
+/** An option as another chat reads it: its preview is a picture for the person, and long. */
+function withoutPreview({ preview: _preview, ...option }: QuestionOption): Omit<QuestionOption, 'preview'> {
+    return option;
+}
+
 function conversationItem({ id, seq, at, body, canFork }: StreamItem): Record<string, unknown> | undefined {
     const common = { id, seq, at };
     if (body.kind === 'user')
@@ -41,9 +46,14 @@ function conversationItem({ id, seq, at, body, canFork }: StreamItem): Record<st
             role: 'question',
             title: body.title,
             description: body.description,
-            options: body.options,
+            options: body.options.map(withoutPreview),
             recommended: body.recommended,
-            ...(body.questions && { questions: body.questions }),
+            ...(body.questions && {
+                questions: body.questions.map(question => ({
+                    ...question,
+                    options: question.options.map(withoutPreview),
+                })),
+            }),
             answer: body.answer,
             ...(body.answers && { answers: body.answers }),
             ...(body.attachments?.length && { attachments: body.attachments.map(file => file.name) }),
@@ -489,19 +499,92 @@ export function chatOutputTools({ store }: ToolDeps, run: Run): ToolDefinition[]
         ),
         defineTool(
             'chat_output_list',
-            'List the outputs of this chat, those of its threads included, in the order they were added.',
+            'List the outputs of this chat, those of its threads included, in the order they were added. Images the agents generated are listed by themselves.',
             z.object({}),
             () => {
                 const chatId = ownChat();
+                const images = chatImageOutputs(store, chatId);
                 return {
                     outputs: chatOutputs(store, chatId).map(({ id, output, sourceTitle }) => ({
                         id,
                         output: spellChatOutput(store, chatId, output),
                         ...(sourceTitle && { thread: sourceTitle }),
                     })),
+                    ...(images.length > 0 && {
+                        images: images.map(({ id, image, file, sourceTitle }) => ({
+                            id,
+                            title: image.title,
+                            ...(file && { file: spellChatOutput(store, chatId, file) }),
+                            ...(sourceTitle && { thread: sourceTitle }),
+                        })),
+                    }),
                 };
             },
             { cli: {} }
+        ),
+    ];
+}
+
+export function chatCiTools({ ciRuns }: ToolDeps, run: Run): ToolDefinition[] {
+    const own = () => {
+        if (!run.chatId) throw invalid('This run is not associated with a chat');
+        if (!ciRuns) throw unavailable('CI cannot be followed here');
+        return { chatId: run.chatId, ciRuns };
+    };
+
+    return [
+        defineTool(
+            'chat_ci_follow',
+            'Follow CI instead of watching it: a GitHub Actions run, a GitLab pipeline, or the checks of a pull or merge request after a push. The user sees its live progress in the chat, and you get a message with the result and the failed log lines when it ends, so end your turn once nothing else is left. Answers with where it stands now: a result that is final comes at once and brings no message.',
+            z.object({
+                run: z
+                    .string()
+                    .min(1)
+                    .max(2048)
+                    .describe(
+                        "The URL of a GitHub Actions run or a GitLab pipeline, its ID in this chat's repository, or the URL of a pull or merge request"
+                    ),
+                title: z
+                    .string()
+                    .min(1)
+                    .max(100)
+                    .optional()
+                    .describe(
+                        'What you call it, such as "Release 1.4.0", for the message you get. The user reads the name of the workflow or pipeline'
+                    ),
+            }),
+            async ({ run: target, title }) => {
+                const { chatId, ciRuns: service } = own();
+                const followed = await service.follow(chatId, target, title);
+
+                if (!('jobs' in followed))
+                    return { ...followed, note: 'No checks yet. You get a message when they end' };
+
+                const { url, title: name, state, jobs } = followed;
+
+                return {
+                    url,
+                    title: name,
+                    state,
+                    jobs: jobs.map(job => ({
+                        name: job.name,
+                        state: job.state,
+                        ...(job.failure?.length && { failure: job.failure }),
+                    })),
+                };
+            },
+            { cli: { positional: ['run'] } }
+        ),
+        defineTool(
+            'chat_ci_unfollow',
+            'Stop following a GitHub Actions run or a GitLab pipeline, or waiting for the checks of a pull or merge request.',
+            z.object({ run: z.string().min(1).max(2048).describe('The run or pull request as it was followed') }),
+            async ({ run: target }) => {
+                const { chatId, ciRuns: service } = own();
+
+                return { removed: await service.unfollow(chatId, target) };
+            },
+            { cli: { positional: ['run'] } }
         ),
     ];
 }

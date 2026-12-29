@@ -2,6 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { ChevronDown } from '@clowdy/icons/10';
 import { cn } from '@clowdy/lib';
+import { remPixels } from '@clowdy/lib/css-units';
 import { useRef, useState } from 'react';
 import {
     Button,
@@ -45,7 +46,7 @@ const OVERLAY_INSET_PX = 4;
 /** Gap between the trigger and its menu. Search overlays cover the trigger instead. */
 const MENU_OFFSET_PX = 4;
 const SEARCH_LIST_MAX_HEIGHT = '16rem';
-const VIRTUALIZED_LIST_LAYOUT_OPTIONS: Record<ListBoxSize, ListLayoutOptions> = {
+const VIRTUALIZED_LIST_LAYOUT_OPTIONS: Record<ListBoxSize, { rowSize: number; gap: number }> = {
     sm: { rowSize: 30, gap: 2 },
     md: { rowSize: 36, gap: 2 },
     lg: { rowSize: 56, gap: 2 },
@@ -170,12 +171,14 @@ export function Select<T extends object>(props: SelectProps<T>) {
             </ListBox>
         );
 
+        const { rowSize, gap } = VIRTUALIZED_LIST_LAYOUT_OPTIONS[listBoxSize];
+
         if (!isVirtualized) {
             return listBox;
         }
 
         return (
-            <Virtualizer layout={ListLayout} layoutOptions={VIRTUALIZED_LIST_LAYOUT_OPTIONS[listBoxSize]}>
+            <Virtualizer layout={ListLayout} layoutOptions={{ rowSize: remPixels(rowSize), gap: remPixels(gap) }}>
                 {listBox}
             </Virtualizer>
         );
@@ -233,7 +236,11 @@ export function Select<T extends object>(props: SelectProps<T>) {
                 spacing="xs"
                 placement={placement}
                 // Width is trigger+8px; bottom (center) placement already overhangs ±4px — no crossOffset.
-                offset={showSearch ? -(OVERLAY_OFFSET_PX[size] + OVERLAY_INSET_PX) : (popoverOffset ?? MENU_OFFSET_PX)}
+                offset={
+                    showSearch
+                        ? -remPixels(OVERLAY_OFFSET_PX[size] + OVERLAY_INSET_PX)
+                        : (popoverOffset ?? MENU_OFFSET_PX)
+                }
                 shouldFlip={shouldFlip ?? !showSearch}
                 maxHeight={maxHeight}
             >

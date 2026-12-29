@@ -32,6 +32,19 @@ export interface DaemonRegistryOptions {
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
 }
 
+/** The one way to a device through its backend, for the desktop app and the web: both must hear what the device can do. */
+export function enrolledTransport(binding: BackendWorkspaceBinding): Transport {
+    return new HttpTransport({
+        url: binding.url,
+        token: binding.token,
+        isLocal: false,
+        workspaceOperations: binding.capabilities?.operations,
+        ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
+        ...(binding.backendTunnel && { backendTunnel: true }),
+        ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
+    });
+}
+
 function statusMessage(status: DaemonEntryStatus, error?: string): string {
     if (error) return error;
     switch (status) {
@@ -68,6 +81,7 @@ export class DaemonRegistry {
     readonly #pending = new Map<string, Promise<DaemonEntry>>();
     readonly #unavailable = new Map<string, { message: string; transport: Transport }>();
     readonly #unavailableOwners = new WeakMap<Transport, string>();
+    readonly #excluded = new Set<string>();
     #disposed = false;
     #enrolledPaused = false;
     #enrolledRevision = 0;
@@ -78,18 +92,7 @@ export class DaemonRegistry {
         this.primaryId = primaryId;
         this.#ensureWorkspace = options.ensureWorkspace;
         this.#wrap = options.wrapTransport ?? (t => t);
-        this.#createEnrolledTransport =
-            options.createEnrolledTransport ??
-            (binding =>
-                new HttpTransport({
-                    url: binding.url,
-                    token: binding.token,
-                    isLocal: false,
-                    workspaceOperations: binding.capabilities?.operations,
-                    ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
-                    ...(binding.backendTunnel && { backendTunnel: true }),
-                    ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
-                }));
+        this.#createEnrolledTransport = options.createEnrolledTransport ?? enrolledTransport;
         if (options.registerPrimary !== false) {
             this.entries.set(primaryId, {
                 daemonId: primaryId,
@@ -166,6 +169,7 @@ export class DaemonRegistry {
     }): Promise<DaemonEntry> {
         if (this.#enrolledPaused) return Promise.reject(new Error('Remote device connections are paused'));
         const daemonId = enrolledDaemonId(connectionId, machineId);
+        if (this.#excluded.has(daemonId)) return Promise.reject(new Error('This device is this computer'));
         const existing = this.entries.get(daemonId);
         if (existing && existing.status === 'connected') {
             return Promise.resolve(existing);
@@ -195,6 +199,7 @@ export class DaemonRegistry {
         if (revision !== this.#enrolledRevision) throw new Error('The remote device connection changed');
         const status = entryStatus(binding.status);
         const resolvedDaemonId = binding.daemonId || daemonId;
+        if (this.#excluded.has(resolvedDaemonId)) throw new Error('This device is this computer');
         const previous = this.entries.get(resolvedDaemonId);
         const reusable =
             previous?.kind === 'enrolled' &&
@@ -243,6 +248,16 @@ export class DaemonRegistry {
         }
     }
 
+    /** Closes a device that must not be open, and keeps it closed whatever asks for it or reports on it later: this computer, reached through its account. */
+    exclude(daemonId: string): void {
+        this.#excluded.add(daemonId);
+        const entry = this.entries.get(daemonId);
+        if (entry?.kind !== 'enrolled') return;
+        entry.transport.close?.();
+        this.entries.delete(daemonId);
+        this.#unavailable.delete(daemonId);
+    }
+
     /** Updates an existing daemon's loopback address (e.g., daemon replacement or reconnect) without reloading the window. */
     applyDaemonChange(payload: { daemonId?: string; url: string; token: string }): void {
         const key = payload.daemonId ?? this.primaryId;
@@ -281,7 +296,7 @@ export class DaemonRegistry {
         status: BackendWorkspaceStatus;
         error?: string;
     }): void {
-        if (this.#enrolledPaused) return;
+        if (this.#enrolledPaused || this.#excluded.has(daemonId)) return;
         const entry = this.entries.get(daemonId);
         const parsed = parseEnrolledDaemonId(daemonId);
         const mapped = entryStatus(status);

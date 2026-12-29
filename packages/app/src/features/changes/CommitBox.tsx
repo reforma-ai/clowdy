@@ -19,14 +19,13 @@ import { type MouseEvent, type KeyboardEvent as ReactKeyboardEvent, useEffect, u
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useAgents, useProjectUi, useRootStore } from '../../stores';
-import { appendTextIntoComposer } from '../chats/composerBridge';
 import { PathMenu, placeTarget, refreshFolderGit } from '../openWith';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { ChangeKindGlyph } from './ChangeKindGlyph';
 import styles from './CommitBox.module.css';
 import { commitDraftOf } from './CommitDraft';
 import { commitLabel, commitTarget, isFetchFirst, SYNC_WORDS } from './changesActions';
-import { confirmAbortMerge } from './confirmAbortMerge';
+import { abortMerge, askAgentToResolveConflicts } from './conflictActions';
 import { openDiscardDialog, openDiscardFilesDialog } from './DiscardDialog';
 import { discardChanges, discardFiles } from './discardChanges';
 import { discardableFiles } from './discardRules';
@@ -91,6 +90,7 @@ export function CommitFileRow({
                 mergeGroup === undefined ? (
                     <Checkbox
                         size="sm"
+                        color="contrast"
                         isSelected={draft.isTicked(file.path)}
                         isDisabled={draft.writing}
                         aria-label={file.path}
@@ -277,6 +277,7 @@ function CommitFileList({
             }}
         >
             <GridList
+                className={styles.fileList}
                 aria-label={
                     mergeGroup === 'conflicts'
                         ? m.desktop_workspace_conflicting_files()
@@ -432,10 +433,6 @@ function ConflictActions({
 }) {
     const ui = useProjectUi();
 
-    const ask = () => {
-        if (appendTextIntoComposer('Resolve the merge conflicts')) ui.showChat();
-    };
-
     return (
         <div className={styles.conflictActions}>
             <Button
@@ -444,7 +441,7 @@ function ConflictActions({
                 size="xs"
                 truncate
                 aria-label={m.desktop_workspace_ask_agent_to_resolve_conflicts()}
-                onPress={ask}
+                onPress={() => askAgentToResolveConflicts(ui)}
             >
                 <AiStar aria-hidden="true" />
                 <span className={styles.conflictActionLabel}>{m.desktop_git_ask_agent()}</span>
@@ -626,12 +623,6 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
     };
     const mayAbortMerge = () => draft.merging !== undefined && !draft.writing && !remote.busy;
     const canAbortMerge = mayAbortMerge();
-    const abortMerge = () => {
-        if (!mayAbortMerge()) return;
-        confirmAbortMerge(async () => {
-            if (mayAbortMerge()) await remote.run('abort');
-        });
-    };
     const mergeActionBusy = merging !== undefined && remote.busy;
     const showAlternate = !merging || draft.concluding;
     const canCommitAlternate = showAlternate && draft.canCommit && !mergeActionBusy;
@@ -668,6 +659,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                         leading={
                             <Checkbox
                                 size="sm"
+                                color="contrast"
                                 isSelected={draft.allTicked}
                                 isIndeterminate={!draft.allTicked && !draft.noneTicked}
                                 isDisabled={draft.writing}
@@ -693,7 +685,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                 <ConflictActions
                     abortDisabled={!canAbortMerge}
                     abortPending={remote.running === 'abort'}
-                    onAbort={abortMerge}
+                    onAbort={() => abortMerge(remote, mayAbortMerge)}
                 />
             )}
 
@@ -787,7 +779,7 @@ const NativeCommitBox = observer(function NativeCommitBox({ model, place, refres
                         aria-label={merging ? menuLabel : m.desktop_workspace_commit()}
                         size="sm"
                         onAction={key => {
-                            if (key === 'abort') abortMerge();
+                            if (key === 'abort') abortMerge(remote, mayAbortMerge);
                             else commit(true);
                         }}
                     >

@@ -32,6 +32,7 @@ const LOCAL_ONLY_ROUTES = new Set<string>([
     'GET ^\\/v1\\/browser-settings$',
     'POST ^\\/v1\\/browser-settings$',
     'GET ^\\/v1\\/browser\\/control$',
+    'GET ^\\/v1\\/browser\\/tabs$',
     // Local OS Trash coordination (requires desktop shell with no origin).
     'GET ^\\/v1\\/projects\\/([^/]+)\\/folder-trash$',
     'POST ^\\/v1\\/projects\\/([^/]+)\\/folder-trash$',
@@ -55,7 +56,12 @@ const LOCAL_ONLY_ROUTES = new Set<string>([
  * Worker-tunnel-only operations that intentionally do NOT exist on the local loopback daemon HTTP server.
  * Native Desktop browsing uses its own view and hosted browsing attaches through the worker.
  */
-const TUNNEL_ONLY_OPERATIONS = new Set<string>(['browser-tunnel', 'hosted-browser-stream', 'remote-browser-control']);
+const TUNNEL_ONLY_OPERATIONS = new Set<string>([
+    'browser-tunnel',
+    'hosted-browser-stream',
+    'remote-browser-control',
+    'ssh-agent-relay',
+]);
 
 /** Routes whose native response is SSE (`text/event-stream`). */
 const SSE_ROUTE_KEYS = new Set<string>([
@@ -91,6 +97,7 @@ const REQUIRED_QUERY_BY_PATH = new Map<string, string>([
     ['/v1/projects/prj_1/git/viewed', 'folderId=fld_1&path=src/app.ts'],
     ['/v1/projects/prj_1/git/pull-request', 'folderId=fld_1'],
     ['/v1/projects/prj_1/git/pull-request-title', 'url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1'],
+    ['/v1/projects/prj_1/git/pull-request-ci', 'url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1'],
     ['/v1/projects/prj_1/git/pull-requests', 'folderId=fld_1&branch=main'],
     ['/v1/projects/prj_1/chats/cht_1/pull-requests', 'url=https%3A%2F%2Fgithub.com%2Facme%2Fapp%2Fpull%2F1'],
     ['/v1/projects/prj_1/chats/cht_1/outputs', 'id=cho_1'],
@@ -201,6 +208,7 @@ function collectNativeEndpoints(): NativeEndpoint[] {
             source: 'fs-watch-socket.ts',
         },
         { method: 'GET', pattern: /^\/v1\/browser\/control$/, transport: 'websocket', source: 'server.ts' },
+        { method: 'GET', pattern: /^\/v1\/browser\/tabs$/, transport: 'websocket', source: 'server.ts' },
     ];
 
     // Sanity check that server WebSocket helpers agree with our declared patterns.

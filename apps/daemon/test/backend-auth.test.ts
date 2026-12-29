@@ -1069,7 +1069,7 @@ test('loadBackendWeb supports bundles over 16MB/200 files, serves SPA fallback s
         expect(csp).not.toContain("'sha256-");
         expect(csp).toContain("img-src 'self' data: blob: https://gravatar.com");
         expect(csp).toContain("connect-src 'self' ws: wss:");
-        expect(csp).toContain('frame-src blob:');
+        expect(csp).toContain("frame-src 'self' blob:");
         expect(csp).toContain("worker-src 'self' blob:");
         expect(csp).toContain("media-src 'self' blob:");
         expect(csp).toContain("base-uri 'none'");

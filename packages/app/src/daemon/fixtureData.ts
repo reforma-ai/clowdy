@@ -5,6 +5,7 @@ import {
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
     DEFAULT_GLOBAL_PERMISSION,
+    DEFAULT_IMAGE_GENERATION,
     DOC_SOURCES,
     folderNames,
     gitSiteOf,
@@ -18,7 +19,7 @@ import {
 } from '@clowdy/protocol';
 
 import { isFixtureGitLabHost } from './fixtureGitLabSetup';
-import { FIXTURE_SHOT_PREFIX } from './fixtureScreenshot';
+import { FIXTURE_GEN_PREFIX, FIXTURE_SHOT_PREFIX } from './fixtureScreenshot';
 
 import type {
     AgentInfo,
@@ -27,10 +28,16 @@ import type {
     Artifact,
     Attachment,
     Chat,
+    ChatCiRun,
+    ChatImageOutput,
     ChatOutput,
     ChatTaskLink,
     ChatWorkspace,
     ChatWorktreeChoice,
+    CiJob,
+    CiRun,
+    CiState,
+    CiStep,
     DocNode,
     DocsSource,
     FolderGit,
@@ -98,6 +105,12 @@ export interface FixtureData {
     runTaskLinks: RunTaskLink[];
     items: Record<string, StreamItem[]>;
     artifacts: Artifact[];
+    /** Extra chat outputs besides the default `fixtureChatOutputs()`. */
+    chatOutputs?: ChatOutput[];
+    /** Generated image outputs of fixture chats. */
+    chatImageOutputs?: ChatImageOutput[];
+    /** Binary file contents by folder root, merged into the folder's memory file system. */
+    binaryFiles?: Record<string, Record<string, Uint8Array>>;
     /**
      * Markdown files of each folder's `.clowdy/docs`, by the folder's path, then by the path under it. A folder that is not listed has no
      * docs folder yet. Keyed by folder, as on disk: a folder several projects have shares its documents with all of them. A worktree is keyed by its own
@@ -607,6 +620,7 @@ function fixtureAgents(now: number): AgentInfo[] {
             id: 'codex',
             gitTextPriority: 0,
             chatTitles: { selected: false },
+            imageGeneration: { edits: true, choice: DEFAULT_IMAGE_GENERATION },
             name: 'Codex',
             custom: false,
             enabled: true,
@@ -678,13 +692,14 @@ function fixtureAgents(now: number): AgentInfo[] {
             id: 'cursor',
             gitTextPriority: 2,
             chatTitles: { selected: false },
+            imageGeneration: { edits: true, choice: DEFAULT_IMAGE_GENERATION },
             name: 'Cursor',
             custom: false,
             enabled: true,
             status: 'ready',
             path: '/Users/dev/.local/bin/cursor-agent',
             version: '2026.11.13-eacade1',
-            launch: 'cursor-agent acp',
+            launch: 'cursor-agent --trust acp',
             login: 'cursor-agent login',
             canSignIn: true,
             signIn: { status: 'signed-in', account: { ...account, plan: 'Pro+' }, checkedAt: now },
@@ -2311,6 +2326,270 @@ export function withFixtureBrowser(data: FixtureData, now = Date.now()): Fixture
     return data;
 }
 
+export const FIXTURE_IMAGES_CHAT_ID = 'c-14';
+export const FIXTURE_IMAGES_RUN_ID = 'r-images-1';
+
+/** A valid 1x1 terracotta PNG for fixture file outputs that open in the image Lightbox. */
+const FIXTURE_PNG_BYTES = Uint8Array.from([
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53, 0xde, 0x00, 0x00, 0x00, 0x0c, 0x49,
+    0x44, 0x41, 0x54, 0x08, 0xd7, 0x63, 0xd8, 0x99, 0x91, 0x02, 0x00, 0x03, 0x41, 0x01, 0x95, 0x2f, 0x44, 0x26, 0x3b,
+    0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+]);
+
+/**
+ * Adds a chat (`c-14`) showing every image generation card state (done with 1 variant paired with a hidden `clowdy image generate` shell row,
+ * done with 4 variants, fallback, error, and running with 4 variants), plus image outputs and an image file output for preview testing.
+ */
+export function withFixtureImages(data: FixtureData, now = Date.now()): FixtureData {
+    const ago = (minutes: number) => now - minutes * MINUTE;
+    const orchestrator = data.runs.find(run => run.id === 'r-orch-1') as Run;
+    const runId = FIXTURE_IMAGES_RUN_ID;
+    const title = 'Design launch illustrations';
+    const image = (suffix: string) => ({ id: `${FIXTURE_GEN_PREFIX}-${suffix}`, mimeType: 'image/png' as const });
+
+    const entries: Array<[number, StreamItemBody]> = [
+        [
+            10,
+            {
+                kind: 'user',
+                text: 'Generate hero and onboarding illustrations for the release notes and save the workshop hero to assets/workshop.png.',
+            },
+        ],
+        // Paired shell row for `clowdy image generate`: must stay hidden beside the card below.
+        [
+            9.9,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-shell-1',
+                name: 'Bash',
+                state: 'done',
+                input: {
+                    command:
+                        'clowdy image generate "Warm editorial illustration of a paper workshop" --save assets/workshop.png',
+                },
+                output: '{"saved":"assets/workshop.png"}',
+            },
+        ],
+        [
+            9.8,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-1',
+                name: 'image_generation',
+                state: 'done',
+                input: {
+                    prompt: 'Warm editorial illustration of a paper workshop with terracotta light and clean geometry',
+                    count: 1,
+                    provider: 'codex',
+                    providerName: 'Codex',
+                },
+                images: [image('1')],
+            },
+        ],
+        [
+            9.5,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-2',
+                name: 'image_generation',
+                state: 'done',
+                input: {
+                    prompt: 'Four monochrome icon concepts for a cloud workspace switcher on a warm stone background',
+                    count: 4,
+                    provider: 'cursor',
+                    providerName: 'Cursor',
+                },
+                images: [image('2a'), image('2b'), image('2c'), image('2d')],
+            },
+        ],
+        [
+            9.2,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-3',
+                name: 'image_generation',
+                state: 'done',
+                input: {
+                    prompt: 'Minimal line diagram showing multi-agent task handoffs across two worktrees',
+                    count: 1,
+                    provider: 'cursor',
+                    providerName: 'Cursor',
+                    fallbackFrom: 'Codex',
+                },
+                images: [image('3')],
+            },
+        ],
+        [
+            9.0,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-4',
+                name: 'image_generation',
+                state: 'error',
+                input: {
+                    prompt: 'Photorealistic dashboard banner in ultra-wide aspect ratio',
+                    count: 1,
+                    provider: 'codex',
+                    providerName: 'Codex',
+                },
+                error: 'Codex reached its image generation limit',
+            },
+        ],
+        [
+            8.8,
+            {
+                kind: 'assistant',
+                done: true,
+                text: 'Generated the workshop hero (saved to `assets/workshop.png`), four switcher icon variants, and the worktree diagram through the Cursor fallback.',
+            },
+        ],
+        [
+            2,
+            {
+                kind: 'user',
+                text: 'Now generate four badge illustrations for mobile onboarding.',
+            },
+        ],
+        [
+            1.9,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-shell-5',
+                name: 'Bash',
+                state: 'running',
+                input: {
+                    command: 'clowdy image generate "Terracotta badge illustrations for mobile onboarding" --count 4',
+                },
+            },
+        ],
+        [
+            1.8,
+            {
+                kind: 'tool',
+                toolCallId: 'tc-img-5',
+                name: 'image_generation',
+                state: 'running',
+                input: {
+                    prompt: 'Terracotta badge illustrations for mobile onboarding cards on warm paper',
+                    count: 4,
+                    provider: 'codex',
+                    providerName: 'Codex',
+                },
+            },
+        ],
+    ];
+
+    data.items[runId] = entries.map(
+        ([minutes, body], index): StreamItem => ({
+            id: `${runId}-${index + 1}`,
+            runId,
+            seq: index + 1,
+            at: ago(minutes),
+            body,
+        })
+    );
+    data.runs.push({
+        id: runId,
+        projectId: orchestrator.projectId,
+        rootRunId: runId,
+        chatId: FIXTURE_IMAGES_CHAT_ID,
+        role: 'orchestrator',
+        name: 'Orchestrator 14',
+        summary: title,
+        status: 'running',
+        engine: 'claude',
+        createdAt: ago(10),
+        startedAt: ago(10),
+    });
+    data.chats.push({
+        id: FIXTURE_IMAGES_CHAT_ID,
+        projectId: orchestrator.projectId,
+        title,
+        mode: 'autopilot',
+        engine: 'claude',
+        orchestratorRunId: runId,
+        createdAt: ago(10),
+        updatedAt: ago(1.8),
+    });
+
+    const folderPath = '/Users/dev/car-rental';
+    const files = data.files[folderPath] ?? [];
+    if (!files.includes('assets/launch-banner.png')) data.files[folderPath] = [...files, 'assets/launch-banner.png'];
+    data.binaryFiles = {
+        ...data.binaryFiles,
+        [folderPath]: {
+            ...data.binaryFiles?.[folderPath],
+            'assets/launch-banner.png': FIXTURE_PNG_BYTES,
+        },
+    };
+
+    data.chatOutputs = [
+        ...(data.chatOutputs ?? []),
+        {
+            id: 'cho_img_readme',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: FIXTURE_IMAGES_CHAT_ID,
+            output: { folderId: 'fld_car_rental', path: 'README.md' },
+            createdAt: ago(9.5),
+        },
+        {
+            id: 'cho_img_banner',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: FIXTURE_IMAGES_CHAT_ID,
+            output: { folderId: 'fld_car_rental', path: 'assets/launch-banner.png' },
+            createdAt: ago(9.4),
+        },
+    ];
+    data.chatImageOutputs = [
+        ...(data.chatImageOutputs ?? []),
+        {
+            id: 'chio_1',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: FIXTURE_IMAGES_CHAT_ID,
+            image: {
+                runId,
+                itemId: `${runId}-3`,
+                imageId: `${FIXTURE_GEN_PREFIX}-1`,
+                mimeType: 'image/png',
+                title: 'Warm editorial workshop hero',
+            },
+            file: { folderId: 'fld_car_rental', path: 'assets/workshop.png' },
+            createdAt: ago(9.8),
+        },
+        {
+            id: 'chio_2',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: FIXTURE_IMAGES_CHAT_ID,
+            image: {
+                runId,
+                itemId: `${runId}-4`,
+                imageId: `${FIXTURE_GEN_PREFIX}-2a`,
+                mimeType: 'image/png',
+                title: 'Workspace switcher icon concept',
+            },
+            createdAt: ago(9.5),
+        },
+        {
+            id: 'chio_3',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: FIXTURE_IMAGES_CHAT_ID,
+            image: {
+                runId,
+                itemId: `${runId}-5`,
+                imageId: `${FIXTURE_GEN_PREFIX}-3`,
+                mimeType: 'image/png',
+                title: 'Multi-agent worktree diagram',
+            },
+            sourceChatId: 'c-6b',
+            sourceTitle: 'Illustration thread',
+            createdAt: ago(9.2),
+        },
+    ];
+
+    return data;
+}
+
 export const FIXTURE_WORKTREE_SECOND_CHAT_ID = 'c-10';
 export const FIXTURE_WORKTREE_SECOND_RUN_ID = 'r-orch-10';
 
@@ -3845,4 +4124,182 @@ export function fixtureChatOutputs(): ChatOutput[] {
             sourceTitle: 'Write the refund tests',
         },
     ];
+}
+
+/** The CI the fixture's chats follow: a release that goes on, the failed checks of a pull request, a run that passed, and a GitLab pipeline. */
+export function fixtureCiRuns(now: number): ChatCiRun[] {
+    const at = (seconds: number) => now + seconds * 1000;
+    const steps = (from: number, list: Array<[name: string, seconds: number, state?: CiState]>): CiStep[] => {
+        let clock = from;
+
+        return list.map(([name, seconds, state = 'passed']) => {
+            const startedAt = at(clock);
+            clock += seconds;
+
+            return state === 'waiting'
+                ? { name, state }
+                : { name, state, startedAt, ...(state !== 'running' && { finishedAt: at(clock) }) };
+        });
+    };
+    const job = (
+        name: string,
+        state: CiState,
+        from: number,
+        seconds: number | undefined,
+        rest: Partial<CiJob> = {}
+    ): CiJob => ({
+        id: name,
+        name,
+        state,
+        startedAt: at(from),
+        ...(seconds !== undefined && { finishedAt: at(from + seconds) }),
+        steps: steps(from, [
+            ['Set up job', 3],
+            ['Check out the code', 6],
+            ['Install dependencies', 12],
+            [name.includes('test') ? 'Run the tests' : 'Build the app', Math.max(1, (seconds ?? 40) - 24), state],
+            ['Complete job', 3, state === 'running' ? 'waiting' : undefined],
+        ]),
+        ...rest,
+    });
+    const waiting = (name: string, waitsFor: string[]): CiJob => ({
+        id: `planned:${name}`,
+        name,
+        state: 'waiting',
+        steps: [],
+        waitsFor,
+    });
+    const run = (
+        id: string,
+        chatId: string,
+        rest: Omit<ChatCiRun, 'id' | 'projectId' | 'chatId' | 'url' | 'kind'>
+    ) => ({
+        id,
+        projectId: FIXTURE_PROJECT_ID,
+        chatId,
+        kind: 'run' as const,
+        url: 'https://github.com/example/car-rental/actions/runs/1',
+        ...rest,
+    });
+    const jobs = [
+        job('decide', 'passed', -490, 19),
+        job('macos-test', 'passed', -467, 138),
+        job('windows-test', 'passed', -469, 192),
+        job('windows', 'passed', -469, 172),
+    ];
+
+    return [
+        run('cci_1', FIXTURE_LAST_RUN_CHAT_ID, {
+            title: 'Release 1.4.0',
+            state: 'running',
+            startedAt: at(-490),
+            jobs: [...jobs, job('macos', 'running', -467, undefined), waiting('publish', ['macos'])],
+        }),
+        {
+            ...run('cci_2', FIXTURE_QUIET_CHAT_ID, {
+                title: '#42 Round prices once',
+                state: 'failed',
+                startedAt: at(-490),
+                finishedAt: at(-240),
+                canRerun: true,
+                jobs: [
+                    job('typecheck', 'passed', -490, 48),
+                    job('unit-tests', 'failed', -488, 138, {
+                        failure: [
+                            'FAIL src/pricing/round.test.ts > rounds a weekend rate once',
+                            'AssertionError: expected 119.99 to be 120',
+                        ],
+                    }),
+                    job('build', 'passed', -488, 172),
+                    { id: 'deploy', name: 'deploy', state: 'skipped', steps: [] },
+                ],
+            }),
+            kind: 'checks',
+            url: 'https://github.com/example/car-rental/pull/42',
+        },
+        run('cci_3', 'c-1', {
+            title: 'CI, Deploy preview',
+            state: 'passed',
+            afterPush: 'feature/weekend-prices',
+            startedAt: at(-700),
+            finishedAt: at(-508),
+            jobs: jobs.slice(0, 3).map((each, index) => ({
+                ...each,
+                name: `${index < 2 ? 'CI' : 'Deploy preview'} / ${each.name}`,
+            })),
+        }),
+        // GitLab names the jobs of a pipeline and no steps.
+        {
+            ...run('cci_4', 'c-3', {
+                title: '#206 Show the price while typing',
+                state: 'passed',
+                startedAt: at(-700),
+                finishedAt: at(-530),
+                jobs: jobs.map(each => ({ ...each, steps: [] })),
+            }),
+            kind: 'checks',
+            url: 'https://gitlab.com/example/car-rental/-/merge_requests/206',
+        },
+    ];
+}
+
+/** The CI behind the counts of a pull request's row: as many jobs in each state as its checks say. */
+export function fixturePullRequestCi(pr: GitPullRequest, now: number): CiRun {
+    const names = ['typecheck', 'lint', 'unit-tests', 'build', 'e2e-tests', 'preview', 'deploy'];
+    const { passing, failing, pending, skipped } = pr.checks;
+    const states: CiState[] = [
+        ...Array<CiState>(passing).fill('passed'),
+        ...Array<CiState>(failing).fill('failed'),
+        ...Array<CiState>(pending).fill('running'),
+        ...Array<CiState>(skipped).fill('skipped'),
+    ];
+    const startedAt = now - 180_000;
+    const jobs = states.map((state, index): CiJob => {
+        const name = names[index] ?? `job-${index + 1}`;
+        const ended = state === 'passed' || state === 'failed';
+        const finishedAt = startedAt + 48_000 + index * 21_000;
+
+        return {
+            id: name,
+            name,
+            state,
+            ...(state !== 'skipped' && { startedAt }),
+            ...(ended && { finishedAt }),
+            steps:
+                state === 'skipped'
+                    ? []
+                    : [
+                          {
+                              name: 'Check out the code',
+                              state: 'passed',
+                              startedAt,
+                              finishedAt: startedAt + 9_000,
+                          },
+                          {
+                              name: `Run ${name}`,
+                              state,
+                              startedAt: startedAt + 9_000,
+                              ...(ended && { finishedAt }),
+                          },
+                      ],
+            ...(state === 'failed' && {
+                failure: [
+                    'FAIL src/pricing/weekend.test.ts > adds the surcharge on Friday',
+                    'AssertionError: expected 120 to be 132',
+                ],
+            }),
+        };
+    });
+    const state: CiState = pending > 0 ? 'running' : failing > 0 ? 'failed' : 'passed';
+
+    return {
+        url: pr.url,
+        title: `#${pr.number} ${pr.title}`,
+        state,
+        startedAt,
+        ...(state !== 'running' && { finishedAt: now - 20_000 }),
+        ...(state === 'failed' && { canRerun: true }),
+        ...(pr.state === 'merged' && { afterMerge: true }),
+        jobs,
+    };
 }

@@ -5,6 +5,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { Download } from '@clowdy/icons/16';
 import { useCallback, useEffect, useState } from 'react';
 
 import { TransportError } from '../../../daemon/transport';
@@ -143,9 +144,8 @@ export function RecommendedSkill({ onInstalled, revision }: { onInstalled: () =>
                 setInstalling(true);
                 const progress = toast.progress({
                     title: m.desktop_installing_briefback(),
-                    total: 1,
+                    icon: Download,
                     initialValue: null,
-                    format: () => m.desktop_conversation_working(),
                 });
                 let success = false;
                 void (async () => {

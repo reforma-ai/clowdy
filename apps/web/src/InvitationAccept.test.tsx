@@ -48,6 +48,10 @@ async function render(signedIn: boolean, reject = false, conflict = false) {
                 token="secret"
                 session={signedIn ? { backendId: 'backend', userId: 'existing', csrf: 'csrf', expiresAt: 1 } : null}
                 accountName="Existing person"
+                accountEmail={null}
+                accountEmailUnavailable={false}
+                canVerifyEmail={false}
+                switchAccount={() => {}}
                 pending={false}
                 feedback={null}
                 run={async action => {

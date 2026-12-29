@@ -28,7 +28,6 @@
 .proseNumber {
     align-self: flex-start;
     padding-inline: var(--spacing-sm);
-    font-variant-numeric: tabular-nums;
     transition:
         background-color var(--transition-duration-fast),
         color var(--transition-duration-fast);
@@ -157,6 +156,61 @@
     font-weight: 400;
 }
 
+/* Options with previews are cards side by side: the picture over the number and the words. A row's cards share its two tracks, so pictures and labels line up. */
+.optionList.optionCards {
+    --option-gap: var(--spacing-xs);
+
+    display: grid;
+    grid-template-columns: repeat(
+            auto-fit,
+            minmax(
+                min(100%, max(13rem, (100% - (var(--option-columns) - 1) * var(--option-gap)) / var(--option-columns))),
+                1fr
+            )
+        );
+    gap: var(--option-gap);
+}
+
+.optionCards .optionItem {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--spacing-sm);
+    border-radius: calc(var(--clowdy-listbox-item-radius) * var(--squircle-radius-factor));
+}
+
+.optionCards .optionItem::before {
+    inset: 0;
+}
+
+/* The row's own wrapper of the icon and label takes the picture in as well; its end is empty. The cell around both draws no box (`display: contents`). */
+.optionCards .optionItem > [role='gridcell'] > :first-child {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--spacing-sm) var(--spacing-md);
+}
+
+.optionCards .optionItem > [role='gridcell'] > :last-child {
+    display: none;
+}
+
+.optionCards .optionPreview {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-row: 1;
+    align-self: stretch;
+    align-items: stretch;
+    min-width: 0;
+    margin: 0;
+}
+
+.optionCards :is(.optionIcon, .optionLabel) {
+    grid-row: 2;
+}
+
 /* An answered question keeps every row, and only the picked ones stay at full strength: the rest read as closed. */
 .optionItem[data-answered],
 .own[data-answered] {
@@ -171,6 +225,15 @@
 
 .optionItem[data-answered]:not([data-selected]),
 .own[data-answered]:not([data-selected]) {
+    opacity: 0.4;
+}
+
+/* The pictures are why the closed options were opened again. */
+.optionCards .optionItem[data-answered]:not([data-selected]) {
+    opacity: 1;
+}
+
+.optionCards .optionItem[data-answered]:not([data-selected]) :is(.optionIcon, .optionLabel) {
     opacity: 0.4;
 }
 
@@ -291,8 +354,12 @@
     corner-shape: superellipse(var(--squircle-value));
 }
 
-.noteLink {
-    @ruleset typography-text-xs;
+/* Closer to the last card than a question is: it belongs to the whole form and opens the note in its place. */
+.addNote {
+    align-self: flex-start;
+    margin-block: calc(-1 * var(--spacing-md));
+    /* The icon stands over the arrows of the footer. */
+    padding-inline-start: calc(var(--spacing-md) - 1px);
 }
 
 /* Sticks to the bottom of the visible stream while the form scrolls, with top border and balanced padding. */
@@ -307,6 +374,10 @@
     padding-block: var(--spacing-lg);
     border-top: 1px solid var(--color-secondary-muted-border);
     background-color: var(--color-surface);
+    /* Covers the jump glow of a card that passes under the footer: it is drawn outside the card, so past the footer's sides. */
+    box-shadow:
+        -3px 0 0 var(--color-surface),
+        3px 0 0 var(--color-surface);
 }
 
 .footer > :only-child {
@@ -330,13 +401,7 @@
     gap: var(--spacing-xs);
 }
 
-.progressCount {
-    font-variant-numeric: tabular-nums;
-    white-space: nowrap;
-}
-
-.countdown {
-    font-variant-numeric: tabular-nums;
+.footerStatus {
     white-space: nowrap;
 }
 

@@ -23,6 +23,7 @@ import {
     TransportError,
 } from '../daemon/transport';
 import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
+import { worktreeNameScope } from '../features/agents/worktreeCards';
 import { discardSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { onProvisionalRenamed, watchOutboxes } from '../features/backends/backendOutbox';
 import { accountOf, BackendRequestError } from '../features/backends/backendsStore';
@@ -97,6 +98,7 @@ import type {
     BackendBrowserOrganization,
     BackendInvitation,
     BackendMachinePlatform,
+    BackendMachineView,
     BackendSpace,
     BackendSpaceEnsureResult,
     BackendSpaceOrderInput,
@@ -117,9 +119,10 @@ import type {
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
     WorkspaceId,
+    WorktreeNamesDocument,
     WorktreeStart,
 } from '@clowdy/protocol';
-import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
+import type { BackendConnection, BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
 import type { WebAuthBridge } from '../bridge/webAuth';
 import type { DaemonEntryStatus } from '../daemon/registry';
 import type { PlaceTransportTarget } from '../daemon/usePlaceTransport';
@@ -127,14 +130,14 @@ import type { Backends } from '../features/backends/backendsStore';
 
 export const UNRESOLVED_DAEMON_ID = '__unresolved__';
 
-/** How long the feed must stay down before the person is told. A reconnect inside this time is invisible. */
+/** How long the feed must stay down, with the page on screen, before the person is told. A reconnect inside this time is invisible. */
 export const BANNER_DELAY_MS = 3000;
 /** How long an enrolled machine may stay offline before its frozen chat list clears until reconnect. */
 export const ENROLLED_OFFLINE_STALE_MS = 30_000;
 const RESYNC_RETRY_MS = 2000;
 /**
- * The feed has been down this long while the window is loaded: whatever the sockets and the resync are doing, the window takes everything again
- * from the daemon and follows anew, and does so again each time this passes until the feed is back. A reconnect that works never waits for it.
+ * The feed has been down this long: whatever the sockets are doing, the window follows anew, and does so again each time this passes until the feed
+ * is back. A loaded window goes on from its cursor; one whose last read did not end takes everything again. A reconnect that works never waits for it.
  */
 export const FEED_RECOVERY_MS = 30_000;
 /** A resync still running is left alone by the recovery until it has run this long: a big snapshot over a slow link may need more than one period. */
@@ -146,6 +149,7 @@ export const WAKE_DEBOUNCE_MS = 5000;
 /** What woke the window: the computer resumed from sleep, the network came back, or a browser tab became visible again. */
 export type WakeReason = 'resume' | 'online' | 'visible';
 const SELECTED_PROJECT_KEY = 'clowdy:selected-project';
+const CONTINUE_WITHOUT_ACCOUNT_KEY = 'clowdy:continue-without-account';
 const SELECTED_ORG_PREFIX = 'clowdy:selected-organization:';
 const HIDDEN_SPACES_KEY = 'clowdy:hidden-spaces';
 const SPACE_ORDER_KEY = 'clowdy:space-order';
@@ -402,6 +406,8 @@ export class RootStore {
     #remoteDevicesRevision = 0;
     /** `unreachable` when the first snapshot could not be fetched. */
     private webPhase: RootPhase = 'loading';
+    private webBootSettled = false;
+    private watchLinksActive = false;
     private webLoadErrorData: unknown = '';
     get phase(): RootPhase {
         return this.primarySession?.phase ?? this.webPhase;
@@ -494,6 +500,26 @@ export class RootStore {
         return undefined;
     }
 
+    /** The connection to the account an organization is in, to tell apart those of two accounts. */
+    connectionOfOrganization(id: string): BackendConnection | undefined {
+        void this.organizations;
+        for (const { connection, organizations } of this.#sharedReads.values()) {
+            if (organizations.some(org => org.id === id)) return connection;
+        }
+        return undefined;
+    }
+
+    /** Every accessible Space, including those outside the active organization. */
+    get allNavigationProjects(): Project[] {
+        return [...this.projects, ...this.allSharedSpaces.map(choice => this.sharedProject(choice))];
+    }
+
+    /** Activity follows all accessible Spaces in saved order, including those hidden from the switcher. */
+    get activityProjects(): Project[] {
+        return this.inSpaceOrder(this.allNavigationProjects);
+    }
+
+    /** The Spaces used by actions and defaults scoped to the active organization. */
     get navigationProjects(): Project[] {
         const shared = this.sharedSpaces.map(choice => this.sharedProject(choice));
         if (this.organizations.length < 2 || !this.activeOrganizationId) {
@@ -501,14 +527,25 @@ export class RootStore {
         }
         const activeOrg = this.activeOrganization;
         const scopedLocal = this.projects.filter(project => {
-            const link = this.#ownLink(project.id);
-            if (link) {
-                const space = this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`);
-                if (space) return space.teamId === this.activeOrganizationId;
-            }
+            const teamId = this.#teamIdOf(project.id);
+            if (teamId !== undefined) return teamId === this.activeOrganizationId;
             return Boolean(activeOrg?.personal) || !this.organizations.some(org => org.personal);
         });
         return this.inSpaceOrder([...scopedLocal, ...shared]);
+    }
+
+    /** The organization the Space belongs to in the account. Absent for a Space that is only on this device, and before its account was read. */
+    #teamIdOf(projectId: ProjectId): string | undefined {
+        const shared = this.allSharedSpaces.find(choice => keyOf(choice) === projectId);
+        if (shared) return shared.space.teamId;
+        const link = this.#ownLink(projectId);
+        return link && this.allBackendSpaces.get(`${link.backendId}:${link.spaceId}`)?.teamId;
+    }
+
+    /** The organization a Space is listed under: its own, or the personal one for a Space that is in none. */
+    organizationOf(projectId: ProjectId): BackendBrowserOrganization | undefined {
+        const teamId = this.#teamIdOf(projectId);
+        return this.organizations.find(org => (teamId === undefined ? org.personal : org.id === teamId));
     }
 
     /**
@@ -651,12 +688,46 @@ export class RootStore {
         }
     }
 
-    /** The Spaces the window lists: without those hidden on this device, except the one that is open. */
+    /** The same organization groups and saved Space order are used by every switcher. */
+    get shownProjectGroups(): { organization?: BackendBrowserOrganization; projects: Project[] }[] {
+        const projects = this.#visibleProjects(this.inSpaceOrder(this.allNavigationProjects));
+        if (projects.length === 0) return [];
+        if (this.organizations.length < 2) return [{ projects }];
+
+        const projectsByOrganization = new Map<string | undefined, Project[]>();
+        for (const project of projects) {
+            const id = this.organizationOf(project.id)?.id;
+            const group = projectsByOrganization.get(id);
+            if (group) group.push(project);
+            else projectsByOrganization.set(id, [project]);
+        }
+
+        const organizations = [
+            ...this.organizations.filter(organization => organization.personal),
+            ...this.organizations.filter(organization => !organization.personal),
+        ];
+        const groups = organizations.flatMap(organization => {
+            const projects = projectsByOrganization.get(organization.id);
+            return projects ? [{ organization, projects }] : [];
+        });
+        const unassigned = projectsByOrganization.get(undefined);
+        if (!unassigned) return groups;
+        return unassigned.some(project => project.personal)
+            ? [{ projects: unassigned }, ...groups]
+            : [...groups, { projects: unassigned }];
+    }
+
     get shownProjects(): Project[] {
-        const shown = this.navigationProjects.filter(
-            project => project.id === this.selectedProjectId || !this.isSpaceHidden(project)
-        );
-        return shown.length > 0 ? shown : this.navigationProjects;
+        return this.shownProjectGroups.flatMap(group => group.projects);
+    }
+
+    get shownOrganizationProjects(): Project[] {
+        return this.#visibleProjects(this.navigationProjects);
+    }
+
+    #visibleProjects(projects: Project[]): Project[] {
+        const shown = projects.filter(project => project.id === this.selectedProjectId || !this.isSpaceHidden(project));
+        return shown.length > 0 ? shown : projects;
     }
 
     isSpaceHidden(project: Pick<Project, 'id' | 'personal'>): boolean {
@@ -675,7 +746,8 @@ export class RootStore {
         if (!hidden || this.selectedProjectId !== project.id) return;
         const next =
             this.navigationProjects.find(other => other.id !== project.id && !this.isSpaceHidden(other)) ??
-            this.projects.find(other => other.personal);
+            this.projects.find(other => other.personal) ??
+            this.shownProjects.find(other => other.id !== project.id && !this.isSpaceHidden(other));
         if (next) this.selectProject(next.id);
     }
 
@@ -1188,7 +1260,7 @@ export class RootStore {
                 return;
             }
             this.selectedProjectId = null;
-            const first = this.shownProjects[0];
+            const first = this.shownOrganizationProjects[0];
             if (first) this.selectProject(first.id, { instant: true });
         }
     }
@@ -1300,7 +1372,7 @@ export class RootStore {
         return (
             this.projects.find(
                 project => inOrganization.has(project.id) && !project.personal && !this.isSpaceHidden(project)
-            ) ?? this.shownProjects[0]
+            ) ?? this.shownOrganizationProjects[0]
         );
     }
 
@@ -1311,14 +1383,13 @@ export class RootStore {
         if (backendId && organizationId) {
             writeStored(this.#storage, `${SELECTED_ORG_PREFIX}${backendId}`, organizationId);
         }
-        if (this.ui.settingsOpen) this.ui.setSettingsOrganization(organizationId, true);
         if (
             !this.selectedProjectId ||
             !this.navigationProjects.some(project => project.id === this.selectedProjectId)
         ) {
             this.selectedProjectId = null;
             this.pendingSelection = null;
-            const first = this.shownProjects[0];
+            const first = this.shownOrganizationProjects[0];
             if (first) this.selectProject(first.id, { instant: true });
         }
     }
@@ -1490,6 +1561,7 @@ export class RootStore {
     #unsubscribeCommunication: (() => void) | undefined;
     disposed = false;
     readonly cloudOnly: boolean;
+    private allowLocalWorkspace: boolean;
     readonly #explicitWebAuth: WebAuthBridge | undefined;
     #desktopCloudAuth: { key: string; bridge: WebAuthBridge } | undefined;
     readonly #disposeCallbacks = new Set<() => void>();
@@ -1515,6 +1587,7 @@ export class RootStore {
         }: RootStoreOptions = {}
     ) {
         this.cloudOnly = cloudOnly;
+        this.allowLocalWorkspace = !cloudOnly && readStored(storage, CONTINUE_WITHOUT_ACCOUNT_KEY) === true;
         this.remoteDevicesPaused = !cloudOnly && remoteDevicesPaused;
         this.#explicitWebAuth = webAuth;
         this.#backends = backends;
@@ -1554,12 +1627,14 @@ export class RootStore {
         this.#unavailableSession.agentsError = m.desktop_the_daemon_cannot_be_reached();
         this.daemons.setEnrolledPaused(this.remoteDevicesPaused);
         this.browserSettings = new BrowserSettingsStore(transport, storage, { forcedDisabled: this.cloudOnly });
+        // Web opens the selected device's preview without a primary daemon or its browser settings.
+        const browserTabEnabled = () => this.cloudOnly || this.browserSettings.enabled;
         this.memory = new MemorySettingsStore(backends);
         this.ui = new UiStore(
             storage,
             initialUi,
             projectId => this.projectState(projectId)?.tasks,
-            () => this.browserSettings.enabled,
+            browserTabEnabled,
             {
                 placeKey: (projectId, ui) => {
                     const project = this.activePlaceBinding(projectId)?.state ?? this.projectState(projectId);
@@ -1585,13 +1660,18 @@ export class RootStore {
         );
         this.activity = new ActivityStore(
             {
-                projects: () => this.navigationProjects,
+                projects: () => this.activityProjects,
                 projectUi: projectId => this.projectUi(projectId),
                 projectState: projectId => this.projectState(projectId),
                 uiProjectId: projectId => this.uiProjectIdFor(projectId),
                 connected: (daemonId = this.daemons.primaryId) =>
                     this.daemons.entryOf(daemonId)?.status === 'connected' &&
                     this.daemons.sessions.get(daemonId)?.syncStatus === 'connected',
+                loading: () =>
+                    this.cloudOnly &&
+                    (this.phase === 'loading' ||
+                        this.isWebInitialLoading ||
+                        (this.selectedProjectId ? this.isSpaceDevicesLoading(this.selectedProjectId) : false)),
                 isRemovedDevice: daemonId => this.isRemovedDevice(daemonId),
                 isLocalDaemon: daemonId => {
                     if (!this.primarySession) return false;
@@ -1718,11 +1798,9 @@ export class RootStore {
         this.history = new NavHistory(this);
         // The rail, its keys and the panel's order settings list the tabs of `panelOrder`, which has no Browser tab while the built-in browser is off.
         this.#disposeCallbacks.add(
-            reaction(
-                () => this.browserSettings.enabled,
-                enabled => panelOrder.setHidden(enabled ? [] : ['browser']),
-                { fireImmediately: true }
-            )
+            reaction(browserTabEnabled, enabled => panelOrder.setHidden(enabled ? [] : ['browser']), {
+                fireImmediately: true,
+            })
         );
         // The model starts the selected conversation before secondary reads, including when no ChatView is mounted yet.
         this.#disposeCallbacks.add(
@@ -1734,6 +1812,17 @@ export class RootStore {
                 { fireImmediately: true, equals: (a, b) => a?.streams === b?.streams && a?.runId === b?.runId }
             )
         );
+        if (this.cloudOnly) {
+            this.#disposeCallbacks.add(
+                reaction(
+                    () => this.#isWebBootPending,
+                    pending => {
+                        if (!pending && this.phase === 'ready') this.webBootSettled = true;
+                    },
+                    { fireImmediately: true }
+                )
+            );
+        }
         // Hydrate the active Space's deferred backend task board (and active peer place's source when hosting chats) once Tasks is open or the open chat stream settles.
         this.#disposeCallbacks.add(
             reaction(
@@ -1841,14 +1930,76 @@ export class RootStore {
         const dir = this.#backends.directories.get(conn.id);
         if (!dir) return true;
         if (!space) return false;
-        const ownMachineId = this.#backends.worker.memberships.find(m => m.backendId === space.backendId)?.machineId;
-        for (const machine of dir.machines) {
-            if (machine.id === ownMachineId || !machine.online || machine.workspace?.access !== 'owner') {
-                continue;
-            }
-            if (this.isEnrolledDaemonConnecting(enrolledDaemonId(conn.id, machine.id))) return true;
+        if (this.#waitingForWorkerLinks()) return true;
+        for (const machine of this.#otherMachines(conn)) {
+            if (machine.online && this.isEnrolledDaemonConnecting(enrolledDaemonId(conn.id, machine.id))) return true;
         }
         return false;
+    }
+
+    #hasUnstartedOnlineSpaceMachine(uiProjectId: ProjectId): boolean {
+        const canAutoOpen =
+            this.#hasEnrolledFactory || (typeof window !== 'undefined' && Boolean(window.desktop?.backends));
+        if (!this.watchLinksActive || this.remoteDevicesPaused || !canAutoOpen) return false;
+        const space = this.spaceForUiProject(uiProjectId);
+        const conn = space && this.#backends?.connected.find(candidate => candidate.backendId === space.backendId);
+        if (!conn || !this.#backends?.directories.get(conn.id)) return false;
+        return this.#otherMachines(conn).some(machine => {
+            if (!machine.online) return false;
+            const daemonId = enrolledDaemonId(conn.id, machine.id);
+            return !this.enrolled.has(daemonId) && !this.daemons.entryOf(daemonId);
+        });
+    }
+
+    get #isWebBootPending(): boolean {
+        if (!this.cloudOnly) return false;
+        if (this.phase === 'loading') return true;
+        if (this.phase !== 'ready') return false;
+        if (this.needsWebClientConfirmation || this.remoteDevicesPaused) return false;
+        const project = this.selectedProject;
+        if (!project) {
+            if (this.pendingRemoteSelection?.status === 'connecting') return true;
+            const conn = this.#backends?.activeRemote;
+            if (conn && isConnected(conn) && !this.#backends?.directories.get(conn.id)) return true;
+            return false;
+        }
+        const bindings = this.projectBindings(project.id);
+        if (
+            bindings.some(
+                binding =>
+                    !this.isRemovedDevice(binding.daemonId) &&
+                    binding.status === 'connected' &&
+                    binding.state?.status === 'ready'
+            )
+        ) {
+            return false;
+        }
+        if (this.isSpaceDevicesLoading(project.id) || this.#hasUnstartedOnlineSpaceMachine(project.id)) return true;
+        if (
+            bindings.some(
+                binding =>
+                    !this.isRemovedDevice(binding.daemonId) &&
+                    (binding.status === 'connecting' ||
+                        (binding.status === 'connected' && (!binding.state || binding.state.status === 'loading')))
+            )
+        ) {
+            return true;
+        }
+        if (
+            this.spaceMachineChoices(project.id).some(
+                choice =>
+                    choice.status === 'connecting' ||
+                    (choice.online && this.isEnrolledDaemonConnecting(choice.daemonId))
+            )
+        ) {
+            return true;
+        }
+        return false;
+    }
+
+    /** True on initial Web load/reload until the first device in the Space becomes ready or devices settle. */
+    get isWebInitialLoading(): boolean {
+        return this.cloudOnly && !this.webBootSettled && this.#isWebBootPending;
     }
 
     /**
@@ -2156,6 +2307,16 @@ export class RootStore {
         return this.#backends;
     }
 
+    get isUsingLocalWorkspace(): boolean {
+        return this.allowLocalWorkspace && !this.#backends?.hasSignedInAccount;
+    }
+
+    continueWithoutAccount(): void {
+        if (this.cloudOnly) return;
+        this.allowLocalWorkspace = true;
+        writeStored(this.#storage, CONTINUE_WITHOUT_ACCOUNT_KEY, true);
+    }
+
     /** Maps a daemon-local project ID to its Space/sidebar UI project ID when represented inside a Space. `peers` are the devices that may have it. */
     uiProjectIdFor(projectId: ProjectId, peers?: Iterable<DaemonSession | EnrolledDaemonSession>): ProjectId {
         if (this.#spaceStates.has(projectId) || (!peers && this.projects.some(candidate => candidate.id === projectId)))
@@ -2241,6 +2402,24 @@ export class RootStore {
             this.projectUi(projectId).reconcileRemoteNewChatDrafts(daemonId, projectId, snapshot.newChatDrafts);
         }
         this.#reconcileProjectUiOrder(daemonId, snapshot);
+        if (snapshot.worktreeNames) this.#syncWorktreeNames(daemonId, projectId, snapshot.worktreeNames);
+    }
+
+    worktreeNamesScope(projectId: ProjectId, daemonId: string): string {
+        const space = this.#isLocalDaemon(daemonId)
+            ? undefined
+            : this.spaceForUiProject(this.uiProjectIdFor(projectId));
+        return worktreeNameScope(projectId, daemonId, space);
+    }
+
+    #syncWorktreeNames(daemonId: string, projectId: ProjectId, document: WorktreeNamesDocument): void {
+        const transport = this.daemons.transportOf(daemonId);
+        const write = transport.saveProjectWorktreeNames;
+        if (!write) return;
+
+        this.ui.worktreeNames.sync(this.worktreeNamesScope(projectId, daemonId), document, update =>
+            write.call(transport, projectId, update)
+        );
     }
 
     #uiOrderSyncEntry(syncKey: string): ProjectUiOrderSyncEntry {
@@ -2693,11 +2872,7 @@ export class RootStore {
             const project = session.projects.find(project => project.id === (link?.projectId ?? uiProjectId));
             if (!project) return [];
             const entry = this.daemons.entryOf(session.daemonId);
-            const machineId =
-                session.machineId ??
-                (space
-                    ? this.#backends?.worker.memberships.find(m => m.backendId === space.backendId)?.machineId
-                    : undefined);
+            const machineId = session.machineId ?? this.#ownMachineId(space?.backendId);
             return [
                 {
                     daemonId: session.daemonId,
@@ -2743,6 +2918,41 @@ export class RootStore {
     #pairedSshEnvironment(backendId?: string | null, machineId?: string) {
         const index = this.#pairedSshIndexByKey(backendId, machineId);
         return index >= 0 ? remoteEnvironments.environments[index] : undefined;
+    }
+
+    /** The machine this computer is on a backend, as its own daemon says. */
+    #ownMachineId(backendId: string | null | undefined): string | undefined {
+        return this.#backends?.worker.memberships.find(membership => membership.backendId === backendId)?.machineId;
+    }
+
+    /** The user's machines of an account without this computer, and none until its daemon has said which of them it is: it must never be taken for another device. */
+    #otherMachines(connection: BackendConnection): BackendMachineView[] {
+        if (this.#waitingForWorkerLinks()) return [];
+        const ownId = this.#ownMachineId(connection.backendId);
+        return (this.#backends?.directories.get(connection.id)?.machines ?? []).filter(
+            machine => machine.id !== ownId && machine.workspace?.access === 'owner'
+        );
+    }
+
+    /** Keeps this computer from being open as another device too, which shows its chats twice. It can be open already: its daemon may have said late which machine it is. */
+    #excludeOwnMachine(): void {
+        for (const { id, backendId } of this.#backends?.connections ?? []) {
+            const machineId = this.#ownMachineId(backendId);
+            if (!machineId) continue;
+            const daemonId = enrolledDaemonId(id, machineId);
+            const peer = this.enrolled.get(daemonId);
+            runInAction(() => {
+                this.ui.renameDevice(daemonId, this.daemons.primaryId);
+                if (peer) this.#disposePeer(peer);
+                this.enrolled.delete(daemonId);
+                this.#openingEnrolledTokens.delete(daemonId);
+                this.#pendingSpaceEnsure.delete(daemonId);
+                this.daemons.exclude(daemonId);
+                if (this.pendingSelection?.daemonId !== daemonId) return;
+                this.pendingSelection = { ...this.pendingSelection, daemonId: UNRESOLVED_DAEMON_ID };
+                void this.#readAccountSpaces().then(() => this.#settleSelection());
+            });
+        }
     }
 
     #remoteConnections() {
@@ -2823,12 +3033,8 @@ export class RootStore {
         const byKey = new Map<string, CreateMachineChoice>();
         for (const conn of this.#remoteConnections()) {
             if (options?.backendId && conn.backendId !== options.backendId) continue;
-            const ownId = this.#backends.worker.memberships.find(m => m.backendId === conn.backendId)?.machineId;
-            const machines = this.#backends.directories.get(conn.id)?.machines ?? [];
-            for (const machine of machines) {
-                if (machine.id === ownId || !machine.online) continue;
-                const access = machine.workspace?.access;
-                if (access !== 'owner') continue;
+            for (const machine of this.#otherMachines(conn)) {
+                if (!machine.online) continue;
                 const daemonId = enrolledDaemonId(conn.id, machine.id);
                 const key = this.deviceIdentityKey(conn.backendId, machine.id) ?? machine.id;
                 const existing = byKey.get(key);
@@ -2883,11 +3089,7 @@ export class RootStore {
         if (!this.remoteDevicesPaused) {
             const spaceConn = space && this.#backends?.connectionOfBackend(space.backendId);
             for (const conn of space ? (spaceConn ? [spaceConn] : []) : this.#remoteConnections()) {
-                const ownMachineId = this.#backends?.worker.memberships.find(
-                    m => m.backendId === conn.backendId
-                )?.machineId;
-                for (const machine of this.#backends?.directories.get(conn.id)?.machines ?? []) {
-                    if (machine.id === ownMachineId || machine.workspace?.access !== 'owner') continue;
+                for (const machine of this.#otherMachines(conn)) {
                     const binding = bindings.find(candidate => candidate.machineId === machine.id);
                     add(binding?.daemonId ?? enrolledDaemonId(conn.id, machine.id), {
                         name: machine.name,
@@ -2958,7 +3160,8 @@ export class RootStore {
         const ui = this.ui.forProject(uiProjectId);
         if (ui.checkout || ui.draft) return ui.checkout?.daemonId ?? ui.draftDaemonId ?? undefined;
         if (!ui.chatId && !ui.runId) return undefined;
-        return this.resolveDaemonId({ projectId: uiProjectId, chatId: ui.chatId, runId: ui.runId });
+        const resolved = this.resolveDaemonId({ projectId: uiProjectId, chatId: ui.chatId, runId: ui.runId });
+        return resolved === UNRESOLVED_DAEMON_ID ? undefined : resolved;
     }
 
     /** Finds and prepares the daemon project for a Space, keeping one machine selection rule for chats and tasks. */
@@ -3062,6 +3265,7 @@ export class RootStore {
         if (!this.primarySession) {
             runInAction(() => {
                 this.phase = 'loading';
+                this.webBootSettled = false;
                 this.projects = [];
                 this.activity.applySnapshot({ chatCompletions: true, chats: [], runs: [] }, [], 0);
                 this.loadError = '';
@@ -3073,8 +3277,8 @@ export class RootStore {
             if (this.disposed) return;
             runInAction(() => {
                 this.phase = 'ready';
+                this.#settleSelection();
             });
-            this.#settleSelection();
             return;
         }
 
@@ -3165,7 +3369,7 @@ export class RootStore {
         if (!state) {
             const uiProjectId = this.uiProjectIdFor(projectId);
             if (
-                !this.navigationProjects.some(candidate => candidate.id === uiProjectId) &&
+                !this.allNavigationProjects.some(candidate => candidate.id === uiProjectId) &&
                 (this.organizations.length >= 2 || projectId.startsWith('['))
             )
                 return undefined;
@@ -3238,9 +3442,8 @@ export class RootStore {
             void this.#backends?.refreshDirectory(conn).catch(() => undefined);
             return;
         }
-        const ownMachineId = this.#backends?.worker.memberships.find(m => m.backendId === space.backendId)?.machineId;
-        for (const machine of dir.machines) {
-            if (machine.id === ownMachineId || !machine.online || machine.workspace?.access !== 'owner') continue;
+        for (const machine of this.#otherMachines(conn)) {
+            if (!machine.online) continue;
             const daemonId = `enrolled:${conn.id}:${machine.id}`;
             if (!this.enrolled.has(daemonId) && !this.#openingEnrolledTokens.has(daemonId)) {
                 void this.openEnrolledDaemon({
@@ -3443,10 +3646,11 @@ export class RootStore {
         const backends = this.#backends;
 
         if (!backends) return () => undefined;
+        this.watchLinksActive = true;
         let sharedSignature: unknown;
         let sharedLive: unknown;
 
-        return reaction(
+        const stop = reaction(
             () => [
                 this.#folderPublishingReady,
                 this.#sessions().map(session => [
@@ -3454,6 +3658,8 @@ export class RootStore {
                     session.spaceLinks.map(link => [link.projectId, link.backendId, link.spaceId]),
                 ]),
                 backends.worker.links.map(link => [link.projectId, link.backendId, link.spaceId]),
+                backends.worker.memberships.map(membership => [membership.backendId, membership.machineId]),
+                this.#waitingForWorkerLinks(),
                 backends.connected.map(c => [c.id, c.backendId, c.user?.id]),
                 [...backends.directories.entries()].map(([id, dir]) => [
                     id,
@@ -3465,6 +3671,7 @@ export class RootStore {
                 ]),
             ],
             () => {
+                this.#excludeOwnMachine();
                 this.#allProjectStates().forEach(state => {
                     const session = this.sessionForTransport(state.transport);
                     if (!session || state.backendOnly) return;
@@ -3475,10 +3682,16 @@ export class RootStore {
                         this.#syncedSpaceFolders.delete(key);
                         return;
                     }
-                    if (this.#folderPublishingReady && this.#syncedSpaceFolders.get(key) !== signature) {
+                    if (
+                        this.#folderPublishingReady &&
+                        this.#syncedSpaceFolders.get(key) !== signature &&
+                        !this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId]))
+                    ) {
                         this.#syncedSpaceFolders.set(key, signature);
-                        if (!this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId])))
-                            void this.syncProjectFolders(session.gatedTransport, state.project);
+                        void this.syncProjectFolders(session.gatedTransport, state.project).then(synced => {
+                            if (!synced && this.#syncedSpaceFolders.get(key) === signature)
+                                this.#syncedSpaceFolders.delete(key);
+                        });
                     }
                     if (!state.project.personal) void this.#syncLinkedSpaceIcon(backends, session, state.project, link);
                 });
@@ -3502,6 +3715,10 @@ export class RootStore {
             },
             { fireImmediately: true, equals: sameStructure }
         );
+        return () => {
+            this.watchLinksActive = false;
+            stop();
+        };
     }
 
     /** The project that holds the task or the label a task command names, when it has a backend source. */
@@ -3596,7 +3813,11 @@ export class RootStore {
      */
     async addProject(
         input: { name?: string; folders: string[]; teamId?: string },
-        { select = true, daemonId }: { select?: boolean; daemonId?: string } = {}
+        {
+            select = true,
+            daemonId,
+            localOnly = this.isUsingLocalWorkspace,
+        }: { select?: boolean; daemonId?: string; localOnly?: boolean } = {}
     ): Promise<CommandResult<AddedProject>> {
         let backend: { backendId: string; spaceId: string } | undefined;
         let session: DaemonSession | undefined;
@@ -3618,10 +3839,9 @@ export class RootStore {
                       )
                     : undefined;
             const backends = this.#backends;
-            const link = known && this.#linkOfSession(session, known.id);
-            const linked = link && link.backendId !== 'local' && backends?.connectionOfBackend(link.backendId);
-            if (backends?.available && !known?.personal && !linked) {
-                const name = input.name || known?.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
+            const createOnBackend = !localOnly || Boolean(session.connectionId);
+            if (backends?.available && createOnBackend && !known) {
+                const name = input.name || input.folders[0]?.split(/[\\/]/).filter(Boolean).at(-1);
                 if (!name) throw new Error('Enter a Space name');
                 const connection = session.connectionId
                     ? backends.connectionOf(session.connectionId)
@@ -3638,21 +3858,6 @@ export class RootStore {
                               input.teamId,
                               session.gatedTransport
                           );
-                if (known) {
-                    try {
-                        await session.gatedTransport.linkProjectToBackend(known.id, backend);
-                    } catch (error) {
-                        // A transport error may mean the link succeeded, so only a definitive refusal may remove it.
-                        if (!isMachineConnectivityError(error))
-                            await discardSpace(
-                                backends,
-                                backend,
-                                session.gatedTransport,
-                                isUnknownRequest(error) ? 'no' : undefined
-                            );
-                        throw error;
-                    }
-                }
             }
         } catch (error) {
             return {
@@ -3679,6 +3884,7 @@ export class RootStore {
         if (!known) await this.#discardUnusedSpace(backend, result, session.gatedTransport);
         if (!result.ok) return result;
         const { project, existing } = result.data;
+        if (existing) backend = undefined;
         if (session === this.primarySession && backend) await this.#backends?.refreshWorker();
         try {
             await session.refreshProjects(() => !this.disposed);
@@ -3734,26 +3940,26 @@ export class RootStore {
     async syncProjectFolders(
         transport: Transport,
         target: ProjectId | Pick<Project, 'id' | 'folders' | 'personal'>
-    ): Promise<void> {
-        if (!this.#backends || this.disposed) return;
+    ): Promise<boolean> {
+        if (!this.#backends || this.disposed) return false;
         const session = this.sessionForTransport(transport);
-        if (!session || this.daemons.entryOf(session.daemonId)?.status !== 'connected') return;
+        if (!session || this.daemons.entryOf(session.daemonId)?.status !== 'connected') return false;
         const project =
             typeof target === 'string' ? session.projects.find(candidate => candidate.id === target) : target;
-        if (!project) return;
+        if (!project) return false;
         const linkOf = (id: ProjectId) => this.#linkOfSession(session, id);
         const isAttaching = () => {
             const link = linkOf(project.id);
             return link && this.#attachingSpaceFolders.has(JSON.stringify([link.backendId, link.spaceId]));
         };
-        if (isAttaching()) return;
+        if (isAttaching()) return false;
         const infos = await transport.getProjectsInfo?.(project.id).catch(() => undefined);
-        if (this.disposed || isAttaching()) return;
+        if (this.disposed || isAttaching()) return false;
         const info = infos?.find(candidate => candidate.projectId === project.id) ?? infos?.[0];
         const folderRemoteUrls = new Map(
             (info?.folders ?? []).map(folder => [folder.folderId, portableGitUrl(folder.remoteUrl)])
         );
-        await syncLocalSpaceFolders({
+        return syncLocalSpaceFolders({
             backends: this.#backends,
             transport,
             linkOf,
@@ -4081,6 +4287,7 @@ export class RootStore {
             const entry = await this.daemons.openEnrolled({ connectionId, machineId, backendId });
             if (revision !== this.#remoteDevicesRevision)
                 throw new Error(m.desktop_connections_remote_devices_paused());
+            if (!this.daemons.entries.has(entry.daemonId)) throw new Error('This device was closed');
             const existing = this.enrolled.get(entry.daemonId);
             if (existing && existing.phase === 'ready' && existing.transport === entry.transport) return existing;
 
@@ -4177,6 +4384,8 @@ export class RootStore {
             if (backends && !backends.loaded) {
                 await when(() => backends.loaded || this.disposed);
             }
+            if (!this.disposed && backends && this.#waitingForWorkerLinks()) await backends.refreshWorker();
+            this.#excludeOwnMachine();
             if (this.disposed || this.pendingSelection?.daemonId !== pending.daemonId) return;
             const connection = backends?.connectionOf(parsed.connectionId);
             if (!connection || connection.status !== 'connected') {
@@ -4332,6 +4541,8 @@ export class RootStore {
                 );
             } else if (data.type === 'projectOrder.upserted') {
                 this.#applyRemoteProjectUiOrder(session.daemonId, event.projectId, data.uiOrder);
+            } else if (data.type === 'worktreeNames.upserted') {
+                this.#syncWorktreeNames(session.daemonId, event.projectId, data.worktreeNames);
             } else if (data.type === 'chat.upserted') {
                 this.#chatDaemons.add(data.chat.id, session.daemonId);
                 if (data.chat.workspace?.id) this.#workspaceDaemons.add(data.chat.workspace.id, session.daemonId);
@@ -4611,6 +4822,7 @@ export class RootStore {
         for (const index of [this.#chatDaemons, this.#runDaemons, this.#workspaceDaemons]) index.drop(peer.daemonId);
         for (const project of peer.projects) {
             this.#uiOrderSync.delete(`${peer.daemonId}\0${project.id}`);
+            this.ui.worktreeNames.disconnect(this.worktreeNamesScope(project.id, peer.daemonId));
         }
     }
 
@@ -4806,7 +5018,13 @@ export class RootStore {
         if (this.disposed || this.daemons.entryOf(session.daemonId)?.status !== 'connected') return;
         const startedAt = session.reloadStartedAt;
         if (startedAt !== undefined && Date.now() - startedAt < RESYNC_STALL_MS) return;
-        if (session.phase === 'ready' && !session.reloadFailing) session.transport.wake?.();
+        if (session.phase === 'ready' && !session.reloadFailing) {
+            session.transport.wake?.();
+            // Without a network for a while the cursor is as good as it was, and the daemon answers `resync` when it is not. Everything again would be
+            // megabytes from a device with a long history. A refused feed never comes back this way: the reload fails, and the device is opened again.
+            if (startedAt === undefined && !session.transport.feedStopped)
+                return this.#followSession(session, session.cursor);
+        }
         void this.#reloadSession(session, true);
     }
 
@@ -4837,6 +5055,7 @@ export class RootStore {
         state?.source?.dispose();
         this.#clearProjectIndexes(projectId, session.daemonId, state);
         this.#uiOrderSync.delete(`${session.daemonId}\0${projectId}`);
+        this.ui.worktreeNames.disconnect(this.worktreeNamesScope(projectId, session.daemonId));
         session.states.delete(projectId);
         session.projects = session.projects.filter(project => project.id !== projectId);
         // Another device may have a project of the same ID, whose place stays as it is.

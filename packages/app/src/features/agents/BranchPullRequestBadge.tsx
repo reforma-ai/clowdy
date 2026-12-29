@@ -3,22 +3,42 @@ import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { MergeInto, WorktreeFolder } from '@clowdy/icons/14';
+import { parsePullRequestUrl } from '@clowdy/protocol';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
+import { HoverCard } from '../../shared/HoverCard';
 import { baseDisplayName } from '../changes/baseName';
-import { type BranchPullRequestKey, useBranchPullRequests } from '../changes/branchPullRequests';
+import {
+    type BranchPullRequestFact,
+    type BranchPullRequestKey,
+    partitionPullRequests,
+    useBranchPullRequests,
+} from '../changes/branchPullRequests';
 import { CommitCountBadge } from '../changes/CommitCountBadge';
+import { useChatPullRequests } from '../changes/chatPullRequests';
+import { pullRequestNumber } from '../changes/forgeWords';
+import { PULL_REQUEST_STATE_LABEL } from '../changes/gitSummary';
+import { PullRequestPreview } from '../changes/PullRequestPreview';
 import { useNearViewport } from '../changes/useNearViewport';
 import { openEffects } from '../openWith';
+import styles from './BranchPullRequestBadge.module.css';
 import { ComparisonAheadMenu, type ComparisonAheadMenuTarget } from './ComparisonAheadMenu';
 
-import type { WorktreeInfo } from '@clowdy/protocol';
+import type { Chat, ChatPullRequestItem, GitPullRequestSummary, WorktreeInfo } from '@clowdy/protocol';
 
 export type BranchComparison = Pick<WorktreeInfo, 'branch' | 'comparisonAhead'>;
+
+/** A chat whose own pull request shows when its branch has none. */
+export interface LinkedChat {
+    chat: Pick<Chat, 'id' | 'projectId'>;
+    /** The branch whose pull request the header over the chat shows already. */
+    headerKey?: BranchPullRequestKey;
+}
 
 /** Every chat observing the same branch shares its PR state and opens the latest open PR. */
 export function BranchPullRequestBadge({
     branchKey,
+    linked,
     visible,
     crossWorktree,
     hoverOnly = false,
@@ -27,11 +47,12 @@ export function BranchPullRequestBadge({
     aheadMenu,
 }: {
     branchKey?: BranchPullRequestKey;
+    linked?: LinkedChat;
     visible: boolean;
     crossWorktree: boolean;
     /** Show alongside row actions when another status takes its idle position. */
     hoverOnly?: boolean;
-    /** The room the row gives it, and the colours of its states (`data-pr-state`, `data-stale`). */
+    /** The room the row gives it. */
     className?: string;
     worktree?: BranchComparison;
     aheadMenu?: ComparisonAheadMenuTarget;
@@ -44,7 +65,22 @@ export function BranchPullRequestBadge({
     }, []);
     const { near } = useNearViewport(row, '0px');
     const fact = useBranchPullRequests(visible && near ? branchKey : undefined, 'badge');
-    const target = fact?.visiblePullRequests[0];
+    const header = useBranchPullRequests(visible && near ? linked?.headerKey : undefined, 'badge');
+    const ofBranch = fact?.visiblePullRequests[0];
+    // Only what the branch and the header do not show is asked for, once both are known: the icon must not change under the pointer.
+    const wantsLinked = near && !ofBranch && isKnown(branchKey, fact) && isKnown(linked?.headerKey, header);
+    const { items } = useChatPullRequests({
+        projectId: linked?.chat.projectId ?? '',
+        chatId: visible && wantsLinked ? linked?.chat.id : undefined,
+        inTurn: true,
+    });
+    const ofChat = ofBranch
+        ? undefined
+        : linkedPullRequest(
+              items,
+              header?.visiblePullRequests.map(pr => pr.url)
+          );
+    const target = ofBranch ?? ofChat?.pr;
     const ahead = worktree?.comparisonAhead;
     const branch = worktree?.branch;
     const showingAheadButton = Boolean(
@@ -65,7 +101,7 @@ export function BranchPullRequestBadge({
     }, [showingAheadButton, menuOpen]);
     useEffect(() => () => onOpenChangeRef.current?.(false), []);
     if (!visible) return null;
-    const marker = branchKey && <span ref={setAnchor} hidden />;
+    const marker = (branchKey || linked) && <span ref={setAnchor} hidden />;
     if (!target && ahead && branch && (!branchKey || branchKey.branch === branch)) {
         const label = m.desktop_workspace_comparison_base_ahead({
             current: branch,
@@ -125,20 +161,14 @@ export function BranchPullRequestBadge({
         );
 
     const state = target.state;
-    const summary = `${state === 'open' ? 'Open' : state === 'draft' ? 'Draft' : 'Merged'} PR #${target.number}`;
-    const prLabel = `${summary}${fact?.stale ? ' (last known)' : ''}`;
-    const label = crossWorktree
-        ? `${m.desktop_conversation_thread_works_in_a_different_worktree()}\n${prLabel}`
-        : prLabel;
-    const tooltip = crossWorktree ? (
-        <>
-            {m.desktop_conversation_thread_works_in_a_different_worktree()}
-            <br />
-            {prLabel}
-        </>
-    ) : (
-        prLabel
-    );
+    // One that was just made is known before the branch's list, which says the site.
+    const provider =
+        fact?.value?.provider ?? (parsePullRequestUrl(target.url)?.provider === 'gitlab' ? 'gitlab' : undefined);
+    const summary = `${PULL_REQUEST_STATE_LABEL[state]} ${pullRequestNumber(target.number, provider)}`;
+    const stale = ofChat ? ofChat.stale : fact?.stale;
+    const projectId = branchKey?.projectId ?? linked?.chat.projectId;
+    const prLabel = stale ? `${summary}, ${m.desktop_git_request_last_known_status()}` : summary;
+    const placeNote = crossWorktree ? m.desktop_conversation_thread_works_in_a_different_worktree() : undefined;
 
     return (
         <>
@@ -149,16 +179,41 @@ export function BranchPullRequestBadge({
                 size="xs"
                 iconOnly
                 preventFocusOnPress
-                className={className}
+                className={`${styles.pullRequest} ${className ?? ''}`}
                 data-hover-only={hoverOnly || undefined}
                 data-pr-state={state}
-                data-stale={fact?.stale || undefined}
-                aria-label={label}
-                tooltip={tooltip}
+                data-stale={stale || undefined}
+                aria-label={placeNote ? `${placeNote}\n${prLabel}` : prLabel}
                 onPress={() => openEffects.openUrl(target.url)}
             >
                 <MergeInto size={12} aria-hidden="true" />
+                {projectId && (
+                    <HoverCard rowSelector="[data-pr-state]" placement="right" wide closeOnPress>
+                        <PullRequestPreview
+                            projectId={projectId}
+                            pr={target}
+                            provider={provider}
+                            stale={stale}
+                            note={placeNote}
+                        />
+                    </HoverCard>
+                )}
             </Button>
         </>
     );
+}
+
+const isKnown = (key: BranchPullRequestKey | undefined, fact: BranchPullRequestFact | undefined): boolean =>
+    !key || fact?.value !== undefined || fact?.error !== undefined;
+
+/** The pull request linked to a chat that matters now, unless the header over it has it. One whose state was never read says nothing. */
+function linkedPullRequest(
+    items: readonly ChatPullRequestItem[],
+    shown: readonly string[] = []
+): (Pick<ChatPullRequestItem, 'stale'> & { pr: GitPullRequestSummary }) | undefined {
+    // A device before this one gave a link it could not read as an open pull request without a base.
+    const known = items.flatMap(({ pr, stale }) => (pr && !(stale && !pr.base) ? [{ pr, stale }] : []));
+    const [first] = partitionPullRequests(known.map(({ pr }) => pr)).visible;
+
+    return first && !shown.includes(first.url) ? known.find(({ pr }) => pr.url === first.url) : undefined;
 }

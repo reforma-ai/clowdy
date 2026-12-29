@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
+import { actingFor, getChatOwner, isOwnersWork } from './actor';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
@@ -14,6 +15,7 @@ import { WorkerSpaceFolders } from './backend/worker/spaceFolders';
 import { createWorkerTunnelHandler } from './backend/worker/tunnel';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
+import { DesktopTabs, type DesktopTabsOptions } from './browser/desktop-tabs';
 import { HostedBrowser } from './browser/hosted';
 import { createHostedTargetAuthority } from './browser/hostedAuthority';
 import { HostedExecutions } from './browser/hostedExecution';
@@ -23,6 +25,7 @@ import { RemoteBrowserTurns } from './browser/remoteBrowserTurns';
 import { RoutedBrowserControllers } from './browser/routedControllers';
 import { HostedBrowserSetupService } from './browser/setup';
 import { installShimOrWarn } from './cli/shim';
+import { getChat } from './db/chats';
 import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
 import { getPersonalProject, listProjects } from './db/projects';
@@ -35,6 +38,7 @@ import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
 import { FsService } from './fs/service';
 import { GitBranchMerge } from './git/branchMerge';
+import { CiReader } from './git/ciRuns';
 import { GitClone } from './git/clone';
 import { isPublicGitHubRepository } from './git/cloneEngine';
 import { GitWrites } from './git/commit';
@@ -48,6 +52,7 @@ import { GitPublish as NativeGitPublish } from './git/nativePublish';
 import { PullRequests as NativePullRequests } from './git/nativePullRequest';
 import { setPrivateIndexDir } from './git/privateIndex';
 import { PullRequests } from './git/pullRequest';
+import { PullRequestCi } from './git/pullRequestCi';
 import { GitRemote } from './git/remote';
 import { SshKeyService } from './git/sshKey';
 import { treeReadsAfterRest } from './git/state';
@@ -75,6 +80,7 @@ import { PowerService, type SleepBlocker } from './power';
 import { inheritedEnv } from './process/env';
 import { announceAgentsChanged, announceModelsChanged } from './providers/announce';
 import { TextGeneration } from './providers/generate';
+import { ImageGeneration } from './providers/images';
 import { ModelCatalog } from './providers/models';
 import { neutralDir } from './providers/neutralDir';
 import { PullRequestDescriptions } from './providers/prDescription';
@@ -82,8 +88,10 @@ import { ProvidersService } from './providers/service';
 import { type ArchiveRetentionOptions, ArchiveRetentionService } from './retention';
 import { Autopilot } from './runs/autopilot';
 import { ChatTitles } from './runs/chatTitles';
+import { CiRuns, type CiSource } from './runs/ciRuns';
 import { ChatCompletions } from './runs/completion';
 import { RunDriver } from './runs/driver';
+import { dropImageCopies, pruneImageCopies } from './runs/image-copies';
 import { ThreadNotices } from './runs/notices';
 import { PrTriageService, type PullRequestTriageProvider } from './runs/prTriage';
 import { ChatQueue } from './runs/queue';
@@ -92,6 +100,7 @@ import { ThreadService } from './runs/threads';
 import { toolsFor } from './runs/tools';
 import { ServerService } from './servers/service';
 import { SkillsService } from './skills/service';
+import { SshAgents } from './ssh/agents';
 import { Store } from './store';
 import { runTerminalOperation } from './terminals/operation';
 import { TerminalService } from './terminals/service';
@@ -128,8 +137,14 @@ export interface DaemonOptions {
     enableHostedBrowserTargets?: boolean;
     /** Enables the controller on an enrolled worker when its relay negotiates execution grants. */
     enableRemoteBrowserControl?: boolean;
+    /** Gives chats, terminals and git writes a stand-in SSH agent that can ask an enrolled desktop for its keys. */
+    enableSshAgentRelay?: boolean;
     /** Authenticated browser admission supplied by the target-selection composition. No authority is inferred when absent. */
     browserAdmission?: HostedAdmissionRuntime;
+    /** Overrides for the local desktop tabs WebSocket bridge (platform and request timeouts in tests). */
+    desktopTabs?: DesktopTabsOptions;
+    /** Idle timeout for hosted and desktop tab preview sessions; tests shorten it. */
+    hostedBrowserIdleMs?: number;
     /** Replaces the engine registry; tests use it to script engines. */
     engines?: EngineRegistry;
     /** Replaces the agent registry; tests use it to keep the agents installed on the machine out of the run. */
@@ -157,6 +172,7 @@ export interface DaemonOptions {
     gitEnvironment?: WriteEnvironment;
     /** Replaces the runner of the agents' no-tools runs (commit messages); tests use it to give a run a limit of its own. */
     textGeneration?: TextGeneration;
+    imageGeneration?: Pick<ImageGeneration, 'enabled' | 'generate' | 'stop'>;
     /** The system assertion is supplied by the entry point; test daemons do not change host sleep. */
     sleepBlocker?: SleepBlocker;
     /** Replaces the retention and the timing of the event log's pruner; tests use it to prune at once. */
@@ -171,6 +187,8 @@ export interface DaemonOptions {
     /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
     archiveRetention?: ArchiveRetentionOptions | false;
     worktreeCleanup?: WorktreeCleanupOptions | false;
+    /** Reads CI in place of GitHub and GitLab; `false` leaves it unread and the timer that follows it off. */
+    ciRuns?: CiSource | false;
     /** Replaces or disables background PR triage polling (tests pass a fake provider or `false`). */
     prTriage?: { triageProvider?: PullRequestTriageProvider; pollIntervalMs?: number; maxCycles?: number } | false;
     /** Called once the daemon has stopped because a client asked (`POST /v1/shutdown`); the entry point exits the process here. */
@@ -265,8 +283,29 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             directory: join(config.dataDir, 'github-git'),
         });
         let gitRemote: GitRemote | undefined;
+        let ciRuns: CiRuns | undefined;
         let browserAdmission = options.browserAdmission;
+        const sshAgents: SshAgents | undefined =
+            options.enableSshAgentRelay === true
+                ? new SshAgents({
+                      directory: join(config.dataDir, 'ssh'),
+                      local: () => gitEnvironment.ownAgent(),
+                      chatTitle: chatId => getChat(store.db, chatId)?.title,
+                  })
+                : undefined;
+        // One environment for every write, so the signing agent found for a commit is the one a push uses.
+        const gitEnvironment: WriteEnvironment =
+            options.gitEnvironment ??
+            new WriteEnvironment({
+                // A member's commit or push does not get to ask the owner's desktop either.
+                shared: () => (isOwnersWork() ? sshAgents?.socketFor({ kind: 'git' }) : undefined),
+            });
         const driver = new RunDriver({
+            // A member's chat on a shared machine does not get to ask the owner's desktop.
+            environment: run =>
+                run.chatId && !getChatOwner(store.db, run.chatId)
+                    ? (sshAgents?.env({ kind: 'chat', id: run.chatId }) ?? {})
+                    : {},
             beforeLaunch: runId => hostedExecutions.begin(runId),
             store,
             gitNetwork,
@@ -288,11 +327,15 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                                 : undefined),
                         gitNetwork,
                         gitRemote,
+                        ciRuns,
                         mcp,
                         runs,
                         threads,
                         workflows,
                         config,
+                        ...(!agents.hasOwnImages(run.engine) && {
+                            images: { generation: imageGeneration, attachments },
+                        }),
                         directQuestionDefault: agents.questionElicitation(run.engine) === false,
                         pauseQuestion: (id, question) => driver.pauseQuestion(id, question),
                     },
@@ -303,6 +346,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 ),
             compactCommand: engine => agents.compactCommand(engine),
             chatTitles,
+            onToolCall: (run, call) => ciRuns?.noticeCall(run, call),
         });
         // Before the recovery: a turn the restart interrupted holds its chat's queue.
         const queue = new ChatQueue({ store, runs, driver, attachments, agents, dataDir: config.dataDir });
@@ -335,7 +379,13 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             assertStartAdmission: () => runs.assertRunAdmission(),
             delay: options.workflowDelay,
         });
-        const terminals = options.terminals ?? new TerminalService({ logsDir: join(config.dataDir, 'terminals') });
+        const terminals =
+            options.terminals ??
+            new TerminalService({
+                logsDir: join(config.dataDir, 'terminals'),
+                envOf: (id, actor) => (actor.owner ? (sshAgents?.env({ kind: 'terminal', id }) ?? {}) : {}),
+                onRemoved: id => sshAgents?.forget({ kind: 'terminal', id }),
+            });
         // What an install runs in: a terminal of the personal space, which the person watches.
         const operationRunner: OperationRunner = (command, signal, onStart) => {
             const project = getPersonalProject(store.db);
@@ -345,7 +395,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         const hostedBrowserSetup = new HostedBrowserSetupService({ operationRunner });
         const hostedBrowser = new HostedBrowser(signal => hostedBrowserSetup.executable(signal), {
             useSystemUser: process.env.CLOWDY_HOSTED_BROWSER === undefined,
+            idleMs: options.hostedBrowserIdleMs,
         });
+        const desktopTabs = new DesktopTabs(options.desktopTabs);
         const hostedBrowserTargets = hostedTargetsEnabled
             ? new HostedBrowserTargets({
                   store,
@@ -385,9 +437,17 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 onUsage: (id, usage, startedAt) => runs.limits.reconcile(id, usage, startedAt),
                 announce: () => announceAgentsChanged(store),
             });
+        const imageGeneration = options.imageGeneration ?? new ImageGeneration({ agents, providers });
+        // The images an agent looks at go with their chat, also one that was deleted while the daemon was off.
+        void pruneImageCopies(store, config.dataDir).catch(() => undefined);
+        const stopImageCopies = store.subscribe(events => {
+            for (const { data } of events)
+                if (data.type === 'chat.deleted') {
+                    void dropImageCopies(config.dataDir, data.chatId);
+                    sshAgents?.forget({ kind: 'chat', id: data.chatId });
+                }
+        });
         const files = new FilesService();
-        // One environment for every write, so the signing agent found for a commit is the one a push uses.
-        const gitEnvironment = options.gitEnvironment ?? new WriteEnvironment();
         // API operations follow the repository mode; new repositories publish through the existing gh login.
         // GitLab goes through the user's own `glab`, and only to GitLab.com and the hosts the user added.
         const glab = options.glab ?? new Glab();
@@ -405,8 +465,16 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             const route = await gitNetwork.route({ cwd: place.path, remote: 'origin' }, inheritedEnv());
             return route !== undefined && githubModes.read(route.owner, route.name) === 'app';
         };
-        const pullRequests =
-            options.pullRequests ?? new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
+        const forges = new PullRequests({ github: githubApp, native: nativePullRequests, useApp });
+        const pullRequests = options.pullRequests ?? forges;
+        const ciSource = options.ciRuns || new CiReader(forges);
+        const pullRequestCi = new PullRequestCi({
+            ...(options.ciRuns !== false && { source: ciSource }),
+            announce: (projectId, url, checks) =>
+                store.tx(() =>
+                    store.emit(projectId, { type: 'pullRequest.ci.changed', url, checks }, `pullRequestCi:${url}`)
+                ),
+        });
         const prTriage = new PrTriageService({
             store,
             runs,
@@ -416,8 +484,21 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             agents,
             autopilot,
             pullRequests,
+            pullRequestCi,
             dataDir: config.dataDir,
             ...(options.prTriage !== false && options.prTriage ? options.prTriage : {}),
+        });
+        ciRuns = new CiRuns({
+            store,
+            runs,
+            driver,
+            queue,
+            attachments,
+            agents,
+            autopilot,
+            source: ciSource,
+            pullRequestCi,
+            dataDir: config.dataDir,
         });
         const previousOrchestratorStatus = runs.onOrchestratorStatus;
         runs.onOrchestratorStatus = run => {
@@ -462,6 +543,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         );
         const services: Services = {
             browser,
+            desktopTabs,
             hostedExecutions,
             remoteBrowserTurns,
             hostedBrowserTargets,
@@ -484,6 +566,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             queue,
             autopilot,
             prTriage,
+            ciRuns,
+            pullRequestCi,
             threads,
             workflows,
             files,
@@ -582,10 +666,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 browser.stop();
                 await hostedBrowserSetup.stop();
                 await hostedBrowser.stop();
+                desktopTabs.stop();
                 // Stop delivery timers before the store closes; pending notices remain durable.
+                imageGeneration.stop();
+                stopImageCopies();
                 notices.stop();
                 autopilot.stop();
                 prTriage.stop();
+                ciRuns?.stop();
                 completions.stop();
                 unsubscribePower?.();
                 power.stop();
@@ -600,6 +688,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // Before the terminals, which hang their shells up and let go of what a server's group would still hold.
                 await services.servers.stopAll();
                 services.terminals.stop();
+                sshAgents?.stop();
                 services.pullRequests.stop();
                 services.createPullRequests.stop();
                 services.gitWrites.stop();
@@ -681,6 +770,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         if (options.archiveRetention !== false) archiveRetention.start();
         if (options.worktreeCleanup !== false) worktreeCleanup.start();
         if (options.prTriage !== false) prTriage.start();
+        if (options.ciRuns !== false) ciRuns.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
         eventLog.start();
         deleteRemovedTrees(store);
@@ -706,6 +796,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 ...options.backendWorker,
                 hostedBrowserTargets: hostedBrowserTargets !== undefined,
                 remoteBrowserControl: routedControllers !== undefined,
+                sshAgentRelay: sshAgents !== undefined,
                 onConnected: backendId => chatActivityRef?.syncBackend(backendId),
                 ops: defaultWorkerOps,
                 workspaceFetch: createWorkerTunnelHandler(
@@ -717,9 +808,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         protectedLoopbackPorts: () =>
                             [info.port, mcp.proxyPort, created?.toolBridgePort].filter(port => port !== undefined),
                     },
-                    routedControllers?.bind
+                    routedControllers?.bind,
+                    sshAgents?.bind
                 ),
-                spaceEnsure: (membership, payload) => spaceEnsurer.ensure(membership, payload),
+                spaceEnsure: (membership, payload) =>
+                    actingFor(payload.owner === true, () => spaceEnsurer.ensure(membership, payload)),
                 githubResolve: workerGitResolver(
                     services,
                     workerStore,

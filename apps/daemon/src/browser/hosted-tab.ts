@@ -12,9 +12,9 @@ import { HostedBrowserStream } from './hosted-stream';
 import { isPresentable, isWebPage } from './hosted-url';
 
 import type { BrowserInputHost } from '@clowdy/lib/browserInput';
-import type { HostedBrowserReply, HostedBrowserRequest } from '@clowdy/protocol';
+import type { DesktopTabSize, HostedBrowserReply, HostedBrowserRequest } from '@clowdy/protocol';
 import type { BrowserViewport } from '@clowdy/protocol/browserDevices';
-import type { CdpPipe } from './cdp-pipe';
+import type { CdpPipe, HostedTabPipe } from './cdp-pipe';
 import type {
     CapturedFrame,
     HostedBrowserCapture,
@@ -25,6 +25,23 @@ import type {
 
 const { width: WIDTH, height: HEIGHT } = HOSTED_BROWSER_AUTO_SIZE;
 const JPEG_QUALITY = 65;
+/**
+ * How sharp a stream's pictures are: image pixels for each CSS pixel of the page, at most `pixels` in all. Chromium never
+ * draws more than its screen has. A still page is sharp on a high-density display, where a text page of 720×904 takes
+ * about 370 KB. A moving one is lighter, so it keeps up over a slow connection. A picture too large to send takes the next.
+ */
+const STILL = 0;
+const MOVING = 1;
+const DETAILS = [
+    { ratio: 2, quality: 85, pixels: 4_000_000 },
+    { ratio: 1.5, quality: 65, pixels: 2_000_000 },
+    { ratio: 1, quality: 50, pixels: 1_500_000 },
+] as const;
+/** This many pictures within this time are a page that moves, unlike a click or a blinking cursor. */
+const MOVING_FRAMES = 4;
+const MOVING_MS = 300;
+/** How long a page that moved must be still before it is sent sharp. */
+const STILL_MS = 250;
 /** Actions of a stream that may wait for the page. More means that the page stopped taking them. */
 const MAX_WAITING_CONTROLS = 64;
 /** How long after a frame published during a navigation to send the page again. */
@@ -78,14 +95,32 @@ interface PageFrame {
     unreachableUrl?: string;
 }
 
+export interface HostedTabOptions {
+    /** Desktop app tabs skip daemon-owned `HostedAgent` and isolated-world favicon scripts. */
+    desktop?: boolean;
+    /** Initial page address for an already-open tab. */
+    url?: string;
+    /** Initial page CSS size and device viewport for an already-open tab. */
+    size?: DesktopTabSize;
+    /** Sizes the page through the desktop app's `viewport` request instead of direct Emulation calls. */
+    setViewport?: (
+        viewport: BrowserViewport | null,
+        autoSize: { width: number; height: number }
+    ) => Promise<DesktopTabSize>;
+}
+
 /** One page of a device's browser: the picture its viewer sees, and the user's input. */
 export class HostedTab {
-    readonly agent: HostedAgent;
+    readonly #agent?: HostedAgent;
     /** The user took over with deliberate input, or the page can no longer take any. */
     onManualInput?: () => void;
     /** Input was left half done, for one a button without a release. The owner ends the tab. */
     onUnsafeInput?: () => Promise<void>;
     #unsafe = false;
+    readonly #desktop: boolean;
+    readonly #setViewport?: HostedTabOptions['setViewport'];
+    #mainFrameId: string;
+    #pageSize?: { width: number; height: number };
     readonly #input: BrowserInputHost;
     #pointerDocument = 0;
     #pointerAdmission = 0;
@@ -113,29 +148,46 @@ export class HostedTab {
     #verifying?: ReturnType<typeof setInterval>;
     #recaptures = 0;
     #recapturing?: ReturnType<typeof setTimeout>;
+    /** The index in `DETAILS` that the capture runs at. */
+    #detail: number = STILL;
+    #moving = false;
+    /** When the latest pictures of a page that is not known to move came. */
+    #painted: number[] = [];
+    #stilling?: ReturnType<typeof setTimeout>;
     #tail: Promise<unknown> = Promise.resolve();
     #waiting = 0;
 
     constructor(
-        private readonly pipe: CdpPipe,
+        private readonly pipe: HostedTabPipe,
         private readonly targetId: string,
         private readonly sessionId: string,
-        private readonly chromeMajor: string
+        private readonly chromeMajor: string,
+        options: HostedTabOptions = {}
     ) {
+        this.#desktop = options.desktop === true;
+        this.#setViewport = options.setViewport;
+        this.#mainFrameId = targetId;
+        if (options.url !== undefined) this.#url = options.url;
+        if (options.size) {
+            this.#pageSize = { width: options.size.width, height: options.size.height };
+            this.#viewport = options.size.viewport;
+        }
         this.#input = {
             // Releases run on this original session even after admission ends.
             send: (method, params) => pipe.send(method, params, sessionId),
             failClosed: () => this.#failClosed(),
         };
-        this.agent = new HostedAgent({
-            pipe,
-            targetId,
-            sessionId,
-            input: this.#input,
-            url: () => this.#url,
-            unsafe: () => this.#unsafe,
-            cancelPointer: () => this.#cancelPointer(),
-        });
+        if (!this.#desktop) {
+            this.#agent = new HostedAgent({
+                pipe: pipe as CdpPipe,
+                targetId,
+                sessionId,
+                input: this.#input,
+                url: () => this.#url,
+                unsafe: () => this.#unsafe,
+                cancelPointer: () => this.#cancelPointer(),
+            });
+        }
         this.#pointer = new HostedPointer({
             send: (method, params) => pipe.send(method, params, sessionId),
             cleanup: (method, params) => pipe.optional(method, params, sessionId, AbortSignal.timeout(1000)),
@@ -159,8 +211,31 @@ export class HostedTab {
         this.#favicon = undefined;
     }
 
+    get agent(): HostedAgent {
+        if (!this.#agent) throw unavailable('The browser preview is unavailable for agent control');
+        return this.#agent;
+    }
+
+    /** Applies an asynchronous size change reported by the desktop app. */
+    updateSize(size: DesktopTabSize): void {
+        const sameViewport = JSON.stringify(this.#viewport) === JSON.stringify(size.viewport);
+        if (
+            this.#pageSize &&
+            this.#pageSize.width === size.width &&
+            this.#pageSize.height === size.height &&
+            sameViewport
+        )
+            return;
+        this.#pageSize = { width: size.width, height: size.height };
+        this.#viewport = size.viewport;
+        this.#visible = undefined;
+        this.#invalidate();
+        void this.#recapture();
+    }
+
     /** Best-effort metadata stays outside the frame and action lines. */
     #loadFavicon(): void {
+        if (this.#desktop) return;
         const viewer = this.#stream;
         if (!viewer || viewer.closed || this.#navigating) return;
         this.#clearFavicon();
@@ -186,7 +261,7 @@ export class HostedTab {
 
     /** Follows the navigation of the page itself. The main frame has the target's ID, and child frames change nothing. */
     #observe(method: string, params: Record<string, unknown>): void {
-        this.agent.observe(method, params);
+        this.#agent?.observe(method, params);
         if (method === 'Page.frameDetached') {
             this.#pointerDocument++;
             void this.#cancelPointer();
@@ -197,12 +272,16 @@ export class HostedTab {
             void this.pipe.send('Page.handleJavaScriptDialog', { accept }, this.sessionId).catch(() => undefined);
         }
         if (method === 'Page.frameNavigated') {
-            const frame = params.frame as PageFrame;
+            const frame = params.frame as PageFrame | undefined;
+            if (!frame || typeof frame.url !== 'string') return;
             this.#pointerDocument++;
             void this.#cancelPointer();
             if (frame.parentId) return;
             this.#clearFavicon();
-            this.#faviconFrameId = frame.id;
+            if (typeof frame.id === 'string' && frame.id) {
+                this.#faviconFrameId = frame.id;
+                this.#mainFrameId = frame.id;
+            }
             this.#url = frame.unreachableUrl ?? frame.url + (frame.urlFragment ?? '');
             this.#navigating = false;
             this.#invalidate();
@@ -211,7 +290,7 @@ export class HostedTab {
             this.#recaptureIn(REPLACED_MS);
         }
         if (method === 'Page.domContentEventFired') this.#loadFavicon();
-        if (params.frameId !== this.targetId) return;
+        if (params.frameId !== this.#mainFrameId) return;
         if (method === 'Page.frameStartedLoading') this.#clearFavicon();
         if (method === 'Page.frameStoppedLoading') {
             this.#navigating = false;
@@ -303,6 +382,7 @@ export class HostedTab {
         active: () => void,
         assertCurrent?: () => void
     ): Promise<HostedBrowserStream> {
+        let onPipeStopped: (() => void) | undefined;
         const stream = new HostedBrowserStream(
             {
                 present: captured => this.#present(captured),
@@ -315,22 +395,34 @@ export class HostedTab {
                 assertCurrent,
                 active,
                 closed: closing => {
+                    if (onPipeStopped) this.pipe.stopped.removeEventListener('abort', onPipeStopped);
                     if (this.#stream !== closing) return;
                     this.#stream = undefined;
                     void this.#cancelPointer();
                     this.#clearFavicon();
                     this.#verified();
+                    this.#still();
                     void this.#stopCast();
                 },
             },
-            [signal, this.pipe.stopped]
+            [signal]
         );
         if (stream.closed) return stream;
+        onPipeStopped = () => {
+            if (this.pipe.stopped.reason instanceof CommandError) stream.fail(this.pipe.stopped.reason);
+            else stream.close();
+        };
+        if (this.pipe.stopped.aborted) {
+            onPipeStopped();
+            return stream;
+        }
+        this.pipe.stopped.addEventListener('abort', onPipeStopped, { once: true });
         this.#stream?.close();
         this.#stream = stream;
         // Input is for what this viewer has seen, not the one before.
         this.#invalidate();
         this.#capture = capture;
+        this.#still();
         this.#loadFavicon();
         try {
             await this.#startCast();
@@ -341,16 +433,19 @@ export class HostedTab {
         return stream;
     }
 
-    async #startCast(): Promise<void> {
+    async #startCast(samePage = false): Promise<void> {
         // The upper limit is for a clock that was set back.
         const now = Date.now();
-        this.#since = Math.min(Math.max(this.#since, now), now + REPLACED_MS);
+        if (!samePage) this.#since = Math.min(Math.max(this.#since, now), now + REPLACED_MS);
         this.#verify();
+        const { width, height } = this.#size;
+        const { ratio, quality, pixels } = DETAILS[this.#detail]!;
+        const scale = Math.min(ratio, Math.sqrt(pixels / (width * height)));
         await this.#page('Page.startScreencast', {
             format: 'jpeg',
-            quality: JPEG_QUALITY,
-            maxWidth: WIDTH,
-            maxHeight: HEIGHT,
+            quality,
+            maxWidth: Math.round(width * scale),
+            maxHeight: Math.round(height * scale),
             // Skipping frames can skip the only one of a still page.
             everyNthFrame: this.#recaptures ? 1 : (this.#capture.everyNthFrame ?? 1),
         }).catch(error => {
@@ -360,6 +455,42 @@ export class HostedTab {
         });
         // The viewer can leave or fall behind while a navigation holds the start back.
         if (!this.#stream || this.#stream.paused) await this.#stopCast();
+    }
+
+    /** The page's own size, in CSS pixels. */
+    get #size(): { width: number; height: number } {
+        return this.#pageSize ?? this.#viewport ?? this.#autoSize;
+    }
+
+    /** Takes the page for a still one, so the next capture is sharp. */
+    #still(): void {
+        clearTimeout(this.#stilling);
+        this.#stilling = undefined;
+        this.#moving = false;
+        this.#painted = [];
+        this.#detail = STILL;
+    }
+
+    /** Captures a page that moves with less detail, and again with all of it once it is still. */
+    #followMotion(): void {
+        if (!this.#moving) {
+            const now = performance.now();
+            this.#painted = [...this.#painted.filter(at => now - at < MOVING_MS), now];
+            if (this.#painted.length < MOVING_FRAMES) return;
+            this.#moving = true;
+            this.#painted = [];
+            if (this.#detail < MOVING) {
+                this.#detail = MOVING;
+                void this.#recapture(true);
+            }
+        }
+        clearTimeout(this.#stilling);
+        this.#stilling = setTimeout(() => {
+            // A viewer that fell behind gets a new picture when it reads again, which starts the wait anew.
+            if (!this.#stream || this.#stream.paused) return;
+            this.#still();
+            void this.#recapture(true);
+        }, STILL_MS).unref();
     }
 
     /** Ends the stream if no picture can be shown to be of the page, so the viewer does not wait on an old one. */
@@ -385,13 +516,13 @@ export class HostedTab {
         }, ms).unref();
     }
 
-    /** Sends the page again even if it is still. */
-    async #recapture(): Promise<void> {
+    /** Sends the page again even if it is still. Pictures of the same page that are on their way still count. */
+    async #recapture(samePage = false): Promise<void> {
         const stream = this.#stream;
         if (!stream || stream.paused) return;
         void this.#stopCast();
         // Without a capture the viewer would keep an old picture. Closing lets it attach again.
-        await this.#startCast().catch(() => stream.close());
+        await this.#startCast(samePage).catch(() => stream.close());
     }
 
     async #stopCast(): Promise<void> {
@@ -399,21 +530,27 @@ export class HostedTab {
     }
 
     #captured({ data, sessionId, metadata }: ScreencastFrame): void {
-        if (!this.#stream) return;
+        if (!this.#stream || !metadata || typeof data !== 'string') return;
         // Chromium holds frames back until they are acknowledged. A slow viewer replaces them here instead.
         void this.pipe.send('Page.screencastFrameAck', { sessionId }, this.sessionId).catch(() => undefined);
         const url = this.#url;
         if (!isPresentable(url)) return;
         const { deviceWidth, deviceHeight, pageScaleFactor: scale } = metadata;
-        const { width, height } = this.#viewport ?? this.#autoSize;
+        const { width, height } = this.#size;
         // A screenshot resizes the page for a moment, and the first frames after a viewport change can show the old size.
         if (Math.abs(deviceWidth - width) > 1 || Math.abs(deviceHeight - height) > 1 || !(scale > 0)) return;
         // Encoding can finish after the page or the capture changed. The time is that of the picture itself, and a
         // picture without a usable one could be of an earlier page.
         const at = typeof metadata.timestamp === 'number' ? metadata.timestamp * 1000 : Number.NaN;
         if (!(at >= this.#since && at <= Date.now() + MAX_LEAD_MS)) return;
-        if (data.length > MAX_HOSTED_BROWSER_JPEG_LENGTH) return;
+        if (data.length > MAX_HOSTED_BROWSER_JPEG_LENGTH) {
+            if (this.#detail === DETAILS.length - 1) return;
+            this.#detail++;
+            void this.#recapture(true);
+            return;
+        }
         this.#verified();
+        this.#followMotion();
         this.#stream.offer({
             sequence: ++this.#sequence,
             revision: this.#revision,
@@ -540,6 +677,15 @@ export class HostedTab {
 
     async viewport(viewport: BrowserViewport | null, autoSize = HOSTED_BROWSER_AUTO_SIZE): Promise<void> {
         await this.#cancelPointer();
+        if (this.#setViewport) {
+            const size = await this.#setViewport(viewport, autoSize);
+            this.#pageSize = { width: size.width, height: size.height };
+            this.#viewport = size.viewport;
+            this.#visible = undefined;
+            this.#invalidate();
+            await this.#recapture();
+            return;
+        }
         // Auto has an explicit content size: headless window dimensions include browser chrome.
         const commands = viewport
             ? emulationCommands(viewport, 1, this.chromeMajor)

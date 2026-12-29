@@ -1,8 +1,8 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { Archive } from '@clowdy/icons/14';
 import { when } from 'mobx';
 
-import { hotkeys } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
 import { ancestorChats, ancestorRuns, chatOfRun, visibleChats } from '../agents/agentTree';
 import { recordUndo, showUndone } from '../tasks/taskUndo';
@@ -62,7 +62,7 @@ export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, is
                     showUndone(label);
                     return true;
                 },
-                `Press ${hotkeys.family === 'mac' ? '⌘Z' : 'Ctrl+Z'} to undo`
+                { icon: Archive, actionByTitle: true }
             );
         }
     }

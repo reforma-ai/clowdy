@@ -7,7 +7,7 @@ import { ToastRegion, toast } from './Toast';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-it('shows a progress description only when it differs from the title', async () => {
+it('shows a bar only while progress is measured and avoids repeating the title', async () => {
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
@@ -17,24 +17,113 @@ it('shows a progress description only when it differs from the title', async () 
     await act(async () => {
         progress = toast.progress({
             title: 'Creating pull request',
-            total: 1,
+            total: 3,
             initialValue: null,
             format: () => description,
         });
     });
     expect(document.body.textContent?.match(/Creating pull request/g)).toHaveLength(1);
-    expect(document.body.querySelector('[role="progressbar"]')).not.toBeNull();
+    const bar = () => document.body.querySelector('[role="progressbar"]');
+    expect(bar()).toBeNull();
     description = 'Syncing changes';
-    await act(async () => progress.update(null));
+    await act(async () => progress.update(1));
     expect(document.body.textContent).toContain('Syncing changes');
+    expect(bar()?.getAttribute('aria-valuenow')).toBe('1');
+    expect(bar()?.getAttribute('aria-valuemax')).toBe('3');
     description = 'Creating pull request';
     await act(async () => progress.update(null));
+    expect(bar()).toBeNull();
     expect(document.body.textContent?.match(/Creating pull request/g)).toHaveLength(1);
     await act(async () => {
         progress.close();
         root.unmount();
     });
     element.remove();
+});
+
+it('uses one leading tile for messages, status, results, and progress', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<ToastRegion />));
+    const icons = () => document.querySelectorAll('[data-toast-icon] svg').length;
+    const keys: string[] = [];
+    const OperationIcon = () => <svg data-operation-icon="" aria-hidden="true" />;
+
+    await act(async () => void keys.push(toast.show({ message: 'Archived' })));
+    await act(async () => void keys.push(toast.info({ message: 'Creating', spinner: true })));
+    let progress!: ReturnType<typeof toast.progress>;
+    await act(async () => {
+        progress = toast.progress({ title: 'Uploading', total: 1 });
+    });
+    expect(icons()).toBe(2);
+    expect(document.querySelectorAll('[data-toast-spinner]')).toHaveLength(1);
+    expect(document.querySelectorAll('[role="progressbar"]')).toHaveLength(1);
+
+    await act(async () => void keys.push(toast.error({ message: 'Failed' })));
+    expect(icons()).toBe(3);
+
+    let phase = 'Waiting in queue';
+    let merge!: ReturnType<typeof toast.progress>;
+    await act(async () => {
+        merge = toast.progress({
+            title: 'Merging branches',
+            icon: OperationIcon,
+            phase: () => phase,
+        });
+    });
+    const operation = document.querySelector('[data-operation-icon]')?.closest('[data-toast]');
+    expect(operation).toBeDefined();
+    expect(operation?.querySelector('[data-toast-icon]')).not.toBeNull();
+    expect(operation?.querySelector('[role="progressbar"]')).toBeNull();
+    expect(operation?.querySelector('[data-toast-spinner]')).toBeNull();
+    expect(operation?.textContent).toBe('Waiting in queue');
+
+    phase = 'Merging branches';
+    await act(async () => merge.update(null));
+    expect(operation?.querySelector('[slot="title"]')?.textContent).toBe('Merging branches');
+
+    await act(async () => {
+        merge.close();
+        progress.close();
+        for (const key of keys) toast.queue.close(key);
+    });
+    act(() => root.unmount());
+    element.remove();
+});
+
+it('shows a contextual icon and an action immediately after the toast title', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const onPress = vi.fn();
+    const Icon = () => <svg data-archive-icon="" aria-hidden="true" />;
+    let key = '';
+    try {
+        await act(async () => root.render(<ToastRegion />));
+        await act(async () => {
+            key = toast.show({
+                title: 'Archived chat',
+                icon: Icon,
+                action: { label: 'Undo', placement: 'title', onPress },
+            });
+        });
+        const item = document.body.querySelector('[data-toast]')!;
+        expect(item.querySelector('[data-toast-icon] [data-archive-icon]')).not.toBeNull();
+        const title = item.querySelector('[slot="title"]')!;
+        const undo = title.nextElementSibling as HTMLButtonElement;
+        expect(undo.tagName).toBe('BUTTON');
+        expect(undo.textContent).toBe('Undo');
+        await act(async () => undo.click());
+        expect(onPress).toHaveBeenCalledOnce();
+        expect(document.body.querySelector('[data-toast]')).toBeNull();
+    } finally {
+        await act(async () => {
+            toast.queue.close(key);
+            root.unmount();
+        });
+        element.remove();
+    }
 });
 
 it('keeps a toast and its action available when opening its link', async () => {
@@ -300,6 +389,69 @@ it('shows a spinner for ongoing work until the toast is closed', async () => {
     expect(document.querySelector('[data-toast] [role="status"][aria-hidden="true"]')).not.toBeNull();
     await act(async () => toast.queue.close(key));
     expect(document.querySelector('[data-toast] [role="status"][aria-hidden="true"]')).toBeNull();
+    await act(async () => root.unmount());
+    element.remove();
+});
+
+it('keeps the toast of a state up with words that follow it, until the state is over', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<ToastRegion />));
+    const texts = () => [...document.querySelectorAll('[data-toast-status]')].map(node => node.textContent);
+    let status!: ReturnType<typeof toast.status>;
+
+    await act(async () => {
+        status = toast.status('Connecting to Docker');
+    });
+    const shown = document.querySelector('[data-toast-status]');
+    expect(texts()).toEqual(['Connecting to Docker']);
+
+    await act(async () => status.update('Syncing Docker'));
+    expect(texts()).toEqual(['Syncing Docker']);
+    expect(document.querySelector('[data-toast-status]')).toBe(shown);
+
+    await act(async () => status.close());
+    expect(texts()).toEqual([]);
+    await act(async () => root.unmount());
+    element.remove();
+});
+
+it('leaves on a swipe up from the top of the screen, and stays after a short one or at the bottom', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    await act(async () => root.render(<ToastRegion />));
+    const shown = () =>
+        [...document.querySelectorAll<HTMLElement>('[data-toast]')].find(node => node.textContent === 'Swipe up');
+    const swipeUp = async (distance: number, top: number) => {
+        const card = shown()!;
+        card.setPointerCapture = vi.fn();
+        card.getBoundingClientRect = () => new DOMRect(0, top, 200, 36);
+        const send = (type: string, clientY: number) =>
+            card.dispatchEvent(
+                new PointerEvent(type, { pointerType: 'touch', pointerId: 1, clientX: 50, clientY, bubbles: true })
+            );
+
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+        await act(async () => {
+            send('pointerdown', 100);
+            send('pointermove', 100 - distance);
+            send('pointerup', 100 - distance);
+            vi.advanceTimersByTime(500);
+        });
+        vi.useRealTimers();
+    };
+
+    await act(async () => void toast.info({ title: 'Swipe up', timeout: 0 }));
+    await swipeUp(12, 10);
+    expect(shown()?.style.transform).toBe('');
+
+    await swipeUp(60, window.innerHeight - 50);
+    expect(shown()?.style.transform).toBe('');
+
+    await swipeUp(60, 10);
+    expect(shown()).toBeUndefined();
     await act(async () => root.unmount());
     element.remove();
 });

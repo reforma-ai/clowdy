@@ -2,38 +2,26 @@
 
 .row {
     /* A consistent height for the two-line rows. */
-    --clowdy-listbox-item-height: var(--spacing-40);
+    --clowdy-listbox-item-height: var(--spacing-48);
     min-width: 0;
     border: 1px solid var(--color-surface-border);
-    padding-block: var(--spacing-xs);
+    padding-block: var(--spacing-md);
 }
 
-.status[data-state='open'],
 .passed {
     color: var(--color-success-text);
-}
-
-.status[data-state='merged'] {
-    color: var(--color-accent-text);
-}
-
-.status[data-state='closed'] {
-    color: var(--color-danger-text);
 }
 
 .copy {
     display: flex;
     flex-direction: column;
+    gap: var(--spacing-xxs);
     min-width: 0;
 }
 
-.metadata,
-.status {
+.metadata {
     display: inline-flex;
     align-items: center;
-}
-
-.metadata {
     gap: var(--spacing-6);
     min-width: 0;
 }
@@ -58,16 +46,7 @@
     flex-shrink: 0;
 }
 
-.status {
-    gap: var(--spacing-4);
-    flex-shrink: 0;
-    color: var(--color-secondary-muted-text);
-    font-size: calc(var(--text-xs) - var(--spacing-1));
-    font-weight: 500;
-}
-
 .end,
-.indicators,
 .checkCounts,
 .checkCount {
     display: inline-flex;
@@ -77,6 +56,12 @@
 
 .end {
     gap: var(--spacing-4);
+}
+
+/* Its plate shows on hover and reaches into the inset of the row, so the counts keep to the grid of the row. */
+.checks {
+    margin-inline: calc(-1 * var(--spacing-xs));
+    padding-inline: var(--spacing-xs);
 }
 
 .controls {
@@ -91,10 +76,6 @@
     }
 }
 
-.indicators {
-    gap: var(--spacing-xs);
-}
-
 .checkCounts {
     gap: var(--spacing-6);
     margin-inline-start: auto;
@@ -103,6 +84,12 @@
 .checkCount {
     gap: var(--spacing-2);
     font-size: var(--text-xs);
+}
+
+.running {
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    color: var(--color-accent);
 }
 
 .failed {

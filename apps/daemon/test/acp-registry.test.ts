@@ -465,12 +465,13 @@ describe('AgentRegistry', () => {
             name: 'Cursor',
             gitTextPriority: 2,
             chatTitles: { selected: false },
+            imageGeneration: { edits: true, choice: { mode: 'automatic', fallback: null } },
             custom: false,
             enabled: true,
             status: 'ready',
             path,
             version: '2026.09.01',
-            launch: 'cursor-agent acp',
+            launch: 'cursor-agent --trust acp',
             login: 'cursor-agent login',
             settings: [
                 expect.objectContaining({ id: 'commitMessage', value: false }),
@@ -655,7 +656,7 @@ describe('AgentRegistry', () => {
             ok: true,
             agent: {
                 command: cursor,
-                args: ['acp'],
+                args: ['--trust', 'acp'],
                 env: { CURSOR_CONFIG_DIR: folder },
                 clientMeta: { parameterizedModelPicker: true, subagents: {} },
             },
@@ -1206,6 +1207,46 @@ describe('AgentRegistry', () => {
             expect(registry(dataDir).chatTitleProvider()).toBeUndefined();
         });
 
+        test('who generates images is one choice that a restart keeps, on the providers that can', async () => {
+            const dataDir = join(root, 'image-generation');
+            const reg = registry(dataDir);
+
+            expect(reg.imageProviders().map(provider => provider.spec.id)).toEqual(['codex', 'antigravity', 'cursor']);
+            expect(reg.imageGeneration()).toEqual({ mode: 'automatic', fallback: null });
+
+            const choice = { mode: 'provider', provider: 'cursor', fallback: 'codex' } as const;
+            reg.setImageGeneration(choice);
+            const shown = (await registry(dataDir).list()).flatMap(info =>
+                info.imageGeneration ? [[info.id, info.imageGeneration]] : []
+            );
+            expect(Object.fromEntries(shown)).toEqual({
+                codex: { edits: true, choice },
+                antigravity: { edits: true, choice },
+                cursor: { edits: true, choice },
+            });
+
+            expect(() => reg.setImageGeneration({ ...choice, fallback: 'cursor' })).toThrow('another agent');
+            expect(() => reg.setImageGeneration({ mode: 'automatic', fallback: 'claude' })).toThrow(AgentRegistryError);
+            expect(reg.imageGeneration()).toEqual(choice);
+
+            reg.setImageGeneration({ mode: 'off' });
+            expect(registry(dataDir).imageGeneration()).toEqual({ mode: 'off' });
+
+            // A provider the file names that cannot generate images any more stays the choice: nobody else is asked in its place.
+            writeFileSync(
+                join(dataDir, 'agents.json'),
+                JSON.stringify({
+                    agents: [],
+                    imageGeneration: { mode: 'provider', provider: 'claude', fallback: 'gone' },
+                })
+            );
+            expect(registry(dataDir).imageGeneration()).toEqual({
+                mode: 'provider',
+                provider: 'claude',
+                fallback: 'gone',
+            });
+        });
+
         test('a stored chat title provider that cannot write titles any more is the first words, without an error', () => {
             const dataDir = join(root, 'stale-chat-title-provider');
             const warn = console.warn;
@@ -1695,6 +1736,7 @@ describe('AgentRegistry', () => {
             agent: { command: process.execPath, args: ['x', '--bun', pinned('codex')] },
         });
         expect(resolved.ok && resolved.agent.env).toMatchObject({ CODEX_PATH: codex, npm_config_omit: 'optional' });
+        expect(resolved.ok && resolved.agent.withoutQuestionTool?.({})).toHaveProperty('CODEX_CONFIG');
     });
 
     test('Pi uses the discovered executable and offers no unsupported approval preset', async () => {

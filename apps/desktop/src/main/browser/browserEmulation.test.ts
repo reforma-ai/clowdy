@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 
 import { deviceViewport, findDevice } from '../../shared/browserDevices';
 import { TabEmulation } from './browserEmulation';
+import { TabDebugger } from './tabDebugger';
 
 import type { WebContents } from 'electron';
 import type { BrowserViewport } from '../../shared/browserDevices';
@@ -10,10 +11,10 @@ import type { BrowserViewport } from '../../shared/browserDevices';
 const phone = deviceViewport(findDevice('iphone-18-pro')!);
 const custom: BrowserViewport = { width: 1000, height: 700, mobile: false, deviceScaleFactor: 1 };
 
-/** What a tab's debugger does, as far as the emulation can tell: one session at a time, a list of the messages it was sent, and events for the end of a session. */
+/** What a tab's debugger does, as far as the emulation and shared owner can tell. */
 function fakeContents() {
     const sent: string[] = [];
-    const listeners = new Map<string, Array<() => void>>();
+    const listeners = new Map<string, Array<(event: unknown, reason: string) => void>>();
     let attached = false;
     let destroyed = false;
     const debug = {
@@ -26,9 +27,9 @@ function fakeContents() {
         detach: () => {
             attached = false;
             sent.push('detach');
-            for (const listener of listeners.get('detach') ?? []) listener();
+            for (const listener of listeners.get('detach') ?? []) listener({}, 'canceled_by_user');
         },
-        on: (event: string, listener: () => void) => {
+        on: (event: string, listener: (event: unknown, reason: string) => void) => {
             listeners.set(event, [...(listeners.get(event) ?? []), listener]);
         },
         sendCommand: (method: string, params: object) => {
@@ -38,12 +39,12 @@ function fakeContents() {
         },
     };
     const contents = { debugger: debug, isDestroyed: () => destroyed } as unknown as WebContents;
+    const session = new TabDebugger(contents);
     return {
         contents,
+        session,
         sent,
-        /** The agent's session: attached from the outside, as a lease does. */
-        agentAttach: () => debug.attach('1.3'),
-        agentDetach: () => debug.detach(),
+        unexpectedDetach: () => debug.detach(),
         destroy: () => (destroyed = true),
         isAttached: () => attached,
         methods: () => sent.map(item => item.split(' ')[0]),
@@ -124,7 +125,7 @@ describe('the messages that draw a page at a size', () => {
 describe('the emulation of one tab', () => {
     it('attaches its own session for a size, sends the messages once, and sends nothing for the same layout', () => {
         const page = fakeContents();
-        const emulation = new TabEmulation(page.contents);
+        const emulation = new TabEmulation(page.contents, page.session);
         emulation.set(phone, 1);
         expect(page.methods()).toEqual([
             'attach',
@@ -143,7 +144,7 @@ describe('the emulation of one tab', () => {
 
     it('attaches nothing for a tab that has no size, and ends its session when the size is taken away', () => {
         const page = fakeContents();
-        const emulation = new TabEmulation(page.contents);
+        const emulation = new TabEmulation(page.contents, page.session);
         emulation.set(undefined, 1);
         expect(page.sent).toEqual([]);
         emulation.set(custom, 1);
@@ -155,27 +156,18 @@ describe('the emulation of one tab', () => {
         expect(emulation.viewport).toBeUndefined();
     });
 
-    it('makes room for the agent’s session and carries the size through it, then takes the tab back', () => {
+    it('shares one session with an agent lease and keeps the size across its arrival and departure', () => {
         const page = fakeContents();
-        const emulation = new TabEmulation(page.contents);
+        const emulation = new TabEmulation(page.contents, page.session);
         emulation.set(phone, 1);
         page.sent.length = 0;
 
-        // The lease begins: the tab’s session goes, the agent attaches its own, and the size is sent through that.
-        emulation.lend();
-        expect(page.isAttached()).toBe(false);
-        page.agentAttach();
-        emulation.restore();
-        expect(page.methods()).toEqual([
-            'detach',
-            'attach',
-            'Emulation.setDeviceMetricsOverride',
-            'Emulation.setTouchEmulationEnabled',
-            'Emulation.setUserAgentOverride',
-        ]);
+        // The lease begins on the same shared session: no detach, no re-attach.
+        const agentHold = page.session.acquire('agent');
+        expect(page.isAttached()).toBe(true);
+        expect(page.methods()).toEqual([]);
 
-        // While the agent holds the debugger a change of size goes through its session, and nothing else is attached.
-        page.sent.length = 0;
+        // While the agent holds the debugger a change of size goes through the shared session.
         emulation.set(custom, 0.5);
         expect(page.methods()).toEqual([
             'Emulation.setDeviceMetricsOverride',
@@ -184,49 +176,39 @@ describe('the emulation of one tab', () => {
         ]);
         page.sent.length = 0;
 
-        // The lease ends, and the overrides with its session: the tab attaches its own and sets them again.
-        page.agentDetach();
-        emulation.restore();
+        // The lease ends: emulation still holds the shared session so the overrides stay intact.
+        agentHold.release();
         expect(page.isAttached()).toBe(true);
-        expect(page.methods()).toEqual([
-            'detach',
-            'attach',
-            'Emulation.setDeviceMetricsOverride',
-            'Emulation.setTouchEmulationEnabled',
-            'Emulation.setUserAgentOverride',
-        ]);
-        expect(page.sent.find(item => item.startsWith('Emulation.setDeviceMetricsOverride'))).toContain('"width":1000');
+        expect(page.methods()).toEqual([]);
+        expect(emulation.viewport).toEqual(custom);
     });
 
-    it('clears the agent’s session by hand when the size is taken away during a lease, and leaves it attached', () => {
+    it('clears the shared session by hand when the size is taken away during a lease, and leaves it attached', () => {
         const page = fakeContents();
-        const emulation = new TabEmulation(page.contents);
+        const emulation = new TabEmulation(page.contents, page.session);
         emulation.set(custom, 1);
-        emulation.lend();
-        page.agentAttach();
-        emulation.restore();
+        const agentHold = page.session.acquire('agent');
         page.sent.length = 0;
         emulation.set(undefined, 1);
         expect(page.methods()).toEqual(CLEAR_EMULATION.map(message => message.method));
         expect(page.isAttached()).toBe(true);
+        agentHold.release();
+        expect(page.isAttached()).toBe(false);
     });
 
     it('does nothing for a lease on a tab with no size', () => {
         const page = fakeContents();
-        const emulation = new TabEmulation(page.contents);
-        emulation.lend();
-        page.agentAttach();
-        emulation.restore();
-        page.agentDetach();
-        emulation.restore();
+        const _emulation = new TabEmulation(page.contents, page.session);
+        const agentHold = page.session.acquire('agent');
+        agentHold.release();
         expect(page.methods()).toEqual(['attach', 'detach']);
     });
 
     it('attaches again for a new page when its own session ended by itself', () => {
         const page = fakeContents();
-        const emulation = new TabEmulation(page.contents);
+        const emulation = new TabEmulation(page.contents, page.session);
         emulation.set(custom, 1);
-        page.agentDetach();
+        page.unexpectedDetach();
         page.sent.length = 0;
         // The page that crashed loads again.
         emulation.ensure();
@@ -240,7 +222,7 @@ describe('the emulation of one tab', () => {
 
     it('lets go of the debugger when the tab closes, and does not take it again', () => {
         const page = fakeContents();
-        const emulation = new TabEmulation(page.contents);
+        const emulation = new TabEmulation(page.contents, page.session);
         emulation.set(custom, 1);
         emulation.release();
         expect(page.isAttached()).toBe(false);
@@ -251,7 +233,7 @@ describe('the emulation of one tab', () => {
 
     it('does not touch a tab that is gone', () => {
         const page = fakeContents();
-        const emulation = new TabEmulation(page.contents);
+        const emulation = new TabEmulation(page.contents, page.session);
         page.destroy();
         emulation.set(custom, 1);
         expect(page.sent).toEqual([]);
@@ -262,7 +244,7 @@ describe('the emulation of one tab', () => {
         page.contents.debugger.attach = () => {
             throw new Error('Another debugger is already attached');
         };
-        const emulation = new TabEmulation(page.contents);
+        const emulation = new TabEmulation(page.contents, page.session);
         expect(() => emulation.set(custom, 1)).not.toThrow();
         expect(page.sent).toEqual([]);
     });

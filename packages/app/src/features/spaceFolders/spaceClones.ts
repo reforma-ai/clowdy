@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { GitFolder } from '@clowdy/icons/14';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { type CloneFailure, CloneJob } from '../../shell/cloneJob';
@@ -114,7 +115,7 @@ export class SpaceClones {
 
         const progress = toast.progress({
             title: items.length === 1 ? m.desktop_settings_clone_pending() : m.desktop_space_folders_cloning(),
-            total: 100,
+            icon: GitFolder,
             initialValue: null,
             format: () => {
                 const [first] = active;
@@ -135,12 +136,7 @@ export class SpaceClones {
                 },
             },
         });
-        const show = () => {
-            const percents = [...active.values()].map(job => job.getSnapshot().percent);
-            const isKnown = ended > 0 || percents.some(percent => percent !== undefined);
-            const sum = percents.reduce<number>((total, percent) => total + (percent ?? 0), ended * 100);
-            progress.update(isKnown ? Math.round(sum / items.length) : null);
-        };
+        const show = () => progress.update(null);
 
         const run = async (item: FolderClone) => {
             const { projectId, folderId, transport } = item;

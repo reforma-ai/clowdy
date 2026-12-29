@@ -4,6 +4,7 @@ import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { toast } from '@clowdy/components/Toast';
 import { getLocale, setLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
+import { MergeInto } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act } from 'react';
@@ -20,6 +21,7 @@ import {
 import { FixtureTransport, type FixtureTransportOptions } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { registerComposer } from '../chats/composerBridge';
 import { openEffects, refreshFolderGit } from '../openWith';
 import { openBranchMergeDialog } from './BranchMergeDialog';
 import { branchSwitchOf } from './BranchSwitch';
@@ -729,7 +731,7 @@ describe('the sync button in the sidebar', () => {
         }
     );
 
-    it('shows Resolve conflicts first on Sync with danger tone and attention icon when merging has conflicts', async () => {
+    it('shows Resolve conflicts centered with danger tone and attention icon when merging has conflicts', async () => {
         await start({ gitWrites: { remote: 'level' } });
         act(() =>
             runInAction(() => {
@@ -740,16 +742,51 @@ describe('the sync button in the sidebar', () => {
 
         expect(syncKind()).toBe('blocked');
         expect(syncButton().closest('[data-sync]')?.getAttribute('data-sync-tone')).toBe('danger');
-        expect(syncButton().disabled).toBe(true);
-        expect(syncCopy()).toBe('SyncResolve conflicts first');
+        expect(syncButton().disabled).toBe(false);
+        expect(syncCopy()).toBe('Resolve conflicts');
+        expect(syncButton().getAttribute('aria-label')).toBe('Resolve conflicts');
         expect(syncButton().querySelector('svg')).not.toBeNull();
-        expect(syncDetail()).toBe('Resolve conflicts first');
+        expect(syncDetail()).toBeUndefined();
         expect(sidebar().textContent).not.toContain('Merge has conflicts');
         await act(async () => {
             syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
         });
         await settle();
         expect(document.querySelector('[role="tooltip"]')).toBeNull();
+    });
+
+    it('asks the agent to resolve conflicts on press, and aborts the merge from its menu', async () => {
+        await start({ gitWrites: { remote: 'level' } });
+        const abort = vi.spyOn(transport, 'abortGit').mockResolvedValue({ state: 'done', action: 'abort' });
+        await openMenu();
+        expect(item('Abort merge')).toBeUndefined();
+        await press(dropdown());
+        act(() =>
+            runInAction(() => {
+                const current = model.facts.status.value;
+                if (current?.isRepository) model.facts.status.value = { ...current, merging: { conflicts: 2 } };
+            })
+        );
+
+        const appendText = vi.fn(() => true);
+        const unregister = registerComposer(vi.fn(), undefined, appendText);
+        try {
+            await press(syncButton());
+            expect(appendText).toHaveBeenCalledExactlyOnceWith('Resolve the merge conflicts');
+        } finally {
+            unregister();
+        }
+
+        await openMenu();
+        await press(item('Abort merge'));
+        await settle();
+        expect(abort).not.toHaveBeenCalled();
+        const confirm = [...document.querySelectorAll<HTMLButtonElement>('[data-modal-window] button')].find(
+            candidate => candidate.textContent === 'Abort merge'
+        )!;
+        await press(confirm);
+        await settle();
+        expect(abort).toHaveBeenCalledOnce();
     });
 
     it('does not show a tooltip when hovering or focusing an enabled Sync button with counts or recommendation', async () => {
@@ -1834,9 +1871,12 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(error.mock.calls.at(-1)?.[0].message).toContain('Network is offline');
+        // The toast names the failure alone; the reason is behind Details.
+        expect(error.mock.calls.at(-1)?.[0].title).toBe('Sync failed');
+        expect(error.mock.calls.at(-1)?.[0].message).toBeUndefined();
         act(() => error.mock.calls.at(-1)?.[0].action?.onPress());
         await settle();
+        expect(dialog()?.textContent).toContain('Network is offline');
         await press(button('Sync main'));
         await settle();
         expect(sync).toHaveBeenCalledTimes(2);
@@ -1901,13 +1941,14 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(progress).toHaveBeenCalledWith(expect.objectContaining({ initialValue: null }));
+        expect(progress).toHaveBeenNthCalledWith(1, expect.objectContaining({ icon: MergeInto, initialValue: null }));
         expect(progress.mock.calls[0]?.[0].cancel).toBeUndefined();
         expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
         await open('Merge into branch…');
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
+        expect(progress).toHaveBeenNthCalledWith(2, expect.objectContaining({ icon: MergeInto, initialValue: null }));
         expect(merge.mock.calls.filter(call => call[2].action === 'merge')).toHaveLength(1);
         await act(async () => releaseMerge.resolve());
         await settle();
@@ -2007,7 +2048,8 @@ describe('merging branches from the sync menu', () => {
         await press(button('Merge'));
         await settle();
         expect(dialog()).toBeNull();
-        expect(failure.mock.calls.at(-1)?.[0].message).toContain('The branches moved');
+        expect(failure.mock.calls.at(-1)?.[0].title).toBe('Merge failed');
+        expect(failure.mock.calls.at(-1)?.[0].message).toBeUndefined();
         await open('Merge into branch…');
         const count = merge.mock.calls.length;
         await choose('main');
@@ -2714,7 +2756,7 @@ describe('Pull request actions in Sync', () => {
         const row = (number: number) => container.querySelector(`[role="row"][aria-label^="Open PR ${number} "]`);
         const archive = vi.spyOn(transport, 'setGitPullRequestArchived');
 
-        expect(row(128)?.querySelector('[data-check="passed"]')?.textContent).toBe('3');
+        expect(row(128)?.querySelector('[data-check="running"]')?.textContent).toBe('5/7');
         expect(row(125)).toBeNull();
         expect(row(124)).toBeNull();
         const archiveToggle = buttonOf('Archived PR')!;
@@ -2896,11 +2938,11 @@ describe('Pull request actions in Sync', () => {
         expect(pr.textContent).toContain('PR #128');
         expect(pr.closest('[role="grid"]')?.getAttribute('data-size')).toBe('sm');
         expect(pr.querySelector('svg[data-state="open"]')).not.toBeNull();
-        expect(pr.getAttribute('aria-label')).toContain('1 failed, 3 passed');
+        expect(pr.getAttribute('aria-label')).toContain('1 failed, 3 passed, 2 running');
         expect(pr.querySelector('[data-check="failed"]')?.textContent).toBe('1');
-        expect(pr.querySelector('[data-check="passed"]')?.textContent).toBe('3');
+        expect(pr.querySelector('[data-check="running"]')?.textContent).toBe('5/7');
         expect(pr.querySelector('[slot="endAffix"] [data-check="failed"]')).not.toBeNull();
-        expect(pr.querySelector('[slot="endAffix"] [data-check="passed"]')).not.toBeNull();
+        expect(pr.querySelector('[slot="endAffix"] [data-check="running"]')).not.toBeNull();
         expect(pr.hasAttribute('aria-haspopup')).toBe(false);
         expect(await generatePR()).toBeUndefined();
         expect(buttonOf('Publish first')).toBeUndefined();
@@ -2921,7 +2963,7 @@ describe('Pull request actions in Sync', () => {
         expect(pr.querySelector('[data-check="passed"]')?.textContent).toBe('3');
     });
 
-    it('omits CI counts until a check passes or fails', async () => {
+    it('counts the checks that are done while they run', async () => {
         await start({
             tweak: data => {
                 data.pullRequests[CAR_RENTAL] = { worktree: 'draft' };
@@ -2934,7 +2976,7 @@ describe('Pull request actions in Sync', () => {
         expect(pr.textContent).toContain('PR #54Draft');
         expect(pr.querySelector('svg[data-state="draft"]')).not.toBeNull();
         expect(pr.getAttribute('aria-label')).toContain('Draft');
-        expect(pr.querySelector('[data-check]')).toBeNull();
+        expect(pr.querySelector('[data-check]')?.textContent).toBe('0/1');
     });
 
     it.each(['unpublished', 'ahead'] as const)('pushes committed work before generating a PR when %s', async state => {

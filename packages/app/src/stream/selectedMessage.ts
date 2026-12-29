@@ -104,19 +104,28 @@ export interface Bounds {
 /** Room between the selection and the box, and between the box and the edge of the room it has, in px. */
 const GAP = 6;
 const MARGIN = 8;
+/** The room the system's own menu (Copy, Select all) takes over a selection made with a finger, its gaps with it. No page can move or read it. */
+const SYSTEM_MENU = 64;
+
+export type ToolbarSide = 'above' | 'below';
+
+/** The side of the selection that has room for the box: over the first line, or else under the last one. */
+export function toolbarSide(at: Pick<SelectedText, 'above'>, height: number, within: Bounds): ToolbarSide {
+    return at.above - GAP - height >= within.top + MARGIN ? 'above' : 'below';
+}
 
 /**
- * Where the box of `size` goes (viewport pixels, its top left): over the first line of the selection with its middle on the selection's, or under the
- * last line when there is no room above, and never past the edge of `within`: the part of the window the list shows in, so that the box does not go
- * over the title band, whose drag region takes the presses that land on it, or over the message box.
+ * Where the box of `size` goes (viewport pixels, its top left): on its side of the selection with its middle on the selection's, and never past the edge
+ * of `within`: the part of the window the list shows in, so that the box does not go over the title band, whose drag region takes the presses that land on
+ * it, or over the message box. A selection that is scrolled out of `within` leaves the box at the edge it went over.
  */
 export function placeToolbar(
     at: Pick<SelectedText, 'x' | 'above' | 'below'>,
     size: { width: number; height: number },
-    within: Bounds
+    within: Bounds,
+    side = toolbarSide(at, size.height, within)
 ): { left: number; top: number } {
-    const fitsAbove = at.above - GAP - size.height >= within.top + MARGIN;
-    const top = fitsAbove ? at.above - GAP - size.height : at.below + GAP;
+    const top = side === 'above' ? at.above - GAP - size.height : at.below + GAP;
 
     return {
         left: clamp(within.left + MARGIN, at.x - size.width / 2, within.right - MARGIN - size.width),
@@ -124,14 +133,22 @@ export function placeToolbar(
     };
 }
 
-/** The part of the window `element` shows in. */
-export function visibleBounds(element: Element): Bounds {
+/**
+ * The edge of `within` the box of a selection made with a finger stands at. The system's menu has the place over the words, so the box has a fixed one: the
+ * top, whatever is selected, or the bottom when the selection starts so high that the menu would be at the top as well.
+ */
+export function pinnedEdge(at: Pick<SelectedText, 'above'>, height: number, within: Bounds): 'top' | 'bottom' {
+    return at.above - SYSTEM_MENU >= within.top + MARGIN + height ? 'top' : 'bottom';
+}
+
+/** The part of the window `element` shows in, without `bottomInset` px that something else covers at its bottom. */
+export function visibleBounds(element: Element, bottomInset = 0): Bounds {
     const rect = element.getBoundingClientRect();
 
     return {
         left: Math.max(0, rect.left),
         top: Math.max(0, rect.top),
         right: Math.min(element.ownerDocument.defaultView?.innerWidth ?? 0, rect.right),
-        bottom: Math.min(element.ownerDocument.defaultView?.innerHeight ?? 0, rect.bottom),
+        bottom: Math.min(element.ownerDocument.defaultView?.innerHeight ?? 0, rect.bottom - bottomInset),
     };
 }

@@ -4,9 +4,11 @@ import { type ReactNode, useEffect, useState } from 'react';
 
 import { AuthCard, AuthField, authStyles, AuthButton as Button } from './AuthCard';
 import { AuthError, auth, type Session } from './auth';
+import { Signup } from './Signup';
 
 interface Invitation {
     organization: { id: string; name: string };
+    inviteeEmail?: string;
     role: 'admin' | 'member';
     spaceAccess: 'all' | 'selected';
     spaces: { id: string; name: string }[];
@@ -17,6 +19,11 @@ export function InvitationAccept({
     token,
     session,
     accountName,
+    accountEmail,
+    accountEmailUnavailable,
+    canVerifyEmail,
+    socialButtons,
+    switchAccount,
     pending,
     feedback,
     run,
@@ -28,6 +35,12 @@ export function InvitationAccept({
     session: Session | null;
     /** Who accepts when someone is signed in: the account's name, or its ID until the name is known. */
     accountName: string;
+    /** undefined while the signed-in account is loading, null for an account without verified email. */
+    accountEmail: string | null | undefined;
+    accountEmailUnavailable: boolean;
+    canVerifyEmail: boolean;
+    socialButtons?: ReactNode;
+    switchAccount: () => void;
     pending: boolean;
     /** The page's errors and notices. */
     feedback: ReactNode;
@@ -41,6 +54,7 @@ export function InvitationAccept({
     const [unavailable, setUnavailable] = useState(false);
     const [register, setRegister] = useState(false);
     const [created, setCreated] = useState(false);
+    const [rejectedUserId, setRejectedUserId] = useState<string>();
     const [name, setName] = useState('');
     const [login, setLogin] = useState('');
     const [password, setPassword] = useState('');
@@ -80,8 +94,27 @@ export function InvitationAccept({
             </AuthCard>
         );
     const organization = invitation.organization.name;
+    const inviteeEmail = invitation.inviteeEmail;
+    const checkingRecipient = !!inviteeEmail && accountEmail === undefined && !accountEmailUnavailable;
+    const recipientMismatch =
+        !!inviteeEmail &&
+        ((rejectedUserId !== undefined && rejectedUserId === session?.userId) ||
+            (accountEmail !== undefined && accountEmail !== inviteeEmail));
+    if (!session && register && inviteeEmail && canVerifyEmail)
+        return (
+            <Signup
+                registration
+                invitation={{ token, email: inviteeEmail }}
+                loginHref="/login"
+                toLogin={() => setRegister(false)}
+                signedIn={refresh}
+            />
+        );
     return (
-        <AuthCard title={m.web_join({ organization })}>
+        <AuthCard
+            title={m.web_join({ organization })}
+            caption={inviteeEmail ? m.web_invited_address({ email: inviteeEmail }) : undefined}
+        >
             <dl className={authStyles.facts}>
                 <Text as="dt" color="secondary">
                     {m.web_role()}
@@ -100,34 +133,67 @@ export function InvitationAccept({
                         <Text as="dt" color="secondary">
                             {m.web_account()}
                         </Text>
-                        <Text as="dd">{accountName}</Text>
+                        <Text as="dd">
+                            {accountName}
+                            {accountEmail && accountEmail !== accountName && <> ({accountEmail})</>}
+                        </Text>
                     </>
                 )}
             </dl>
             {feedback}
+            {session && checkingRecipient && (
+                <Text role="status" color="secondary">
+                    {m.web_checking_the_invitation()}
+                </Text>
+            )}
+            {session && recipientMismatch && (
+                <Text role="alert" color="danger">
+                    {m.web_invitation_wrong_account()}
+                </Text>
+            )}
+            {!session && !register && socialButtons}
             {session ? (
                 <div className={authStyles.actions}>
-                    <Button
-                        color="primary"
-                        fullWidth
-                        isPending={pending}
-                        onPress={() =>
-                            void run(async () => {
-                                try {
-                                    await auth('invitations/accept', { token }, session.csrf);
-                                } catch (cause) {
-                                    // 409: the account is already a member, or the invitation was used, withdrawn or expired meanwhile.
-                                    if (cause instanceof AuthError && cause.status === 409)
-                                        throw new AuthError(0, m.web_invitation_invalid({ organization }));
-                                    throw cause;
-                                }
-                                accepted(organization);
-                                await refresh();
-                            })
-                        }
-                    >
-                        {m.web_accept_invitation()}
-                    </Button>
+                    {recipientMismatch ? (
+                        <Button
+                            color="primary"
+                            fullWidth
+                            isPending={pending}
+                            onPress={() => {
+                                setRejectedUserId(undefined);
+                                switchAccount();
+                            }}
+                        >
+                            {m.web_sign_out_and_use_another_account()}
+                        </Button>
+                    ) : (
+                        <Button
+                            color="primary"
+                            fullWidth
+                            isPending={pending}
+                            isDisabled={checkingRecipient}
+                            onPress={() =>
+                                void run(async () => {
+                                    try {
+                                        await auth('invitations/accept', { token }, session.csrf);
+                                    } catch (cause) {
+                                        // 409: the account is already a member, or the invitation was used, withdrawn or expired meanwhile.
+                                        if (inviteeEmail && cause instanceof AuthError && cause.status === 403) {
+                                            setRejectedUserId(session.userId);
+                                            return;
+                                        }
+                                        if (cause instanceof AuthError && cause.status === 409)
+                                            throw new AuthError(0, m.web_invitation_invalid({ organization }));
+                                        throw cause;
+                                    }
+                                    accepted(organization);
+                                    await refresh();
+                                })
+                            }
+                        >
+                            {m.web_accept_invitation()}
+                        </Button>
+                    )}
                     {dismissButton}
                 </div>
             ) : (
@@ -142,7 +208,7 @@ export function InvitationAccept({
                                     setCreated(true);
                                     setRegister(false);
                                 } else {
-                                    await auth('login', { login, password });
+                                    await auth('login', { login: inviteeEmail ?? login, password });
                                     await refresh();
                                     if (created) accepted(organization);
                                 }
@@ -152,13 +218,15 @@ export function InvitationAccept({
                         });
                     }}
                 >
-                    <Text>
-                        {created
-                            ? m.web_account_created_and_invitation_accepted_sign_in_to_continue()
-                            : register
-                              ? m.web_create_an_account_on_this_backend()
-                              : m.web_sign_in_to_accept_or_create_an_account_if_you_don_t_have_one_here()}
-                    </Text>
+                    {!inviteeEmail && (
+                        <Text>
+                            {created
+                                ? m.web_account_created_and_invitation_accepted_sign_in_to_continue()
+                                : register
+                                  ? m.web_create_an_account_on_this_backend()
+                                  : m.web_sign_in_to_accept_or_create_an_account_if_you_don_t_have_one_here()}
+                        </Text>
+                    )}
                     {register && (
                         <AuthField
                             type="text"
@@ -172,13 +240,14 @@ export function InvitationAccept({
                         />
                     )}
                     <AuthField
-                        type="text"
-                        label={m.web_login()}
-                        value={login}
+                        type={inviteeEmail ? 'email' : 'text'}
+                        label={inviteeEmail ? m.web_email() : m.web_login()}
+                        value={inviteeEmail ?? login}
+                        isReadOnly={!!inviteeEmail}
                         onChange={setLogin}
                         isRequired
                         minLength={3}
-                        maxLength={64}
+                        maxLength={inviteeEmail ? 254 : 64}
                         autoComplete="username"
                         isDisabled={pending}
                     />
@@ -198,7 +267,7 @@ export function InvitationAccept({
                         <Button type="submit" color="primary" fullWidth isPending={pending}>
                             {register ? m.web_create_account_and_join() : m.web_sign_in()}
                         </Button>
-                        {!created && (
+                        {!created && (!inviteeEmail || canVerifyEmail) && (
                             <Button
                                 fullWidth
                                 isDisabled={pending}

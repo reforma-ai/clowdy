@@ -22,6 +22,12 @@ import { parseNativeActivityTarget } from '../shared/nativeActivity';
 import { REMOTE_CHANNELS, type RemoteBridge } from '../shared/remote';
 import { parseRemoteState } from '../shared/remoteState';
 import { parseSpeechState, SPEECH_CHANNELS, type SpeechBridge } from '../shared/speech';
+import {
+    SSH_KEYS_CHANNELS,
+    type SshApprovalRequest,
+    type SshKeysBridge,
+    type SshSharingState,
+} from '../shared/sshKeys';
 
 // Synchronous, so the field exists before the page's first script runs. The main process answers only the app's own top frame.
 const daemon = ipcRenderer.sendSync(IPC_CHANNELS.getDaemon) as DesktopBridge['daemon'] | null;
@@ -176,6 +182,24 @@ const desktop: DesktopBridge = {
             return () => void ipcRenderer.removeListener(COMPUTER_ACCESS_CHANNELS.changed, handler);
         },
     },
+    ...(process.platform === 'darwin' && {
+        sshKeys: {
+            state: () => ipcRenderer.invoke(SSH_KEYS_CHANNELS.state),
+            update: update => ipcRenderer.invoke(SSH_KEYS_CHANNELS.update, update),
+            onChanged: listener => {
+                const handler = (_event: unknown, value: SshSharingState) => listener(value);
+                ipcRenderer.on(SSH_KEYS_CHANNELS.changed, handler);
+                return () => void ipcRenderer.removeListener(SSH_KEYS_CHANNELS.changed, handler);
+            },
+            requests: () => ipcRenderer.invoke(SSH_KEYS_CHANNELS.requests),
+            onRequests: listener => {
+                const handler = (_event: unknown, value: SshApprovalRequest[]) => listener(value);
+                ipcRenderer.on(SSH_KEYS_CHANNELS.requestsChanged, handler);
+                return () => void ipcRenderer.removeListener(SSH_KEYS_CHANNELS.requestsChanged, handler);
+            },
+            answer: (id, answer) => ipcRenderer.invoke(SSH_KEYS_CHANNELS.answer, id, answer),
+        } satisfies SshKeysBridge,
+    }),
     reportCommunication: status => ipcRenderer.send(IPC_CHANNELS.communicationStatus, status),
     askOverlay: {
         setBounds: bounds => ipcRenderer.invoke(IPC_CHANNELS.askOverlayBounds, bounds),
@@ -258,6 +282,12 @@ const desktop: DesktopBridge = {
         device: {
             open: target => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserOpen, target),
             command: (target, command) => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserCommand, target, command),
+            annotation: (target, command) => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserAnnotation, target, command),
+            onAnnotationResult: listener => {
+                const handler = (_event: unknown, ...values: Parameters<typeof listener>) => listener(...values);
+                ipcRenderer.on(IPC_CHANNELS.deviceBrowserAnnotationResult, handler);
+                return () => void ipcRenderer.removeListener(IPC_CHANNELS.deviceBrowserAnnotationResult, handler);
+            },
             freeze: target => ipcRenderer.invoke(IPC_CHANNELS.deviceBrowserFreeze, target),
             onState: listener => {
                 const handler = (_event: unknown, ...values: Parameters<typeof listener>) => listener(...values);

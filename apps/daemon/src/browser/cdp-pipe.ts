@@ -12,6 +12,15 @@ const RETRY_MS = 25;
 
 type Result = Record<string, unknown>;
 
+/** Narrow debugging pipe `HostedTab` drives: either a local Chromium process (`CdpPipe`) or an attached desktop tab. */
+export interface HostedTabPipe {
+    readonly stopped: AbortSignal;
+    onEvent?: (method: string, params: Result, sessionId?: string) => void;
+    send(method: string, params?: object, sessionId?: string): Promise<Result>;
+    optional(method: string, params: object, sessionId: string, signal: AbortSignal): Promise<Result>;
+    close(): Promise<void>;
+}
+
 interface Pending {
     resolve: (result: Result) => void;
     reject: (error: Error) => void;

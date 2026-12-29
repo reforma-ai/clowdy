@@ -65,6 +65,7 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read(`/v1/projects/${ID}/snapshot`),
     read(`/v1/projects/${ID}/folder-removal`),
     read(`/v1/runs/${ID}/prompt-suggestion`),
+    read(`/v1/runs/${ID}/child-results`),
     read(`/v1/runs/${ID}/items`),
     read(`/v1/chats/${ID}/items`),
     read(`/v1/chats/${ID}/workspace`),
@@ -78,6 +79,8 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read('/v1/browser-preview/setup'),
     write('POST', '/v1/browser-preview/setup'),
     write('POST', `/v1/projects/${ID}/browser-target`),
+    read(`/v1/projects/${ID}/browser-tabs`),
+    write('POST', `/v1/projects/${ID}/browser-tabs`),
     read('/v1/archive-retention'),
     write('POST', '/v1/archive-retention'),
     read('/v1/archive-retention/preview'),
@@ -95,14 +98,16 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     write('DELETE', `/v1/projects/${ID}/chats/${ID}/pull-requests`),
     read(`/v1/projects/${ID}/chats/${ID}/outputs`),
     write('DELETE', `/v1/projects/${ID}/chats/${ID}/outputs`),
+    read(`/v1/projects/${ID}/chats/${ID}/ci`),
+    write('POST', `/v1/projects/${ID}/chats/${ID}/ci/rerun`),
     read(
-        `/v1/projects/${ID}/git/(?:head|status|history|changes|branches|file|viewed|pull-request|pull-request-title|pull-requests|github-access)`
+        `/v1/projects/${ID}/git/(?:head|status|history|changes|branches|file|viewed|pull-request|pull-request-title|pull-request-ci|pull-requests|github-access)`
     ),
     write('POST', `/v1/projects/${ID}/git/viewed`),
     write('DELETE', `/v1/projects/${ID}/git/viewed`),
     write(
         'POST',
-        `/v1/projects/${ID}/git/(?:pull-requests/archive|commit|discard|init|publish|fetch|pull|push|update|abort|merge|stash|switch|branch-create|branch-delete|pull-request/create|message|github-access)`
+        `/v1/projects/${ID}/git/(?:pull-requests/archive|pull-request-ci/rerun|commit|discard|init|publish|fetch|pull|push|update|abort|merge|stash|switch|branch-create|branch-delete|pull-request/create|message|github-access)`
     ),
     read(`/v1/projects/${ID}/worktrees`),
     read(`/v1/projects/${ID}/worktree-removal-options`),
@@ -126,6 +131,7 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     write('PUT', `/v1/projects/${ID}/new-chat-drafts/${ID}`),
     write('DELETE', `/v1/projects/${ID}/new-chat-drafts/${ID}`),
     write('PUT', `/v1/projects/${ID}/ui-order`),
+    write('PUT', `/v1/projects/${ID}/worktree-names`),
     read(`/v1/projects/${ID}/annotation-capture-pins/${ID}`),
     write('PUT', `/v1/projects/${ID}/annotation-capture-pins/${ID}`),
     write('DELETE', `/v1/projects/${ID}/annotation-capture-pins/${ID}`),
@@ -167,6 +173,9 @@ export function describeInteractiveRoute(method: InteractiveMethod, pathname: st
     return description;
 }
 
+/** Messages a client missed that are replayed to it one by one; past them, reading the few streams it shows again costs less than every chat's text. */
+const MAX_REPLAYED_ITEMS = 100;
+
 /** The daemon's change feed as a session follows it: the same rows, refusals and wake-ups as `GET /v1/events`. */
 export function storeFeed(store: Store, actor: ActorContext = LOCAL_OWNER_ACTOR): InteractiveFeed {
     const mapRow = (row: { cursor: number; at: number; project_id: string; data: string }) => ({
@@ -178,10 +187,11 @@ export function storeFeed(store: Store, actor: ActorContext = LOCAL_OWNER_ACTOR)
         head: () => store.headCursor(),
         refusal: cursor => resumeRefusal(store, cursor),
         rows: (after, projectId, limit) => store.eventRowsAfter(after, projectId, limit, actor).map(mapRow),
-        batch: (after, projectId, limit) => {
-            const result = store.eventBatchAfter(after, projectId, limit, actor);
+        batch: (after, projectId, limit, skipItemsUpTo) => {
+            const result = store.eventBatchAfter(after, projectId, limit, actor, skipItemsUpTo);
             return { rows: result.rows.map(mapRow), nextCursor: result.nextCursor };
         },
+        skipItemsUpTo: after => (store.hasMoreItemsAfter(after, MAX_REPLAYED_ITEMS) ? store.headCursor() : undefined),
         wait: (ms, signal) =>
             new Promise(resolve => {
                 const finish = () => {

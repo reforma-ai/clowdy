@@ -1,0 +1,15 @@
+f9d899543234216d3bff7c539e851e5a63497fcf35d47032429b081bd4e33a46  apps/daemon/src/daemon.ts
+a3e929943877a6d619c4b2096fdd9d3495c89a4aba700daa2661dddf4593109c  apps/daemon/src/browser/hosted.ts
+7f7ff2ac9a05b4db6103d04e81fbf27f964bf4f79cf62bb5f27994dd6dbf448d  apps/daemon/src/browser/hostedTargets.ts
+b5ee4cc6c15fba54a23d193a9265d90f6ddafbd8e5e4f6fedd4670872bb3b6d7  apps/daemon/src/browser/hostedAuthority.ts
+4e805f4e436a1a6df1714184c3763895b728492861dd4ec83db86e80fb5b497b  apps/daemon/src/browser/hostedExecution.ts
+a87bd786b42d46ac973d8ff234807baa0956694e2b29432b17b86647aab89997  apps/daemon/src/browser/hostedRuntime.ts
+ffbe08d065cda954024a480f237f037e7ece68d256e9b123a2e4c8ecd12fc034  packages/app/src/features/browser/HostedBrowserPage.tsx
+940e688c425046f549d360115ae3ab660cd261de2dcdfe008ef64a0bc14bad70  packages/app/src/features/browser/hostedStreamViewer.ts
+b558df95d0974a52ac9bf8799b58b1fb3afddf16cc65ca3dfe3287edf25a3204  .briefback/clo-281-browser-automation/remote-next/clo-1028-fixture/relay.test.ts
+74c552262af805316171d01b5a24d236d6b82ee1ff6189c0c27231db232057e1  .briefback/clo-281-browser-automation/remote-next/clo-1028-fixture/fixture.tsx
+7318bf5250b810154e9275bff156d68b11279a9533d94a80999a4a95466814f9  .briefback/clo-281-browser-automation/remote-next/clo-1028-fixture/shoot.mjs
+eccd708e517b33af3c1286dc7d081eb610d3eeec71153564aba086842f359f8f  .briefback/clo-281-browser-automation/remote-next/clo-1028-fixture/full-surface.tsx
+2b2dab6ac7f9ecc37557e206f52596ee72be00ce1cce907a76178fbaa5aa60b4  .briefback/clo-281-browser-automation/remote-next/clo-1028-fixture/shoot-full.mjs
+dc8816d9bd4fdd181108657ed4b35b61fcc5645dabdd622afe5a1c5216058645  .briefback/clo-281-browser-automation/remote-next/clo-1028-fixture/default-disabled.test.ts
+4ee17fa7f3af88acf32e130ea550513e6c487ec2f37ef52f93ef26afad21b3c9  .briefback/clo-281-browser-automation/remote-next/clo-1028-fixture/scoped-takeover.test.ts

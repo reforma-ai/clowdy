@@ -1,0 +1,96 @@
+import { Scrollable } from '@clowdy/components/Scrollable';
+import { Spinner } from '@clowdy/components/Spinner';
+import { Text } from '@clowdy/components/Text';
+import * as m from '@clowdy/i18n/messages';
+import { Github, Gitlab } from '@clowdy/icons/logo';
+import { isCiFinished } from '@clowdy/protocol';
+import { observer } from 'mobx-react-lite';
+
+import { CiFailure, CiRunSummary, JobBars, JobList } from '../ciRuns/CiRunDetails';
+import { failedJobs, orderedJobs } from '../ciRuns/ciRun';
+import { usePullRequestCi } from '../ciRuns/usePullRequestCi';
+import { pullRequestNumber } from './forgeWords';
+import styles from './PullRequestPreview.module.css';
+import { PullRequestStatus } from './PullRequestStatus';
+
+import type { GitPullRequestSummary, ProjectId } from '@clowdy/protocol';
+
+/**
+ * A pull request and its CI to read, for a card that shows on hover: what the row in Changes says, and under it the jobs. The CI is read only while this is mounted, and is the
+ * reading that the row and the popover show.
+ */
+export const PullRequestPreview = observer(function PullRequestPreview({
+    projectId,
+    pr,
+    provider,
+    stale,
+    note,
+}: {
+    projectId: ProjectId;
+    pr: GitPullRequestSummary;
+    /** `gitlab` for a merge request. */
+    provider?: 'gitlab';
+    stale?: boolean;
+    /** What else there is to know of the place it is shown at. */
+    note?: string;
+}) {
+    const { run, failed } = usePullRequestCi(projectId, pr.url);
+    const number = pullRequestNumber(pr.number, provider);
+    const Site = provider === 'gitlab' ? Gitlab : Github;
+    const jobs = orderedJobs(run?.jobs ?? []);
+    const hasNoChecks = run !== undefined && jobs.length === 0 && !isCiFinished(run.state);
+
+    return (
+        <>
+            <div className={styles.header} data-line={jobs.length === 0 || undefined}>
+                <Site size={14} className={styles.site} aria-hidden="true" />
+                <div className={styles.copy}>
+                    <Text variant="sm" weight="medium" className={styles.title}>
+                        {pr.title || number}
+                    </Text>
+                    <Text variant="xs" color="secondary" className={styles.metadata}>
+                        {number}
+                        <PullRequestStatus state={pr.state} />
+                        {run && !hasNoChecks && <CiRunSummary run={run} className={styles.summary} />}
+                    </Text>
+                    {(stale || (run && failed)) && (
+                        <Text variant="xs" color="secondary">
+                            {m.desktop_git_request_last_known_status()}
+                        </Text>
+                    )}
+                    {note && (
+                        <Text variant="xs" color="secondary">
+                            {note}
+                        </Text>
+                    )}
+                </div>
+            </div>
+            {jobs.length > 0 ? (
+                <>
+                    <JobBars jobs={jobs} />
+                    <Scrollable className={styles.jobs}>
+                        <JobList jobs={jobs} />
+                    </Scrollable>
+                    {run?.state === 'failed' && <CiFailure jobs={failedJobs(run)} brief />}
+                </>
+            ) : (
+                <Text variant="xs" color="secondary" className={styles.note}>
+                    {run ? (
+                        hasNoChecks ? (
+                            m.desktop_ci_no_checks()
+                        ) : (
+                            m.desktop_ci_no_jobs()
+                        )
+                    ) : failed ? (
+                        m.desktop_ci_read_failed()
+                    ) : (
+                        <>
+                            <Spinner className={styles.spinner} role="presentation" aria-label={undefined} />
+                            {m.desktop_ci_reading()}
+                        </>
+                    )}
+                </Text>
+            )}
+        </>
+    );
+});

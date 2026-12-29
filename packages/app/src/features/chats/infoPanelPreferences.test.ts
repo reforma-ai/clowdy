@@ -23,6 +23,7 @@ describe('info panel preferences', () => {
             INFO_PANEL_SECTIONS.filter(section => section !== 'lastRun').every(section => preferences.isShown(section))
         ).toBe(true);
         expect(INFO_PANEL_GROUPS.every(group => !preferences.isCollapsed(group))).toBe(true);
+        expect(preferences.showTaskOutputs).toBe(true);
     });
 
     it('normalizes partial or damaged order and visibility records', () => {
@@ -67,6 +68,7 @@ describe('info panel preferences', () => {
         preferences.setShown('commands', false);
         preferences.setShown('context', false);
         preferences.toggleCollapsed('changedFiles');
+        preferences.setShowTaskOutputs(false);
 
         const restored = new InfoPanelPreferences(storage);
         expect(restored.order.slice(0, 3)).toEqual(['tasks', 'workProgress', 'agents']);
@@ -74,6 +76,7 @@ describe('info panel preferences', () => {
         expect(restored.isShown('context')).toBe(false);
         expect(restored.isShown('tasks')).toBe(true);
         expect(restored.isCollapsed('changedFiles')).toBe(true);
+        expect(restored.showTaskOutputs).toBe(false);
 
         restored.reset();
         expect(restored.order).toEqual([...INFO_PANEL_BLOCKS]);
@@ -82,6 +85,7 @@ describe('info panel preferences', () => {
             INFO_PANEL_SECTIONS.filter(section => section !== 'lastRun').every(section => restored.isShown(section))
         ).toBe(true);
         expect(INFO_PANEL_GROUPS.every(group => !restored.isCollapsed(group))).toBe(true);
+        expect(new InfoPanelPreferences(storage).showTaskOutputs).toBe(true);
     });
 
     it('continues updating in memory if storage throws', () => {

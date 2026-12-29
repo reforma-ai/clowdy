@@ -1,0 +1,49 @@
+run acct-stream-d150-r1 input=click settleMs=4000 capability keyboard=true pointer=false last dispatch=7934.2 deadline=11934.2
+k phase    x    dispatch  send(sendCount) id result   pageReceipts(n)  visible
+1  sequential 0.1  0         3.1(1)  2    ok       1(1)  364
+2  sequential 0.15 749.8     750.8(1)  3    ok       1(2)  1105.9
+3  sequential 0.2  1652.5    1653.2(1)  4    ok       1(3)  2013.8
+4  sequential 0.25 2582.5    2583.6(1)  5    ok       1(4)  2947.4
+5  sequential 0.3  3537.2    3537.4(1)  6    ok       1(5)  3878.6
+6  sequential 0.35 4211.6    4212.6(1)  7    ok       1(6)  4564
+7  sequential 0.4  4911.2    4912.8(1)  8    ok       1(7)  5263.8
+8  sequential 0.45 5629      5630(1)  9    ok       1(8)  5980.9
+9  sequential 0.5  6310.6    6311.1(1)  10   ok       1(9)  6645.8
+10 sequential 0.55 7010.6    7010.9(1)  11   ok       1(10)  7338.2
+11 burst      0.6  7689      7689.6(1)  12   ok       1(11)  -
+12 burst      0.65 7749.9    8005.6(1)  13   ok       1(12)  -
+13 burst      0.7  7812.1    8319.5(1)  14   ok       1(13)  -
+14 burst      0.75 7872.9    8629.9(1)  15   ok       1(14)  -
+15 burst      0.8  7934.2    8941.1(1)  16   ok       1(15)  -
+summary: inputs=15 wireSends=15 sentMatched=15 pageReceived=15 pageEventsTotal=15 pageEventsUnmatched=0
+results: 2:ok 3:ok 4:ok 5:ok 6:ok 7:ok 8:ok 9:ok 10:ok 11:ok 12:ok 13:ok 14:ok 15:ok 16:ok
+
+run acct-legacy-d150-r1 input=click settleMs=4000 capability keyboard=false pointer=false last dispatch=9944.3 deadline=13944.3
+k phase    x    dispatch  send(sendCount) id result   pageReceipts(n)  visible
+1  sequential 0.1  0         1.7(1)  -    ok       1(1)  390.4
+2  sequential 0.15 774.7     1104(1)  -    ok       1(2)  1474.4
+3  sequential 0.2  2021.5    2176.4(1)  -    ok       1(3)  2567.7
+4  sequential 0.25 3135.9    3261(1)  -    ok       1(4)  3633.8
+5  sequential 0.3  4224      4345.3(1)  -    ok       1(5)  4734.5
+6  sequential 0.35 5066.2    5066.4(1)  -    ok       1(6)  5429.9
+7  sequential 0.4  5777.7    6131(1)  -    ok       1(7)  6516.3
+8  sequential 0.45 6879.5    7233.6(1)  -    ok       1(8)  7595.7
+9  sequential 0.5  7928.7    7928.9(1)  -    ok       1(9)  8296.2
+10 sequential 0.55 8659.9    8992.6(1)  -    ok       1(10)  9347.1
+11 burst      0.6  9699.6    10041.2(1)  -    ok       1(11)  -
+12 burst      0.65 9760.9    -(0)  -    -        0(-)  -
+13 burst      0.7  9821.9    -(0)  -    -        0(-)  -
+14 burst      0.75 9882.6    -(0)  -    -        0(-)  -
+15 burst      0.8  9944.3    -(0)  -    -        0(-)  -
+summary: inputs=15 wireSends=11 sentMatched=11 pageReceived=11 pageEventsTotal=11 pageEventsUnmatched=0
+results: http-result:ok http-result:ok http-result:ok http-result:ok http-result:ok http-result:ok http-result:ok http-result:ok http-result:ok http-result:ok http-result:ok
+
+run ptr-smoke-stream-d0-r1 input=pointer settleMs=2000 capability keyboard=true pointer=false last dispatch=16564 deadline=18564
+k phase    x    dispatch  send(sendCount) id result   pageReceipts(n)  visible
+1  sequential 0.1  0         -(0)  -    -        0(-)  -
+2  sequential 0.15 5386.3    -(0)  -    -        0(-)  -
+3  sequential 0.2  10935.9   -(0)  -    -        0(-)  -
+4  burst      0.25 16501.1   -(0)  -    -        0(-)  -
+5  burst      0.3  16564     -(0)  -    -        0(-)  -
+summary: inputs=5 wireSends=0 sentMatched=0 pageReceived=0 pageEventsTotal=0 pageEventsUnmatched=0
+results: 

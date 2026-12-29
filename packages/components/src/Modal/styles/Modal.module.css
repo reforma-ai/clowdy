@@ -220,6 +220,12 @@
 
 @layer components {
     .root[data-modal-drawer] {
+        --drawer-radius: calc(var(--modal-border-radius) * var(--squircle-radius-factor));
+        /* The close button stands this far from the edges around it. */
+        --drawer-close-inset: var(--spacing-8);
+        /* The handle stands above the window in this room. */
+        --drawer-handle-height: var(--spacing-20);
+
         position: relative !important;
         inset: auto !important;
         flex: 0 1 auto;
@@ -227,22 +233,24 @@
         min-width: 0 !important;
         max-width: 100% !important;
         height: auto !important;
-        max-height: calc(100% - var(--spacing-lg)) !important;
+        max-height: calc(100% - var(--drawer-handle-height) - env(safe-area-inset-top, 0px)) !important;
         margin: 0 !important;
         padding-bottom: env(safe-area-inset-bottom, 0px) !important;
-        border-bottom: 0 !important;
-        border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor))
-            calc(var(--radius-xl) * var(--squircle-radius-factor)) 0 0 !important;
-        overflow: clip !important;
+        border-width: 1px 0 0 !important;
+        border-radius: var(--drawer-radius) var(--drawer-radius) 0 0 !important;
+        /* The handle is outside, so a window that clips its content must not clip here. */
+        overflow: visible !important;
         translate: 0 var(--drawer-drag, 0px);
         transition: translate var(--transition-duration-fast) var(--ease);
     }
 
     .root.overlay[data-modal-drawer] {
-        height: calc(100% - var(--spacing-lg)) !important;
+        height: 100% !important;
     }
 
     .root[data-modal-drawer] > .data {
+        /* Content wider than the screen is cut or scrolls in its own place, and does not widen the rest. */
+        grid-template-columns: minmax(0, 1fr);
         height: auto !important;
         min-height: 0 !important;
         max-height: none !important;
@@ -250,6 +258,32 @@
         flex: 0 1 auto;
         overflow: auto !important;
         overscroll-behavior: contain;
+        border-radius: var(--drawer-radius) var(--drawer-radius) 0 0 !important;
+    }
+
+    .root[data-modal-drawer] > .title {
+        flex: none;
+        min-height: calc(var(--spacing-30) + 2 * var(--drawer-close-inset)) !important;
+    }
+
+    .root[data-modal-drawer] > .title .close {
+        margin-right: calc(var(--drawer-close-inset) - var(--modal-content-gap)) !important;
+    }
+
+    .root[data-modal-drawer] > .close {
+        top: calc(var(--drawer-close-inset) - 1px) !important;
+        right: var(--drawer-close-inset) !important;
+        /* Over a header the content keeps in place. */
+        z-index: 2 !important;
+    }
+
+    .root[data-modal-drawer] > .title ~ .data {
+        border-radius: 0 !important;
+    }
+
+    /* A heading of the content starts below the close button. A full drawer makes this room itself. */
+    .root[data-modal-drawer]:not(.overlay) > .close ~ .data {
+        margin-top: var(--spacing-16);
         border-radius: 0 !important;
     }
 
@@ -262,42 +296,46 @@
         flex: 1;
     }
 
-    .grab {
+    /* On the page behind, so the window keeps its own edges. */
+    .handle {
+        position: absolute;
+        inset: auto 0 100%;
+        z-index: 2;
         display: flex;
         align-items: center;
         justify-content: center;
-        flex: none;
-        width: 100%;
-        height: var(--spacing-24);
+        height: var(--drawer-handle-height);
+        padding: 0;
         border: 0;
+        outline: none;
         background: transparent;
         touch-action: none;
         cursor: grab;
     }
 
-    .grab::before {
+    /* The bar */
+    .handle::before {
         content: '';
-        width: var(--spacing-32);
+        width: var(--spacing-36);
         height: var(--spacing-4);
         border-radius: var(--radius-full);
-        background: var(--color-secondary-muted-text);
-        opacity: var(--opacity-disabled);
+        background: var(--color-white);
+        opacity: 0.7;
     }
 
-    .grab:focus-visible {
+    /* The finger gets the empty edge of the window too, down to the close button. */
+    .handle::after {
+        content: '';
+        position: absolute;
+        inset: 0 0 calc(1px - var(--drawer-close-inset));
+    }
+
+    .handle:focus-visible::before {
         @ruleset focus-ring;
     }
 
-    .root[data-modal-drawer] > .close {
-        top: var(--spacing-24) !important;
-    }
-
-    /* A full drawer has no title of the modal's own: the close button has a row with the handle, over whatever the content starts with. */
-    .root.overlay[data-modal-drawer] > .grab {
-        height: var(--spacing-44);
-    }
-
-    .root.overlay[data-modal-drawer] > .close {
-        top: var(--spacing-8) !important;
+    /* No bar: it cannot be pulled down now. */
+    .handle:disabled::before {
+        visibility: hidden;
     }
 }

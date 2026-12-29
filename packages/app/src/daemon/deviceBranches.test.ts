@@ -32,11 +32,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         4,
         'This computer keeps its unlabelled sidebar group and stays visible while other devices are paused.',
     ],
-    'features/agents/ChatFolder.tsx': [1, 'Worktree names on another device are kept by its Space in the account.'],
-    'features/agents/DraftChat.tsx': [
-        2,
-        'The device select is hidden when this computer is the only choice. Worktree names on another device are kept by its Space in the account.',
-    ],
+    'features/agents/DraftChat.tsx': [1, 'The device select is hidden when this computer is the only choice.'],
     'features/agents/DraftMachineSelect.tsx': [
         3,
         'Other devices can be off limits to the agent, this computer cannot. The chip marks another device.',
@@ -45,10 +41,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         4,
         'Other devices can be off limits to the agent; those that are offline are listed by the account. A chat names its device, except this computer.',
     ],
-    'features/agents/WorktreeCardHeader.tsx': [
-        2,
-        'Worktree names on another device are kept by its Space in the account. A card without a device is of this computer.',
-    ],
+    'features/agents/WorktreeCardHeader.tsx': [1, 'A card without a device is of this computer.'],
     'features/agents/draftDeviceTarget.ts': [1, 'A missing folder is placed by the person on this computer.'],
     'features/agents/hiddenFoldersView.ts': [7, 'This computer comes first and has no header.'],
     'features/agents/syncingDevices.ts': [5, 'This computer comes first, and the title band names only the others.'],
@@ -93,16 +86,16 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     ],
     'features/spaceFolders/spacePlacement.tsx': [2, 'Folders are placed at start on this computer only.'],
     'features/tasks/commands.ts': [1, 'A Space on another device may have to be opened there first.'],
-    'root.ts': [2, "Opens the connection to this computer's daemon and to the others."],
+    'root.ts': [1, "Opens the connection to this computer's daemon and to the others."],
     'shared/homeFolder.ts': [1, 'The home folder known before the first answer is the one of this computer.'],
-    'shell/DeviceStatusPill.tsx': [
+    'shell/deviceStatusLabel.ts': [
         2,
         'Names the other devices that are connecting; this computer out of reach has a message of its own.',
     ],
     'stores/ActivityStore.ts': [18, 'Whose notifications and read marks a call without a device means.'],
     'stores/RootStore.ts': [
-        96,
-        'Starts, reads and closes the session of this computer, and gives the default device where nothing was chosen.',
+        97,
+        'Starts, reads and closes the session of this computer, keeps it from opening a second time through its account, and gives the default device where nothing was chosen.',
     ],
     'stores/UiStore.ts': [
         9,

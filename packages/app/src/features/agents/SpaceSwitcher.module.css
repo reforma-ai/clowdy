@@ -60,11 +60,40 @@
     --clowdy-button-transform-pressed: none;
 }
 
+.glyph {
+    position: relative;
+    display: inline-flex;
+}
+
+/* A row over the list of chats, as wide as the list. */
+.touch {
+    flex: none;
+    padding: var(--spacing-md) var(--spacing-md) 0;
+}
+
+.groupDivider {
+    flex: none;
+    align-self: center;
+    background: var(--color-secondary-muted-border);
+}
+
+.tabs .groupDivider {
+    width: 1px;
+    height: var(--spacing-18);
+    margin-inline: var(--spacing-4);
+}
+
+.rail .groupDivider {
+    width: var(--spacing-24);
+    height: 1px;
+    margin-block: calc(var(--spacing-xs) - var(--spacing-lg));
+}
+
 .activity {
     position: absolute;
     display: flex;
-    top: calc(50% - 10px);
-    right: calc(50% - 12px);
+    top: calc(50% - var(--spacing-10));
+    right: calc(50% - var(--spacing-12));
 }
 
 .popover {

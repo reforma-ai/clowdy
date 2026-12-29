@@ -332,7 +332,16 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             async ({ tx, actor, body }) => {
                 if (typeof body.teamId === 'string') await store.assertTeamAdmin(tx, actor, body.teamId);
                 const input = parseJson(body, issueInvitationSchema);
-                return invitations.issue(tx, actor, input as BackendInvitationInput);
+                const invitation = await invitations.issue(tx, actor, input as BackendInvitationInput);
+                if (!publicAccounts || !publicAuth?.config.publicOrigin || !invitation.inviteeEmail) return invitation;
+                const locale = actor.kind === 'client' ? await store.preferredLocale(tx, actor.userId) : undefined;
+                const deliver = await publicAccounts.prepareInvitationDelivery(
+                    tx,
+                    publicAuth.config.publicOrigin,
+                    invitation,
+                    locale
+                );
+                return new AfterBackendCommit(deliver);
             },
         ],
         [

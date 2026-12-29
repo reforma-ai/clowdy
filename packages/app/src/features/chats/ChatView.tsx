@@ -6,6 +6,7 @@ import { useCallback, useMemo, useRef, useState } from 'react';
 import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openQuestion, type StreamEditing, type StreamMessageActions, type StreamViewHandle } from '../../stream';
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
+import { CiRuns } from '../ciRuns/CiRuns';
 import { startSideChat } from '../sideChats/startSideChat';
 import { useSidePanel } from '../sidePanel/useSidePanel';
 import { restoreAttachmentReferences } from './attachmentReferences';
@@ -256,7 +257,12 @@ export function ChatView({
                     forkedFrom={origin}
                     emptyState={<ChatGreeting className={styles.empty} />}
                     errorAction={errorAction}
-                    afterBlocks={<LastRunBanner chat={chat} run={run} stream={stream} />}
+                    afterBlocks={
+                        <>
+                            <CiRuns chat={chat} run={run} writable={writable} />
+                            <LastRunBanner chat={chat} run={run} stream={stream} />
+                        </>
+                    }
                     ownAnswer={
                         asked && {
                             questionId: asked.questionId,

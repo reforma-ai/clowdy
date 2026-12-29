@@ -1,4 +1,5 @@
 import type { GlobalPermissionPresetId } from './agents';
+import type { CiEndState } from './ciRuns';
 import type { MessageDescriptor } from './messages';
 
 /**
@@ -39,12 +40,10 @@ export interface AutopilotReviewPolicy {
 }
 
 export interface AutopilotTriagePolicy {
-    /** Poll and fix CI failures, merge conflicts, and review comments on linked open PRs. */
+    /** Poll and fix merge conflicts and review comments on linked open PRs. Their checks are followed whether this is on or not (`ChatCiRun`). */
     enabled: boolean;
     /** Resolve merge conflicts on linked PRs. */
     conflicts?: boolean;
-    /** Fix failing CI checks on linked PRs. */
-    ci?: boolean;
     /** Address PR review comments left by bots. */
     bots?: boolean;
     /** Address PR review comments left by human reviewers. */
@@ -60,7 +59,6 @@ export interface AutopilotTriagePolicy {
 export interface ResolvedAutopilotTriage {
     enabled: boolean;
     conflicts: boolean;
-    ci: boolean;
     bots: boolean;
     humans: boolean;
     comments: AutopilotTriageComments;
@@ -69,20 +67,16 @@ export interface ResolvedAutopilotTriage {
 }
 
 export function resolveAutopilotTriage(triage: AutopilotTriagePolicy): ResolvedAutopilotTriage {
+    // A policy of an older version may name `ci` alone, which is no triage any more: it must not read as one that names nothing and wants it all.
     const hasGranular =
-        triage.conflicts !== undefined ||
-        triage.ci !== undefined ||
-        triage.bots !== undefined ||
-        triage.humans !== undefined;
+        triage.conflicts !== undefined || triage.bots !== undefined || triage.humans !== undefined || 'ci' in triage;
     if (hasGranular) {
         const conflicts = Boolean(triage.conflicts);
-        const ci = Boolean(triage.ci);
         const bots = Boolean(triage.bots);
         const humans = Boolean(triage.humans);
         return {
-            enabled: conflicts || ci || bots || humans,
+            enabled: conflicts || bots || humans,
             conflicts,
-            ci,
             bots,
             humans,
             comments: humans ? 'all' : 'bots',
@@ -95,7 +89,6 @@ export function resolveAutopilotTriage(triage: AutopilotTriagePolicy): ResolvedA
     return {
         enabled: triage.enabled,
         conflicts: triage.enabled,
-        ci: triage.enabled,
         bots,
         humans,
         comments: humans ? 'all' : 'bots',
@@ -150,7 +143,6 @@ function disabledTriage(): ResolvedAutopilotTriage {
     return {
         enabled: false,
         conflicts: false,
-        ci: false,
         bots: false,
         humans: false,
         comments: 'bots',
@@ -217,7 +209,6 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
             mode === policy.delivery.mode &&
             !policy.delivery.triage.enabled &&
             !policy.delivery.triage.conflicts &&
-            !policy.delivery.triage.ci &&
             !policy.delivery.triage.bots &&
             !policy.delivery.triage.humans &&
             !policy.delivery.triage.autoReply &&
@@ -236,7 +227,6 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
             !policy.delivery.triage.mergeWhenReady &&
             policy.delivery.triage.enabled === triage.enabled &&
             policy.delivery.triage.conflicts === triage.conflicts &&
-            policy.delivery.triage.ci === triage.ci &&
             policy.delivery.triage.bots === triage.bots &&
             policy.delivery.triage.humans === triage.humans;
         return unchanged
@@ -250,7 +240,6 @@ export function clampAutopilotPolicyForLevel(policy: AutopilotPolicy): Autopilot
     const unchanged =
         policy.delivery.triage.enabled === resolved.enabled &&
         policy.delivery.triage.conflicts === resolved.conflicts &&
-        policy.delivery.triage.ci === resolved.ci &&
         policy.delivery.triage.bots === resolved.bots &&
         policy.delivery.triage.humans === resolved.humans;
     return unchanged ? policy : { ...policy, delivery: { mode: policy.delivery.mode, triage: resolved } };
@@ -288,7 +277,6 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
                 triage: {
                     enabled: true,
                     conflicts: true,
-                    ci: true,
                     bots: true,
                     humans: true,
                     comments: 'all',
@@ -313,7 +301,6 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
                 triage: {
                     enabled: true,
                     conflicts: true,
-                    ci: true,
                     bots: true,
                     humans: false,
                     comments: 'bots',
@@ -337,7 +324,6 @@ export function defaultAutopilotPolicy(level: AutopilotLevel = 'off'): Autopilot
             triage: {
                 enabled: false,
                 conflicts: false,
-                ci: false,
                 bots: false,
                 humans: false,
                 comments: 'bots',
@@ -457,7 +443,6 @@ export function normalizeAutopilotPolicy(policy: AutopilotPolicy | undefined): A
         clamped.tests === policy.tests &&
         clamped.delivery.mode === policy.delivery.mode &&
         clamped.delivery.triage.conflicts === policy.delivery.triage.conflicts &&
-        clamped.delivery.triage.ci === policy.delivery.triage.ci &&
         clamped.delivery.triage.bots === policy.delivery.triage.bots &&
         clamped.delivery.triage.humans === policy.delivery.triage.humans &&
         clamped.delivery.triage.enabled === policy.delivery.triage.enabled &&
@@ -1013,14 +998,16 @@ export interface ThreadNotice {
  * Where a message came from when the person did not write it. `thread` is a message another thread of the same tree sent (`clowdy thread tell`, or the
  * first message a parent gave when it started the thread); `threadNotice` is what a parent is told when threads below it stop, one entry per thread;
  * `autopilot` is the daemon's own nudge to an orchestrator that stopped with its tasks still open; `workflow` is what the chat that started a workflow run is
- * told, once, when the run ends (`runId` and the workflow's `name`, so the line can be drawn without the run).
+ * told, once, when the run ends (`runId` and the workflow's `name`, so the line can be drawn without the run); `ci` is what a chat is told when CI it follows ends
+ * (`ChatCiRun`).
  */
 export type MessageSource =
     | { kind: 'thread'; chatId: ChatId; title: string }
     | { kind: 'chat'; chatId: ChatId; title: string }
     | { kind: 'threadNotice'; threads: ThreadNotice[] }
     | { kind: 'autopilot' }
-    | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState };
+    | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState }
+    | { kind: 'ci'; title: string; url: string; state: CiEndState };
 
 /** How a message written while the orchestrator works reaches it: `steer` hands it to the turn in flight when the agent can take one, `queue` waits for the next turn. */
 export type QueuedMessageMode = 'steer' | 'queue';
@@ -1096,6 +1083,9 @@ export const MAX_TASK_REFERENCES = 50;
 /** How long the path of one reference is, at most. */
 export const MAX_TASK_REFERENCE_PATH = 1000;
 
+/** Folder ID stored for a shared task output added as a bare relative path. */
+export const DEFAULT_TASK_REFERENCE_FOLDER_ID = 'default';
+
 /** How long a URL output or its title is, at most. */
 export const MAX_TASK_OUTPUT_URL = 2048;
 export const MAX_TASK_OUTPUT_TITLE = 200;
@@ -1137,7 +1127,7 @@ export type TaskReference =
 
 export type TaskOutput = TaskReference;
 
-/** How many outputs one chat holds, those of its threads included. */
+/** How many outputs one chat holds, those of its threads included. Generated images are counted apart, so they never keep a file or a link out: of those the newest ones are listed, as many. */
 export const MAX_CHAT_OUTPUTS = 100;
 
 /**
@@ -1155,6 +1145,23 @@ export interface ChatOutput {
     /** The thread's title when the list was read; absent when the thread is gone. */
     sourceTitle?: string;
     createdAt: number;
+}
+
+/**
+ * An image an agent of a chat generated, with its own image tool or through `image_generate`. The bytes stay with the stream item that made it (`ROUTES.toolImage`). It is listed beside the
+ * chat's other outputs (`GET .../outputs` answers `{ outputs, images }`; a daemon that does not know images leaves `images` out) and is removed by its `id` in the same way.
+ */
+export interface ChatImageOutput extends Omit<ChatOutput, 'output'> {
+    image: {
+        runId: RunId;
+        itemId: string;
+        imageId: string;
+        mimeType: ToolImageMime;
+        /** What was asked for, shortened to one line of at most `MAX_TASK_OUTPUT_TITLE` characters. */
+        title: string;
+    };
+    /** The copy in a folder of the space, when the agent saved one. */
+    file?: { folderId: FolderId; path: string };
 }
 
 /**
@@ -1549,6 +1556,8 @@ export interface Run {
     worktree?: RunWorktree;
     /** Final report on success, error message on failure. */
     result?: string;
+    /** A sub-agent's `result` that a snapshot read with `omitResults` left out: `GET /v1/runs/:id/child-results` of its parent has it. */
+    hasResult?: boolean;
     error?: string;
     errorMessage?: MessageDescriptor;
     /**
@@ -1795,6 +1804,13 @@ export interface QuestionOption {
     consequence?: string;
     /** True when the agent recommends this option (supports multiple on multi-select). */
     recommended?: boolean;
+    /** What the option would look like: a Markdown text (ASCII art, code) or an HTML fragment, told apart by `isHtmlPreview`. */
+    preview?: string;
+}
+
+/** An option's preview is an HTML fragment when it starts with a tag; anything else is Markdown. */
+export function isHtmlPreview(preview: string): boolean {
+    return /^\s*<(?:!--|!doctype\b|[a-z][a-z0-9-]*[\s/>])/i.test(preview);
 }
 
 export interface QuestionEntry {
@@ -2130,4 +2146,23 @@ export interface ProjectUiOrderInput {
     worktreeCreations: Record<string, { time: number; chatId: ChatId }>;
     worktreeMoves: string[];
     chatOrder: ChatId[];
+}
+
+/** One worktree's display name and its known path aliases. An empty name records a clear. */
+export interface WorktreeName {
+    keys: string[];
+    name: string;
+    /** Revision of the last explicit rename or clear. */
+    editedRevision?: number;
+}
+
+/** Per-actor worktree names for one project. */
+export interface WorktreeNamesDocument {
+    names: WorktreeName[];
+    revision: number;
+}
+
+/** Omit a name to extend existing aliases. An empty name clears the saved name. */
+export interface WorktreeNamesUpdate {
+    names: { keys: string[]; name?: string }[];
 }

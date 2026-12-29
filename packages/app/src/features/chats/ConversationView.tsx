@@ -285,7 +285,8 @@ export function ConversationView({
 
     return (
         <ConversationPromptJumpContext value={promptJump}>
-            <div className={styles.page}>
+            {/* The stream keeps itself clear of the box; the states in its place (loading, failed) centre in what the box leaves free. */}
+            <div className={styles.page} style={streamMounted ? undefined : { paddingBottom: composerInset }}>
                 {top}
 
                 {stream?.status === 'failed' && (

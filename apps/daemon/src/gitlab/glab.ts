@@ -264,6 +264,20 @@ export class Glab {
         return this.#api(glab, host, args, timeoutMs);
     }
 
+    /** `glab api` for a path that answers with text, such as the log of a job; nothing when GitLab gave none. */
+    async text(host: string, args: string[], maxChars: number): Promise<string | undefined> {
+        const glab = await this.find();
+
+        if (glab === undefined) throw unavailable('Install GitLab CLI and sign in');
+
+        const run = await this.run(glab, ['api', '--hostname', host, ...args], API_TIMEOUT_MS, maxChars);
+        const failed = unanswered(run);
+
+        if (failed) throw failed;
+
+        return run.code === 0 ? run.stdout : undefined;
+    }
+
     async #api(glab: string, host: string, args: string[], timeoutMs: number): Promise<ApiAnswer> {
         const run = await this.run(glab, ['api', '--hostname', host, ...args], timeoutMs, API_MAX_CHARS);
         const failed = unanswered(run);

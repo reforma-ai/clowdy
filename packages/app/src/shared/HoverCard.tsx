@@ -18,11 +18,17 @@ const CLOSE_DELAY_MS = 200;
 export function HoverCard({
     rowSelector,
     placement = 'left',
+    wide = false,
+    closeOnPress = false,
     children,
 }: {
     /** What the row is, as a selector the row matches (`[data-server-row]`). */
     rowSelector: string;
-    placement?: 'top' | 'left';
+    placement?: 'top' | 'left' | 'right';
+    /** A card with a head and rows under it, as wide as the one of the work progress. */
+    wide?: boolean;
+    /** A press on the row leads away, so it puts the card away, or keeps it from opening. */
+    closeOnPress?: boolean;
     children: ReactNode;
 }) {
     const anchor = useRef<HTMLSpanElement>(null);
@@ -51,7 +57,10 @@ export function HoverCard({
         if (!element) return;
 
         const cancel = () => clearTimeout(timer.current);
-        const show = () => {
+        // The focus of a press opens nothing: the press is for the row, and a finger has no way to put the card away.
+        const show = (event: FocusEvent) => {
+            if (!(event.target as Element).matches(':focus-visible')) return;
+
             cancel();
             setOpen(true);
         };
@@ -65,7 +74,9 @@ export function HoverCard({
                 }
             }, CLOSE_DELAY_MS);
         };
-        const enter = () => {
+        const enter = (event: PointerEvent) => {
+            if (event.pointerType === 'touch') return;
+
             hovered.current = true;
             cancel();
             timer.current = setTimeout(() => setOpen(true), OPEN_DELAY_MS);
@@ -83,11 +94,17 @@ export function HoverCard({
             setOpen(false);
         };
 
+        const press = () => {
+            cancel();
+            setOpen(false);
+        };
+
         element.addEventListener('pointerenter', enter);
         element.addEventListener('pointerleave', leave);
         element.addEventListener('focusin', show);
         element.addEventListener('focusout', hide);
         element.addEventListener('keydown', keydown);
+        if (closeOnPress) element.addEventListener('click', press);
 
         return () => {
             cancel();
@@ -96,8 +113,9 @@ export function HoverCard({
             element.removeEventListener('focusin', show);
             element.removeEventListener('focusout', hide);
             element.removeEventListener('keydown', keydown);
+            element.removeEventListener('click', press);
         };
-    }, []);
+    }, [closeOnPress]);
 
     useEffect(() => {
         const element = target.current;
@@ -122,6 +140,7 @@ export function HoverCard({
                         id={id}
                         role="tooltip"
                         className={styles.card}
+                        data-wide={wide || undefined}
                         onPointerEnter={() => {
                             hovered.current = true;
                             clearTimeout(timer.current);

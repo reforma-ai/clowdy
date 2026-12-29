@@ -1,7 +1,9 @@
 import {
+    applyWorktreeNames,
     chatIdFromComposerDraftKey,
     chatIdFromReadTargetKey,
     isValidComposerDraftKey,
+    MAX_WORKTREE_NAMES_BYTES,
     syncedComposerDocHasContent,
     syncedComposerDocText,
 } from '@clowdy/protocol';
@@ -37,6 +39,9 @@ import type {
     SyncedNewChatDraft,
     SyncedNewChatDraftInput,
     SyncedReplyMessage,
+    WorktreeName,
+    WorktreeNamesDocument,
+    WorktreeNamesUpdate,
 } from '@clowdy/protocol';
 import type { Store } from '../store';
 
@@ -712,6 +717,56 @@ export function upsertProjectUiOrder(
         );
 
         return uiOrder;
+    });
+}
+
+export function getWorktreeNames(db: Database, projectId: string, actor: ActorContext): WorktreeNamesDocument {
+    const row = db
+        .query<{ names: string; revision: number }, [string, string]>(
+            'SELECT names, revision FROM project_worktree_names WHERE project_id = ? AND actor_key = ?'
+        )
+        .get(projectId, actorKey(actor));
+    return row
+        ? { names: JSON.parse(row.names) as WorktreeName[], revision: row.revision }
+        : { names: [], revision: 0 };
+}
+
+export function upsertWorktreeNames(
+    store: Store,
+    projectId: string,
+    update: WorktreeNamesUpdate,
+    actor: ActorContext
+): WorktreeNamesDocument {
+    return store.tx(() => {
+        assertProjectAccess(actor, projectId);
+        requireProject(store, projectId);
+
+        const current = getWorktreeNames(store.db, projectId, actor);
+        const revision = current.revision + 1;
+        const names = applyWorktreeNames(current.names, update, revision);
+        if (names.length === current.names.length && names.every((name, index) => name === current.names[index])) {
+            return current;
+        }
+        const json = JSON.stringify(names);
+        if (Buffer.byteLength(json) > MAX_WORKTREE_NAMES_BYTES) throw invalid('Too many saved worktree names');
+
+        const key = actorKey(actor);
+        store.db
+            .query(`
+                INSERT INTO project_worktree_names (project_id, actor_key, names, revision)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(project_id, actor_key) DO UPDATE SET names = excluded.names, revision = excluded.revision
+            `)
+            .run(projectId, key, json, revision);
+
+        const worktreeNames: WorktreeNamesDocument = { names, revision };
+        store.emit(
+            projectId,
+            { type: 'worktreeNames.upserted', worktreeNames },
+            `worktreeNames:${projectId}:${key}`,
+            actorChatOwner(actor)
+        );
+        return worktreeNames;
     });
 }
 

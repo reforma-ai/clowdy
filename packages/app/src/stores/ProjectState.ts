@@ -39,6 +39,9 @@ export const UNRESOLVED_KEYS_LIMIT = 500;
 /** The most keys `ProjectState.taskOfKey` reads from the daemon at once: a long chat full of keys must not flood the daemon or hold up the window's own requests, so the rest wait their turn. */
 export const KEY_READS_AT_ONCE = 4;
 
+/** How long after a failed read the cards ask for the reports of sub-agents again. */
+export const CHILD_RESULTS_RETRY_MS = 5000;
+
 const chatLinkKey = (link: ChatTaskLink) => `${link.chatId}:${link.taskId}`;
 const runLinkKey = (link: RunTaskLink) => `${link.runId}:${link.taskId}:${link.relation}`;
 
@@ -124,8 +127,16 @@ export class ProjectState implements TaskHost {
     chatPullRequestsRevisions = new Map<ChatId, number>();
     /** Bumped on `chat.outputs.changed` events, by top-level chat, so the Info panel reads its outputs again. */
     chatOutputsRevisions = new Map<ChatId, number>();
-    /** Counts the snapshots: after one, what chats hold beside them (pull requests, outputs) is read again. */
+    /** Bumped on `chat.ci.changed` events, by top-level chat, so the conversation reads the CI it follows again. */
+    chatCiRevisions = new Map<ChatId, number>();
+    /** Counts the snapshots: after one, what chats hold beside them (pull requests, outputs, CI, sub-agents' reports) is read again. */
     chatExtrasReload = 0;
+    /** The reports of sub-agents whose run says only that it has one (`Run.hasResult`), by run. A card of an open chat asks for them (`readChildResults`). */
+    childResults = new Map<RunId, string>();
+    /** The runs whose sub-agents' reports were asked for, with the snapshot that was held then. Plain. */
+    readonly #childResultsRead = new Map<RunId, number>();
+    /** Counts the failed reads of `childResults` that are worth another try: the cards on the screen ask again when it changes. */
+    childResultsRetry = 0;
     /**
      * The archived tasks this window has read or seen archived, by id, in memory only: the snapshot leaves the archive out, and a mention, a dependency or the history
      * names an archived task by its id or its key. The ones read longest ago are let go past `ARCHIVED_MEMORY_LIMIT`, and a task that is restored or deleted is dropped
@@ -183,6 +194,8 @@ export class ProjectState implements TaskHost {
             eventsRevisions: observableShallow,
             chatPullRequestsRevisions: observableShallow,
             chatOutputsRevisions: observableShallow,
+            chatCiRevisions: observableShallow,
+            childResults: observableShallow,
             backendExtras: observableShallow,
             source: observableRef,
             archivedKnown: observableShallow,
@@ -203,10 +216,10 @@ export class ProjectState implements TaskHost {
         if (this.status !== 'ready') this.status = 'loading';
 
         try {
-            const snapshot = await this.transport.getProjectSnapshot(
-                this.id,
-                this.source ? { omitTasks: true } : undefined
-            );
+            const snapshot = await this.transport.getProjectSnapshot(this.id, {
+                omitResults: true,
+                ...(this.source && { omitTasks: true }),
+            });
 
             // A newer load took over while this one was in flight.
             if (loadId === this.#loadId) this.applySnapshot(snapshot);
@@ -223,6 +236,24 @@ export class ProjectState implements TaskHost {
             }
 
             return false;
+        }
+    }
+
+    /** Reads what the sub-agents of a run reported, once per snapshot however many cards ask. A read that a lost connection ended is asked again by the cards on the screen. */
+    async readChildResults(parentRunId: RunId): Promise<void> {
+        const reload = this.chatExtrasReload;
+        if (this.#childResultsRead.get(parentRunId) === reload) return;
+        this.#childResultsRead.set(parentRunId, reload);
+        try {
+            const results = await this.transport.getChildResults(parentRunId);
+            runInAction(() => {
+                for (const [runId, result] of Object.entries(results)) this.childResults.set(runId, result);
+            });
+        } catch (error) {
+            if (this.#childResultsRead.get(parentRunId) !== reload) return;
+            this.#childResultsRead.delete(parentRunId);
+            const refused = error instanceof TransportError && error.status !== undefined && error.status < 500;
+            if (!refused) setTimeout(() => runInAction(() => this.childResultsRetry++), CHILD_RESULTS_RETRY_MS);
         }
     }
 
@@ -336,6 +367,7 @@ export class ProjectState implements TaskHost {
                 this.chats.delete(data.chatId);
                 this.chatPullRequestsRevisions.delete(data.chatId);
                 this.chatOutputsRevisions.delete(data.chatId);
+                this.chatCiRevisions.delete(data.chatId);
                 gone.forEach(runId => this.runs.delete(runId));
 
                 for (const [key, link] of this.chatTaskLinks)
@@ -398,6 +430,9 @@ export class ProjectState implements TaskHost {
             case 'chat.outputs.changed':
                 this.chatOutputsRevisions.set(data.chatId, (this.chatOutputsRevisions.get(data.chatId) ?? 0) + 1);
                 break;
+            case 'chat.ci.changed':
+                this.chatCiRevisions.set(data.chatId, (this.chatCiRevisions.get(data.chatId) ?? 0) + 1);
+                break;
             case 'run.upserted':
                 this.runs.set(data.run.id, data.run);
                 break;
@@ -440,6 +475,7 @@ export class ProjectState implements TaskHost {
             case 'newChatDraft.upserted':
             case 'newChatDraft.deleted':
             case 'projectOrder.upserted':
+            case 'worktreeNames.upserted':
             case 'notice':
                 break;
         }
@@ -858,6 +894,10 @@ export class ProjectState implements TaskHost {
 
     chatOutputsRevision(chatId: ChatId): number {
         return this.chatExtrasReload + (this.chatOutputsRevisions.get(chatId) ?? 0);
+    }
+
+    chatCiRevision(chatId: ChatId): number {
+        return this.chatExtrasReload + (this.chatCiRevisions.get(chatId) ?? 0);
     }
 
     // The links of a task the map does not hold (an archived one, whose links the daemon keeps) are ignored by the four lists below and by `linksOfRun`.

@@ -7,14 +7,14 @@ import { openQuickSearch, QUICK_SEARCH_COMMAND } from '../features/quickSearch';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
 
-/** Opens the quick search palette from the title band. It stays in its place, but unavailable, while Settings is over the project's screen, so the band does not shift. */
-export const SearchButton = observer(function SearchButton() {
+/** Opens the quick search palette and keeps its place while Settings is open. */
+export const SearchButton = observer(function SearchButton({ size = 'sm' }: { size?: 'sm' | 'md' }) {
     const root = useRootStore();
 
     return (
         <Button
             variant="filling"
-            size="sm"
+            size={size}
             iconOnly
             aria-label={m.desktop_settings_copy_search()}
             tooltip={commandTooltip('Search', QUICK_SEARCH_COMMAND) ?? 'Search'}

@@ -5,7 +5,7 @@ import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as localizedMessages from '@clowdy/i18n/messages';
-import { AttentionCircle } from '@clowdy/icons/14';
+import { AttentionCircle, Trash } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { useState } from 'react';
 
@@ -125,7 +125,7 @@ export async function openDeleteBranch(
                 onConfirm: () => {
                     const progress = toast.progress({
                         title: localizedMessages.desktop_settings_branch_delete_pending({ branch: display }),
-                        total: 1,
+                        icon: Trash,
                         initialValue: null,
                         format: () =>
                             choice.origin && preview.localCommit

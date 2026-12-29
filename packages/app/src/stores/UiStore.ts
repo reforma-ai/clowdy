@@ -49,7 +49,6 @@ export const SETTINGS_PAGES = [
     'chat',
     'dictation',
     'notifications',
-    'system-access',
     'files',
     'browser',
     'computer-use',
@@ -63,6 +62,7 @@ export const SETTINGS_PAGES = [
     'skills',
     'memory',
     'mcp',
+    'security',
     'about',
 ] as const;
 
@@ -449,6 +449,7 @@ export interface ProjectWindow {
     readonly compactPanel: SidePanelState;
     hasPanelTab: (tab: SidePanelTab) => boolean;
     setChatListOpen: (open: boolean) => void;
+    renameSavedDevices: (ui: ProjectUi) => void;
 }
 
 const WIDE_WINDOW: ProjectWindow = {
@@ -457,6 +458,7 @@ const WIDE_WINDOW: ProjectWindow = {
     compactPanel: { open: false, tab: 'info', expandedTabs: {} },
     hasPanelTab: () => true,
     setChatListOpen: () => {},
+    renameSavedDevices: () => {},
 };
 
 /** What a project's window shows, remembered per project. The `open*` actions are how one place links to another. */
@@ -878,7 +880,7 @@ export class ProjectUi {
         const openIdBefore = this.draft ? this.draftId : null;
         this.newChatDrafts.reconcileRemoteSnapshot(daemonId, daemonProjectId, remoteDrafts);
         if (openIdBefore && !this.newChatDrafts.get(openIdBefore)) {
-            this.openDraft([], this.draftFolderId, this.draftWorkspace, null, this.draftDaemonId);
+            this.settleOnDraft(this.draftFolderId, this.draftWorkspace, this.draftDaemonId);
             return;
         }
         if (this.draft && this.draftId) this.#syncOpenDraftHeader(this.draftId);
@@ -888,7 +890,7 @@ export class ProjectUi {
     applyRemoteNewChatDraftDelete(draftId: string, daemonId?: string, daemonProjectId?: ProjectId): boolean {
         const deleted = this.newChatDrafts.applyRemoteDelete(draftId, daemonId, daemonProjectId);
         if (deleted && this.draft && this.draftId === draftId) {
-            this.openDraft([], this.draftFolderId, this.draftWorkspace, null, this.draftDaemonId);
+            this.settleOnDraft(this.draftFolderId, this.draftWorkspace, this.draftDaemonId);
         }
         return deleted;
     }
@@ -1206,6 +1208,7 @@ export class ProjectUi {
         this.draftEngine = saved ? (saved.engine ?? null) : draftEngine;
         // The row was the answer for the choice that was on show; the page asks again for the one it is given.
         this.draftWorkspaceRow = null;
+        this.#window.renameSavedDevices(this);
         if (changed) this.showChat();
     }
 
@@ -1247,7 +1250,7 @@ export class ProjectUi {
         engine: string | null = null,
         daemonId: string | null = this.#defaultDaemonId() ?? null
     ): void {
-        this.#showDraft(
+        this.#setDraft(
             this.newChatDrafts.createOrOpen(folderId, workspace, daemonId ?? undefined).id,
             folderId,
             workspace,
@@ -1255,6 +1258,20 @@ export class ProjectUi {
             attach,
             daemonId
         );
+        this.showChat();
+    }
+
+    /**
+     * Puts a new-chat draft in the chat's place when there is nothing else to have there: a Space that is shown for the first time, or an open draft that was removed elsewhere.
+     * Nobody asked for the chat, so what is on screen (a phone's list of chats, a panel over the chat) stays.
+     */
+    settleOnDraft(
+        folderId: FolderId | null,
+        workspace: ChatWorkspaceChoice | null,
+        daemonId: string | null = this.#defaultDaemonId() ?? null
+    ): void {
+        const { id } = this.newChatDrafts.createOrOpen(folderId, workspace, daemonId ?? undefined);
+        this.#setDraft(id, folderId, workspace, null, [], daemonId);
     }
 
     /**
@@ -1283,10 +1300,11 @@ export class ProjectUi {
     openDraftId(id: string): void {
         const item = this.newChatDrafts.get(id);
         if (!item) return;
-        this.#showDraft(id, item.folderId, item.workspace, null, [], item.daemonId ?? null);
+        this.#setDraft(id, item.folderId, item.workspace, null, [], item.daemonId ?? null);
+        this.showChat();
     }
 
-    #showDraft(
+    #setDraft(
         id: string,
         folderId: FolderId | null,
         workspace: ChatWorkspaceChoice | null,
@@ -1308,7 +1326,6 @@ export class ProjectUi {
         this.draftEngine = engine ?? this.newChatDrafts.get(id)?.engine ?? null;
 
         if (attach.length > 0) this.pendingByDraft.set(id, [...this.pendingFiles, ...attach]);
-        this.showChat();
     }
 
     /** Changes the daemon owning the current new-chat draft, resetting folder and workspace because paths differ across machines. */
@@ -1972,6 +1989,16 @@ export class ProjectUi {
     }
 
     /** A task this window made got its id from the backend: what is remembered of it goes on under that one. */
+    /** Two IDs were one device: what is open on it stays open. */
+    renameDevice(from: string, to: string): void {
+        if (this.draftDaemonId === from) this.draftDaemonId = to;
+        if (this.checkout?.daemonId === from) this.checkout = { ...this.checkout, daemonId: to };
+        if (this.widePanelPlace?.daemonId === from) this.widePanelPlace = { ...this.widePanelPlace, daemonId: to };
+        if (this.compactPanelPlace?.daemonId === from)
+            this.compactPanelPlace = { ...this.compactPanelPlace, daemonId: to };
+        this.newChatDrafts.renameDevice(from, to);
+    }
+
     renameTask(from: TaskId, to: TaskId): void {
         if (this.taskId === from) this.taskId = to;
         if (this.tasksScope === from) this.tasksScope = to;
@@ -2023,7 +2050,7 @@ export class UiStore {
     /** The project whose own page is open inside Settings > Projects; `null` shows the list of projects. */
     settingsProjectId: ProjectId | null = null;
     settingsProjectLabel: string | null = null;
-    /** Active Organization id or shortId selected inside Settings > Organization. */
+    /** Organization id or short ID whose detail pane is open in Settings. Null shows the list. */
     settingsOrganizationId: string | null = null;
     /** Cloud Space ID requested from a deep link to Settings > Spaces. */
     settingsOrganizationSpaceId: string | null = null;
@@ -2032,6 +2059,7 @@ export class UiStore {
     settingsWorktreeTarget?: { projectId: ProjectId; folderId?: FolderId };
     readonly worktreeNames: WorktreeNames;
     readonly #projects = new Map<ProjectId, ProjectUi>();
+    readonly #renamedDevices = new Map<string, string>();
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
@@ -2116,9 +2144,20 @@ export class UiStore {
                 this.onUiOrderChange
             );
             this.#projects.set(projectId, ui);
+            this.renameSavedDevices(ui);
         }
 
         return ui;
+    }
+
+    renameDevice(from: string, to: string): void {
+        this.#renamedDevices.set(from, to);
+        for (const ui of this.#projects.values()) ui.renameDevice(from, to);
+    }
+
+    /** Gives devices the IDs they have now in a window state that was saved before `renameDevice`. */
+    renameSavedDevices(ui: ProjectUi): void {
+        for (const [from, to] of this.#renamedDevices) ui.renameDevice(from, to);
     }
 
     renameTask(from: TaskId, to: TaskId): void {
@@ -2159,6 +2198,7 @@ export class UiStore {
 
     /** Opens Settings, on `page` when given and else on the page last shown. */
     openSettings(page?: SettingsPage): void {
+        if (!this.settingsOpen || page === 'organization') this.settingsOrganizationId = null;
         this.settingsOpen = true;
         this.settingsPageShown = page !== undefined;
 
@@ -2174,7 +2214,7 @@ export class UiStore {
         this.settingsOpen = true;
         this.settingsPageShown = true;
         this.settingsPage = page;
-        if (organizationId !== null) this.settingsOrganizationId = organizationId;
+        this.settingsOrganizationId = page === 'organization' ? organizationId : null;
         this.settingsOrganizationSpaceId = spaceId;
         if (spaceId === null) {
             this.settingsProjectId = null;
@@ -2187,10 +2227,8 @@ export class UiStore {
         this.settingsPageShown = shown;
     }
 
-    setSettingsOrganization(organizationId: string | null, preserveSpace = false): void {
-        if (this.settingsOrganizationId === organizationId) return;
+    setSettingsOrganization(organizationId: string | null): void {
         this.settingsOrganizationId = organizationId;
-        if (!preserveSpace) this.settingsOrganizationSpaceId = null;
     }
 
     setSettingsOrganizationSpace(spaceId: string | null): void {
@@ -2236,6 +2274,8 @@ export class UiStore {
         this.settingsPageShown = true;
         this.settingsProjectId = null;
         this.settingsProjectLabel = null;
+        this.settingsOrganizationId = null;
+        this.settingsOrganizationSpaceId = null;
     }
 
     /** The project was removed: its window state goes with it, kept or not. */

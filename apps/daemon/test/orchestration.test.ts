@@ -281,6 +281,7 @@ describe('the prompts of a run', () => {
 
         expect(chat).toContain('`clowdy thread`');
         expect(chat).toContain('`clowdy thread --help`');
+        expect(chat).toContain('`clowdy chat output-add ');
         expect(chat).toContain('`"$CLOWDY_CLI"`');
         expect(chat).toContain('`EPERM`');
         expect(chat).toContain('`clowdy chat read <id>`');
@@ -290,7 +291,7 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('never put the body or lists inside it');
         expect(chat).toContain('send follow-ups to that agent');
         expect(chat).not.toContain('clowdy thread tell');
-        expect(chat.length).toBeLessThan(4000);
+        expect(chat.length).toBeLessThan(4250);
 
         // A thread's run is told whose it is and whom to ask, before the project facts, and has the paragraph on threads as well.
         expect(thread).toContain('"Plan the release"');
@@ -298,9 +299,10 @@ describe('the prompts of a run', () => {
         expect(thread).toContain('`clowdy thread tell cht_parent "<question>"`');
         expect(thread).toContain('clowdy:thread');
         expect(thread).toContain('`clowdy thread --help`');
+        expect(thread).toContain('`clowdy chat output-add ');
         expect(thread).not.toContain(':::recap');
         expect(thread.indexOf('cht_parent')).toBeLessThan(thread.indexOf('Car Rental'));
-        expect(thread.length).toBeLessThan(3400);
+        expect(thread.length).toBeLessThan(3500);
 
         const withoutNativeSubagents = systemPrompt(
             'autopilot',

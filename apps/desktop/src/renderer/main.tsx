@@ -8,11 +8,13 @@ import { startComposerRing } from '@clowdy/app/stream/composerRing';
 import { initTheme } from '@clowdy/app/theme';
 import { installLongPressContextMenu } from '@clowdy/components/Popover';
 import { mount } from '@clowdy/lib/react';
+import { watchScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 
 initTheme();
 startComposerRing();
 // A touch held still opens the context menu of what is under it, for every menu that opens on a right-click.
 installLongPressContextMenu();
+watchScreenKeyboard();
 
 let disposed = false;
 let disposeRoot: (() => void) | undefined;

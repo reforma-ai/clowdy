@@ -77,6 +77,8 @@ export interface BackendWorkerOptions {
     hostedBrowserTargets?: boolean;
     /** Advertises and admits `remote-browser-control` only when `true` and `executionGrantVersion >= 1` is negotiated (default `false`). */
     remoteBrowserControl?: boolean;
+    /** Advertises and admits `ssh-agent-relay` (default `false`). */
+    sshAgentRelay?: boolean;
 }
 
 /** One outgoing connection to one backend, opened again after every loss. */
@@ -106,6 +108,7 @@ class BackendConnection {
                 maxBackoffMs: worker.options.maxBackoffMs,
                 hostedBrowserTargets: worker.options.hostedBrowserTargets,
                 remoteBrowserControl: worker.options.remoteBrowserControl,
+                sshAgentRelay: worker.options.sshAgentRelay,
             });
     }
 
@@ -336,6 +339,7 @@ export class BackendWorker {
             maxBackoffMs: options.maxBackoffMs ?? 30_000,
             hostedBrowserTargets: options.hostedBrowserTargets === true,
             remoteBrowserControl: options.remoteBrowserControl === true,
+            sshAgentRelay: options.sshAgentRelay === true,
         };
     }
 

@@ -204,7 +204,7 @@ describe('syncButton', () => {
             action: 'publish_repository',
             title: 'Create a repository on GitHub and publish this branch',
         });
-        // Nothing to push when the branch has no commit, HEAD is on no branch, or a merge or a rebase is half done: the old words stay, while merge conflicts surface Resolve conflicts first.
+        // Nothing to push when the branch has no commit, HEAD is on no branch, or a merge or a rebase is half done: the old words stay, while merge conflicts surface Resolve conflicts.
         for (const fields of [
             { head: { kind: 'detached', commit: 'a'.repeat(40) } },
             { head: { kind: 'unborn', name: 'main' } },
@@ -218,12 +218,11 @@ describe('syncButton', () => {
                 title: 'Add an origin remote to sync this repository',
             });
         }
-        expect(sync(status({ origin: false, merging: { conflicts: 2 } }, null))).toMatchObject({
+        expect(sync(status({ origin: false, merging: { conflicts: 2 } }, null))).toEqual({
             kind: 'no_origin',
-            label: 'No origin',
-            line: 'Resolve conflicts first',
+            label: 'Resolve conflicts',
             tone: 'danger',
-            title: 'Resolve conflicts first',
+            action: 'resolve_conflicts',
         });
         // A repository that has an origin never offers it, and Publish branch is a different state.
         expect(sync(status())?.kind).not.toBe('publish_repository');
@@ -248,11 +247,11 @@ describe('syncButton', () => {
             line: 'Merge in progress',
             title: 'Complete or abort the merge first',
         });
-        expect(sync(status({ merging: { conflicts: 2 } }))).toMatchObject({
+        expect(sync(status({ merging: { conflicts: 2 } }))).toEqual({
             kind: 'blocked',
-            line: 'Resolve conflicts first',
+            label: 'Resolve conflicts',
             tone: 'danger',
-            title: 'Resolve conflicts first',
+            action: 'resolve_conflicts',
         });
         expect(sync(status({ rebasing: true }))).toMatchObject({
             kind: 'blocked',

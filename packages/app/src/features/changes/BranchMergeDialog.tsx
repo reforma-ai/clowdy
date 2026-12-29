@@ -10,7 +10,7 @@ import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { AiStar, AttentionCircle, Check, ChevronDown } from '@clowdy/icons/14';
+import { AiStar, AttentionCircle, Check, ChevronDown, Merge, MergeBase, MergeInto } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -656,7 +656,12 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
         const activeLabel =
             strategy === 'rebase' ? m.desktop_workspace_rebasing_branches() : m.desktop_workspace_merging_branches();
         let phase: string = activeLabel;
-        const progress = toast.progress({ title: phase, total: 1, initialValue: null, format: () => phase });
+        const progress = toast.progress({
+            title: phase,
+            icon: strategy === 'rebase' ? MergeBase : MergeInto,
+            initialValue: null,
+            phase: () => phase,
+        });
         const gitFacts = gitFactsOf(transport);
         const release = gitFacts.observe(placeKey);
         const activity = remote.trackActivity(activeLabel);
@@ -703,7 +708,6 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                                 notice = () =>
                                     toast.error({
                                         title: m.desktop_workspace_sync_failed(),
-                                        message: failure.message,
                                         timeout: 0,
                                         action: {
                                             get label() {
@@ -782,6 +786,7 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
             } catch (error) {
                 const cause = failureOf(error);
                 const saved = outcome;
+                // Git's own words are for Details: their first line alone says little.
                 notice = () =>
                     toast.error({
                         title: saved
@@ -789,7 +794,6 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                             : strategy === 'rebase'
                               ? m.desktop_workspace_rebase_failed()
                               : m.desktop_workspace_merge_failed(),
-                        message: cause.message,
                         timeout: 0,
                         action: {
                             get label() {

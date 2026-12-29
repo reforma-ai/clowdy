@@ -1814,7 +1814,7 @@ describe('the archive', () => {
 
         const popover = document.body.querySelector<HTMLElement>('[data-modal-clickout-layer]')!;
 
-        expect(popover.style.width).toBe('280px');
+        expect(popover.getAttribute('style')).toContain('17.5rem');
     });
 
     it('keeps archived timestamps in flow and marks overflowing titles for fade', async () => {
@@ -2968,7 +2968,7 @@ describe('a chat that works in a worktree', () => {
                 fact.stale = true;
             })
         );
-        expect(badge(cardKey)?.getAttribute('aria-label')).toContain('last known');
+        expect(badge(cardKey)?.getAttribute('aria-label')).toContain('Last known status');
         await act(async () =>
             runInAction(() => {
                 fact.stale = false;

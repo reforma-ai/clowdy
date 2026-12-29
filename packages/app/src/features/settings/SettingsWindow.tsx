@@ -23,6 +23,7 @@ import {
     WorktreeFolder,
 } from '@clowdy/icons/14';
 import { AiProviders, Keyboard, Logout, Microphone, Notifications } from '@clowdy/icons/16';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
@@ -44,8 +45,10 @@ import { McpSection } from './mcp';
 import { MemoryPage } from './memory/MemoryPage';
 import { NotificationsPage } from './NotificationsPage';
 import { OrganizationPage } from './organization/OrganizationPage';
+import { useOrganizationDirectory } from './organization/useDirectory';
 import { AddProjectButton, ProjectsPage } from './projects';
 import { ProvidersPage } from './providers';
+import { SecurityPage } from './SecurityPage';
 import {
     MACHINE_SCOPED_SETTINGS_PAGES,
     MachineHeaderSelect,
@@ -54,7 +57,6 @@ import {
 } from './SettingsDaemonScope';
 import { ShortcutsPage } from './ShortcutsPage';
 import { SourceControlPage } from './SourceControlPage';
-import { SystemAccessPage } from './SystemAccessPage';
 import { buildDynamicSettingsEntries, searchSettings } from './settingsSearchIndex';
 import { SkillsSection } from './skills';
 import { WorktreesPage } from './WorktreesPage';
@@ -64,7 +66,11 @@ import type { ReactNode } from 'react';
 
 interface PageView extends SettingsNavItem {
     id: SettingsPage;
-    render: (slots: { headerTarget: HTMLElement | null; footerTarget: HTMLElement | null }) => ReactNode;
+    render: (slots: {
+        headerTarget: HTMLElement | null;
+        footerTarget: HTMLElement | null;
+        organizationDirectory: ReturnType<typeof useOrganizationDirectory>;
+    }) => ReactNode;
 }
 
 /** The pages, top to bottom, with the group each is under in the sidebar. */
@@ -206,10 +212,12 @@ const PAGES: readonly PageView[] = [
     },
     {
         id: 'organization',
-        label: 'Organization',
+        get label() {
+            return m.web_organizations();
+        },
         group: 'Cloud',
         icon: <Business />,
-        render: ({ headerTarget }) => <OrganizationPage headerTarget={headerTarget} />,
+        render: ({ organizationDirectory }) => <OrganizationPage directory={organizationDirectory} />,
     },
     {
         id: 'providers',
@@ -265,13 +273,13 @@ const PAGES: readonly PageView[] = [
         render: () => <McpSection />,
     },
     {
-        id: 'system-access',
+        id: 'security',
         get label() {
-            return m.desktop_system_access();
+            return m.desktop_security();
         },
         group: 'Clowdy',
         icon: <Lock />,
-        render: () => <SystemAccessPage />,
+        render: () => <SecurityPage />,
     },
     {
         id: 'about',
@@ -297,7 +305,7 @@ function SettingsPageStackReset({ pageId }: { pageId: SettingsPage }) {
     useEffect(() => {
         if (prevPageId.current !== pageId) {
             prevPageId.current = pageId;
-            if (pageId !== 'projects') reset();
+            if (pageId !== 'projects' && pageId !== 'organization') reset();
         }
     }, [pageId, reset]);
 
@@ -316,7 +324,7 @@ const WEB_EXCLUDED_SETTINGS_PAGES = new Set<SettingsPage>([
     'dictation',
     'browser',
     'computer-use',
-    'system-access',
+    'security',
     'about',
 ]);
 
@@ -329,20 +337,23 @@ const WEB_AUTH_SETTINGS_PAGES = new Set<SettingsPage>(['account', 'organization'
  */
 export const SettingsWindow = observer(function SettingsWindow() {
     const root = useRootStore();
-    const { ui, projects: localProjects, sharedSpaces } = root;
+    const { ui, projects: localProjects, allSharedSpaces: sharedSpaces } = root;
+    // A keyboard on the screen has no keys to press a shortcut with.
+    const hasShortcuts = !usesScreenKeyboard();
     const [searchQuery, setSearchQuery] = useState('');
     const [headerTarget, setHeaderTarget] = useState<HTMLDivElement | null>(null);
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
-    const slots = { headerTarget, footerTarget };
-    const hasWebAuth = Boolean(root.webAuth);
+    const webAuth = root.webAuth;
+    const hasWebAuth = Boolean(webAuth);
     const visiblePages = useMemo(
         () =>
             PAGES.filter(candidate => {
                 if (root.cloudOnly && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) return false;
+                if (!hasShortcuts && candidate.id === 'shortcuts') return false;
                 if (!hasWebAuth && WEB_AUTH_SETTINGS_PAGES.has(candidate.id)) return false;
                 return true;
             }),
-        [root.cloudOnly, hasWebAuth]
+        [root.cloudOnly, hasWebAuth, hasShortcuts]
     );
     const spaces = root.inSpaceOrder([...localProjects, ...sharedSpaces.map(choice => root.sharedProject(choice))]);
     const scopedTransport = selectedSettingsTransport(root);
@@ -361,6 +372,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
                   cloudOnly: root.cloudOnly,
                   hasRemoteAccess: Boolean(backends.bridge && cloud),
                   hasRemoteDevices: Boolean(!root.cloudOnly && window.desktop?.backends?.setRemoteDevicesPaused),
+                  hasSshKeys: Boolean(!root.cloudOnly && window.desktop?.sshKeys),
                   hasReleaseChannel: Boolean(window.desktop?.setReleaseChannel),
                   canClearBrowsingData: canClearBrowsingData(),
                   hasComputerUse: Boolean(window.desktop?.platform === 'darwin' && window.desktop.computerAccess),
@@ -370,6 +382,12 @@ export const SettingsWindow = observer(function SettingsWindow() {
           )
         : [];
     const page = visiblePages.find(candidate => candidate.id === ui.settingsPage) ?? visiblePages[0]!;
+    const organizationDirectory = useOrganizationDirectory(page.id === 'organization' ? webAuth : undefined);
+    const slots = { headerTarget, footerTarget, organizationDirectory };
+    const organizationId = page.id === 'organization' ? ui.settingsOrganizationId : null;
+    const organizationStack = organizationId
+        ? [{ id: organizationId, label: organizationDirectory.organization?.name ?? m.web_organizations() }]
+        : [];
     const openedId = page.id === 'projects' ? ui.settingsProjectId : undefined;
     // The page is of this computer's project when it has one, as `ProjectsPage` picks it.
     const project = openedId
@@ -392,8 +410,14 @@ export const SettingsWindow = observer(function SettingsWindow() {
             onPageShownChange={shown => ui.setSettingsPageShown(shown)}
             selectedId={page.id}
             onSelectedChange={id => ui.showSettingsPage(id as SettingsPage)}
-            stack={projectStack}
-            onStackChange={page.id === 'projects' ? stack => ui.setSettingsProject(stack[0]?.id ?? null) : undefined}
+            stack={page.id === 'organization' ? organizationStack : projectStack}
+            onStackChange={
+                page.id === 'organization'
+                    ? stack => ui.setSettingsOrganization(stack[0]?.id ?? null)
+                    : page.id === 'projects'
+                      ? stack => ui.setSettingsProject(stack[0]?.id ?? null)
+                      : undefined
+            }
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
             <SettingsPageStackReset pageId={page.id} />
@@ -448,7 +472,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
             {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it. */}
             <SettingsLayout.Content
                 headerRight={
-                    page.id === 'worktrees' || page.id === 'organization' ? (
+                    page.id === 'worktrees' ? (
                         <div key={page.id} ref={setHeaderTarget} />
                     ) : (
                         headerAction(

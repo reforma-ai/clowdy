@@ -3,7 +3,9 @@ import { modePermissions } from '../permissions';
 import { pullRequestFrom } from '../pullRequestRecipe';
 import { codexAccount } from './account';
 import { codexCommitRecipe } from './commitRecipe';
+import { codexImages } from './image';
 import { codexModels } from './models';
+import { codexWithoutQuestions } from './questions';
 import { codexRoleContext } from './roleContext';
 import { codexTitleRecipe } from './titleRecipe';
 
@@ -31,10 +33,12 @@ export const codex: Provider = {
     pullRequest: pullRequestFrom(codexCommitRecipe),
     commitMessage: { kind: 'process', recipe: codexCommitRecipe },
     chatTitle: { kind: 'process', recipe: codexTitleRecipe },
+    images: codexImages,
     spec: {
         id: 'codex',
         name: 'Codex',
         runCap: 4,
+        ownImages: true,
         foldEffects: effects => {
             const config = Object.assign({}, ...effects.map(effect => effect.providerData ?? {}));
             const env: Record<string, string> = {};
@@ -42,6 +46,7 @@ export const codex: Provider = {
             return { env };
         },
         programs: ['codex'],
+        withoutQuestionTool: codexWithoutQuestions,
         launch: { kind: 'package', package: '@agentclientprotocol/codex-acp@2.13.0', pathEnv: 'CODEX_PATH' },
         // ACP v2: `codex-acp` 2.8.0 reports a command that outlives its call and a sub-agent as `background` (`terminal/cancel` stops a command, `session/cancel`
         // of the child a sub-agent) and takes `_session/steering`, which the v2 layer uses when an agent advertises it (a plain prompt on v2 is held until the

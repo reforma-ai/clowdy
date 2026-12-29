@@ -103,7 +103,7 @@ test('initial diagnosed 401 permits one bearer refresh, but an accepted drop nev
     expect(f.onError).toHaveBeenCalledTimes(1);
     expect(Socket.all).toHaveLength(2);
 });
-test('capability missing preserves polling and target/auth changes invalidate accepted streams', () => {
+test('capability missing preserves polling and only another target ends an accepted stream', () => {
     vi.stubGlobal('WebSocket', Socket);
     const old = new HttpTransport({ url: 'http://fixture', token: 'one', isLocal: false });
     expect(() =>
@@ -124,7 +124,9 @@ test('capability missing preserves polling and target/auth changes invalidate ac
     expect(socket.protocols[0]).toBe(HOSTED_BROWSER_STREAM_SUBPROTOCOL);
     const generation = t.hostedBrowserGeneration;
     t.setToken('two');
-    expect(t.hostedBrowserGeneration).toBeGreaterThan(generation);
+    expect(t.hostedBrowserGeneration).toBe(generation);
+    expect(onError).not.toHaveBeenCalled();
+    t.setAddress({ url: 'http://other', token: 'two', workspaceOperations: ['hosted-browser-stream'] });
     expect(onError).toHaveBeenCalledTimes(1);
     t.close();
 });

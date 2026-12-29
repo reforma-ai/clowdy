@@ -4,6 +4,7 @@ import { type ReactNode, useEffect, useLayoutEffect, useState } from 'react';
 
 import { Button } from '../Button';
 import { CopyButton } from '../CopyButton';
+import { useDarkTheme } from '../hooks/useDarkTheme';
 import styles from './MermaidDiagram.module.css';
 
 let sequence = 0;
@@ -48,19 +49,6 @@ function renderDiagram(source: string, dark: boolean, signal: AbortSignal): Prom
         () => undefined
     );
     return result;
-}
-
-function useDarkTheme() {
-    const read = () => typeof document !== 'undefined' && document.documentElement.classList.contains('dark');
-    const [dark, setDark] = useState(read);
-
-    useEffect(() => {
-        const observer = new MutationObserver(() => setDark(read()));
-        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
-        return () => observer.disconnect();
-    }, []);
-
-    return dark;
 }
 
 export const MermaidDiagram = observer(function MermaidDiagram({

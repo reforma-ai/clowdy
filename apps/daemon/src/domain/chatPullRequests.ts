@@ -14,7 +14,10 @@ import { resolvePlace } from './places';
 import type { Project } from '@clowdy/protocol';
 import type { ActorContext } from '../actor';
 import type { PullRequests } from '../git/pullRequest';
+import type { PullRequestCi } from '../git/pullRequestCi';
+import type { PullRequestAddress } from '../git/pullRequestTriage';
 import type { Store } from '../store';
+import type { Place } from './places';
 
 export interface LinkChatPullRequestInput {
     chatId: string;
@@ -91,7 +94,8 @@ function decorateLink(store: Store, link: ChatPullRequestLink): ChatPullRequestL
     return source ? { ...link, sourceTitle: source.title } : link;
 }
 
-function placeForLink(store: Store, link: ChatPullRequestLink) {
+/** The folder or worktree a linked pull request is worked on in, or nothing when it is gone. */
+export function placeForLink(store: Store, link: ChatPullRequestLink) {
     const project = getProject(store.db, link.projectId);
     if (!project) return undefined;
     const source = link.sourceChatId ? getChat(store.db, link.sourceChatId) : getChat(store.db, link.chatId);
@@ -113,7 +117,8 @@ function placeForLink(store: Store, link: ChatPullRequestLink) {
 export async function listHydratedChatPullRequests(
     store: Store,
     pullRequests: Pick<PullRequests, 'read' | 'readHistory'>,
-    chatId: string
+    chatId: string,
+    pullRequestCi?: Pick<PullRequestCi, 'withChecks' | 'checksFor'>
 ): Promise<ChatPullRequestItem[]> {
     const root = rootChatOf(store, requireChat(store, chatId));
     const links = listChatPullRequestLinks(store.db, root.id).map(link => decorateLink(store, link));
@@ -144,7 +149,9 @@ export async function listHydratedChatPullRequests(
                 };
                 let readPending = readsByPlace.get(place.path);
                 if (!readPending) {
-                    readPending = pullRequests.read(place);
+                    readPending = pullRequests
+                        .read(place)
+                        .then(info => pullRequestCi?.withChecks(root.projectId, place, info) ?? info);
                     readsByPlace.set(place.path, readPending);
                 }
                 const info = await readPending;
@@ -169,9 +176,11 @@ export async function listHydratedChatPullRequests(
                     const history = await historyPending;
                     const matched = history.pullRequests.find(matchesLink);
                     if (matched) {
+                        const checks = await pullRequestCi?.checksFor(root.projectId, place, matched);
+
                         return {
                             link,
-                            pr: matched,
+                            pr: { ...matched, ...(checks && { checks }) },
                             ...(history.stale && { stale: true }),
                         };
                     }
@@ -186,20 +195,26 @@ export async function listHydratedChatPullRequests(
 }
 
 /**
- * The title of a pull request by its address, or nothing when it cannot be told. Only one of a repository that a folder of the space has as its `origin` is asked for: whoever may work in the
- * space sees no more with the account of this machine than the space's own repositories.
+ * A pull request by its address and the folder it is read from, or nothing for one of a repository that no folder of the space has as its `origin`: whoever may work in the space sees no more
+ * with the account of this machine than the space's own repositories.
  */
-export async function readPullRequestTitle(
+export async function pullRequestInSpace(
     store: Store,
-    pullRequests: Partial<Pick<PullRequests, 'readTitle'>>,
     project: Project,
     url: string,
-    actor?: ActorContext
-): Promise<string | undefined> {
-    const parsed = parsePullRequestUrl(url);
-    if (!parsed || !pullRequests.readTitle) return undefined;
+    actor?: ActorContext,
+    shown?: Pick<PullRequestCi, 'folderOf'>
+): Promise<{ place: Place; link: PullRequestAddress } | undefined> {
+    const link = parsePullRequestUrl(url);
+    if (!link) return undefined;
 
-    const wanted = `${new URL(parsed.url).host}/${parsed.repo}`.toLowerCase();
+    const known = shown?.folderOf(project.id, link.url);
+
+    if (known !== undefined && project.folders.some(({ id, path }) => id === known && existsSync(path))) {
+        return { place: resolvePlace(store, project, known, undefined, actor), link };
+    }
+
+    const wanted = `${new URL(link.url).host}/${link.repo}`.toLowerCase();
 
     for (const folder of project.folders) {
         if (!existsSync(folder.path)) continue;
@@ -207,10 +222,23 @@ export async function readPullRequestTitle(
         const repo = address === undefined ? undefined : parseRemote(address);
         if (!repo || `${repo.host}/${repo.owner}/${repo.name}`.toLowerCase() !== wanted) continue;
 
-        return pullRequests.readTitle(resolvePlace(store, project, folder.id, undefined, actor), parsed);
+        return { place: resolvePlace(store, project, folder.id, undefined, actor), link };
     }
 
     return undefined;
+}
+
+/** The title of a pull request of the space by its address, or nothing when it cannot be told. */
+export async function readPullRequestTitle(
+    store: Store,
+    pullRequests: Partial<Pick<PullRequests, 'readTitle'>>,
+    project: Project,
+    url: string,
+    actor?: ActorContext
+): Promise<string | undefined> {
+    const found = pullRequests.readTitle && (await pullRequestInSpace(store, project, url, actor));
+
+    return found && pullRequests.readTitle?.(found.place, found.link);
 }
 
 /** Inspects a finished worktree chat/thread's place and links any active PR found on its branch to the root chat. */

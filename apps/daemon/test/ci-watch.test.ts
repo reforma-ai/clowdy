@@ -1,0 +1,63 @@
+import { expect, test } from 'bun:test';
+
+import { watchedRuns } from '../src/runs/ciWatch';
+
+import type { WatchedRun } from '../src/runs/ciWatch';
+
+test.each<[string, WatchedRun[]]>([
+    ['gh run watch 123', [{ id: 123 }]],
+    ['gh run watch --interval 30 123 --exit-status 2>&1 | tail -5', [{ id: 123 }]],
+    ['cd app && GH_PAGER= gh run watch 123 -R acme/app', [{ id: 123, repo: 'acme/app' }]],
+    ['gh run watch "123" --repo=ghe.acme.dev/acme/app', [{ id: 123, repo: 'ghe.acme.dev/acme/app' }]],
+    ['timeout 600 gh run watch 123; gh run watch \\\n  124', [{ id: 123 }, { id: 124 }]],
+    ['if true; then gh run watch 123; fi', [{ id: 123 }]],
+    ["bash -lc 'gh run watch 123'", [{ id: 123 }]],
+    ['/bin/zsh -lc "gh run watch 123 --exit-status"', [{ id: 123 }]],
+    ['bash -lc gh run watch 123', [{ id: 123 }]],
+    ['gh run watch', [{}]],
+    ['gh run watch "$RUN" --exit-status', [{}]],
+    ['gh run watch $(gh run list --limit 1 --json databaseId)', [{}]],
+    ['gh run watch "$(gh run list --limit 1 --jq ".[0].databaseId")"', [{}]],
+    ['gh run watch $(gh run list -L1) -R acme/app', [{ repo: 'acme/app' }]],
+    ['gh run watch $(gh run list -L1 --jq "$(cat q)") -R acme/app', [{ repo: 'acme/app' }]],
+    ['gh -R acme/app run watch 123', [{ id: 123, repo: 'acme/app' }]],
+    ['gh run watch 123 -R "$REPO"', [{ id: 123 }]],
+    ['gh run watch -R "$REPO"', []],
+    ['log=$(gh run watch 123 2>&1)', [{ id: 123 }]],
+    ['gh run watch > 5', [{}]],
+    ['if gh run watch 123; then echo ok; fi', [{ id: 123 }]],
+    ['bash -c "gh run watch 123" 2>&1', [{ id: 123 }]],
+    ["cd x && bash -c 'gh run watch 123' && echo hi", [{ id: 123 }]],
+    ['gh run list --json databaseId | xargs -n 1 gh run watch', [{}]],
+    ['timeout -k 5 600 gh run watch 123', [{ id: 123 }]],
+    ['env GH_PAGER= gh run watch 123', [{ id: 123 }]],
+    ['git push && sleep 20 && gh run watch $(gh run list -L1)', [{ startedWithin: 30_000 }]],
+    ['sleep 20; gh run watch $(gh run list -L1)', [{ startedWithin: 120_000 }]],
+    ['# then gh run watch 123', []],
+    ['gh run watch --help', []],
+    ['gh run view 123', []],
+    ['rg "gh run watch 123" docs', []],
+    ['git commit -m "docs: no gh run watch 123"', []],
+    ["cat > a.md <<'EOT'\ngh run watch 123\nEOT\nls", []],
+    ['# gh run watch 123', []],
+    ['glab ci status --live', [{ gitlab: true }]],
+    ['glab ci status --wait -b main', [{ gitlab: true, branch: 'main' }]],
+    ['glab ci status -cw --branch=release/1.0 2>&1 | tail', [{ gitlab: true, branch: 'release/1.0' }]],
+    ['glab ci status -w -b "$(git branch --show-current)"', [{ gitlab: true }]],
+    ['glab pipeline status --live -R acme/web/app', [{ gitlab: true, repo: 'acme/web/app' }]],
+    [
+        'glab -R https://git.acme.dev/acme/app.git ci status --wait',
+        [{ gitlab: true, repo: 'acme/app', host: 'git.acme.dev' }],
+    ],
+    ['git push && glab ci status --wait', [{ gitlab: true, startedWithin: 30_000 }]],
+    ['glab ci status -w -b $(git rev-parse --abbrev-ref HEAD)', [{ gitlab: true }]],
+    ['for B in main rel; do glab ci status --wait -b $B; done', []],
+    ['glab ci status --wait -b "$(cat target)"', []],
+    ['glab ci status', []],
+    ['glab ci status -b live', []],
+    ['glab ci status --compact', []],
+    ['glab ci status --wait -R "$REPO"', []],
+    ['git commit -m "docs: no glab ci status --wait"', []],
+])('%s', (command, runs) => {
+    expect(watchedRuns(command)).toEqual(runs);
+});

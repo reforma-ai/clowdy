@@ -3,21 +3,52 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
+import { ProjectProvider } from '../../stores/hooks';
+import { NewChatDrafts } from '../../stores/NewChatDrafts';
 import { resolveCloseTarget } from '../sidePanel/closeTarget';
 import BrowserTab from './BrowserTab';
+import DeviceBrowserPage from './DeviceBrowserPage';
 import { siteIcons } from './siteIcons';
 
-import type { BrowserBounds, BrowserState } from '../../bridge/browser';
+import type { BrowserBounds, BrowserState, DeviceBrowserBridge } from '../../bridge/browser';
+import type { BrowserAnnotationCommand, BrowserAnnotationEvent } from '../../bridge/browserAnnotation';
+import type { AnnotationDraftState, Transport } from '../../daemon/transport';
+import type { ProjectState } from '../../stores/ProjectState';
 
 const closeSidePanel = vi.hoisted(() => vi.fn());
 const importOffer = vi.hoisted(() => ({ value: false }));
 const cardMounts = vi.hoisted(() => vi.fn());
 const setBrowserPage = vi.hoisted(() => vi.fn());
+const annotationDraft = vi.hoisted(() => ({
+    id: undefined as string | undefined,
+    binding: undefined as { daemonId: string; state: ProjectState; transport: Transport } | undefined,
+}));
 
 vi.mock('../../stores', () => {
-    const projectUi = { closeSidePanel, setBrowserPage };
+    const projectUi = {
+        closeSidePanel,
+        setBrowserPage,
+        projectId: 'sidebar',
+        get draft() {
+            return !!annotationDraft.id;
+        },
+        get draftId() {
+            return annotationDraft.id;
+        },
+        get sidePanelPlace() {
+            return annotationDraft.binding ? {} : undefined;
+        },
+    };
 
-    return { useRootStore: () => ({ ui: { settingsOpen: false } }), useProjectUi: () => projectUi };
+    return {
+        useRootStore: () => ({
+            ui: { settingsOpen: false },
+            uiProjectIdFor: () => projectUi.projectId,
+            activePlaceBinding: () => annotationDraft.binding,
+        }),
+        useProjectUi: () => projectUi,
+    };
 });
 const watcher = vi.hoisted(() => ({
     initialBounds: null as BrowserBounds | null,
@@ -56,6 +87,8 @@ afterEach(() => {
     cardMounts.mockClear();
     importOffer.value = false;
     watcher.initialBounds = null;
+    annotationDraft.id = undefined;
+    annotationDraft.binding = undefined;
 });
 
 it('protects the tab while the agent is working and restores its close control when paused', async () => {
@@ -1266,6 +1299,124 @@ it('shows only the error on a blank tab whose device is out of reach', async () 
         await act(async () => update({ selectedId: 'one', tabs: [{ ...tab, error: 'lost' }] }));
         expect(card()).toBeNull();
         expect(container.textContent).toContain("Couldn't load this page");
+    } finally {
+        await act(async () => root.unmount());
+        container.remove();
+    }
+});
+
+it.each([false, true])('saves a comment through the proxy to the visible draft (pinned panel: %s)', async pinned => {
+    const target = { daemonId: 'enrolled:c:a', space: 'prj_native' };
+    const tab = { id: 'one', title: 'Dev server', url: 'http://localhost:3000/', loading: false, error: null };
+    const state = { tabs: [{ ...tab, canGoBack: false, canGoForward: false }], selectedId: tab.id };
+    const annotation = vi.fn(async (_target: typeof target, _command: BrowserAnnotationCommand) => ({ active: true }));
+    let publish: Parameters<DeviceBrowserBridge['onAnnotationResult']>[0] | undefined;
+    const off = () => () => undefined;
+    const device: DeviceBrowserBridge = {
+        open: async () => 'native',
+        command: async () => state,
+        annotation,
+        onAnnotationResult: listener => {
+            publish = listener;
+            return () => {
+                publish = undefined;
+            };
+        },
+        freeze: async () => null,
+        onState: off,
+        onRouteChanged: off,
+    };
+    Object.defineProperty(window, 'desktop', {
+        configurable: true,
+        value: {
+            browser: {
+                command: async () => ({ tabs: [], selectedId: null }),
+                onState: off,
+                onFocusAddress: off,
+                device,
+            },
+        },
+    });
+    const composerDaemonId = pinned ? 'enrolled:c:b' : target.daemonId;
+    const draftId = new NewChatDrafts('sidebar').createOrOpen(null, null, composerDaemonId).id;
+    annotationDraft.id = draftId;
+    const image = { id: 'image', name: 'shot.png', mediaType: 'image/png', size: 1 };
+    let draft: AnnotationDraftState = { revision: 0, annotations: [] };
+    const uploadAnnotationImage = vi.fn(async () => image);
+    const transport = {
+        getAnnotationDraftState: async () => draft,
+        replaceAnnotationDraftState: async (_project: string, _draft: string, next: AnnotationDraftState) =>
+            (draft = { ...next, revision: draft.revision + 1 }),
+        acquireAnnotationCapture: async () => undefined,
+        getAnnotationCapture: vi.fn().mockResolvedValueOnce(undefined).mockResolvedValue(image),
+        uploadAnnotationImage,
+        releaseAnnotationCapture: async () => undefined,
+    } as unknown as Transport;
+    const project = { id: target.space, chats: new Map(), runs: new Map() } as ProjectState;
+    const composerProjectId = pinned ? 'prj_composer' : target.space;
+    if (pinned)
+        annotationDraft.binding = {
+            daemonId: composerDaemonId,
+            state: { ...project, id: composerProjectId } as ProjectState,
+            transport,
+        };
+    const container = document.createElement('div');
+    document.body.append(container);
+    const root = createRoot(container);
+    const button = (label: string) => container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+    try {
+        await act(async () =>
+            root.render(
+                <ProjectProvider value={project}>
+                    <PlaceTransportProvider value={pinned ? ({} as Transport) : transport}>
+                        <DeviceBrowserPage
+                            daemonId={target.daemonId}
+                            uiProjectId="sidebar"
+                            projectId={target.space}
+                            hosted={null}
+                        />
+                    </PlaceTransportProvider>
+                </ProjectProvider>
+            )
+        );
+        await act(async () => watcher.report({ x: 0, y: 0, width: 400, height: 300 }, false));
+        await act(async () => button('Browser comments').click());
+        const capture = annotation.mock.calls.find(([, command]) => command.type === 'start')!;
+        const session = capture[1];
+        const frame = { kind: 'site' as const, origin: 'http://localhost:3000', generation: crypto.randomUUID() };
+        const event: BrowserAnnotationEvent = {
+            owner: `@new-chat:sidebar:${draftId}`,
+            tabId: tab.id,
+            sessionId: session.type === 'start' ? session.sessionId : undefined,
+            result: {
+                selection: {
+                    annotationId: crypto.randomUUID(),
+                    sequence: 1,
+                    target: { kind: 'regions', rects: [{ x: 10, y: 20, width: 30, height: 40 }] },
+                    viewport: { width: 400, height: 300 },
+                    page: { url: tab.url, document: frame, frame },
+                    image: 'data:image/png;base64,AA==',
+                },
+            },
+        };
+        expect(capture[0]).toEqual(target);
+        await act(async () => publish?.({ ...target, space: 'other' }, event));
+        expect(container.querySelector('textarea')).toBeNull();
+        await act(async () => publish?.(target, event));
+        await act(async () => {
+            const input = container.querySelector('textarea')!;
+            Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(input, 'Align this');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await act(async () => button('Save comment').click());
+        const owner = { projectId: composerProjectId, draftId: `@new-chat:${composerProjectId}:${draftId}` };
+        expect(draft.annotations).toMatchObject([{ owner, comment: 'Align this', screenshotId: image.id }]);
+        expect(uploadAnnotationImage).toHaveBeenCalledExactlyOnceWith(
+            owner.projectId,
+            owner.draftId,
+            expect.any(String),
+            expect.any(File)
+        );
     } finally {
         await act(async () => root.unmount());
         container.remove();

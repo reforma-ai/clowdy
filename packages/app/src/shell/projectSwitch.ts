@@ -4,7 +4,7 @@ import { ALERT_DIALOG } from '../shared/overlays';
 
 import type { Project } from '@clowdy/protocol';
 
-/** The keys that switch project: the personal space on 0, then the person's projects in the order of the project menu on 1 to 9. */
+/** The keys that switch Spaces: the first Personal Space on 0, then the remaining Spaces in menu order on 1 to 9. */
 export const PROJECT_SLOTS = 10;
 
 export const projectSwitchCommand = (slot: number) => `projects.switch.${slot}`;
@@ -17,9 +17,9 @@ export const projectSwitchTitle = (slot: number) =>
 
 /** The project a slot's keys open, or `undefined` while no project is on it. */
 export function projectAtSlot(projects: readonly Project[], slot: number): Project | undefined {
-    if (slot === 0) return projects.find(project => project.personal);
-
-    return projects.filter(project => !project.personal)[slot - 1];
+    const personal = projects.find(project => project.personal);
+    if (slot === 0) return personal;
+    return projects.filter(project => project.id !== personal?.id)[slot - 1];
 }
 
 /** The slot of a project, or `undefined` when it is past the last key (the tenth project and the ones after it have none). */
@@ -27,10 +27,13 @@ export function slotOfProject(
     projects: readonly Project[],
     project: Pick<Project, 'id' | 'personal'>
 ): number | undefined {
-    if (project.personal) return 0;
+    const personal = projects.find(candidate => candidate.personal);
+    if (project.id === personal?.id) return 0;
 
     const slot =
-        projects.filter(candidate => !candidate.personal).findIndex(candidate => candidate.id === project.id) + 1;
+        projects
+            .filter(candidate => candidate.id !== personal?.id)
+            .findIndex(candidate => candidate.id === project.id) + 1;
 
     return slot > 0 && slot < PROJECT_SLOTS ? slot : undefined;
 }

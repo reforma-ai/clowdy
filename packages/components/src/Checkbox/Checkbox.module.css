@@ -91,7 +91,7 @@
         color: var(--clowdy-checkbox-icon-color--selected);
     }
 
-    .root:focus-visible .box {
+    .root:is(:focus-visible, [data-focus-visible]) .box {
         outline: var(--spacing-4) solid var(--color-focus-ring);
         outline-offset: 0;
     }
@@ -121,8 +121,33 @@
     }
 
     /* ============================================
+   COLORS
+   ============================================ */
+
+    .root[data-color='contrast'] {
+        --clowdy-checkbox-bg--selected: var(--color-contrast);
+        --clowdy-checkbox-border--selected: var(--color-contrast);
+        --clowdy-checkbox-icon-color--selected: var(--color-contrast-content);
+    }
+
+    /* ============================================
    SIZES
    ============================================ */
+
+    .root[data-size='xs'] {
+        --clowdy-checkbox-size: var(--spacing-14);
+        --clowdy-checkbox-radius: var(--radius-xs);
+        --clowdy-checkbox-gap: var(--spacing-xs);
+    }
+
+    .root[data-size='xs'] .label {
+        @ruleset typography-text-xs;
+    }
+
+    .root[data-size='xs'] .icon > svg {
+        width: var(--spacing-10);
+        height: var(--spacing-10);
+    }
 
     .root[data-size='sm'] {
         --clowdy-checkbox-size: var(--spacing-16);
