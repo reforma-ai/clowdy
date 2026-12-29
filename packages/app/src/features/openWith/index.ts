@@ -13,11 +13,11 @@ export {
 export { openWithPreferences } from './openWithPreferences';
 export { AbsentMenu, PathMenu, placeTarget } from './PathMenu';
 export {
-    ProjectsInfoStore,
     projectsInfoOf,
     type RefreshProjectOptions,
     type RefreshProjectResult,
 } from './projectsInfoStore';
 export { onFolderGitRefresh, refreshFolderGit, useFolderGit } from './useFolderGit';
 export { type FolderRepair, useFolderRepair } from './useFolderRepair';
-export { type WorkspaceHead, type WorkspaceRef, workspaceHead } from './workspaceHead';
+
+export type { WorkspaceHead, WorkspaceRef } from './workspaceHead';

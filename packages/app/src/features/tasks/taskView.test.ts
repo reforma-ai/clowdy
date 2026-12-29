@@ -26,7 +26,6 @@ import {
     resultRows,
     runsByTask,
     startBlockedReason,
-    taskActivity,
     taskGrid,
     toggleDependency,
 } from './taskView';
@@ -339,77 +338,6 @@ describe('adjacentStatus', () => {
         expect(adjacentStatus(statuses, 'removed', 1)).toBeUndefined();
         expect(adjacentStatus(statuses, 'removed', -1)).toBeUndefined();
         expect(adjacentStatus([], 'todo', 1)).toBeUndefined();
-    });
-});
-
-describe('taskActivity', () => {
-    const now = 100 * MINUTE;
-    const t = task(24, {
-        createdAt: now - 90 * MINUTE,
-        updatedAt: now - 5 * MINUTE,
-        createdBy: { kind: 'run', runId: 'orch' },
-    });
-
-    it('lists what happened, newest first, with the run behind each event', () => {
-        const orch = run('orch', 'running', { name: 'Orchestrator 01' });
-        const done = run('x', 'succeeded', {
-            name: 'Orchestrator 09',
-            startedAt: now - 60 * MINUTE,
-            finishedAt: now - 30 * MINUTE,
-            result: 'Added the table.',
-        });
-        const live = run('y', 'running', { name: 'Orchestrator 07', startedAt: now - 20 * MINUTE });
-        const queued = run('z', 'queued', { name: 'Orchestrator 02', createdAt: now - MINUTE });
-        const activity = taskActivity(t, [done, live, queued], runMap(orch, done, live, queued), item => item.name);
-
-        expect(activity.map(item => item.text)).toEqual([
-            'Orchestrator 02 is waiting to start',
-            'Task updated',
-            'Orchestrator 07 started working',
-            'Orchestrator 09 finished',
-            'Orchestrator 09 started working',
-        ]);
-        expect(activity[3]).toMatchObject({ detail: 'Added the table.', run: done });
-    });
-
-    it('says who created the task, whoever they are', () => {
-        const textOf = (createdBy: Task['createdBy'], runs = runMap()) =>
-            taskActivity(task(1, { createdBy }), [], runs, item => item.name)[0].text;
-
-        expect(textOf({ kind: 'user' })).toBe('You created the task');
-        expect(textOf({ kind: 'provider', provider: 'linear' })).toBe('Imported from Linear');
-        expect(
-            textOf({ kind: 'run', runId: 'orch' }, runMap(run('orch', 'running', { name: 'Orchestrator 01' })))
-        ).toBe('Orchestrator 01 created the task');
-        expect(textOf({ kind: 'run', runId: 'gone' })).toBe('An agent created the task');
-    });
-
-    it('names runs the way its caller says, so a run is read as its chat and not as the daemon number', () => {
-        const orch = run('orch', 'running', { name: 'Orchestrator 41' });
-        const done = run('d', 'succeeded', { name: 'Orchestrator 42', startedAt: 10, finishedAt: 20 });
-        const nameOf = (item: Run) => (item.id === 'orch' ? 'Clone route' : 'Docs');
-        const text = taskActivity(
-            task(1, { createdBy: { kind: 'run', runId: 'orch' }, createdAt: 0, updatedAt: 0 }),
-            [done],
-            runMap(orch, done),
-            nameOf
-        ).map(item => item.text);
-
-        expect(text).toEqual(['Docs finished', 'Docs started working', 'Clone route created the task']);
-    });
-
-    it('reports a failed run with its error and keeps to the limit', () => {
-        const failed = run('f', 'failed', { startedAt: 1, finishedAt: 2, error: 'Typecheck failed' });
-        const activity = taskActivity(
-            task(1, { createdAt: 0, updatedAt: 0 }),
-            [failed],
-            runMap(failed),
-            item => item.name,
-            2
-        );
-
-        expect(activity).toHaveLength(2);
-        expect(activity[0]).toMatchObject({ text: 'Orchestrator f failed', detail: 'Typecheck failed' });
     });
 });
 

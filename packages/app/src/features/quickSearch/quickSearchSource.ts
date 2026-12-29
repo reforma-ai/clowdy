@@ -47,7 +47,6 @@ export function mergeFiles(query: string, ...lists: ReadonlyArray<readonly strin
  */
 export function matchDocs(query: string, paths: readonly string[]): string[] {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-    const first = words[0] ?? '';
 
     return [...new Set(paths)]
         .filter(path => {

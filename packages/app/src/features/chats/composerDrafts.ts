@@ -136,14 +136,6 @@ export function useDraftRevision() {
     return seen;
 }
 
-/**
- * Whether the draft under `key` has words, for what shows only that: it draws itself again when this draft gains its first words or loses its last, and not
- * for the transitions of other drafts (`useDraftRevision` is every draft's), which a page of chat messages has no use for.
- */
-export function useDraftHasWords(key: string): boolean {
-    return useSyncExternalStore(subscribeDrafts, () => hasDraftWords(draftOf(key)));
-}
-
 export function draftOf(key: string): ComposerDoc {
     const cached = drafts.get(key);
     if (cached) return cached;

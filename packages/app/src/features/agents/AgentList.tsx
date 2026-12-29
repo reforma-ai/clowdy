@@ -23,7 +23,6 @@ import {
     Close,
     CornerBottomLeft,
     Folder,
-    Message,
     More,
     NewChat,
     Plus,
@@ -89,7 +88,6 @@ import {
     type AgentSelection,
     agentGroups,
     agentRows,
-    agentsWorkingInside,
     ancestorChats,
     asksThePerson,
     busySubagents,
@@ -104,7 +102,6 @@ import {
     type SubagentRow,
     visibleChats,
     WORKING_SUMMARY_PREFIX,
-    type WorkingSummaryRow,
 } from './agentTree';
 import { BranchPullRequestBadge, type LinkedChat } from './BranchPullRequestBadge';
 import { ChatIcon, ChatStatus } from './ChatIcon';

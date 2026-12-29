@@ -1,6 +1,6 @@
 import { createServer } from 'node:http';
 import { PROTOCOL_HEADER, PROTOCOL_VERSION, terminalTokenProtocol } from '@clowdy/protocol';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
     COMMUNICATION_DELAY_MS,
@@ -71,8 +71,6 @@ function scriptedFetch(script: Array<Response | Error | ((call: FetchCall) => Re
 
     return { fetchImpl, calls };
 }
-
-const settled = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('HttpTransport requests', () => {
     it('warns until admission, distinguishes a server queue and clears on execution without replay', async () => {

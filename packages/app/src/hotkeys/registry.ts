@@ -315,7 +315,6 @@ export class HotkeyRegistry {
             entries: observableShallow,
             scopeStack: observableShallow,
             pending: observableRef,
-            isLive: false,
             isEntryLive: false,
             scopeDepth: false,
             listCommands: false,
@@ -388,12 +387,6 @@ export class HotkeyRegistry {
             this.scopeDepth(entry.command.scope) !== null &&
             (entry.command.when?.() ?? true)
         );
-    }
-
-    isLive(command: Command): boolean {
-        const entry = this.entries.find(candidate => candidate.command === command);
-
-        return entry !== undefined && this.isEntryLive(entry);
     }
 
     /** Every defined command, and those that are live now. */

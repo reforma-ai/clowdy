@@ -2,7 +2,6 @@ import { describe, expect, it } from 'vitest';
 
 import { FIXTURE_PROJECT_ID } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
-import { HttpTransport } from './httpTransport';
 import { TestHttpTransport } from './testing';
 
 describe('FixtureTransport.fileSystem', () => {

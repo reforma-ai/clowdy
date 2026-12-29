@@ -3,7 +3,7 @@ import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import { createFixtureData, FIXTURE_EMPTY_PROJECT_ID } from '../../daemon/fixtureData';
 import { overrideTransport } from '../../daemon/testing';
 import { undoStack } from '../../hotkeys/undo';
 import { ARCHIVED_MEMORY_LIMIT } from '../../stores/ProjectState';

@@ -98,7 +98,7 @@ import {
 } from './toolView';
 
 import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
-import type { ComponentType, CSSProperties, ReactNode, SVGProps } from 'react';
+import type { ComponentType, CSSProperties, SVGProps } from 'react';
 import type { GitIcon } from './gitActivity';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;

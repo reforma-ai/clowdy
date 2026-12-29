@@ -3,7 +3,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { cloneName, FIXTURE_PROJECTS_FOLDER, FixtureGitClone } from './fixtureGitClone';
 import { createFixtureTransport, fixtureOptions } from './fixtures';
 import { FixtureTransport } from './fixtureTransport';
-import { HttpTransport } from './httpTransport';
 import { TestHttpTransport } from './testing';
 import { TransportError } from './transport';
 

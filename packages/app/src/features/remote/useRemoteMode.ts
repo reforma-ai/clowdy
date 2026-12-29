@@ -23,13 +23,3 @@ export function remoteMode(transport?: Pick<Transport, 'isLocal' | 'capabilities
 export function useRemoteMode(transport?: Pick<Transport, 'isLocal' | 'capabilities'>): RemoteMode {
     return remoteMode(transport);
 }
-
-/**
- * The system's folder dialog when the daemon runs on this computer, or undefined when the daemon runs remotely
- * or in a plain browser where local paths have no meaning on the host.
- */
-export function nativeFolderDialog(
-    transport?: Pick<Transport, 'isLocal' | 'capabilities'>
-): (() => Promise<string[]>) | undefined {
-    return isRemoteDaemon(transport) ? undefined : window.desktop?.chooseDirectories;
-}

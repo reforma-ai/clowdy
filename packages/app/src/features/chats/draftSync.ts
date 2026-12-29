@@ -155,10 +155,6 @@ const focusedKeys = new Set<string>();
 const blurListeners = new Set<(key: string) => void>();
 const flushListeners = new Set<(key: string) => void>();
 
-export function isComposerDraftFocused(key: string): boolean {
-    return focusedKeys.has(key);
-}
-
 export function subscribeDraftBlur(listener: (key: string) => void): () => void {
     blurListeners.add(listener);
     return () => void blurListeners.delete(listener);

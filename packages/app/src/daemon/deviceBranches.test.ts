@@ -43,7 +43,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     ],
     'features/agents/WorktreeCardHeader.tsx': [1, 'A card without a device is of this computer.'],
     'features/agents/draftDeviceTarget.ts': [1, 'A missing folder is placed by the person on this computer.'],
-    'features/agents/hiddenFoldersView.ts': [7, 'This computer comes first and has no header.'],
+    'features/agents/hiddenFoldersView.ts': [6, 'This computer comes first and has no header.'],
     'features/agents/syncingDevices.ts': [5, 'This computer comes first, and the title band names only the others.'],
     'features/agents/worktreeCards.ts': [
         3,
@@ -64,7 +64,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'features/chats/pastedFiles.ts': [1, "Files of this system's clipboard have a path only here."],
     'features/files/FilesStore.ts': [1, "Files of this system's clipboard have a path only here."],
     'features/files/systemClipboard.ts': [1, "Files of this system's clipboard have a path only here."],
-    'features/remote/useRemoteMode.ts': [5, 'Turns the kind of a connection into what a view may offer.'],
+    'features/remote/useRemoteMode.ts': [4, 'Turns the kind of a connection into what a view may offer.'],
     'features/servers/serverActions.ts': [3, 'localhost of another device needs a tunnel.'],
     'features/settings/AboutPage.tsx': [2, "The version and update of this computer's app."],
     'features/settings/WorktreesPage.tsx': [2, 'Names the device of a Space, except this computer.'],
@@ -92,7 +92,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         2,
         'Names the other devices that are connecting; this computer out of reach has a message of its own.',
     ],
-    'stores/ActivityStore.ts': [18, 'Whose notifications and read marks a call without a device means.'],
+    'stores/ActivityStore.ts': [16, 'Whose notifications and read marks a call without a device means.'],
     'stores/devicePreferences.ts': [
         3,
         'Only this computer gives its own choices to an account that has none, and its branch prefix has a store of its own.',

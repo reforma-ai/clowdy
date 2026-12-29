@@ -48,7 +48,6 @@ import {
     askFieldPlaceholder,
     askQuestionCopy,
     CUSTOM_ID,
-    type NormalizedOption,
     type NormalizedQuestion,
     normalizeQuestions,
     preferredSelection,

@@ -5,12 +5,7 @@ import { i18nDaemon } from '../../shared/i18nDaemon';
 import { formatAgo } from '../tasks/taskView';
 
 import type { ChipTone } from '@clowdy/components/Chip';
-import type {
-    BackendMachinePlatform,
-    BackendMachineView,
-    BackendTeam,
-    WorkerBackendMembership,
-} from '@clowdy/protocol';
+import type { BackendMachinePlatform, BackendMachineView, WorkerBackendMembership } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 
 export interface ConnectionStatusView {
@@ -72,21 +67,6 @@ export function connectionStatus(connection: BackendConnection): ConnectionStatu
 /** A connection over SSH that waits for a member credential: it has no browser sign-in, so Enter credential is its way back. */
 export const needsCredential = (connection: BackendConnection): boolean =>
     !!connection.ssh && (connection.status === 'signedOut' || connection.status === 'unauthorized');
-
-/** What to do about a connection that is not connected, from the pages outside Settings > Clowdy Cloud. */
-export function connectionNextStep(connection: BackendConnection): string | undefined {
-    if (needsCredential(connection)) return m.desktop_connections_enter_a_member_credential_in_settings_clowdy_cloud();
-
-    switch (connection.status) {
-        case 'signedOut':
-        case 'unauthorized':
-            return m.desktop_connections_sign_in_from_settings_clowdy_cloud();
-        case 'unreachable':
-            return m.desktop_connections_retry_from_settings_clowdy_cloud();
-        default:
-            return undefined;
-    }
-}
 
 /** A connection that answers: its machines and Spaces can be read. */
 export const isConnected = (connection: BackendConnection): boolean =>

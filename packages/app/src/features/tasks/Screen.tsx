@@ -31,7 +31,7 @@ import { TasksUnavailable } from './TasksUnavailable';
 import { focusZoneOf, TASK_CONTROL, TASKS_SCOPE, taskCommands } from './taskCommands';
 import { DEPTH_LIMIT_HINT } from './taskTree';
 import { sendWithUndo } from './taskUndo';
-import { isFiltering, NO_FILTER, newestDocPath, runsByTask, startBlockedReason } from './taskView';
+import { NO_FILTER, newestDocPath, runsByTask, startBlockedReason } from './taskView';
 import { useArchiveMenu } from './useArchiveMenu';
 import { useTaskById } from './useTaskReadings';
 import { useTasksScope } from './useTasksScope';
@@ -109,7 +109,6 @@ export function Screen({ inPanel = false }: { inPanel?: boolean } = {}) {
     const { source } = project;
     // The agents on a task of a backend Space are its claims: the runs of this computer are not its.
     const runsOfTask = source ? project.claimRunsByTask : runsByTask(project.runTaskLinks.values(), project.runs);
-    const tasks = project.taskList;
     const {
         isArchive,
         isFiltering: isContentFiltered,

@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 import { getLocale, setLocale } from '@clowdy/i18n';
-import { ArrowDown, ArrowUp, Commit, MergeInto } from '@clowdy/icons/14';
+import { Commit, MergeInto } from '@clowdy/icons/14';
 import { runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { act, useEffect } from 'react';

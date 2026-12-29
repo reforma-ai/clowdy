@@ -184,24 +184,6 @@ const press = (target: Element) =>
         target.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, cancelable: true, button: 0 }));
         (target as HTMLElement).click();
     });
-const pointerPress = async (target: Element, pointerType = 'mouse') => {
-    const options = { bubbles: true, pointerType, button: 0, isPrimary: true };
-    await act(async () => {
-        target.dispatchEvent(new PointerEvent('pointerdown', options));
-    });
-    await act(async () => {
-        target.dispatchEvent(new MouseEvent('mousedown', options));
-    });
-    await act(async () => {
-        target.dispatchEvent(new PointerEvent('pointerup', options));
-    });
-    await act(async () => {
-        target.dispatchEvent(new MouseEvent('mouseup', options));
-    });
-    await act(async () => {
-        (target as HTMLElement).click();
-    });
-};
 const button = () =>
     [...container.querySelectorAll<HTMLButtonElement>('nav[aria-label="Panel tabs"] button')].find(
         item => item.textContent === 'Info'
@@ -247,9 +229,6 @@ const rowIn = (group: string, name: string) =>
             ? `[role="row"][aria-label^="${name}"]`
             : `button[aria-label^="${name}"]`
     ) as HTMLElement;
-/** Everything the three git blocks say, for a state that all of them name. */
-const gitText = () => ['Source control'].map(text);
-
 const placeOf = (data: FixtureData, chatId: string) => data.chats.find(chat => chat.id === chatId)!;
 const noRepository = (data: FixtureData) => {
     delete data.git[CAR_RENTAL];

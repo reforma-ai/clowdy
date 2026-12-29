@@ -8,7 +8,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
     createFixtureData,
     FIXTURE_EMPTY_PROJECT_ID,
-    FIXTURE_PERSONAL_PROJECT_ID,
     FIXTURE_PROJECT_ID,
     FIXTURE_WORKSPACE_CHAT_ID,
     FIXTURE_WORKTREE_SECOND_CHAT_ID,

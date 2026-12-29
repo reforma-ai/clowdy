@@ -8,7 +8,6 @@ import {
     withFixtureWorktrees,
 } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
-import { HttpTransport } from './httpTransport';
 import { TestHttpTransport } from './testing';
 
 import type { FixtureBranchScript } from './fixtureGitBranches';

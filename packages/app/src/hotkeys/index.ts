@@ -22,10 +22,6 @@
  * Tests build an isolated `createRegistry(platform)` and pass it to `installDispatcher`, `useCommands`, `useHotkeyScope`, `commandHint` and `<CommandHotkey registry />`.
  */
 
-import { hotkeys } from './registry';
-
-import type { Command } from './registry';
-
 export { ChordHud } from './ChordHud';
 export { CommandHotkey, PressesHotkey } from './CommandHotkey';
 export { installDispatcher } from './dispatcher';
@@ -34,10 +30,8 @@ export {
     type Command,
     type CommandKeys,
     commandPresses,
-    commandSequences,
     createRegistry,
     findKeyConflicts,
-    HotkeyRegistry,
     hotkeys,
     type KeyConflict,
     type Keys,
@@ -45,9 +39,3 @@ export {
     type Platform,
     type PlatformKeys,
 } from './registry';
-
-/** Registers a command in the app's registry and returns the function that removes it. */
-export const defineCommand = (command: Command) => hotkeys.defineCommand(command);
-
-/** The commands the app has defined, and the ones that are live now. */
-export const listCommands = () => hotkeys.listCommands();

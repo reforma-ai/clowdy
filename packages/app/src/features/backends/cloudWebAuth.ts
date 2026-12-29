@@ -1,7 +1,7 @@
 import { isConnected } from './backendsView';
 
 import type { BackendConnection } from '../../bridge/backends';
-import type { WebAuthAccess, WebAuthBridge } from '../../bridge/webAuth';
+import type { WebAuthBridge } from '../../bridge/webAuth';
 import type { Backends } from './backendsStore';
 
 class CloudWebAuthError extends Error {
@@ -152,5 +152,3 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
         statusOfError: error => (error as { status?: number } | undefined)?.status,
     };
 }
-
-export type CloudCredentialsList = WebAuthAccess[];

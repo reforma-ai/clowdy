@@ -1,6 +1,5 @@
 // @vitest-environment happy-dom
 import { openConfirmModal } from '@clowdy/components/modals';
-import { toast } from '@clowdy/components/Toast';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';

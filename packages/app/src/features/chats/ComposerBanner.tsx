@@ -16,7 +16,7 @@ import { ComposerBannerVariantContext } from './summaryContext';
 import type { ButtonProps } from '@clowdy/components/Button';
 import type { DragEvent, HTMLAttributes, ReactNode } from 'react';
 
-export { type ComposerBannerVariant, ComposerBannerVariantContext, useCloseSummary } from './summaryContext';
+export { useCloseSummary } from './summaryContext';
 
 /** The plate above the message box that status rows sit on (Reforma's `ComposerBanner`, dense form): one tight line per row, no rules between. */
 export function ComposerBanner({ className, children, ...props }: HTMLAttributes<HTMLDivElement>) {

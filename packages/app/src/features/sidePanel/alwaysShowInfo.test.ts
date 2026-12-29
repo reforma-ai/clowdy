@@ -1,8 +1,6 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-const KEY = 'clowdy:always-show-chat-info';
-
 async function load() {
     vi.resetModules();
     return (await import('./alwaysShowInfo')).alwaysShowInfo;

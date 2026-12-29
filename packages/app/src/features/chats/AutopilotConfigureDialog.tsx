@@ -11,18 +11,7 @@ import { toast } from '@clowdy/components/Toast';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/10';
-import {
-    EditSquare,
-    Merge,
-    Reply,
-    Robot,
-    Shield,
-    ShieldCheck,
-    Sliders,
-    TerminalSquare,
-    Unlock,
-    User,
-} from '@clowdy/icons/14';
+import { EditSquare, Merge, Reply, Robot, Shield, ShieldCheck, Sliders, Unlock, User } from '@clowdy/icons/14';
 import {
     type AutopilotDeliveryMode,
     type AutopilotLevel,

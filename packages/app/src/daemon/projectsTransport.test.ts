@@ -22,7 +22,6 @@ import { FIXTURE_GITHUB_FAILED_LINE } from './fixtureGitPublish';
 import { FIXTURE_INIT_LINE } from './fixtureGitWrites';
 import { fixtureOptions } from './fixtures';
 import { FixtureTransport } from './fixtureTransport';
-import { HttpTransport } from './httpTransport';
 import { TestHttpTransport } from './testing';
 
 import type { ClowdyEvent, GitStatus } from '@clowdy/protocol';
