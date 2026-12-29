@@ -4217,24 +4217,11 @@
     "desktop_space_folders_has_files": "This folder has other files",
     "desktop_space_folders_move_aside": "Move files aside and clone",
     "desktop_space_folders_not_on_device": "Not on this device",
-    "desktop_space_folders_clone_all": "Clone all",
-    "desktop_space_folders_cloning": "Cloning repositories",
-    "desktop_space_folders_cloning_count": "{done} of {total} done",
     "desktop_space_folders_clone_failed": "Couldn’t clone {name}",
     "desktop_space_folders_placing": "Setting up folders",
     "desktop_space_folders_place_failed": "Couldn’t set up the folders of this Space",
     "desktop_space_folders_open_setup": "{name}, needs setup. Open folders",
     "desktop_space_folders_open_cloning": "{name}, cloning. Open folders",
-    "desktop_space_folders_cloned": [
-        {
-            "declarations": ["input count", "local category = count: plural"],
-            "selectors": ["category"],
-            "match": {
-                "category=one": "{count} repository cloned",
-                "category=*": "{count} repositories cloned"
-            }
-        }
-    ],
     "desktop_space_folders_moved_to": "The other files are in {path}",
     "desktop_space_folders_starts_without_clone": "Can’t clone: other files here",
     "desktop_space_folders_unpaired": "This computer isn’t connected to your account yet",

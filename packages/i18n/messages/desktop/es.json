@@ -4219,25 +4219,11 @@
     "desktop_space_folders_has_files": "La carpeta tiene otros archivos",
     "desktop_space_folders_move_aside": "Mover los archivos y clonar",
     "desktop_space_folders_not_on_device": "No está en este dispositivo",
-    "desktop_space_folders_clone_all": "Clonar todo",
-    "desktop_space_folders_cloning": "Clonando repositorios",
-    "desktop_space_folders_cloning_count": "{done} de {total} listos",
     "desktop_space_folders_clone_failed": "No se pudo clonar {name}",
     "desktop_space_folders_placing": "Preparando las carpetas",
     "desktop_space_folders_place_failed": "No se pudieron preparar las carpetas de este Space",
     "desktop_space_folders_open_setup": "{name}, falta configurarla. Abrir carpetas",
     "desktop_space_folders_open_cloning": "{name}, clonando. Abrir carpetas",
-    "desktop_space_folders_cloned": [
-        {
-            "declarations": ["input count", "local category = count: plural"],
-            "selectors": ["category"],
-            "match": {
-                "category=one": "{count} repositorio clonado",
-                "category=many": "{count} repositorios clonados",
-                "category=*": "{count} repositorios clonados"
-            }
-        }
-    ],
     "desktop_space_folders_moved_to": "Los demás archivos están en {path}",
     "desktop_space_folders_starts_without_clone": "No se puede clonar: hay otros archivos",
     "desktop_space_folders_unpaired": "Este equipo aún no está conectado a tu cuenta",

@@ -46,7 +46,7 @@ const failureOf = ({ row, clone }: SpaceFolderEntry): CloneFailure | undefined =
     row?.failure ?? (clone && spaceClones.failureOf(clone));
 const jobOf = ({ job, clone }: SpaceFolderEntry) =>
     job ?? (clone && spaceClones.jobOf(clone.projectId, clone.folderId));
-/** A clone that runs or waits for its turn, which has no job yet. */
+/** Whether its repository is being cloned into it. */
 const isCloning = ({ clone }: SpaceFolderEntry) =>
     Boolean(clone && spaceClones.isRunning(clone.projectId, clone.folderId));
 const isGitMissing = ({ view, setup }: SpaceFolderEntry) =>

@@ -4367,26 +4367,11 @@
     "desktop_space_folders_has_files": "В папке есть другие файлы",
     "desktop_space_folders_move_aside": "Перенести файлы и клонировать",
     "desktop_space_folders_not_on_device": "Нет на этом устройстве",
-    "desktop_space_folders_clone_all": "Клонировать все",
-    "desktop_space_folders_cloning": "Клонирование репозиториев",
-    "desktop_space_folders_cloning_count": "Готово {done} из {total}",
     "desktop_space_folders_clone_failed": "Не удалось клонировать {name}",
     "desktop_space_folders_placing": "Настройка папок",
     "desktop_space_folders_place_failed": "Не удалось настроить папки этого Space",
     "desktop_space_folders_open_setup": "{name}, нужна настройка. Открыть папки",
     "desktop_space_folders_open_cloning": "{name}, клонируется. Открыть папки",
-    "desktop_space_folders_cloned": [
-        {
-            "declarations": ["input count", "local category = count: plural"],
-            "selectors": ["category"],
-            "match": {
-                "category=one": "Клонирован {count} репозиторий",
-                "category=few": "Клонировано {count} репозитория",
-                "category=many": "Клонировано {count} репозиториев",
-                "category=*": "Клонировано {count} репозитория"
-            }
-        }
-    ],
     "desktop_space_folders_moved_to": "Остальные файлы теперь в {path}",
     "desktop_space_folders_starts_without_clone": "Не клонировать: есть другие файлы",
     "desktop_space_folders_unpaired": "Этот компьютер ещё не подключён к вашему аккаунту",
