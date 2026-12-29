@@ -38,7 +38,6 @@ export interface PublicAuthRouteContext {
     request: Request;
     path: string;
     origin: string;
-    clientIp?: string;
     body: JsonObject;
     headers: Headers;
     cookieNames: ReturnType<typeof buildAuthCookieNames>;
@@ -62,7 +61,6 @@ export async function handlePublicAuthPost(ctx: PublicAuthRouteContext): Promise
         request,
         path,
         origin,
-        clientIp,
         body,
         headers,
         cookieNames,
@@ -81,28 +79,20 @@ export async function handlePublicAuthPost(ctx: PublicAuthRouteContext): Promise
         const isCancel = path.endsWith('/cancel');
         const parsed = isCancel ? parseJson(body, desktopCancelSchema) : parseJson(body, desktopPollSchema);
         const grant = !isCancel && 'grant' in parsed ? parsed.grant : undefined;
-        const result = await write(async tx => {
-            const polled = await auth.poll(tx, parsed.id, parsed.pollSecret, parsed.state, isCancel, grant);
-            if (polled.status === 'complete' && polled.credential.principal.kind === 'client') {
-                const identity = await auth.clientIdentity(
-                    tx,
-                    polled.credential.principal.userId,
-                    polled.credential.token
-                );
-                await auth.recordSessionActivity(tx, identity.id, request.headers.get('user-agent'));
-            }
-            return polled;
-        });
-        if (result.status === 'complete' && result.credential.principal.kind === 'client') {
-            const userId = result.credential.principal.userId;
-            await accounts.notifyLogin(
-                origin,
-                userId,
-                { method: 'desktop', userAgent: request.headers.get('user-agent'), ip: clientIp },
-                await messageLocale(userId)
-            );
-        }
-        return reply(result);
+        return reply(
+            await write(async tx => {
+                const result = await auth.poll(tx, parsed.id, parsed.pollSecret, parsed.state, isCancel, grant);
+                if (result.status === 'complete' && result.credential.principal.kind === 'client') {
+                    const identity = await auth.clientIdentity(
+                        tx,
+                        result.credential.principal.userId,
+                        result.credential.token
+                    );
+                    await auth.recordSessionActivity(tx, identity.id, request.headers.get('user-agent'));
+                }
+                return result;
+            })
+        );
     }
     if (path === '/auth/invitations/inspect') {
         const { token } = parseJson(body, tokenOnlySchema);
@@ -221,16 +211,6 @@ export async function handlePublicAuthPost(ctx: PublicAuthRouteContext): Promise
         const { code } = parseJson(body, socialExchangeSchema);
         const binders = cookiesNamed(request, cookieNames.binderName);
         const session = await social.exchange(origin, code, binders.length === 1 ? binders[0] : undefined);
-        const userAgent = request.headers.get('user-agent');
-        await write(tx => auth.recordSessionActivity(tx, session.id, userAgent));
-        if (!session.created && session.provider) {
-            await accounts.notifyLogin(
-                origin,
-                session.userId,
-                { method: session.provider, userAgent, ip: clientIp },
-                await messageLocale(session.userId)
-            );
-        }
         setSessionCookie(session.token, 604800);
         headers.append('set-cookie', cookieNames.binderCookie('', 0));
         return reply({
@@ -246,17 +226,8 @@ export async function handlePublicAuthPost(ctx: PublicAuthRouteContext): Promise
         const parsed = parseJson(body, loginSchema);
         const locale = explicitLocale(parsed.locale);
         const session = await auth.login(parsed.login, parsed.password, origin);
-        const userAgent = request.headers.get('user-agent');
-        await write(async tx => {
-            if (locale) await tx.execute('UPDATE users SET preferred_locale=$1 WHERE id=$2', [locale, session.userId]);
-            await auth.recordSessionActivity(tx, session.id, userAgent);
-        });
-        await accounts.notifyLogin(
-            origin,
-            session.userId,
-            { method: 'password', userAgent, ip: clientIp },
-            await messageLocale(session.userId)
-        );
+        if (locale)
+            await write(tx => tx.execute('UPDATE users SET preferred_locale=$1 WHERE id=$2', [locale, session.userId]));
         setSessionCookie(session.token, 604800);
         return reply({
             backendId: auth.store.backendId,

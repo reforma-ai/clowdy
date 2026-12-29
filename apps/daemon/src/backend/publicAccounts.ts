@@ -3,7 +3,6 @@ import * as m from '@clowdy/i18n/messages';
 import { digest } from './crypto';
 import { queryOne } from './database';
 import { MAILS_PER_MINUTE, OWN_ORGANIZATION_LIMIT, PublicAccountRuntime } from './publicAccounts/context';
-import { type BackendLoginNoticeInput, sendLoginNotification } from './publicAccounts/loginNotice';
 import {
     confirmAccountEmailChange,
     recoverAccountPassword,
@@ -80,19 +79,13 @@ export class BackendPublicAccounts {
         const organization = team!.name;
         const url = `${this.config.publicOrigin}/#invite=${encodeURIComponent(invitation.token)}`;
         const subject = m.emails_invited_subject({ organization }, { locale });
-        const headline = m.emails_invited_headline({}, { locale });
         const lead = m.emails_invited_lead({ organization }, { locale });
         const action = m.emails_invited_action({}, { locale });
         const note = m.emails_invited_note({}, { locale });
-        const englishText = [
-            m.emails_invited_lead({ organization }, { locale: 'en' }),
-            `${m.emails_invited_action({}, { locale: 'en' })}: ${url}`,
-            m.emails_invited_note({}, { locale: 'en' }),
-        ].join('\n\n');
         const message = this.runtime.letter(
             to,
-            englishText,
-            { subject, headline, lead, action: { title: action, url }, note },
+            `${lead}\n\n${action}: ${url}\n\n${note}`,
+            { subject, headline: subject, lead, action: { title: action, url }, note },
             locale
         );
         return async () => {
@@ -157,10 +150,6 @@ export class BackendPublicAccounts {
 
     reset(origin: string, token: unknown, password: unknown, locale?: MailLocale): Promise<{ ok: true }> {
         return resetAccountPassword(this.runtime, origin, token, password, locale);
-    }
-
-    notifyLogin(origin: string, userId: string, input: BackendLoginNoticeInput, locale?: MailLocale): Promise<void> {
-        return sendLoginNotification(this.runtime, origin, userId, input, locale);
     }
 
     async personalOrganization(tx: BackendTransaction, userId: string): Promise<string | undefined> {

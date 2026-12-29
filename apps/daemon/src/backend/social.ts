@@ -62,10 +62,6 @@ export interface BackendSocialOptions {
  */
 export class BackendSocialAuth {
     private readonly providers = new Map<BackendSocialProviderId, SocialProvider>();
-    private readonly handoffMeta = new Map<
-        string,
-        { provider: BackendSocialProviderId; created: boolean; expiresAt: number }
-    >();
     constructor(
         readonly auth: BackendAuth,
         readonly config: BackendPublicAuthConfig,
@@ -98,9 +94,6 @@ export class BackendSocialAuth {
     }
     private async purge(tx: BackendTransaction): Promise<void> {
         const now = Date.now();
-        for (const [key, entry] of this.handoffMeta) {
-            if (entry.expiresAt <= now) this.handoffMeta.delete(key);
-        }
         await tx.execute(`DELETE FROM social_flows WHERE "expiresAt"<=$1`, [now]);
         await tx.execute(`DELETE FROM social_handoffs WHERE "expiresAt"<=$1`, [now]);
     }
@@ -308,7 +301,6 @@ export class BackendSocialAuth {
             return { linked: true };
         }
         let userId: string;
-        const created = !identity;
         if (identity) {
             if (!(await this.auth.store.isActiveUser(tx, identity.userId))) return { error: 'denied' };
             await touch();
@@ -347,14 +339,12 @@ export class BackendSocialAuth {
             await this.auth.store.audit(tx, this.actor(userId), 'account.identity-linked', null, userId, { provider });
         }
         const handoff = secret();
-        const expiresAt = now + SOCIAL_HANDOFF_LIFETIME_MS;
         await tx.execute(`INSERT INTO social_handoffs VALUES ($1,$2,$3,$4)`, [
             digest(handoff),
             userId,
             flow.binder,
-            expiresAt,
+            now + SOCIAL_HANDOFF_LIFETIME_MS,
         ]);
-        this.handoffMeta.set(digest(handoff), { provider, created, expiresAt });
         return { handoff };
     }
 
@@ -362,14 +352,11 @@ export class BackendSocialAuth {
     async exchange(origin: string, code: unknown, binder: string | undefined) {
         if (!this.enabled(origin).length) throw new BackendError('not_found');
         if (typeof code !== 'string' || !TOKEN.test(code)) throw new BackendError('invalid');
-        const hash = digest(code);
-        const meta = this.handoffMeta.get(hash);
-        this.handoffMeta.delete(hash);
         return this.db.write(async tx => {
             await this.purge(tx);
             const row = (await tx.one(
                 `DELETE FROM social_handoffs WHERE hash=$1 RETURNING "userId",binder,"expiresAt"`,
-                [hash]
+                [digest(code)]
             )) as { userId: string; binder: string; expiresAt: number } | null;
             if (
                 !row ||
@@ -379,16 +366,7 @@ export class BackendSocialAuth {
                 !(await this.auth.store.isActiveUser(tx, row.userId))
             )
                 throw new BackendError('conflict', 'This sign-in expired. Try again');
-            const session = await this.auth.openSession(tx, row.userId, origin);
-            let provider = meta?.provider;
-            if (!provider) {
-                const latest = (await tx.one(
-                    `SELECT provider FROM account_identities WHERE "userId"=$1 ORDER BY COALESCE("lastUsedAt","linkedAt") DESC LIMIT 1`,
-                    [row.userId]
-                )) as { provider: BackendSocialProviderId } | null;
-                provider = latest?.provider;
-            }
-            return { ...session, provider, created: meta?.created ?? false };
+            return this.auth.openSession(tx, row.userId, origin);
         });
     }
 

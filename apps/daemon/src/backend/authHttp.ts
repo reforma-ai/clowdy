@@ -4,7 +4,6 @@ import { authRateIdentifier, buildAuthCookieNames, cookiesNamed, SOCIAL_CALLBACK
 import { handleSessionAuthGet, handleSessionAuthPost } from './auth/sessionRoutes';
 import { digest } from './crypto';
 import { BackendError } from './errors';
-import { forwardedClientIp } from './http/guards';
 import { AUTH_RATE_ACCOUNT_LIMIT, BackendAuthRateLimiter } from './http/rateLimit';
 import { type JsonObject, MAX_AUTH_JSON_BODY, MAX_AUTH_LARGE_JSON_BODY, readJson } from './http/validation';
 import { BackendInvitations } from './invitations';
@@ -26,7 +25,7 @@ export class BackendAuthHttp {
         readonly social?: BackendSocialAuth
     ) {}
 
-    async respond(request: Request, trustedProxy = false, clientIp?: string): Promise<Response> {
+    async respond(request: Request, trustedProxy = false): Promise<Response> {
         const url = new URL(request.url);
         if (
             backendAuthMode(this.accounts.config) === 'token' &&
@@ -142,7 +141,6 @@ export class BackendAuthHttp {
                 this.limiter.consume(`account:${digest(identifier.trim().toLowerCase())}`, AUTH_RATE_ACCOUNT_LIMIT);
         }
 
-        const resolvedIp = clientIp ?? (trustedProxy ? forwardedClientIp(request) : undefined);
         const invitations = new BackendInvitations(this.auth.store);
         if (request.method === 'POST') {
             const publicResult = await handlePublicAuthPost({
@@ -154,7 +152,6 @@ export class BackendAuthHttp {
                 request,
                 path,
                 origin,
-                clientIp: resolvedIp,
                 body,
                 headers,
                 cookieNames,
