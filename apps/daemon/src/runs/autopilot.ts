@@ -16,6 +16,7 @@ import type {
     BackendTaskBoard,
     Chat,
     ChatMode,
+    MessageSource,
     Run,
     RunStatus,
     TaskStatusCategory,
@@ -61,6 +62,14 @@ export interface ContinueInput {
 }
 
 export type ContinueDecision = { send: false } | { send: true; keys: string[] };
+
+/** A nudge as it is stored, with the count and the tasks it goes with. */
+interface ContinueMessage {
+    text: string;
+    from: MessageSource;
+    sent: number;
+    state: string;
+}
 
 type CompletedTurn = Pick<Run, 'id' | 'finishedAt'>;
 
@@ -187,7 +196,7 @@ export class Autopilot {
     private consider(chatId: string, ended: CompletedTurn): void {
         if (this.stopped) return;
         const { store, dataDir } = this.deps;
-        let fallback: { text: string; sent: number; state: string } | undefined;
+        let fallback: ContinueMessage | undefined;
 
         try {
             const turn = this.pendingTurn(chatId, ended);
@@ -227,7 +236,7 @@ export class Autopilot {
     ): Promise<void> {
         if (this.stopped) return;
         const { store } = this.deps;
-        let fallback: { text: string; sent: number; state: string } | undefined;
+        let fallback: ContinueMessage | undefined;
 
         try {
             const client = new BackendTaskClient(context.link, {
@@ -276,7 +285,7 @@ export class Autopilot {
         chatId: string,
         ended: CompletedTurn,
         error: unknown,
-        fallback: { text: string; sent: number; state: string } | undefined
+        fallback: ContinueMessage | undefined
     ): void {
         if (this.stopped) return;
         console.error(`[clowdy] continuing chat ${chatId} failed: ${errorMessage(error)}`);
@@ -296,8 +305,8 @@ export class Autopilot {
         chat: Chat,
         run: Run,
         tasks: readonly LinkedTask[],
-        setFallback: (info: { text: string; sent: number; state: string }) => void
-    ): { text: string; sent: number; state: string } | undefined {
+        setFallback: (info: ContinueMessage) => void
+    ): ContinueMessage | undefined {
         const { store } = this.deps;
         const chatId = chat.id;
         this.clearPending(chatId);
@@ -335,7 +344,8 @@ export class Autopilot {
             .query('UPDATE chats SET autopilot_streak_count = ?, autopilot_streak_tasks = ? WHERE id = ?')
             .run(sent + 1, state, chatId);
         const text = continueText(decision.keys);
-        const fallback = { text, sent: sent + 1, state };
+        const from: MessageSource = { kind: 'autopilot', reason: { kind: 'tasks', keys: decision.keys } };
+        const fallback = { text, from, sent: sent + 1, state };
         setFallback(fallback);
         if (!this.deps.agents.isEnabled(run.engine)) {
             this.deps.queue.enqueue(chat, run, {
@@ -343,23 +353,19 @@ export class Autopilot {
                 content: text,
                 mode: 'queue',
                 files: [],
-                from: { kind: 'autopilot' },
+                from,
             });
             this.deps.queue.pause(chatId, 'failed');
         } else {
-            sendMessage(this.deps, chatId, { text, mode: 'queue', from: { kind: 'autopilot' } });
+            sendMessage(this.deps, chatId, { text, mode: 'queue', from });
         }
         return fallback;
     }
 
-    private holdFallback(
-        chatId: string,
-        ended: CompletedTurn,
-        fallback: { text: string; sent: number; state: string }
-    ): void {
+    private holdFallback(chatId: string, ended: CompletedTurn, fallback: ContinueMessage): void {
         const { store } = this.deps;
         try {
-            const { text, sent, state } = fallback;
+            const { text, from, sent, state } = fallback;
             store.tx(() => {
                 const turn = this.pendingTurn(chatId, ended);
                 if (!turn) return;
@@ -370,7 +376,7 @@ export class Autopilot {
                     content: text,
                     mode: 'queue',
                     files: [],
-                    from: { kind: 'autopilot' },
+                    from,
                 });
                 this.deps.queue.pause(chatId, 'failed');
                 store.db

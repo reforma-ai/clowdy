@@ -9,7 +9,7 @@ import { Dialog } from 'react-aria-components';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectUi } from '../../stores';
 import { appendTextIntoComposer, useHasComposer } from '../chats/composerBridge';
-import { CiLinkButton, CiRunDetails, CiRunSummary, CiStateIcon, causeOf } from './CiRunDetails';
+import { CiLinkButton, CiRunDetails, CiRunIcon, CiRunSummary, CiRunTitle, causeOf } from './CiRunDetails';
 import { fixRequest } from './ciRun';
 import { cardViewOf, rememberCardView } from './ciRunMemory';
 import styles from './PullRequestCiPopover.module.css';
@@ -75,10 +75,10 @@ const PullRequestCi = observer(function PullRequestCi({
     return (
         <>
             <div className={styles.header}>
-                {run && <CiStateIcon state={run.state} />}
+                {run && <CiRunIcon run={run} isPullRequest />}
                 <Text variant="xs" weight="medium" truncate className={styles.title} title={title}>
                     {/* The row above has the title. */}
-                    {(run && causeOf(run)) ?? title}
+                    <CiRunTitle run={run}>{(run && causeOf(run)) ?? title}</CiRunTitle>
                 </Text>
                 {run && <CiRunSummary run={run} besideMark />}
                 <CiLinkButton url={url} title={title} isPullRequest />
