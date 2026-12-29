@@ -1851,6 +1851,21 @@ export class RootStore {
                 fireImmediately: true,
             })
         );
+        this.#disposeCallbacks.add(
+            reaction(
+                () =>
+                    [...(this.#backends?.directories.entries() ?? [])].flatMap(([connectionId, directory]) =>
+                        directory.machines
+                            .filter(machine => machine.accountEnabled === false)
+                            .map(machine => [connectionId, machine.id] as const)
+                    ),
+                machines => {
+                    for (const [connectionId, machineId] of machines)
+                        this.#closeAccountMachine(connectionId, machineId);
+                },
+                { fireImmediately: true, equals: sameStructure }
+            )
+        );
         // The model starts the selected conversation before secondary reads, including when no ChatView is mounted yet.
         this.#disposeCallbacks.add(
             reaction(
@@ -1980,7 +1995,7 @@ export class RootStore {
         if (!dir) return true;
         if (!space) return false;
         if (this.#waitingForWorkerLinks()) return true;
-        for (const machine of this.#otherMachines(conn)) {
+        for (const machine of this.#otherMachines(conn, { teamId: this.#teamIdOfSpace(space) })) {
             if (machine.online && this.isEnrolledDaemonConnecting(enrolledDaemonId(conn.id, machine.id))) return true;
         }
         return false;
@@ -1993,7 +2008,7 @@ export class RootStore {
         const space = this.spaceForUiProject(uiProjectId);
         const conn = space && this.#backends?.connected.find(candidate => candidate.backendId === space.backendId);
         if (!conn || !this.#backends?.directories.get(conn.id)) return false;
-        return this.#otherMachines(conn).some(machine => {
+        return this.#otherMachines(conn, { teamId: this.#teamIdOfSpace(space) }).some(machine => {
             if (!machine.online) return false;
             const daemonId = enrolledDaemonId(conn.id, machine.id);
             return !this.enrolled.has(daemonId) && !this.daemons.entryOf(daemonId);
@@ -2136,14 +2151,15 @@ export class RootStore {
         const directory = backends?.directories.get(connection.id);
         if (!directory) return false;
 
-        const machines = this.machinesExceptThis(connection);
+        const machines = this.machinesExceptThis(connection).filter(machine => machine.accountEnabled !== false);
         return (
             machines.some(
                 machine =>
-                    machine.ownerUserId === connection.user?.id &&
+                    (machine.ownerUserId === connection.user?.id || Boolean(machine.usableTeamIds?.length)) &&
                     machine.controllerRequired &&
                     machine.workspace?.access === 'none'
-            ) && !machines.some(machine => machine.workspace?.access === 'owner')
+            ) &&
+            !machines.some(machine => machine.workspace?.access === 'owner' || machine.workspace?.access === 'member')
         );
     }
 
@@ -2982,9 +2998,52 @@ export class RootStore {
     }
 
     /** The user's machines of an account without this computer, and none until its daemon has said which of them it is: it must never be taken for another device. */
-    #otherMachines(connection: BackendConnection): BackendMachineView[] {
+    #otherMachines(
+        connection: BackendConnection,
+        options?: { ownerOnly?: boolean; teamId?: string }
+    ): BackendMachineView[] {
         if (this.#waitingForWorkerLinks()) return [];
-        return this.machinesExceptThis(connection).filter(machine => machine.workspace?.access === 'owner');
+        return this.machinesExceptThis(connection).filter(machine => {
+            if (machine.accountEnabled === false) return false;
+            if (machine.workspace?.access === 'owner') return true;
+            return (
+                !options?.ownerOnly &&
+                machine.workspace?.access === 'member' &&
+                Boolean(options?.teamId && machine.usableTeamIds?.includes(options.teamId))
+            );
+        });
+    }
+
+    /** The account directory includes Spaces already linked to a daemon, unlike the sidebar-only shared list. */
+    #teamIdOfSpace(space: { backendId: string; spaceId: string } | undefined): string | undefined {
+        if (!space) return undefined;
+        return (
+            this.organizationIdOfSpace(space) ??
+            this.allSharedSpaces.find(
+                choice => choice.connection.backendId === space.backendId && choice.space.id === space.spaceId
+            )?.space.teamId
+        );
+    }
+
+    /** Updates an account preference and immediately closes the device when it is turned off. */
+    setMachineAccountEnabled(
+        connection: BackendConnection,
+        machine: Pick<BackendMachineView, 'id'>,
+        enabled: boolean
+    ): void {
+        this.#backends?.setMachineAccountEnabled(connection, machine.id, enabled);
+        if (!enabled) this.#closeAccountMachine(connection.id, machine.id);
+    }
+
+    #closeAccountMachine(connectionId: string, machineId: string): void {
+        const daemonId = enrolledDaemonId(connectionId, machineId);
+        const peer = this.enrolled.get(daemonId);
+        if (peer) this.#disposePeer(peer);
+        else this.daemons.entryOf(daemonId)?.transport.close?.();
+        this.enrolled.delete(daemonId);
+        this.daemons.entries.delete(daemonId);
+        this.#openingEnrolledTokens.delete(daemonId);
+        this.#pendingSpaceEnsure.delete(daemonId);
     }
 
     /** The machines of an account without this computer, whatever the user may do with them. */
@@ -3092,7 +3151,7 @@ export class RootStore {
         const byKey = new Map<string, CreateMachineChoice>();
         for (const conn of this.#remoteConnections()) {
             if (options?.backendId && conn.backendId !== options.backendId) continue;
-            for (const machine of this.#otherMachines(conn)) {
+            for (const machine of this.#otherMachines(conn, { ownerOnly: options?.ownerOnly })) {
                 if (!machine.online) continue;
                 const daemonId = enrolledDaemonId(conn.id, machine.id);
                 const key = this.deviceIdentityKey(conn.backendId, machine.id) ?? machine.id;
@@ -3148,7 +3207,7 @@ export class RootStore {
         if (!this.remoteDevicesPaused) {
             const spaceConn = space && this.#backends?.connectionOfBackend(space.backendId);
             for (const conn of space ? (spaceConn ? [spaceConn] : []) : this.#remoteConnections()) {
-                for (const machine of this.#otherMachines(conn)) {
+                for (const machine of this.#otherMachines(conn, { teamId: this.#teamIdOfSpace(space) })) {
                     const binding = bindings.find(candidate => candidate.machineId === machine.id);
                     add(binding?.daemonId ?? enrolledDaemonId(conn.id, machine.id), {
                         name: machine.name,
@@ -3161,6 +3220,31 @@ export class RootStore {
             }
             for (const { daemonId, status } of bindings) {
                 if (candidates.some(choice => choice.daemonId === daemonId) || this.isRemovedDevice(daemonId)) continue;
+                const entry = this.daemons.entryOf(daemonId);
+                const connection = entry?.connectionId && this.#backends?.connectionOf(entry.connectionId);
+                const machine =
+                    connection &&
+                    this.#backends?.directories
+                        .get(connection.id)
+                        ?.machines.find(machine => machine.id === entry?.machineId);
+                if (
+                    entry?.kind === 'enrolled' &&
+                    connection &&
+                    this.#backends?.directories.has(connection.id) &&
+                    !this.#backends?.directories.get(connection.id)?.machinesError &&
+                    !this.#backends?.directories.get(connection.id)?.error &&
+                    !this.#backends?.directories.get(connection.id)?.cached &&
+                    !machine
+                )
+                    continue;
+                if (
+                    machine &&
+                    connection &&
+                    !this.#otherMachines(connection, { teamId: this.#teamIdOfSpace(space) }).some(
+                        candidate => candidate.id === machine.id
+                    )
+                )
+                    continue;
                 add(daemonId, { name: this.daemonLabel(daemonId), answers: status === 'connected' });
             }
         }
@@ -3538,7 +3622,7 @@ export class RootStore {
             void this.#backends?.refreshDirectory(conn).catch(() => undefined);
             return;
         }
-        for (const machine of this.#otherMachines(conn)) {
+        for (const machine of this.#otherMachines(conn, { teamId: this.#teamIdOfSpace(space) })) {
             if (!machine.online) continue;
             const daemonId = `enrolled:${conn.id}:${machine.id}`;
             if (!this.enrolled.has(daemonId) && !this.#openingEnrolledTokens.has(daemonId)) {
@@ -3759,7 +3843,7 @@ export class RootStore {
                 backends.connected.map(c => [c.id, c.backendId, c.user?.id]),
                 [...backends.directories.entries()].map(([id, dir]) => [
                     id,
-                    dir.machines.map(m => [m.id, m.online, m.workspace?.access]),
+                    dir.machines.map(m => [m.id, m.online, m.workspace?.access, m.accountEnabled, m.usableTeamIds]),
                 ]),
                 [...this.#allProjectStates()].map(state => [
                     state.id,
@@ -4363,6 +4447,14 @@ export class RootStore {
         backendId?: string;
     }): Promise<EnrolledDaemonSession> {
         if (this.remoteDevicesPaused) throw new Error(m.desktop_connections_remote_devices_paused());
+        const assertEnabled = () => {
+            if (
+                this.#backends?.directories.get(connectionId)?.machines.find(machine => machine.id === machineId)
+                    ?.accountEnabled === false
+            )
+                throw new Error(m.desktop_settings_device_account_disabled());
+        };
+        assertEnabled();
         const revision = this.#remoteDevicesRevision;
         const targetDaemonId = enrolledDaemonId(connectionId, machineId);
         const existingEarly = this.enrolled.get(targetDaemonId);
@@ -4381,6 +4473,12 @@ export class RootStore {
         });
         try {
             const entry = await this.daemons.openEnrolled({ connectionId, machineId, backendId });
+            try {
+                assertEnabled();
+            } catch (error) {
+                this.#closeAccountMachine(connectionId, machineId);
+                throw error;
+            }
             if (revision !== this.#remoteDevicesRevision)
                 throw new Error(m.desktop_connections_remote_devices_paused());
             if (!this.daemons.entries.has(entry.daemonId)) throw new Error('This device was closed');
@@ -4870,7 +4968,11 @@ export class RootStore {
             if (!conn || !isConnected(conn)) continue;
             const dir = this.#backends.directories.get(conn.id);
             const machine = dir?.machines.find(candidate => candidate.id === parsed.machineId);
-            if (machine && (!machine.online || machine.workspace?.access !== 'owner') && !force) continue;
+            if (machine?.accountEnabled === false) continue;
+            const teamId = this.#teamIdOfSpace(uiProjectId ? this.spaceForUiProject(uiProjectId) : undefined);
+            if (machine && !this.#otherMachines(conn, { teamId }).some(candidate => candidate.id === machine.id))
+                continue;
+            if (machine && !machine.online && !force) continue;
             if (!force && now - (peer?.retryAt ?? entry.retryAt ?? 0) < ENROLLED_RETRY_COOLDOWN_MS) continue;
             if (peer) peer.retryAt = now;
             else entry.retryAt = now;
@@ -4982,6 +5084,13 @@ export class RootStore {
     /** Updates an enrolled workspace connection status (`open` | `connecting` | `revoked` | `closed`) without falling back to local. */
     applyWorkspaceStatus(payload: { daemonId: string; status: BackendWorkspaceStatus; error?: string }): void {
         if (this.remoteDevicesPaused) return;
+        const disabled = [...(this.#backends?.directories.entries() ?? [])].some(([connectionId, directory]) =>
+            directory.machines.some(
+                machine =>
+                    machine.accountEnabled === false && enrolledDaemonId(connectionId, machine.id) === payload.daemonId
+            )
+        );
+        if (disabled) return;
         this.daemons.applyWorkspaceStatus(payload);
         if (payload.status === 'revoked') {
             this.#pendingSpaceEnsure.delete(payload.daemonId);

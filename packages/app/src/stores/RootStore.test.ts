@@ -22,7 +22,7 @@ import { BUILD, mockBridge } from '../features/remote/testing';
 import { ProjectState } from './ProjectState';
 import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS, FEED_RECOVERY_MS, RootStore } from './RootStore';
 
-import type { ClowdyEvent, WorkerBackendLink } from '@clowdy/protocol';
+import type { BackendMachineView, ClowdyEvent, WorkerBackendLink } from '@clowdy/protocol';
 import type { CommunicationStatus, FeedStatus } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
 
@@ -50,6 +50,152 @@ afterEach(() => {
 });
 
 describe('RootStore', () => {
+    it.each([
+        { enabled: true, approved: false, expected: true },
+        { enabled: false, approved: false, expected: false },
+        { enabled: true, approved: true, expected: false },
+    ])(
+        'confirms shared-only web clients with enabled=$enabled approved=$approved',
+        ({ enabled, approved, expected }) => {
+            const backends = new Backends();
+            backends.connections = [TEAM_BACKEND];
+            backends.workerStatus = 'ready';
+            const machine: BackendMachineView = {
+                id: 'shared',
+                name: 'Shared',
+                ownerUserId: 'other',
+                platform: 'linux',
+                arch: 'arm64',
+                online: true,
+                lastSeenAt: null,
+                capabilities: null,
+                controllerRequired: true,
+                accountEnabled: enabled,
+                usableTeamIds: ['org_a'],
+                workspace: { access: approved ? 'member' : 'none' },
+            };
+            backends.directories.set(TEAM_BACKEND.id, { teams: [], machines: [machine] });
+            const root = new RootStore(undefined, { storage: memoryStorage(), backends, cloudOnly: true });
+            try {
+                root.phase = 'ready';
+                expect(root.needsWebClientConfirmation).toBe(expected);
+            } finally {
+                root.dispose();
+            }
+        }
+    );
+
+    it.each([
+        { teamId: 'org_a', expected: ['enrolled:team:owned', 'enrolled:team:shared'] },
+        { teamId: 'org_b', expected: ['enrolled:team:owned'] },
+        { teamId: 'personal', expected: ['enrolled:team:owned'] },
+        { teamId: undefined, expected: ['enrolled:team:owned'] },
+    ])('scopes enabled shared devices to the Space organization $teamId', ({ teamId, expected }) => {
+        const backends = new Backends();
+        backends.connections = [TEAM_BACKEND];
+        backends.workerStatus = 'ready';
+        const owned: BackendMachineView = {
+            id: 'owned',
+            name: 'Owned',
+            ownerUserId: 'usr_1',
+            platform: 'linux',
+            arch: 'arm64',
+            online: true,
+            lastSeenAt: null,
+            capabilities: null,
+            workspace: { access: 'owner' },
+        };
+        backends.directories.set(TEAM_BACKEND.id, {
+            teams: [],
+            machines: [
+                owned,
+                { ...owned, id: 'muted', accountEnabled: false },
+                {
+                    ...owned,
+                    id: 'shared',
+                    ownerUserId: 'other',
+                    workspace: { access: 'member' },
+                    usableTeamIds: ['org_a'],
+                },
+                {
+                    ...owned,
+                    id: 'muted_shared',
+                    ownerUserId: 'other',
+                    workspace: { access: 'member' },
+                    usableTeamIds: ['org_a'],
+                    accountEnabled: false,
+                },
+            ],
+        });
+        const root = new RootStore(new FixtureTransport(), { storage: memoryStorage(), backends, cloudOnly: true });
+        try {
+            if (teamId)
+                root.sharedSpaces = [{ connection: TEAM_BACKEND, space: { id: 'scope', name: 'Scope', teamId } }];
+            const projectId = teamId ? keyOf(root.sharedSpaces[0]!) : 'unknown';
+            expect(root.spaceMachineChoices(projectId).map(choice => choice.daemonId)).toEqual(expected);
+            expect(root.availableCreateMachines({ ownerOnly: true }).map(choice => choice.daemonId)).toEqual([
+                'enrolled:team:owned',
+            ]);
+        } finally {
+            root.dispose();
+        }
+    });
+
+    it('disconnects an enrolled device immediately when its account preference is disabled', async () => {
+        const backends = new Backends();
+        backends.connections = [TEAM_BACKEND];
+        backends.workerStatus = 'ready';
+        const machine: BackendMachineView = {
+            id: 'owned',
+            name: 'Owned',
+            ownerUserId: 'usr_1',
+            platform: 'linux',
+            arch: 'arm64',
+            online: true,
+            lastSeenAt: null,
+            capabilities: null,
+            workspace: { access: 'owner' },
+        };
+        backends.directories.set(TEAM_BACKEND.id, { machines: [machine], teams: [] });
+        const remote = new FixtureTransport();
+        const close = vi.fn();
+        const root = new RootStore(new FixtureTransport(), {
+            storage: memoryStorage(),
+            backends,
+            cloudOnly: true,
+            ensureWorkspace: async () => ({
+                daemonId: 'enrolled:team:owned',
+                url: 'https://team.example',
+                token: 'token',
+                status: 'connected',
+                backendTunnel: true,
+            }),
+            createEnrolledTransport: () => overrideTransport(remote, { close }),
+        });
+        try {
+            await root.openEnrolledDaemon({
+                connectionId: TEAM_BACKEND.id,
+                machineId: machine.id,
+                backendId: TEAM_BACKEND.backendId!,
+            });
+            backends.setMachineAccountEnabled(TEAM_BACKEND, machine.id, false);
+            expect(root.enrolled.has('enrolled:team:owned')).toBe(false);
+            expect(root.daemons.entryOf('enrolled:team:owned')).toBeUndefined();
+            expect(close).toHaveBeenCalled();
+            root.applyWorkspaceStatus({ daemonId: 'enrolled:team:owned', status: 'connected' });
+            expect(root.daemons.entryOf('enrolled:team:owned')).toBeUndefined();
+            await expect(
+                root.openEnrolledDaemon({ connectionId: TEAM_BACKEND.id, machineId: machine.id })
+            ).rejects.toThrow();
+            backends.setMachineAccountEnabled(TEAM_BACKEND, machine.id, true);
+            expect(root.availableCreateMachines({ ownerOnly: true }).map(choice => choice.daemonId)).toEqual([
+                'enrolled:team:owned',
+            ]);
+        } finally {
+            root.dispose();
+        }
+    });
+
     it('settles the default chat stream without waiting for a view to select the chat', async () => {
         const data = createFixtureData();
         data.chats = data.chats
@@ -2178,6 +2324,13 @@ describe('RootStore resync', () => {
                     'local',
                     'enrolled:home:machine_ssh',
                 ]);
+
+                // A loaded directory that no longer lists the enrolled device revokes the stale binding.
+                runInAction(() => backends.directories.set('home', { machines: [], teams: [] }));
+                expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(c => c.daemonId)).toEqual(['local']);
+                runInAction(() =>
+                    backends.directories.set('home', { machines: [{ ...sshMachine, online: false }], teams: [] })
+                );
 
                 // Cloud offline & linked vs SSH online & unlinked -> picks online SSH route.
                 runInAction(() => {

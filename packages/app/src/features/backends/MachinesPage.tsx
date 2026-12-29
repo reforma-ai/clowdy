@@ -9,6 +9,7 @@ import { SortableList } from '@clowdy/components/SortableList';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { Desktop, EditPen, More, Plug, Plus, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
@@ -31,6 +32,7 @@ import {
     enableRemoteControl,
     friendlyDeviceName,
     renameMachine,
+    setAccountMachinePreference,
     unpairMachine,
 } from './backendActions';
 import { BackendRequestError, backends } from './backendsStore';
@@ -55,11 +57,18 @@ import {
     ServerAutoUpdateMenuSection,
     ServerUpdateMenuSection,
 } from './ServerAutoUpdateMenu';
+import { openShareMachineDialog } from './ShareMachineDialog';
 import { deviceChoices } from './useDevice';
 import { WorkPlaceRow } from './WorkPlaceRow';
 import { openRemoteAccess } from './workPlace';
 
-import type { BackendClientTrustStatus, BackendMachineView, WorkerPhysicalClientTrustCode } from '@clowdy/protocol';
+import type {
+    BackendBrowserDirectory,
+    BackendBrowserOrganization,
+    BackendClientTrustStatus,
+    BackendMachineView,
+    WorkerPhysicalClientTrustCode,
+} from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { BackendConnection } from '../../bridge/backends';
 import type { ComputerInfo } from '../../bridge/bridge';
@@ -315,6 +324,27 @@ function machineSubtitle(
 export const MachinesPage = observer(function MachinesPage() {
     const root = useOptionalRootStore();
     const [togglingRemote, setTogglingRemote] = useState(false);
+    const [organizations, setOrganizations] = useState<Record<string, BackendBrowserOrganization[]>>({});
+    const [pendingPreference, setPendingPreference] = useState<string>();
+    const connectionKey = JSON.stringify(
+        backends.connected.map(connection => [connection.id, connection.backendId, connection.user?.id, connection.url])
+    );
+    useEffect(() => {
+        let active = true;
+        setOrganizations({});
+        for (const connection of backends.connected) {
+            void backends
+                .request<BackendBrowserDirectory>(connection.id, 'GET', '/v1/directory')
+                .then(directory => {
+                    if (active && directory.account.id === connection.user?.id)
+                        setOrganizations(current => ({ ...current, [connection.id]: directory.organizations }));
+                })
+                .catch(() => undefined);
+        }
+        return () => {
+            active = false;
+        };
+    }, [connectionKey]);
     const remoteDevicesPaused = Boolean(root?.remoteDevicesPaused);
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
 
@@ -379,6 +409,7 @@ export const MachinesPage = observer(function MachinesPage() {
     for (const connection of remoteConnections) {
         const directory = backends.directories.get(connection.id);
         for (const item of directory?.machines ?? []) {
+            if (!connection.user || item.ownerUserId !== connection.user.id) continue;
             if (isThisComputer(item, connection.backendId, backends.worker.memberships)) continue;
             if (seenMachineIds.has(item.id)) continue;
             seenMachineIds.add(item.id);
@@ -440,6 +471,50 @@ export const MachinesPage = observer(function MachinesPage() {
             else toast.error({ message: reasonOf(error) });
         }
     };
+
+    const canShare = (connection: BackendConnection, target: BackendMachineView) =>
+        target.ownerUserId === connection.user?.id &&
+        (Boolean(target.organizationShares?.length) ||
+            organizations[connection.id]?.some(org => !org.personal && org.role === 'admin'));
+
+    const shareMachine = (connection: BackendConnection, target: BackendMachineView, local = false) =>
+        openShareMachineDialog({
+            connection,
+            machine: target,
+            organizations: organizations[connection.id] ?? [],
+            ...(local && { onEnableRemoteAccess: () => turnOnRemoteControl(connection) }),
+        });
+
+    const toggleAccount = async (connection: BackendConnection, target: BackendMachineView, enabled: boolean) => {
+        setPendingPreference(target.id);
+        try {
+            await setAccountMachinePreference(backends, connection, target.id, enabled);
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setPendingPreference(undefined);
+        }
+    };
+
+    const accountActions = (connection: BackendConnection, target: BackendMachineView) => (
+        <>
+            <Tooltip content={m.org_devices_use()}>
+                <Switch
+                    size="sm"
+                    aria-label={m.device_sharing_use_device({ device: target.name })}
+                    isSelected={target.accountEnabled !== false}
+                    isPending={pendingPreference === target.id}
+                    isDisabled={pendingPreference !== undefined}
+                    onChange={enabled => void toggleAccount(connection, target, enabled)}
+                />
+            </Tooltip>
+            {canShare(connection, target) && (
+                <Button variant="bordered" size="sm" onPress={() => shareMachine(connection, target)}>
+                    {m.device_sharing_organizations()}
+                </Button>
+            )}
+        </>
+    );
 
     const turnOnRemoteControl = async (connection: BackendConnection) => {
         setTogglingRemote(true);
@@ -567,6 +642,28 @@ export const MachinesPage = observer(function MachinesPage() {
                                     />
                                 )}
                         </SettingsLayout.Block>
+                        {thisDeviceTarget && canShare(thisDeviceTarget.connection, thisDeviceTarget.machine) && (
+                            <SettingsLayout.Row
+                                title={m.device_sharing_organizations()}
+                                description={
+                                    !thisDeviceTarget.machine.organizationShares?.length
+                                        ? m.device_sharing_none()
+                                        : m.device_sharing_shared({
+                                              count: thisDeviceTarget.machine.organizationShares?.length ?? 0,
+                                          })
+                                }
+                            >
+                                <Button
+                                    variant="bordered"
+                                    size="sm"
+                                    onPress={() =>
+                                        shareMachine(thisDeviceTarget.connection, thisDeviceTarget.machine, true)
+                                    }
+                                >
+                                    {m.device_sharing_organizations()}
+                                </Button>
+                            </SettingsLayout.Row>
+                        )}
                         {backends.bridge && cloud && (
                             <>
                                 <SettingsLayout.Row
@@ -697,6 +794,10 @@ export const MachinesPage = observer(function MachinesPage() {
                                         environment={entry.environment}
                                         status={remoteEnvironments.statusOf(entry.environment.id)}
                                         paired={entry.paired}
+                                        trailingActions={
+                                            entry.paired &&
+                                            accountActions(entry.paired.connection, entry.paired.machine)
+                                        }
                                         cloudAutoUpdate={updateTarget && cloudAutoUpdate(updateTarget)}
                                         cloudUpdate={
                                             updateTarget &&
@@ -762,6 +863,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 ? m.desktop_connections_online()
                                                 : m.desktop_conversation_offline()}
                                         </Chip>
+                                        {accountActions(connection, item)}
                                         {needsCode && (
                                             <Button
                                                 variant="bordered"
