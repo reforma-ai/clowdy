@@ -16,6 +16,7 @@ import { PanelEmptyState } from '../Panel';
 import { Text } from '../Text';
 import styles from './SettingsKit.module.css';
 
+import type { PanelEmptyStateProps } from '../Panel';
 import type { Spacing } from '../types';
 
 export interface SettingsSectionProps {
@@ -82,10 +83,16 @@ function Card({ as: Tag = 'div', divided = true, className, ...props }: Settings
 }
 
 /** A collection with no entries keeps the same surface as its populated card. */
-function EmptyCard({ label, action }: { label: ReactNode; action?: ReactNode }) {
+function EmptyCard({ label, description, action }: Pick<PanelEmptyStateProps, 'label' | 'description' | 'action'>) {
     return (
         <Card>
-            <PanelEmptyState fill={false} label={label} action={action} className={styles.emptyCard} />
+            <PanelEmptyState
+                fill={false}
+                label={label}
+                description={description}
+                action={action}
+                className={styles.emptyCard}
+            />
         </Card>
     );
 }

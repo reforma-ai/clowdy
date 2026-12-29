@@ -225,6 +225,8 @@
     "web_all_spaces": "All Spaces",
     "web_selected_spaces": "Selected Spaces",
     "web_this_organization_has_no_spaces_yet": "This Organization has no Spaces yet",
+    "web_create_a_space_or_move_one_here": "Create one or move a Space here from its settings",
+    "web_go_to_spaces": "Go to Spaces",
     "web_couldn_t_load_the_people_of_this_organization": "Couldn’t load the people of this Organization",
     "web_couldn_t_update_people_refresh_to_check_your_access": "Couldn’t update people. Refresh to check your access.",
     "web_loading_people": "Loading people…",
