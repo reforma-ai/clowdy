@@ -9,6 +9,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useId, useRef, useState } from 'react';
@@ -223,17 +224,25 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                         >
                                             <RowControls className={styles.deviceActions}>
                                                 {canUse && (
-                                                    <Switch
-                                                        aria-labelledby={`${toggleId}-${machine.id}`}
-                                                        aria-label={`${m.org_devices_use()}: ${machine.name}`}
-                                                        isSelected={machine.accountEnabled !== false}
-                                                        isDisabled={Boolean(pending)}
-                                                        onChange={enabled => void toggle(machine, enabled)}
+                                                    <Tooltip
+                                                        content={m.device_sharing_use_account_tooltip()}
+                                                        placement="top"
+                                                        nonInteractiveTrigger
                                                     >
-                                                        <span id={`${toggleId}-${machine.id}`}>
-                                                            {m.org_devices_use()}
+                                                        <span style={{ display: 'inline-flex' }}>
+                                                            <Switch
+                                                                aria-labelledby={`${toggleId}-${machine.id}`}
+                                                                aria-label={`${m.org_devices_use()}: ${machine.name}`}
+                                                                isSelected={machine.accountEnabled !== false}
+                                                                isDisabled={Boolean(pending)}
+                                                                onChange={enabled => void toggle(machine, enabled)}
+                                                            >
+                                                                <span id={`${toggleId}-${machine.id}`}>
+                                                                    {m.org_devices_use()}
+                                                                </span>
+                                                            </Switch>
                                                         </span>
-                                                    </Switch>
+                                                    </Tooltip>
                                                 )}
                                                 {canUse &&
                                                     machine.controllerRequired &&

@@ -1,15 +1,17 @@
-import { ListBoxItem } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
-import { Select } from '@clowdy/components/Select';
+import { Radio, RadioGroup } from '@clowdy/components/Radio';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
+import { Devices } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { useRootStore } from '../../stores';
 import { unsavedFileCount } from '../files/useFilesStore';
 import { reasonOf } from '../remote/remoteActions';
+import styles from './Backends.module.css';
 import { busyTerminals, changeWorkPlace, workPlaceOf } from './workPlace';
 
 import type { BackendsBridge, WorkPlace } from '../../bridge/backends';
@@ -58,8 +60,8 @@ export const WorkPlaceRow = observer(function WorkPlaceRow({
     const canLeave = Boolean(bridge.setWorkPlace);
     const isWorking = useIsWorking(canLeave && place !== 'remote');
     const [isSaving, setIsSaving] = useState(false);
-    const options: { id: WorkPlace; label: string; description?: string; isDisabled?: boolean }[] = [
-        { id: 'all', label: m.desktop_work_place_all() },
+    const options: { id: WorkPlace; label: string; description: string; isDisabled?: boolean }[] = [
+        { id: 'all', label: m.desktop_work_place_all(), description: m.desktop_work_place_all_description() },
         { id: 'local', label: m.desktop_work_place_local(), description: m.desktop_work_place_local_description() },
         ...(canLeave
             ? [
@@ -122,33 +124,34 @@ export const WorkPlaceRow = observer(function WorkPlaceRow({
     return (
         <SettingsLayout.Row
             searchId="machines.work-place"
+            icon={<Devices size={16} />}
             title={m.desktop_work_place_title()}
             description={m.desktop_work_place_description()}
+            stacked
         >
-            <Select
+            <RadioGroup
                 aria-label={m.desktop_work_place_title()}
                 aria-busy={isSaving || undefined}
+                orientation="horizontal"
                 size="sm"
+                value={place}
                 isDisabled={isSaving}
-                items={options}
-                selectedKey={place}
-                valueDisplay="text"
-                placement="bottom end"
-                onSelectionChange={(key: unknown) => {
-                    const choice = options.find(option => option.id === key);
+                className={styles.workPlaceRadios}
+                onChange={value => {
+                    const choice = options.find(option => option.id === value);
                     if (choice) void choose(choice.id);
                 }}
             >
-                {option => (
-                    <ListBoxItem
-                        id={option.id}
-                        text={option.label}
-                        description={option.description}
-                        stacked={option.description !== undefined}
-                        isDisabled={option.isDisabled}
-                    />
-                )}
-            </Select>
+                {options.map(option => (
+                    <Tooltip key={option.id} content={option.description} placement="top" nonInteractiveTrigger>
+                        <span className={styles.workPlaceOption}>
+                            <Radio value={option.id} isDisabled={option.isDisabled}>
+                                {option.label}
+                            </Radio>
+                        </span>
+                    </Tooltip>
+                ))}
+            </RadioGroup>
         </SettingsLayout.Row>
     );
 });

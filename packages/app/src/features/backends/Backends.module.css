@@ -378,6 +378,15 @@
     gap: var(--spacing-sm);
 }
 
+.workPlaceRadios {
+    padding-inline-start: calc(16px + var(--spacing-lg));
+    gap: var(--spacing-md) var(--spacing-xl);
+}
+
+.workPlaceOption {
+    display: inline-flex;
+}
+
 @media (max-width: 640px) {
     .pairedRow {
         flex-wrap: wrap;
