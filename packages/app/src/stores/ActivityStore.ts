@@ -11,7 +11,8 @@ import { annotationDraftOf, subscribeAnnotations } from '../features/chats/compo
 import { draftOf, messageOf, subscribeDrafts } from '../features/chats/composerDrafts';
 import { filesOf, subscribeDraftFiles } from '../features/chats/composerFiles';
 import { replyQuoteOf, subscribeReplyQuotes } from '../features/chats/composerQuotes';
-import { existingState, hasQuestionDraftForChat } from '../features/chats/existingChatJournal';
+import { existingState } from '../features/chats/existingChatJournal';
+import { hasQuestionDraftForChat } from '../features/chats/questionDraftStatus';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 
 import type {

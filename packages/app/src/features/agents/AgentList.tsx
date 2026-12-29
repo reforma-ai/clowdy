@@ -68,7 +68,7 @@ import { replyQuoteOf, useReplyQuotesRevision } from '../chats/composerQuotes';
 import { DictationRowStatus, isDictatingChat } from '../chats/dictation/DictationRowStatus';
 import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
 import { isDraftSending } from '../chats/draftSending';
-import { hasQuestionDraftForChat } from '../chats/existingChatJournal';
+import { hasQuestionDraftForChat } from '../chats/questionDraftStatus';
 import { type ChatActions, useChatActions } from '../chats/useChatActions';
 import { workspaceHead } from '../openWith/workspaceHead';
 import { isFolderMissing } from '../settings/projects/projectView';
