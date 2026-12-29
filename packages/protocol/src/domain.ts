@@ -995,6 +995,15 @@ export interface ThreadNotice {
 }
 
 /**
+ * Why Autopilot wrote to the agent. The words of its message are for the agent, so the app says this in one line instead. Absent in messages of older
+ * daemons, and in one the app has no line for.
+ */
+export type AutopilotReason =
+    | { kind: 'tasks'; keys: string[] }
+    | { kind: 'merge'; number: number; provider?: 'gitlab' }
+    | { kind: 'triage'; number: number; provider?: 'gitlab'; conflicts: boolean; comments: boolean };
+
+/**
  * Where a message came from when the person did not write it. `thread` is a message another thread of the same tree sent (`clowdy thread tell`, or the
  * first message a parent gave when it started the thread); `threadNotice` is what a parent is told when threads below it stop, one entry per thread;
  * `autopilot` is the daemon's own nudge to an orchestrator that stopped with its tasks still open; `workflow` is what the chat that started a workflow run is
@@ -1005,7 +1014,7 @@ export type MessageSource =
     | { kind: 'thread'; chatId: ChatId; title: string }
     | { kind: 'chat'; chatId: ChatId; title: string }
     | { kind: 'threadNotice'; threads: ThreadNotice[] }
-    | { kind: 'autopilot' }
+    | { kind: 'autopilot'; reason?: AutopilotReason }
     | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState }
     | { kind: 'ci'; title: string; url: string; state: CiEndState };
 

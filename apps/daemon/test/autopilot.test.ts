@@ -253,7 +253,7 @@ describe('a stopped Autopilot orchestrator', () => {
             const current = getChat(h.store.db, made.id);
             return current?.queuePaused === 'failed' && current.queue?.[0];
         }, 'the continuation to be held');
-        expect(held.from).toEqual({ kind: 'autopilot' });
+        expect(held.from).toEqual({ kind: 'autopilot', reason: { kind: 'tasks', keys: [FIRST] } });
         expect(h.run(runId).status).toBe('succeeded');
         expect(getChat(h.store.db, made.id)?.completion).toBeUndefined();
         attachments.claim = claim;
@@ -281,7 +281,7 @@ describe('a stopped Autopilot orchestrator', () => {
             const current = getChat(h.store.db, made.id);
             return current?.queuePaused === 'failed' && current.queue?.[0];
         }, 'the continuation to be held');
-        expect(held.from).toEqual({ kind: 'autopilot' });
+        expect(held.from).toEqual({ kind: 'autopilot', reason: { kind: 'tasks', keys: [FIRST] } });
         expect(getChat(h.store.db, made.id)?.completion).toBeUndefined();
     });
 

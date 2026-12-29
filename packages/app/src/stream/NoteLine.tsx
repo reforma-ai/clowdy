@@ -16,10 +16,11 @@ import toolStyles from './ToolCard.module.css';
 export interface NoteLineProps {
     text: string;
     at: number;
-    autopilot?: boolean;
+    /** What the line leaves out, shown when it is opened. */
+    details?: string;
 }
 
-function CommandHeader({ label, command, at }: { label: string; command: string; at: number }) {
+function DisclosureHeader({ label, command, at }: { label: string; command?: string; at: number }) {
     const { state } = useCollapsible();
 
     return (
@@ -30,7 +31,7 @@ function CommandHeader({ label, command, at }: { label: string; command: string;
         >
             <span className={toolStyles.headerText}>
                 <span className={toolStyles.label}>{label}</span>
-                <code className={toolStyles.chip}>{command}</code>
+                {command !== undefined && <code className={toolStyles.chip}>{command}</code>}
             </span>
             <ChevronDown
                 className={cn('chevron', 'next', toolStyles.chevron)}
@@ -41,19 +42,19 @@ function CommandHeader({ label, command, at }: { label: string; command: string;
     );
 }
 
-/** Background command notifications keep their command available in an expandable divider. */
-export function NoteLine({ text, at, autopilot = false }: NoteLineProps) {
-    const command = !autopilot && /^(Background command (?:finished|stopped)): ([\s\S]*)$/.exec(text);
+/** A note between messages. One with more to say, as the command of a background command, opens to it. */
+export function NoteLine({ text, at, details }: NoteLineProps) {
+    const command = /^(Background command (?:finished|stopped)): ([\s\S]*)$/.exec(text);
 
-    if (command) {
+    if (command || details) {
         return (
             <Collapsible className={styles.root}>
                 <Marker variant="separator" className={styles.separator}>
-                    <CommandHeader label={command[1]} command={command[2]} at={at} />
+                    <DisclosureHeader label={command?.[1] ?? text} command={command?.[2]} at={at} />
                 </Marker>
                 <CollapsibleMotionContent className={toolStyles.collapse}>
                     <div className={toolStyles.content}>
-                        <pre className={toolStyles.pre}>{`$ ${command[2]}`}</pre>
+                        <pre className={toolStyles.pre}>{command ? `$ ${command[2]}` : details}</pre>
                     </div>
                 </CollapsibleMotionContent>
             </Collapsible>
@@ -66,7 +67,7 @@ export function NoteLine({ text, at, autopilot = false }: NoteLineProps) {
             className={styles.separator}
             title={m.desktop_recorded_at_time({ time: formatMessageTime(at) })}
         >
-            <MarkerContent className={styles.words}>{autopilot ? `Autopilot: ${text}` : text}</MarkerContent>
+            <MarkerContent className={styles.words}>{text}</MarkerContent>
         </Marker>
     );
 }

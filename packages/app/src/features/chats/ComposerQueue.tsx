@@ -21,7 +21,7 @@ import {
     resolveFileMention,
     scanQuotedFenceLine,
 } from '../../stream/personMarkdown';
-import { ciLine, workflowLine, worstOutcome } from '../../stream/threadMessages';
+import { autopilotLine, ciLine, workflowLine, worstOutcome } from '../../stream/threadMessages';
 import { AgentMark } from '../agents/AgentMark';
 import {
     ADJACENT_REFERENCE_RUN,
@@ -194,6 +194,7 @@ export function queuedLabel(item: QueuedMessage, lookups: QueuedLabelLookups = {
 
     if (item.from?.kind === 'workflow') return workflowLine(item.from);
     if (item.from?.kind === 'ci') return ciLine(item.from);
+    if (item.from?.kind === 'autopilot') return autopilotLine(item.from);
 
     return item.from?.kind === 'thread' || item.from?.kind === 'chat' ? `${item.from.title}: ${words}` : words;
 }

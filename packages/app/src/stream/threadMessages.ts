@@ -1,5 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 
+import { pullRequestNumber } from '../features/changes/forgeWords';
+
 import type { CiEndState, MessageSource, ThreadNotice, ThreadOutcome, WorkflowEndState } from '@clowdy/protocol';
 
 /** How a notice's title ends after the thread's name: `Fix login finished`, `… failed`, `… was interrupted`. */
@@ -41,6 +43,21 @@ const CI_WORDS: Record<CiEndState, (inputs: { title: string }) => string> = {
 /** One line for CI that ended, which the chat that follows it is told: `CI passed: Release 1.4.0`. */
 export function ciLine(from: Extract<MessageSource, { kind: 'ci' }>): string {
     return CI_WORDS[from.state]({ title: from.title });
+}
+
+/** One line for what Autopilot told the agent: why it wrote, since the words are for the agent. */
+export function autopilotLine({ reason }: Extract<MessageSource, { kind: 'autopilot' }>): string {
+    if (reason?.kind === 'tasks') return m.desktop_autopilot_line_tasks({ tasks: reason.keys.join(', ') });
+    if (reason?.kind !== 'merge' && reason?.kind !== 'triage') return m.desktop_autopilot_line_continue();
+
+    const request = pullRequestNumber(reason.number, reason.provider);
+
+    if (reason.kind === 'merge') return m.desktop_autopilot_line_merge({ request });
+    if (!reason.conflicts) return m.desktop_autopilot_line_comments({ request });
+
+    return reason.comments
+        ? m.desktop_autopilot_line_conflicts_and_comments({ request })
+        : m.desktop_autopilot_line_conflicts({ request });
 }
 
 /** One line for a workflow run that ended, which the chat that started it is told: `Workflow review-change succeeded`. */
