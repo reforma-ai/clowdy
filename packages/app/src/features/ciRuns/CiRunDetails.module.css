@@ -27,6 +27,13 @@
     color: var(--color-danger);
 }
 
+/* A block, so that a long title still ends in an ellipsis. */
+.runningTitle {
+    display: block;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .bars {
     display: flex;
     gap: var(--spacing-xxs);
@@ -76,6 +83,8 @@
     --clowdy-listbox-item-padding-inline: calc(var(--spacing-md) + 1px);
     --clowdy-listbox-item-padding: var(--spacing-xs) var(--clowdy-listbox-item-padding-inline);
 
+    /* The names start on the header's column too. */
+    --clowdy-listbox-item-start-gap: var(--spacing-sm);
     --clowdy-listbox-item-copy-gap: var(--spacing-xxs);
     /* The first of two lines stands as in a row that has one. */
     --clowdy-listbox-item-stacked-padding-block: calc((var(--spacing-30) - var(--leading-sm)) / 2);
