@@ -953,6 +953,8 @@ describe('cloudOnly workspace UI', () => {
                 </RootStoreProvider>
             );
         });
+        // Info, which reads the servers, has a place of its own only in a wide window.
+        act(() => root.ui.setWindowFitsHalf(true));
         await act(async () => {
             await new Promise(resolve => setTimeout(resolve, 50));
         });
