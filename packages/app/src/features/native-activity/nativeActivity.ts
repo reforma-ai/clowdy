@@ -70,7 +70,8 @@ export function nativeActivitySnapshot(
                         working: ready && working,
                         unread: ready && !!entry.unread,
                         attention: ready && !!entry.attention,
-                        ...(autoAnswer && { autoAnswer }),
+                        // Copy the observable countdown before passing the snapshot over Electron IPC.
+                        ...(autoAnswer && { autoAnswer: { from: autoAnswer.from, at: autoAnswer.at } }),
                         draft: !!entry.draft,
                         context: !!entry.context,
                     };

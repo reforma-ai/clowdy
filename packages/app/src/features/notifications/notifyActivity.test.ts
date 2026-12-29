@@ -1,6 +1,8 @@
 // @vitest-environment happy-dom
+import { observable } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import * as projectIconPng from '../native-activity/projectIconPng';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { notificationPreferences } from './notificationPreferences';
 import { showNotificationToast } from './notificationToast';
@@ -8,6 +10,7 @@ import { notifyActivity } from './notifyActivity';
 import { playSound } from './sounds';
 
 import type { Chat, ClowdyEvent, Run } from '@clowdy/protocol';
+import type { NativeActivityNotification } from '../../bridge/nativeActivity';
 import type { RootStore } from '../../stores/RootStore';
 
 vi.mock('./notificationToast', () => ({ showNotificationToast: vi.fn() }));
@@ -463,5 +466,49 @@ describe('chat notifications', () => {
         );
         notificationPreferences.setIndicator('header');
         notificationPreferences.setCapabilities({ tray: false, notch: false, dynamicIsland: false });
+    });
+
+    it('delivers the current question countdown after loading its Space icon', async () => {
+        let delivered: NativeActivityNotification | undefined;
+        const notify = async (packet: NativeActivityNotification) => {
+            delivered = structuredClone(packet);
+            return true;
+        };
+        Object.defineProperty(window, 'desktop', {
+            value: { platform: 'darwin', nativeActivity: { notify } },
+            configurable: true,
+        });
+        notificationPreferences.setCapabilities({ tray: true, notch: true, dynamicIsland: false });
+        notificationPreferences.setIndicator('notch');
+        notificationPreferences.setDelivery('island');
+
+        const state = root();
+        const iconDataUrl = 'data:image/png;base64,AAAA';
+        Object.assign(state, {
+            projectById: () => ({ id: 'p1', name: 'Other Space' }),
+            projectIcons: { src: () => 'blob:pending-icon' },
+            sharedSpaces: [],
+        });
+        const rasterize = vi.spyOn(projectIconPng, 'rasterizeProjectIcon').mockResolvedValue(iconDataUrl);
+        const waiting: Run = { ...oldRun, status: 'waiting_user', awaitingUser: true };
+        const autoAnswer = { from: 100, at: 60_100 };
+        try {
+            notifyActivity(event({ type: 'run.upserted', run: waiting }), state);
+            state.activity.runs.set(waiting.id, observable({ ...waiting, autoAnswer }));
+
+            await vi.waitFor(() =>
+                expect(delivered).toMatchObject({
+                    kind: 'attention',
+                    runId: waiting.id,
+                    projectIconDataUrl: iconDataUrl,
+                    autoAnswer,
+                })
+            );
+        } finally {
+            rasterize.mockRestore();
+            notificationPreferences.setDelivery('system');
+            notificationPreferences.setIndicator('header');
+            notificationPreferences.setCapabilities({ tray: false, notch: false, dynamicIsland: false });
+        }
     });
 });
