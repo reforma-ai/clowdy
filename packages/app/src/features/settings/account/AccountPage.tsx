@@ -937,13 +937,7 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
                 gap="xl"
                 action={
                     items?.some(item => !item.current) && (
-                        <Button
-                            color="secondary"
-                            variant="filled"
-                            size="sm"
-                            isDisabled={pending}
-                            onPress={signOutOthers}
-                        >
+                        <Button color="danger" variant="ghost" size="sm" isDisabled={pending} onPress={signOutOthers}>
                             {m.web_sign_out_others()}
                         </Button>
                     )
