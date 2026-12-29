@@ -159,7 +159,7 @@ describe('delegation settings', () => {
             expect(button('Configure Research')).toBeUndefined();
         });
         const restore = button('Restore default roles');
-        expect(restore.getAttribute('data-variant')).toBe('filling');
+        expect(restore.getAttribute('data-variant')).toBe('filled');
         expect(restore.parentElement).toBe(button('Add custom role').parentElement);
         await press(restore);
         await vi.waitFor(async () => {

@@ -684,8 +684,6 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                         {m.desktop_pairing_guide_linux_step_pair()}
                                                     </Text>
                                                     <Button
-                                                        variant="filling"
-                                                        color="secondary"
                                                         size="xs"
                                                         // The first command shows its own progress in its field.
                                                         isPending={creatingDirect && directPairing !== undefined}

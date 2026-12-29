@@ -2,17 +2,17 @@ import { Button } from '@clowdy/components/Button';
 import { toast } from '@clowdy/components/Toast';
 import { useState } from 'react';
 
+import { LinkButton } from '../../shared/LinkButton';
 import { reasonOf } from '../remote/remoteActions';
 
-import type { ReactNode } from 'react';
 import type { BackendsBridge } from '../../bridge/backends';
 
-/** Opens a page of the backend's web administration in the browser. Bordered, so it reads as a button among the row's text. */
+/** Opens a page of the backend's web administration: in the browser, or in Settings when the app itself is the web one. */
 export function ManageAdministration({
     bridge,
     connectionId,
     label,
-    iconRight,
+    inApp = false,
     rounded = false,
     disabled = false,
     disabledReason,
@@ -20,7 +20,7 @@ export function ManageAdministration({
     bridge: BackendsBridge;
     connectionId: string;
     label: string;
-    iconRight?: ReactNode;
+    inApp?: boolean;
     rounded?: boolean;
     disabled?: boolean;
     /** Why the action is unavailable, shown while it is disabled. */
@@ -37,10 +37,10 @@ export function ManageAdministration({
             setPending(false);
         }
     }
+    const Action = inApp ? Button : LinkButton;
+
     return (
-        <Button
-            variant="bordered"
-            color="secondary"
+        <Action
             size="sm"
             rounded={rounded}
             isDisabled={disabled}
@@ -49,7 +49,6 @@ export function ManageAdministration({
             onPress={() => void open()}
         >
             {label}
-            {iconRight}
-        </Button>
+        </Action>
     );
 }

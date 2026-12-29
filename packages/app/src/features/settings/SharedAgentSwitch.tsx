@@ -57,7 +57,7 @@ export const SharedAgentSwitch = observer(function SharedAgentSwitch({
                 onChange={enabled => void setEnabled(enabled)}
             />
             {mixed && (
-                <Button size="sm" variant="inline" isDisabled={saving} onPress={() => void setEnabled(false)}>
+                <Button size="sm" isDisabled={saving} onPress={() => void setEnabled(false)}>
                     {localizedMessages.desktop_agents_turn_off_all()}
                 </Button>
             )}

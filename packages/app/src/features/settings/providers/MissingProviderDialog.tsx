@@ -4,6 +4,7 @@ import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 
+import { LinkButton } from '../../../shared/LinkButton';
 import styles from './MissingProviderDialog.module.css';
 
 import type { AgentInfo } from '@clowdy/protocol';
@@ -33,9 +34,9 @@ export function MissingProviderDialog({ agent, onInstall, onInstallGlobally }: M
                 hasInstaller ? (
                     <>
                         {agent.installGuide && (
-                            <Button variant="ghost" href={agent.installGuide} target="_blank" rel="noreferrer">
+                            <LinkButton size="md" href={agent.installGuide}>
                                 {m.desktop_provider_guide_open()}
-                            </Button>
+                            </LinkButton>
                         )}
                         {canInstallGlobally && (
                             <Button
@@ -62,9 +63,9 @@ export function MissingProviderDialog({ agent, onInstall, onInstallGlobally }: M
                     </>
                 ) : (
                     agent.installGuide && (
-                        <Button color="contrast" href={agent.installGuide} target="_blank" rel="noreferrer">
+                        <LinkButton size="md" href={agent.installGuide}>
                             {m.desktop_provider_guide_open()}
-                        </Button>
+                        </LinkButton>
                     )
                 )
             }
