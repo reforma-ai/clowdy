@@ -3800,7 +3800,7 @@
     "desktop_conversation_sync_space_to_use_remote_devices": "Inicia sesión en {backend} para que los dispositivos remotos puedan trabajar con las tareas de este Space",
     "desktop_task_changed_meanwhile": "Esta tarea cambió mientras tanto, por lo que no se guardó el cambio",
     "desktop_space_label_exists": "El Space ya tiene una etiqueta llamada {name}",
-    "desktop_conversation_personal_space_local_only": "Personal Space solo se ejecuta en este equipo",
+    "desktop_personal_space_update_device": "Actualiza Clowdy en {device} para usar allí tu espacio personal",
     "desktop_autopilot_manual": "Manual",
     "desktop_autopilot_safe": "Copilot",
     "desktop_autopilot_full": "Autopilot",

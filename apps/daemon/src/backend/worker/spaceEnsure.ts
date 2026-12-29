@@ -1,11 +1,11 @@
 import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
-import { type BackendSpaceEnsureResult, type Project } from '@clowdy/protocol';
+import { type BackendSpaceEnsureResult, folderNames, mainFolder, type Project } from '@clowdy/protocol';
 
 import { LOCAL_OWNER_ACTOR } from '../../actor';
 import { executeCommandAsync, type Services } from '../../commands';
 import { getProject, getProjectByFolders } from '../../db/projects';
-import { requireProject } from '../../domain/projects';
+import { ensurePersonalProject, requireProject } from '../../domain/projects';
 import { reserveClone } from '../../domain/workspaces';
 import { CommandError, conflict } from '../../errors';
 import { cloneWithFallbacks, isPublicGitHubRepository } from '../../git/cloneEngine';
@@ -33,6 +33,8 @@ export interface SpaceEnsurePayload {
     folders: SpaceEnsureFolder[];
     gitIdentities?: Record<string, 'team' | 'personal'>;
     owner?: boolean;
+    /** The Personal Space of the user who asks. It counts only together with `owner`: nobody else gets the machine's own personal project. */
+    personal?: boolean;
 }
 
 const realpath = (path: string) => {
@@ -164,6 +166,11 @@ export class WorkerSpaceEnsurer {
 
     async ensure(membership: WorkerMembership, payload: SpaceEnsurePayload): Promise<BackendSpaceEnsureResult> {
         const { spaceId, spaceName, gitIdentities } = payload;
+        if (payload.owner && payload.personal) {
+            await withSpaceProvisionLock(membership.backendId, membership.machineId, spaceId, async () =>
+                this.placePersonal(membership.backendId, payload)
+            );
+        }
         // Only the owner's runs go into the owner's checkouts. A team repository is cloned through scoped access before this.
         const own = payload.owner
             ? payload.folders.filter(folder => folder.git && gitIdentities?.[folder.id] !== 'team')
@@ -174,6 +181,57 @@ export class WorkerSpaceEnsurer {
         return withSpaceProvisionLock(membership.backendId, membership.machineId, payload.spaceId, () =>
             this.run(membership, payload)
         );
+    }
+
+    /**
+     * Gives the owner's Personal Space the personal project of this machine, and its folders without a repository a place in it: the folder of the same name, else the main one.
+     * A personal project that works with another Space stays there, and this Space gets a managed folder. The caller holds the Space lock.
+     */
+    private placePersonal(backendId: string, { spaceId, folders }: SpaceEnsurePayload): void {
+        const { store, config } = this.services;
+        const linkedId = this.worker.projectOf(backendId, spaceId);
+        const linked = linkedId ? getProject(store.db, linkedId) : undefined;
+        if (linkedId && !linked) this.worker.unlink(linkedId);
+        // Also makes the folder again when it is gone from the disk.
+        const own = ensurePersonalProject(store, config);
+        const home = linked ?? (own && this.worker.assignProject(own.id, backendId, spaceId) ? own : undefined);
+        /** The personal project left for another account since the last run: its folders are not this Space's any more. */
+        const lost = new Set(own && home?.id !== own.id ? own.folders.map(({ path }) => realpath(path)) : []);
+        const links = this.worker.folderLinks(backendId, spaceId);
+        const names = home?.personal ? folderNames(home.folders) : [];
+
+        for (const folder of folders) {
+            if (folder.git) continue;
+            const link = links.find(item => item.folderId === folder.id);
+            const isEmpty = link && isEmptyFolder(link.rootPath);
+            // An empty folder made for one without a repository says nothing of where its files are.
+            const isUnused = link?.origin === 'placed' && isEmpty;
+            if (link && isEmpty !== undefined && !isUnused && !lost.has(realpath(link.rootPath))) continue;
+            let path: string;
+            if (home?.personal) {
+                const taken = new Set(
+                    links.filter(item => item.folderId !== folder.id).map(item => realpath(item.rootPath))
+                );
+                const named = home.folders.find(
+                    (item, index) =>
+                        names[index] === folder.name &&
+                        !taken.has(realpath(item.path)) &&
+                        isEmptyFolder(item.path) !== undefined
+                );
+                path = (named ?? mainFolder(home)).path;
+                if (isEmptyFolder(path) === undefined) throw conflict('The Personal folder is missing on this device');
+            } else {
+                path = this.managedSpaceFolder(backendId, spaceId);
+            }
+            this.worker.mapFolder(backendId, spaceId, folder.id, realpath(path));
+        }
+    }
+
+    /** The folder of a Space that has no files of its own on this machine. */
+    private managedSpaceFolder(backendId: string, spaceId: string): string {
+        const path = join(this.managedRoot, 'spaces', backendId, spaceId);
+        mkdirSync(path, { recursive: true });
+        return realpath(path);
     }
 
     private async run(membership: WorkerMembership, payload: SpaceEnsurePayload): Promise<BackendSpaceEnsureResult> {
@@ -253,14 +311,13 @@ export class WorkerSpaceEnsurer {
             }
         }
 
+        const linkedId = this.worker.projectOf(backendId, spaceId);
+        const isPersonalProject = Boolean(linkedId && getProject(this.services.store.db, linkedId)?.personal);
+        // The personal project has a folder already, so a Space without folders adds none to it.
         const rootPaths =
-            prepared.length > 0
+            prepared.length > 0 || isPersonalProject
                 ? prepared.map(item => item.rootPath)
-                : (() => {
-                      const fallback = join(this.managedRoot, 'spaces', backendId, spaceId);
-                      mkdirSync(fallback, { recursive: true });
-                      return [realpath(fallback)];
-                  })();
+                : [this.managedSpaceFolder(backendId, spaceId)];
 
         const project = await materializeSpaceProject(
             this.services,

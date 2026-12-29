@@ -7,6 +7,9 @@ import type { BackendFolder, ProjectFolder, ProjectInfo } from '@clowdy/protocol
 import type { ProjectState, RootStore } from '../../stores';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
 
+/** What `WorkspaceProvisioner` of a device says of a folder without a repository and without a place. */
+const UNMAPPED_FOLDER = 'needs an explicit machine mapping';
+
 /** One folder catalog and identity resolver for every device, including this computer. */
 export function draftDeviceTarget({
     choice,
@@ -19,6 +22,7 @@ export function draftDeviceTarget({
     referenceGitUrls,
     identities,
     isHidden,
+    isPersonal = false,
 }: {
     choice: DaemonMachineChoice;
     catalog: readonly BackendFolder[];
@@ -31,6 +35,8 @@ export function draftDeviceTarget({
     identities?: ReadonlyMap<string, string>;
     /** Whether the user hid the folder on the device, by any of its IDs. */
     isHidden?: (folderKeys: readonly string[]) => boolean;
+    /** The Personal Space: every device has a personal folder of its own, which stands for the folders without a repository the device does not have. */
+    isPersonal?: boolean;
 }) {
     const native = choice.binding?.project.folders ?? [];
     const urls = new Map(info?.folders.map(folder => [folder.folderId, portableGitUrl(folder.remoteUrl)]));
@@ -41,8 +47,14 @@ export function draftDeviceTarget({
     }
     const names = folderNames(native);
     const folders = [...native];
+    /** Folders the main one of the device stands for, so they are no choice of their own. */
+    const inMain = new Set<string>();
     for (const folder of catalog) {
         if (![...backendIds.values()].includes(folder.id)) {
+            if (isPersonal && !folder.git && native.length > 0) {
+                inMain.add(folder.id);
+                continue;
+            }
             folders.push({ id: folder.id, path: folder.name });
             backendIds.set(folder.id, folder.id);
             urls.set(folder.id, folder.git?.url ?? null);
@@ -62,19 +74,22 @@ export function draftDeviceTarget({
     const source = selectionFolders.find(folder => folder.id === (folderId ?? sourceFolderId)) ?? selectionFolders[0];
     const sourceName = source ? folderNames(selectionFolders)[selectionFolders.indexOf(source)] : undefined;
     const sourceBackendId = source ? resolveBackendFolderId(catalog, selectionFolders, source.id) : undefined;
+    const isInMain = Boolean((folderId && inMain.has(folderId)) || (sourceBackendId && inMain.has(sourceBackendId)));
     const selected =
         folders.find(folder => folder.id === folderId) ??
         (folderId ? undefined : folders.find(folder => folder.id === source?.id)) ??
         (sourceBackendId ? folders.find(folder => backendIds.get(folder.id) === sourceBackendId) : undefined) ??
         (sourceName ? folders.find((_, index) => folderNames(folders)[index] === sourceName) : undefined) ??
-        (source && (sourceFolderId || folderId) ? undefined : folders[0]);
+        (source && (sourceFolderId || folderId) && !isInMain ? undefined : folders[0]);
     const unprovisionedIds = new Set(
         folders.filter(folder => !native.some(candidate => candidate.id === folder.id)).map(folder => folder.id)
     );
     const noGitIds = new Set(
-        folders
-            .filter(folder => unprovisionedIds.has(folder.id) && urls.has(folder.id) && !urls.get(folder.id))
-            .map(folder => folder.id)
+        isPersonal
+            ? []
+            : folders
+                  .filter(folder => unprovisionedIds.has(folder.id) && urls.has(folder.id) && !urls.get(folder.id))
+                  .map(folder => folder.id)
     );
     const hiddenIds = new Set(
         isHidden
@@ -129,6 +144,7 @@ export async function prepareDraftDeviceTarget({
             sourceFolderId,
             folderId,
             identities,
+            isPersonal: spaceProject.project.personal,
         });
     let target = resolve();
     const ready = () =>
@@ -178,15 +194,18 @@ export async function prepareDraftDeviceTarget({
         throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
     if (target.selected && target.noGitIds.has(target.selected.id))
         throw new Error(m.desktop_conversation_folder_no_git_remote());
-    if ((!root.cloudOnly && auto) || (!catalogId && !root.cloudOnly)) {
+    if ((!root.cloudOnly && auto) || (!catalogId && !root.cloudOnly && !spaceProject.project.personal)) {
         if (auto) return;
         throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
     }
-    const binding = await root.ensureSpaceMachine(
-        spaceProject.id,
-        choice.daemonId,
-        catalogId ? [catalogId] : undefined
-    );
+    const binding = await root
+        .ensureSpaceMachine(spaceProject.id, choice.daemonId, catalogId ? [catalogId] : undefined)
+        .catch(error => {
+            // Only a device, or a server, from before the Personal Space could open on every device asks for this.
+            if (spaceProject.project.personal && error instanceof Error && error.message.includes(UNMAPPED_FOLDER))
+                throw new Error(m.desktop_personal_space_update_device({ device: choice.name }));
+            throw error;
+        });
     if (!isCurrent()) return;
     if (!binding) throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());
     const match = binding.ensuredFolders?.find(folder => folder.backendFolderId === catalogId);
@@ -194,8 +213,10 @@ export async function prepareDraftDeviceTarget({
         choice: { ...choice, binding },
         catalog: [...(spaceProject.source?.folders.values() ?? [])],
         sourceFolders: target.folders,
-        sourceFolderId: target.selected?.id,
+        // A Personal Space without folders yet works in the main one of the device, whatever the folder it came from is called.
+        sourceFolderId: spaceProject.project.personal && !catalogId ? undefined : target.selected?.id,
         folderId: match?.id,
+        isPersonal: spaceProject.project.personal,
     });
     if (!resolved.selected || resolved.unprovisionedIds.has(resolved.selected.id))
         throw new Error(m.desktop_conversation_couldn_t_prepare_this_machine());

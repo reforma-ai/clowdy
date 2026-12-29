@@ -175,7 +175,7 @@ export async function handleSpaceEnsure(
     const { folderIds: requestedFolderIds, gitIdentities } = parseJson(rawBody, ensureSpaceSchema);
     const folderIdFilter = requestedFolderIds ? new Set(requestedFolderIds) : undefined;
     const ensured = await withEnsureLock(`${machineId}\0${spaceId}`, async () => {
-        const { space, allFolders } = await store.db.read(async tx => {
+        const { space, allFolders, personal } = await store.db.read(async tx => {
             const { access, space } = await checkAccess(tx);
             if (
                 access.access !== 'owner' &&
@@ -184,7 +184,11 @@ export async function handleSpaceEnsure(
             )
                 throw new BackendError('forbidden', 'Only the machine owner can provision with personal Git');
             const allFolders = (await readSpaceFolders(tx, spaceId)).map(({ id, name, git }) => ({ id, name, git }));
-            return { space, allFolders };
+            const personal = await tx.one('SELECT 1 FROM personal_spaces WHERE "spaceId"=$1 AND "userId"=$2', [
+                spaceId,
+                access.userId,
+            ]);
+            return { space, allFolders, personal: Boolean(personal) };
         });
         if (folderIdFilter) {
             const knownIds = new Set(allFolders.map(folder => folder.id));
@@ -254,6 +258,7 @@ export async function handleSpaceEnsure(
                 spaceId,
                 spaceName: space.name,
                 folders,
+                personal,
                 ...(scopedIdentities &&
                     Object.keys(scopedIdentities).length > 0 && { gitIdentities: scopedIdentities }),
             },

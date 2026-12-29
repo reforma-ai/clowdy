@@ -154,12 +154,9 @@ export function Screen() {
     const space = root.spaceForUiProject(spaceProject.id);
     const remoteTarget = root.backends?.activeRemote;
     const remoteBackendName = remoteTarget ? connectionName(remoteTarget) : CLOUD_BACKEND_NAME;
-    const disableRemoteReason =
-        spaceProject.project.personal && !(root.cloudOnly && spaceProject.backendOnly)
-            ? m.desktop_conversation_personal_space_local_only()
-            : !space
-              ? m.desktop_conversation_sync_space_to_use_remote_devices({ backend: remoteBackendName })
-              : undefined;
+    const disableRemoteReason = space
+        ? undefined
+        : m.desktop_conversation_sync_space_to_use_remote_devices({ backend: remoteBackendName });
     const { worktreesByDaemon, infoByDaemon, missingByDaemon } = bindingsData;
     const activeMissing = (activeBinding && missingByDaemon.get(activeBinding.daemonId)) ?? new Set<FolderId>();
     const activeSidebarWorktrees = activeBinding ? worktreesByDaemon.get(activeBinding.daemonId) : undefined;
@@ -443,6 +440,7 @@ export function Screen() {
                     catalog: sourceFolders,
                     sourceFolders: activeProject?.project.folders,
                     sourceFolderId: ui.draftFolderId,
+                    isPersonal: spaceProject.project.personal,
                 });
                 const resolvedRetryFolderId = target.selected && target.backendIds.get(target.selected.id);
                 void root.retryEnrolledDaemon(
@@ -888,6 +886,7 @@ export function Screen() {
                                         )
                                     )
                                 ),
+                                isPersonal: spaceProject.project.personal,
                                 isHidden: keys =>
                                     !spaceProject.project.personal &&
                                     activeDaemonId !== undefined &&

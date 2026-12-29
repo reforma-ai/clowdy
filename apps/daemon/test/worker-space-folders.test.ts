@@ -23,6 +23,8 @@ import { addressLike } from '../src/git/origin';
 import { WorkspaceProvisioner } from '../src/workspace-provisioning';
 import { cleanTempDirs, GateEngine, gateEngines, git, makeRepo, startHarness, tempDir, waitFor } from './helpers';
 
+import type { SpaceEnsurePayload } from '../src/backend/worker/spaceEnsure';
+
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
     for (const close of cleanup.splice(0).reverse()) await close();
@@ -1000,4 +1002,100 @@ test('a run in one of two folders with the same repository leaves the checkout o
 
     expect(f.paths()).toEqual([f.repo, join(f.projects, 'repo')]);
     expect(f.hasManagedClone()).toBe(false);
+});
+
+/** A run in the owner's Personal Space from another device, on a machine with a personal project of its own. */
+async function personalFixture() {
+    const f = await runFixture();
+    const ensurer = new WorkerSpaceEnsurer(f.h.daemon.services, f.worker, f.managed, f.folders);
+    const folder = { id: 'cloud_personal', name: 'Personal', git: null };
+    const run = (folders: SpaceEnsurePayload['folders'] = [folder], flags: Partial<SpaceEnsurePayload> = {}) =>
+        ensurer.ensure(f.membership, {
+            spaceId: 'space',
+            spaceName: 'Personal',
+            folders,
+            owner: true,
+            personal: true,
+            ...flags,
+        });
+    const project = f.h.personal;
+    const main = project.folders[0]!;
+    return { ...f, folder, run, project, main };
+}
+
+test('a run in the Personal Space works in the personal project of the machine', async () => {
+    const f = await personalFixture();
+    const ensured = await f.run();
+
+    expect(ensured).toEqual({
+        projectId: f.project.id,
+        folders: [{ id: f.main.id, backendFolderId: 'cloud_personal', name: 'Personal' }],
+    });
+    expect(await Promise.all([f.run(), f.run()])).toEqual([ensured, ensured]);
+    expect(f.paths()).toEqual([f.main.path]);
+    expect(f.worker.projectLinks()).toEqual([{ projectId: f.project.id, backendId: 'backend', spaceId: 'space' }]);
+});
+
+test('a Personal Space without folders, or with one of another name, works in the main personal folder', async () => {
+    const f = await personalFixture();
+    expect(await f.run([])).toEqual({ projectId: f.project.id, folders: [] });
+    const notes = realpathSync(tempDir('Notes'));
+    f.h.ok('project.update', { projectId: f.project.id, folders: [{ id: f.main.id }, { path: notes }] });
+
+    const ensured = await f.run([f.folder, { id: 'known', name: basename(notes), git: null }, f.notes]);
+    expect(ensured.folders.map(item => [item.backendFolderId, item.id === f.main.id])).toEqual([
+        ['cloud_personal', true],
+        ['known', false],
+        ['notes', true],
+    ]);
+    expect(f.paths()).toEqual([f.main.path, notes]);
+});
+
+test('a folder with a repository joins the personal project like in any Space', async () => {
+    const f = await personalFixture();
+    const ensured = await f.run([f.cloud]);
+
+    expect(ensured.projectId).toBe(f.project.id);
+    expect(f.paths()).toEqual([f.main.path, f.repo]);
+});
+
+test('the personal folder is made again when it is gone from the disk', async () => {
+    const f = await personalFixture();
+    const ensured = await f.run();
+    f.h.config.personalDir = f.main.path;
+    rmSync(f.main.path, { recursive: true });
+
+    expect(await f.run()).toEqual(ensured);
+    expect(existsSync(f.main.path)).toBe(true);
+});
+
+test('a personal project of another Space stays there, and this Space gets a managed folder', async () => {
+    const f = await personalFixture();
+    f.worker.link(f.project.id, 'backend', 'another');
+    const ensured = await f.run();
+
+    expect(ensured.projectId).not.toBe(f.project.id);
+    expect(ensured.folders).toMatchObject([{ backendFolderId: 'cloud_personal' }]);
+    expect(f.paths()).toEqual([join(realpathSync(f.managed), 'spaces', 'backend', 'space')]);
+    expect(f.worker.linkOf(f.project.id)?.spaceId).toBe('another');
+    expect(await f.run()).toEqual(ensured);
+});
+
+test('a personal project taken over by another Space leaves this one a folder of its own', async () => {
+    const f = await personalFixture();
+    await f.run();
+    f.worker.link(f.project.id, 'backend', 'another');
+
+    expect((await f.run()).projectId).not.toBe(f.project.id);
+    expect(f.paths()).not.toContain(f.main.path);
+    expect(f.worker.linkOf(f.project.id)?.spaceId).toBe('another');
+});
+
+test('nobody but the owner gets the personal project, and another Space needs a mapping', async () => {
+    const f = await personalFixture();
+    const refusal = 'This folder needs an explicit machine mapping';
+    await expect(f.run([f.folder], { owner: false })).rejects.toThrow(refusal);
+    await expect(f.run([f.folder], { personal: false })).rejects.toThrow(refusal);
+    expect(f.worker.projectLinks()).toEqual([]);
+    expect(f.worker.folderLinks('backend', 'space')).toEqual([]);
 });
