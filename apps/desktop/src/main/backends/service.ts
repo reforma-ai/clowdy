@@ -1,8 +1,10 @@
 import { createHash } from 'node:crypto';
+import { hostname } from 'node:os';
 import {
     BACKEND_PROTOCOL_VERSION,
     type BackendClientTrustStatus,
     type BackendIdentity,
+    type BackendMachinePlatform,
     type BackendUser,
     type BackendWorkspaceOperation,
     BROWSER_TUNNEL_OPERATION,
@@ -151,6 +153,18 @@ function checkName(value: unknown): string {
     return name;
 }
 
+const MAX_DEVICE_NAME = 80;
+
+const cleanDeviceName = (name: string | undefined): string | undefined =>
+    name
+        ?.trim()
+        .replace(/\.(local|lan|home)$/i, '')
+        .slice(0, MAX_DEVICE_NAME)
+        .trim() || undefined;
+
+const devicePlatform = (): BackendMachinePlatform =>
+    process.platform === 'win32' ? 'windows' : process.platform === 'darwin' ? 'darwin' : 'linux';
+
 interface Entry {
     status: BackendConnectionStatus;
     detail?: string;
@@ -173,6 +187,8 @@ export interface BackendServiceDeps {
     cloud?: CloudBackendConfig;
     /** This computer's daemon API (its worker memberships), or undefined while no daemon runs. Used to leave a backend. */
     daemon?: () => Promise<DaemonCall | undefined>;
+    /** This computer's friendly name for Active sessions. The host name is used when it is absent or unknown. */
+    deviceName?: () => Promise<string | undefined>;
     /** Every request to a backend; by default the service's own `BackendPool`. */
     call?: (target: BackendTarget, call: BackendCall) => Promise<BackendResponse>;
     /** The kept-alive connections of saved backends; one of its own by default. */
@@ -308,6 +324,9 @@ export class BackendService implements BackendsBridge {
     readonly #call: NonNullable<BackendServiceDeps['call']>;
     readonly #pool: BackendPool;
     readonly #daemon: NonNullable<BackendServiceDeps['daemon']>;
+    readonly #readDeviceName: NonNullable<BackendServiceDeps['deviceName']>;
+    /** What each connection's session was last told about this computer, by credential, so it is sent once. */
+    readonly #sessionDevices = new Map<string, string>();
     readonly #log: (message: string) => void;
     readonly #listeners = new Set<(connections: BackendConnection[]) => void>();
     readonly #entries = new Map<string, Entry>();
@@ -352,6 +371,7 @@ export class BackendService implements BackendsBridge {
         cache,
         cloud,
         daemon = async () => undefined,
+        deviceName = async () => undefined,
         pool = new InteractiveBackendPool(),
         call = (target, request) => pool.call(target, request),
         openBrowser = () => Promise.reject(new Error("Couldn't open the browser")),
@@ -391,6 +411,7 @@ export class BackendService implements BackendsBridge {
             );
         };
         this.#daemon = daemon;
+        this.#readDeviceName = deviceName;
         this.#openBrowser = openBrowser;
         this.#wait = wait;
         this.#reconnectIntervalMs = reconnectIntervalMs;
@@ -632,11 +653,63 @@ export class BackendService implements BackendsBridge {
 
     async #syncOnConnected(connectionId: string): Promise<void> {
         if (this.#closed) return;
+        void this.#syncSessionDevice(connectionId);
         const activeRemoteId = this.activeRemoteConnectionId();
         if (activeRemoteId === connectionId) {
             await Promise.allSettled(
                 [...this.#sshDaemons.values()].map(entry => this.#pairSshWithRemote(entry, connectionId))
             );
+        }
+    }
+
+    async #deviceName(): Promise<string | undefined> {
+        const known = await this.#readDeviceName().catch(() => undefined);
+
+        return cleanDeviceName(known) ?? cleanDeviceName(hostname());
+    }
+
+    /**
+     * Tells the backend which computer this sign-in is on, so that Active sessions names it and removing the machine signs the
+     * app out. Best effort: a backend without the route is not asked again, any other failure is with the next check.
+     */
+    async #syncSessionDevice(id: string): Promise<void> {
+        try {
+            const stored = this.#stored(id);
+            if (!stored) return;
+
+            const [deviceName, membership] = await Promise.all([
+                this.#deviceName(),
+                this.#membership(stored).catch(() => undefined),
+            ]);
+            if (this.#closed || this.#entry(id).status !== 'connected') return;
+
+            const token = this.#tokens.get(id);
+            if (!token) return;
+
+            const body = {
+                ...(deviceName && { deviceName }),
+                platform: devicePlatform(),
+                ...(membership && { machineId: membership.machineId }),
+            };
+            const key = JSON.stringify([token, stored.url, body]);
+            if (this.#sessionDevices.get(id) === key) return;
+
+            this.#sessionDevices.set(id, key);
+            const resolved = await this.#target(id);
+            const response =
+                'failure' in resolved || resolved.target.token !== token
+                    ? undefined
+                    : await this.#call(resolved.target, {
+                          method: 'PUT',
+                          path: '/v1/session/device',
+                          body,
+                          timeoutMs: 8000,
+                      }).catch(() => undefined);
+            const settled = response?.ok || response?.status === 404 || response?.status === 405;
+
+            if (!settled && this.#sessionDevices.get(id) === key) this.#sessionDevices.delete(id);
+        } catch {
+            // The connection changed or went away meanwhile.
         }
     }
 
@@ -1848,6 +1921,9 @@ export class BackendService implements BackendsBridge {
         });
         await this.#recordOutcome(connectionId, response, this.#checkSeq);
 
+        // The page reads the machines after this computer is enrolled, and again as it polls: by then the daemon can say its machine.
+        if (response.ok && method === 'GET' && path === '/v1/machines') void this.#syncSessionDevice(connectionId);
+
         if (response.ok && method === 'GET' && path === '/v1/client-trust') {
             const status = response.body as Partial<BackendClientTrustStatus> | null;
             if (
@@ -1999,6 +2075,7 @@ export class BackendService implements BackendsBridge {
 
         // One sign-in at a time: a new one (a reload of the page, say) replaces the one waiting.
         // Two starts at once each wait here: the loop keeps a second one from slipping in beside the first.
+        const deviceName = await this.#deviceName();
         while (this.#signIn) await this.cancelSignIn();
 
         this.#assertOpen();
@@ -2007,6 +2084,8 @@ export class BackendService implements BackendsBridge {
         const flow = new DesktopSignIn({
             url: target.url,
             ca: target.ca,
+            ...(deviceName && { deviceName }),
+            platform: devicePlatform(),
             call: this.#call,
             open: this.#openBrowser,
             finish: signed =>
@@ -2126,7 +2205,9 @@ export class BackendService implements BackendsBridge {
 
             await this.#secrets.remove(id);
             this.#tokens.delete(id);
+            this.#sessionDevices.delete(id);
             this.#disconnect(id);
+            await this.#dropMembership(stored);
             if (id === CLOUD_BACKEND_CONNECTION_ID && this.#cloud) {
                 await this.#store.remove(id);
                 this.#entries.delete(id);
@@ -2139,6 +2220,29 @@ export class BackendService implements BackendsBridge {
 
             return this.#connection(stored);
         });
+    }
+
+    /**
+     * Signing out revokes this computer's machine on the backend too, so the daemon's membership is of no more use. Best effort: no
+     * daemon or no membership does not hold up the sign-out. A membership that another signed-in member of the backend may own stays.
+     */
+    async #dropMembership(stored: StoredConnection): Promise<void> {
+        const isShared = this.#store
+            .list()
+            .some(({ id, backendId }) => id !== stored.id && backendId === stored.backendId && this.#tokens.has(id));
+        if (isShared) return;
+
+        try {
+            if (!(await this.#membership(stored))) return;
+            const daemon = await this.#daemon();
+            const dropped = await daemon?.(
+                'DELETE',
+                `/v1/backend-worker/memberships/${encodeURIComponent(stored.backendId)}`
+            );
+            if (dropped?.status !== 200) this.#log('The daemon kept its backend membership after signing out');
+        } catch {
+            // The daemon does not run, so there is nothing to disconnect now.
+        }
     }
 
     /** Ends a saved connection's transport: its SSH tunnel and its kept-alive sockets. */

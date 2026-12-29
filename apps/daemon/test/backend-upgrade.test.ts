@@ -8,7 +8,7 @@ import { BackendClientTrust } from '../src/backend/clientTrust';
 import { digest } from '../src/backend/crypto';
 import { MACHINE_SCHEMA } from '../src/backend/machineSchema';
 import { BackendMachines } from '../src/backend/machines';
-import { SQLITE_SCHEMA } from '../src/backend/postgres/sqliteSchema';
+import { SQLITE_SCHEMA, TABLES } from '../src/backend/postgres/sqliteSchema';
 import { SCHEMA_VERSION } from '../src/backend/sqlite';
 import { BackendStore } from '../src/backend/store';
 import { TASK_SCHEMA } from '../src/backend/taskSchema';
@@ -330,6 +330,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             action: 'backend.upgraded',
             actor: { kind: 'system' },
             detail: { from: 42, to: 43, backup: expect.stringMatching(/^backend\.v42-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 43, to: 44, backup: expect.stringMatching(/^backend\.v43-/) },
         }),
     ]);
 
@@ -805,6 +810,7 @@ test('v36 upgrades cleanly through v37 with persistent idempotency_keys table an
         { detail: expect.stringContaining('"from":40,"to":41') },
         { detail: expect.stringContaining('"from":41,"to":42') },
         { detail: expect.stringContaining('"from":42,"to":43') },
+        { detail: expect.stringContaining('"from":43,"to":44') },
     ]);
 
     const actual = withSqlite(
@@ -911,4 +917,111 @@ test('populated v39 drops AI member tables while preserving human task assignmen
         (await upgraded.db.read(tx => new BackendTasks(upgraded).detail(tx, ada, 'space_web', 'tsk_1'))).task
             .assigneeUserId
     ).toBe('usr_bob');
+});
+
+test('v43 upgrades to v44 with preserved sessions, desktop metadata, icons and exact schema parity', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-v43-upgrade-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const initial = await BackendStore.openSqlite(directory);
+    const local = (await initial.db.write(tx => initial.bootstrap(tx)))!;
+    await initial.close();
+    const path = join(directory, 'backend.sqlite');
+    const legacy = new Database(path);
+    legacy.exec(`
+        DROP TABLE organization_icons;
+        DROP INDEX session_metadata_machine;
+        ALTER TABLE session_metadata DROP COLUMN platform;
+        ALTER TABLE session_metadata DROP COLUMN machineId;
+        ALTER TABLE desktop_authorizations DROP COLUMN deviceName;
+        ALTER TABLE desktop_authorizations DROP COLUMN platform;
+        ALTER TABLE pairings DROP COLUMN linkCredentialId;
+        INSERT INTO session_metadata (id,"userAgent",name,"updatedAt") VALUES ('desktop-existing','Clowdy','Existing laptop',123);
+        PRAGMA user_version=43;
+    `);
+    legacy.close();
+    const store = await BackendStore.openSqlite(directory);
+    cleanup.push(() => store.close());
+    expect(SCHEMA_VERSION).toBe(44);
+    expect(versionOf(path)).toBe(44);
+    expect(versionOf(store.upgradeBackup!)).toBe(43);
+    expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
+    expect(withSqlite(store, db => db.query('SELECT * FROM session_metadata').all())).toEqual([
+        {
+            id: 'desktop-existing',
+            userAgent: 'Clowdy',
+            name: 'Existing laptop',
+            updatedAt: 123,
+            platform: null,
+            machineId: null,
+        },
+    ]);
+    expect(
+        withSqlite(store, db =>
+            db.query("SELECT name FROM sqlite_master WHERE type='index' AND name='session_metadata_machine'").get()
+        )
+    ).toEqual({ name: 'session_metadata_machine' });
+    withSqlite(store, db => {
+        db.run('UPDATE session_metadata SET platform=?, "machineId"=? WHERE id=?', [
+            'darwin',
+            'machine-desktop',
+            'desktop-existing',
+        ]);
+        db.run(
+            'INSERT INTO desktop_authorizations (id,hash,state,"expiresAt",code,"deviceName",platform) VALUES (?,?,?,?,?,?,?)',
+            ['authorization-existing', 'authorization-hash', 'state', 999, '123456', 'Laptop', 'darwin']
+        );
+    });
+    expect(
+        withSqlite(store, db =>
+            db
+                .query('SELECT "deviceName",platform FROM desktop_authorizations WHERE id=?')
+                .get('authorization-existing')
+        )
+    ).toEqual({ deviceName: 'Laptop', platform: 'darwin' });
+    expect(await store.db.read(tx => store.teams(tx, local.client.principal))).toContainEqual({
+        ...local.team,
+        role: 'admin',
+    });
+    const bytes = new Uint8Array([0, 128, 255]);
+    const uploaded = await store.db.write(tx =>
+        store.setOrganizationIcon(tx, local.client.principal, local.team.id, { bytes, mediaType: 'image/png' })
+    );
+    expect(await store.db.read(tx => store.organizationIcon(tx, local.client.principal, local.team.id))).toEqual({
+        bytes: Buffer.from(bytes),
+        mediaType: 'image/png',
+        updatedAt: uploaded.iconUpdatedAt,
+    });
+    const normalize = (sql: string) =>
+        sql
+            .replace(/IF NOT EXISTS/gi, '')
+            .replace(/\s+/g, ' ')
+            .replace(/\s*([(),])\s*/g, '$1')
+            .replace(/;$/, '')
+            .trim();
+    const actual = withSqlite(store, db =>
+        db.query("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all()
+    ) as { type: string; name: string; tbl_name: string; sql: string }[];
+    expect(actual.map(row => ({ ...row, sql: normalize(row.sql) }))).toEqual(
+        [...SQLITE_SCHEMA]
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map(row => ({ ...row, sql: normalize(row.sql) }))
+    );
+    for (const table of TABLES) {
+        const columns = withSqlite(store, db => db.query(`PRAGMA table_info("${table.name}")`).all()) as {
+            name: string;
+            type: string;
+            pk: number;
+        }[];
+        expect(columns.map(({ name, type, pk }) => ({ name, type, pk }))).toEqual(table.columns);
+    }
+    await store.close();
+    cleanup.pop();
+    const reopened = await BackendStore.openSqlite(directory);
+    cleanup.push(() => reopened.close());
+    expect(reopened.upgradeBackup).toBeUndefined();
+    expect(await reopened.db.read(tx => reopened.organizationIcon(tx, local.client.principal, local.team.id))).toEqual({
+        bytes: Buffer.from(bytes),
+        mediaType: 'image/png',
+        updatedAt: uploaded.iconUpdatedAt,
+    });
 });

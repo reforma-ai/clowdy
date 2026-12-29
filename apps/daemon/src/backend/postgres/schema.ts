@@ -19,6 +19,23 @@ const POSTGRES_CLIENT_TRUST_SCHEMA = CLIENT_TRUST_SCHEMA.replace(/\bINTEGER\b/g,
     .replaceAll("json_extract(c.principal,'$.machineId')", "(c.principal::jsonb->>'machineId')");
 const POSTGRES_CLIENT_NUMBER_MATCH_SCHEMA = CLIENT_NUMBER_MATCH_SCHEMA.replace(/\bINTEGER\b/g, 'BIGINT');
 
+const POSTGRES_DESKTOP_SESSION_SCHEMA = `
+ALTER TABLE "session_metadata" ADD COLUMN IF NOT EXISTS "platform" TEXT COLLATE "C";
+ALTER TABLE "session_metadata" ADD COLUMN IF NOT EXISTS "machineId" TEXT COLLATE "C";
+CREATE INDEX IF NOT EXISTS "session_metadata_machine" ON "session_metadata"("machineId");
+ALTER TABLE "desktop_authorizations" ADD COLUMN IF NOT EXISTS "deviceName" TEXT COLLATE "C";
+ALTER TABLE "desktop_authorizations" ADD COLUMN IF NOT EXISTS "platform" TEXT COLLATE "C";
+ALTER TABLE "pairings" ADD COLUMN IF NOT EXISTS "linkCredentialId" TEXT COLLATE "C";
+`;
+
+const POSTGRES_ORGANIZATION_ICON_SCHEMA = `
+CREATE TABLE "organization_icons" (
+    "teamId" TEXT COLLATE "C" PRIMARY KEY REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "icon" TEXT COLLATE "C" NOT NULL,
+    "updatedAt" BIGINT NOT NULL
+);
+`;
+
 const POSTGRES_IDEMPOTENCY_SCHEMA = `
 CREATE TABLE IF NOT EXISTS "idempotency_keys" (
     "scope" TEXT COLLATE "C" NOT NULL,
@@ -208,7 +225,9 @@ CREATE TABLE "desktop_authorizations" (
     "code" TEXT COLLATE "C" NOT NULL,
     "attempts" BIGINT NOT NULL DEFAULT 0,
     "grantHash" TEXT COLLATE "C",
-    "grantUserId" TEXT COLLATE "C"
+    "grantUserId" TEXT COLLATE "C",
+    "deviceName" TEXT COLLATE "C",
+    "platform" TEXT COLLATE "C"
 );
 
 CREATE TABLE "email_links" (
@@ -397,7 +416,8 @@ CREATE TABLE "organization_routes" (
 CREATE TABLE "pairings" (
     "hash" TEXT COLLATE "C" PRIMARY KEY,
     "ownerUserId" TEXT COLLATE "C" NOT NULL,
-    "expiresAt" BIGINT NOT NULL
+    "expiresAt" BIGINT NOT NULL,
+    "linkCredentialId" TEXT COLLATE "C"
 );
 
 CREATE TABLE "pending_signups" (
@@ -863,11 +883,12 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_FOLDER_ADDRESSES_SCHEMA);
     await sql.unsafe(POSTGRES_ORGANIZATION_RESOURCE_ACCESS_SCHEMA);
     await sql.unsafe(POSTGRES_USER_MACHINE_PREFERENCES_SCHEMA);
+    await sql.unsafe(POSTGRES_ORGANIZATION_ICON_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (43)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (44)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -1036,7 +1057,15 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=43;`);
                 current = '43';
             }
-            if (current !== '43') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '43') {
+                await tx.unsafe(POSTGRES_ORGANIZATION_ICON_SCHEMA);
+                await tx.unsafe(POSTGRES_DESKTOP_SESSION_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44));
+                    UPDATE "clowdy_postgres_schema" SET "version"=44;`);
+                current = '44';
+            }
+            if (current !== '44') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

@@ -2,6 +2,7 @@ import { openConfirmModal } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
+import { formatList } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { Devices } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
@@ -48,10 +49,13 @@ function useIsWorking(isAsked: boolean): boolean {
 export const WorkPlaceRow = observer(function WorkPlaceRow({
     bridge,
     endsRemoteAccess,
+    sharedOrganizations = [],
 }: {
     bridge: BackendsBridge;
     /** Other devices can use this computer now, and will not once it is off. */
     endsRemoteAccess: boolean;
+    /** The organizations that lose this computer once it is off. */
+    sharedOrganizations?: string[];
 }) {
     const root = useRootStore();
     const place = workPlaceOf(root);
@@ -95,6 +99,9 @@ export const WorkPlaceRow = observer(function WorkPlaceRow({
             ...(unsaved > 0 ? [m.desktop_work_place_loses_edits({ count: unsaved })] : []),
             ...(terminals > 0 ? [m.desktop_work_place_closes_terminals({ count: terminals })] : []),
             ...(next === 'remote' && endsRemoteAccess ? [m.desktop_work_place_ends_remote_access()] : []),
+            ...(next === 'remote' && sharedOrganizations.length > 0
+                ? [m.desktop_work_place_leaves_organizations({ organizations: formatList(sharedOrganizations) })]
+                : []),
         ];
     };
 

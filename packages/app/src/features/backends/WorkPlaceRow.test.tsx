@@ -44,6 +44,7 @@ async function draw({
     listTerminals = async () => terminals as never,
     isOldShell = false,
     endsRemoteAccess = false,
+    sharedOrganizations = [] as string[],
 } = {}) {
     const base = new FixtureTransport();
     const computer = overrideTransport(base, {
@@ -58,7 +59,11 @@ async function draw({
     act(() =>
         reactRoot.render(
             <RootStoreProvider value={root}>
-                <WorkPlaceRow bridge={bridge as never} endsRemoteAccess={endsRemoteAccess} />
+                <WorkPlaceRow
+                    bridge={bridge as never}
+                    endsRemoteAccess={endsRemoteAccess}
+                    sharedOrganizations={sharedOrganizations}
+                />
             </RootStoreProvider>
         )
     );
@@ -128,6 +133,17 @@ describe('where you work', () => {
 
         await act(async () => asked.onConfirm?.());
         expect(setWorkPlace).toHaveBeenCalledExactlyOnceWith('remote');
+    });
+
+    it('names the organizations that lose this computer', async () => {
+        await draw({ sharedOrganizations: ['Acme', 'Studio'] });
+        await choose(m.desktop_work_place_remote());
+
+        const asked = confirm.mock.calls[0]![0] as OpenConfirmModalOptions;
+        expect(asked.message).toContain(
+            m.desktop_work_place_leaves_organizations({ organizations: 'Acme and Studio' })
+        );
+        expect(setWorkPlace).not.toHaveBeenCalled();
     });
 
     it('cannot leave this computer while an agent works on it, and says why in its tooltip', async () => {

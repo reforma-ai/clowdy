@@ -7,10 +7,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { parseRemoteState } from '../../bridge/remoteState';
+import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { BUILD, buttonNamed, mockBridge, press, settle, type } from '../remote/testing';
 import { named } from '../settings/accessibleName';
+import { createPairing, pairThisComputer } from './backendActions';
 import { Backends } from './backendsStore';
 import { deviceOrder } from './deviceOrder';
 import { MachinesPage } from './MachinesPage';
@@ -19,9 +21,9 @@ import {
     type Answer,
     CLOUD_IN,
     CLOUD_OUT,
+    machine as enrolledMachine,
     type MockBackends,
     type MockDaemon,
-    machine,
     mockBackends,
     mockDaemon,
     ok,
@@ -93,7 +95,11 @@ vi.mock('./backendsStore', async importOriginal => {
 
 const store = () => shared.store as Backends;
 
-const MINE = machine({ id: 'machine_me', name: 'Studio Mac', arch: 'arm64' });
+/** A device with Remote access on, which this client may use. */
+const machine: typeof enrolledMachine = patch =>
+    enrolledMachine({ controllerRequired: true, workspace: { access: 'owner' }, ...patch });
+
+const MINE = enrolledMachine({ id: 'machine_me', name: 'Studio Mac', arch: 'arm64' });
 const OTHER = machine({ id: 'machine_other', name: 'Build box', platform: 'linux' });
 
 let container: HTMLDivElement;
@@ -671,11 +677,15 @@ describe('Machines page', () => {
         expect(document.body.querySelector('[role="dialog"]')).not.toBeNull();
         expect(toasts.success).not.toHaveBeenCalled();
 
-        machines.push({ ...OTHER, controllerRequired: false, workspace: { access: 'owner' } });
+        // The dialog closes for any new device of the owner, with Remote access on or off.
+        machines.push({ ...OTHER, controllerRequired: false });
         await press(buttonNamed(document.body, 'Check connection'));
         await settle();
         expect(document.body.querySelector('[role="dialog"]')).toBeNull();
         expect(toasts.success).not.toHaveBeenCalled();
+        expect(container.querySelector('[role="listitem"] [aria-label="Build box"]')).toBeNull();
+        machines[machines.length - 1] = OTHER;
+        await act(async () => store().refresh());
         expect(text(container.querySelector('[role="listitem"] [aria-label="Build box"]'))).toContain('Build box');
     });
 
@@ -833,7 +843,7 @@ describe('Machines page', () => {
             let trusted = false;
             let checkingFailed = true;
             // An address of its own: the window remembers the answer for the same account and address.
-            await draw([{ ...CLOUD_IN, url: `https://${kind}.example` }], [MINE, OTHER], [], {
+            await draw([{ ...CLOUD_IN, url: `https://${kind}.example` }], [machine(MINE), OTHER], [], {
                 'GET /v1/client-trust': () =>
                     checkingFailed
                         ? { ok: false, status: 503, error: 'unavailable' }
@@ -943,6 +953,185 @@ describe('Machines page', () => {
         await settle();
 
         expect(container.querySelector('[role="listitem"] [aria-label="clowdy-linux-2"]')).toBeNull();
+    });
+
+    describe('what else ends with Remote access', () => {
+        const share = (teamId: string) => ({
+            teamId,
+            mode: 'all' as const,
+            userIds: [],
+            canUse: true,
+            canManage: true,
+        });
+        const directory = ok({
+            account: { id: CLOUD_IN.user!.id, name: 'Max' },
+            organizations: [
+                { id: 'org_acme', name: 'Acme', role: 'admin' },
+                { id: 'org_studio', name: 'Studio', role: 'member' },
+            ],
+            spaces: [],
+        });
+        const membership = [{ backendId: CLOUD_IN.backendId!, url: CLOUD_IN.url, machineId: MINE.id, pinnedCa: false }];
+        const lastConfirm = () => confirm.mock.calls.at(-1)?.[0] as OpenConfirmModalOptions;
+        const removeFromMenu = async (name: string) => {
+            await press(buttonNamed(container, `${name} actions`));
+            await settle();
+            await press(document.body.querySelector<HTMLElement>('[role="menuitem"][data-key="remove"]'));
+        };
+
+        it('leaves a device with Remote access off out of Remote devices', async () => {
+            await draw([CLOUD_IN], [MINE, OTHER, machine({ id: 'off', name: 'Old PC', controllerRequired: false })]);
+
+            expect(container.querySelector('[role="listitem"] [aria-label="Build box"]')).not.toBeNull();
+            expect(text(container)).not.toContain('Old PC');
+        });
+
+        it('still unpairs an SSH device whose Remote access is off when it is removed', async () => {
+            const environment = { ...BUILD, remoteMachineIds: { [CLOUD_IN.backendId!]: OTHER.id } };
+            const ssh = mockBridge({ environments: [environment], statuses: { [BUILD.id]: { state: 'idle' } } });
+            const started = remoteEnvironments.start(ssh);
+            stopRemote = started.stop;
+            await started.loaded;
+            await draw(
+                [CLOUD_IN],
+                [
+                    MINE,
+                    {
+                        ...OTHER,
+                        controllerRequired: false,
+                        hasDesktopSession: true,
+                        organizationShares: [share('org_acme')],
+                    },
+                ],
+                membership,
+                { 'GET /v1/directory': directory }
+            );
+
+            expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+            await removeFromMenu('Build server');
+            await settle();
+            const dialog = document.body.querySelector('[role="alertdialog"]')!;
+            expect(text(dialog)).toContain(m.desktop_connections_remove_signs_out_app());
+            expect(text(dialog)).toContain(m.device_sharing_leaves_organizations({ organizations: 'Acme' }));
+            await press(buttonNamed(dialog, m.desktop_connections_remove_machine()));
+            await settle();
+            expect(bridge.request).toHaveBeenCalledWith(
+                expect.objectContaining({ method: 'DELETE', path: `/v1/machines/${OTHER.id}` })
+            );
+
+            // The shared store keeps what it read last, so leave no saved connection to the next test.
+            started.stop();
+            const cleared = remoteEnvironments.start(mockBridge({ environments: [], statuses: {} }));
+            stopRemote = cleared.stop;
+            await cleared.loaded;
+        });
+
+        it('names the organizations before Remote access of a shared computer turns off', async () => {
+            await draw(
+                [CLOUD_IN],
+                [machine({ ...MINE, organizationShares: [share('org_acme'), share('org_studio')] })],
+                membership,
+                { 'GET /v1/directory': directory }
+            );
+            await press(remoteSwitch());
+            await settle();
+
+            expect(lastConfirm()).toMatchObject({
+                title: m.desktop_connections_remote_access_off_title(),
+                destructive: true,
+            });
+            expect(lastConfirm().message).toContain('Acme and Studio');
+            expect(remoteSwitch().checked).toBe(true);
+
+            await act(async () => lastConfirm().onConfirm?.());
+            await settle();
+            expect(remoteSwitch().checked).toBe(false);
+        });
+
+        it('counts the organizations whose names it does not know', async () => {
+            await draw(
+                [CLOUD_IN],
+                [machine({ ...MINE, organizationShares: [share('org_acme'), share('org_gone')] })],
+                membership,
+                { 'GET /v1/directory': directory }
+            );
+            await press(remoteSwitch());
+            await settle();
+
+            expect(lastConfirm().message).toContain('2 organizations');
+        });
+
+        it.each([
+            [true, [share('org_acme')]],
+            [false, undefined],
+        ])('says what removing a device ends (app signed in there: %s)', async (hasDesktopSession, shares) => {
+            await draw(
+                [CLOUD_IN],
+                [MINE, machine({ ...OTHER, hasDesktopSession, organizationShares: shares })],
+                membership,
+                { 'GET /v1/directory': directory }
+            );
+            await removeFromMenu('Build box');
+
+            const message = String(lastConfirm().message);
+            expect(message.includes(m.desktop_connections_remove_signs_out_app())).toBe(hasDesktopSession);
+            expect(message.includes(m.device_sharing_leaves_organizations({ organizations: 'Acme' }))).toBe(
+                Boolean(shares)
+            );
+        });
+
+        it('names the organizations before the app switches to remote devices only', async () => {
+            await draw([CLOUD_IN], [machine({ ...MINE, organizationShares: [share('org_acme')] }), OTHER], membership, {
+                'GET /v1/directory': directory,
+            });
+            Object.assign(bridge, { setWorkPlace: vi.fn(), setRemoteDevicesPaused: vi.fn() });
+            const base = new FixtureTransport();
+            const rootStore = new RootStore(base, { backends: store() });
+            vi.spyOn(rootStore.computer, 'getHealth').mockResolvedValue({ ...(await base.getHealth()), activeRuns: 0 });
+            vi.spyOn(rootStore.computer, 'listTerminals').mockResolvedValue([]);
+            try {
+                act(() =>
+                    root.render(
+                        <RootStoreProvider value={rootStore}>
+                            <MachinesPage />
+                        </RootStoreProvider>
+                    )
+                );
+                await settle();
+                await press(buttonNamed(container, m.desktop_work_place_remote()));
+                await settle();
+
+                expect(lastConfirm().message).toContain(
+                    m.desktop_work_place_leaves_organizations({ organizations: 'Acme' })
+                );
+            } finally {
+                rootStore.dispose();
+            }
+        });
+    });
+
+    it('enrolls this computer with a code tied to this sign-in, also on a backend that does not know the link', async () => {
+        let knowsLink = true;
+        await draw([CLOUD_IN], [], [], {
+            'POST /v1/pairings': req =>
+                !knowsLink && Object.keys(req.body as object).length > 0
+                    ? refused('invalid', undefined, 400)
+                    : ok({ code: 'K7QX-92MD', expiresAt: Date.now() + 60_000 }),
+        });
+        const bodies = () =>
+            bridge.request.mock.calls.filter(([req]) => req.path === '/v1/pairings').map(([req]) => req.body);
+
+        await pairThisComputer(store(), CLOUD_IN);
+        expect(bodies()).toEqual([{ linkClient: true }]);
+
+        knowsLink = false;
+        bridge.request.mockClear();
+        await createPairing(store(), CLOUD_IN, { linkClient: true });
+        expect(bodies()).toEqual([{ linkClient: true }, {}]);
+
+        bridge.request.mockClear();
+        await createPairing(store(), CLOUD_IN);
+        expect(bodies()).toEqual([{}]);
     });
 
     it('hides devices owned by another user, including approved controllers', async () => {

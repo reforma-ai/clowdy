@@ -1,6 +1,6 @@
 import { randomBytes } from 'node:crypto';
 
-import { queryAll, queryOne } from '../database';
+import { databaseNumber, queryAll, queryOne } from '../database';
 import { BackendError } from '../errors';
 import { nameOf } from '../names';
 import { BackendResourceAccess } from '../resourceAccess';
@@ -137,14 +137,19 @@ export async function enrichBrowserOrganization(
     tx: BackendTransaction,
     team: BackendTeam
 ): Promise<BackendBrowserOrganization> {
-    const route = await queryOne<{ shortId: string }>(
+    const route = await queryOne<{ shortId: string; iconUpdatedAt: number | bigint | null }>(
         tx,
-        'SELECT "shortId" FROM organization_routes WHERE "teamId"=$1',
+        'SELECT r."shortId", i."updatedAt" AS "iconUpdatedAt" FROM organization_routes r LEFT JOIN organization_icons i ON i."teamId"=r."teamId" WHERE r."teamId"=$1',
         [team.id]
     );
     if (!route) throw new Error('Organization route is missing');
     const personal = Boolean(await queryOne(tx, 'SELECT 1 FROM personal_organizations WHERE "teamId"=$1', [team.id]));
-    return { ...team, shortId: route.shortId, ...(personal && { personal: true }) };
+    return {
+        ...team,
+        shortId: route.shortId,
+        ...(route.iconUpdatedAt != null && { iconUpdatedAt: databaseNumber(route.iconUpdatedAt) }),
+        ...(personal && { personal: true }),
+    };
 }
 
 /**
@@ -270,13 +275,18 @@ export async function listTeams(
     actor: BackendPrincipal
 ): Promise<BackendTeam[]> {
     if (actor.backendId !== backendId) throw new BackendError('forbidden');
-    if (actor.kind === 'admin') return await queryAll<BackendTeam>(tx, 'SELECT * FROM teams ORDER BY id');
-    if (actor.kind !== 'client') throw new BackendError('forbidden');
-    return await queryAll<BackendTeam>(
+    if (actor.kind !== 'admin' && actor.kind !== 'client') throw new BackendError('forbidden');
+    const rows = await queryAll<Omit<BackendTeam, 'iconUpdatedAt'> & { iconUpdatedAt: number | bigint | null }>(
         tx,
-        'SELECT teams.id, teams.name, memberships.role FROM teams JOIN memberships ON memberships."teamId"=teams.id WHERE memberships."userId"=$1 ORDER BY teams.id',
-        [actor.userId]
+        actor.kind === 'admin'
+            ? 'SELECT teams.*, i."updatedAt" AS "iconUpdatedAt" FROM teams LEFT JOIN organization_icons i ON i."teamId"=teams.id ORDER BY teams.id'
+            : 'SELECT teams.id, teams.name, memberships.role, i."updatedAt" AS "iconUpdatedAt" FROM teams JOIN memberships ON memberships."teamId"=teams.id JOIN users ON users.id=memberships."userId" AND users."disabledAt" IS NULL LEFT JOIN organization_icons i ON i."teamId"=teams.id WHERE memberships."userId"=$1 ORDER BY teams.id',
+        actor.kind === 'admin' ? [] : [actor.userId]
     );
+    return rows.map(({ iconUpdatedAt, ...team }) => ({
+        ...team,
+        ...(iconUpdatedAt != null && { iconUpdatedAt: databaseNumber(iconUpdatedAt) }),
+    }));
 }
 
 export async function listMemberships(
@@ -306,4 +316,50 @@ export async function listMemberships(
               }
             : membership
     );
+}
+
+/** Hide organization IDs from callers without an active membership. */
+export async function assertOrganizationVisible(
+    tx: BackendTransaction,
+    access: BackendAccess,
+    backendId: string,
+    actor: BackendPrincipal,
+    teamId: string
+): Promise<void> {
+    if (
+        actor.backendId !== backendId ||
+        (actor.kind !== 'admin' && (actor.kind !== 'client' || !(await access.isMember(tx, teamId, actor.userId)))) ||
+        !(await queryOne(tx, 'SELECT 1 FROM teams WHERE id=$1', [teamId]))
+    )
+        throw new BackendError('not_found');
+}
+
+export async function assertOrganizationEditable(
+    tx: BackendTransaction,
+    access: BackendAccess,
+    backendId: string,
+    actor: BackendPrincipal,
+    teamId: string
+): Promise<void> {
+    await assertTeamAdminPrincipal(tx, access, backendId, actor, teamId);
+    if (!(await queryOne(tx, 'SELECT 1 FROM teams WHERE id=$1', [teamId]))) throw new BackendError('not_found');
+    if (await queryOne(tx, 'SELECT 1 FROM personal_organizations WHERE "teamId"=$1', [teamId]))
+        throw new BackendError('conflict', 'Personal organization uses a fixed name and icon');
+}
+
+export async function renameOrganization(
+    tx: BackendTransaction,
+    access: BackendAccess,
+    backendId: string,
+    actor: BackendPrincipal,
+    teamId: string,
+    name: string
+): Promise<BackendBrowserOrganization> {
+    await assertOrganizationEditable(tx, access, backendId, actor, teamId);
+    const display = nameOf(name);
+    const previous = (await queryOne<BackendTeam>(tx, 'SELECT id, name FROM teams WHERE id=$1', [teamId]))!;
+    await tx.execute('UPDATE teams SET name=$1 WHERE id=$2', [display, teamId]);
+    await recordAuditEvent(tx, actor, 'organization.renamed', teamId, null, { name: display, previous: previous.name });
+    const membership = actor.kind === 'client' ? await access.membership(tx, teamId, actor.userId) : null;
+    return enrichBrowserOrganization(tx, { id: teamId, name: display, ...(membership && { role: membership.role }) });
 }

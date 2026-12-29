@@ -32,6 +32,7 @@ import {
     ServerUpdateMenuSection,
     type ServerUpdateRequest,
 } from './ServerAutoUpdateMenu';
+import { leavesOrganizations } from './sharedOrganizations';
 
 import type { BackendMachineView } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -62,6 +63,8 @@ export interface RemoteMachineSshRowProps {
     cloudAutoUpdate?: ServerAutoUpdateRequest;
     cloudAutoUpdateKey?: string;
     unpairTargets?: readonly PairedMachineRef[];
+    /** The organizations that lose the device once it is removed. */
+    sharedOrganizations?: readonly string[];
     onConfirmClient?: (connection: BackendConnection) => void;
     isInstalling?: boolean;
     isUpdating?: boolean;
@@ -108,6 +111,7 @@ function RemoveMachineModal({
     environment,
     paired,
     unpairTargets,
+    sharedOrganizations = [],
     canUninstall,
     onRemoved,
 }: {
@@ -118,6 +122,7 @@ function RemoveMachineModal({
     onShareOrganizations?: () => void;
     trailingActions?: ReactNode;
     unpairTargets?: readonly PairedMachineRef[];
+    sharedOrganizations?: readonly string[];
     canUninstall: boolean;
     onRemoved: () => void;
 }) {
@@ -126,6 +131,13 @@ function RemoveMachineModal({
     const displayName = paired?.machine.name ?? environment.name;
     const targets =
         unpairTargets ?? (paired?.isOwner ? [{ connection: paired.connection, machine: paired.machine }] : []);
+
+    const consequences = [
+        ...(targets.some(({ machine }) => machine.hasDesktopSession)
+            ? [m.desktop_connections_remove_signs_out_app()]
+            : []),
+        ...leavesOrganizations(sharedOrganizations),
+    ];
 
     const unpairAll = async () => {
         for (const target of targets) {
@@ -139,9 +151,12 @@ function RemoveMachineModal({
             message={
                 <div className={styles.uninstallBody}>
                     <Text variant="sm" color="secondary">
-                        {uninstall
-                            ? m.desktop_ssh_uninstall_explanation({ host: environment.host })
-                            : m.desktop_connections_clowdy_forgets_this_environment_and_the_host_key_you_trusted_nothing_changes_on_the_server()}
+                        {[
+                            uninstall
+                                ? `${m.desktop_ssh_uninstall_explanation({ host: environment.host })}${consequences.length > 0 ? '.' : ''}`
+                                : m.desktop_connections_clowdy_forgets_this_environment_and_the_host_key_you_trusted_nothing_changes_on_the_server(),
+                            ...consequences,
+                        ].join(' ')}
                     </Text>
                     {canUninstall && (
                         <Checkbox
@@ -217,6 +232,7 @@ export function RemoteMachineSshRow({
     cloudUpdate,
     cloudAutoUpdateKey,
     unpairTargets,
+    sharedOrganizations,
     onConfirmClient,
     isInstalling = false,
     isUpdating = false,
@@ -502,6 +518,7 @@ export function RemoteMachineSshRow({
                     environment={environment}
                     paired={paired}
                     unpairTargets={unpairTargets}
+                    sharedOrganizations={sharedOrganizations}
                     canUninstall={canUninstall}
                     onRemoved={() => {
                         if (useSharedCache) {

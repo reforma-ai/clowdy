@@ -129,6 +129,11 @@ describe('Organization devices', () => {
         });
         expect(buttonNamed(container, m.org_devices_add())).toBeUndefined();
     });
+    it('does not offer to add a device with Remote access off', async () => {
+        await draw(true, [], [machine({ id: 'owned', name: 'Studio Mac', controllerRequired: false })]);
+        expect(backends.directories.get('cloud')?.machines).toHaveLength(1);
+        expect(buttonNamed(container, m.org_devices_add())).toBeUndefined();
+    });
     it('detaches an attached device only after confirming removal', async () => {
         await draw(true, [shared(false)]);
         await press(buttonNamed(container, m.org_devices_access()));

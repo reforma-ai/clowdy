@@ -299,11 +299,28 @@ describe('shared machine usage and visibility', () => {
             await f.store.db.write(tx =>
                 f.machines.update(tx, f.alice.credential.principal, f.machine.id, { controllerRequired: false }, false)
             );
-            expect((await get()).body.workspace?.access).toBe('none');
-            const internal = await f.store.db.write(tx =>
-                f.machines.authorizeWorkspace(tx, client.credential.principal, f.machine.id)
+            expect(
+                await f.store.db.read(tx => f.store.resourceAccess.listSharesForResource(tx, 'machine', f.machine.id))
+            ).toEqual([]);
+            if (account === 'alice') {
+                expect((await get()).body.workspace?.access).toBe('none');
+                const internal = await f.store.db.write(tx =>
+                    f.machines.authorizeWorkspace(tx, client.credential.principal, f.machine.id)
+                );
+                expect(internal.access).toBe('owner');
+            } else {
+                expect((await get()).status).toBe(404);
+                await expect(
+                    f.store.db.write(tx => f.machines.authorizeWorkspace(tx, client.credential.principal, f.machine.id))
+                ).rejects.toMatchObject({ code: 'not_found' });
+            }
+            await f.store.db.write(tx =>
+                f.machines.update(tx, f.alice.credential.principal, f.machine.id, { controllerRequired: true }, false)
             );
-            expect(internal.access).toBe(account === 'alice' ? 'owner' : 'member');
+            expect((await get()).status).toBe(account === 'alice' ? 200 : 404);
+            expect(
+                await f.store.db.read(tx => f.store.resourceAccess.listSharesForResource(tx, 'machine', f.machine.id))
+            ).toEqual([]);
         }
     );
 
@@ -588,72 +605,80 @@ describe('shared workspace tunnel isolation and revocation', () => {
         ).toBe(404);
     });
 
-    test.each([{ change: 'policy' }, { change: 'detach' }, { change: 'members' }, { change: 'memberships' }] as const)(
-        '$change route changes sweep existing interactive tunnels immediately',
-        async ({ change }) => {
-            const f = await fixture();
-            const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
-            const org = await f.store.db.write(async tx => {
-                const org = await f.store.createTeam(tx, f.admin.principal, 'Shared', f.user.id);
-                await f.store.setMembership(tx, f.admin.principal, org.id, bob.user.id, 'member');
-                await f.store.resourceAccess.setAccess(tx, f.client.principal, org.id, 'machine', f.machine.id, {
-                    mode: 'all',
-                });
-                return org;
+    test.each([
+        { change: 'policy' },
+        { change: 'detach' },
+        { change: 'members' },
+        { change: 'memberships' },
+        { change: 'remoteAccess' },
+    ] as const)('$change route changes sweep existing interactive tunnels immediately', async ({ change }) => {
+        const f = await fixture();
+        const bob = await f.store.db.write(tx => f.store.createUser(tx, f.admin.principal, 'Bob'));
+        const org = await f.store.db.write(async tx => {
+            const org = await f.store.createTeam(tx, f.admin.principal, 'Shared', f.user.id);
+            await f.store.setMembership(tx, f.admin.principal, org.id, bob.user.id, 'member');
+            await f.store.resourceAccess.setAccess(tx, f.client.principal, org.id, 'machine', f.machine.id, {
+                mode: 'all',
             });
-            await confirmFixtureClient(f, bob.credential.token);
-            const socket = new WebSocket(
-                `${f.url.replace(/^http/, 'ws')}/v1/machines/${f.machine.id}/daemon/v1/interactive`,
-                {
-                    protocols: [INTERACTIVE_SUBPROTOCOL],
-                    headers: { authorization: `Bearer ${bob.credential.token}`, 'x-clowdy-backend-protocol': '1' },
-                } as never
-            );
-            cleanup.push(() => socket.close());
-            let ready = false;
-            let closed = false;
-            socket.onmessage = event => {
-                if (typeof event.data === 'string' && JSON.parse(event.data).type === 'ready') ready = true;
-            };
-            socket.onclose = () => {
-                closed = true;
-            };
-            await waitFor(() => ready, 'shared interactive ready');
-            const mutations = {
-                policy: {
-                    path: `/v1/organizations/${org.id}/resources/machine/${f.machine.id}/access`,
-                    method: 'PUT',
-                    body: { mode: 'selected', userIds: [bob.user.id] },
+            return org;
+        });
+        await confirmFixtureClient(f, bob.credential.token);
+        const socket = new WebSocket(
+            `${f.url.replace(/^http/, 'ws')}/v1/machines/${f.machine.id}/daemon/v1/interactive`,
+            {
+                protocols: [INTERACTIVE_SUBPROTOCOL],
+                headers: { authorization: `Bearer ${bob.credential.token}`, 'x-clowdy-backend-protocol': '1' },
+            } as never
+        );
+        cleanup.push(() => socket.close());
+        let ready = false;
+        let closed = false;
+        socket.onmessage = event => {
+            if (typeof event.data === 'string' && JSON.parse(event.data).type === 'ready') ready = true;
+        };
+        socket.onclose = () => {
+            closed = true;
+        };
+        await waitFor(() => ready, 'shared interactive ready');
+        const mutations = {
+            remoteAccess: {
+                path: `/v1/machines/${f.machine.id}`,
+                method: 'PATCH',
+                body: { controllerRequired: false },
+            },
+            policy: {
+                path: `/v1/organizations/${org.id}/resources/machine/${f.machine.id}/access`,
+                method: 'PUT',
+                body: { mode: 'selected', userIds: [bob.user.id] },
+            },
+            detach: {
+                path: `/v1/organizations/${org.id}/resources/machine/${f.machine.id}/access`,
+                method: 'DELETE',
+                body: {},
+            },
+            members: {
+                path: '/v1/members',
+                method: 'POST',
+                body: {
+                    teamId: org.id,
+                    userId: bob.user.id,
+                    membership: { role: 'member', spaceAccess: 'selected', spaceIds: [] },
                 },
-                detach: {
-                    path: `/v1/organizations/${org.id}/resources/machine/${f.machine.id}/access`,
-                    method: 'DELETE',
-                    body: {},
-                },
-                members: {
-                    path: '/v1/members',
-                    method: 'POST',
-                    body: {
-                        teamId: org.id,
-                        userId: bob.user.id,
-                        membership: { role: 'member', spaceAccess: 'selected', spaceIds: [] },
-                    },
-                },
-                memberships: {
-                    path: '/v1/memberships',
-                    method: 'POST',
-                    body: { teamId: org.id, userId: bob.user.id, role: null },
-                },
-            };
-            const mutation = mutations[change];
-            const response = await f.call(f.client.token, mutation.path, mutation.method, {
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify(mutation.body),
-            });
-            expect(response.status).toBe(200);
-            await waitFor(() => closed, 'interactive revoked after policy mutation', 2000);
-        }
-    );
+            },
+            memberships: {
+                path: '/v1/memberships',
+                method: 'POST',
+                body: { teamId: org.id, userId: bob.user.id, role: null },
+            },
+        };
+        const mutation = mutations[change];
+        const response = await f.call(f.client.token, mutation.path, mutation.method, {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify(mutation.body),
+        });
+        expect(response.status).toBe(200);
+        await waitFor(() => closed, 'interactive revoked after policy mutation', 2000);
+    });
 });
 
 describe('shared machine GitHub and durable request boundaries', () => {

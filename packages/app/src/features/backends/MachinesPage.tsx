@@ -58,6 +58,7 @@ import {
     ServerUpdateMenuSection,
 } from './ServerAutoUpdateMenu';
 import { openShareMachineDialog } from './ShareMachineDialog';
+import { leavesOrganizations, sharedOrganizationNames } from './sharedOrganizations';
 import { deviceChoices } from './useDevice';
 import { WorkPlaceRow } from './WorkPlaceRow';
 import { openRemoteAccess } from './workPlace';
@@ -404,7 +405,7 @@ export const MachinesPage = observer(function MachinesPage() {
         ...(cloud && isConnected(cloud) ? [cloud] : []),
         ...backends.connected.filter(c => c.id !== CLOUD_BACKEND_CONNECTION_ID),
     ];
-    const remoteMachines: Array<{ connection: BackendConnection; machine: BackendMachineView }> = [];
+    const ownedMachines: PairedMachineRef[] = [];
     const seenMachineIds = new Set<string>();
     for (const connection of remoteConnections) {
         const directory = backends.directories.get(connection.id);
@@ -413,9 +414,13 @@ export const MachinesPage = observer(function MachinesPage() {
             if (isThisComputer(item, connection.backendId, backends.worker.memberships)) continue;
             if (seenMachineIds.has(item.id)) continue;
             seenMachineIds.add(item.id);
-            remoteMachines.push({ connection, machine: item });
+            ownedMachines.push({ connection, machine: item });
         }
     }
+    // A device with Remote access off cannot be used from here.
+    const remoteMachines = ownedMachines.filter(({ machine }) => machine.controllerRequired === true);
+    const organizationsOf = (connectionId: string, target: BackendMachineView | undefined) =>
+        sharedOrganizationNames(target, organizations[connectionId] ?? backends.directories.get(connectionId)?.teams);
     const sshBridge = root?.isWebPage ? undefined : remoteEnvironments.bridge;
     const sshState = remoteEnvironments.state;
     const sshEnvironments = sshBridge ? remoteEnvironments.environments : [];
@@ -533,6 +538,15 @@ export const MachinesPage = observer(function MachinesPage() {
         }
     };
 
+    const turnOffRemoteControl = async (connection: BackendConnection, target: BackendMachineView) => {
+        setTogglingRemote(true);
+        try {
+            await disableRemoteControl(backends, connection, target);
+        } finally {
+            setTogglingRemote(false);
+        }
+    };
+
     const onToggleRemoteControl = async (next: boolean) => {
         if (!cloud || togglingRemote) return;
         if (next && !isConnected(cloud)) {
@@ -549,21 +563,35 @@ export const MachinesPage = observer(function MachinesPage() {
             if (next) {
                 await turnOnRemoteControl(cloud);
             } else if (cloudMachine) {
-                setTogglingRemote(true);
-                await disableRemoteControl(backends, cloud, cloudMachine);
+                const shared = organizationsOf(cloud.id, cloudMachine);
+                if (shared.length === 0) {
+                    await turnOffRemoteControl(cloud, cloudMachine);
+                    return;
+                }
+                openConfirmModal({
+                    title: m.desktop_connections_remote_access_off_title(),
+                    message: [m.desktop_connections_remote_access_off_message(), ...leavesOrganizations(shared)].join(
+                        ' '
+                    ),
+                    confirmLabel: m.desktop_connections_remote_access_off_confirm(),
+                    destructive: true,
+                    errorIn: 'dialog',
+                    onConfirm: () => turnOffRemoteControl(cloud, cloudMachine),
+                });
             }
         } catch (error) {
             toast.error({ message: reasonOf(error) });
-        } finally {
-            setTogglingRemote(false);
         }
     };
 
     const confirmRemoveMachine = (connection: BackendConnection, item: BackendMachineView) => {
         openConfirmModal({
             title: m.desktop_connections_confirm_remove({ v0: item.name }),
-            message:
+            message: [
                 m.desktop_connections_the_machine_loses_its_access_to_this_backend_and_its_runs_are_stopped_its_data_stays_on_the_backend(),
+                ...(item.hasDesktopSession ? [m.desktop_connections_remove_signs_out_app()] : []),
+                ...leavesOrganizations(organizationsOf(connection.id, item)),
+            ].join(' '),
             confirmLabel: m.desktop_connections_remove_machine(),
             destructive: true,
             errorIn: 'dialog',
@@ -607,6 +635,13 @@ export const MachinesPage = observer(function MachinesPage() {
                     <WorkPlaceRow
                         bridge={backends.bridge}
                         endsRemoteAccess={remoteMachines.length > 0 && openRemoteAccess(backends).length > 0}
+                        sharedOrganizations={[
+                            ...new Set(
+                                openRemoteAccess(backends).flatMap(({ connection, machine }) =>
+                                    organizationsOf(connection.id, machine)
+                                )
+                            ),
+                        ]}
                     />
                 </SettingsLayout.Card>
             )}
@@ -748,7 +783,7 @@ export const MachinesPage = observer(function MachinesPage() {
                         const unpairTargetsByEnvironmentId = new Map<string, PairedMachineRef[]>();
                         const updateTargetByEnvironmentId = new Map<string, PairedMachineRef>();
                         for (const environment of sshEnvironments) {
-                            const ownedTargets = remoteMachines
+                            const ownedTargets = ownedMachines
                                 .filter(
                                     ({ connection, machine }) =>
                                         Boolean(connection.backendId) &&
@@ -856,6 +891,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                             updateTarget && `${updateTarget.connection.id}:${updateTarget.machine.id}`
                                         }
                                         unpairTargets={entry.unpairTargets}
+                                        sharedOrganizations={entry.unpairTargets?.flatMap(target =>
+                                            organizationsOf(target.connection.id, target.machine)
+                                        )}
                                         onConfirmClient={conn => void confirmClient(conn)}
                                         isInstalling={sshState?.installingId === entry.environment.id}
                                         isUpdating={sshState?.updatingId === entry.environment.id}

@@ -43,6 +43,7 @@ const TASK_ROUTE = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)$/;
 const GITHUB_EXECUTE_ROUTE = /^\/v1\/spaces\/([^/]+)\/github\/execute$/;
 
 const UPLOAD_ATTACHMENT_ROUTE = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/attachments$/;
+const ORGANIZATION_ICON_ROUTE = /^\/v1\/organizations\/([^/]+)\/icon$/;
 const SPACE_ICON_ROUTE = /^\/v1\/spaces\/([^/]+)\/icon$/;
 const READ_ATTACHMENT_ROUTE = /^\/v1\/spaces\/([^/]+)\/tasks\/([^/]+)\/attachments\/([^/]+)$/;
 
@@ -192,6 +193,35 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
             const spaceId = decodeSegment(spaceIconMatch[1]!);
             const icon = await store.db.read(async tx =>
                 store.spaceIcon(tx, await store.authenticate(tx, token), spaceId)
+            );
+            if (!icon) throw new BackendError('not_found');
+            return new Response(Buffer.from(icon.bytes), {
+                headers: {
+                    'content-type': icon.mediaType,
+                    'x-content-type-options': 'nosniff',
+                    'content-security-policy': "default-src 'none'; sandbox",
+                    'cache-control': 'no-store',
+                },
+            });
+        }
+        const organizationIconMatch = ORGANIZATION_ICON_ROUTE.exec(url.pathname);
+        if (organizationIconMatch && request.method === 'PUT') {
+            const teamId = decodeSegment(organizationIconMatch[1]!);
+            const bytes = await readBytes(request, MAX_SPACE_ICON_BYTES);
+            return Response.json(
+                await store.db.write(async tx =>
+                    store.setOrganizationIcon(tx, await store.authenticate(tx, token), teamId, {
+                        bytes,
+                        mediaType: request.headers.get('content-type'),
+                    })
+                )
+            );
+        }
+
+        if (organizationIconMatch && request.method === 'GET') {
+            const teamId = decodeSegment(organizationIconMatch[1]!);
+            const icon = await store.db.read(async tx =>
+                store.organizationIcon(tx, await store.authenticate(tx, token), teamId)
             );
             if (!icon) throw new BackendError('not_found');
             return new Response(Buffer.from(icon.bytes), {

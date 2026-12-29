@@ -318,6 +318,22 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             },
         ],
         [
+            'PATCH',
+            /^\/v1\/organizations\/([^/]+)$/,
+            async ({ tx, actor, params: [teamId], body }) => {
+                const { name } = parseJson(body, createOrganizationSchema);
+                return store.renameOrganization(tx, actor, teamId!, name);
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/organizations\/([^/]+)\/icon$/,
+            async ({ tx, actor, params: [teamId] }) => {
+                await store.clearOrganizationIcon(tx, actor, teamId!);
+                return { ok: true };
+            },
+        ],
+        [
             'GET',
             /^\/v1\/organizations\/([^/]+)\/machines$/,
             ({ tx, actor, machines, credentialId, params: [teamId] }) =>

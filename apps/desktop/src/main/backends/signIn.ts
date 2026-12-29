@@ -5,6 +5,7 @@ import * as m from '@clowdy/i18n/messages';
 import { sendAuthResultPage } from '../authResultPage';
 import { BACKEND_TOKEN } from './secrets';
 
+import type { BackendMachinePlatform } from '@clowdy/protocol';
 import type { BackendResponse } from '../../shared/backends';
 import type { BackendCall, BackendTarget } from './client';
 
@@ -63,6 +64,9 @@ export interface DesktopSignInOptions<T> {
     /** The backend's exact origin, as checked by `checkBackendUrl` or saved with the connection. */
     url: string;
     ca: string | null;
+    /** What Active sessions calls this computer. */
+    deviceName?: string;
+    platform?: BackendMachinePlatform;
     /** Throws when the backend that answered is not the one meant (another backend at a saved address, this computer's own). */
     checkBackend: (backendId: string) => void;
     call: (target: BackendTarget, call: BackendCall) => Promise<BackendResponse>;
@@ -178,12 +182,19 @@ export class DesktopSignIn<T> {
 
     async #run(): Promise<T> {
         const state = randomBytes(32).toString('base64url');
-        const started = await this.#options.call(this.#target(), {
-            method: 'POST',
-            path: '/auth/desktop/start',
-            body: { state },
-            timeoutMs: 8000,
-        });
+        const { deviceName, platform } = this.#options;
+        const device = { ...(deviceName && { deviceName }), ...(platform && { platform }) };
+        const start = (body: object) =>
+            this.#options.call(this.#target(), {
+                method: 'POST',
+                path: '/auth/desktop/start',
+                body,
+                timeoutMs: 8000,
+            });
+        let started = await start({ state, ...device });
+
+        // A backend from before device details refuses a body with fields it does not know.
+        if (started.status === 400 && Object.keys(device).length > 0) started = await start({ state });
 
         if (!started.ok) throw startFailure(started);
 

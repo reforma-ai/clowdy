@@ -57,6 +57,16 @@ export async function buildMachineView(
         lastSeenAt: machine.lastSeenAt,
         controllerRequired: !!machine.controllerRequired,
     };
+    if (userId === machine.ownerUserId)
+        view.hasDesktopSession = Boolean(
+            await queryOne(
+                tx,
+                `SELECT 1 FROM session_metadata m JOIN credential_lifecycle l ON l.id=m.id
+                 JOIN credentials c ON c.hash=l.hash WHERE m."machineId"=$1 AND l."userId"=$2
+                 AND l.id NOT LIKE 'bs:%' AND (l."expiresAt" IS NULL OR l."expiresAt">$3)`,
+                [machine.id, machine.ownerUserId, Date.now()]
+            )
+        );
     view.ownerName = (
         await queryOne<{ name: string }>(tx, 'SELECT name FROM users WHERE id=$1', [machine.ownerUserId])
     )?.name;
@@ -226,8 +236,15 @@ export async function updateMachine(
     credentialId?: string | null
 ): Promise<BackendMachineView> {
     await requireOwnedMachine(tx, ctx, actor, machineId);
-    if (body.name !== undefined)
-        await tx.execute('UPDATE machines SET name=$1 WHERE id=$2', [nameOf(body.name as string), machineId]);
+    if (body.name !== undefined) {
+        const name = nameOf(body.name as string);
+        await tx.execute('UPDATE machines SET name=$1 WHERE id=$2', [name, machineId]);
+        await tx.execute('UPDATE session_metadata SET name=$1,"updatedAt"=$2 WHERE "machineId"=$3', [
+            name,
+            Date.now(),
+            machineId,
+        ]);
+    }
     if (body.controllerRequired !== undefined) {
         if (typeof body.controllerRequired !== 'boolean') throw new BackendError('invalid');
         await tx.execute('UPDATE machines SET "controllerRequired"=$1 WHERE id=$2', [
@@ -235,6 +252,7 @@ export async function updateMachine(
             machineId,
         ]);
         if (!body.controllerRequired) {
+            await ctx.store.resourceAccess.removeResourceEverywhere(tx, 'machine', machineId);
             await tx.execute('DELETE FROM controller_pairings WHERE "machineId"=$1', [machineId]);
             await tx.execute(
                 'UPDATE machine_controllers SET "revokedAt"=$1 WHERE "machineId"=$2 AND "revokedAt" IS NULL',
@@ -273,8 +291,27 @@ export async function revokeMachine(
     actor: BackendPrincipal,
     machineId: string
 ): Promise<void> {
-    await requireOwnedMachine(tx, ctx, actor, machineId);
+    const machine = await requireOwnedMachine(tx, ctx, actor, machineId);
     const now = Date.now();
+    const desktopCredentials = await queryAll<{ id: string; hash: string }>(
+        tx,
+        `SELECT l.id,l.hash FROM session_metadata m JOIN credential_lifecycle l ON l.id=m.id
+         JOIN credentials c ON c.hash=l.hash WHERE m."machineId"=$1 AND l."userId"=$2
+         AND l.id NOT LIKE 'bs:%' AND (l."expiresAt" IS NULL OR l."expiresAt">$3)`,
+        [machineId, machine.ownerUserId, now]
+    );
+    for (const credential of desktopCredentials) {
+        await ctx.store.revokeClientTrust(tx, machine.ownerUserId, `desktop:${credential.id}`);
+        await tx.execute('DELETE FROM session_metadata WHERE id=$1', [credential.id]);
+        await tx.execute('DELETE FROM credentials WHERE hash=$1', [credential.hash]);
+        await tx.execute('INSERT INTO audit_events (at,actor,action,"userId",detail) VALUES ($1,$2,$3,$4,$5)', [
+            now,
+            JSON.stringify(actor),
+            'credential.revoked',
+            machine.ownerUserId,
+            JSON.stringify({ credentialId: credential.id }),
+        ]);
+    }
     await ctx.store.resourceAccess.removeResourceEverywhere(tx, 'machine', machineId);
     await tx.execute('DELETE FROM user_machine_preferences WHERE "machineId"=$1', [machineId]);
     await dropMachineCredentials(tx, machineId);

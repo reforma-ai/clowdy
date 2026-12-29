@@ -22,10 +22,11 @@ import { reasonOf } from '../remote/remoteActions';
 import { backendFieldProblems, normalizeBackendUrl, openRenameBackendDialog } from './BackendDialog';
 import styles from './Backends.module.css';
 import { backends } from './backendsStore';
-import { connectionName, connectionStatus, needsCredential } from './backendsView';
+import { connectionName, connectionStatus, isThisComputer, needsCredential } from './backendsView';
 import { CloudSignInHero, SignInButton } from './CloudSignInHero';
 import { ManageAdministration } from './ManageAdministration';
 import { SignInWaiting } from './SignInWaiting';
+import { leavesOrganizations, sharedOrganizationNames } from './sharedOrganizations';
 import { UserAvatar } from './UserAvatar';
 import { useSignInPending } from './useSignInPending';
 import { Waiting } from './Waiting';
@@ -81,15 +82,24 @@ function removeBackend(bridge: BackendsBridge, connection: BackendConnection): v
     });
 }
 
-/** Asks, then forgets the credential on this computer; the connection stays, and this computer's enrollment is not touched. */
-function signOut(bridge: BackendsBridge, connection: BackendConnection): void {
+/** Asks, then ends the sign-in and, with it, this computer's enrollment. The connection stays. */
+function signOut(bridge: BackendsBridge, connection: BackendConnection, isWebPage = false): void {
     const isCloud = connection.id === CLOUD_BACKEND_CONNECTION_ID;
+    const directory = backends.directories.get(connection.id);
+    const thisDevice = directory?.machines.find(machine =>
+        isThisComputer(machine, connection.backendId, backends.worker.memberships)
+    );
 
     openConfirmModal({
         title: m.desktop_connections_sign_out_of_v0({ v0: connection.name }),
-        message: isCloud
-            ? m.desktop_connections_clowdy_revokes_this_sign_in_on_clowdy_cloud_and_removes_its_credential_from_this_computer_machine_enrollment_is_kept()
-            : m.desktop_connections_clowdy_revokes_this_sign_in_on_the_server_and_removes_its_credential_from_this_computer_machine_enrollment_is_kept(),
+        message: isWebPage
+            ? m.desktop_connections_sign_out_browser_message()
+            : [
+                  isCloud
+                      ? m.desktop_connections_sign_out_cloud_message()
+                      : m.desktop_connections_sign_out_server_message(),
+                  ...leavesOrganizations(sharedOrganizationNames(thisDevice, directory?.teams)),
+              ].join(' '),
         confirmLabel: m.desktop_connections_sign_out(),
         destructive: true,
         errorIn: 'dialog',
@@ -412,7 +422,7 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                                     color="secondary"
                                     size="sm"
                                     rounded
-                                    onPress={() => signOut(bridge, connection)}
+                                    onPress={() => signOut(bridge, connection, root?.isWebPage)}
                                 >
                                     {m.desktop_connections_sign_out()}
                                 </Button>

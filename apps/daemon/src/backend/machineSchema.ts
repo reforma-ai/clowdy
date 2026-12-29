@@ -10,7 +10,7 @@ export const MACHINE_SCHEMA = `
         createdAt INTEGER NOT NULL, revokedAt INTEGER, controllerRequired INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS machine_users (machineId TEXT NOT NULL REFERENCES machines(id), userId TEXT NOT NULL REFERENCES users(id), PRIMARY KEY(machineId, userId));
     CREATE TABLE IF NOT EXISTS machine_grants (machineId TEXT NOT NULL REFERENCES machines(id), spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(machineId, spaceId));
-    CREATE TABLE IF NOT EXISTS pairings (hash TEXT PRIMARY KEY, ownerUserId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS pairings (hash TEXT PRIMARY KEY, ownerUserId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL, "linkCredentialId" TEXT);
     CREATE TABLE IF NOT EXISTS machine_requests (
         id TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id), requesterUserId TEXT NOT NULL REFERENCES users(id),
         op TEXT NOT NULL, payload TEXT NOT NULL, spaceId TEXT REFERENCES spaces(id), chatId TEXT, runId TEXT,

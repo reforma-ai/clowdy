@@ -117,7 +117,11 @@ export const ShareMachineDialog = observer(function ShareMachineDialog({
                                             className={styles.sharingRow}
                                             icon={
                                                 <span className={styles.sharingOrgBadge}>
-                                                    <OrganizationIcon organization={org} size={14} />
+                                                    <OrganizationIcon
+                                                        organization={org}
+                                                        size={16}
+                                                        connectionId={connection.id}
+                                                    />
                                                 </span>
                                             }
                                             title={org.name}

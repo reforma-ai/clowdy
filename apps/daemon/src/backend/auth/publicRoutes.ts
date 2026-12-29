@@ -74,8 +74,8 @@ export async function handlePublicAuthPost(ctx: PublicAuthRouteContext): Promise
     } = ctx;
 
     if (path === '/auth/desktop/start') {
-        const { state } = parseJson(body, desktopStartSchema);
-        return reply(await write(async tx => auth.start(tx, state)));
+        const { state, ...device } = parseJson(body, desktopStartSchema);
+        return reply(await write(async tx => auth.start(tx, state, device)));
     }
     if (path === '/auth/desktop/poll' || path === '/auth/desktop/cancel') {
         const isCancel = path.endsWith('/cancel');

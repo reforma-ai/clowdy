@@ -508,4 +508,57 @@ describe('ProjectSelect', () => {
         expect(labels()).toEqual([expect.stringContaining('Personal'), 'Manage spaces…']);
         expect(document.body.querySelectorAll('[role="separator"]')).toHaveLength(1);
     });
+
+    it('renders organization icons in Space switcher group headers for Personal, initial fallback, and uploaded favicons', async () => {
+        vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:org-acme-favicon');
+        vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => undefined);
+
+        const backends = new Backends();
+        const bridge = mockBackends([CLOUD_IN], {
+            'GET /v1/organizations': ok([
+                { id: 'org_personal', shortId: 'per', name: 'Personal', role: 'admin', personal: true },
+                { id: 'org_acme', shortId: 'acm', name: 'Acme', role: 'admin', iconUpdatedAt: 1000 },
+                { id: 'org_globex', shortId: 'glb', name: 'Globex', role: 'member', iconUpdatedAt: null },
+            ]),
+            'GET /v1/spaces': ok([
+                { id: 'spc_acme', teamId: 'org_acme', name: 'Core', createdAt: 1 },
+                { id: 'spc_globex', teamId: 'org_globex', name: 'Lab', createdAt: 2 },
+            ]),
+        });
+        bridge.readBinary.mockImplementation(async req => {
+            if (req.path === '/v1/organizations/org_acme/icon') {
+                return {
+                    ok: true,
+                    status: 200,
+                    mediaType: 'image/png',
+                    bytes: new Uint8Array([137, 80, 78, 71]).buffer,
+                };
+            }
+            return { ok: false, status: 404, error: 'not_found' };
+        });
+
+        const started = backends.start(bridge);
+        try {
+            await started.loaded;
+            await open(createFixtureData(), { backends });
+
+            const headers = [...document.body.querySelectorAll<HTMLElement>('[role="menu"] header')];
+            expect(headers.map(header => header.textContent)).toEqual(['Personal', 'Acme', 'Globex']);
+
+            // Personal group header shows the User SVG icon.
+            expect(headers[0].querySelector('svg')).not.toBeNull();
+            expect(headers[0].querySelector('[data-initial]')).toBeNull();
+
+            // Acme group header fetches and shows its uploaded favicon.
+            await vi.waitFor(() => {
+                expect(headers[1].querySelector('img')?.getAttribute('src')).toBe('blob:org-acme-favicon');
+            });
+
+            // Globex group header shows its colored rounded initial square.
+            expect(headers[2].querySelector('[data-initial="G"]')).not.toBeNull();
+            expect(headers[2].querySelector('img')).toBeNull();
+        } finally {
+            started.stop();
+        }
+    });
 });

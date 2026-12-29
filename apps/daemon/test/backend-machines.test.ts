@@ -748,8 +748,16 @@ test('opportunistic cleanup removes expired pairings and old settled requests wh
     const { store } = b;
     const principal = (await store.db.read(tx => store.authenticate(tx, b.alice.token)))!;
     const old = Date.now() - 8 * 24 * 60 * 60 * 1000;
-    rawBackend(store).run('INSERT INTO pairings VALUES (?,?,?)', ['expired', b.alice.id, old]);
-    rawBackend(store).run('INSERT INTO pairings VALUES (?,?,?)', ['active', b.alice.id, Date.now() + 60000]);
+    rawBackend(store).run('INSERT INTO pairings (hash,"ownerUserId","expiresAt") VALUES (?,?,?)', [
+        'expired',
+        b.alice.id,
+        old,
+    ]);
+    rawBackend(store).run('INSERT INTO pairings (hash,"ownerUserId","expiresAt") VALUES (?,?,?)', [
+        'active',
+        b.alice.id,
+        Date.now() + 60000,
+    ]);
     rawBackend(store).run(
         `INSERT INTO machines (id,machineKey,name,ownerUserId,platform,arch,createdAt) VALUES ('retention','key','Test',?,'linux','arm64',?)`,
         [b.alice.id, old]
