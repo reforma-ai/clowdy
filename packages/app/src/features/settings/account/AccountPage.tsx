@@ -11,6 +11,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { formatDateTime } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
+import { ChevronRight } from '@clowdy/icons/14';
 import { Devices, Laptop, Mobile, Tablet } from '@clowdy/icons/16';
 import { Github, Gitlab, Google } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
@@ -498,22 +499,28 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                     )}
                 </SettingsLayout.Card>
 
-                <GridList className={styles.sessionEntry} aria-label={m.web_active_sessions()} selectionMode="none">
-                    <GridListItem id="sessions" textValue={m.web_active_sessions()} onAction={onOpenSessions}>
-                        <div className={styles.rowContent}>
-                            <div className={styles.sessionDetails}>
-                                <Text variant="heading-5">{m.web_active_sessions()}</Text>
-                                <Text variant="sm" color="secondary">
-                                    {m.web_devices_that_can_access_your_account()}
-                                </Text>
-                            </div>
-                            <Text variant="sm" color="secondary">
-                                {sessionCount === undefined ? '' : m.web_active_sessions_count({ count: sessionCount })}{' '}
-                                ›
-                            </Text>
-                        </div>
-                    </GridListItem>
-                </GridList>
+                <SettingsLayout.Card divided={false} className={styles.sessionCard}>
+                    <GridList className={styles.sessionList} aria-label={m.web_active_sessions()} selectionMode="none">
+                        <GridListItem id="sessions" textValue={m.web_active_sessions()} onAction={onOpenSessions}>
+                            <Slot as="div" slot="label">
+                                <SettingsLayout.Row
+                                    className={styles.sessionRow}
+                                    title={m.web_active_sessions()}
+                                    description={m.web_devices_that_can_access_your_account()}
+                                >
+                                    <span className={styles.sessionEntryTrailing}>
+                                        {sessionCount !== undefined && (
+                                            <Text variant="sm" color="secondary">
+                                                {m.web_active_sessions_count({ count: sessionCount })}
+                                            </Text>
+                                        )}
+                                        <ChevronRight size={14} aria-hidden />
+                                    </span>
+                                </SettingsLayout.Row>
+                            </Slot>
+                        </GridListItem>
+                    </GridList>
+                </SettingsLayout.Card>
             </SettingsLayout.Section>
 
             {hasNativeSecurity && (providers.length > 0 || (signInMethods && signInMethods.identities.length > 0)) && (

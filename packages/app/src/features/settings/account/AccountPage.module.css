@@ -87,11 +87,11 @@
     min-width: 0;
 }
 
-.sessionEntry {
-    background: var(--color-secondary-muted-light);
-    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    padding: var(--spacing-xxs);
+.sessionEntryTrailing {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    color: var(--color-secondary-muted-text);
 }
 
 .sessionCard {
