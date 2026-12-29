@@ -93,8 +93,12 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         'Names the other devices that are connecting; this computer out of reach has a message of its own.',
     ],
     'stores/ActivityStore.ts': [18, 'Whose notifications and read marks a call without a device means.'],
+    'stores/devicePreferences.ts': [
+        3,
+        'Only this computer gives its own choices to an account that has none, and its branch prefix has a store of its own.',
+    ],
     'stores/RootStore.ts': [
-        97,
+        99,
         'Starts, reads and closes the session of this computer, keeps it from opening a second time through its account, and gives the default device where nothing was chosen.',
     ],
     'stores/UiStore.ts': [

@@ -14,6 +14,7 @@ import { useEffect, useRef, useState } from 'react';
 import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useAgents, useRootStore } from '../../stores';
 import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
+import { devicePreferences } from '../../stores/devicePreferences';
 import { gitAutoSyncOf } from '../changes/gitAutoSync';
 import {
     currentPullRequestAttribution,
@@ -89,6 +90,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
         setSavingAttribution(true);
         try {
             const saved = await savePullRequestAttribution(transport, enabled);
+            devicePreferences.choose('pullRequestAttribution', saved, root.sessionForTransport(transport));
             if (epoch === attributionEpoch.current) {
                 setAttribution(saved);
                 setAttributionError(false);
@@ -107,6 +109,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
     async function toggleAutoSync(enabled: boolean) {
         try {
             await autoSync.save(enabled);
+            devicePreferences.choose('gitAutoSync', enabled, root.sessionForTransport(transport));
         } catch (error) {
             toast.error({ title: m.desktop_settings_auto_sync_save_failed(), message: displayError(error) });
         }

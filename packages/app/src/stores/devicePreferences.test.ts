@@ -1,0 +1,176 @@
+// @vitest-environment happy-dom
+import { observable, runInAction } from 'mobx';
+import { afterEach, beforeEach, expect, type Mock, test, vi } from 'vitest';
+
+import { createFixtureData } from '../daemon/fixtureData';
+import { FixtureTransport } from '../daemon/fixtureTransport';
+import { Backends } from '../features/backends/backendsStore';
+import { CLOUD_IN, machine, mockBackends, ok } from '../features/backends/testing';
+import { branchPrefix } from '../features/chats/branchPrefix';
+import { DevicePreferences, devicePreferences } from './devicePreferences';
+import { followedPreferences, takePreference } from './followedPreferences';
+import { RootStore } from './RootStore';
+
+import type { CommandInput } from '../daemon/transport';
+
+const MINE = { connectionId: 'cloud', machineId: 'm_server' };
+const SHARED = { connectionId: 'cloud', machineId: 'm_shared' };
+const PROFILE = { grill: true, review: 'off', delivery: { mode: 'keep' } } as never;
+
+let root: RootStore;
+let mac: FixtureTransport;
+let servers: Record<string, FixtureTransport>;
+let account: { isSynced: boolean; syncedAccount: string | undefined; sync: Mock<() => Promise<void>> };
+let preferences: DevicePreferences;
+let stops: (() => void)[];
+
+const device = () => new FixtureTransport({ data: createFixtureData() });
+const sent = (transport: FixtureTransport, type: CommandInput['type']) =>
+    vi.mocked(transport.command).mock.calls.flatMap(([input]) => (input.type === type ? [input] : []));
+/** The account's value arrives, as `AccountPreferences` puts it. */
+const arrives = (name: string, value: unknown) =>
+    runInAction(() => {
+        takePreference(followedPreferences().find(preference => preference.name === name)!, value);
+        preferences.reload();
+    });
+const settle = () => new Promise(resolve => setTimeout(resolve, 20));
+
+beforeEach(async () => {
+    localStorage.clear();
+    devicePreferences.reload();
+    branchPrefix.setValue('');
+    mac = device();
+    servers = {
+        m_server: Object.assign(device(), { isLocal: false }),
+        m_shared: Object.assign(device(), { isLocal: false }),
+    };
+    for (const transport of [mac, ...Object.values(servers)]) {
+        vi.spyOn(transport, 'command');
+        vi.spyOn(transport, 'setArchiveRetention');
+        vi.spyOn(transport, 'setGitAutoSync');
+        vi.spyOn(transport, 'setPullRequestAttribution');
+    }
+    const backends = new Backends();
+    const started = backends.start(
+        mockBackends([CLOUD_IN], {
+            'GET /v1/machines': () =>
+                ok([
+                    machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } }),
+                    machine({ id: 'm_shared', name: 'Shared', workspace: { access: 'none' } }),
+                ]),
+            'GET /v1/spaces': ok([]),
+            'GET /v1/teams': ok([]),
+        }),
+        mac
+    );
+    await started.loaded;
+    root = new RootStore(mac, {
+        backends,
+        storage: undefined,
+        ensureWorkspace: async ({ connectionId, machineId }) => ({
+            daemonId: `enrolled:${connectionId}:${machineId}`,
+            url: 'http://127.0.0.1:1',
+            token: 't',
+            status: 'connected',
+        }),
+        createEnrolledTransport: ({ daemonId }) => servers[daemonId.split(':')[2]!]!,
+    });
+    await root.load();
+    await backends.refresh();
+    account = observable({ isSynced: true, syncedAccount: 'backend:max', sync: vi.fn(async () => {}) }, {
+        sync: false,
+    } as never);
+    preferences = new DevicePreferences(account);
+    stops = [started.stop, () => root.dispose()];
+});
+afterEach(() => {
+    for (const stop of stops.reverse()) stop();
+    localStorage.clear();
+    devicePreferences.reload();
+    vi.restoreAllMocks();
+});
+const start = () => stops.push(preferences.start(root));
+
+test('a choice goes to every connected device of the person, and to one that connects later', async () => {
+    start();
+    arrives('devices-worktree-start', 'base');
+    arrives('devices-archive-retention', 7);
+    arrives('devices-git-auto-sync', false);
+    arrives('devices-pull-request-attribution', false);
+    arrives('devices-branch-prefix', 'max');
+    arrives('devices-delegation', { review: [] });
+    await vi.waitFor(() => expect(sent(mac, 'settings.setDelegation')).toHaveLength(1));
+    await vi.waitFor(async () => expect((await mac.getArchiveRetention()).value).toBe(7));
+    expect(sent(mac, 'settings.setWorktreeStart')).toHaveLength(1);
+    expect(branchPrefix.value).toBe('max');
+
+    await root.openEnrolledDaemon(MINE);
+    await vi.waitFor(async () => {
+        const { m_server: server } = servers;
+        expect(sent(server!, 'settings.setWorktreeStart')).toMatchObject([{ value: 'base' }]);
+        expect(sent(server!, 'settings.setBranchPrefix')).toMatchObject([{ prefix: 'max' }]);
+        expect(sent(server!, 'settings.setDelegation')).toMatchObject([{ settings: { review: [] } }]);
+        expect((await server!.getArchiveRetention()).value).toBe(7);
+        expect((await server!.getGitAutoSync()).enabled).toBe(false);
+        expect((await server!.getPullRequestAttribution()).enabled).toBe(false);
+    });
+});
+
+test('a device of someone else keeps its settings', async () => {
+    start();
+    arrives('devices-worktree-start', 'base');
+    await root.openEnrolledDaemon(SHARED);
+    expect(root.daemons.sessions.get('enrolled:cloud:m_shared')?.phase).toBe('ready');
+    expect(root.ownSessions.map(({ daemonId }) => daemonId)).toEqual(['local']);
+    await vi.waitFor(() => expect(sent(mac, 'settings.setWorktreeStart')).toHaveLength(1));
+    await settle();
+    expect(sent(servers.m_shared!, 'settings.setWorktreeStart')).toEqual([]);
+});
+
+test('permissions stay on their device', async () => {
+    await root.openEnrolledDaemon(MINE);
+    const server = root.ownSessions.find(({ daemonId }) => daemonId !== 'local')!;
+    server.setAutopilotProfiles({ safe: { ...(PROFILE as object), permissions: 'ask' } } as never);
+    start();
+    preferences.choose(
+        'autopilotProfiles',
+        { safe: { ...(PROFILE as object), grill: false, permissions: 'full' } } as never,
+        root.primarySession
+    );
+    expect(localStorage.getItem('clowdy:devices-autopilot-profiles')).not.toContain('permissions');
+    await vi.waitFor(() =>
+        expect(sent(servers.m_server!, 'settings.setAutopilotProfiles')).toMatchObject([
+            { profiles: { safe: { grill: false, permissions: 'ask' } } },
+        ])
+    );
+    // The device it was chosen on has it already.
+    expect(sent(mac, 'settings.setAutopilotProfiles')).toEqual([]);
+});
+
+test('a refusal does not hold back the rest, and is tried again with the next choice', async () => {
+    vi.mocked(mac.setArchiveRetention).mockRejectedValueOnce(new Error('offline'));
+    start();
+    arrives('devices-archive-retention', 7);
+    arrives('devices-worktree-start', 'base');
+    await vi.waitFor(() => expect(sent(mac, 'settings.setWorktreeStart')).toHaveLength(1));
+    await settle();
+    arrives('devices-git-auto-sync', false);
+    await vi.waitFor(async () => expect((await mac.getArchiveRetention()).value).toBe(7));
+});
+
+test('this computer gives an account without choices the ones it has, and no defaults', async () => {
+    await mac.setArchiveRetention('never');
+    start();
+    await vi.waitFor(() => expect(account.sync).toHaveBeenCalled());
+    expect(JSON.parse(localStorage.getItem('clowdy:devices-archive-retention')!)).toBe('never');
+    expect(localStorage.getItem('clowdy:devices-git-auto-sync')).toBeNull();
+    expect(localStorage.getItem('clowdy:devices-worktree-start')).toBeNull();
+});
+
+test('without an account in sync every device keeps its own', async () => {
+    account.isSynced = false;
+    start();
+    arrives('devices-worktree-start', 'base');
+    await settle();
+    expect(sent(mac, 'settings.setWorktreeStart')).toEqual([]);
+});

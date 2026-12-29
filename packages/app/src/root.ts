@@ -15,6 +15,7 @@ import { notifyActivity } from './features/notifications/notifyActivity';
 import { remoteEnvironments } from './features/remote/remoteStore';
 import { sshKeySharing } from './features/sshKeys/sshKeySharing';
 import { accountPreferences } from './stores/accountPreferences';
+import { devicePreferences } from './stores/devicePreferences';
 import { type Notice, RootStore, type WakeReason } from './stores/RootStore';
 import { type InitialProjectUi, initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
@@ -111,6 +112,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
     const stopOutboxes = root.watchOutboxes();
     const stopOutboxFailures = showOutboxFailures();
     const stopPreferences = accountPreferences.start(backends);
+    const stopDevicePreferences = devicePreferences.start(root);
     const stopPersonalSpace = config.kind === 'fixtures' ? undefined : root.watchPersonalSpace();
     windowRoot = root;
     // Nothing has been read yet: the store's first load reads from the new address, so only the address changes here.
@@ -196,6 +198,7 @@ export async function createDesktopRoot(): Promise<{ root: RootStore; dispose: (
         stopSharedRefresh();
         stopOutboxes();
         stopOutboxFailures();
+        stopDevicePreferences();
         stopPreferences();
         stopPersonalSpace?.();
         root.dispose();
@@ -238,6 +241,7 @@ export function createWebRoot({
     const stopOutboxes = root.watchOutboxes();
     const stopOutboxFailures = showOutboxFailures();
     const stopPreferences = accountPreferences.start(backends);
+    const stopDevicePreferences = devicePreferences.start(root);
     const backendsStarted = backends.start(backendsBridge, undefined);
     let disposed = false;
     const stopBrowserWake = attachRootWakeListeners(
@@ -267,6 +271,7 @@ export function createWebRoot({
         stopSharedRefresh();
         stopOutboxes();
         stopOutboxFailures();
+        stopDevicePreferences();
         stopPreferences();
         root.dispose();
     };
