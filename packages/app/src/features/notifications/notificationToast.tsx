@@ -1,13 +1,27 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
 
+import { AutoAnswerMark, useAutoAnswerRemaining } from '../../shared/AutoAnswerDot';
 import { ProjectIcon } from '../../shared/ProjectIcon';
+import { StatusDot } from '../../shared/StatusDot';
 import { notificationPreferences } from './notificationPreferences';
 
+import type { AutoAnswerCountdown } from '@clowdy/protocol';
 import type { DesktopNotification } from '../../bridge/bridge';
 import type { RootStore } from '../../stores/RootStore';
 
 const pending: Array<{ notification: DesktopNotification; root: RootStore }> = [];
+
+function TimedAttentionMark({ autoAnswer }: { autoAnswer: AutoAnswerCountdown }) {
+    const remainingMs = useAutoAnswerRemaining(autoAnswer.at);
+    return <AutoAnswerMark autoAnswer={autoAnswer} remainingMs={remainingMs} />;
+}
+
+const AttentionMark = observer(function AttentionMark({ root, runId }: { root: RootStore; runId?: string }) {
+    const autoAnswer = runId ? root.activity.runs.get(runId)?.autoAnswer : undefined;
+    return autoAnswer ? <TimedAttentionMark autoAnswer={autoAnswer} /> : <StatusDot tone="accent" />;
+});
 
 function flush(): void {
     if (document.visibilityState !== 'visible' || !document.hasFocus()) return;
@@ -37,6 +51,7 @@ function flush(): void {
                         ? 'error'
                         : 'info',
             source: project && { label: project.name, icon: <ProjectIcon project={project} size={12} /> },
+            ...(kind === 'attention' && { icon: <AttentionMark root={root} runId={notification.runId} /> }),
             title: notification.title,
             message:
                 notification.body === 'Chat finished'

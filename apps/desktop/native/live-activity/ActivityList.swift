@@ -163,13 +163,46 @@ struct ProjectBadge: View {
     }
 }
 
+struct QuestionStatusMark: View {
+    let color: Color
+    let countdown: QuestionCountdown?
+    var dotSize: CGFloat = 8
+
+    var body: some View {
+        let now = countdown?.sampledAt ?? Date.now.timeIntervalSince1970 * 1000
+        Group {
+            if let countdown, countdown.at > now, countdown.at > countdown.from {
+                ZStack {
+                    Circle().strokeBorder(.secondary.opacity(0.35), lineWidth: 1)
+                    Circle()
+                        .trim(from: 0, to: min(1, (countdown.at - now) / (countdown.at - countdown.from)))
+                        .stroke(color, lineWidth: 1)
+                        .rotationEffect(.degrees(-90))
+                        .frame(width: 9, height: 9)
+                    Circle().fill(color).frame(width: 4, height: 4)
+                }
+            } else {
+                dot
+            }
+        }
+        .frame(width: 10, height: 10)
+        .accessibilityHidden(true)
+    }
+
+    private var dot: some View {
+        Circle().fill(color).frame(width: dotSize, height: dotSize)
+    }
+}
+
 private struct StatusDot: View {
     let entry: ClowdyActivityAttributes.Entry
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         let color = toneColor(entry.tone, scheme)
-        if entry.ring {
+        if entry.tone == "accent" {
+            QuestionStatusMark(color: color, countdown: entry.autoAnswer, dotSize: 6)
+        } else if entry.ring {
             Circle().strokeBorder(color, lineWidth: 1).frame(width: 6, height: 6)
         } else {
             Circle()
@@ -251,6 +284,8 @@ private struct ActivityRow: View {
                 ProgressPill(entry: entry, progress: progress).padding(.trailing, -6)
             } else {
                 StatusDot(entry: entry)
+                    .frame(width: 10)
+                    .padding(.trailing, -2)
             }
         }
         .padding(.leading, 4 + CGFloat(min(max(entry.depth, 0), 4)) * 20)

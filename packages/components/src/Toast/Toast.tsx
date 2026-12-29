@@ -2,7 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, AttentionTriangle, Close as CloseIcon, Completed, Info, Oclock } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useRef, useSyncExternalStore } from 'react';
+import { isValidElement, useEffect, useRef, useSyncExternalStore } from 'react';
 import {
     UNSTABLE_Toast as AriaToast,
     UNSTABLE_ToastContent as AriaToastContent,
@@ -28,7 +28,7 @@ export type ToastOptions = {
     type?: 'default' | 'info' | 'accent' | 'warning' | 'success' | 'error';
     timeout?: number;
     /** The subject of the toast, shown in its leading tile. */
-    icon?: ToastIcon;
+    icon?: ToastIcon | ReactElement;
     /** Where the toast comes from, such as a space with its icon, written after the message as plain text. */
     source?: { label: string; icon?: ReactNode };
     progress?: ToastProgress;
@@ -219,8 +219,9 @@ export const ToastRegion = observer(function ToastRegion({
     return (
         <AriaToastRegion queue={queue} className={styles.region} data-toast-region="">
             {({ toast: t }) => {
-                const { action, progress } = t.content;
-                const Icon = t.content.icon ?? (progress ? Oclock : TYPE_ICONS[t.content.type ?? 'default']);
+                const { action, icon, progress } = t.content;
+                const Icon =
+                    !isValidElement(icon) && icon ? icon : progress ? Oclock : TYPE_ICONS[t.content.type ?? 'default'];
                 const title = progress ? (
                     <ToastProgressContent progress={progress} title={t.content.title} />
                 ) : (
@@ -269,7 +270,7 @@ export const ToastRegion = observer(function ToastRegion({
                                 </span>
                             ) : (
                                 <span className={styles.mark} data-toast-icon="" aria-hidden>
-                                    <Icon />
+                                    {isValidElement(icon) ? icon : <Icon />}
                                 </span>
                             )}
                             <div className={styles.content} data-title-action={actionByTitle || undefined}>

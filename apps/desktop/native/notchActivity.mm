@@ -15,6 +15,7 @@ static constexpr CGFloat kMarkBoxW = 532.48;
 static constexpr CGFloat kMarkBoxH = 552.96;
 static constexpr CGFloat kItemGap = 8.0;
 static constexpr CGFloat kDotSize = 8.0;
+static constexpr CGFloat kCountdownSize = 10.0;
 static constexpr CGFloat kDotTextGap = 4.0;
 static constexpr CGFloat kPenSize = 11.0;
 
@@ -57,9 +58,20 @@ typedef NS_ENUM(NSInteger, ClowdyNotificationKind) {
     ClowdyNotificationFailure = 2,
 };
 
+struct ClowdyCountdown {
+    double from = 0;
+    double at = 0;
+
+    CGFloat share() const {
+        if (at <= from) return 0.0;
+        return MAX(0.0, MIN(1.0, (at - NSDate.date.timeIntervalSince1970 * 1000.0) / (at - from)));
+    }
+};
+
 @interface ClowdyIndicatorItem : NSObject
 @property(nonatomic) ClowdyIndicatorKind kind;
 @property(nonatomic, copy) NSString *text;
+@property(nonatomic) ClowdyCountdown countdown;
 @end
 
 @implementation ClowdyIndicatorItem
@@ -67,6 +79,7 @@ typedef NS_ENUM(NSInteger, ClowdyNotificationKind) {
 
 @interface ClowdyNotchNotification : NSObject
 @property(nonatomic) ClowdyNotificationKind kind;
+@property(nonatomic) ClowdyCountdown countdown;
 @property(nonatomic, copy) NSString *title;
 @property(nonatomic, copy) NSString *subtitle;
 @property(nonatomic, copy) NSString *projectName;
@@ -95,6 +108,7 @@ typedef NS_ENUM(NSInteger, ClowdyNotificationKind) {
 @end
 
 @interface ClowdyNotchController : NSObject
+@property(nonatomic, strong) NSTimer *countdownTimer;
 @property(nonatomic) napi_env env;
 @property(nonatomic) napi_ref onClickRef;
 @property(nonatomic) napi_ref onRightClickRef;
@@ -179,6 +193,33 @@ static NSColor *colorForNotification(ClowdyNotificationKind kind) {
     }
 }
 
+static void drawStatusMark(NSPoint center, NSColor *tone, CGFloat alpha, ClowdyCountdown countdown) {
+    CGFloat share = countdown.share();
+    CGFloat radius = (share > 0.0 ? 4.0 : kDotSize) / 2.0;
+    [[tone colorWithAlphaComponent:alpha] setFill];
+    [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(center.x - radius, center.y - radius,
+                                                        2.0 * radius, 2.0 * radius)] fill];
+    if (share <= 0.0) return;
+
+    CGFloat ringRadius = (kCountdownSize - 1.0) / 2.0;
+    NSBezierPath *track = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(
+        center.x - ringRadius, center.y - ringRadius, 2.0 * ringRadius, 2.0 * ringRadius)];
+    track.lineWidth = 1.0;
+    [[NSColor colorWithWhite:1.0 alpha:0.22 * alpha] setStroke];
+    [track stroke];
+    NSBezierPath *arc = [NSBezierPath bezierPath];
+    [arc appendBezierPathWithArcWithCenter:center radius:ringRadius
+                               startAngle:-90.0 endAngle:-90.0 + share * 360.0 clockwise:NO];
+    arc.lineWidth = 1.0;
+    [[tone colorWithAlphaComponent:alpha] setStroke];
+    [arc stroke];
+}
+
+static CGFloat itemMarkSize(ClowdyIndicatorKind kind) {
+    if (kind == ClowdyIndicatorDrafts) return kPenSize;
+    return kind == ClowdyIndicatorAttention ? kCountdownSize : kDotSize;
+}
+
 static NSFont *counterFont(void) {
     return [NSFont monospacedDigitSystemFontOfSize:13.0 weight:NSFontWeightMedium];
 }
@@ -206,7 +247,7 @@ static CGFloat rightItemsWidth(NSArray<ClowdyIndicatorItem *> *items) {
     CGFloat contentW = 0.0;
     for (NSUInteger i = 0; i < items.count; i++) {
         ClowdyIndicatorItem *item = items[i];
-        contentW += (item.kind == ClowdyIndicatorDrafts ? kPenSize : kDotSize) + kDotTextGap;
+        contentW += itemMarkSize(item.kind) + kDotTextGap;
         contentW += ceil([item.text sizeWithAttributes:attrs].width);
         if (i + 1 < items.count) contentW += kItemGap;
     }
@@ -585,14 +626,11 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
                 NSRect penRect = NSMakeRect(x, topMidY - kPenSize / 2.0, kPenSize, kPenSize);
                 [pen drawInRect:penRect fromRect:NSZeroRect operation:NSCompositingOperationSourceOver fraction:1.0];
             }
-            x += kPenSize + kDotTextGap;
         } else {
-            NSBezierPath *dot =
-                [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(x, topMidY - kDotSize / 2.0, kDotSize, kDotSize)];
-            [[colorForIndicator(item.kind) colorWithAlphaComponent:compactAlpha] setFill];
-            [dot fill];
-            x += kDotSize + kDotTextGap;
+            drawStatusMark(NSMakePoint(x + itemMarkSize(item.kind) / 2.0, topMidY),
+                           colorForIndicator(item.kind), compactAlpha, item.countdown);
         }
+        x += itemMarkSize(item.kind) + kDotTextGap;
         NSSize textSize = [item.text sizeWithAttributes:attrs];
         [item.text drawAtPoint:NSMakePoint(x, textY) withAttributes:attrs];
         x += ceil(textSize.width);
@@ -656,12 +694,7 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
     [[tone colorWithAlphaComponent:0.20 * alpha] setFill];
     [badgeBg fill];
 
-    CGFloat innerDotSize = 8.0;
-    NSBezierPath *innerDot = [NSBezierPath
-        bezierPathWithOvalInRect:NSMakeRect(NSMidX(badgeRect) - innerDotSize / 2.0,
-                                            NSMidY(badgeRect) - innerDotSize / 2.0, innerDotSize, innerDotSize)];
-    [[tone colorWithAlphaComponent:alpha] setFill];
-    [innerDot fill];
+    drawStatusMark(NSMakePoint(NSMidX(badgeRect), NSMidY(badgeRect)), tone, alpha, note.countdown);
 
     CGFloat textX = bodyLeft + badgeSize + 10.0;
     CGFloat textW = MAX(20.0, bodyRight - textX);
@@ -781,6 +814,7 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
         self.expandProgress = 0.0;
         self.wingView.expandProgress = 0.0;
         [self.panel orderOut:nil];
+        [self syncCountdownTimer];
         return;
     }
     if (@available(macOS 12.0, *)) {
@@ -851,6 +885,27 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
             [self.wingView setNeedsDisplay:YES];
         }
         [self.panel orderFrontRegardless];
+        [self syncCountdownTimer];
+    }
+}
+
+- (void)syncCountdownTimer {
+    BOOL counting = NO;
+    if (self.panel.visible) {
+        counting = self.activeNotification && self.activeNotification.countdown.share() > 0.0;
+        for (ClowdyIndicatorItem *item in self.wingView.items) {
+            counting = counting || item.countdown.share() > 0.0;
+        }
+    }
+    if (!counting) {
+        [self.countdownTimer invalidate];
+        self.countdownTimer = nil;
+    } else if (!self.countdownTimer) {
+        __weak ClowdyNotchController *weakSelf = self;
+        self.countdownTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *timer) {
+            [weakSelf.wingView setNeedsDisplay:YES];
+            [weakSelf syncCountdownTimer];
+        }];
     }
 }
 
@@ -1053,6 +1108,8 @@ static void drawClowdyMark(NSRect rect, CGFloat alpha) {
 - (void)dispose {
     if (self.disposed) return;
     self.disposed = YES;
+    [self.countdownTimer invalidate];
+    self.countdownTimer = nil;
     [self stopAnimation];
     [self stopDismissTimer];
     if (self.screenObserver) {
@@ -1098,6 +1155,19 @@ static NSString *readStringProp(napi_env env, napi_value obj, const char *name) 
     return [NSString stringWithUTF8String:(const char *)buf.bytes] ?: @"";
 }
 
+static ClowdyCountdown readCountdown(napi_env env, napi_value obj, const char *name) {
+    ClowdyCountdown countdown;
+    napi_value value, field;
+    napi_valuetype kind;
+    if (napi_get_named_property(env, obj, name, &value) != napi_ok ||
+        napi_typeof(env, value, &kind) != napi_ok || kind != napi_object) return {};
+    if (napi_get_named_property(env, value, "from", &field) != napi_ok ||
+        napi_get_value_double(env, field, &countdown.from) != napi_ok ||
+        napi_get_named_property(env, value, "at", &field) != napi_ok ||
+        napi_get_value_double(env, field, &countdown.at) != napi_ok) return {};
+    return countdown;
+}
+
 static napi_value updateWing(napi_env env, napi_callback_info info) {
     size_t argc = 1;
     napi_value args[1];
@@ -1107,6 +1177,11 @@ static napi_value updateWing(napi_env env, napi_callback_info info) {
     if (!controller || controller.disposed || argc < 1) return nullptr;
 
     napi_value payload = args[0];
+    ClowdyCountdown countdown = readCountdown(env, payload, "autoAnswer");
+    bool hasAlertCountdown = false;
+    if (napi_has_named_property(env, payload, "alertAutoAnswer", &hasAlertCountdown) == napi_ok && hasAlertCountdown) {
+        controller.activeNotification.countdown = readCountdown(env, payload, "alertAutoAnswer");
+    }
     napi_value vVisible, vIndicators;
     bool visible = false;
     if (napi_get_named_property(env, payload, "visible", &vVisible) == napi_ok) {
@@ -1135,6 +1210,7 @@ static napi_value updateWing(napi_env env, napi_callback_info info) {
                 else if ([kindStr isEqualToString:@"attention"]) item.kind = ClowdyIndicatorAttention;
                 else if ([kindStr isEqualToString:@"unread"]) item.kind = ClowdyIndicatorUnread;
                 else item.kind = ClowdyIndicatorDrafts;
+                if (item.kind == ClowdyIndicatorAttention) item.countdown = countdown;
                 item.text = num > 99 ? @"99+" : [NSString stringWithFormat:@"%lld", num];
                 [items addObject:item];
             }
@@ -1166,6 +1242,7 @@ static napi_value notifyWing(napi_env env, napi_callback_info info) {
     if ([kindStr isEqualToString:@"failure"]) note.kind = ClowdyNotificationFailure;
     else if ([kindStr isEqualToString:@"attention"]) note.kind = ClowdyNotificationAttention;
     else note.kind = ClowdyNotificationCompletion;
+    if (note.kind == ClowdyNotificationAttention) note.countdown = readCountdown(env, args[0], "autoAnswer");
 
     note.title = readStringProp(env, args[0], "title");
     note.subtitle = readStringProp(env, args[0], "body");

@@ -9,7 +9,7 @@ import { notificationPreferences } from './notificationPreferences';
 import { showNotificationToast } from './notificationToast';
 import { playSound } from './sounds';
 
-import type { ActivityChat, ClowdyEvent } from '@clowdy/protocol';
+import type { ActivityChat, AutoAnswerCountdown, ClowdyEvent } from '@clowdy/protocol';
 import type { RootStore } from '../../stores/RootStore';
 
 /** Notify only about new transitions, using the activity snapshot before this event is applied. A question in a chat that `began` out of sight is new. */
@@ -125,6 +125,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
               ).chat?.id === chatId &&
               !ui.runId);
     if (!visible || notificationPreferences.notificationInOpenChat) {
+        const question = !failed && kind === 'attention' && data.type === 'run.upserted' ? data.run : undefined;
         const notification = {
             kind: failed ? ('failure' as const) : kind,
             title: chat.title.slice(0, 512) || 'Chat',
@@ -137,6 +138,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                     : 'Chat finished',
             projectId: event.projectId,
             chatId,
+            ...(question && { runId: question.id }),
             daemonId: sourceDaemonId ?? root.resolveDaemonId({ projectId: event.projectId, chatId }),
         };
         const delivery = notificationPreferences.effectiveDelivery();
@@ -154,7 +156,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                   : intermediate
                     ? m.desktop_conversation_chat_replied()
                     : m.desktop_conversation_chat_finished();
-            const sendIsland = (projectIconDataUrl?: string) =>
+            const sendIsland = (projectIconDataUrl: string | undefined, autoAnswer: AutoAnswerCountdown | undefined) =>
                 islandNotify({
                     kind: notification.kind,
                     title: notification.title,
@@ -164,15 +166,19 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                     ...(projectIconDataUrl && { projectIconDataUrl }),
                     projectId: notification.projectId,
                     chatId: notification.chatId,
+                    ...(question && { runId: question.id }),
+                    ...(autoAnswer && { autoAnswer }),
                 })
                     .then(shown => {
                         if (!shown) showNotificationToast(notification, root);
                     })
                     .catch(() => showNotificationToast(notification, root));
             if (iconSrc && !syncIconDataUrl) {
-                void rasterizeProjectIcon(iconSrc).then(sendIsland);
+                void rasterizeProjectIcon(iconSrc).then(icon =>
+                    sendIsland(icon, question && root.activity.runs.get(question.id)?.autoAnswer)
+                );
             } else {
-                void sendIsland(syncIconDataUrl);
+                void sendIsland(syncIconDataUrl, question?.autoAnswer);
             }
         } else if (
             delivery === 'toast' ||

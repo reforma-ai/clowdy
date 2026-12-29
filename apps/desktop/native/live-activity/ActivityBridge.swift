@@ -24,6 +24,8 @@ private final class ClowdyLiveActivityCoordinator {
     private var desiredState: ClowdyActivityAttributes.ContentState?
     private var alertEndTask: Task<Void, Never>?
     private var pendingAlert: (state: ClowdyAlertAttributes.ContentState, alert: AlertConfiguration)?
+    private var alertCountdown: QuestionCountdown?
+    private var countdownTask: Task<Void, Never>?
     private var syncTask: Task<Void, Never>?
     private var syncTaskToken: UInt64 = 0
     private var needsSync = false
@@ -81,14 +83,23 @@ private final class ClowdyLiveActivityCoordinator {
         }
     }
 
-    func setDesiredState(_ state: ClowdyActivityAttributes.ContentState?) {
+    func setDesiredState(
+        _ state: ClowdyActivityAttributes.ContentState?,
+        refreshAlertCountdown: Bool,
+        nextAlertCountdown: QuestionCountdown?
+    ) {
         generation &+= 1
         desiredState = state
+        if refreshAlertCountdown {
+            alertCountdown = nextAlertCountdown
+        }
+        sampleCountdowns()
         scheduleSync()
     }
 
     private func scheduleAlertEnd() {
         alertEndTask?.cancel()
+        sampleCountdowns()
         alertEndTask = Task { @MainActor [weak self] in
             // Fallback end well after the system alert collapses cleanly so transient pills never linger.
             try? await Task.sleep(nanoseconds: 7_500_000_000)
@@ -127,6 +138,7 @@ private final class ClowdyLiveActivityCoordinator {
 
     func triggerAlert(state: ClowdyAlertAttributes.ContentState) {
         alertGeneration &+= 1
+        alertCountdown = state.autoAnswer
         needsAlertEnd = false
         alertEndTask?.cancel()
         alertEndTask = nil
@@ -137,7 +149,49 @@ private final class ClowdyLiveActivityCoordinator {
             sound: .default
         )
         pendingAlert = (state: state, alert: alert)
+        sampleCountdowns()
         scheduleSync()
+    }
+
+    /// The widget process renders snapshots. At ten points wide the ring needs about one sample per point of its circumference.
+    private func sampleCountdowns() {
+        countdownTask?.cancel()
+        countdownTask = nil
+        let now = Date.now.timeIntervalSince1970 * 1000
+        var nextIn: Double = .infinity
+
+        func sample(_ countdown: QuestionCountdown?) -> QuestionCountdown? {
+            guard var countdown, countdown.at > now else { return nil }
+            countdown.sampledAt = now
+            let interval = max(1_000, (countdown.at - countdown.from) / 30)
+            nextIn = min(nextIn, interval, countdown.at - now)
+            return countdown
+        }
+
+        if var state = desiredState {
+            state.autoAnswer = sample(state.autoAnswer)
+            for group in state.groups.indices {
+                for entry in state.groups[group].entries.indices {
+                    let countdown = state.groups[group].entries[entry].autoAnswer
+                    state.groups[group].entries[entry].autoAnswer = sample(countdown)
+                }
+            }
+            desiredState = state
+        }
+        if pendingAlert != nil || alertActivity != nil {
+            alertCountdown = sample(alertCountdown)
+            pendingAlert?.state.autoAnswer = alertCountdown
+        }
+
+        if nextIn.isFinite {
+            countdownTask = Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .milliseconds(max(1, nextIn)))
+                guard !Task.isCancelled, let self else { return }
+                self.countdownTask = nil
+                self.sampleCountdowns()
+                self.scheduleSync()
+            }
+        }
     }
 
     private func performAlert(state: ClowdyAlertAttributes.ContentState, alert: AlertConfiguration) async {
@@ -197,6 +251,8 @@ private final class ClowdyLiveActivityCoordinator {
         needsAlertEnd = true
         needsMainCollapse = false
         desiredState = nil
+        alertCountdown = nil
+        sampleCountdowns()
         needsSync = true
     }
 
@@ -206,6 +262,8 @@ private final class ClowdyLiveActivityCoordinator {
             alertEndTask?.cancel()
             alertEndTask = nil
             pendingAlert = nil
+            alertCountdown = nil
+            sampleCountdowns()
             needsAlertEnd = true
             scheduleSync()
             return
@@ -269,6 +327,13 @@ private final class ClowdyLiveActivityCoordinator {
             }
             if needsSync {
                 needsSync = false
+                if let current = alertActivity, current.activityState == .active {
+                    var state = current.content.state
+                    if state.kind == "attention", state.autoAnswer != alertCountdown {
+                        state.autoAnswer = alertCountdown
+                        await current.update(.init(state: state, staleDate: nil))
+                    }
+                }
                 await syncOnce()
             }
         }
@@ -291,6 +356,10 @@ private final class ClowdyLiveActivityCoordinator {
     private func endAllAlertActivities() async {
         let active = alertActivity
         alertActivity = nil
+        if pendingAlert == nil, alertCountdown != nil {
+            alertCountdown = nil
+            sampleCountdowns()
+        }
         if let active {
             await active.end(nil, dismissalPolicy: .immediate)
         }
@@ -323,7 +392,9 @@ private final class ClowdyLiveActivityCoordinator {
         }
 
         if let current = activity, current.activityState == .active {
-            await current.update(.init(state: target, staleDate: nil))
+            if current.content.state != target {
+                await current.update(.init(state: target, staleDate: nil))
+            }
             return
         }
 
@@ -427,11 +498,18 @@ public func clowdyLiveActivityUpdate(
     attention: Int32,
     drafts: Int32,
     headlinePtr: UnsafePointer<CChar>?,
-    groupsJsonPtr: UnsafePointer<CChar>?
+    groupsJsonPtr: UnsafePointer<CChar>?,
+    countdownFrom: Double,
+    countdownAt: Double,
+    refreshAlertCountdown: Bool,
+    alertCountdownFrom: Double,
+    alertCountdownAt: Double
 ) {
     guard #available(macOS 27.3, *) else { return }
     let headline = headlinePtr.map { String(cString: $0) } ?? "No activity"
     let groupsJson = groupsJsonPtr.map { String(cString: $0) }
+    let countdown = questionCountdown(from: countdownFrom, at: countdownAt)
+    let alertCountdown = questionCountdown(from: alertCountdownFrom, at: alertCountdownAt)
     let state = visible
         ? ClowdyActivityAttributes.ContentState(
             working: max(0, Int(working)),
@@ -439,18 +517,25 @@ public func clowdyLiveActivityUpdate(
             attention: max(0, Int(attention)),
             drafts: max(0, Int(drafts)),
             headline: headline,
-            groups: parseGroups(from: groupsJson)
+            groups: parseGroups(from: groupsJson),
+            autoAnswer: countdown
         )
         : nil
-    if Thread.isMainThread {
-        MainActor.assumeIsolated {
-            ClowdyLiveActivityCoordinator.shared.setDesiredState(state)
-        }
-    } else {
-        DispatchQueue.main.async {
-            ClowdyLiveActivityCoordinator.shared.setDesiredState(state)
-        }
+    let apply: @MainActor @Sendable () -> Void = {
+        ClowdyLiveActivityCoordinator.shared.setDesiredState(
+            state, refreshAlertCountdown: refreshAlertCountdown, nextAlertCountdown: alertCountdown
+        )
     }
+    if Thread.isMainThread {
+        MainActor.assumeIsolated(apply)
+    } else {
+        DispatchQueue.main.async(execute: apply)
+    }
+}
+
+private func questionCountdown(from: Double, at: Double) -> QuestionCountdown? {
+    guard from.isFinite, at.isFinite, at > from else { return nil }
+    return QuestionCountdown(from: from, at: at)
 }
 
 @_cdecl("clowdy_live_activity_notify")
@@ -463,7 +548,9 @@ public func clowdyLiveActivityNotify(
     projectPersonal: Bool,
     projectIconPathPtr: UnsafePointer<CChar>?,
     projectIdPtr: UnsafePointer<CChar>?,
-    chatIdPtr: UnsafePointer<CChar>?
+    chatIdPtr: UnsafePointer<CChar>?,
+    countdownFrom: Double,
+    countdownAt: Double
 ) -> Bool {
     guard #available(macOS 27.3, *), clowdyLiveActivityAvailable() else { return false }
     let kind = kindPtr.map { String(cString: $0) } ?? "completion"
@@ -482,7 +569,8 @@ public func clowdyLiveActivityNotify(
         projectPersonal: projectPersonal,
         projectIconPath: projectIconPath,
         projectId: projectId,
-        chatId: chatId
+        chatId: chatId,
+        autoAnswer: questionCountdown(from: countdownFrom, at: countdownAt)
     )
     if Thread.isMainThread {
         MainActor.assumeIsolated {
