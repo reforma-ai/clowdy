@@ -6,10 +6,21 @@
     gap: var(--spacing-md);
 }
 
+.memberCard {
+    overflow: hidden;
+}
+
 .memberList {
-    --clowdy-listbox-item-padding: var(--spacing-sm);
+    --clowdy-listbox-gap: 0;
+    --clowdy-listbox-item-padding: var(--spacing-md) var(--spacing-xl);
+    --clowdy-listbox-item-radius: 0px;
+
     max-height: var(--spacing-288);
     overflow-y: auto;
+
+    & > [role='row'] + [role='row'] {
+        border-top: 1px solid var(--color-secondary-muted-border);
+    }
 }
 
 .member {

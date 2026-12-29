@@ -1,8 +1,7 @@
 import { openConfirmModal } from '@clowdy/components/modals';
-import { Radio, RadioGroup } from '@clowdy/components/Radio';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
-import { Tooltip } from '@clowdy/components/Tooltip';
+import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import * as m from '@clowdy/i18n/messages';
 import { Devices } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
@@ -11,7 +10,6 @@ import { useEffect, useState } from 'react';
 import { useRootStore } from '../../stores';
 import { unsavedFileCount } from '../files/useFilesStore';
 import { reasonOf } from '../remote/remoteActions';
-import styles from './Backends.module.css';
 import { busyTerminals, changeWorkPlace, workPlaceOf } from './workPlace';
 
 import type { BackendsBridge, WorkPlace } from '../../bridge/backends';
@@ -127,31 +125,30 @@ export const WorkPlaceRow = observer(function WorkPlaceRow({
             icon={<Devices size={16} />}
             title={m.desktop_work_place_title()}
             description={m.desktop_work_place_description()}
-            stacked
         >
-            <RadioGroup
+            <ToggleButtonGroup
                 aria-label={m.desktop_work_place_title()}
                 aria-busy={isSaving || undefined}
-                orientation="horizontal"
                 size="sm"
-                value={place}
+                selectedKeys={[place]}
                 isDisabled={isSaving}
-                className={styles.workPlaceRadios}
-                onChange={value => {
-                    const choice = options.find(option => option.id === value);
+                onSelectionChange={keys => {
+                    const choice = options.find(option => keys.has(option.id));
                     if (choice) void choose(choice.id);
                 }}
             >
                 {options.map(option => (
-                    <Tooltip key={option.id} content={option.description} placement="top" nonInteractiveTrigger>
-                        <span className={styles.workPlaceOption}>
-                            <Radio value={option.id} isDisabled={option.isDisabled}>
-                                {option.label}
-                            </Radio>
-                        </span>
-                    </Tooltip>
+                    <ToggleButtonGroupItem
+                        key={option.id}
+                        value={option.id}
+                        tooltip={option.description}
+                        tooltipPlacement="top"
+                        isDisabled={option.isDisabled}
+                    >
+                        {option.label}
+                    </ToggleButtonGroupItem>
                 ))}
-            </RadioGroup>
+            </ToggleButtonGroup>
         </SettingsLayout.Row>
     );
 });

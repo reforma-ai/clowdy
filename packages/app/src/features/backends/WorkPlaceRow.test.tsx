@@ -8,7 +8,7 @@ import { createUnavailableTransport } from '../../daemon/config';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
-import { settle } from '../remote/testing';
+import { press, settle } from '../remote/testing';
 import { WorkPlaceRow } from './WorkPlaceRow';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
@@ -65,25 +65,23 @@ async function draw({
     await settle();
 }
 
-const radios = () => [...container.querySelectorAll<HTMLInputElement>('input[type="radio"]')];
-const radioLabel = (label: string) =>
-    [...container.querySelectorAll<HTMLLabelElement>('label')].find(item => item.textContent?.trim() === label)!;
-const checkedLabel = () =>
-    radios()
-        .find(item => item.checked)
-        ?.closest('label')
+const buttons = () => [...container.querySelectorAll<HTMLButtonElement>('button')];
+const buttonNamed = (label: string) => buttons().find(item => item.textContent?.trim() === label)!;
+const selectedLabel = () =>
+    buttons()
+        .find(item => item.getAttribute('aria-checked') === 'true')
         ?.textContent?.trim();
 async function choose(label: string) {
-    const input = radioLabel(label)?.querySelector<HTMLInputElement>('input[type="radio"]');
-    await act(async () => input?.click());
+    await press(buttonNamed(label));
     await settle();
 }
 async function hoverOption(label: string) {
-    const wrapper = radioLabel(label)?.parentElement;
+    const button = buttonNamed(label);
+    const target = button.disabled ? button.parentElement : button;
     const pointer = { bubbles: true, pointerType: 'mouse', isPrimary: true };
     act(() => {
         document.dispatchEvent(new PointerEvent('pointermove', pointer));
-        wrapper?.dispatchEvent(new PointerEvent('pointerover', pointer));
+        target?.dispatchEvent(new PointerEvent('pointerover', pointer));
     });
     await act(async () => void (await new Promise(resolve => setTimeout(resolve, 650))));
     return document.querySelector('[role="tooltip"]')?.textContent ?? null;
@@ -107,7 +105,7 @@ afterEach(() => {
 describe('where you work', () => {
     it('switches this computer off without a question when nothing is lost', async () => {
         await draw();
-        expect(checkedLabel()).toBe(m.desktop_work_place_all());
+        expect(selectedLabel()).toBe(m.desktop_work_place_all());
 
         await choose(m.desktop_work_place_remote());
 
@@ -135,8 +133,8 @@ describe('where you work', () => {
     it('cannot leave this computer while an agent works on it, and says why in its tooltip', async () => {
         await draw({ activeRuns: 1 });
 
-        const remoteInput = radioLabel(m.desktop_work_place_remote()).querySelector<HTMLInputElement>('input')!;
-        expect(remoteInput.disabled).toBe(true);
+        const remoteButton = buttonNamed(m.desktop_work_place_remote());
+        expect(remoteButton.disabled).toBe(true);
         expect(await hoverOption(m.desktop_work_place_remote())).toBe(m.desktop_work_place_agent_working());
     });
 
@@ -165,7 +163,7 @@ describe('where you work', () => {
 
     it('brings this computer back', async () => {
         await draw({ isOff: true });
-        expect(checkedLabel()).toBe(m.desktop_work_place_remote());
+        expect(selectedLabel()).toBe(m.desktop_work_place_remote());
 
         await choose(m.desktop_work_place_local());
 
@@ -203,6 +201,6 @@ describe('where you work', () => {
 
         expect(setRemoteDevicesPaused).toHaveBeenCalledExactlyOnceWith(true);
         expect(command).not.toHaveBeenCalled();
-        expect(radios()).toHaveLength(2);
+        expect(buttons()).toHaveLength(2);
     });
 });

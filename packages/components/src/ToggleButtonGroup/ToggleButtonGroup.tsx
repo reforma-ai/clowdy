@@ -137,6 +137,14 @@ export function ToggleButtonGroupItem({
     );
 
     if (tooltip) {
+        if (props.isDisabled) {
+            return (
+                <Tooltip content={tooltip} placement={tooltipPlacement} nonInteractiveTrigger>
+                    <span style={{ display: 'inline-flex' }}>{button}</span>
+                </Tooltip>
+            );
+        }
+
         return (
             <Tooltip content={tooltip} placement={tooltipPlacement}>
                 {button}

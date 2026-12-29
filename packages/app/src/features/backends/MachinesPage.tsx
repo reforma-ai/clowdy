@@ -11,7 +11,7 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, EditPen, More, Plug, Plus, Trash } from '@clowdy/icons/14';
+import { Business, Desktop, EditPen, More, Plug, Plus, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
@@ -477,6 +477,19 @@ export const MachinesPage = observer(function MachinesPage() {
         (Boolean(target.organizationShares?.length) ||
             organizations[connection.id]?.some(org => !org.personal && org.role === 'admin'));
 
+    const sharedWithLabel = (connectionId: string, target: BackendMachineView): string | undefined => {
+        const shares = target.organizationShares;
+        if (!shares?.length) return undefined;
+        const orgs = organizations[connectionId];
+        const names = shares
+            .map(share => orgs?.find(org => org.id === share.teamId)?.name)
+            .filter((name): name is string => Boolean(name));
+        if (names.length === shares.length) {
+            return m.device_sharing_shared_with({ organizations: names.join(', ') });
+        }
+        return m.device_sharing_shared({ count: shares.length });
+    };
+
     const shareMachine = (connection: BackendConnection, target: BackendMachineView, local = false) =>
         openShareMachineDialog({
             connection,
@@ -497,25 +510,18 @@ export const MachinesPage = observer(function MachinesPage() {
     };
 
     const accountActions = (connection: BackendConnection, target: BackendMachineView) => (
-        <>
-            <Tooltip content={m.device_sharing_use_account_tooltip()} placement="top" nonInteractiveTrigger>
-                <span style={{ display: 'inline-flex' }}>
-                    <Switch
-                        size="sm"
-                        aria-label={m.device_sharing_use_device({ device: target.name })}
-                        isSelected={target.accountEnabled !== false}
-                        isPending={pendingPreference === target.id}
-                        isDisabled={pendingPreference !== undefined}
-                        onChange={enabled => void toggleAccount(connection, target, enabled)}
-                    />
-                </span>
-            </Tooltip>
-            {canShare(connection, target) && (
-                <Button variant="bordered" size="sm" onPress={() => shareMachine(connection, target)}>
-                    {m.device_sharing_organizations()}
-                </Button>
-            )}
-        </>
+        <Tooltip content={m.device_sharing_use_account_tooltip()} placement="top" nonInteractiveTrigger>
+            <span style={{ display: 'inline-flex' }}>
+                <Switch
+                    size="sm"
+                    aria-label={m.device_sharing_use_device({ device: target.name })}
+                    isSelected={target.accountEnabled !== false}
+                    isPending={pendingPreference === target.id}
+                    isDisabled={pendingPreference !== undefined}
+                    onChange={enabled => void toggleAccount(connection, target, enabled)}
+                />
+            </span>
+        </Tooltip>
     );
 
     const turnOnRemoteControl = async (connection: BackendConnection) => {
@@ -622,50 +628,81 @@ export const MachinesPage = observer(function MachinesPage() {
                                     }
                                 />
                                 <Text variant="xs" color="secondary">
-                                    {subtitle}
+                                    {[
+                                        subtitle,
+                                        thisDeviceTarget &&
+                                            sharedWithLabel(thisDeviceTarget.connection.id, thisDeviceTarget.machine),
+                                    ]
+                                        .filter(Boolean)
+                                        .join(', ')}
                                 </Text>
                             </div>
-                            {cloudMachine &&
-                                cloud?.backendId &&
-                                cloud.user?.id === cloudMachine.ownerUserId &&
-                                root?.transport && (
-                                    <DeviceClientConfirmation
-                                        key={JSON.stringify([
-                                            cloud.id,
-                                            cloud.url,
-                                            cloud.backendId,
-                                            cloud.user.id,
-                                            cloudMachine.id,
-                                        ])}
-                                        backendId={cloud.backendId}
-                                        connectionId={cloud.id}
-                                        transport={root.transport}
-                                        onReviewRequest={openActiveSessions}
-                                    />
-                                )}
+                            <div className={styles.computerHeaderActions}>
+                                {cloudMachine &&
+                                    cloud?.backendId &&
+                                    cloud.user?.id === cloudMachine.ownerUserId &&
+                                    root?.transport && (
+                                        <DeviceClientConfirmation
+                                            key={JSON.stringify([
+                                                cloud.id,
+                                                cloud.url,
+                                                cloud.backendId,
+                                                cloud.user.id,
+                                                cloudMachine.id,
+                                            ])}
+                                            backendId={cloud.backendId}
+                                            connectionId={cloud.id}
+                                            transport={root.transport}
+                                            onReviewRequest={openActiveSessions}
+                                        />
+                                    )}
+                                {thisDeviceTarget &&
+                                    canShare(thisDeviceTarget.connection, thisDeviceTarget.machine) && (
+                                        <MenuTrigger>
+                                            <Button
+                                                variant="filling"
+                                                color="secondary"
+                                                size="sm"
+                                                iconOnly
+                                                aria-label={`${headline} actions`}
+                                            >
+                                                <More size={14} aria-hidden />
+                                            </Button>
+                                            <Popover placement="bottom end" width={220}>
+                                                <Menu
+                                                    aria-label={`${headline} actions`}
+                                                    size="md"
+                                                    selectionAppearance="control"
+                                                    onAction={key => {
+                                                        if (key === 'organizations') {
+                                                            shareMachine(
+                                                                thisDeviceTarget.connection,
+                                                                thisDeviceTarget.machine,
+                                                                true
+                                                            );
+                                                        } else if (key === 'rename' && canRenameThisDevice) {
+                                                            renameThisDevice(thisDeviceTarget);
+                                                        }
+                                                    }}
+                                                >
+                                                    <MenuItem
+                                                        id="organizations"
+                                                        text={m.device_sharing_organizations()}
+                                                        icon={<Business />}
+                                                    />
+                                                    {canRenameThisDevice && (
+                                                        <MenuItem
+                                                            id="rename"
+                                                            text={m.common_rename()}
+                                                            icon={<EditPen />}
+                                                        />
+                                                    )}
+                                                </Menu>
+                                            </Popover>
+                                        </MenuTrigger>
+                                    )}
+                            </div>
                         </SettingsLayout.Block>
-                        {thisDeviceTarget && canShare(thisDeviceTarget.connection, thisDeviceTarget.machine) && (
-                            <SettingsLayout.Row
-                                title={m.device_sharing_organizations()}
-                                description={
-                                    !thisDeviceTarget.machine.organizationShares?.length
-                                        ? m.device_sharing_none()
-                                        : m.device_sharing_shared({
-                                              count: thisDeviceTarget.machine.organizationShares?.length ?? 0,
-                                          })
-                                }
-                            >
-                                <Button
-                                    variant="bordered"
-                                    size="sm"
-                                    onPress={() =>
-                                        shareMachine(thisDeviceTarget.connection, thisDeviceTarget.machine, true)
-                                    }
-                                >
-                                    {m.device_sharing_organizations()}
-                                </Button>
-                            </SettingsLayout.Row>
-                        )}
                         {backends.bridge && cloud && (
                             <>
                                 <SettingsLayout.Row
@@ -796,6 +833,16 @@ export const MachinesPage = observer(function MachinesPage() {
                                         environment={entry.environment}
                                         status={remoteEnvironments.statusOf(entry.environment.id)}
                                         paired={entry.paired}
+                                        sharedWithLabel={
+                                            entry.paired
+                                                ? sharedWithLabel(entry.paired.connection.id, entry.paired.machine)
+                                                : undefined
+                                        }
+                                        onShareOrganizations={
+                                            entry.paired && canShare(entry.paired.connection, entry.paired.machine)
+                                                ? () => shareMachine(entry.paired!.connection, entry.paired!.machine)
+                                                : undefined
+                                        }
                                         trailingActions={
                                             entry.paired &&
                                             accountActions(entry.paired.connection, entry.paired.machine)
@@ -830,6 +877,7 @@ export const MachinesPage = observer(function MachinesPage() {
                             const needsCode = Boolean(isOwner && item.controllerRequired && !canControl);
                             const details = [
                                 cloudMachineDescription(item, now),
+                                sharedWithLabel(connection.id, item),
                                 needsCode ? m.web_confirm_this_client() : undefined,
                             ]
                                 .filter(Boolean)
@@ -893,7 +941,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                                         size="md"
                                                         selectionAppearance="control"
                                                         onAction={key => {
-                                                            if (key === 'rename') {
+                                                            if (key === 'organizations') {
+                                                                shareMachine(connection, item);
+                                                            } else if (key === 'rename') {
                                                                 openRenameMachineDialog(backends, connection, item);
                                                             } else if (key === 'remove') {
                                                                 confirmRemoveMachine(connection, item);
@@ -912,6 +962,13 @@ export const MachinesPage = observer(function MachinesPage() {
                                                                 />
                                                                 <MenuSeparator />
                                                             </>
+                                                        )}
+                                                        {canShare(connection, item) && (
+                                                            <MenuItem
+                                                                id="organizations"
+                                                                text={m.device_sharing_organizations()}
+                                                                icon={<Business />}
+                                                            />
                                                         )}
                                                         <MenuItem
                                                             id="rename"
