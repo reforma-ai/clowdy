@@ -1,5 +1,4 @@
-/* A ring that turns around the stop button while the orchestrator works. */
-.stopRing {
+.ring {
     --spinner-size: 100%;
     --spinner-width: 2px;
     --spinner-color: var(--clowdy-button-color);

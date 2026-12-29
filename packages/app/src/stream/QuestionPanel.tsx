@@ -29,6 +29,7 @@ import { Focusable } from 'react-aria-components';
 import { flushSync } from 'react-dom';
 
 import { autoAnswerCountdown } from '../shared/AutoAnswerDot';
+import { ComposerButtonRing } from '../shared/ComposerButtonRing';
 import { isPicture } from '../shared/pictures';
 import { AskOptionMarker } from './AskOptionMarker';
 import { Markdown } from './Markdown';
@@ -1009,6 +1010,7 @@ export function QuestionPanel({
                         rounded
                         isDisabled={!canSubmit || anyUploading}
                         isPending={isPending}
+                        spinnerPlacement="none"
                         aria-label={m.desktop_conversation_next()}
                         tooltip={
                             anyUploading
@@ -1016,7 +1018,7 @@ export function QuestionPanel({
                                 : (failedMessage ?? m.desktop_conversation_send())
                         }
                     >
-                        <SendBold className={styles.sendIcon} />
+                        {isPending ? <ComposerButtonRing /> : <SendBold className={styles.sendIcon} />}
                     </Button>
                 </div>
             </div>
