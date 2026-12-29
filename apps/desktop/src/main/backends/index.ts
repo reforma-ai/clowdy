@@ -12,7 +12,7 @@ import { BackendService, type BackendServiceDeps, checkBackendUrl } from './serv
 import { BackendTunnels } from './ssh';
 import { ConnectionStore } from './store';
 
-import type { SecureStorage } from '../remote/directSecrets';
+import type { SecureStorage } from './secrets';
 
 export { BackendService } from './service';
 

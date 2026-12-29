@@ -8,7 +8,6 @@ import {
     encodePng,
     nativeActivityLabel,
     renderActivityBadge,
-    renderActivityRowIcon,
     topActivityIndicators,
     topIslandIndicators,
 } from './nativeActivityBadge';
@@ -148,36 +147,5 @@ describe('native activity badge', () => {
             ].join(', ')
         );
         expect(nativeActivityLabel(none)).toBe(m.main_no_activity());
-    });
-
-    it('draws row icons of one width per menu, with a ring for work inside and the pen cropped whole', () => {
-        for (const scale of [1, 2] as const) {
-            const plain = renderActivityRowIcon('working', false, false, scale);
-            const widths = new Set(
-                [undefined, 'unread', 'inside'].map(
-                    status => renderActivityRowIcon(status as never, false, false, scale).width
-                )
-            );
-            expect([...widths]).toEqual([plain.width]);
-            expect(plain.height).toBe(16 * scale);
-            const middle = plain.height / 2;
-            const at = (icon: typeof plain, x: number, y: number) => [
-                ...icon.rgba.subarray((y * icon.width + x) * 4, (y * icon.width + x) * 4 + 4),
-            ];
-            expect(at(plain, plain.width / 2, middle)).toEqual([...BADGE_TONES.working, 255]);
-            const ring = renderActivityRowIcon('inside', false, false, scale);
-            expect(at(ring, ring.width / 2, middle)[3]).toBe(0);
-            expect(at(ring, scale, middle)[3]).toBeGreaterThan(0);
-            const padded = renderActivityRowIcon(undefined, true, true, scale);
-            expect(padded.width).toBeGreaterThan(plain.width);
-            const inked = (icon: typeof plain, from: number) =>
-                Array.from({ length: icon.width * icon.height }, (_, i) => i).filter(
-                    i => i % icon.width >= from && icon.rgba[i * 4 + 3] > 0
-                );
-            expect(inked(padded, 0).some(i => i % padded.width < 8 * scale)).toBe(true);
-            expect(inked(renderActivityRowIcon('working', true, true, scale), 12 * scale).length).toBeGreaterThan(0);
-            // Without a draft the pen column stays empty, and the dot column never reaches into it.
-            expect(inked(renderActivityRowIcon('attention', false, true, scale), 8 * scale)).toEqual([]);
-        }
     });
 });

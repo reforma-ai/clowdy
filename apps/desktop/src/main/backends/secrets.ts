@@ -5,7 +5,11 @@ import path from 'node:path';
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../shared/backends';
 import { isBackendConnectionId } from './ids';
 
-import type { SecureStorage } from '../remote/directSecrets';
+export interface SecureStorage {
+    isAsyncEncryptionAvailable(): Promise<boolean>;
+    encryptStringAsync(value: string): Promise<Buffer>;
+    decryptStringAsync(value: Buffer): Promise<{ result: string }>;
+}
 
 /** What a backend credential looks like: `randomBytes(32).toString('base64url')` is 43 characters. */
 export const BACKEND_TOKEN = /^[A-Za-z0-9_-]{20,200}$/;

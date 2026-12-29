@@ -4,7 +4,7 @@ import path from 'node:path';
 
 import type { DaemonRuntime } from './daemon';
 
-/** What a bundle needs from the shell and the daemon it speaks to; `scripts/bundle.ts` writes the app's own as `bundle.json` in the ASAR. */
+/** What a bundle needs from the shell and the daemon it speaks to; `scripts/bundle.ts` puts it in the bundle's manifest. */
 export interface BundleInfo {
     /** First-parent commit count of the bundle's commit. */
     version: number;
@@ -20,25 +20,6 @@ export interface BundleInfo {
  */
 export function updatesDir(dataDir: string): string {
     return path.join(path.dirname(dataDir), 'updates');
-}
-
-export function parseBundleInfo(text: string): BundleInfo {
-    const value = JSON.parse(text) as Partial<BundleInfo>;
-
-    if (
-        !Number.isSafeInteger(value.version) ||
-        (value.version ?? 0) <= 0 ||
-        typeof value.minShell !== 'string' ||
-        !Number.isSafeInteger(value.protocol)
-    ) {
-        throw new Error('bundle.json does not describe a bundle');
-    }
-
-    return { version: value.version!, minShell: value.minShell, protocol: value.protocol! };
-}
-
-export async function readBundleInfo(file: string): Promise<BundleInfo> {
-    return parseBundleInfo(await readFile(file, 'utf8'));
 }
 
 async function exists(file: string): Promise<boolean> {
@@ -99,7 +80,7 @@ function rgName(platform: NodeJS.Platform): string {
 }
 
 export interface InstallBunOptions {
-    /** `process.resourcesPath`: holds `bun/` (Bun, ripgrep, and their version files) and `bundle/` (daemon and system skills). */
+    /** `process.resourcesPath`: holds `bun/` (Bun, ripgrep, and their version files). */
     resources: string;
     /** `updatesDir(dataDir)`. */
     updates: string;
@@ -165,24 +146,7 @@ export async function installedRtk(
     return (await exists(rtk)) ? rtk : undefined;
 }
 
-/** The app's own bundle (its daemon and system skills), copied to `<updates>/bundles/<version>/` like Bun; resolves to that folder. */
-export async function installOwnBundle({
-    resources,
-    updates,
-    version,
-}: {
-    resources: string;
-    updates: string;
-    version: number;
-}): Promise<string> {
-    const dir = path.join(updates, 'bundles', String(version));
-
-    if (!(await exists(path.join(dir, 'daemon/main.js')))) await copyFolder(path.join(resources, 'bundle'), dir);
-
-    return dir;
-}
-
-/** The daemon of a bundle folder (the app's own copy or an installed OTA bundle), run by `bun`, with `rg` to search files when the app has one. */
+/** The daemon of an installed bundle's folder, run by `bun`, with `rg` to search files when the app has one. */
 export function bundleRuntime(bun: string, dir: string, rg?: string, rtk?: string): DaemonRuntime {
     return {
         bun,

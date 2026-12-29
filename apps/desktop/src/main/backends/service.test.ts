@@ -14,7 +14,7 @@ import { ConnectionStore } from './store';
 import type { Socket } from 'node:net';
 import type { BackendConnection } from '../../shared/backends';
 import type { DaemonCall } from '../localProcess';
-import type { SecureStorage } from '../remote/directSecrets';
+import type { SecureStorage } from './secrets';
 
 const CLIENT = `client_${'abcdefghij'.repeat(3)}`;
 const ADMIN = `admin_${'abcdefghij'.repeat(3)}`;
