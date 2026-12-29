@@ -286,8 +286,14 @@
     background: var(--color-primary-muted);
 }
 
-.group:is([data-missing], [data-setup]),
+/* A folder that was never set up here is no problem to fix. One that disappeared is. */
+.group[data-setup],
 .setupFolder {
+    color: var(--color-secondary-muted-text);
+}
+
+.group[data-missing],
+.setupFolder[data-missing] {
     color: var(--color-warning-text);
 }
 
@@ -479,7 +485,11 @@
     height: var(--spacing-6);
 }
 
-.worktreeHeader:is([data-missing], [data-setup]) {
+.worktreeHeader[data-setup] {
+    color: var(--color-secondary-muted-text);
+}
+
+.worktreeHeader[data-missing] {
     color: var(--color-warning-text);
 }
 

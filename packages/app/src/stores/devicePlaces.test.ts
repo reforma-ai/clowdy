@@ -4,6 +4,7 @@ import { createFixtureData, FIXTURE_PROJECT_ID as PROJECT } from '../daemon/fixt
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { Backends } from '../features/backends/backendsStore';
 import { CLOUD_IN, machine, mockBackends, ok } from '../features/backends/testing';
+import { projectsInfoOf } from '../features/openWith/projectsInfoStore';
 import { RootStore } from './RootStore';
 
 const SERVER = 'enrolled:cloud:m_server';
@@ -83,6 +84,28 @@ describe('the device to work on in a Space', () => {
     it('prefers a device that has the Space loaded to one that is still loading it', () => {
         root.primarySession!.states.get(PROJECT)!.status = 'loading';
         expect(root.preferredSpaceMachine(PROJECT)?.daemonId).toBe(SERVER);
+        expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe(SERVER);
+    });
+
+    it('is the last one used, while that device can be used', () => {
+        expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe('local');
+        root.rememberSpaceDevice(PROJECT, SERVER);
+        expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe(SERVER);
+        expect(root.activePlaceBinding(PROJECT)?.daemonId).toBe(SERVER);
+        root.applyWorkspaceStatus({ daemonId: SERVER, status: 'offline' });
+        expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe('local');
+    });
+
+    it('is a device with the files of the Space before one that never got them', async () => {
+        const { transport, project } = root.projectBindings(PROJECT)[0]!;
+        const [info] = await transport.getProjectsInfo(project.id);
+        vi.spyOn(transport, 'getProjectsInfo').mockResolvedValue([
+            {
+                ...info!,
+                folders: info!.folders.map(folder => ({ ...folder, setup: { cloneUrl: 'https://e.com/a.git' } })),
+            },
+        ]);
+        await projectsInfoOf(transport).refreshProject(project.id);
         expect(root.defaultPlaceBinding(PROJECT)?.daemonId).toBe(SERVER);
     });
 });

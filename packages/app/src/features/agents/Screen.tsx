@@ -291,6 +291,7 @@ export function Screen() {
                     target.binding.project.id,
                     target.binding.transport
                 );
+                if (!options?.auto) root.rememberSpaceDevice(spaceProject.id, choice.daemonId);
             } catch (error) {
                 if (attempt !== pickAttemptRef.current) return;
                 setMachineError({
@@ -626,8 +627,19 @@ export function Screen() {
               ? retryMachine
               : undefined
         : undefined;
+    // Which of several devices has the folders decides where the chat starts, unless one was used before.
+    const readyBindings = bindings.filter(
+        binding => binding.status === 'connected' && binding.state?.status === 'ready' && !binding.state.backendOnly
+    );
+    const areFoldersUnread =
+        readyBindings.length > 1 &&
+        !root.lastSpaceDevice(spaceProject.id) &&
+        readyBindings.some(binding => !infoByDaemon.has(binding.daemonId));
     const deferOpenDraft =
-        !ui.draft && !ui.chatId && !ui.runId && (anyDeviceLoading || autoDraftProjects.current.has(spaceProject.id));
+        !ui.draft &&
+        !ui.chatId &&
+        !ui.runId &&
+        (anyDeviceLoading || areFoldersUnread || autoDraftProjects.current.has(spaceProject.id));
 
     const backendStore = root.backends;
     if (
@@ -860,6 +872,10 @@ export function Screen() {
                                         )
                                     )
                                 ),
+                                isHidden: keys =>
+                                    !spaceProject.project.personal &&
+                                    activeDaemonId !== undefined &&
+                                    root.isFolderHidden(spaceProject.id, activeDaemonId, keys),
                             })}
                             disableRemoteReason={disableRemoteReason}
                             machineChoices={machineChoices}

@@ -18,6 +18,7 @@ export function draftDeviceTarget({
     info,
     referenceGitUrls,
     identities,
+    isHidden,
 }: {
     choice: DaemonMachineChoice;
     catalog: readonly BackendFolder[];
@@ -28,6 +29,8 @@ export function draftDeviceTarget({
     info?: ProjectInfo;
     referenceGitUrls?: ReadonlyMap<string, string | null>;
     identities?: ReadonlyMap<string, string>;
+    /** Whether the user hid the folder on the device, by any of its IDs. */
+    isHidden?: (folderKeys: readonly string[]) => boolean;
 }) {
     const native = choice.binding?.project.folders ?? [];
     const urls = new Map(info?.folders.map(folder => [folder.folderId, portableGitUrl(folder.remoteUrl)]));
@@ -73,7 +76,17 @@ export function draftDeviceTarget({
             .filter(folder => unprovisionedIds.has(folder.id) && urls.has(folder.id) && !urls.get(folder.id))
             .map(folder => folder.id)
     );
-    return { folders, selected, backendIds, unprovisionedIds, noGitIds };
+    const hiddenIds = new Set(
+        isHidden
+            ? folders
+                  .filter(({ id }) => {
+                      const backendId = backendIds.get(id);
+                      return isHidden(backendId && backendId !== id ? [id, backendId] : [id]);
+                  })
+                  .map(folder => folder.id)
+            : []
+    );
+    return { folders, selected, backendIds, unprovisionedIds, noGitIds, hiddenIds };
 }
 
 /** Prepares a folder once, using the same identity and readiness rules on every daemon. */

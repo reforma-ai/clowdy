@@ -4218,6 +4218,16 @@
     "desktop_space_folders_move_aside": "Move files aside and clone",
     "desktop_space_folders_not_on_device": "Not on this device",
     "desktop_space_folders_clone_failed": "Couldn’t clone {name}",
+    "desktop_space_folders_away": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} folder not on this device",
+                "category=*": "{count} folders not on this device"
+            }
+        }
+    ],
     "desktop_space_folders_placing": "Setting up folders",
     "desktop_space_folders_place_failed": "Couldn’t set up the folders of this Space",
     "desktop_space_folders_open_setup": "{name}, needs setup. Open folders",

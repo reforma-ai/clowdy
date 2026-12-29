@@ -58,6 +58,7 @@ import { blobToBinary, dataUrlToBinary } from '../features/settings/projects/spa
 import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
 import { panelOrder } from '../features/sidePanel/panelOrder';
+import { hasFolderFiles } from '../features/spaceFolders/folderPresence';
 import { homeFolder } from '../shared/homeFolder';
 import { displayError } from '../shared/i18nDaemon';
 import { ActivityStore } from './ActivityStore';
@@ -67,6 +68,7 @@ import { devicePreferences } from './devicePreferences';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
 import { HiddenFoldersStore, toKeyList } from './hiddenFolders';
+import { LastDevicesStore } from './lastDevices';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
 import { OwnerIndex } from './OwnerIndex';
@@ -460,6 +462,7 @@ export class RootStore {
     /** The Spaces hidden on this device (`#spaceKeysOf`). */
     readonly #hiddenSpaces = observable.set<string>();
     readonly #hiddenFolders: HiddenFoldersStore;
+    readonly #lastDevices: LastDevicesStore;
     readonly #spaceOrder: DeviceOrder;
     #spaceOrderWrite = 0;
     /** By backend, the order an account is asked to keep, until it answers: it shows over what the account says meanwhile. The next save waits for `sent`. */
@@ -771,7 +774,8 @@ export class RootStore {
         return [projectId, ...(space ? [JSON.stringify([space.backendId, space.spaceId])] : [])];
     }
 
-    #deviceHiddenKeys(daemonId: string): string[] {
+    /** What a device is known by in the settings this client keeps per device. */
+    #deviceKeysOf(daemonId: string): string[] {
         if (!daemonId || daemonId === this.daemons.primaryId) {
             return toKeyList([LOCAL_DAEMON_ID, this.daemons.primaryId]);
         }
@@ -785,7 +789,7 @@ export class RootStore {
     ): boolean {
         return this.#hiddenFolders.isHidden(
             this.#spaceKeysOf(projectId),
-            this.#deviceHiddenKeys(daemonId),
+            this.#deviceKeysOf(daemonId),
             toKeyList(folderKeys)
         );
     }
@@ -798,9 +802,27 @@ export class RootStore {
     ): void {
         this.#hiddenFolders.setHidden(
             this.#spaceKeysOf(projectId),
-            this.#deviceHiddenKeys(daemonId),
+            this.#deviceKeysOf(daemonId),
             toKeyList(folderKeys),
             hidden
+        );
+    }
+
+    /** Notes the device the user picked or started a chat on in the Space (`lastSpaceDevice`). */
+    rememberSpaceDevice(projectId: ProjectId, daemonId: string): void {
+        if (daemonId === UNRESOLVED_DAEMON_ID) return;
+        this.#lastDevices.remember(this.#spaceKeysOf(projectId), this.#deviceKeysOf(daemonId));
+    }
+
+    /** The device the user last worked on in the Space, while it can be used. */
+    lastSpaceDevice(projectId: ProjectId): DaemonProjectBinding | undefined {
+        const spaceKeys = this.#spaceKeysOf(projectId);
+        return this.projectBindings(projectId).find(
+            ({ daemonId, status, state }) =>
+                status === 'connected' &&
+                state !== undefined &&
+                !this.isRemovedDevice(daemonId) &&
+                this.#lastDevices.isLast(spaceKeys, this.#deviceKeysOf(daemonId))
         );
     }
 
@@ -1595,6 +1617,7 @@ export class RootStore {
         this.#storage = storage;
         this.#readHiddenSpaces();
         this.#hiddenFolders = new HiddenFoldersStore(storage);
+        this.#lastDevices = new LastDevicesStore(storage);
         this.#spaceOrder = new DeviceOrder(storage, SPACE_ORDER_KEY);
         this.#notify = notify;
         this.#activityEvent = activityEvent;
@@ -3154,10 +3177,16 @@ export class RootStore {
         );
     }
 
-    /** Where the Space is shown when nothing says on which device, such as a draft without one: a device that has it loaded, then the first that has it, also while that is offline. */
+    /** Where the Space is shown when nothing says on which device, such as a draft without one: the last one used, then a device that has its files, then one that has it loaded, then the first that has it, also while that is offline. */
     defaultPlaceBinding(uiProjectId: ProjectId): DaemonProjectBinding | undefined {
         const bindings = this.projectBindings(uiProjectId).filter(({ daemonId }) => !this.isRemovedDevice(daemonId));
-        return bindings.find(({ state }) => state?.status === 'ready') ?? bindings[0];
+        const loaded = bindings.filter(({ state }) => state?.status === 'ready');
+        return (
+            this.lastSpaceDevice(uiProjectId) ??
+            loaded.find(binding => binding.status === 'connected' && hasFolderFiles(binding)) ??
+            loaded[0] ??
+            bindings[0]
+        );
     }
 
     /** The device the window asks for in the Space: of the open checkout or draft, else the owner of the open run or chat. Nothing when no device was chosen. */
@@ -3220,6 +3249,8 @@ export class RootStore {
             const owner = bindings.find(binding => binding.state?.chats.has(ui.chatId!));
             if (owner) return owner;
         }
+        const last = this.lastSpaceDevice(uiProjectId);
+        if (last) return last;
         for (const binding of availableBindings) {
             if (binding.state && visibleChats([...binding.state.chats.values()], ui.chatOrder).length > 0) {
                 return binding;

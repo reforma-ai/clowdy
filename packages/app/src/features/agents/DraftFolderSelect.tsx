@@ -1,14 +1,18 @@
-import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuSeparator, MenuTrigger, SubmenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import * as m from '@clowdy/i18n/messages';
-import { Check, Folder } from '@clowdy/icons/14';
+import { ChevronRight } from '@clowdy/icons/8';
+import { Check, EyeOff, Folder } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 
 import { ChipTrigger } from './ChipTrigger';
 import styles from './DraftFolderSelect.module.css';
 
 import type { FolderId, ProjectFolder } from '@clowdy/protocol';
+import type { Selection } from 'react-aria-components';
+
+const HIDDEN_FOLDERS = '@hidden-folders';
 
 export interface DraftFolderSelectProps {
     /** The folders of the project in order: the first is the main one. */
@@ -21,6 +25,8 @@ export interface DraftFolderSelectProps {
     remoteNoGitIds?: ReadonlySet<FolderId>;
     /** Folders that are not yet cloned on the selected device. */
     unprovisionedIds?: ReadonlySet<FolderId>;
+    /** Folders the user hid on the chosen device: they stand in a submenu. */
+    hiddenIds?: ReadonlySet<FolderId>;
     /** Folder currently being prepared on the selected device. */
     ensuringFolderId?: FolderId | null;
     /** The first message has already chosen the folder: the pill stays and does not open. */
@@ -41,6 +47,7 @@ export function DraftFolderSelect({
     missing,
     remoteNoGitIds,
     unprovisionedIds,
+    hiddenIds,
     ensuringFolderId,
     disabled = false,
     disabledReason,
@@ -68,6 +75,54 @@ export function DraftFolderSelect({
 
     if (disabled) return trigger;
 
+    const pick = (keys: Selection) => {
+        const folder = keys === 'all' ? undefined : folders.find(candidate => keys.has(candidate.id));
+
+        if (folder && !missing.has(folder.id) && !remoteNoGitIds?.has(folder.id)) {
+            onPick(folder);
+        }
+    };
+    const rows = folders.map((folder, index) => ({ folder, name: names[index] ?? folder.path }));
+    const hidden = rows.filter(({ folder }) => hiddenIds?.has(folder.id));
+    const visible = rows.filter(({ folder }) => !hiddenIds?.has(folder.id));
+    const renderRow = ({ folder, name }: (typeof rows)[number]) => {
+        const isMissing = missing.has(folder.id);
+        const noRemoteGit = Boolean(!isMissing && remoteNoGitIds?.has(folder.id));
+        const isEnsuring = Boolean(ensuringFolderId && folder.id === ensuringFolderId);
+        const notOnMachine = Boolean(!isMissing && !noRemoteGit && unprovisionedIds?.has(folder.id));
+        const itemDescription = isMissing
+            ? m.desktop_conversation_this_folder_no_longer_exists()
+            : noRemoteGit
+              ? m.desktop_conversation_folder_no_git_remote()
+              : isEnsuring
+                ? m.desktop_conversation_preparing_folder()
+                : notOnMachine
+                  ? m.desktop_conversation_folder_not_on_machine()
+                  : undefined;
+        return (
+            <MenuItem
+                key={folder.id}
+                id={folder.id}
+                text={name}
+                icon={<Folder />}
+                isDisabled={isMissing || noRemoteGit}
+                endAffix={
+                    isEnsuring ? (
+                        <Spinner size="xxs" aria-hidden="true" />
+                    ) : folder.id === shownId ? (
+                        <Check aria-hidden="true" />
+                    ) : undefined
+                }
+                // The name is all the list says, except why a folder cannot be picked or its remote sync state.
+                {...(itemDescription && {
+                    description: itemDescription,
+                    stacked: true,
+                    'data-align': 'center',
+                })}
+            />
+        );
+    };
+
     return (
         <MenuTrigger>
             {trigger}
@@ -78,51 +133,32 @@ export function DraftFolderSelect({
                     selectionMode="single"
                     selectedKeys={[shownId]}
                     disallowEmptySelection
-                    onSelectionChange={keys => {
-                        const folder = keys === 'all' ? undefined : folders.find(candidate => keys.has(candidate.id));
-
-                        if (folder && !missing.has(folder.id) && !remoteNoGitIds?.has(folder.id)) {
-                            onPick(folder);
-                        }
-                    }}
+                    onSelectionChange={pick}
                 >
-                    {folders.map((folder, index) => {
-                        const isMissing = missing.has(folder.id);
-                        const noRemoteGit = Boolean(!isMissing && remoteNoGitIds?.has(folder.id));
-                        const isEnsuring = Boolean(ensuringFolderId && folder.id === ensuringFolderId);
-                        const notOnMachine = Boolean(!isMissing && !noRemoteGit && unprovisionedIds?.has(folder.id));
-                        const itemDescription = isMissing
-                            ? m.desktop_conversation_this_folder_no_longer_exists()
-                            : noRemoteGit
-                              ? m.desktop_conversation_folder_no_git_remote()
-                              : isEnsuring
-                                ? m.desktop_conversation_preparing_folder()
-                                : notOnMachine
-                                  ? m.desktop_conversation_folder_not_on_machine()
-                                  : undefined;
-                        return (
+                    {visible.map(renderRow)}
+                    {hidden.length > 0 && visible.length > 0 && <MenuSeparator />}
+                    {hidden.length > 0 && (
+                        <SubmenuTrigger>
                             <MenuItem
-                                key={folder.id}
-                                id={folder.id}
-                                text={names[index] ?? folder.path}
-                                icon={<Folder />}
-                                isDisabled={isMissing || noRemoteGit}
-                                endAffix={
-                                    isEnsuring ? (
-                                        <Spinner size="xxs" aria-hidden="true" />
-                                    ) : folder.id === shownId ? (
-                                        <Check aria-hidden="true" />
-                                    ) : undefined
-                                }
-                                // The name is all the list says, except why a folder cannot be picked or its remote sync state.
-                                {...(itemDescription && {
-                                    description: itemDescription,
-                                    stacked: true,
-                                    'data-align': 'center',
-                                })}
+                                id={HIDDEN_FOLDERS}
+                                text={m.desktop_space_hidden_folders()}
+                                icon={<EyeOff />}
+                                endAffix={<ChevronRight />}
                             />
-                        );
-                    })}
+                            <Popover spacing="xs" width={240}>
+                                <Menu
+                                    aria-label={m.desktop_space_hidden_folders()}
+                                    size="md"
+                                    selectionMode="single"
+                                    selectedKeys={[shownId]}
+                                    disallowEmptySelection
+                                    onSelectionChange={pick}
+                                >
+                                    {hidden.map(renderRow)}
+                                </Menu>
+                            </Popover>
+                        </SubmenuTrigger>
+                    )}
                 </Menu>
             </Popover>
         </MenuTrigger>

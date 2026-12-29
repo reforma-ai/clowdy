@@ -4220,6 +4220,17 @@
     "desktop_space_folders_move_aside": "Mover los archivos y clonar",
     "desktop_space_folders_not_on_device": "No está en este dispositivo",
     "desktop_space_folders_clone_failed": "No se pudo clonar {name}",
+    "desktop_space_folders_away": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} carpeta no está en este dispositivo",
+                "category=many": "{count} carpetas no están en este dispositivo",
+                "category=*": "{count} carpetas no están en este dispositivo"
+            }
+        }
+    ],
     "desktop_space_folders_placing": "Preparando las carpetas",
     "desktop_space_folders_place_failed": "No se pudieron preparar las carpetas de este Space",
     "desktop_space_folders_open_setup": "{name}, falta configurarla. Abrir carpetas",
