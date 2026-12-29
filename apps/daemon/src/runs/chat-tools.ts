@@ -1,5 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { basename } from 'node:path';
+import { realpath } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, isAbsolute } from 'node:path';
 import { isTerminalRunStatus, SHARE_IMAGE_TOOL } from '@clowdy/protocol';
 import { z } from 'zod';
 
@@ -7,8 +9,8 @@ import { getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor, sameChatOwne
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { getChat, searchChats } from '../db/chats';
 import { getItem, itemSeqOf, listMessagesBefore } from '../db/items';
-import { getRun } from '../db/runs';
-import { prepareToolImages, replaceToolImages } from '../db/toolImages';
+import { getRun, getRunWork } from '../db/runs';
+import { insertToolImageSource } from '../db/toolImages';
 import {
     addChatOutput,
     chatImageOutputs,
@@ -19,8 +21,10 @@ import {
 } from '../domain/chatOutputs';
 import { linkChatPullRequest, unlinkChatPullRequest } from '../domain/chatPullRequests';
 import { appendItem } from '../domain/items';
+import { runPlace } from '../domain/workspaces';
 import { conflict, invalid, notFound, unavailable } from '../errors';
-import { hasImagePayload } from '../imageFiles';
+import { isBelow } from '../fs/paths';
+import { hasImagePayload, readImageSource } from '../imageFiles';
 import { threadState } from './threads';
 import { defineTool, taskRef } from './tool-kit';
 
@@ -487,22 +491,26 @@ const shareImageArguments = z.object({
 function chatShareImageTool(store: Store, run: Run): ToolDefinition {
     const tool = defineTool(
         SHARE_IMAGE_TOOL,
-        'Share an existing screenshot or image with the user. Saves a copy in the conversation and in Info → Outputs so the source file can be deleted. The user can click the preview in the chat.',
+        'Show an existing screenshot or image in the chat and in Info → Outputs. The preview opens the original file, so leave it in place for the user to view.',
         shareImageArguments.extend({
-            image: z.object({
-                mimeType: z.enum(['image/png', 'image/jpeg', 'image/gif', 'image/webp']),
-                data: z.string(),
-            }),
+            digest: z.string().regex(/^[a-f0-9]{64}$/),
         }),
-        ({ path, title, image }, signal) => {
+        async ({ path, title, digest }, signal) => {
             if (!run.chatId) throw invalid('This run is not associated with a chat');
-            const file = prepareToolImages([image])?.[0];
-            if (!file || !hasImagePayload(file.bytes, file.mimeType))
-                throw invalid('Share a complete PNG, JPEG, GIF or WebP of at most 4 MB');
+            const cwd = runPlace(store, run, getRunWork(store.db, run.id).cwd);
+            // On Unix a shell may put screenshots in /tmp even when the daemon has a different TMPDIR.
+            const directories = [cwd, tmpdir(), process.platform !== 'win32' ? '/tmp' : undefined];
+            const roots = await Promise.all(directories.map(dir => dir && realpath(dir).catch(() => undefined)));
+            const root = isAbsolute(path) && roots.find(dir => dir && isBelow(dir, path));
+            if (!root) throw invalid('Share an image from the working folder or a system temporary folder');
+            const source = { path, root, digest };
+            const file = await readImageSource(source);
+            if (!file || !hasImagePayload(file.data, file.mimeType))
+                throw invalid('Share a complete PNG, JPEG, GIF or WebP of at most 4 MB that the daemon can read');
             signal.throwIfAborted();
 
             const label = title ?? basename(path);
-            const images = [{ id: file.id, mimeType: file.mimeType }];
+            const image = { id: randomUUID(), mimeType: file.mimeType, original: true } as const;
             return store.tx(() => {
                 const active = getRun(store.db, run.id);
                 if (!active || isTerminalRunStatus(active.status)) throw conflict('The chat run is no longer active');
@@ -512,16 +520,16 @@ function chatShareImageTool(store: Store, run: Run): ToolDefinition {
                     name: SHARE_IMAGE_TOOL,
                     input: { title: label },
                     state: 'done',
-                    images,
+                    images: [image],
                 });
-                replaceToolImages(store.db, item.id, [file]);
-                recordImageOutputs(store, run.id, item.id, images, label);
+                insertToolImageSource(store.db, item.id, image.id, { ...source, identity: file.identity });
+                recordImageOutputs(store, run.id, item.id, [image], label);
                 return { shared: label };
             });
         },
         { cli: { positional: ['path'] } }
     );
-    // The shell reads the file with its own permissions. It sends the bytes and the filename, never a daemon-side path.
+    // The CLI resolves the path and supplies the digest of the bytes it read under the shell's permissions.
     return { ...tool, inputSchema: z.toJSONSchema(shareImageArguments, { io: 'input' }) };
 }
 

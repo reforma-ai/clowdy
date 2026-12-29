@@ -78,7 +78,7 @@ const CHAT_MENTIONS =
 
 /** What every orchestrator is told about the chat's Outputs. It stands here and not in a skill, so an agent that did not read one, or lost it in a long chat, still knows it. */
 const OUTPUTS =
-    'Outputs: before ending a turn, add each file, folder or link you made that the user may want to open again (plan, research, report, design, export, deployed page) with `clowdy chat output-add <path-or-url>`. To show a screenshot or other image to the user, run `clowdy chat share-image <path> --title <short title>` before cleaning up the file. The user can open the saved preview in the chat. Skip source edits, working notes, other temporary files and what a task linked to this chat already holds; `clowdy chat output-remove` drops an obsolete one.';
+    'Outputs: before ending a turn, add each file, folder or link you made that the user may want to open again (plan, research, report, design, export, deployed page) with `clowdy chat output-add <path-or-url>`. To show a screenshot or other image to the user, run `clowdy chat share-image <path> --title <short title>`. Leave the original in place so the preview can open it. Skip source edits, working notes, other temporary files and what a task linked to this chat already holds; `clowdy chat output-remove` drops an obsolete one.';
 
 export function planChecklistPrompt(planChannel: 'cli' | 'mcp' = 'mcp', isThread = false): string {
     const tool = planChannel === 'cli' ? '`clowdy plan update` (`clowdy plan update --help`)' : '`plan_update`';

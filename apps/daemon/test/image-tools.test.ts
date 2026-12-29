@@ -1,5 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { existsSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
+import { existsSync, readFileSync, realpathSync, renameSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { MAX_CHAT_OUTPUTS, ROUTES, SHARE_IMAGE_TOOL, STOPPED_TOOL } from '@clowdy/protocol';
 
@@ -74,7 +75,17 @@ async function setup(generate: Generate = made(png)) {
 }
 
 describe('chat share-image', () => {
-    test('publishes a temporary screenshot in the conversation and serves it after the file is gone', async () => {
+    test.each([
+        { change: 'deleted', changeSource: (path: string) => unlinkSync(path) },
+        { change: 'overwritten', changeSource: (path: string) => writeFileSync(path, Buffer.from(GIF, 'base64')) },
+        {
+            change: 'replaced with a file containing the same bytes',
+            changeSource: (path: string) => {
+                renameSync(path, `${path}.old`);
+                writeFileSync(path, Buffer.from(PNG, 'base64'));
+            },
+        },
+    ])('opens a temporary screenshot until the original is $change', async ({ changeSource }) => {
         const { h, repo, chat, runId } = await setup();
         const scratch = tempDir();
         const filename = 'checkout screenshot.png';
@@ -93,32 +104,40 @@ describe('chat share-image', () => {
         } finally {
             bridge.stop();
         }
-        unlinkSync(path);
-
         const items = (await (await h.fetch(ROUTES.runItems(runId))).json()) as StreamItem[];
         const item = items.find(item => item.body.kind === 'tool' && item.body.name === SHARE_IMAGE_TOOL);
         const response = await h.fetch(`/v1/projects/${repo.id}/chats/${chat.id}/outputs`);
         const { images } = (await response.json()) as { images: ChatImageOutput[] };
         const [output] = images;
-        expect(item?.body).toMatchObject({ state: 'done', images: [{ id: output?.image.imageId }] });
+        expect(item?.body).toMatchObject({ state: 'done', images: [{ id: output?.image.imageId, original: true }] });
         expect(output?.image).toMatchObject({
             runId,
             itemId: item?.id,
             mimeType: 'image/png',
+            original: true,
             title: 'Checkout preview',
         });
-        const bytes = await h.fetch(ROUTES.toolImage(runId, item!.id, output!.image.imageId));
+        const route = ROUTES.toolImage(runId, item!.id, output!.image.imageId);
+        const bytes = await h.fetch(route);
         expect(Buffer.from(await bytes.arrayBuffer()).toString('base64')).toBe(PNG);
+        expect(h.store.db.query('SELECT COUNT(*) AS n FROM tool_images WHERE item_id = ?').get(item!.id)).toEqual({
+            n: 0,
+        });
+        changeSource(path);
+        expect((await h.fetch(route)).status).toBe(404);
     });
 
     test('refuses a PNG with no pixel data without publishing it', async () => {
         const { toolsOf, listed } = await setup();
         const bytes = Buffer.from(PNG, 'base64');
-        const data = Buffer.concat([bytes.subarray(0, 33), bytes.subarray(-12)]).toString('base64');
+        const data = Buffer.concat([bytes.subarray(0, 33), bytes.subarray(-12)]);
+        const path = join(realpathSync(tempDir()), 'unfinished.png');
+        writeFileSync(path, data);
+        const digest = createHash('sha256').update(data).digest('hex');
         const tool = toolsOf().find(tool => tool.name === SHARE_IMAGE_TOOL)!;
-        await expect(
-            tool.execute({ path: 'unfinished.png', image: { ...png, data } }, new AbortController().signal)
-        ).rejects.toMatchObject({ code: 'invalid' });
+        await expect(tool.execute({ path, digest }, new AbortController().signal)).rejects.toMatchObject({
+            code: 'invalid',
+        });
         expect(listed()).toEqual([]);
     });
 });
