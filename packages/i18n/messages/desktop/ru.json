@@ -1166,6 +1166,8 @@
     "desktop_connections_install_server": "Установить сервер",
     "desktop_connections_connect": "Подключить",
     "desktop_connections_disconnect": "Отключить",
+    "desktop_connections_reconnect": "Переподключить",
+    "desktop_connections_device_actions": "Действия устройства",
     "desktop_connections_update_server": "Обновить сервер",
     "desktop_connections_automatic_updates": "Автообновление",
     "desktop_connections_automatic_updates_unavailable": "Нужен подписанный релиз сервера",
@@ -4739,16 +4741,38 @@
         {
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
-            "match": { "category=one": "Доступно {count} организации", "category=*": "Доступно {count} организациям" }
+            "match": {
+                "category=one": "Доступно {count} организации",
+                "category=*": "Доступно {count} организациям"
+            }
         }
     ],
     "device_sharing_toggle": "Поделиться с {organization}",
     "device_sharing_use_device": "Использовать {device} в этом аккаунте",
-    "device_sharing_use_account_tooltip": "Использовать это устройство в твоём аккаунте. Выключение отключает его в твоих приложениях и пикерах, не затрагивая других участников.",
+    "device_sharing_use_account_tooltip": "Использовать это устройство в твоём аккаунте. Выключение отключит его во всех твоих приложениях Clowdy.",
     "device_sharing_detach_only": "Ты можешь убрать это устройство из организации",
     "org_settings_name_description": "Показывается в пространствах, на устройствах и в приглашениях",
     "org_settings_icon_file": "Файл значка организации",
     "org_settings_choose_icon": "Выбрать значок организации",
     "org_settings_reset_icon": "Сбросить значок организации",
-    "org_settings_update_failed": "Не удалось обновить организацию"
+    "org_settings_update_failed": "Не удалось обновить организацию",
+    "org_mcp_scope": "Пространство",
+    "org_mcp_all_spaces": "Все пространства в {organization}",
+    "org_mcp_all_spaces_label": "Все пространства",
+    "org_mcp_sharing": "Общий доступ",
+    "org_mcp_just_me": "Только я (это устройство)",
+    "org_mcp_share_with": "Поделиться с {organization}",
+    "org_mcp_enabled": "Включён для организации",
+    "org_mcp_saved_secret": "Сохранено – оставь пустым, чтобы сохранить",
+    "org_mcp_clear_token": "Удалить сохранённый токен",
+    "org_mcp_saved_keys_hint": "Оставь сохранённые значения пустыми, чтобы сохранить их, введи новое значение для замены или удали строку для удаления",
+    "org_mcp_title": "MCP-серверы",
+    "org_mcp_empty": "Общих MCP-серверов пока нет",
+    "org_mcp_member_empty": "Тебе пока не доступны общие MCP-серверы",
+    "org_mcp_load_failed": "Не удалось загрузить MCP-серверы",
+    "org_mcp_remove_description": "Удалить этот MCP-сервер из организации и её пространств",
+    "org_mcp_use_account": "Использовать в этом аккаунте",
+    "org_mcp_share": "Поделиться",
+    "org_mcp_inherited": "Унаследовано от {organization}",
+    "org_mcp_shared_with": "Общий доступ для {organization}"
 }

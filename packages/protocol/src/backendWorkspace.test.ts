@@ -175,11 +175,7 @@ describe('workspace route boundary', () => {
             ['POST', '/v1/ssh-key', 'http'],
             ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],
             ['GET', '/v1/skills/briefback', 'http'],
-            ['GET', '/v1/mcp', 'http'],
-            ['POST', '/v1/mcp/probe', 'http'],
-            ['POST', '/v1/mcp/oauth/start', 'http'],
-            ['POST', '/v1/mcp/oauth/finish', 'http'],
-            ['POST', '/v1/mcp/oauth/sign-out', 'http'],
+            ['POST', '/v1/mcp/provider-config', 'http'],
             ['GET', '/v1/git-auto-sync', 'http'],
             ['GET', '/v1/server-update', 'http'],
             ['POST', '/v1/server-update', 'http'],
@@ -202,6 +198,22 @@ describe('workspace route boundary', () => {
                 method: ownerTarget[0],
                 target: ownerTarget[1],
                 ownerOnly: true,
+            });
+        }
+
+        for (const memberMcpTarget of [
+            ['GET', '/v1/mcp', 'http', 'mcp-list'],
+            ['GET', '/v1/mcp?projectId=prj_1', 'http', 'mcp-list'],
+            ['POST', '/v1/mcp/probe', 'http', 'mcp-probe'],
+            ['POST', '/v1/mcp/oauth/start', 'http', 'mcp-oauth-start'],
+            ['POST', '/v1/mcp/oauth/finish', 'http', 'mcp-oauth-finish'],
+            ['POST', '/v1/mcp/oauth/sign-out', 'http', 'mcp-oauth-sign-out'],
+        ] as const) {
+            expect(classifyBackendWorkspaceRoute(memberMcpTarget[0], memberMcpTarget[1], memberMcpTarget[2])).toEqual({
+                operation: memberMcpTarget[3],
+                transport: memberMcpTarget[2],
+                method: memberMcpTarget[0],
+                target: memberMcpTarget[1],
             });
         }
 

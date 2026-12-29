@@ -194,7 +194,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/gitlab(?:\/|$)/,
     /^\/v1\/github(?:\/|$)/,
     /^\/v1\/skills\/briefback(?:\/|$)/,
-    /^\/v1\/mcp(?:\/|$)/,
+    /^\/v1\/mcp\/provider-config$/,
     /^\/v1\/projects\/[^/]+\/git\/(?:github-access|publish|sync|fetch|pull|push|update|abort|merge|pull-request\/create|message)$/,
 ];
 
@@ -2629,7 +2629,13 @@ export function createRoutes(context: RouteContext): Route[] {
                 const projectId = url.searchParams.get('projectId');
                 if (projectId !== null) assertProjectAccess(actorOf(request), projectId);
 
-                return json(await mcp.catalog(projectId === null ? undefined : requireProject(store, projectId)));
+                if (projectId === null) requireOwner(request);
+                return json(
+                    await mcp.catalog(
+                        projectId === null ? undefined : requireProject(store, projectId),
+                        actorOf(request)
+                    )
+                );
             },
         },
         {
@@ -2667,8 +2673,9 @@ export function createRoutes(context: RouteContext): Route[] {
                     })
                 );
                 if (body.projectId) assertProjectAccess(actorOf(request), body.projectId);
+                if (!body.projectId) requireOwner(request);
                 const project = body.projectId ? requireProject(store, body.projectId) : undefined;
-                return json(await mcp.probe(body, project));
+                return json(await mcp.probe(body, project, actorOf(request)));
             },
         },
         {
@@ -2684,8 +2691,9 @@ export function createRoutes(context: RouteContext): Route[] {
                     })
                 );
                 if (body.projectId) assertProjectAccess(actorOf(request), body.projectId);
+                if (!body.projectId) requireOwner(request);
                 const project = body.projectId ? requireProject(store, body.projectId) : undefined;
-                return json(await mcp.startOAuth(body, project));
+                return json(await mcp.startOAuth(body, project, actorOf(request)));
             },
         },
         {
@@ -2701,7 +2709,7 @@ export function createRoutes(context: RouteContext): Route[] {
                         errorDescription: z.string().max(2000).optional(),
                     })
                 );
-                return json(await mcp.finishOAuth(body));
+                return json(await mcp.finishOAuth(body, actorOf(request)));
             },
         },
         {
@@ -2716,8 +2724,9 @@ export function createRoutes(context: RouteContext): Route[] {
                     })
                 );
                 if (body.projectId) assertProjectAccess(actorOf(request), body.projectId);
+                if (!body.projectId) requireOwner(request);
                 const project = body.projectId ? requireProject(store, body.projectId) : undefined;
-                return json(mcp.signOutOAuth(body, project));
+                return json(await mcp.signOutOAuth(body, project, actorOf(request)));
             },
         },
     ];

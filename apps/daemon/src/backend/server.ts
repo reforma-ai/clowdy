@@ -43,6 +43,7 @@ import { WorkerHub, type WorkerSocketData } from './http/workerHub';
 import { BackendIdempotency } from './idempotency';
 import { BackendInvitations } from './invitations';
 import { BackendMachines } from './machines';
+import { BackendMcpService } from './mcp';
 import { BackendMemory } from './memory';
 import { BackendProfiles } from './profiles';
 import { BackendPublicAccounts } from './publicAccounts';
@@ -120,6 +121,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const retention = new BackendTaskRetention(store, tasks);
     const settings = new BackendSettingsService(store);
     const memory = new BackendMemory(store, machines);
+    const mcp = new BackendMcpService(store, machines);
     const tunnel = new BackendDaemonTunnel(store, machines);
     const accountLimits = new BackendAccountLimits(requestLimits);
     const hub = new WorkerHub(store, machines, tasks, accountLimits);
@@ -154,6 +156,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         retention,
         settings,
         memory,
+        mcp,
         tunnel,
         hub,
         withEnsureLock,

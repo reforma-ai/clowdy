@@ -31,17 +31,18 @@ import {
     disableRemoteControl,
     enableRemoteControl,
     friendlyDeviceName,
-    renameMachine,
     setAccountMachinePreference,
     unpairMachine,
 } from './backendActions';
 import { BackendRequestError, backends } from './backendsStore';
 import {
+    canManageCloudServerUpdates,
     cloudMachineDescription,
+    findLocalMachineTarget,
+    findThisComputerMachine,
     isConnected,
     isThisComputer,
     localPlatform,
-    membershipOn,
     platformLabel,
 } from './backendsView';
 import { MachineAccess, openClientTrustConfirmation } from './ClientTrustNotice';
@@ -50,7 +51,7 @@ import { DeviceName } from './DeviceName';
 import { deviceOrder } from './deviceOrder';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
 import { type PairedMachineRef, type PairedSshMachine, RemoteMachineSshRow } from './RemoteMachineSshRow';
-import { openRenameMachineDialog } from './RenameMachineDialog';
+import { openRenameMachineDialog, openRenameThisDeviceDialog } from './RenameMachineDialog';
 import {
     cloudServerAutoUpdate,
     cloudServerUpdate,
@@ -122,20 +123,6 @@ function RemoteDevicesSection({
             )}
         </SettingsLayout.Section>
     );
-}
-
-function findMachineOn(connection: BackendConnection | undefined): BackendMachineView | undefined {
-    if (!connection || !isConnected(connection)) return undefined;
-    const machines = backends.directories.get(connection.id)?.machines ?? [];
-    return machines.find(machine => isThisComputer(machine, connection.backendId, backends.worker.memberships));
-}
-
-function findFallbackLocalTarget(): { connection: BackendConnection; machine: BackendMachineView } | undefined {
-    for (const connection of backends.connected) {
-        const match = findMachineOn(connection);
-        if (match) return { connection, machine: match };
-    }
-    return undefined;
 }
 
 function splitModel(model: string | undefined): { title?: string; detail?: string } {
@@ -380,11 +367,13 @@ export const MachinesPage = observer(function MachinesPage() {
     }, []);
 
     const cloud = backends.activeRemote;
-    const cloudMachine = findMachineOn(cloud);
-    const thisDeviceTarget =
-        cloud && isConnected(cloud) && cloudMachine
-            ? { connection: cloud, machine: cloudMachine }
-            : findFallbackLocalTarget();
+    const cloudMachine = findThisComputerMachine(cloud, backends.directories, backends.worker.memberships);
+    const thisDeviceTarget = findLocalMachineTarget({
+        activeRemote: cloud,
+        connected: backends.connected,
+        directories: backends.directories,
+        memberships: backends.worker.memberships,
+    });
     const machine = thisDeviceTarget?.machine;
     const canRenameThisDevice = Boolean(
         thisDeviceTarget &&
@@ -601,32 +590,8 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
-    const renameThisDevice = (target: { connection: BackendConnection; machine: BackendMachineView }) => {
-        openRenameMachineDialog(backends, target.connection, target.machine, {
-            onRenamed: async nextName => {
-                const seenBackendIds = new Set<string>(
-                    target.connection.backendId ? [target.connection.backendId] : []
-                );
-                const syncs: Promise<unknown>[] = [];
-                for (const other of backends.connected) {
-                    if (other.id === target.connection.id) continue;
-                    if (!other.backendId || seenBackendIds.has(other.backendId)) continue;
-                    const membership = membershipOn(backends.worker.memberships, other.backendId);
-                    if (!membership) continue;
-                    const existing = backends.directories
-                        .get(other.id)
-                        ?.machines.find(item => item.id === membership.machineId);
-                    if (existing?.name === nextName) continue;
-                    if (existing && other.user && existing.ownerUserId !== other.user.id) continue;
-                    seenBackendIds.add(other.backendId);
-                    syncs.push(
-                        renameMachine(backends, other, { id: membership.machineId }, nextName).catch(() => undefined)
-                    );
-                }
-                await Promise.all(syncs);
-            },
-        });
-    };
+    const renameThisDevice = (target: { connection: BackendConnection; machine: BackendMachineView }) =>
+        openRenameThisDeviceDialog(backends, target);
 
     return (
         <SettingsLayout.Page description={m.desktop_machine_page_description()}>
@@ -765,11 +730,7 @@ export const MachinesPage = observer(function MachinesPage() {
                             ? remoteMachines.filter(({ connection }) => connection.id !== confirmationConnection?.id)
                             : remoteMachines;
                         const canManageCloudUpdates = ({ connection, machine }: PairedMachineRef) =>
-                            !remoteDevicesPaused &&
-                            machine.platform === 'linux' &&
-                            machine.online &&
-                            machine.workspace?.access === 'owner' &&
-                            connection.user?.id === machine.ownerUserId;
+                            canManageCloudServerUpdates({ connection, machine, paused: remoteDevicesPaused });
                         const cloudAutoUpdate =
                             ({ connection, machine }: PairedMachineRef) =>
                             async (enabled?: boolean) => {
@@ -926,6 +887,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                     divided={false}
                                     className={styles.pairedRow}
                                     aria-label={item.name}
+                                    data-settings-search-id={`machines.machine.${item.id}`}
                                 >
                                     <div className={styles.pairedDevice}>
                                         <div className={styles.pairedBadge} aria-hidden>

@@ -10,6 +10,7 @@ import { useState } from 'react';
 import { reasonOf } from '../remote/remoteActions';
 import styles from './Backends.module.css';
 import { MAX_MACHINE_NAME_LENGTH, renameMachine } from './backendActions';
+import { membershipOn } from './backendsView';
 
 import type { BackendMachineView } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
@@ -47,6 +48,33 @@ export function openRenameDeviceDialog(
         width: 420,
         ariaLabel: title,
         component: <RenameMachineForm currentName={name} title={title} maxLength={maxLength} onRename={onRename} />,
+    });
+}
+
+/** Renames this computer across every connected backend account that owns its machine entry. */
+export function openRenameThisDeviceDialog(
+    store: Backends,
+    target: { connection: BackendConnection; machine: BackendMachineView }
+): void {
+    openRenameMachineDialog(store, target.connection, target.machine, {
+        onRenamed: async nextName => {
+            const seenBackendIds = new Set<string>(target.connection.backendId ? [target.connection.backendId] : []);
+            const syncs: Promise<unknown>[] = [];
+            for (const other of store.connected) {
+                if (other.id === target.connection.id) continue;
+                if (!other.backendId || seenBackendIds.has(other.backendId)) continue;
+                const membership = membershipOn(store.worker.memberships, other.backendId);
+                if (!membership) continue;
+                const existing = store.directories
+                    .get(other.id)
+                    ?.machines.find(item => item.id === membership.machineId);
+                if (existing?.name === nextName) continue;
+                if (existing && other.user && existing.ownerUserId !== other.user.id) continue;
+                seenBackendIds.add(other.backendId);
+                syncs.push(renameMachine(store, other, { id: membership.machineId }, nextName).catch(() => undefined));
+            }
+            await Promise.all(syncs);
+        },
     });
 }
 

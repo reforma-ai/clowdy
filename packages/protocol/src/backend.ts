@@ -15,6 +15,7 @@ import type {
     TaskPriority,
     TaskStatusCategory,
 } from './domain';
+import type { BackendMcpServer, BackendMcpServerInput, BackendMcpServerPatch, BackendRuntimeMcpServer } from './mcp';
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
@@ -156,7 +157,10 @@ export type BackendAuditAction =
     | 'machine.controller-paired'
     | 'machine.controller-revoked'
     | 'resource_access.set'
-    | 'resource_access.removed';
+    | 'resource_access.removed'
+    | 'mcp.created'
+    | 'mcp.updated'
+    | 'mcp.deleted';
 /** An administrative change, kept for audit. Never carries credentials. */
 export interface BackendAuditEvent {
     seq: number;
@@ -221,7 +225,7 @@ export interface BackendMachineCapabilities {
     distro?: string;
 }
 /** Organization-level resource kinds supported by generic resource access control. */
-export const BACKEND_ORGANIZATION_RESOURCE_TYPES = ['machine'] as const;
+export const BACKEND_ORGANIZATION_RESOURCE_TYPES = ['machine', 'mcp'] as const;
 export type BackendOrganizationResourceType = (typeof BACKEND_ORGANIZATION_RESOURCE_TYPES)[number];
 /** Usage access modes for a resource attached to an Organization (`owner`, `admins`, `all`, or `selected`). */
 export const BACKEND_RESOURCE_ACCESS_MODES = ['owner', 'admins', 'all', 'selected'] as const;
@@ -904,6 +908,32 @@ export interface BackendRoutes {
         response: { ok: true };
     };
     'GET /v1/organizations/:teamId/machines': { response: BackendOrganizationMachineView[] };
+    'GET /v1/organizations/:teamId/mcp': {
+        query: { spaceId?: BackendSpaceId };
+        response: { servers: BackendMcpServer[] };
+    };
+    'POST /v1/organizations/:teamId/mcp': {
+        body: BackendMcpServerInput;
+        response: BackendMcpServer;
+    };
+    'PATCH /v1/organizations/:teamId/mcp/:id': {
+        body: BackendMcpServerPatch;
+        response: BackendMcpServer;
+    };
+    'DELETE /v1/organizations/:teamId/mcp/:id': {
+        response: { ok: true };
+    };
+    'PUT /v1/organizations/:teamId/mcp/:id/account-preference': {
+        body: { enabled: boolean };
+        response: BackendMcpServer;
+    };
+    'GET /v1/spaces/:spaceId/mcp': {
+        response: { servers: BackendMcpServer[]; teamName: string };
+    };
+    /** Worker only: decrypted runtime configs for authorized `(spaceId, userId)`, filtered to `enabled && accountEnabled`. */
+    'GET /v1/spaces/:spaceId/mcp/runtime': {
+        response: { servers: BackendRuntimeMcpServer[] };
+    };
     'GET /v1/profile': { response: BackendBrowserProfile };
     'POST /v1/profile': {
         body: { name?: string; avatar?: BackendProfileAvatarUpdate };

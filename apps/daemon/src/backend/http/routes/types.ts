@@ -7,6 +7,7 @@ import type { BackendIdempotency } from '../../idempotency';
 import type { BackendInvitations } from '../../invitations';
 import type { BackendMachines } from '../../machines';
 import type { BackendMailer } from '../../mail';
+import type { BackendMcpService } from '../../mcp';
 import type { BackendMemory } from '../../memory';
 import type { BackendProfiles } from '../../profiles';
 import type { BackendPublicAccounts } from '../../publicAccounts';
@@ -61,6 +62,7 @@ export interface BackendRouteServices {
     retention: BackendTaskRetention;
     settings: BackendSettingsService;
     memory: BackendMemory;
+    mcp: BackendMcpService;
     tunnel: BackendDaemonTunnel;
     hub: WorkerHub;
     withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>;

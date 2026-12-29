@@ -7,20 +7,13 @@ import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
-import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
-import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { useRootStore } from '../../../stores';
-import {
-    listOrganizationMachines,
-    removeResourceAccess,
-    setAccountMachinePreference,
-    setResourceAccess,
-} from '../../backends/backendActions';
+import { listOrganizationMachines, removeResourceAccess, setResourceAccess } from '../../backends/backendActions';
 import { backends as defaultBackends } from '../../backends/backendsStore';
 import { openClientTrustConfirmation } from '../../backends/ClientTrustNotice';
 import { systemIcon } from '../../backends/DeviceIcon';
@@ -43,13 +36,11 @@ export const OrganizationDevices = observer(function OrganizationDevices({
     isAdmin: boolean;
 }) {
     const root = useRootStore();
-    const toggleId = useId();
     const { webAuth } = root;
     const backends = root.backends ?? defaultBackends;
     const connection = (webAuth && backends.connectionOfBackend(webAuth.session.backendId)) ?? backends.activeRemote;
     const [machines, setMachines] = useState<BackendOrganizationMachineView[]>();
     const [error, setError] = useState('');
-    const [pending, setPending] = useState<string>();
     const generation = useRef(0);
     const load = useCallback(async () => {
         const current = ++generation.current;
@@ -70,7 +61,6 @@ export const OrganizationDevices = observer(function OrganizationDevices({
     }, [backends, connection, teamId]);
     useEffect(() => {
         setMachines(undefined);
-        setPending(undefined);
         if (isAdmin && connection) void backends.refreshDirectory(connection);
         void load();
         return () => {
@@ -97,23 +87,6 @@ export const OrganizationDevices = observer(function OrganizationDevices({
     const refresh = async () => {
         if (connection) await backends.refreshDirectory(connection);
         await load();
-    };
-    const toggle = async (machine: BackendOrganizationMachineView, enabled: boolean) => {
-        if (!connection || pending) return;
-        setPending(machine.id);
-        const current = generation.current;
-        setError('');
-        try {
-            await setAccountMachinePreference(backends, connection, machine.id, enabled);
-            if (current !== generation.current) return;
-            setMachines(current =>
-                current?.map(item => (item.id === machine.id ? { ...item, accountEnabled: enabled } : item))
-            );
-        } catch (cause) {
-            if (current === generation.current) setError(reasonOf(cause));
-        } finally {
-            if (current === generation.current) setPending(undefined);
-        }
     };
     const access = (machine: BackendOrganizationMachineView) => {
         if (!connection) return;
@@ -178,7 +151,7 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                 <SettingsLayout.Card divided={false} className={styles.deviceCard}>
                     <GridList
                         keyboardNavigationBehavior="tab"
-                        dependencies={[pending, isAdmin]}
+                        dependencies={[isAdmin]}
                         aria-label={m.org_devices_title()}
                         className={styles.deviceList}
                         items={machines}
@@ -189,6 +162,11 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                 distro: machine.capabilities?.distro,
                             });
                             const canUse = machine.share.canUse || machine.ownerUserId === connection?.user?.id;
+                            const needsClientTrust =
+                                canUse &&
+                                machine.controllerRequired &&
+                                machine.workspace?.access === 'none' &&
+                                Boolean(connection);
                             return (
                                 <GridListItem id={machine.id} textValue={machine.name}>
                                     <Slot as="div" slot="label">
@@ -223,32 +201,9 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                                 </span>
                                             }
                                         >
-                                            <RowControls className={styles.deviceActions}>
-                                                {canUse && (
-                                                    <Tooltip
-                                                        content={m.device_sharing_use_account_tooltip()}
-                                                        placement="top"
-                                                        nonInteractiveTrigger
-                                                    >
-                                                        <span style={{ display: 'inline-flex' }}>
-                                                            <Switch
-                                                                aria-labelledby={`${toggleId}-${machine.id}`}
-                                                                aria-label={`${m.org_devices_use()}: ${machine.name}`}
-                                                                isSelected={machine.accountEnabled !== false}
-                                                                isDisabled={Boolean(pending)}
-                                                                onChange={enabled => void toggle(machine, enabled)}
-                                                            >
-                                                                <span id={`${toggleId}-${machine.id}`}>
-                                                                    {m.org_devices_use()}
-                                                                </span>
-                                                            </Switch>
-                                                        </span>
-                                                    </Tooltip>
-                                                )}
-                                                {canUse &&
-                                                    machine.controllerRequired &&
-                                                    machine.workspace?.access === 'none' &&
-                                                    connection && (
+                                            {(needsClientTrust || isAdmin) && (
+                                                <RowControls className={styles.deviceActions}>
+                                                    {needsClientTrust && connection && (
                                                         <Button
                                                             variant="bordered"
                                                             size="sm"
@@ -263,16 +218,17 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                                             {m.web_confirm_this_client()}
                                                         </Button>
                                                     )}
-                                                {isAdmin && (
-                                                    <Button
-                                                        variant="bordered"
-                                                        size="sm"
-                                                        onPress={() => access(machine)}
-                                                    >
-                                                        {m.org_devices_access()}
-                                                    </Button>
-                                                )}
-                                            </RowControls>
+                                                    {isAdmin && (
+                                                        <Button
+                                                            variant="bordered"
+                                                            size="sm"
+                                                            onPress={() => access(machine)}
+                                                        >
+                                                            {m.org_devices_access()}
+                                                        </Button>
+                                                    )}
+                                                </RowControls>
+                                            )}
                                         </SettingsLayout.Row>
                                     </Slot>
                                 </GridListItem>

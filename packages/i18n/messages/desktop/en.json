@@ -1142,6 +1142,8 @@
     "desktop_connections_install_server": "Install server",
     "desktop_connections_connect": "Connect",
     "desktop_connections_disconnect": "Disconnect",
+    "desktop_connections_reconnect": "Reconnect",
+    "desktop_connections_device_actions": "Device actions",
     "desktop_connections_update_server": "Update server",
     "desktop_connections_automatic_updates": "Automatic updates",
     "desktop_connections_automatic_updates_unavailable": "Requires a signed server release",
@@ -4576,16 +4578,38 @@
         {
             "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
-            "match": { "category=one": "Shared with 1 organization", "category=*": "Shared with {count} organizations" }
+            "match": {
+                "category=one": "Shared with 1 organization",
+                "category=*": "Shared with {count} organizations"
+            }
         }
     ],
     "device_sharing_toggle": "Share with {organization}",
     "device_sharing_use_device": "Use {device} on this account",
-    "device_sharing_use_account_tooltip": "Use this device on your account. Turning this off disconnects your apps and hides it from your pickers without affecting other members.",
+    "device_sharing_use_account_tooltip": "Use this device for your account. Turning it off disables this device in all your Clowdy apps.",
     "device_sharing_detach_only": "You can remove this device from this organization",
     "org_settings_name_description": "Shown across Spaces, devices, and invitations",
     "org_settings_icon_file": "Organization icon file",
     "org_settings_choose_icon": "Choose organization icon",
     "org_settings_reset_icon": "Reset organization icon",
-    "org_settings_update_failed": "Couldn't update the organization"
+    "org_settings_update_failed": "Couldn't update the organization",
+    "org_mcp_scope": "Space",
+    "org_mcp_all_spaces": "All Spaces in {organization}",
+    "org_mcp_all_spaces_label": "All Spaces",
+    "org_mcp_sharing": "Sharing",
+    "org_mcp_just_me": "Just me (this device)",
+    "org_mcp_share_with": "Share with {organization}",
+    "org_mcp_enabled": "Enabled for organization",
+    "org_mcp_saved_secret": "Saved – leave blank to keep",
+    "org_mcp_clear_token": "Remove saved token",
+    "org_mcp_saved_keys_hint": "Leave saved values blank to keep them, enter a value to replace it, or remove a line to delete it",
+    "org_mcp_title": "MCP servers",
+    "org_mcp_empty": "No shared MCP servers yet",
+    "org_mcp_member_empty": "No MCP servers are shared with you",
+    "org_mcp_load_failed": "Couldn’t load MCP servers",
+    "org_mcp_remove_description": "Remove this MCP server from the organization and its Spaces",
+    "org_mcp_use_account": "Use on this account",
+    "org_mcp_share": "Share",
+    "org_mcp_inherited": "Inherited from {organization}",
+    "org_mcp_shared_with": "Shared with {organization}"
 }

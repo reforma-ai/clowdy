@@ -39,6 +39,7 @@ export interface ResourceAccessFieldsProps {
     loadMembers: () => Promise<ResourceAccessMembers>;
     ownerUserId?: string;
     isDisabled?: boolean;
+    hideOwnerMode?: boolean;
 }
 
 export function resourceAccessSummary(mode: BackendResourceAccessMode, userIds: readonly string[] = []): string {
@@ -55,6 +56,7 @@ export function ResourceAccessFields({
     loadMembers,
     ownerUserId,
     isDisabled,
+    hideOwnerMode = false,
 }: ResourceAccessFieldsProps) {
     const [people, setPeople] = useState<ResourceAccessMembers>();
     const [error, setError] = useState(false);
@@ -82,7 +84,7 @@ export function ResourceAccessFields({
         selected: m.resource_access_selected_description(),
     };
     const items = [
-        { id: 'owner', name: m.resource_access_owner() },
+        ...(!hideOwnerMode || value.mode === 'owner' ? [{ id: 'owner', name: m.resource_access_owner() }] : []),
         { id: 'admins', name: m.resource_access_admins() },
         { id: 'all', name: m.resource_access_all() },
         { id: 'selected', name: m.resource_access_selected() },
@@ -111,7 +113,7 @@ export function ResourceAccessFields({
             </FormField>
             {value.mode === 'selected' && (
                 <div className={styles.members}>
-                    {ownerUserId && (
+                    {ownerUserId && !hideOwnerMode && (
                         <Text variant="sm" color="secondary">
                             {m.resource_access_owner_note()}
                         </Text>
@@ -133,14 +135,14 @@ export function ResourceAccessFields({
                         <SettingsLayout.Card divided={false} className={styles.memberCard}>
                             <GridList
                                 keyboardNavigationBehavior="tab"
-                                dependencies={[value.userIds, isDisabled, ownerUserId]}
+                                dependencies={[value.userIds, isDisabled, ownerUserId, hideOwnerMode]}
                                 aria-label={m.resource_access_selected()}
                                 className={styles.memberList}
                                 items={members}
                             >
                                 {member => {
                                     const user = people.users.find(item => item.id === member.userId);
-                                    const owner = member.userId === ownerUserId;
+                                    const owner = !hideOwnerMode && member.userId === ownerUserId;
                                     return (
                                         <GridListItem id={member.userId} textValue={user?.name ?? member.userId}>
                                             <Slot as="div" slot="label">
@@ -200,6 +202,7 @@ export interface ResourceAccessDialogProps {
     loadMembers: () => Promise<ResourceAccessMembers>;
     onSave: (input: BackendResourceAccessInput) => Promise<unknown>;
     onDetach?: () => Promise<unknown>;
+    hideOwnerMode?: boolean;
 }
 
 export function openResourceAccessDialog(props: ResourceAccessDialogProps): void {
@@ -250,6 +253,7 @@ export function ResourceAccessDialog(props: ResourceAccessDialogProps) {
                 onChange={setValue}
                 loadMembers={props.loadMembers}
                 ownerUserId={props.ownerUserId}
+                hideOwnerMode={props.hideOwnerMode}
                 isDisabled={pending}
             />
             {props.onDetach && (

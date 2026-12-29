@@ -113,6 +113,58 @@ export const isThisComputer = (
     memberships: readonly WorkerBackendMembership[]
 ): boolean => membershipOn(memberships, backendId)?.machineId === machine.id;
 
+export interface MachineDirectorySnapshot {
+    readonly machines: readonly BackendMachineView[];
+}
+
+export function findThisComputerMachine(
+    connection: BackendConnection | undefined,
+    directories: ReadonlyMap<string, MachineDirectorySnapshot>,
+    memberships: readonly WorkerBackendMembership[]
+): BackendMachineView | undefined {
+    if (!connection || !isConnected(connection)) return undefined;
+    const machines = directories.get(connection.id)?.machines ?? [];
+    return machines.find(machine => isThisComputer(machine, connection.backendId, memberships));
+}
+
+export function findLocalMachineTarget({
+    activeRemote,
+    connected,
+    directories,
+    memberships,
+}: {
+    activeRemote: BackendConnection | undefined;
+    connected: readonly BackendConnection[];
+    directories: ReadonlyMap<string, MachineDirectorySnapshot>;
+    memberships: readonly WorkerBackendMembership[];
+}): { connection: BackendConnection; machine: BackendMachineView } | undefined {
+    const primary = findThisComputerMachine(activeRemote, directories, memberships);
+    if (activeRemote && primary) return { connection: activeRemote, machine: primary };
+    for (const connection of connected) {
+        const match = findThisComputerMachine(connection, directories, memberships);
+        if (match) return { connection, machine: match };
+    }
+    return undefined;
+}
+
+export function canManageCloudServerUpdates({
+    connection,
+    machine,
+    paused = false,
+}: {
+    connection: BackendConnection;
+    machine: BackendMachineView;
+    paused?: boolean;
+}): boolean {
+    return (
+        !paused &&
+        machine.platform === 'linux' &&
+        machine.online &&
+        machine.workspace?.access === 'owner' &&
+        connection.user?.id === machine.ownerUserId
+    );
+}
+
 /**
  * The command that pairs the machine it is run on: the code lives 10 minutes and works once. `server` is the Linux server package's
  * `clowdy-server pair`; `source` is the same pairing from a checkout of the repository, run in `apps/daemon`. Omits `--url` for the

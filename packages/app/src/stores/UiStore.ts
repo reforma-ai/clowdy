@@ -2090,9 +2090,11 @@ export class UiStore {
     /** Sub-pane open inside Settings > Account (e.g. `'sessions'`). */
     settingsAccountSection: 'sessions' | null = null;
     settingsWorktreeTarget?: { projectId: ProjectId; folderId?: FolderId };
+    settingsJumpRequest: { pageId: SettingsPage; targetId: string; token: number } | null = null;
     readonly worktreeNames: WorktreeNames;
     readonly #projects = new Map<ProjectId, ProjectUi>();
     readonly #renamedDevices = new Map<string, string>();
+    #settingsJumpSeq = 0;
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, and for Info to stand there by itself (`isInfoPinned`), which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
@@ -2235,6 +2237,7 @@ export class UiStore {
     /** Shuts the Settings window, which shows the page that is under it again. */
     closeSettings(): void {
         this.settingsOpen = false;
+        this.settingsJumpRequest = null;
     }
 
     /** Opens Settings, on `page` when given and else on the page last shown. */
@@ -2292,6 +2295,16 @@ export class UiStore {
     openWorktreeSettings(projectId: ProjectId, folderId?: FolderId): void {
         this.setSettingsWorktreeTarget(projectId, folderId);
         this.openSettings('worktrees');
+    }
+
+    /** Opens Settings > Cloud & Devices and jumps to a specific device section or card when provided. */
+    openDeviceSettings(targetId?: string): void {
+        this.openSettings('machines');
+        this.settingsJumpRequest = targetId ? { pageId: 'machines', targetId, token: ++this.#settingsJumpSeq } : null;
+    }
+
+    clearSettingsJumpRequest(token: number): void {
+        if (this.settingsJumpRequest?.token === token) this.settingsJumpRequest = null;
     }
 
     setSettingsWorktreeTarget(projectId: ProjectId, folderId?: FolderId): void {

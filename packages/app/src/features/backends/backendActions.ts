@@ -12,6 +12,9 @@ import { isConnected, membershipOn } from './backendsView';
 import type {
     BackendMachinePlatform,
     BackendMachineView,
+    BackendMcpServer,
+    BackendMcpServerInput,
+    BackendMcpServerPatch,
     BackendOrganizationMachineView,
     BackendPairing,
     BackendResourceAccess,
@@ -589,4 +592,87 @@ export async function redeemControllerPairing(
     await store.refreshDirectory(connection);
     assertCurrentConnection(store, connection);
     return result.machine;
+}
+
+const organizationMcpPath = (teamId: string) => `/v1/organizations/${encodeURIComponent(teamId)}/mcp`;
+
+/** Lists organization-wide and optionally matching Space MCP servers visible to this account. */
+export async function listOrganizationMcpServers(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    spaceId?: string
+): Promise<BackendMcpServer[]> {
+    assertCurrentConnection(store, connection);
+    const query = spaceId === undefined ? '' : `?spaceId=${encodeURIComponent(spaceId)}`;
+    const { servers } = await store.request<{ servers: BackendMcpServer[] }>(
+        connection.id,
+        'GET',
+        `${organizationMcpPath(teamId)}${query}`
+    );
+    assertCurrentConnection(store, connection);
+    return servers;
+}
+
+/** Creates an organization-owned MCP server without returning its saved secrets. */
+export async function createOrganizationMcpServer(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    input: BackendMcpServerInput
+): Promise<BackendMcpServer> {
+    assertCurrentConnection(store, connection);
+    const server = await store.request<BackendMcpServer>(connection.id, 'POST', organizationMcpPath(teamId), input);
+    assertCurrentConnection(store, connection);
+    return server;
+}
+
+/** Updates shared MCP configuration, preserving secret maps when they are omitted. */
+export async function updateOrganizationMcpServer(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    serverId: string,
+    input: BackendMcpServerPatch
+): Promise<BackendMcpServer> {
+    assertCurrentConnection(store, connection);
+    const server = await store.request<BackendMcpServer>(
+        connection.id,
+        'PATCH',
+        `${organizationMcpPath(teamId)}/${encodeURIComponent(serverId)}`,
+        input
+    );
+    assertCurrentConnection(store, connection);
+    return server;
+}
+
+/** Removes the shared server itself, rather than detaching resource access. */
+export async function deleteOrganizationMcpServer(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    serverId: string
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    await store.request(connection.id, 'DELETE', `${organizationMcpPath(teamId)}/${encodeURIComponent(serverId)}`);
+    assertCurrentConnection(store, connection);
+}
+
+/** Changes personal usage independently of the organization's enabled setting. */
+export async function setAccountMcpPreference(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    serverId: string,
+    enabled: boolean
+): Promise<BackendMcpServer> {
+    assertCurrentConnection(store, connection);
+    const server = await store.request<BackendMcpServer>(
+        connection.id,
+        'PUT',
+        `${organizationMcpPath(teamId)}/${encodeURIComponent(serverId)}/account-preference`,
+        { enabled }
+    );
+    assertCurrentConnection(store, connection);
+    return server;
 }

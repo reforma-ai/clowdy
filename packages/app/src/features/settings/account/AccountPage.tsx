@@ -13,7 +13,22 @@ import { formatDateTime } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronRight } from '@clowdy/icons/14';
 import { Devices, Laptop, Mobile, Tablet } from '@clowdy/icons/16';
-import { Github, Gitlab, Google } from '@clowdy/icons/logo';
+import {
+    BrowserArc,
+    BrowserBrave,
+    BrowserChrome,
+    BrowserChromium,
+    BrowserEdge,
+    BrowserFirefox,
+    BrowserOpera,
+    BrowserSafari,
+    BrowserSamsungInternet,
+    BrowserVivaldi,
+    OsAndroid,
+    OsLinux,
+    OsWindows,
+} from '@clowdy/icons/assets';
+import { Apple, Github, Gitlab, Google } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -725,18 +740,51 @@ async function loadSessions(webAuth: WebAuthBridge): Promise<SessionItem[]> {
 const bySessionUse = (a: SessionItem, b: SessionItem) =>
     Number(!!b.current) - Number(!!a.current) || (b.updatedAt ?? 0) - (a.updatedAt ?? 0);
 
-function sessionInfo(item: SessionItem): { icon: typeof Devices; title: string; system?: string } {
+function browserIconOf(ua: string, browser?: string) {
+    if (/SamsungBrowser/i.test(ua)) return BrowserSamsungInternet;
+    if (/OPR\/|Opera/i.test(ua)) return BrowserOpera;
+    if (/Vivaldi/i.test(ua)) return BrowserVivaldi;
+    if (/Brave/i.test(ua)) return BrowserBrave;
+    if (/Arc\//i.test(ua)) return BrowserArc;
+    if (browser === 'Edge' || /Edg(?:A|iOS)?\//i.test(ua)) return BrowserEdge;
+    if (browser === 'Firefox' || /Firefox\/|FxiOS\//i.test(ua)) return BrowserFirefox;
+    if (/Chromium/i.test(ua)) return BrowserChromium;
+    if (browser === 'Chrome' || /Chrome\/|CriOS\//i.test(ua)) return BrowserChrome;
+    if (browser === 'Safari' || /Safari\//i.test(ua)) return BrowserSafari;
+    return undefined;
+}
+
+function platformBadgeIconOf(platform?: string) {
+    if (!platform) return undefined;
+    if (platform === 'Android') return OsAndroid;
+    if (platform === 'Windows') return OsWindows;
+    if (platform === 'Linux') return OsLinux;
+    if (platform === 'macOS' || platform.includes('iOS') || platform.includes('iPadOS')) return Apple;
+    return undefined;
+}
+
+function sessionInfo(item: SessionItem): {
+    icon: typeof Devices;
+    iconSize: number;
+    badgeIcon?: typeof Devices;
+    title: string;
+    system?: string;
+} {
     if (item.path === 'credential-revoke') {
         return {
             icon: item.platform ? systemIcon({ platform: item.platform }) : Devices,
+            iconSize: 16,
             title: item.name || m.web_desktop_app(),
             system: item.platform ? platformLabel(item.platform) : undefined,
         };
     }
     const ua = item.userAgent ?? '';
     const { browser, platform } = describeClientAgent(ua);
+    const browserIcon = browserIconOf(ua, browser);
     return {
-        icon: /iPhone|Android.*Mobile/.test(ua) ? Mobile : /iPad|Android/.test(ua) ? Tablet : Laptop,
+        icon: browserIcon ?? (/iPhone|Android.*Mobile/.test(ua) ? Mobile : /iPad|Android/.test(ua) ? Tablet : Laptop),
+        iconSize: browserIcon ? 18 : 16,
+        badgeIcon: platformBadgeIconOf(platform),
         title: browser || item.name || m.web_unknown_device(),
         system: platform,
     };
@@ -777,7 +825,7 @@ function SessionList({
                     items={items}
                 >
                     {item => {
-                        const { icon: Icon, title: name, system } = sessionInfo(item);
+                        const { icon: Icon, iconSize, badgeIcon: BadgeIcon, title: name, system } = sessionInfo(item);
                         const clientId = clientIdOf(item);
                         const trusted = trust?.clients.some(client => client.id === clientId);
                         return (
@@ -787,7 +835,12 @@ function SessionList({
                                         className={styles.sessionRow}
                                         icon={
                                             <span className={styles.sessionBadge}>
-                                                <Icon size={16} aria-hidden />
+                                                <Icon size={iconSize} aria-hidden />
+                                                {BadgeIcon && (
+                                                    <span className={styles.sessionOsBadge}>
+                                                        <BadgeIcon size={10} aria-hidden />
+                                                    </span>
+                                                )}
                                             </span>
                                         }
                                         title={
@@ -937,13 +990,7 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
                 gap="xl"
                 action={
                     items?.some(item => !item.current) && (
-                        <Button
-                            color="secondary"
-                            variant="filled"
-                            size="sm"
-                            isDisabled={pending}
-                            onPress={signOutOthers}
-                        >
+                        <Button color="danger" variant="ghost" size="sm" isDisabled={pending} onPress={signOutOthers}>
                             {m.web_sign_out_others()}
                         </Button>
                     )

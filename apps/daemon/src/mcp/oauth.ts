@@ -24,6 +24,7 @@ const PENDING_TTL_MS = 10 * 60_000;
 const MAX_PENDING_FLOWS = 64;
 
 interface PendingOAuthFlow {
+    authOwnerKey: string;
     state: string;
     serverId: string;
     projectId?: string;
@@ -98,37 +99,42 @@ export class McpOAuthManager {
     ) {}
 
     authStateFor(
-        server: Pick<McpServerConfig, 'id' | 'transport' | 'url' | 'headers'>
+        server: Pick<McpServerConfig, 'id' | 'transport' | 'url' | 'headers'>,
+        authOwnerKey = 'owner'
     ): McpServerAuthState | undefined {
         if (server.transport !== 'http' || !server.url || hasStaticAuthorizationHeader(server.headers)) {
             return undefined;
         }
-        const key = this.probeKey(server.id, server.url);
+        const key = this.probeKey(server.id, server.url, authOwnerKey);
         if (this.inflightProbe.has(key)) {
             return { status: 'checking' };
         }
-        return this.store.authState(server.id, server.url);
+        return this.store.authState(server.id, server.url, authOwnerKey);
     }
 
-    hasAuthorizedTokens(server: Pick<McpServerConfig, 'id' | 'transport' | 'url' | 'headers'>): boolean {
+    hasAuthorizedTokens(
+        server: Pick<McpServerConfig, 'id' | 'transport' | 'url' | 'headers'>,
+        authOwnerKey = 'owner'
+    ): boolean {
         if (server.transport !== 'http' || !server.url || hasStaticAuthorizationHeader(server.headers)) {
             return false;
         }
-        return this.store.hasAuthorizedTokens(server.id, server.url);
+        return this.store.hasAuthorizedTokens(server.id, server.url, authOwnerKey);
     }
 
     async probeServer(
         server: Pick<McpServerConfig, 'id' | 'transport' | 'url' | 'headers'>,
-        projectId?: string
+        projectId?: string,
+        authOwnerKey = 'owner'
     ): Promise<McpServerAuthState> {
         if (server.transport !== 'http' || !server.url || hasStaticAuthorizationHeader(server.headers)) {
             return { status: 'none' };
         }
-        const key = this.probeKey(server.id, server.url);
+        const key = this.probeKey(server.id, server.url, authOwnerKey);
         const existingProbe = this.inflightProbe.get(key);
         if (existingProbe) return existingProbe;
 
-        const running = this.runProbe(server, projectId).finally(() => {
+        const running = this.runProbe(server, projectId, authOwnerKey).finally(() => {
             this.inflightProbe.delete(key);
         });
         this.inflightProbe.set(key, running);
@@ -139,8 +145,9 @@ export class McpOAuthManager {
         server: McpServerConfig;
         projectId?: string;
         redirectUri: string;
+        authOwnerKey?: string;
     }): Promise<McpOAuthStartResult> {
-        const { server, projectId, redirectUri } = input;
+        const { server, projectId, redirectUri, authOwnerKey = 'owner' } = input;
         if (server.transport !== 'http' || !server.url) {
             throw invalid('OAuth is only supported for HTTP MCP servers');
         }
@@ -167,7 +174,7 @@ export class McpOAuthManager {
         const issuer = metadata?.issuer ?? authorizationServerUrl;
         const scope = challenge.scope ?? discovered.resourceMetadata?.scopes_supported?.join(' ');
         const resource = discovered.resourceMetadata?.resource;
-        const stored = this.store.get(server.id, serverUrl);
+        const stored = this.store.get(server.id, serverUrl, authOwnerKey);
 
         let clientInformation =
             stored?.authorizationServerUrl === authorizationServerUrl &&
@@ -224,6 +231,7 @@ export class McpOAuthManager {
         }
 
         this.pending.set(state, {
+            authOwnerKey,
             state,
             serverId: server.id,
             projectId,
@@ -245,10 +253,10 @@ export class McpOAuthManager {
         };
     }
 
-    async finishOAuth(input: McpOAuthFinishInput): Promise<McpServerAuthState> {
+    async finishOAuth(input: McpOAuthFinishInput, authOwnerKey = 'owner'): Promise<McpServerAuthState> {
         this.pruneExpiredPending();
         const flow = this.pending.get(input.state);
-        if (!flow) {
+        if (!flow || flow.authOwnerKey !== authOwnerKey) {
             throw invalid('The OAuth sign-in session expired or was not recognized');
         }
         this.pending.delete(input.state);
@@ -260,21 +268,26 @@ export class McpOAuthManager {
                 detail,
                 checkedAt: Date.now(),
             };
-            this.store.updateEntry(flow.serverId, flow.serverUrl, existing => {
-                const { tokens: _tokens, ...rest } = existing ?? {};
-                return {
-                    ...rest,
-                    url: flow.serverUrl,
-                    status: nextStatus.status,
-                    detail,
-                    checkedAt: nextStatus.checkedAt,
-                    authorizationServerUrl: flow.authorizationServerUrl,
-                    ...(flow.resourceMetadataUrl && { resourceMetadataUrl: flow.resourceMetadataUrl }),
-                    ...(flow.resource && { resource: flow.resource }),
-                    ...(flow.scope && { scope: flow.scope }),
-                    client: flow.clientInformation,
-                };
-            });
+            this.store.updateEntry(
+                flow.serverId,
+                flow.serverUrl,
+                existing => {
+                    const { tokens: _tokens, ...rest } = existing ?? {};
+                    return {
+                        ...rest,
+                        url: flow.serverUrl,
+                        status: nextStatus.status,
+                        detail,
+                        checkedAt: nextStatus.checkedAt,
+                        authorizationServerUrl: flow.authorizationServerUrl,
+                        ...(flow.resourceMetadataUrl && { resourceMetadataUrl: flow.resourceMetadataUrl }),
+                        ...(flow.resource && { resource: flow.resource }),
+                        ...(flow.scope && { scope: flow.scope }),
+                        client: flow.clientInformation,
+                    };
+                },
+                authOwnerKey
+            );
             this.onAuthChanged?.(flow.serverId, flow.projectId);
             throw invalid(detail);
         }
@@ -296,58 +309,72 @@ export class McpOAuthManager {
 
         const now = Date.now();
         const issuer = flow.authorizationServerMetadata?.issuer ?? flow.authorizationServerUrl;
-        this.store.setEntry(flow.serverId, flow.serverUrl, {
-            status: 'authorized',
-            checkedAt: now,
-            authorizationServerUrl: flow.authorizationServerUrl,
-            ...(flow.resourceMetadataUrl && { resourceMetadataUrl: flow.resourceMetadataUrl }),
-            ...(flow.resource && { resource: flow.resource }),
-            ...(flow.scope && { scope: flow.scope }),
-            client: flow.clientInformation,
-            tokens: {
-                accessToken: tokens.access_token,
-                ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
-                tokenType: tokens.token_type || 'Bearer',
-                ...(typeof tokens.expires_in === 'number' && { expiresAt: now + tokens.expires_in * 1000 }),
-                ...(tokens.scope && { scope: tokens.scope }),
-                issuer,
+        this.store.setEntry(
+            flow.serverId,
+            flow.serverUrl,
+            {
+                status: 'authorized',
+                checkedAt: now,
+                authorizationServerUrl: flow.authorizationServerUrl,
+                ...(flow.resourceMetadataUrl && { resourceMetadataUrl: flow.resourceMetadataUrl }),
+                ...(flow.resource && { resource: flow.resource }),
+                ...(flow.scope && { scope: flow.scope }),
+                client: flow.clientInformation,
+                tokens: {
+                    accessToken: tokens.access_token,
+                    ...(tokens.refresh_token && { refreshToken: tokens.refresh_token }),
+                    tokenType: tokens.token_type || 'Bearer',
+                    ...(typeof tokens.expires_in === 'number' && { expiresAt: now + tokens.expires_in * 1000 }),
+                    ...(tokens.scope && { scope: tokens.scope }),
+                    issuer,
+                },
             },
-        });
+            authOwnerKey
+        );
         this.onAuthChanged?.(flow.serverId, flow.projectId);
         return { status: 'authorized', checkedAt: now };
     }
 
-    signOut(server: Pick<McpServerConfig, 'id' | 'url'>, projectId?: string): McpServerAuthState {
+    signOut(
+        server: Pick<McpServerConfig, 'id' | 'url'>,
+        projectId?: string,
+        authOwnerKey = 'owner'
+    ): McpServerAuthState {
         const now = Date.now();
         if (!server.url) {
-            this.store.delete(server.id);
+            this.store.delete(server.id, authOwnerKey);
             return { status: 'none', checkedAt: now };
         }
         const normalizedUrl = normalizeMcpUrl(server.url);
-        const existing = this.store.get(server.id, normalizedUrl);
+        const existing = this.store.get(server.id, normalizedUrl, authOwnerKey);
         if (!existing) {
             return { status: 'none', checkedAt: now };
         }
-        this.store.setEntry(server.id, normalizedUrl, {
-            status: 'unauthorized',
-            detail: 'Sign in required',
-            checkedAt: now,
-            ...(existing.resourceMetadataUrl && { resourceMetadataUrl: existing.resourceMetadataUrl }),
-            ...(existing.authorizationServerUrl && { authorizationServerUrl: existing.authorizationServerUrl }),
-            ...(existing.resource && { resource: existing.resource }),
-            ...(existing.scope && { scope: existing.scope }),
-            ...(existing.client && { client: existing.client }),
-        });
+        this.store.setEntry(
+            server.id,
+            normalizedUrl,
+            {
+                status: 'unauthorized',
+                detail: 'Sign in required',
+                checkedAt: now,
+                ...(existing.resourceMetadataUrl && { resourceMetadataUrl: existing.resourceMetadataUrl }),
+                ...(existing.authorizationServerUrl && { authorizationServerUrl: existing.authorizationServerUrl }),
+                ...(existing.resource && { resource: existing.resource }),
+                ...(existing.scope && { scope: existing.scope }),
+                ...(existing.client && { client: existing.client }),
+            },
+            authOwnerKey
+        );
         this.onAuthChanged?.(server.id, projectId);
         return { status: 'unauthorized', detail: 'Sign in required', checkedAt: now };
     }
 
-    deleteServerAuth(serverId: string): void {
-        this.store.delete(serverId);
+    deleteServerAuth(serverId: string, authOwnerKey = 'owner'): void {
+        this.store.delete(serverId, authOwnerKey);
     }
 
-    async getAccessToken(serverId: string, serverUrl: string): Promise<string | undefined> {
-        const entry = this.store.get(serverId, serverUrl);
+    async getAccessToken(serverId: string, serverUrl: string, authOwnerKey = 'owner'): Promise<string | undefined> {
+        const entry = this.store.get(serverId, serverUrl, authOwnerKey);
         if (!entry?.tokens?.accessToken) return undefined;
 
         const { expiresAt, refreshToken } = entry.tokens;
@@ -358,16 +385,17 @@ export class McpOAuthManager {
             return entry.tokens.accessToken;
         }
 
-        return this.refreshAccessToken(serverId, serverUrl, entry.tokens.accessToken);
+        return this.refreshAccessToken(serverId, serverUrl, entry.tokens.accessToken, authOwnerKey);
     }
 
     async refreshAccessToken(
         serverId: string,
         serverUrl: string,
-        failedAccessToken?: string
+        failedAccessToken?: string,
+        authOwnerKey = 'owner'
     ): Promise<string | undefined> {
         const normalizedUrl = normalizeMcpUrl(serverUrl);
-        const current = this.store.get(serverId, normalizedUrl);
+        const current = this.store.get(serverId, normalizedUrl, authOwnerKey);
         if (
             failedAccessToken &&
             current?.tokens?.accessToken &&
@@ -377,11 +405,11 @@ export class McpOAuthManager {
             return current.tokens.accessToken;
         }
 
-        const key = `${serverId}:${normalizedUrl}`;
+        const key = this.probeKey(serverId, normalizedUrl, authOwnerKey);
         const existing = this.inflightRefresh.get(key);
         if (existing) return existing;
 
-        const task = this.executeRefresh(serverId, normalizedUrl).finally(() => {
+        const task = this.executeRefresh(serverId, normalizedUrl, authOwnerKey).finally(() => {
             this.inflightRefresh.delete(key);
         });
         this.inflightRefresh.set(key, task);
@@ -390,17 +418,20 @@ export class McpOAuthManager {
 
     private async runProbe(
         server: Pick<McpServerConfig, 'id' | 'transport' | 'url' | 'headers'>,
-        projectId?: string
+        projectId?: string,
+        authOwnerKey = 'owner'
     ): Promise<McpServerAuthState> {
         const serverUrl = normalizeMcpUrl(server.url!);
         const now = Date.now();
-        const existing = this.store.get(server.id, serverUrl);
-        let token = existing?.tokens?.accessToken ? await this.getAccessToken(server.id, serverUrl) : undefined;
+        const existing = this.store.get(server.id, serverUrl, authOwnerKey);
+        let token = existing?.tokens?.accessToken
+            ? await this.getAccessToken(server.id, serverUrl, authOwnerKey)
+            : undefined;
 
         try {
             let response = await this.sendInitialize(serverUrl, server.headers, token);
             if (response.status === 401 && token) {
-                const refreshed = await this.refreshAccessToken(server.id, serverUrl, token);
+                const refreshed = await this.refreshAccessToken(server.id, serverUrl, token, authOwnerKey);
                 if (refreshed) {
                     await response.body?.cancel().catch(() => undefined);
                     token = refreshed;
@@ -425,18 +456,23 @@ export class McpOAuthManager {
                     detail: 'Sign in required',
                     checkedAt: now,
                 };
-                this.store.setEntry(server.id, serverUrl, {
-                    status: 'unauthorized',
-                    detail: state.detail,
-                    checkedAt: now,
-                    ...(resourceMetadataUrl && { resourceMetadataUrl: resourceMetadataUrl.toString() }),
-                    ...(info?.authorizationServerUrl && { authorizationServerUrl: info.authorizationServerUrl }),
-                    ...(info?.resourceMetadata?.resource && { resource: info.resourceMetadata.resource }),
-                    ...((scope ?? info?.resourceMetadata?.scopes_supported?.join(' ')) && {
-                        scope: scope ?? info?.resourceMetadata?.scopes_supported?.join(' '),
-                    }),
-                    ...(existing?.client && { client: existing.client }),
-                });
+                this.store.setEntry(
+                    server.id,
+                    serverUrl,
+                    {
+                        status: 'unauthorized',
+                        detail: state.detail,
+                        checkedAt: now,
+                        ...(resourceMetadataUrl && { resourceMetadataUrl: resourceMetadataUrl.toString() }),
+                        ...(info?.authorizationServerUrl && { authorizationServerUrl: info.authorizationServerUrl }),
+                        ...(info?.resourceMetadata?.resource && { resource: info.resourceMetadata.resource }),
+                        ...((scope ?? info?.resourceMetadata?.scopes_supported?.join(' ')) && {
+                            scope: scope ?? info?.resourceMetadata?.scopes_supported?.join(' '),
+                        }),
+                        ...(existing?.client && { client: existing.client }),
+                    },
+                    authOwnerKey
+                );
                 this.onAuthChanged?.(server.id, projectId);
                 return state;
             }
@@ -444,8 +480,12 @@ export class McpOAuthManager {
             if (response.ok) {
                 if (token) {
                     const state: McpServerAuthState = { status: 'authorized', checkedAt: now };
-                    this.store.updateEntry(server.id, serverUrl, entry =>
-                        entry ? { ...entry, status: 'authorized', detail: undefined, checkedAt: now } : undefined
+                    this.store.updateEntry(
+                        server.id,
+                        serverUrl,
+                        entry =>
+                            entry ? { ...entry, status: 'authorized', detail: undefined, checkedAt: now } : undefined,
+                        authOwnerKey
                     );
                     this.onAuthChanged?.(server.id, projectId);
                     return state;
@@ -463,57 +503,76 @@ export class McpOAuthManager {
                         detail: 'Sign in required',
                         checkedAt: now,
                     };
-                    this.store.setEntry(server.id, serverUrl, {
-                        status: 'unauthorized',
-                        detail: state.detail,
-                        checkedAt: now,
-                        authorizationServerUrl: resourceMeta.authorization_servers[0],
-                        ...(resourceMeta.resource && { resource: resourceMeta.resource }),
-                        ...(resourceMeta.scopes_supported?.length && {
-                            scope: resourceMeta.scopes_supported.join(' '),
-                        }),
-                        ...(existing?.client && { client: existing.client }),
-                    });
+                    this.store.setEntry(
+                        server.id,
+                        serverUrl,
+                        {
+                            status: 'unauthorized',
+                            detail: state.detail,
+                            checkedAt: now,
+                            authorizationServerUrl: resourceMeta.authorization_servers[0],
+                            ...(resourceMeta.resource && { resource: resourceMeta.resource }),
+                            ...(resourceMeta.scopes_supported?.length && {
+                                scope: resourceMeta.scopes_supported.join(' '),
+                            }),
+                            ...(existing?.client && { client: existing.client }),
+                        },
+                        authOwnerKey
+                    );
                     this.onAuthChanged?.(server.id, projectId);
                     return state;
                 }
 
                 // Persist `'none'` so `catalog()`'s `autoProbe` does not re-probe open servers in a loop.
-                this.store.setEntry(server.id, serverUrl, { status: 'none', checkedAt: now });
+                this.store.setEntry(server.id, serverUrl, { status: 'none', checkedAt: now }, authOwnerKey);
                 this.onAuthChanged?.(server.id, projectId);
                 return { status: 'none', checkedAt: now };
             }
 
             const detail = `Server returned HTTP ${response.status}`;
             const state: McpServerAuthState = { status: 'error', detail, checkedAt: now };
-            this.store.updateEntry(server.id, serverUrl, entry => ({
-                ...entry,
-                url: serverUrl,
-                status: 'error',
-                detail,
-                checkedAt: now,
-            }));
+            this.store.updateEntry(
+                server.id,
+                serverUrl,
+                entry => ({
+                    ...entry,
+                    url: serverUrl,
+                    status: 'error',
+                    detail,
+                    checkedAt: now,
+                }),
+                authOwnerKey
+            );
             this.onAuthChanged?.(server.id, projectId);
             return state;
         } catch (error) {
             const detail = cleanSingleLineError(error, 'Could not reach the MCP server');
             const state: McpServerAuthState = { status: 'error', detail, checkedAt: now };
-            this.store.updateEntry(server.id, serverUrl, entry => ({
-                ...entry,
-                url: serverUrl,
-                status: 'error',
-                detail,
-                checkedAt: now,
-            }));
+            this.store.updateEntry(
+                server.id,
+                serverUrl,
+                entry => ({
+                    ...entry,
+                    url: serverUrl,
+                    status: 'error',
+                    detail,
+                    checkedAt: now,
+                }),
+                authOwnerKey
+            );
             this.onAuthChanged?.(server.id, projectId);
             return state;
         }
     }
 
-    private async executeRefresh(serverId: string, normalizedUrl: string): Promise<string | undefined> {
-        const entry = this.store.get(serverId, normalizedUrl);
+    private async executeRefresh(
+        serverId: string,
+        normalizedUrl: string,
+        authOwnerKey: string
+    ): Promise<string | undefined> {
+        const entry = this.store.get(serverId, normalizedUrl, authOwnerKey);
         if (!entry?.tokens?.refreshToken || !entry.client || !entry.authorizationServerUrl) {
-            this.markExpired(serverId, normalizedUrl, entry);
+            this.markExpired(serverId, normalizedUrl, entry, authOwnerKey);
             return undefined;
         }
 
@@ -539,41 +598,56 @@ export class McpOAuthManager {
             });
 
             const now = Date.now();
-            this.store.setEntry(serverId, normalizedUrl, {
-                ...entry,
-                status: 'authorized',
-                detail: undefined,
-                checkedAt: now,
-                tokens: {
-                    accessToken: refreshed.access_token,
-                    refreshToken: refreshed.refresh_token ?? entry.tokens.refreshToken,
-                    tokenType: refreshed.token_type || entry.tokens.tokenType || 'Bearer',
-                    ...(typeof refreshed.expires_in === 'number' && {
-                        expiresAt: now + refreshed.expires_in * 1000,
-                    }),
-                    ...(refreshed.scope && { scope: refreshed.scope }),
-                    ...(entry.tokens.issuer && { issuer: entry.tokens.issuer }),
+            this.store.setEntry(
+                serverId,
+                normalizedUrl,
+                {
+                    ...entry,
+                    status: 'authorized',
+                    detail: undefined,
+                    checkedAt: now,
+                    tokens: {
+                        accessToken: refreshed.access_token,
+                        refreshToken: refreshed.refresh_token ?? entry.tokens.refreshToken,
+                        tokenType: refreshed.token_type || entry.tokens.tokenType || 'Bearer',
+                        ...(typeof refreshed.expires_in === 'number' && {
+                            expiresAt: now + refreshed.expires_in * 1000,
+                        }),
+                        ...(refreshed.scope && { scope: refreshed.scope }),
+                        ...(entry.tokens.issuer && { issuer: entry.tokens.issuer }),
+                    },
                 },
-            });
+                authOwnerKey
+            );
             return refreshed.access_token;
         } catch {
-            this.markExpired(serverId, normalizedUrl, entry);
+            this.markExpired(serverId, normalizedUrl, entry, authOwnerKey);
             return undefined;
         }
     }
 
-    private markExpired(serverId: string, normalizedUrl: string, existing: StoredMcpAuth | undefined): void {
+    private markExpired(
+        serverId: string,
+        normalizedUrl: string,
+        existing: StoredMcpAuth | undefined,
+        authOwnerKey: string
+    ): void {
         if (!existing) return;
-        this.store.setEntry(serverId, normalizedUrl, {
-            status: 'unauthorized',
-            detail: 'Authorization expired; sign in again',
-            checkedAt: Date.now(),
-            ...(existing.resourceMetadataUrl && { resourceMetadataUrl: existing.resourceMetadataUrl }),
-            ...(existing.authorizationServerUrl && { authorizationServerUrl: existing.authorizationServerUrl }),
-            ...(existing.resource && { resource: existing.resource }),
-            ...(existing.scope && { scope: existing.scope }),
-            ...(existing.client && { client: existing.client }),
-        });
+        this.store.setEntry(
+            serverId,
+            normalizedUrl,
+            {
+                status: 'unauthorized',
+                detail: 'Authorization expired; sign in again',
+                checkedAt: Date.now(),
+                ...(existing.resourceMetadataUrl && { resourceMetadataUrl: existing.resourceMetadataUrl }),
+                ...(existing.authorizationServerUrl && { authorizationServerUrl: existing.authorizationServerUrl }),
+                ...(existing.resource && { resource: existing.resource }),
+                ...(existing.scope && { scope: existing.scope }),
+                ...(existing.client && { client: existing.client }),
+            },
+            authOwnerKey
+        );
         this.onAuthChanged?.(serverId);
     }
 
@@ -593,8 +667,8 @@ export class McpOAuthManager {
         return {};
     }
 
-    private probeKey(serverId: string, serverUrl: string): string {
-        return `${serverId}:${normalizeMcpUrl(serverUrl)}`;
+    private probeKey(serverId: string, serverUrl: string, authOwnerKey: string): string {
+        return JSON.stringify([authOwnerKey, serverId, normalizeMcpUrl(serverUrl)]);
     }
 
     private async sendInitialize(

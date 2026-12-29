@@ -418,10 +418,19 @@ export class McpSettings {
     }
 
     /** Enabled Global servers merged with optional Space folder `.clowdy/.mcp.json` and Space UI servers. */
-    enabledForProject(projectId: string, folderServers: readonly McpServerConfig[] = []): McpServerConfig[] {
+    enabledForProject(
+        projectId: string,
+        folderServers: readonly McpServerConfig[] = [],
+        sharedServers: readonly McpServerConfig[] = [],
+        includeLocal = true
+    ): McpServerConfig[] {
         const data = this.read();
         const byName = new Map<string, McpServerConfig>();
-        for (const server of data.global) {
+        for (const server of includeLocal ? data.global : []) {
+            if (!server.enabled || server.name.toLowerCase() === RESERVED_MCP_SERVER_NAME) continue;
+            byName.set(server.name.toLowerCase(), server);
+        }
+        for (const server of sharedServers) {
             if (!server.enabled || server.name.toLowerCase() === RESERVED_MCP_SERVER_NAME) continue;
             byName.set(server.name.toLowerCase(), server);
         }
@@ -433,7 +442,7 @@ export class McpSettings {
             }
             byName.set(server.name.toLowerCase(), server);
         }
-        for (const server of data.projects[projectId] ?? []) {
+        for (const server of includeLocal ? (data.projects[projectId] ?? []) : []) {
             if (!server.enabled || server.name.toLowerCase() === RESERVED_MCP_SERVER_NAME) continue;
             byName.set(server.name.toLowerCase(), server);
         }

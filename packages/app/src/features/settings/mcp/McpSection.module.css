@@ -71,3 +71,13 @@
     flex-shrink: 0;
     border-radius: 20px;
 }
+
+.serverList {
+    --clowdy-listbox-item-padding: 0;
+    --clowdy-listbox-gap: 0;
+    --clowdy-listbox-item-radius: 0px;
+
+    & > [role='row'] + [role='row'] {
+        border-top: 1px solid var(--color-secondary-muted-border);
+    }
+}

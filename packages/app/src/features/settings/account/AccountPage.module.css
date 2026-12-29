@@ -122,6 +122,7 @@
 }
 
 .sessionBadge {
+    position: relative;
     display: grid;
     place-items: center;
     width: var(--spacing-36);
@@ -129,6 +130,20 @@
     border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     background-color: var(--color-secondary-muted-light);
+    color: var(--color-text);
+}
+
+.sessionOsBadge {
+    position: absolute;
+    right: -3px;
+    bottom: -3px;
+    display: grid;
+    place-items: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 50%;
+    background-color: var(--color-surface-float);
+    box-shadow: 0 0 0 1px var(--color-secondary-muted-border);
     color: var(--color-text);
 }
 

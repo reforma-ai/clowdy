@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 
@@ -84,6 +85,11 @@ export function normalizeMcpUrl(raw: string): string {
     }
 }
 
+function authKey(serverId: string, authOwnerKey: string): string {
+    if (authOwnerKey === 'owner') return serverId;
+    return `user:${createHash('sha256').update(authOwnerKey).digest('hex').slice(0, 24)}:${serverId}`;
+}
+
 /**
  * Persists per-server MCP OAuth probe results, dynamic client registrations, and tokens in `<configDir>/mcp-auth.json`,
  * sealing secrets with `SecretBox` (`<configDir>/mcp-auth.key`) so `.mcp.json` and repo `.clowdy/.mcp.json` files stay secret-free.
@@ -98,19 +104,19 @@ export class McpAuthStore {
         this.box = new SecretBox(join(configDir, 'mcp-auth.key'));
     }
 
-    get(serverId: string, url: string): StoredMcpAuth | undefined {
-        const entry = this.load()[serverId];
+    get(serverId: string, url: string, authOwnerKey = 'owner'): StoredMcpAuth | undefined {
+        const entry = this.load()[authKey(serverId, authOwnerKey)];
         if (!entry) return undefined;
         return entry.url === normalizeMcpUrl(url) ? entry : undefined;
     }
 
-    hasAuthorizedTokens(serverId: string, url: string): boolean {
-        const entry = this.get(serverId, url);
+    hasAuthorizedTokens(serverId: string, url: string, authOwnerKey = 'owner'): boolean {
+        const entry = this.get(serverId, url, authOwnerKey);
         return Boolean(entry?.tokens?.accessToken);
     }
 
-    authState(serverId: string, url: string): McpServerAuthState | undefined {
-        const entry = this.get(serverId, url);
+    authState(serverId: string, url: string, authOwnerKey = 'owner'): McpServerAuthState | undefined {
+        const entry = this.get(serverId, url, authOwnerKey);
         if (!entry) return undefined;
         if (entry.tokens?.accessToken) {
             return {
@@ -125,14 +131,15 @@ export class McpAuthStore {
         };
     }
 
-    setEntry(serverId: string, url: string, patch: Omit<StoredMcpAuth, 'url'>): StoredMcpAuth {
+    setEntry(serverId: string, url: string, patch: Omit<StoredMcpAuth, 'url'>, authOwnerKey = 'owner'): StoredMcpAuth {
         const map = this.load();
+        const key = authKey(serverId, authOwnerKey);
         const normalizedUrl = normalizeMcpUrl(url);
         const next: StoredMcpAuth = {
             ...patch,
             url: normalizedUrl,
         };
-        map[serverId] = next;
+        map[key] = next;
         this.save(map);
         return next;
     }
@@ -140,25 +147,28 @@ export class McpAuthStore {
     updateEntry(
         serverId: string,
         url: string,
-        updater: (existing: StoredMcpAuth | undefined) => StoredMcpAuth | undefined
+        updater: (existing: StoredMcpAuth | undefined) => StoredMcpAuth | undefined,
+        authOwnerKey = 'owner'
     ): StoredMcpAuth | undefined {
         const map = this.load();
+        const key = authKey(serverId, authOwnerKey);
         const normalizedUrl = normalizeMcpUrl(url);
-        const current = map[serverId]?.url === normalizedUrl ? map[serverId] : undefined;
+        const current = map[key]?.url === normalizedUrl ? map[key] : undefined;
         const next = updater(current);
         if (next) {
-            map[serverId] = { ...next, url: normalizedUrl };
+            map[key] = { ...next, url: normalizedUrl };
         } else {
-            delete map[serverId];
+            delete map[key];
         }
         this.save(map);
-        return map[serverId];
+        return map[key];
     }
 
-    delete(serverId: string): boolean {
+    delete(serverId: string, authOwnerKey = 'owner'): boolean {
         const map = this.load();
-        if (!(serverId in map)) return false;
-        delete map[serverId];
+        const key = authKey(serverId, authOwnerKey);
+        if (!(key in map)) return false;
+        delete map[key];
         this.save(map);
         return true;
     }

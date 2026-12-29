@@ -10,7 +10,6 @@ import { RootStore, RootStoreProvider } from '../../../stores';
 import { Backends } from '../../backends/backendsStore';
 import { CLOUD_IN, machine, mockBackends, mockDaemon, ok } from '../../backends/testing';
 import { buttonNamed, press, settle } from '../../remote/testing';
-import { named } from '../accessibleName';
 import { OrganizationDevices } from './OrganizationDevices';
 
 import type { BackendMachineView, BackendOrganizationMachineView, BackendResourceAccessInput } from '@clowdy/protocol';
@@ -93,17 +92,11 @@ afterEach(async () => {
     vi.restoreAllMocks();
 });
 describe('Organization devices', () => {
-    it('lets a member disable a shared device for their account without offering administration', async () => {
+    it('shows accessible shared devices to members without administration or account switches', async () => {
         await draw(false, [shared()]);
-        const toggle = named<HTMLInputElement>(container, 'input', m.org_devices_use())!;
-        expect(toggle.checked).toBe(true);
+        expect(container.textContent).toContain('Build server');
+        expect(container.querySelector('input[role="switch"]')).toBeNull();
         expect(buttonNamed(container, m.org_devices_access())).toBeUndefined();
-        await press(toggle);
-        await settle();
-        expect({
-            checked: toggle.checked,
-            enabled: backends.directories.get('cloud')?.machines[0]?.accountEnabled,
-        }).toEqual({ checked: false, enabled: false });
     });
     it('lets administrators manage attached devices without acquiring usage access', async () => {
         await draw(true, [shared(false)]);

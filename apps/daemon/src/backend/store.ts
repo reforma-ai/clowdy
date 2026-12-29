@@ -344,7 +344,8 @@ export class BackendStore {
             this.attachmentQuota,
             this.backendId,
             actor,
-            spaceId
+            spaceId,
+            this.resourceAccess
         );
         return async () => {
             if (attachmentIds.length) {
@@ -376,7 +377,8 @@ export class BackendStore {
             actor,
             teamId,
             spaceId,
-            changes
+            changes,
+            this.resourceAccess
         );
     }
 

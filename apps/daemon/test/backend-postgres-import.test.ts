@@ -188,7 +188,7 @@ postgres('PostgreSQL snapshot import', () => {
         ]);
     });
 
-    test('upgrades PostgreSQL v44 to v45 by backfilling Backlog first on existing Spaces without duplicating it', async () => {
+    test('upgrades PostgreSQL v45 to v46 by backfilling Backlog first on existing Spaces without duplicating it', async () => {
         await migratePostgres(sql);
         await sql`INSERT INTO teams (id, name) VALUES ('team', 'Team')`;
         await sql`INSERT INTO spaces (id, "teamId", name) VALUES ('space_legacy', 'team', 'Legacy'), ('space_backlog', 'team', 'Has Backlog'), ('space_empty', 'team', 'Uninitialized')`;
@@ -198,7 +198,7 @@ postgres('PostgreSQL snapshot import', () => {
             ('sts_leg_active', 'space_legacy', 'In progress', 'active', 1),
             ('sts_bac_backlog', 'space_backlog', 'Backlog', 'backlog', 0),
             ('sts_bac_todo', 'space_backlog', 'To do', 'todo', 1)`;
-        await sql`UPDATE clowdy_postgres_schema SET version=44`;
+        await sql`UPDATE clowdy_postgres_schema SET version=45`;
 
         await migratePostgres(sql);
         expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([

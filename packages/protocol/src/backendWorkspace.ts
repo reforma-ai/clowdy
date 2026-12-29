@@ -1462,7 +1462,6 @@ const OPERATION_SPECS = [
         method: 'GET',
         path: '/v1/mcp',
         query: { projectId: id },
-        ownerOnly: true,
     }),
     defineOp({
         operation: 'mcp-provider-config',
@@ -1479,7 +1478,6 @@ const OPERATION_SPECS = [
         operation: 'mcp-probe',
         method: 'POST',
         path: '/v1/mcp/probe',
-        ownerOnly: true,
         deadlineMs: SLOW_DEADLINE_MS,
         bodySchema: z.strictObject({
             id: z.string().min(1).max(200),
@@ -1490,7 +1488,6 @@ const OPERATION_SPECS = [
         operation: 'mcp-oauth-start',
         method: 'POST',
         path: '/v1/mcp/oauth/start',
-        ownerOnly: true,
         deadlineMs: SLOW_DEADLINE_MS,
         bodySchema: z.strictObject({
             id: z.string().min(1).max(200),
@@ -1502,7 +1499,6 @@ const OPERATION_SPECS = [
         operation: 'mcp-oauth-finish',
         method: 'POST',
         path: '/v1/mcp/oauth/finish',
-        ownerOnly: true,
         deadlineMs: SLOW_DEADLINE_MS,
         bodySchema: z.strictObject({
             state: z.string().min(1).max(500),
@@ -1515,7 +1511,6 @@ const OPERATION_SPECS = [
         operation: 'mcp-oauth-sign-out',
         method: 'POST',
         path: '/v1/mcp/oauth/sign-out',
-        ownerOnly: true,
         bodySchema: z.strictObject({
             id: z.string().min(1).max(200),
             projectId: z.string().refine(id).optional(),
