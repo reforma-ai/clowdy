@@ -7,6 +7,7 @@ import { getLanguageFromPath } from '@clowdy/lib';
 import { lazy, Suspense, use, useContext } from 'react';
 import { useIsCodeFenceIncomplete } from 'streamdown';
 
+import { ChatDiagramStyleContext } from '../../../features/chats/diagramStylePreference';
 import { ClipboardChip } from '../ClipboardChip';
 import { chipLabelFromPath } from '../chipPath';
 import { isRunnableFence, isSameCode, parseCodeFenceInfo } from '../codeCitation';
@@ -39,6 +40,7 @@ type StreamdownCodeProps = Omit<ExtraProps, keyof ExtraProps> &
 /** Fenced code: a block with a language is highlighted as it is; one that names a file (` ```src/a.ts ` or ` ```12:20:src/a.ts `) gets the file's chip over it and its line numbers; a command the agent marked (` ```bash run `) can be run. */
 export function StreamdownCodeBlock(props: ExtraProps) {
     const widgetStreaming = useContext(WidgetStreamingContext);
+    const chatLook = useContext(ChatDiagramStyleContext);
     const incomplete = useIsCodeFenceIncomplete();
     const {
         className,
@@ -62,7 +64,7 @@ export function StreamdownCodeBlock(props: ExtraProps) {
     if (language === 'mermaid' && !file) {
         return (
             <div data-streamdown="code-block">
-                <MermaidDiagram source={code}>
+                <MermaidDiagram source={code} chatLook={chatLook}>
                     <CodeHighlighter language="mermaid" code={code} />
                 </MermaidDiagram>
             </div>
