@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-30
 
+- Clowdy for Android can check for a newer APK in Settings, verify the download and open Android's installer to update a sideloaded copy (awaiting integration and the first signed mobile release).
 - The desktop release workflow can also publish a signed Android APK to the same GitHub Release and upload the matching iPhone and iPad build to TestFlight (awaiting integration and mobile signing setup).
 - Run a command an agent suggests with one click: the play button on its block opens the Terminal tab in the chat's folder or worktree and runs it there. The terminal stays open, and the next command runs in it too. The agent decides which commands get the button (awaiting integration).
 - See what changed right in the pull request: when an agent already has screenshots of an interface change, it puts them in the description on GitHub. It needs GitHub CLI 2.99 or newer (awaiting integration).

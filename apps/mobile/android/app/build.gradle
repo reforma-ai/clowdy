@@ -3,6 +3,7 @@ apply plugin: 'com.android.application'
 def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
 def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
 def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
+def sideloadUpdates = providers.gradleProperty('clowdySideloadUpdates').getOrElse('false').toBoolean()
 
 android {
     namespace = "app.clowdy.mobile"
@@ -28,6 +29,9 @@ android {
             minifyEnabled true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
         }
+    }
+    if (sideloadUpdates) {
+        sourceSets.release.manifest.srcFile 'src/sideload/AndroidManifest.xml'
     }
 }
 

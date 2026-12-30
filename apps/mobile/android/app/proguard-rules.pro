@@ -4,3 +4,4 @@
     @com.getcapacitor.PluginMethod <methods>;
 }
 -keep class app.clowdy.mobile.ClowdyNativePlugin { *; }
+-keep class app.clowdy.mobile.ClowdyUpdatesPlugin { *; }

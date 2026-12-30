@@ -19,6 +19,10 @@ Use the same private Android signing key for every release so an installed APK c
 
 Set `CLOWDY_ANDROID_RELEASE` to `true`. The workflow aligns, signs and verifies the APK before the release can be published. The Android update number comes from the workflow run number. Download the APK from the published release to install or update on Android.
 
+The APK from this workflow can check for updates in **Settings → About**. The release includes `Clowdy-android.json`, which gives the app the Android version code, size and checksum of the signed APK. When an update is available, Clowdy downloads and verifies it, then opens Android's installer for confirmation. If Android asks to allow installs from Clowdy, enable that permission and return to tap **Update** again. A release without Android assets offers no APK update.
+
+Anyone upgrading from an APK built before in-app updates must first install a newer signed APK from GitHub. Android requires the installed app and its update to use the same signing key. The workflow enables this feature only for the APK it publishes directly; normal local Android builds omit the install permission.
+
 ### iPhone and iPad
 
 Register the explicit `app.clowdy.mobile` App ID on the Apple Developer team and create an iOS app record for that ID in App Store Connect. Create an Apple Distribution certificate and an App Store Connect provisioning profile for that app and certificate. Export the certificate and private key together as a password-protected `.p12`.

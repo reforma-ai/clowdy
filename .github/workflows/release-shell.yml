@@ -304,7 +304,9 @@ jobs:
                   ./clowdy mobile sync android
             - name: Build the Android APK
               working-directory: apps/mobile/android
-              run: ./gradlew --no-daemon :app:assembleRelease -PclowdyVersion="$VERSION" -PclowdyVersionCode="$GITHUB_RUN_NUMBER"
+              run: >-
+                  ./gradlew --no-daemon :app:assembleRelease -PclowdySideloadUpdates=true
+                  -PclowdyVersion="$VERSION" -PclowdyVersionCode="$GITHUB_RUN_NUMBER"
             - name: Sign and verify the Android APK
               shell: bash
               working-directory: apps/mobile/android
