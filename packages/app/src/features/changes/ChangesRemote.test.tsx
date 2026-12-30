@@ -34,6 +34,7 @@ import { remoteActionsOf } from './RemoteActions';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type {
+    ChatCiRun,
     GitBranchMergeResult,
     GitPullRequestInfo,
     GitPullRequestSummary,
@@ -2788,6 +2789,57 @@ describe('Pull request actions in Sync', () => {
         expect(row(125)).toBeNull();
         expect(row(124)).toBeNull();
         expect(archive).not.toHaveBeenCalled();
+    });
+
+    it('keeps a merged PR out of the archive while the chat shows its CI', async () => {
+        await start({
+            chatId: 'c-9',
+            tweak: data => {
+                data.branchPullRequests = {
+                    [CAR_RENTAL]: {
+                        [historyBranch]: [
+                            historyPr(128, 'open', 'Charge a weekend surcharge'),
+                            historyPr(125, 'merged', 'Release booking form'),
+                            historyPr(124, 'merged', 'Try a new booking flow'),
+                        ],
+                    },
+                };
+            },
+        });
+        const active = () =>
+            [...container.querySelectorAll('[aria-label="PRs"] [role="row"]')].map(
+                row => row.getAttribute('aria-label')?.match(/^Open PR (\d+)/)?.[1]
+            );
+        expect(active()).toEqual(['128']);
+
+        const ci: ChatCiRun = {
+            id: 'cci_merge',
+            projectId: FIXTURE_PROJECT_ID,
+            chatId: 'c-9',
+            kind: 'checks',
+            url: historyPr(125, 'merged', '').url,
+            title: '#125 Release booking form',
+            state: 'running',
+            startedAt: Date.now(),
+            jobs: [],
+            afterMerge: true,
+        };
+        const read = vi.spyOn(transport, 'getChatCi').mockResolvedValue({ runs: [ci] });
+        const changed = () =>
+            act(() =>
+                runInAction(() => {
+                    const { chatCiRevisions } = store.selectedProject!;
+                    chatCiRevisions.set('c-9', (chatCiRevisions.get('c-9') ?? 0) + 1);
+                })
+            );
+        changed();
+        await settle();
+        expect(active()).toEqual(['128', '125']);
+
+        read.mockResolvedValue({ runs: [] });
+        changed();
+        await settle();
+        expect(active()).toEqual(['128']);
     });
 
     it('shows only the latest merged PR without an open PR, ignoring earlier manual archive marks', async () => {
