@@ -13,6 +13,16 @@ Respect the chat's Delivery policy first:
 
 Some repositories are reached through the Clowdy GitHub App. Type plain `git push`, `git pull` and `git fetch` there too: Clowdy runs them, for the current branch and `origin` only, and says so when it refuses another form. `gh` has no access to them, so open the pull request with `clowdy git pr-create --title "<title>" --body-file -` (add `--base <branch>` or `--draft` when needed) after pushing. It prints the address and links it to the chat. Everywhere else use `gh` or `glab`.
 
+## Screenshots in a pull request
+
+When a pull request on GitHub changes what users see and you already have screenshots from checking it, put them in its description. Do not start the app or take screenshots only for this.
+
+1. **Choose:** one to four images that show the result, or a before and after pair. Open each one first: it is published with the pull request, to everyone when the repository is public. Leave out an image that shows secrets, personal data, private chats or another project, and prefer fixture data.
+2. **Attach:** reference the local file in the body where it belongs, `![The clone dialog with the new default folder](/tmp/clone.png)`, and pass the same path: `gh pr create --title "<title>" --body-file pr.md --attach /tmp/clone.png` (repeat `--attach` for each file). `gh` uploads it and puts the address in place of the path. `gh pr edit <n> --attach '/tmp/clone.png#<alt text>'` adds one at the end of the existing description. When you rewrite a description, start from the current one and keep its image addresses.
+3. **Check:** when the command fails, see whether it printed an address before you try again: the pull request may exist with only some of the images. Read the body back and make sure no local path is left in it.
+
+`--attach` needs `gh` 2.99 or newer, write access to the repository, and GitHub.com or GitHub Enterprise Cloud. Where it is missing or refused, and with `clowdy git pr-create`, open the pull request without images and say so in your report. Never commit screenshots to the repository or upload them to another site for this.
+
 ## Merging a pull request
 
 With `Merge when ready` on, Clowdy messages you when a linked pull request looks ready. It never merges the PR itself, so the merge and what follows are yours:
