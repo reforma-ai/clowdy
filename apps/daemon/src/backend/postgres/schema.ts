@@ -176,6 +176,24 @@ CREATE TABLE IF NOT EXISTS "user_machine_preferences" (
 CREATE INDEX IF NOT EXISTS "user_machine_preferences_machine" ON "user_machine_preferences"("machineId");
 `;
 
+const POSTGRES_USAGE_SCHEMA = `
+CREATE TABLE IF NOT EXISTS "usage_sources" (
+    "userId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "sourceId" TEXT COLLATE "C" NOT NULL,
+    "machineId" TEXT COLLATE "C" NOT NULL,
+    "startedAt" BIGINT NOT NULL,
+    PRIMARY KEY("userId", "sourceId")
+);
+CREATE TABLE IF NOT EXISTS "usage_periods" (
+    "userId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "sourceId" TEXT COLLATE "C" NOT NULL,
+    "period" TEXT COLLATE "C" NOT NULL,
+    "digest" TEXT COLLATE "C" NOT NULL,
+    "value" TEXT COLLATE "C" NOT NULL,
+    PRIMARY KEY("userId", "sourceId", "period")
+);
+`;
+
 const TASK_INDEX_SCHEMA = `
 CREATE INDEX IF NOT EXISTS "space_folders_space" ON "space_folders"("spaceId");
 CREATE INDEX IF NOT EXISTS "spaces_team" ON "spaces"("teamId");
@@ -947,11 +965,12 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_USER_MACHINE_PREFERENCES_SCHEMA);
     await sql.unsafe(POSTGRES_ORGANIZATION_ICON_SCHEMA);
     await sql.unsafe(POSTGRES_MCP_SCHEMA);
+    await sql.unsafe(POSTGRES_USAGE_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (46)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (47)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -1164,7 +1183,14 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=46;`);
                 current = '46';
             }
-            if (current !== '46') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '46') {
+                await tx.unsafe(POSTGRES_USAGE_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47));
+                    UPDATE "clowdy_postgres_schema" SET "version"=47;`);
+                current = '47';
+            }
+            if (current !== '47') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

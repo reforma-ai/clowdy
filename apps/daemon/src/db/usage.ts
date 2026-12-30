@@ -1,4 +1,5 @@
-import { sumUsage, USAGE_COUNTS } from '../domain/usage';
+import { sumUsage, todayIn, USAGE_COUNTS } from '../domain/usage';
+import { invalid } from '../errors';
 
 import type { Database } from 'bun:sqlite';
 import type { UsageQuery, UsageStatistics, UsageTotals } from '@clowdy/protocol';
@@ -85,8 +86,10 @@ export function usageSource(db: Database): Pick<UsageStatistics, 'sourceId' | 's
 }
 
 /** The usage of this device by calendar day, month, model and Space. */
-export function usageStatistics(db: Database, query: UsageQuery, now = Date.now()): UsageStatistics {
-    const { spaces, ...sums } = sumUsage(usageRows(db), query, ({ projectId }) => projectId, now);
+export function usageStatistics(db: Database, { days, timeZone }: UsageQuery, now = Date.now()): UsageStatistics {
+    const today = todayIn(timeZone, now);
+    if (!today) throw invalid(`Unknown time zone: ${timeZone}`);
+    const { spaces, ...sums } = sumUsage(usageRows(db), { today, days }, ({ projectId }) => projectId);
     const names = new Map(
         db
             .query<{ id: string; name: string }, []>('SELECT id, name FROM projects')

@@ -1,6 +1,4 @@
-import { invalid } from '../errors';
-
-import type { UsageModel, UsageQuery, UsageSums, UsageTotals } from '@clowdy/protocol';
+import type { UsageModel, UsageSums, UsageTotals } from '@clowdy/protocol';
 
 const DAY_MS = 86_400_000;
 
@@ -30,8 +28,8 @@ export function addUsage(total: Partial<UsageTotals>, part: Partial<UsageTotals>
     for (const count of USAGE_COUNTS) total[count] = (total[count] ?? 0) + (part[count] ?? 0);
 }
 
-/** Today in the time zone, `2026-12-30`. */
-function todayIn(timeZone: string, now: number): string {
+/** Today in the time zone, `2026-12-30`. Nothing for a time zone this computer does not know. */
+export function todayIn(timeZone: string, now = Date.now()): string | undefined {
     try {
         const format = new Intl.DateTimeFormat('en-US', {
             timeZone,
@@ -42,18 +40,16 @@ function todayIn(timeZone: string, now: number): string {
         const parts = Object.fromEntries(format.formatToParts(now).map(({ type, value }) => [type, value]));
         return `${parts.year}-${parts.month}-${parts.day}`;
     } catch {
-        throw invalid(`Unknown time zone: ${timeZone}`);
+        return undefined;
     }
 }
 
-/** Adds the parts up by day, month, model and Space. `spaceOf` names the Space of a part. */
+/** Adds the parts up by day, month, model and Space, for the last `days` until `today` or for all time. `spaceOf` names the Space of a part. */
 export function sumUsage<Part extends UsagePart>(
     parts: readonly Part[],
-    { days, timeZone }: UsageQuery,
-    spaceOf: (part: Part) => string,
-    now = Date.now()
+    { today, days }: { today: string; days?: number },
+    spaceOf: (part: Part) => string
 ): Pick<UsageSums<unknown>, 'days' | 'months' | 'models'> & { spaces: Map<string, UsageTotals> } {
-    const today = todayIn(timeZone, now);
     const firstDay =
         days === undefined ? '' : new Date(Date.parse(today) - (days - 1) * DAY_MS).toISOString().slice(0, 10);
     const byDay = new Map<string, UsageTotals>();

@@ -13,6 +13,7 @@ import { SpaceSettingsPolicies } from './backend/worker/settings';
 import { WorkerSpaceEnsurer } from './backend/worker/spaceEnsure';
 import { WorkerSpaceFolders } from './backend/worker/spaceFolders';
 import { createWorkerTunnelHandler } from './backend/worker/tunnel';
+import { UsageSync } from './backend/worker/usageSync';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
 import { DesktopTabs, type DesktopTabsOptions } from './browser/desktop-tabs';
@@ -687,6 +688,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let info: DaemonInfo;
         let unsubscribePower: (() => void) | undefined;
         let unsubscribeLinks: (() => void) | undefined;
+        let usageSync: UsageSync | undefined;
         let usageFolding: ReturnType<typeof setInterval> | undefined;
         let stopping: Promise<void> | undefined;
         const worktreeCleanup = new WorktreeCleanup(services, options.worktreeCleanup || undefined);
@@ -723,6 +725,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // The same for the event log's: a sweep in progress ends between two chunks.
                 await eventLog.stop();
                 clearInterval(usageFolding);
+                usageSync?.stop();
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
                 await services.gitClone.stop();
@@ -841,7 +844,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 hostedBrowserTargets: hostedBrowserTargets !== undefined,
                 remoteBrowserControl: routedControllers !== undefined,
                 sshAgentRelay: sshAgents !== undefined,
-                onConnected: backendId => chatActivityRef?.syncBackend(backendId),
+                onConnected: backendId => {
+                    chatActivityRef?.syncBackend(backendId);
+                    void usageSync?.sync();
+                },
                 ops: defaultWorkerOps,
                 workspaceFetch: createWorkerTunnelHandler(
                     services,
@@ -876,6 +882,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             backendWorker = worker;
             archiveRetention.usePolicies(spacePolicies.policies);
             spacePolicies.start();
+            usageSync = new UsageSync(services.store, workerStore);
+            usageSync.start();
             chatActivity.start();
             worker.start();
         }
