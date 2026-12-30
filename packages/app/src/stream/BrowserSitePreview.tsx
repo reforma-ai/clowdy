@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ArrowUpRight, Globe } from '@clowdy/icons/14';
+import { openExternalUrl } from '@clowdy/lib/externalLink';
 import { use, useId } from 'react';
 
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
@@ -130,7 +131,7 @@ export function BrowserSitePreview({
             return;
         }
         if (!enabled) {
-            window.open(url, '_blank', 'noopener');
+            openExternalUrl(url, { features: 'noopener' });
             return;
         }
         const projectId = root.selectedProjectId;

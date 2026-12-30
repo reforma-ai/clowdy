@@ -1,5 +1,6 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { openExternalUrl } from '@clowdy/lib/externalLink';
 import { compareStructural, reaction } from 'mobx';
 import { useEffect } from 'react';
 
@@ -111,7 +112,7 @@ export function BrowserLinks() {
             // A link that was on its way when the browser was turned off goes to the system browser, as main now sends the rest.
             const projectId = root.selectedProjectId;
             if (!root.ui.hasPanelTab('browser') || !projectId) {
-                window.open(url, '_blank', 'noopener');
+                openExternalUrl(url, { features: 'noopener' });
                 return;
             }
             const binding = root.panelPlaceBinding(projectId);

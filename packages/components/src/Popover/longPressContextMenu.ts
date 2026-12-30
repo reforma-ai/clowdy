@@ -1,3 +1,5 @@
+import { triggerHaptic } from '@clowdy/lib/haptics';
+
 /** How long a touch is held still before it is a long press. */
 const LONG_PRESS_MS = 500;
 /** How far a held touch may drift, in px, before it is a drag or a scroll and not a long press. */
@@ -58,6 +60,7 @@ export function installLongPressContextMenu(doc: Document = document): () => voi
         // `dispatchEvent` is false when a handler prevented the default, which is what a handler that opens a menu does.
         if (target.dispatchEvent(menu)) return;
 
+        triggerHaptic('medium');
         swallowClick = true;
         firedAt = performance.now();
         target.dispatchEvent(

@@ -3,8 +3,10 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { GitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
+import { TransportError } from '../../daemon/transport';
+import { GitHubRepositoryAccess, useGitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
 import { GitHubAccessCard } from './GitHubAccessCard';
+import { GitHubModeMenu } from './GitHubModeMenu';
 
 import type { GitHubRepositoryAccess as Access } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
@@ -81,6 +83,23 @@ describe('GitHub access of a repository in the Changes tab', () => {
         expect(container.textContent).toBe('GitHub CLI is not installed');
         expect(mocks.access).toHaveBeenCalledTimes(1);
         expect(mocks.access).toHaveBeenCalledWith('space', place);
+    });
+
+    it('says nothing of the choice of access to a member of a shared device, which its owner makes', async () => {
+        mocks.access.mockRejectedValue(new TransportError('Only the machine owner can access this endpoint', 403));
+        await act(async () => root.render(<GitHubAccessCard facts={{ key } as PlaceFacts}>{gh}</GitHubAccessCard>));
+        expect(container.textContent).toBe('GitHub CLI is not installed');
+
+        function ModeMenu() {
+            const controller = useGitHubRepositoryAccess({
+                transport: transport as unknown as Transport,
+                projectId: 'space',
+                place,
+            });
+            return <GitHubModeMenu controller={controller} disabled={false} />;
+        }
+        await act(async () => root.render(<ModeMenu />));
+        expect(container.textContent).toBe('');
     });
 
     it('reports a refresh error for a native repository without offering the app, and recovers on Try again', async () => {

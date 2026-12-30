@@ -1,6 +1,8 @@
 import { backLayerCount, closeTopBackLayer, watchBackLayers } from '@clowdy/lib/backLayers';
 import { reaction } from 'mobx';
 
+import { registerNativeBackHandler } from '../platform/mobileHooks';
+
 import type { NavHistory } from '../stores';
 
 /** Where the browser's entry stands: how many steps back inside the app are under it. */
@@ -23,7 +25,7 @@ function depthOfEntry(): number {
  *
  * The browser gets one entry for each step there is to take, added while the press that made the step still counts: Chrome skips, on Back, an entry whose page went on by itself.
  * So the entries are not put back after each step, which would make the second Back in a row leave the app. A step that goes away by other means (a dialog closed by its
- * cross) takes its entry with it. Returns what unties the two.
+ * cross) takes its entry with it. The hardware Back button of a native shell takes the same steps (`dispatchNativeBack`). Returns what unties the two.
  */
 export function connectBrowserBack(
     history: Pick<NavHistory, 'back' | 'forward' | 'backSteps' | 'canGoForward'>
@@ -75,7 +77,17 @@ export function connectBrowserBack(
         settleSoon();
     };
 
+    /** Goes through the browser's entry when the step has one, so `onPopState` alone takes the step and none is taken twice. */
+    const onNativeBack = () => {
+        if (steps() === 0) return false;
+
+        if (depth > 0) window.history.back();
+        else if (!closeTopBackLayer()) history.back();
+        return true;
+    };
+
     window.addEventListener('popstate', onPopState);
+    const stopNativeBack = registerNativeBackHandler(onNativeBack);
     const stopLayers = watchBackLayers(settleSoon);
     const stopHistory = reaction(() => history.backSteps, settleSoon);
     settleSoon();
@@ -84,6 +96,7 @@ export function connectBrowserBack(
         clearTimeout(timer);
         clearTimeout(arrival);
         window.removeEventListener('popstate', onPopState);
+        stopNativeBack();
         stopLayers();
         stopHistory();
     };

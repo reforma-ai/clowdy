@@ -3,7 +3,7 @@ import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { enrolledDaemonId, LOCAL_DAEMON_ID, parseEnrolledDaemonId } from '../bridge/daemons';
 import { createUnavailableTransport } from './config';
-import { HttpTransport } from './httpTransport';
+import { HttpTransport, type HttpTransportOptions } from './httpTransport';
 
 import type { BackendWorkspaceBinding, BackendWorkspaceStatus } from '../bridge/backends';
 import type { DaemonSession } from '../stores/DaemonSession';
@@ -32,16 +32,22 @@ export interface DaemonRegistryOptions {
     createEnrolledTransport?: (binding: BackendWorkspaceBinding) => Transport;
 }
 
-/** The one way to a device through its backend, for the desktop app and the web: both must hear what the device can do. */
-export function enrolledTransport(binding: BackendWorkspaceBinding): Transport {
+/** The one way to a device through its backend, for the desktop app and the web: both must hear what the device can do. A native shell brings its own network. */
+export function enrolledTransport(
+    binding: BackendWorkspaceBinding,
+    overrides: Pick<HttpTransportOptions, 'fetch' | 'WebSocket'> = {}
+): Transport {
     return new HttpTransport({
         url: binding.url,
         token: binding.token,
         isLocal: false,
         workspaceOperations: binding.capabilities?.operations,
+        workspaceRevision: binding.capabilities?.revision,
         ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
         ...(binding.backendTunnel && { backendTunnel: true }),
         ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
+        ...(overrides.fetch && { fetch: overrides.fetch }),
+        ...(overrides.WebSocket && { WebSocket: overrides.WebSocket }),
     });
 }
 
@@ -223,6 +229,7 @@ export class DaemonRegistry {
                 url: binding.url,
                 token: binding.token,
                 workspaceOperations: binding.capabilities?.operations,
+                workspaceRevision: binding.capabilities?.revision,
                 ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
             });
         const entry: DaemonEntry = {

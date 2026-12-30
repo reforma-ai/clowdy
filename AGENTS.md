@@ -32,7 +32,8 @@ A feature works the same on this computer and on any other device: both are a co
 
 | Path | What |
 | --- | --- |
-| `apps/desktop` | Electron app: main, preload, and the React + Vite renderer. The only target (macOS, Windows). Read its `AGENTS.md` first. |
+| `apps/desktop` | Electron app for macOS and Windows: main, preload, and the React + Vite renderer. Read its `AGENTS.md` first. |
+| `apps/mobile` | Capacitor app for iPhone, iPad and Android, bundling `@clowdy/app` with explicit native transport and secure credential storage. Native projects live under `ios/` and `android/`. |
 | `apps/web` | The web pages the collaboration backend serves, built into the Linux server package (`apps/daemon/server/README.md`, Web pages). Browser only: no Electron, no Node. |
 | `packages/components` | Design system components (React Aria based). Read its `AGENTS.md` before writing UI. |
 | `packages/styles` | Design tokens, reset, fonts, UnoCSS config. |

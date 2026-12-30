@@ -19,6 +19,8 @@
             "!!apps/desktop/runtime",
             "!!apps/desktop/release",
             "!!apps/desktop/.ota-local",
+            "!!apps/mobile/ios",
+            "!!apps/mobile/android",
             "!!.briefback",
             "!!.claude",
             "!!.codegraph"

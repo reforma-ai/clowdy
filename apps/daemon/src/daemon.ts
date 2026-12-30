@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
-import { actingFor, getChatOwner, isOwnersWork } from './actor';
+import { actingFor, actingMember, actorChatOwner, getChatOwner, getRunOwner, isOwnersWork } from './actor';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
@@ -24,10 +24,11 @@ import { HostedBrowserTargets } from './browser/hostedTargets';
 import { RemoteBrowserTurns } from './browser/remoteBrowserTurns';
 import { RoutedBrowserControllers } from './browser/routedControllers';
 import { HostedBrowserSetupService } from './browser/setup';
-import { installShimOrWarn } from './cli/shim';
+import { installShimOrWarn, writeAppRepositories } from './cli/shim';
 import { getChat } from './db/chats';
 import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
+import { readMemberProfile } from './db/memberProfiles';
 import { getPersonalProject, listProjects } from './db/projects';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
 import { ensurePersonalProject } from './domain/projects';
@@ -37,6 +38,7 @@ import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
 import { FsService } from './fs/service';
+import { AgentGit } from './git/agentGit';
 import { GitBranchMerge } from './git/branchMerge';
 import { CiReader } from './git/ciRuns';
 import { GitClone } from './git/clone';
@@ -46,6 +48,7 @@ import { CreatePullRequests } from './git/createPullRequest';
 import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
 import { GitInit } from './git/init';
+import { memberGitEnv } from './git/memberIdentity';
 import { CommitMessages } from './git/message';
 import { CreatePullRequests as NativeCreatePullRequests } from './git/nativeCreatePullRequest';
 import { GitPublish as NativeGitPublish } from './git/nativePublish';
@@ -110,6 +113,7 @@ import { type Delay, WorkflowService } from './workflows/service';
 import { WorkflowWorkers } from './workflows/workers';
 
 import type { DaemonInfo } from '@clowdy/protocol';
+import type { ChatOwner } from './actor';
 import type { BackendWorkerOptions } from './backend/worker/worker';
 import type { HostedAdmissionRuntime } from './browser/hostedAdmission';
 import type { Services } from './commands';
@@ -168,6 +172,8 @@ export interface DaemonOptions {
     sshKey?: SshKeyService;
     /** Replaces the GitHub App connection; tests use it to put a mocked GitHub and a store of their own in the place of the real ones. */
     githubApp?: GitHubAppAuth;
+    /** Stands in for `https://github.com` in the Git transport of the GitHub App; tests use a local smart-HTTP server. */
+    githubGitServer?: string;
     /** Replaces the environment of the git writes and its search for the signing agent; tests use it to put an `ssh` and a shell of their own in the place of the person's. */
     gitEnvironment?: WriteEnvironment;
     /** Replaces the runner of the agents' no-tools runs (commit messages); tests use it to give a run a limit of its own. */
@@ -271,18 +277,26 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             options.githubApp ?? new GitHubAppAuth({ store: createAppTokenStore(join(config.dataDir, 'github-app')) });
         const githubApi = new GitHubApi({ tokens: githubApp, timeoutMs: 5_000 });
         // Native Git is the default; App transport requires an explicit repository preference.
-        const githubModes = new GitHubRepositoryModes(store.db);
+        const githubModes = new GitHubRepositoryModes(
+            store.db,
+            repositories => shim && writeAppRepositories(shim, repositories)
+        );
+        if (shim) writeAppRepositories(shim, githubModes.appRepositories());
         const gitNetwork = new GitHubGitTransport({
             modes: githubModes,
             tokens: githubApp,
             directory: join(config.dataDir, 'github-git'),
+            server: options.githubGitServer,
         });
         const gitAppNetwork = new GitHubGitTransport({
             modes: { read: () => 'app', write: () => {} },
             tokens: githubApp,
             directory: join(config.dataDir, 'github-git'),
+            server: options.githubGitServer,
         });
         let gitRemote: GitRemote | undefined;
+        let agentGit: AgentGit | undefined;
+        let createPullRequests: CreatePullRequests | undefined;
         let ciRuns: CiRuns | undefined;
         let browserAdmission = options.browserAdmission;
         const sshAgents: SshAgents | undefined =
@@ -300,12 +314,17 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // A member's commit or push does not get to ask the owner's desktop either.
                 shared: () => (isOwnersWork() ? sshAgents?.socketFor({ kind: 'git' }) : undefined),
             });
+        /** Commits made for a member carry the member's name, whichever way they are made. */
+        const gitEnvOf = (member: ChatOwner | undefined) =>
+            member ? memberGitEnv(readMemberProfile(store.db, member)) : {};
+        gitEnvironment.identity ??= () => gitEnvOf(actingMember());
         const driver = new RunDriver({
             // A member's chat on a shared machine does not get to ask the owner's desktop.
-            environment: run =>
-                run.chatId && !getChatOwner(store.db, run.chatId)
-                    ? (sshAgents?.env({ kind: 'chat', id: run.chatId }) ?? {})
-                    : {},
+            environment: run => {
+                const member = run.chatId ? getChatOwner(store.db, run.chatId) : getRunOwner(store.db, run.id);
+                if (member) return gitEnvOf(member);
+                return (run.chatId && sshAgents?.env({ kind: 'chat', id: run.chatId })) || {};
+            },
             beforeLaunch: runId => hostedExecutions.begin(runId),
             store,
             gitNetwork,
@@ -327,6 +346,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                                 : undefined),
                         gitNetwork,
                         gitRemote,
+                        agentGit,
+                        pullRequests: createPullRequests,
                         ciRuns,
                         mcp,
                         runs,
@@ -383,7 +404,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             options.terminals ??
             new TerminalService({
                 logsDir: join(config.dataDir, 'terminals'),
-                envOf: (id, actor) => (actor.owner ? (sshAgents?.env({ kind: 'terminal', id }) ?? {}) : {}),
+                envOf: (id, actor) =>
+                    actor.owner ? (sshAgents?.env({ kind: 'terminal', id }) ?? {}) : gitEnvOf(actorChatOwner(actor)),
                 onRemoved: id => sshAgents?.forget({ kind: 'terminal', id }),
             });
         // What an install runs in: a terminal of the personal space, which the person watches.
@@ -513,6 +535,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             }
         };
         gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork, gitLabHosts });
+        agentGit = new AgentGit({
+            network: gitNetwork,
+            modes: githubModes,
+            remote: gitRemote,
+            forget: place => pullRequests.forget(place),
+        });
         const gitPublish = new NativeGitPublish({
             store,
             pullRequests: nativePullRequests,
@@ -540,6 +568,27 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             store,
             () => services,
             options.archiveRetention === false ? undefined : options.archiveRetention
+        );
+        createPullRequests = new CreatePullRequests(
+            agents,
+            providers,
+            new PullRequestDescriptions({
+                target: id => agents.probeTarget(id),
+                providers: agents.providerDeclarations(),
+            }),
+            githubApp,
+            {
+                useApp,
+                native: new NativeCreatePullRequests(
+                    agents,
+                    providers,
+                    new PullRequestDescriptions({
+                        target: id => agents.probeTarget(id),
+                        providers: agents.providerDeclarations(),
+                    }),
+                    { hosts: gitLabHosts, glab }
+                ),
+            }
         );
         const services: Services = {
             browser,
@@ -581,27 +630,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             terminals,
             servers: new ServerService({ ...options.servers, store, terminals }),
             pullRequests,
-            createPullRequests: new CreatePullRequests(
-                agents,
-                providers,
-                new PullRequestDescriptions({
-                    target: id => agents.probeTarget(id),
-                    providers: agents.providerDeclarations(),
-                }),
-                githubApp,
-                {
-                    useApp,
-                    native: new NativeCreatePullRequests(
-                        agents,
-                        providers,
-                        new PullRequestDescriptions({
-                            target: id => agents.probeTarget(id),
-                            providers: agents.providerDeclarations(),
-                        }),
-                        { hosts: gitLabHosts, glab }
-                    ),
-                }
-            ),
+            createPullRequests,
+            agentGit,
+            githubModes,
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
             gitRemote,
             gitClone: new GitClone({
@@ -627,7 +658,13 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             }),
             gitSwitch: new GitSwitch({ store, environment: gitEnvironment, network: gitNetwork }),
             gitDiscard: new GitDiscard({ store, environment: gitEnvironment }),
-            gitInit: new GitInit({ store }),
+            gitInit: new GitInit({
+                store,
+                person: () => {
+                    const member = actingMember();
+                    return member && readMemberProfile(store.db, member);
+                },
+            }),
             gitPublish,
             github,
             gitlab,

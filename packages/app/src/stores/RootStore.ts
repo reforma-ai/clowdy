@@ -416,6 +416,10 @@ export interface RootStoreOptions {
     cloudOnly?: boolean;
     /** With `cloudOnly`, the daemon of the computer the desktop app runs on, for what belongs to the app itself. A web page has none. */
     computer?: Transport;
+    /** The app signs in itself, behind its own gate. On by default except on a web page, whose server signs in; a mobile app is one that does it too. */
+    ownsSignIn?: boolean;
+    /** Work without an account is possible. On by default where the app has a computer to work on. */
+    canContinueLocally?: boolean;
     /** Browser session bridge (`/auth/*`) used by Settings > Account, Organization, and People in the web app. */
     webAuth?: WebAuthBridge;
 }
@@ -1811,6 +1815,8 @@ export class RootStore {
     readonly cloudOnly: boolean;
     /** The app runs in a browser: no windows, browser tabs, SSH or sign-in of its own. */
     readonly isWebPage: boolean;
+    readonly ownsSignIn: boolean;
+    readonly canContinueLocally: boolean;
     /** The daemon of this computer for what belongs to the app and not to work on the computer: its version, the built-in browser. */
     readonly computer: Transport;
     private allowLocalWorkspace: boolean;
@@ -1836,13 +1842,18 @@ export class RootStore {
             remoteDevicesPaused = false,
             cloudOnly = false,
             computer,
+            ownsSignIn,
+            canContinueLocally,
             webAuth,
         }: RootStoreOptions = {}
     ) {
         this.cloudOnly = cloudOnly;
         this.isWebPage = cloudOnly && !computer;
+        this.ownsSignIn = ownsSignIn ?? !this.isWebPage;
+        this.canContinueLocally = canContinueLocally ?? (!cloudOnly || Boolean(computer));
         this.computer = computer ?? transport;
-        this.allowLocalWorkspace = !cloudOnly && readStored(storage, CONTINUE_WITHOUT_ACCOUNT_KEY) === true;
+        this.allowLocalWorkspace =
+            !cloudOnly && this.canContinueLocally && readStored(storage, CONTINUE_WITHOUT_ACCOUNT_KEY) === true;
         this.remoteDevicesPaused = !cloudOnly && remoteDevicesPaused;
         this.#explicitWebAuth = webAuth;
         this.#backends = backends;
@@ -2662,7 +2673,7 @@ export class RootStore {
     }
 
     continueWithoutAccount(): void {
-        if (this.isWebPage) return;
+        if (!this.canContinueLocally) return;
         // A window without this computer has nothing to open: the choice is for the one that loads next.
         this.allowLocalWorkspace = !this.cloudOnly;
         writeStored(this.#storage, CONTINUE_WITHOUT_ACCOUNT_KEY, true);

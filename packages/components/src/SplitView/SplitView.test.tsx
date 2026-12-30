@@ -8,7 +8,8 @@ import { SplitView, type SplitViewColumn } from './SplitView';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // happy-dom has no layout: the view builds its columns once its box has a width, which it is told.
-vi.mock('./useBoxWidth', () => ({ useBoxWidth: () => [() => undefined, 900] }));
+let boxWidth = 900;
+vi.mock('./useBoxWidth', () => ({ useBoxWidth: () => [() => undefined, boxWidth] }));
 
 let container: HTMLDivElement;
 let root: Root;
@@ -81,6 +82,7 @@ const hover = (target: Element, type: 'pointerover' | 'pointerout', pointerType 
 
 beforeEach(() => {
     phone = false;
+    boxWidth = 900;
     vi.stubGlobal('matchMedia', () => ({
         get matches() {
             return phone;
@@ -252,5 +254,30 @@ describe('on a phone', () => {
 
         expect(isShown('Text')).toBe(true);
         expect(get('Tree')).toBeNull();
+    });
+});
+
+describe('in a narrow container on a wide screen', () => {
+    it('stacks below the combined minimum and preserves drafts when both columns fit again', async () => {
+        await draw({ sidebarMinWidth: 240 });
+        const draft = get('Draft') as HTMLInputElement;
+        const filter = get('Filter') as HTMLInputElement;
+        draft.value = 'Draft in progress';
+        filter.value = 'src';
+
+        boxWidth = 589;
+        await draw({ sidebarMinWidth: 240 });
+        expect([isShown('Text'), isShown('Tree')]).toEqual([true, false]);
+        expect(container.querySelector('[role="separator"]')).toBeNull();
+        await press(toggles()[0]!, 'touch');
+        expect([isShown('Text'), isShown('Tree')]).toEqual([false, true]);
+
+        boxWidth = 590;
+        await draw({ sidebarMinWidth: 240 });
+        expect([isShown('Text'), isShown('Tree')]).toEqual([true, true]);
+        expect(container.querySelector('[role="separator"]')).not.toBeNull();
+        expect([get('Draft'), get('Filter')]).toEqual([draft, filter]);
+        expect([draft.value, filter.value]).toEqual(['Draft in progress', 'src']);
+        expect(onOpen).not.toHaveBeenCalled();
     });
 });

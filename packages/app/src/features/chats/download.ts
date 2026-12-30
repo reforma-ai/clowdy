@@ -1,6 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 
+import { saveFile } from '../../platform/saveFile';
 import { transcriptFileName, turnsOf } from './transcript';
 
 import type { Chat, StreamItem } from '@clowdy/protocol';
@@ -95,8 +96,9 @@ export async function downloadChat(transport: Transport, chat: Chat): Promise<vo
     try {
         const items = await transport.getItems({ chatId: chat.id });
         const content = downloadTranscript(chat, items);
-        if (!window.desktop?.saveMarkdown) throw new Error('Save is unavailable');
-        await window.desktop.saveMarkdown(transcriptFileName(chat.title), content);
+        const name = transcriptFileName(chat.title);
+        if (window.desktop?.saveMarkdown) await window.desktop.saveMarkdown(name, content);
+        else await saveFile(name, new Blob([content], { type: 'text/markdown;charset=utf-8' }));
     } catch {
         toast.error({ message: m.desktop_couldn_t_download_chat() });
     }

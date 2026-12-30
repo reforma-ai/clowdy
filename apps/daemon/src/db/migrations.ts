@@ -1444,4 +1444,17 @@ export const MIGRATIONS: Migration[] = [
             )`);
         },
     },
+    {
+        version: 84,
+        up(db) {
+            // The name and email of the members of a shared device, for the commits made for them (`db/memberProfiles.ts`).
+            db.run(`CREATE TABLE member_profiles (
+                backend_id TEXT NOT NULL,
+                user_id TEXT NOT NULL,
+                name TEXT NOT NULL,
+                email TEXT NOT NULL,
+                PRIMARY KEY (backend_id, user_id)
+            )`);
+        },
+    },
 ];

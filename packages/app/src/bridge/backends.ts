@@ -99,6 +99,8 @@ export interface BackendSignInPending {
     url: string;
     /** `XXXX-XXXX`. */
     verificationCode: string;
+    /** The page that asks for the code, for the app to open when the person is ready. Absent when the browser was opened already. */
+    authorizeUrl?: string;
     /** True when the desktop is listening on a local loopback port, so the user does not need to copy the code. */
     loopback?: boolean;
     /** When the desktop stops waiting, by this computer's clock. */

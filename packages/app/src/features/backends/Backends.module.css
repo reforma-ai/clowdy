@@ -177,6 +177,40 @@
     letter-spacing: 0.08em;
 }
 
+.codeFirst {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-12);
+    width: 100%;
+}
+
+.cloudHero .codeFirst {
+    max-width: 26rem;
+}
+
+.codeFirstText {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: var(--spacing-8);
+    padding-block: var(--spacing-8);
+}
+
+.codeLarge {
+    @ruleset typography-text-code-sm;
+
+    font-size: var(--text-xl);
+    line-height: var(--leading-xl);
+    letter-spacing: 0.08em;
+    user-select: all;
+}
+
+.codeFirstActions {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: var(--spacing-12);
+}
+
 .waiting {
     display: flex;
     align-items: center;

@@ -8,6 +8,7 @@ import {
     hostedBrowserTargetReplySchema,
     INTERACTIVE_SOCKET_PATH,
     MAX_INTERACTIVE_TIMEOUT_MS,
+    memberRequestRevision,
     ROUTES,
     remoteBrowserTurnOf,
 } from '@clowdy/protocol';
@@ -16,7 +17,7 @@ import { type ChannelConfig, resolveChannelConfig } from './channelConfig';
 import { HostedBrowserSocket, type HostedBrowserStreamHandlers } from './hostedBrowserStream';
 import { HttpFileSystem } from './httpFileSystem';
 import { interactiveLane, isGitPlaceRead } from './interactiveRoutes';
-import { InteractiveSocket, type OpenSocket } from './interactiveSocket';
+import { InteractiveSocket, type OpenSocket, type SocketLike } from './interactiveSocket';
 import { type FetchRequest, scheduleMetadataReads } from './requestScheduler';
 import { readSse } from './sse';
 import { TerminalSocket } from './terminalStream';
@@ -167,6 +168,8 @@ import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 export interface HttpTransportOptions {
     channel?: ChannelConfig;
     workspaceOperations?: readonly string[];
+    /** The contract revision of the device behind the relay (`WorkspaceCapabilities.revision`). */
+    workspaceRevision?: number;
     /** True only when main's WorkspaceConnection supports HTTP turn pinning and `x-clowdy-turn-attempt`. */
     workspaceTurnPinning?: boolean;
     /** Base URL of the daemon, e.g. `http://127.0.0.1:4310`. */
@@ -178,8 +181,10 @@ export interface HttpTransportOptions {
     backendTunnel?: boolean;
     /** Optional single-flight bearer refresh when HTTP or WS auth fails with 401 (used by Web sessions). */
     refreshToken?: () => Promise<string | null>;
-    /** For tests. */
+    /** Sends every HTTP request, instead of the browser's. */
     fetch?: FetchRequest;
+    /** Opens every socket, instead of the browser's: the interactive ones, terminals, the hosted browser and file watches. */
+    WebSocket?: typeof WebSocket;
     /** For tests: how long a retry waits. */
     sleep?: (ms: number) => Promise<void>;
     /** For tests: opens the interactive sockets. */
@@ -444,9 +449,11 @@ export class HttpTransport implements Transport {
     #headers: Record<string, string>;
     #channel: ChannelConfig;
     #workspaceTurnPinning: boolean;
+    #workspaceRevision?: number;
     readonly #refreshToken?: () => Promise<string | null>;
     #inflightRefresh?: Promise<string | null>;
     readonly #fetch: FetchRequest;
+    readonly #WebSocket: typeof WebSocket | undefined;
     readonly #socketFetch: FetchRequest;
     readonly #sleep: (ms: number) => Promise<void>;
     readonly #bodyTrackers = new WeakMap<
@@ -475,18 +482,22 @@ export class HttpTransport implements Transport {
         token,
         channel,
         workspaceOperations,
+        workspaceRevision,
         workspaceTurnPinning = false,
         isLocal = true,
         backendTunnel = false,
         refreshToken,
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
-        openSocket,
+        WebSocket: Socket,
+        openSocket = Socket && ((url, protocols) => new Socket(url, protocols) as unknown as SocketLike),
     }: HttpTransportOptions) {
+        this.#WebSocket = Socket;
         this.#base = url.replace(/\/+$/, '');
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
         this.#workspaceTurnPinning = workspaceTurnPinning;
+        this.#workspaceRevision = workspaceRevision;
         this.#channel = resolveChannelConfig({ channel, isLocal, backendTunnel });
         if (workspaceOperations)
             this.#channel = {
@@ -755,8 +766,24 @@ export class HttpTransport implements Transport {
         } = {}
     ): Promise<T> {
         const answer = await this.#answer(method, path, options);
-        if (answer.status >= 400) throw refusalBody(answer.body, answer.status, path, this.isLocal);
+        if (answer.status >= 400) {
+            const refused = refusalBody(answer.body, answer.status, path, this.isLocal);
+            throw this.#isFromBeforeMembers(refused, method, path)
+                ? new TransportError(m.desktop_daemon_update_device_required(), refused.status, undefined, {
+                      reason: 'unsupported',
+                  })
+                : refused;
+        }
         return answer.body as T;
+    }
+
+    /** An older device says of what members may do since then that only its owner may. The relay says it better, but it does not see what goes over the socket. */
+    #isFromBeforeMembers({ status }: TransportError, method: InteractiveMethod, path: string): boolean {
+        return (
+            status === 403 &&
+            this.#workspaceRevision !== undefined &&
+            this.#workspaceRevision < memberRequestRevision(method, path)
+        );
     }
 
     /** The original response remains native; only the body consumption is observed. */
@@ -853,6 +880,7 @@ export class HttpTransport implements Transport {
         isLocal,
         backendTunnel,
         workspaceOperations,
+        workspaceRevision,
         workspaceTurnPinning,
     }: {
         url: string;
@@ -860,8 +888,10 @@ export class HttpTransport implements Transport {
         isLocal?: boolean;
         backendTunnel?: boolean;
         workspaceOperations?: readonly string[];
+        workspaceRevision?: number;
         workspaceTurnPinning?: boolean;
     }): void {
+        this.#workspaceRevision = workspaceRevision;
         this.#hostedGeneration++;
         for (const reference of this.#hosted) reference.deref()?.invalidate();
         this.#hosted.clear();
@@ -1604,6 +1634,7 @@ export class HttpTransport implements Transport {
             ...(this.#refreshSocketToken && { refreshToken: this.#refreshSocketToken }),
             target: () => ({ base: this.#base, headers: this.#headers }),
             fetch: this.#fetch,
+            ...(this.#WebSocket && { WebSocket: this.#WebSocket }),
             route: ROUTES.projectFs(projectId),
             folderId,
             ...(workspaceId !== undefined && { workspaceId }),
@@ -1810,6 +1841,7 @@ export class HttpTransport implements Transport {
         const stream = new HostedBrowserSocket({
             address: () => ({ url: this.#base.replace(/^http/, 'ws') + path, token: this.#token }),
             handlers,
+            ...(this.#WebSocket && { WebSocket: this.#WebSocket }),
             diagnose: async () => {
                 const response = await this.#socketFetch(this.#base + path, {
                     headers: this.#headers,
@@ -2095,6 +2127,7 @@ export class HttpTransport implements Transport {
             diagnose: this.#diagnose,
             ...(this.#refreshSocketToken && { refreshToken: this.#refreshSocketToken }),
             handlers,
+            ...(this.#WebSocket && { WebSocket: this.#WebSocket }),
             address: () => ({
                 url: `${this.#base.replace(/^http/, 'ws')}${ROUTES.terminalStream(terminalId)}`,
                 token: this.#token,

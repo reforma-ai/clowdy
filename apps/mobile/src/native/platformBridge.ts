@@ -1,0 +1,224 @@
+import { App } from '@capacitor/app';
+import { Browser } from '@capacitor/browser';
+import { Clipboard } from '@capacitor/clipboard';
+import { Capacitor, type PluginListenerHandle, SystemBars, SystemBarsStyle } from '@capacitor/core';
+import { Directory, Filesystem } from '@capacitor/filesystem';
+import { Haptics, ImpactStyle } from '@capacitor/haptics';
+import { LocalNotifications } from '@capacitor/local-notifications';
+import { Network } from '@capacitor/network';
+import { Share } from '@capacitor/share';
+import { SplashScreen } from '@capacitor/splash-screen';
+import { StatusBar, Style } from '@capacitor/status-bar';
+import { dispatchNativeBack, registerMobilePlatformHooks } from '@clowdy/app/platform/mobileHooks';
+import { onSystemBarThemeChange } from '@clowdy/app/theme';
+
+import { bytesToBase64 } from './base64';
+import { ClowdyNative, isNativeMobile } from './clowdyNative';
+import { mobileBackends } from './mobileBackends';
+
+import type { NotificationTarget } from '@clowdy/app/bridge/bridge';
+import type { RootStore } from '@clowdy/app/stores';
+
+const notificationListeners = new Set<(target: NotificationTarget) => void>();
+let pendingNotification: NotificationTarget | undefined;
+let activeRoot: RootStore | undefined;
+let notificationId = Math.floor(Date.now() % 2_000_000_000);
+
+export function onNotificationClick(listener: (target: NotificationTarget) => void): () => void {
+    notificationListeners.add(listener);
+    if (pendingNotification) {
+        const target = pendingNotification;
+        pendingNotification = undefined;
+        listener(target);
+    }
+    return () => void notificationListeners.delete(listener);
+}
+
+export function attachMobileRoot(root: RootStore): () => void {
+    activeRoot = root;
+    return () => {
+        if (activeRoot === root) activeRoot = undefined;
+    };
+}
+
+/** Native listeners and platform overrides are installed once, before React boots. */
+export function installPlatformBridge(): () => void {
+    let active = true;
+    let disposed = false;
+    const handles: PluginListenerHandle[] = [];
+    const stops: (() => void)[] = [];
+    const listen = (promise: Promise<PluginListenerHandle>) => {
+        void promise
+            .then(handle => {
+                if (disposed) void handle.remove();
+                else handles.push(handle);
+            })
+            .catch(() => undefined);
+    };
+    const native = isNativeMobile();
+    const shareCleanup = native
+        ? Filesystem.rmdir({ path: 'share', directory: Directory.Cache, recursive: true }).catch(() => undefined)
+        : Promise.resolve();
+    if (native) void ClowdyNative.wsCloseAll().catch(() => undefined);
+    stops.push(
+        registerMobilePlatformHooks({
+            previewFramePath: '/preview-frame.html',
+            ...(native && {
+                openExternalUrl: async (url: string) => {
+                    const target = new URL(url);
+                    if (target.protocol !== 'https:' && target.protocol !== 'http:')
+                        throw new TypeError('Unsupported URL');
+                    await Browser.open({ url });
+                },
+                writeClipboard: async (text: string) => {
+                    await Clipboard.write({ string: text });
+                },
+                triggerHaptic: (style: 'light' | 'medium') => {
+                    void Haptics.impact({ style: style === 'light' ? ImpactStyle.Light : ImpactStyle.Medium }).catch(
+                        () => undefined
+                    );
+                },
+                saveOrShareFile: async (file: { name: string; mediaType: string; bytes: Uint8Array }) => {
+                    // biome-ignore lint/suspicious/noControlCharactersInRegex: Native share filenames must not contain control characters
+                    const sanitized = file.name.replace(/[/\\\u0000-\u001f]/g, '_');
+                    const name = !sanitized || sanitized === '.' || sanitized === '..' ? 'download' : sanitized;
+                    await shareCleanup;
+                    const result = await Filesystem.writeFile({
+                        path: `share/${crypto.randomUUID()}/${name}`,
+                        directory: Directory.Cache,
+                        data: bytesToBase64(file.bytes),
+                        recursive: true,
+                    });
+                    try {
+                        await Share.share({ title: file.name, url: result.uri });
+                        return true;
+                    } catch (error) {
+                        if (/cancel(?:ed|led)?|dismiss/i.test(error instanceof Error ? error.message : String(error)))
+                            return false;
+                        throw error;
+                    }
+                },
+                notifyLocal: async (
+                    notification: Parameters<
+                        NonNullable<import('@clowdy/app/platform/mobileHooks').MobilePlatformHooks['notifyLocal']>
+                    >[0]
+                ) => {
+                    if (active) return false;
+                    try {
+                        const permission = await LocalNotifications.checkPermissions();
+                        if (active || permission.display !== 'granted') return false;
+                        await LocalNotifications.schedule({
+                            notifications: [
+                                {
+                                    id: notificationId++ % 2_147_483_647,
+                                    title: notification.title,
+                                    body: notification.body,
+                                    extra: {
+                                        projectId: notification.projectId,
+                                        chatId: notification.chatId,
+                                        daemonId: notification.daemonId,
+                                    },
+                                },
+                            ],
+                        });
+                        return true;
+                    } catch {
+                        return false;
+                    }
+                },
+            }),
+        })
+    );
+    if (native) {
+        let stateReceived = false;
+        listen(
+            App.addListener('appStateChange', ({ isActive }) => {
+                stateReceived = true;
+                active = isActive;
+                if (isActive) {
+                    activeRoot?.wake('resume');
+                    mobileBackends.wakeSignInPoll();
+                }
+            })
+        );
+        void App.getState()
+            .then(state => {
+                if (!stateReceived && !disposed) active = state.isActive;
+            })
+            .catch(() => undefined);
+        listen(Browser.addListener('browserFinished', () => mobileBackends.wakeSignInPoll()));
+        listen(
+            Network.addListener('networkStatusChange', ({ connected }) => {
+                if (connected) {
+                    activeRoot?.wake('online');
+                    mobileBackends.wakeSignInPoll();
+                }
+            })
+        );
+        if (Capacitor.getPlatform() === 'android') {
+            listen(
+                App.addListener('backButton', () => {
+                    if (!dispatchNativeBack()) void App.minimizeApp().catch(() => undefined);
+                })
+            );
+        }
+        listen(
+            LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
+                const extra: unknown = notification.extra;
+                if (!extra || typeof extra !== 'object') return;
+                const target = extra as Partial<NotificationTarget>;
+                if (typeof target.projectId !== 'string' || typeof target.chatId !== 'string') return;
+                const valid = {
+                    projectId: target.projectId,
+                    chatId: target.chatId,
+                    ...(typeof target.daemonId === 'string' && { daemonId: target.daemonId }),
+                };
+                if (!notificationListeners.size) pendingNotification = valid;
+                for (const listener of notificationListeners) listener(valid);
+            })
+        );
+        let bars = Promise.resolve();
+        stops.push(
+            onSystemBarThemeChange(theme => {
+                bars = bars.then(async () => {
+                    if (disposed) return;
+                    await SystemBars.setStyle({
+                        style: theme.dark ? SystemBarsStyle.Dark : SystemBarsStyle.Light,
+                    }).catch(() => undefined);
+                    await StatusBar.setStyle({ style: theme.dark ? Style.Dark : Style.Light }).catch(() => undefined);
+                    // iOS and Android edge-to-edge may not support a separate status bar background.
+                    await StatusBar.setBackgroundColor({ color: colorHex(theme.backgroundColor) }).catch(
+                        () => undefined
+                    );
+                });
+            })
+        );
+    }
+    return () => {
+        disposed = true;
+        for (const stop of stops) stop();
+        for (const handle of handles) void handle.remove();
+    };
+}
+
+/** StatusBar accepts hex while the theme publishes the browser's computed rgb color. */
+function colorHex(color: string): string {
+    if (/^#[\da-f]{6}$/i.test(color)) return color;
+    const channels = color
+        .match(/[\d.]+/g)
+        ?.slice(0, 3)
+        .map(Number);
+    if (!channels || channels.length !== 3) return '#242526';
+    return `#${channels
+        .map(value =>
+            Math.max(0, Math.min(255, Math.round(value)))
+                .toString(16)
+                .padStart(2, '0')
+        )
+        .join('')}`;
+}
+
+/** Called by the first committed React frame, after the shell is ready to paint. */
+export function hideLaunchSplash(): void {
+    if (isNativeMobile()) void SplashScreen.hide().catch(() => undefined);
+}

@@ -18,6 +18,7 @@ import { useEffect, useRef, useState } from 'react';
 
 import { useCommands } from '../../hotkeys';
 import { undoStack } from '../../hotkeys/undo';
+import { saveFile } from '../../platform/saveFile';
 import { useOptionalProjectState, useProjectState, useRootStore } from '../../stores';
 import { sendCommand } from './commands';
 import { InlineRetry, Section } from './DetailSections';
@@ -217,12 +218,7 @@ function AttachmentRow({ attachment, onRemove }: { attachment: TaskAttachment; o
             }
             const blob = await read();
             if (!blob) return;
-            const url = URL.createObjectURL(blob);
-            const link = document.createElement('a');
-            link.href = url;
-            link.download = attachment.name;
-            link.click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            await saveFile(attachment.name, blob);
         } catch (error) {
             toast.error({ message: error instanceof Error ? error.message : String(error) });
         }

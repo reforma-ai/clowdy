@@ -1,5 +1,5 @@
 import { afterEach, expect, test } from 'bun:test';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -31,7 +31,14 @@ for (const operation of ['clone', 'fetch', 'push'] as const)
         git(cwd, 'init');
         git(cwd, 'remote', 'add', 'origin', 'https://github.com/org/repo.git');
         let command: string[] = [];
+        const afterwards: string[] = [];
         const program: typeof runProgram = async (name, args, options) => {
+            // The files of a clone are checked out once the credential is gone: a filter may run for them.
+            if (args.includes('checkout') || args.includes('rev-parse')) {
+                expect(readdirSync(join(cwd, 'credentials'))).toEqual([]);
+                afterwards.push(args.includes('checkout') ? 'checkout' : 'rev-parse');
+                return { code: 0, stdout: '', stderr: '', timedOut: false };
+            }
             command = [name, ...args];
             expect(JSON.stringify([args, options.env])).not.toContain('fixture-secret');
             expect(args).toContain('credential.helper=');
@@ -58,6 +65,8 @@ for (const operation of ['clone', 'fetch', 'push'] as const)
         ).toBeUndefined();
         expect(command).toContain(operation);
         expect(command).toContain('--');
+        expect(command.includes('--no-checkout')).toBe(operation === 'clone');
+        expect(afterwards).toEqual(operation === 'clone' ? ['rev-parse', 'checkout'] : []);
         expect(command.join(' ')).not.toContain('fixture-secret');
     });
 test('team delete_branch accepts prefixed branch names like clowdy/team-delete without credential leak', async () => {

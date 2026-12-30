@@ -62,6 +62,7 @@ function useConnectionSignIn(bridge: BackendsBridge, connectionId: string, onBef
         signingIn,
         verificationCode: activePending?.verificationCode,
         loopback: activePending?.loopback === true,
+        authorizeUrl: activePending?.authorizeUrl,
         signIn,
         cancelSignIn,
     };
@@ -124,7 +125,7 @@ function CloudSignInCard({
             await bridge.remove(staleCustom.id).catch(() => undefined);
         }
     };
-    const { signingIn, verificationCode, loopback, signIn, cancelSignIn } = useConnectionSignIn(
+    const { signingIn, verificationCode, loopback, authorizeUrl, signIn, cancelSignIn } = useConnectionSignIn(
         bridge,
         connection.id,
         clearStaleCustom
@@ -133,16 +134,21 @@ function CloudSignInCard({
 
     return (
         <SettingsLayout.Card as="section" aria-label={name}>
-            <CloudSignInHero
-                title={m.desktop_connections_connect_to_clowdy_cloud()}
-                description={m.desktop_connections_connect_your_devices_and_keep_your_spaces_and_tasks_in_sync()}
-                signingIn={signingIn}
-                verificationCode={verificationCode}
-                loopback={loopback}
-                signInLabel={m.desktop_connections_sign_in()}
-                onSignIn={() => void signIn()}
-                onCancelSignIn={() => void cancelSignIn()}
-            />
+            {/* One child: the card draws a line between two. */}
+            <div>
+                <CloudSignInHero
+                    title={m.desktop_connections_connect_to_clowdy_cloud()}
+                    description={m.desktop_connections_connect_your_devices_and_keep_your_spaces_and_tasks_in_sync()}
+                    signingIn={signingIn}
+                    verificationCode={verificationCode}
+                    authorizeUrl={authorizeUrl}
+                    serverName={name}
+                    loopback={loopback}
+                    signInLabel={m.desktop_connections_sign_in()}
+                    onSignIn={() => void signIn()}
+                    onCancelSignIn={() => void cancelSignIn()}
+                />
+            </div>
         </SettingsLayout.Card>
     );
 }
@@ -274,7 +280,11 @@ function SelfHostedSignInCard({ bridge, existing }: { bridge: BackendsBridge; ex
                         </Text>
                     )}
                     {waiting && isPending && !pending?.loopback && pending?.verificationCode && (
-                        <SignInWaiting code={pending.verificationCode} />
+                        <SignInWaiting
+                            code={pending.verificationCode}
+                            authorizeUrl={pending.authorizeUrl}
+                            serverName={existing ? connectionName(existing) : new URL(pending.url).host}
+                        />
                     )}
                 </form>
             </div>
@@ -285,7 +295,10 @@ function SelfHostedSignInCard({ bridge, existing }: { bridge: BackendsBridge; ex
 /** Connected or active remote server card (Clowdy Cloud or self-hosted). */
 function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; connection: BackendConnection }) {
     const [retrying, setRetrying] = useState(false);
-    const { signingIn, verificationCode, loopback, signIn, cancelSignIn } = useConnectionSignIn(bridge, connection.id);
+    const { signingIn, verificationCode, loopback, authorizeUrl, signIn, cancelSignIn } = useConnectionSignIn(
+        bridge,
+        connection.id
+    );
     const status = connectionStatus(connection);
     const isCloud = connection.id === CLOUD_BACKEND_CONNECTION_ID;
     const ssh = Boolean(connection.ssh);
@@ -430,7 +443,13 @@ function CloudAccountCard({ bridge, connection }: { bridge: BackendsBridge; conn
                         </div>
                     )}
                 </div>
-                {signingIn && verificationCode && !loopback && <SignInWaiting code={verificationCode} />}
+                {signingIn && verificationCode && !loopback && (
+                    <SignInWaiting
+                        code={verificationCode}
+                        authorizeUrl={authorizeUrl}
+                        serverName={connectionName(connection)}
+                    />
+                )}
             </SettingsLayout.Block>
         </SettingsLayout.Card>
     );

@@ -8,6 +8,7 @@ import * as m from '@clowdy/i18n/messages';
 import { Github } from '@clowdy/icons/logo';
 import { type ReactNode, useEffect, useRef, useState } from 'react';
 
+import { TransportError } from '../daemon/transport';
 import { openEffects } from '../features/openWith';
 import { GitHubAppConnection } from '../features/settings/github/GitHubAppConnection';
 import { watchGitHubChanges } from './watchGitHubChanges';
@@ -43,6 +44,8 @@ export function useGitHubRepositoryAccess({
 }) {
     const [access, setAccess] = useState<RepositoryAccess>();
     const [error, setError] = useState('');
+    /** How the repository is reached is the choice of the device's owner, and whoever reads this is not the owner. */
+    const [restricted, setRestricted] = useState(false);
     const [loading, setLoading] = useState(true);
     const [switching, setSwitching] = useState<GitHubRepositoryAccessMode>();
     const [attempt, setAttempt] = useState(0);
@@ -61,6 +64,7 @@ export function useGitHubRepositoryAccess({
         lastAccess.current = undefined;
         setAccess(undefined);
         setError('');
+        setRestricted(false);
         setLoading(true);
         setSwitching(undefined);
     }, [transport, projectId, folderId, workspaceId, enabled]);
@@ -94,7 +98,11 @@ export function useGitHubRepositoryAccess({
                 )
                     changed.current?.();
             } catch (failure) {
-                if (current.active && request === current.sequence) setError(errorText(failure));
+                if (!current.active || request !== current.sequence) return;
+                if (failure instanceof TransportError && failure.status === 403) {
+                    setRestricted(true);
+                    setError('');
+                } else setError(errorText(failure));
             } finally {
                 if (current.active && request === current.sequence) setLoading(false);
             }
@@ -151,7 +159,7 @@ export function useGitHubRepositoryAccess({
         }
     };
 
-    return { access, error, loading, switching, switchMode, recheck };
+    return { access, error, restricted, loading, switching, switchMode, recheck };
 }
 
 export type GitHubAccessController = ReturnType<typeof useGitHubRepositoryAccess>;

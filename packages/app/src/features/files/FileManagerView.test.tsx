@@ -10,10 +10,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 // happy-dom has no layout: the tree measures its host to know how many rows to draw, so it is told a size. The view measures its own box too, and a test can take the width away.
-const box = vi.hoisted(() => ({ width: 240, height: 320 }));
+const box = vi.hoisted(() => ({ width: 600, treeWidth: 240, height: 320 }));
 
 vi.mock('use-resize-observer', () => ({
-    default: () => ({ ref: () => undefined, width: box.width, height: box.height }),
+    default: () => ({ ref: () => undefined, width: box.treeWidth, height: box.height }),
 }));
 
 vi.mock('../../../../components/src/SplitView/useBoxWidth', () => ({
@@ -59,7 +59,8 @@ function dragEvent(type: string, types: string[]) {
 }
 
 beforeEach(async () => {
-    box.width = 240;
+    box.width = 600;
+    box.treeWidth = 240;
     box.height = 320;
     manager = new FileManager({ provider: new MemoryFileSystem({ 'a.ts': '', 'b.ts': '' }) });
     container = document.createElement('div');

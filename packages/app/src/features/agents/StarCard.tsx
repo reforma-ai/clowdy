@@ -4,6 +4,7 @@ import { GITHUB_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
+import { openExternalUrl } from '@clowdy/lib/externalLink';
 import { observer } from 'mobx-react-lite';
 
 import { useProjectState, useRootStore } from '../../stores';
@@ -52,7 +53,7 @@ export const StarCard = observer(function StarCard() {
                 className={styles.action}
                 onPress={() => {
                     // The same way a link opens, through the window's open handler, which hands it to the browser: the card goes with the press, and a link that left with it would not open.
-                    window.open(GITHUB_URL, '_blank', 'noreferrer');
+                    openExternalUrl(GITHUB_URL, { features: 'noreferrer' });
                     starCardPreferences.dismiss();
                 }}
             >

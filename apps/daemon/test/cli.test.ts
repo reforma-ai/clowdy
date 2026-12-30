@@ -1589,8 +1589,10 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'chat_share_image',
             'chat_tell',
             'computer_cleanup',
+            'git_carry',
             'git_post_commit',
             'git_pr_attribution',
+            'git_pr_create',
             'image_generate',
             'lock_acquire',
             'lock_release',
@@ -1640,7 +1642,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             expect({ name, known: Boolean(known) }).toEqual({ name, known: true });
 
             for (const line of lines.filter(candidate => candidate.startsWith('clowdy '))) {
-                expect(line.startsWith(`clowdy ${name.replace('_', ' ')} `)).toBe(true);
+                expect(line.startsWith(`clowdy ${name.replace('_', ' ').replaceAll('_', '-')} `)).toBe(true);
 
                 const flags = [...line.split('#')[0].matchAll(/(?:^|\s)--([a-z][a-z-]*)/g)].map(match => match[1]);
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { isRunActive, isRunBusy, liveLine } from './chatRun';
+import { chatRunStatus, isRunActive, isRunBusy, liveLine } from './chatRun';
 
 import type { Run, RunStatus } from '@clowdy/protocol';
 
@@ -66,5 +66,21 @@ describe('liveLine', () => {
         ] as const) {
             expect(liveLine(status), status).toBe(false);
         }
+    });
+});
+
+describe('chatRunStatus', () => {
+    const waiting = { status: 'waiting_background' } as Run;
+    const background = [{ id: 'bg', kind: 'command' as const, title: 'bun run test' }];
+
+    it('says the agent waits only while something is open in the background', () => {
+        expect(chatRunStatus({ ...waiting, background })).toBe('waiting_background');
+        expect(chatRunStatus(waiting)).toBe('running');
+    });
+
+    it('keeps a question to the person, a native sub-agent and every other status as they are', () => {
+        expect(chatRunStatus({ ...waiting, awaitingUser: true })).toBe('waiting_user');
+        expect(chatRunStatus({ ...waiting, origin: 'native' })).toBe('waiting_background');
+        expect(chatRunStatus({ ...waiting, status: 'succeeded' })).toBe('succeeded');
     });
 });

@@ -1125,6 +1125,36 @@ describe('HttpTransport commands', () => {
         expect(calls).toHaveLength(1);
     });
 
+    it('says that a device from before members could push needs an update, and leaves a real refusal alone', async () => {
+        const refusal = {
+            ok: false,
+            error: { code: 'unauthorized', message: 'Only the machine owner can access this endpoint' },
+        };
+        const failure = async (workspaceRevision: number, act: (transport: HttpTransport) => Promise<unknown>) => {
+            const { fetchImpl } = scriptedFetch([json(refusal, 403)]);
+            const transport = new TestHttpTransport({
+                url: 'http://d',
+                token: 't',
+                isLocal: false,
+                workspaceRevision,
+                fetch: fetchImpl,
+            });
+            return act(transport).then(
+                () => undefined,
+                (error: TransportError) => error
+            );
+        };
+        const push = (transport: HttpTransport) => transport.pushGit('p1', { folderId: 'f1' });
+
+        const old = await failure(5, push);
+        expect(old?.message).toBe('Update Clowdy on this device to use this feature');
+        expect(isUnknownRequest(old)).toBe(true);
+        expect((await failure(6, push))?.message).toBe(refusal.error.message);
+        // Never open to a member: an update would not help.
+        const access = await failure(5, transport => transport.getGitHubRepositoryAccess('p1', { folderId: 'f1' }));
+        expect(access?.message).toBe(refusal.error.message);
+    });
+
     it('translates an unsupported remote route refusal into an update message while preserving isUnknownRequest', async () => {
         const { fetchImpl } = scriptedFetch([
             json({ error: 'invalid', message: 'This machine does not support this daemon request' }, 400),
@@ -2104,6 +2134,74 @@ describe('HttpTransport over backend tunnel', () => {
             transport.wake();
             expect(sockets).toHaveLength(2);
             stop();
+        } finally {
+            transport.close();
+            vi.unstubAllGlobals();
+        }
+    });
+});
+
+describe('an injected network', () => {
+    /** Records the sockets the transport opens; none of them ever answers. */
+    function recordedSockets() {
+        const urls: string[] = [];
+        class NativeSocket extends EventTarget {
+            readyState = 0;
+            constructor(url: string | URL) {
+                super();
+                urls.push(new URL(url).pathname);
+            }
+            send() {}
+            close() {}
+        }
+        return { urls, Socket: NativeSocket as unknown as typeof WebSocket };
+    }
+
+    it('opens the interactive, terminal, hosted browser and file watch sockets with the given class, never with the global one', async () => {
+        const browserSocket = vi.fn();
+        vi.stubGlobal('WebSocket', browserSocket);
+        const { urls, Socket } = recordedSockets();
+        const transport = new HttpTransport({
+            url: 'https://backend.example/v1/machines/m1/daemon',
+            token: 'fixture',
+            isLocal: false,
+            workspaceOperations: ['hosted-browser-stream'],
+            fetch: scriptedFetch([]).fetchImpl,
+            WebSocket: Socket,
+        });
+        const base = '/v1/machines/m1/daemon/v1';
+
+        try {
+            const stopEvents = transport.subscribe(
+                0,
+                () => undefined,
+                () => undefined
+            );
+            expect(urls.splice(0)).toEqual([`${base}/interactive`]);
+
+            const terminal = transport.openTerminal('t1', {
+                onScreen: () => undefined,
+                onOutput: () => undefined,
+                onExit: () => undefined,
+                onStatus: () => undefined,
+                onGone: () => undefined,
+            });
+            expect(urls.splice(0)).toEqual([`${base}/terminals/t1/stream`]);
+
+            const browser = transport.openHostedBrowserStream('p1', 's1', {
+                onFrame: () => undefined,
+                onError: () => undefined,
+            });
+            expect(urls.splice(0)).toEqual([`${base}/projects/p1/browser-preview/stream`]);
+
+            const stopWatch = transport.fileSystem('p1', 'f1').watch!(() => undefined);
+            await vi.waitFor(() => expect(urls).toEqual([`${base}/projects/p1/fs/watch-socket`]));
+
+            expect(browserSocket).not.toHaveBeenCalled();
+            stopWatch();
+            browser.close();
+            terminal.close();
+            stopEvents();
         } finally {
             transport.close();
             vi.unstubAllGlobals();

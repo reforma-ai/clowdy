@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { usesScreenKeyboard, watchScreenKeyboard } from '../src/screenKeyboard';
 
 /** A window with what the module reads of it: the kind of its pointer, the height left for the page and the field that has the focus. */
-function device({ touch = true, stored = new Map<string, string>() } = {}) {
+function device({ touch = true, fine = false, stored = new Map<string, string>() } = {}) {
     const listeners = new Map<string, (event?: unknown) => void>();
     const view = {
         width: 390,
@@ -14,9 +14,10 @@ function device({ touch = true, stored = new Map<string, string>() } = {}) {
     };
     const flags = new Set<string>();
     const win = {
-        matchMedia: () => ({
+        matchMedia: (query: string) => ({
             get matches() {
-                return touch;
+                if (query === '(any-pointer: fine)' || query === '(pointer: fine)') return fine;
+                return touch && (query !== '(pointer: coarse)' || !fine);
             },
             addEventListener: (_: string, listener: () => void) => listeners.set('pointer', listener),
             removeEventListener: () => listeners.delete('pointer'),
@@ -51,8 +52,8 @@ function device({ touch = true, stored = new Map<string, string>() } = {}) {
             Object.assign(view, { height, width });
             listeners.get('resize')?.();
         },
-        key: (code: string, key = 'a') =>
-            listeners.get('keydown')?.({ code, key, isTrusted: true, isComposing: false }),
+        key: (code: string, key = 'a', isTrusted = true) =>
+            listeners.get('keydown')?.({ code, key, isTrusted, isComposing: false }),
     };
 }
 
@@ -121,5 +122,30 @@ describe('the keyboard in use', () => {
         resize(390, 780);
 
         expect(usesScreenKeyboard()).toBe(false);
+    });
+
+    it('keeps the software keyboard available with a fine trackpad pointer', () => {
+        const { flagged } = device({ fine: true });
+
+        expect([usesScreenKeyboard(), flagged()]).toEqual([true, true]);
+    });
+
+    it('recognizes a floating keyboard without a visual viewport resize', () => {
+        const { key, flagged, stored } = device({
+            fine: true,
+            stored: new Map([['clowdy:hardware-keyboard', 'true']]),
+        });
+
+        key('');
+
+        expect([usesScreenKeyboard(), flagged(), stored.size]).toEqual([true, true, 0]);
+    });
+
+    it('ignores synthetic software key events when a hardware keyboard was detected', () => {
+        const { key, flagged } = device({ stored: new Map([['clowdy:hardware-keyboard', 'true']]) });
+
+        key('', 'a', false);
+
+        expect([usesScreenKeyboard(), flagged()]).toEqual([false, false]);
     });
 });
