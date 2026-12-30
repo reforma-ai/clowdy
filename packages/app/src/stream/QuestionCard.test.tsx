@@ -236,15 +236,72 @@ describe('QuestionCard', () => {
     });
 
     it.each([
+        ['dismissed', 'Question cancelled'],
         ['preparing', 'Stopping the agent…'],
         ['expired', 'Question expired'],
         ['cancelled', 'Question withdrawn'],
-    ] as const)('says a %s question is not waiting any more, and has no form', async (state, line) => {
-        await draw({ state });
+    ] as const)('keeps offered options visible without a form when a question is %s', async (state, line) => {
+        await draw({
+            state,
+            options: [
+                { id: 'admins', label: 'Admins only', description: 'Only workspace admins can export' },
+                { id: 'everyone', label: 'Everyone who sees orders' },
+            ],
+            recommended: 'admins',
+        });
 
         expect(container.querySelector('form')).toBeNull();
+        expect(container.querySelector('[role="row"]')).toBeNull();
         expect(container.textContent).toContain('Who can export orders?');
+        expect(container.textContent).toContain('Admins only');
+        expect(container.textContent).toContain('Only workspace admins can export');
+        expect(container.textContent).toContain('Everyone who sees orders');
+        expect(container.querySelector('[aria-label="Recommended option"]')).not.toBeNull();
         expect(container.textContent).toContain(line);
+    });
+
+    it('keeps options for every sub-question on a withdrawn multi-question card and omits empty cards', async () => {
+        await draw({
+            state: 'cancelled',
+            questions: [
+                {
+                    id: 'marking',
+                    label: 'Marking',
+                    prompt: 'Which commands should be playable?',
+                    options: [
+                        { id: 'marked', label: 'Only marked blocks' },
+                        { id: 'all', label: 'Every shell block' },
+                    ],
+                },
+                {
+                    id: 'notes',
+                    label: 'Notes',
+                    prompt: 'Anything else?',
+                    options: [],
+                },
+            ],
+        });
+
+        expect(container.textContent).toContain('Only marked blocks');
+        expect(container.textContent).toContain('Every shell block');
+        expect(container.textContent).toContain('Anything else?');
+        expect(container.textContent).toContain('Question withdrawn');
+        expect(container.querySelectorAll('[class*="card"]')).toHaveLength(1);
+    });
+
+    it('keeps option previews visible on a withdrawn question without a choose action', async () => {
+        await draw({
+            state: 'cancelled',
+            options: [
+                { id: 'a', label: 'Compact', preview: '```text\n[A]\n```' },
+                { id: 'b', label: 'Wide', preview: '```text\n[  B  ]\n```' },
+            ],
+        });
+
+        expect(container.querySelectorAll('[data-slot="option-preview"]')).toHaveLength(2);
+        await act(async () => container.querySelector<HTMLButtonElement>('button[aria-label*="Compact"]')?.click());
+        expect(document.body.querySelector('[data-slot="option-preview-large"]')).not.toBeNull();
+        expect(document.body.textContent).not.toContain('Choose this option');
     });
 
     describe('the field of the person’s own words', () => {

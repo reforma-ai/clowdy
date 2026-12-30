@@ -1106,57 +1106,92 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
     );
 }
 
-/** The options of a cancelled question remain visible without selection controls. */
-export function CancelledQuestionOptions({ question, itemId }: { question: QuestionBody; itemId?: string }) {
+function CancelledQuestionCard({ question }: { question: NormalizedQuestion }) {
+    const previewed = useMemo(
+        () => question.options.filter((option): option is PreviewedOption => !!option.preview),
+        [question.options]
+    );
+    const asCards = previewed.length > 0;
+    const [openPreviewId, setOpenPreviewId] = useState<string>();
+
+    if (question.options.length === 0) return null;
+
+    return (
+        <>
+            <div className={styles.card}>
+                <div
+                    className={cn(styles.cancelledList, asCards && styles.cancelledCards)}
+                    style={asCards ? cardColumns(question.options.length) : undefined}
+                >
+                    {question.options.map((option, optIndex) => (
+                        <div className={styles.cancelledOption} key={option.id} data-option-id={option.id}>
+                            {asCards && option.preview && (
+                                <div className={styles.optionPreview}>
+                                    <OptionPreview
+                                        option={option as PreviewedOption}
+                                        onOpen={() => setOpenPreviewId(option.id)}
+                                    />
+                                </div>
+                            )}
+                            <Text variant="sm" className={styles.optionIcon} aria-hidden>
+                                <AskOptionMarker number={optIndex + 1} multiSelect={question.multiSelect} />
+                            </Text>
+                            <div className={styles.optionLabel}>
+                                <span>
+                                    {option.recommended ? <WithRecommendedMark label={option.label} /> : option.label}
+                                </span>
+                                {option.description && (
+                                    <Text variant="sm" color="secondary" className={styles.optionDescription}>
+                                        {option.description}
+                                    </Text>
+                                )}
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+            {previewed.length > 0 && (
+                <OptionPreviewDialog options={previewed} openId={openPreviewId} onOpenChange={setOpenPreviewId} />
+            )}
+        </>
+    );
+}
+
+/** The options of a closed or cancelled question remain visible without selection controls. */
+export function CancelledQuestionOptions({
+    question,
+    itemId,
+    note = m.desktop_question_cancelled(),
+}: {
+    question: QuestionBody;
+    itemId?: string;
+    note?: string;
+}) {
     const questions = useMemo(() => normalizeQuestions(question), [question]);
 
     return (
-        <div className={styles.flow}>
-            <For each={questions}>
-                {(q, index) => {
-                    const copy = askQuestionCopy(q.prompt, false);
+        <div className={styles.cancelled}>
+            <div className={styles.flow}>
+                <For each={questions}>
+                    {(q, index) => {
+                        const copy = askQuestionCopy(q.prompt, false);
 
-                    return (
-                        <div key={q.id} className={styles.question}>
-                            <QuestionProse
-                                title={copy.title}
-                                description={q.description}
-                                itemId={index === 0 ? itemId : undefined}
-                                label={questionBadgeLabel(q, index, questions.length)}
-                            />
-                            <div className={styles.card}>
-                                {q.options.map((option, optIndex) => (
-                                    <div className={styles.cancelledOption} key={option.id}>
-                                        <Text variant="sm" className={styles.optionIcon} aria-hidden>
-                                            <AskOptionMarker number={optIndex + 1} multiSelect={q.multiSelect} />
-                                        </Text>
-                                        <div className={styles.optionLabel}>
-                                            <span>
-                                                {option.recommended ? (
-                                                    <WithRecommendedMark label={option.label} />
-                                                ) : (
-                                                    option.label
-                                                )}
-                                            </span>
-                                            {option.description && (
-                                                <Text
-                                                    variant="sm"
-                                                    color="secondary"
-                                                    className={styles.optionDescription}
-                                                >
-                                                    {option.description}
-                                                </Text>
-                                            )}
-                                        </div>
-                                    </div>
-                                ))}
+                        return (
+                            <div key={q.id} className={styles.question}>
+                                <QuestionProse
+                                    title={copy.title}
+                                    description={q.description}
+                                    itemId={index === 0 ? itemId : undefined}
+                                    label={questionBadgeLabel(q, index, questions.length)}
+                                />
+                                <CancelledQuestionCard question={q} />
                             </div>
-                        </div>
-                    );
-                }}
-            </For>
+                        );
+                    }}
+                </For>
+            </div>
             <Text variant="sm" color="secondary" className={styles.prose}>
-                {m.desktop_question_cancelled()}
+                {note}
             </Text>
         </div>
     );

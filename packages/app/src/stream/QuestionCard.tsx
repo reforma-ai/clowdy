@@ -1,17 +1,9 @@
-import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { use, useMemo } from 'react';
+import { use } from 'react';
 
 import { CancelledAnswerContext, OwnAnswerContext } from './ownAnswerContext';
 import styles from './QuestionCard.module.css';
-import {
-    AnsweredQuestion,
-    CancelledQuestionOptions,
-    QuestionPanel,
-    type QuestionPanelProps,
-    QuestionProse,
-} from './QuestionPanel';
-import { askQuestionCopy, normalizeQuestions, questionBadgeLabel } from './questionModel';
+import { AnsweredQuestion, CancelledQuestionOptions, QuestionPanel, type QuestionPanelProps } from './QuestionPanel';
 
 import type { StreamItemBody } from '@clowdy/protocol';
 
@@ -33,7 +25,6 @@ export function QuestionCard({ question, itemId, onAnswer, onAnswerQuestions }: 
     const { answer, state } = question;
     const given = use(OwnAnswerContext);
     const cancelledAnswer = use(CancelledAnswerContext);
-    const questions = useMemo(() => normalizeQuestions(question), [question]);
 
     if (answer !== undefined) {
         return (
@@ -43,34 +34,19 @@ export function QuestionCard({ question, itemId, onAnswer, onAnswerQuestions }: 
         );
     }
 
-    if (state === 'dismissed') {
-        return (
-            <div className={styles.question}>
-                <CancelledQuestionOptions question={question} itemId={itemId} />
-                {cancelledAnswer?.(question.questionId)}
-            </div>
-        );
-    }
-
     if (state) {
+        const note =
+            state === 'dismissed'
+                ? m.desktop_question_cancelled()
+                : state === 'preparing'
+                  ? m.desktop_conversation_stopping_the_agent()
+                  : state === 'expired'
+                    ? m.desktop_conversation_question_expired()
+                    : m.desktop_conversation_question_withdrawn();
+
         return (
             <div className={styles.question}>
-                {questions.map((q, index) => (
-                    <QuestionProse
-                        key={q.id}
-                        title={askQuestionCopy(q.prompt, false).title}
-                        description={q.description}
-                        itemId={index === 0 ? itemId : undefined}
-                        label={questionBadgeLabel(q, index, questions.length)}
-                    />
-                ))}
-                <Text variant="sm" color="secondary" className={styles.note}>
-                    {state === 'preparing'
-                        ? m.desktop_conversation_stopping_the_agent()
-                        : state === 'expired'
-                          ? m.desktop_conversation_question_expired()
-                          : m.desktop_conversation_question_withdrawn()}
-                </Text>
+                <CancelledQuestionOptions question={question} itemId={itemId} note={note} />
                 {state !== 'preparing' && cancelledAnswer?.(question.questionId)}
             </div>
         );
