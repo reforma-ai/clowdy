@@ -241,6 +241,12 @@ function setComparisonBranch(target: ComparisonBranch, ahead = 1) {
     );
 }
 
+/** The states of the checks that a pull request's row draws. */
+const barsOf = (row: Element | null | undefined) =>
+    [...(row?.querySelectorAll<HTMLElement>('button[aria-haspopup="dialog"] [data-state]') ?? [])].map(
+        bar => bar.dataset.state
+    );
+
 const historyBranch = 'clowdy/ab12cd34';
 const historyPr = (number: number, state: GitPullRequestSummary['state'], title: string): GitPullRequestSummary => ({
     number,
@@ -2760,7 +2766,7 @@ describe('Pull request actions in Sync', () => {
         const row = (number: number) => container.querySelector(`[role="row"][aria-label^="Open PR ${number} "]`);
         const archive = vi.spyOn(transport, 'setGitPullRequestArchived');
 
-        expect(row(128)?.querySelector('[data-check="running"]')?.textContent).toBe('5/7');
+        expect(barsOf(row(128))).toHaveLength(7);
         expect(row(125)).toBeNull();
         expect(row(124)).toBeNull();
         const archiveToggle = buttonOf('Archived PR')!;
@@ -2898,7 +2904,7 @@ describe('Pull request actions in Sync', () => {
         expect(fact.visiblePullRequests.map(pr => pr.number)).toEqual([128]);
         expect(active()?.textContent).toContain('PR #128');
         expect(active()?.textContent).not.toContain('PR #125');
-        expect(active()?.querySelector('[data-check="passed"]')).toBeNull();
+        expect(barsOf(active())).toEqual([]);
     });
 
     it('offers Generate PR in Sync when the branch moved past a completed pull request', async () => {
@@ -2985,7 +2991,7 @@ describe('Pull request actions in Sync', () => {
         expect(buttonOf('Archive PR #190')).toBeUndefined();
     });
 
-    it('shows a pull request row with its title, number and check counts', async () => {
+    it('shows a pull request row with its title, number and a bar for each check', async () => {
         await start();
 
         const pr = container.querySelector('[role="row"][aria-label^="Open PR 128"]')!;
@@ -2994,16 +3000,13 @@ describe('Pull request actions in Sync', () => {
         expect(pr.closest('[role="grid"]')?.getAttribute('data-size')).toBe('sm');
         expect(pr.querySelector('svg[data-state="open"]')).not.toBeNull();
         expect(pr.getAttribute('aria-label')).toContain('1 failed, 3 passed, 2 running');
-        expect(pr.querySelector('[data-check="failed"]')?.textContent).toBe('1');
-        expect(pr.querySelector('[data-check="running"]')?.textContent).toBe('5/7');
-        expect(pr.querySelector('[slot="endAffix"] [data-check="failed"]')).not.toBeNull();
-        expect(pr.querySelector('[slot="endAffix"] [data-check="running"]')).not.toBeNull();
+        expect(barsOf(pr)).toEqual(['passed', 'passed', 'passed', 'failed', 'running', 'running', 'skipped']);
         expect(pr.hasAttribute('aria-haspopup')).toBe(false);
         expect(await generatePR()).toBeUndefined();
         expect(buttonOf('Publish first')).toBeUndefined();
     });
 
-    it('shows a merged pull request without a failure counter', async () => {
+    it('shows a merged pull request without a failed bar', async () => {
         await start({
             tweak: data => {
                 data.pullRequests[CAR_RENTAL] = { worktree: 'merged' };
@@ -3014,11 +3017,10 @@ describe('Pull request actions in Sync', () => {
 
         expect(pr.querySelector('svg[data-state="merged"]')).not.toBeNull();
         expect(pr.getAttribute('aria-label')).toContain('3 passed');
-        expect(pr.querySelector('[data-check="failed"]')).toBeNull();
-        expect(pr.querySelector('[data-check="passed"]')?.textContent).toBe('3');
+        expect(barsOf(pr)).toEqual(['passed', 'passed', 'passed']);
     });
 
-    it('counts the checks that are done while they run', async () => {
+    it('shows the checks of a draft while they run', async () => {
         await start({
             tweak: data => {
                 data.pullRequests[CAR_RENTAL] = { worktree: 'draft' };
@@ -3031,7 +3033,7 @@ describe('Pull request actions in Sync', () => {
         expect(pr.textContent).toContain('PR #54Draft');
         expect(pr.querySelector('svg[data-state="draft"]')).not.toBeNull();
         expect(pr.getAttribute('aria-label')).toContain('Draft');
-        expect(pr.querySelector('[data-check]')?.textContent).toBe('0/1');
+        expect(barsOf(pr)).toEqual(['running']);
     });
 
     it.each(['unpublished', 'ahead'] as const)('pushes committed work before generating a PR when %s', async state => {

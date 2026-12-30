@@ -8,14 +8,20 @@
     outline: none;
 }
 
-/* The marks of the header and of the jobs stand in one column, and the button stands as far from the edge as from the top. */
+/* The site's logo and the marks of the jobs stand in one column, and so do the title and their names. */
 .header {
     display: flex;
     align-items: center;
     flex-shrink: 0;
     gap: var(--spacing-sm);
-    padding: var(--spacing-xs);
-    padding-inline-start: calc(var(--spacing-xs) + var(--spacing-md) + 1px);
+    height: var(--spacing-40);
+    padding-inline: calc(var(--spacing-xs) + var(--spacing-md) + 1px);
+}
+
+/* The logo keeps to the column, and the plate of its button reaches past it: 8px from the edge and from the top. */
+.link {
+    display: flex;
+    margin-inline: calc((var(--spacing-14) - var(--spacing-24)) / 2);
 }
 
 .title {

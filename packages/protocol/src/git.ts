@@ -483,6 +483,8 @@ export interface GitChecks {
     failing: number;
     pending: number;
     skipped: number;
+    /** How many of the pending ones have not started. Absent for none, and from a daemon that does not tell them apart. */
+    waiting?: number;
     /** GitHub has more than `MAX_GIT_CHECKS` checks. The counts cover the first page and `state` also reflects GitHub’s total. */
     truncated?: true;
 }

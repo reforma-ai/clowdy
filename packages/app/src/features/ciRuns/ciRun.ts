@@ -15,6 +15,35 @@ export const hasChecks = (checks: GitChecks | undefined): checks is GitChecks =>
 /** Whether checks are still to end. One that failed while others go on is not the end of it. */
 export const areChecksRunning = (checks: GitChecks): boolean => checks.state === 'pending' || checks.pending > 0;
 
+/** One bar for each check of a row that knows only how many there are: what ended comes first, so the bars fill from the start. */
+export function checkBars({ state, passing, failing, pending, skipped, waiting = 0 }: GitChecks) {
+    const counts: Array<[CiState, number]> = [
+        ['passed', passing],
+        // The state may know of a failure, or of checks to come, that the counts do not have.
+        ['failed', failing || Number(state === 'failing')],
+        ['running', pending - waiting],
+        ['waiting', waiting || Number(state === 'pending' && pending === 0)],
+        ['skipped', skipped],
+    ];
+
+    return counts.flatMap(([state, count]) =>
+        Array.from({ length: count }, (_, index) => ({ id: `${state}-${index}`, state }))
+    );
+}
+
+/** The counts behind the bars in a few words. */
+export function checksSummary(checks: GitChecks): string {
+    const { state, passing, failing, pending, skipped } = checks;
+    const done = passing + failing + skipped;
+    const total = done + pending;
+
+    if (state === 'failing')
+        return total > 1 && failing > 0 ? m.desktop_ci_jobs_failed({ failed: failing, total }) : m.desktop_ci_failed();
+    if (areChecksRunning(checks)) return total > 0 ? m.desktop_ci_jobs_done({ done, total }) : m.desktop_ci_waiting();
+
+    return passing > 0 ? m.desktop_ci_passed() : m.desktop_ci_skipped();
+}
+
 export const finishedJobs = (run: CiRun): number => run.jobs.filter(job => isCiFinished(job.state)).length;
 
 export const failedJobs = (run: CiRun): CiJob[] => run.jobs.filter(job => job.state === 'failed');

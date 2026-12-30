@@ -696,8 +696,7 @@ describe('pull requests in Source Control', () => {
         expect(rows()[0]!.textContent).toMatch(/^Charge a weekend surchargePR #128/);
         expect(rows()[0]!.getAttribute('aria-label')).toContain('Open PR 128 on GitHub: Open');
         expect(rows()[0]!.querySelector('svg[data-state="open"]')).not.toBeNull();
-        expect(rows()[0]!.querySelector('[data-check="failed"]')?.textContent).toBe('1');
-        expect(rows()[0]!.querySelector('[data-check="running"]')?.textContent).toBe('5/7');
+        expect(rows()[0]!.querySelectorAll('button[aria-haspopup="dialog"] [data-state]')).toHaveLength(7);
         expect(block('PRs')).toBeNull();
         expect(await generate('PR')).toBeUndefined();
         await press(syncMenu());
