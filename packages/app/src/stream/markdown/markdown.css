@@ -133,6 +133,21 @@
         corner-shape: superellipse(var(--squircle-value));
     }
 
+    /* A path outside the checkout: inline code that opens the menu of the path. */
+    [data-streamdown='inline-code'][role='button'] {
+        cursor: pointer;
+        outline: none;
+        transition: background-color var(--transition-duration-fast) ease-out;
+    }
+
+    [data-streamdown='inline-code'][role='button']:hover {
+        background-color: var(--color-secondary-muted);
+    }
+
+    [data-streamdown='inline-code'][role='button']:focus-visible {
+        @ruleset focus-ring;
+    }
+
     [data-streamdown='inline-code-chip'] {
         display: inline;
         vertical-align: baseline;

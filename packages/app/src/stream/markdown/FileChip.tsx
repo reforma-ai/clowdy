@@ -3,6 +3,7 @@ import { FileIcon } from '@clowdy/components/FileIcon';
 import { For } from '@clowdy/components/For';
 import { Menu, MenuHeader, MenuItem, MenuSection } from '@clowdy/components/List';
 import { Popover, PopoverScroll, useContextMenu } from '@clowdy/components/Popover';
+import { Pressable } from '@clowdy/components/Pressable';
 import { Show } from '@clowdy/components/Show';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -25,11 +26,13 @@ import {
     useOpenApps,
 } from '../../features/openWith';
 import { currentPlace, placeOf, placePath } from '../../features/sidePanel/currentPlace';
+import { tildePath } from '../../shared/displayPath';
+import { homeFolder } from '../../shared/homeFolder';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { StreamLinksContext } from '../StreamLinks';
 import { pathForCheckout, relativeToolPath } from '../toolView';
 import { findChipFiles, useFoundFiles } from './chipFind';
-import { chipLabelFromPath, isDirectoryPath, normalizeChipPath } from './chipPath';
+import { chipLabelFromPath, isDirectoryPath, isOutsidePath, normalizeChipPath } from './chipPath';
 import { useSelectionPress } from './selectionPress';
 
 import type { PressEvent } from 'react-aria-components';
@@ -46,6 +49,8 @@ export interface FileChipProps {
     lines?: string;
     /** Open the source at this 1-based line when following an exact search result. */
     selectLine?: number;
+    /** The message wrote the path itself rather than a link to it, so one outside the chat's checkout is shown whole: its name alone does not say where it is. */
+    isWritten?: boolean;
     className?: string;
 }
 
@@ -217,7 +222,7 @@ export function FileChip(props: FileChipProps) {
     return <MachineFileChip {...props} />;
 }
 
-function MachineFileChip({ path, lines, selectLine, className }: FileChipProps) {
+function MachineFileChip({ path, lines, selectLine, isWritten, className }: FileChipProps) {
     const root = useRootStore();
     const project = useProjectState();
     const ui = useProjectUi();
@@ -234,6 +239,10 @@ function MachineFileChip({ path, lines, selectLine, className }: FileChipProps) 
     const tooltip = relative && !relative.split('/').includes('..') ? relative : clean;
     const name = chipLabelFromPath(clean) || written;
     const label = lines ? `${name} (${lines})` : name;
+    const home = homeFolder.forTransport(
+        root.transportFor({ projectId: project.id, workspaceId: current.workspace?.id })
+    );
+    const outside = isWritten && isOutsidePath(clean, placePath(current), home) ? tildePath(clean, home) : undefined;
 
     const open = async (event: PressEvent) => {
         if (isSelectionPress(event)) return;
@@ -287,20 +296,37 @@ function MachineFileChip({ path, lines, selectLine, className }: FileChipProps) 
 
     return (
         <>
-            <Chip
-                className={className}
-                icon={<FileIcon path={clean} kind={isDirectoryPath(path) ? 'directory' : 'file'} />}
-                tooltip={tooltip}
-                aria-label={m.desktop_open_name({
-                    name:
-                        selectLine === undefined ? clean || m.desktop_workspace_file_name() : `${clean}:${selectLine}`,
-                })}
-                onPressStart={onPressStart}
-                onPress={event => void open(event)}
-                {...contextMenu.areaProps}
-            >
-                {label}
-            </Chip>
+            {outside === undefined ? (
+                <Chip
+                    className={className}
+                    icon={<FileIcon path={clean} kind={isDirectoryPath(path) ? 'directory' : 'file'} />}
+                    tooltip={tooltip}
+                    aria-label={m.desktop_open_name({
+                        name:
+                            selectLine === undefined
+                                ? clean || m.desktop_workspace_file_name()
+                                : `${clean}:${selectLine}`,
+                    })}
+                    onPressStart={onPressStart}
+                    onPress={event => void open(event)}
+                    {...contextMenu.areaProps}
+                >
+                    {label}
+                </Chip>
+            ) : (
+                // Text and not a button element, which Blink never breaks across lines: a long path wraps as other inline code does.
+                <Pressable onPressStart={onPressStart} onPress={event => void open(event)}>
+                    <span
+                        role="button"
+                        className={className}
+                        data-streamdown="inline-code"
+                        aria-label={m.desktop_open_name({ name: outside })}
+                        {...contextMenu.areaProps}
+                    >
+                        {outside}
+                    </span>
+                </Pressable>
+            )}
             <Show when={pageMenu.isOpen && page}>
                 {chosen => (
                     <Popover {...pageMenu.popoverProps} placement="bottom start" spacing="xs">

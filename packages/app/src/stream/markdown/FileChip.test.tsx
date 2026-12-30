@@ -14,6 +14,7 @@ import {
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { openInFiles } from '../../features/files/openInFiles';
+import { homeFolder } from '../../shared/homeFolder';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Markdown } from '../Markdown';
 import { FileChip } from './FileChip';
@@ -158,6 +159,51 @@ describe('FileChip', () => {
 
         expect(chip().textContent).toBe('price.ts');
         expect(document.querySelector('[role="tooltip"]')?.textContent).toBe(tooltip);
+    });
+
+    it.each([
+        ['~/Clowdy/projects/work/infra', '~/Clowdy/projects/work/infra'],
+        ['/Users/dev/other/notes.md', '~/other/notes.md'],
+        ['/tmp/report.pdf', '/tmp/report.pdf'],
+        ['../other/price.ts', '../other/price.ts'],
+        [`${FOLDER.path}/src/booking/price.ts`, 'price.ts'],
+        ['~/car-rental/src/booking/price.ts', 'price.ts'],
+        ['./src/booking/price.ts', 'price.ts'],
+    ])('shows %s written in a message as %s', async (path, shown) => {
+        homeFolder.setFor(store.transportFor({ projectId: FIXTURE_PROJECT_ID }), '/Users/dev');
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Markdown text={`See \`${path}\`.`} />
+                </RootStoreProvider>
+            )
+        );
+        await settle();
+
+        expect(container.querySelector('[data-streamdown="inline-code-chip"]')?.textContent).toBe(shown);
+    });
+
+    it('opens the menu of a path outside the checkout when its text is pressed', async () => {
+        vi.spyOn(store.transport, 'resolvePath').mockResolvedValue({
+            path: '/tmp/report.pdf',
+            kind: 'file',
+            relative: null,
+        });
+        act(() =>
+            root.render(
+                <RootStoreProvider value={store}>
+                    <Markdown text="See `/tmp/report.pdf`." />
+                </RootStoreProvider>
+            )
+        );
+        await settle();
+        await act(async () =>
+            container.querySelector<HTMLElement>('[data-streamdown="inline-code"][role="button"]')!.click()
+        );
+        await settle();
+
+        expect(openInFiles).not.toHaveBeenCalled();
+        expect(items()).toContain('Copy path');
     });
 
     it('opens the file in the Files tab when it is pressed, and shows no menu', async () => {
