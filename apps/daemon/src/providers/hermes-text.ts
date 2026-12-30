@@ -86,7 +86,7 @@ async function cleanup({ target, env, dir, cwd, run, signal }: CleanupContext): 
 }
 
 /**
- * Hermes's `hermes chat` as `.briefback/provider-text/research/verification/hermes.md` measured it on 0.23.6 with the person's own login: the toolset `bot_room` (a toolset of Hermes's own
+ * Hermes's `hermes chat` as https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-text/research/verification/hermes.md measured it on 0.23.6 with the person's own login: the toolset `bot_room` (a toolset of Hermes's own
  * with no tool in it), so the request has no `tools` key at all; `--ignore-rules`, which skips `SOUL.md`, memory, preloaded skills and an `AGENTS.md` of the working folder; our instruction as
  * `HERMES_EPHEMERAL_SYSTEM_PROMPT`; the prompt on standard input (`--query-file -`); JSON events out (`--format stream-json`). About 900 input tokens and 3 to 15 s.
  *

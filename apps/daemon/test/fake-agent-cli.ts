@@ -1,7 +1,7 @@
 /**
  * A fake of the program of Kimi Code, for tests of its provider: `bun test/fake-agent-cli.ts kimi <arguments of the real program>`, started by a
  * shell wrapper that sets `FAKE_CLI_STATE` to a folder of the test's own. The answers are the ones the real program gave on 2026-12-02 (Kimi Code 2.8.1,
- * installed in an empty folder and probed with no account: `.briefback/chinese-agents/research/`), cut down to what Clowdy reads. What the real programs print when
+ * installed in an empty folder and probed with no account: https://github.com/reforma-ai/clowdy/tree/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/chinese-agents/research), cut down to what Clowdy reads. What the real programs print when
  * signed in, or when a newer version exists, was never seen (no account, and nothing newer was published), so those lines are shaped after the vendor's source, not recorded.
  *
  * Files in the state folder: `version` (what `--version` prints), `next-version` (what an update that installs changes it to), `start-mode` (the mode a session opens on: the person's own

@@ -130,7 +130,7 @@ async function prepare({ target, instructions, dir, signal }: PrepareContext): P
 }
 
 /**
- * OpenCode's `opencode run`, as `.briefback/provider-text/research/verification/opencode.md` measured it on 2.4.4 against a stand-in model: one request with no `tools` key, the
+ * OpenCode's `opencode run`, as https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-text/research/verification/opencode.md measured it on 2.4.4 against a stand-in model: one request with no `tools` key, the
  * instructions as the whole system prompt (OpenCode adds the model's name and an `<env>` block with the folder), no title call, a session in a database that is thrown away. A bare
  * `opencode run` sent 12 tools and its own prompt, and a second call for a title; the deny-all rule on an agent of its own is what removes the tools, and the title is off twice
  * (`agents.title.disabled` and `--title`). `--standalone` is required: `run` otherwise talks to the shared background service, which keeps the configuration it started with.

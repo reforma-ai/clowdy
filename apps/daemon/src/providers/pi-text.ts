@@ -92,7 +92,7 @@ async function prepare(context: PrepareContext): Promise<Prepared> {
 }
 
 /**
- * Pi's `pi --print` as `.briefback/provider-text/research/verification/pi.md` measured it on 1.7.0 against a stand-in model: one request with no `tools` key, the instructions as the whole
+ * Pi's `pi --print` as https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-text/research/verification/pi.md measured it on 1.7.0 against a stand-in model: one request with no `tools` key, the instructions as the whole
  * system prompt (Pi adds the working folder), no session, none of the person's instruction files (`--no-context-files`), no extension, skill, template or MCP server, no network call of its
  * own at start (`--offline`), no thinking. The answer is standard output, and a failure prints nothing there and exits 1. A model id Pi does not know exits 0 and is sent as it is.
  */

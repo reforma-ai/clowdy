@@ -126,7 +126,7 @@ export const claude: Provider = {
         // A coding plan or an own endpoint is these two variables (the GLM plan's address as the example).
         envExample: 'ANTHROPIC_BASE_URL=https://api.z.ai/api/anthropic\nANTHROPIC_AUTH_TOKEN=your-key',
         // Forks at an exact assistant message, inclusive. Checked through the daemon with 0.115.1 on 2026-12-10;
-        // rerun the procedure in `.briefback/message-actions/research/real-checks.md` on every pin change.
+        // rerun the procedure in https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/message-actions/research/real-checks.md on every pin change.
         fork: true,
         // Sub-agents are a feature, this only caps hidden fan-out. The rest of what a run does not do by default (claude.ai
         // connectors, the agent's own memory) is a setting below, off until the person turns it on. Without the last variable

@@ -1,6 +1,0 @@
-219d74e626dd06143a51d19ce2d9b3406201d5af0fd86bcb9c6fb83c0ab2524f  packages/lib/src/browserInput.ts
-19a462740ca9d870aae11e8b9c724e1147769f2ab80615c0434ab4eea4480cbf  packages/lib/specs/browserInput.test.ts
-9a64ad9d781095b34c28f99536b769847f49a9e2d0de61196622c7763ef497e8  apps/desktop/src/main/browser/browserInput.ts
-0876aaa5c51a7fb03b15e640f45f518857c8f20a05ac7ab07f21e90a519fd85a  .briefback/clo-281-browser-automation/remote-next/clo-1020-fixture/run.ts
-c43d2b37ff1e765c1d5eec5108ab7b2af1d2e9a4819e088f22e20db65651e737  .briefback/clo-281-browser-automation/remote-next/clo-1020-fixture/electron.cjs
-37050341666f4e43c4445b9d19bde95fee43e71416b04ddd1d3a85077938d5a3  .briefback/clo-281-browser-automation/remote-next/clo-1020-fixture/chromium.cjs

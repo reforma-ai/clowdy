@@ -1,4 +1,0 @@
-2f10518777e08d4193bdd6a2a1fea4d97504e9b60d980706e2b20bd18c69838a  apps/daemon/src/browser/hosted.ts
-b2b40ff018ab5400c2e453f971f87ef837a17215a7159071e8fd462f05548251  apps/daemon/src/browser/hosted-agent.test.ts
-6b454e45831e32e475d2576deef3438ee67757fddbcc325f210ce308d945aa6f  apps/daemon/test/hosted-agent-real.ts
-692ead9a534f0703e7eb79f875f046c29424b4e56c66d24e8355a010c0e31dd0  packages/lib/src/browserInput.ts

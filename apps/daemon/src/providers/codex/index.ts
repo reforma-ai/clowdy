@@ -51,7 +51,7 @@ export const codex: Provider = {
         // ACP v2: `codex-acp` 2.8.0 reports a command that outlives its call and a sub-agent as `background` (`terminal/cancel` stops a command, `session/cancel`
         // of the child a sub-agent) and takes `_session/steering`, which the v2 layer uses when an agent advertises it (a plain prompt on v2 is held until the
         // turn ends). Codex never starts a turn to report that the work ended, so the runtime sends it a note (`wakesOnBackgroundEnd`). Checked through the
-        // daemon on 2.8.0 ("Codex on v2 through the daemon (2.8.0)" in `acp-background-probe.md`, under `.briefback/background-work/research/`).
+        // daemon on 2.8.0 ("Codex on v2 through the daemon (2.8.0)" in `acp-background-probe.md`, under https://github.com/reforma-ai/clowdy/tree/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/background-work/research).
         protocol: 'v2',
         elicitation: true,
         wakesOnBackgroundEnd: true,

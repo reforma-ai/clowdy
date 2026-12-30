@@ -26,4 +26,4 @@ from the current board and keeps it available in the archive with the tasks
 archived together with it.
 
 For all available actions, run `clowdy task --help` from an agent session. For
-implementation details, see the [task domain map](../.briefback/docs/map/tasks.md).
+implementation details, see the [task domain map](architecture/tasks.md).

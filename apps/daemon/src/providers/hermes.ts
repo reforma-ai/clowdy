@@ -175,7 +175,7 @@ async function readUsage(context: ProbeContext): Promise<AgentUsage> {
 }
 
 /**
- * Hermes Agent over `hermes acp`, measured on 0.23.6 (macOS arm64, 2026-12-02; `.briefback/provider-trial/hermes.md`), first with no provider, then with the owner's
+ * Hermes Agent over `hermes acp`, measured on 0.23.6 (macOS arm64, 2026-12-02; https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-trial/hermes.md), first with no provider, then with the owner's
  * Anthropic account (`hermes model` chose Claude Sonnet 5.5) and real chats through a throwaway daemon.
  *
  * `session/new` reports a `model` option only for providers Hermes has credentials for (its own, or the ones it finds on the machine, such as a Claude Code login), so

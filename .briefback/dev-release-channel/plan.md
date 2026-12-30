@@ -26,7 +26,7 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 
 **Verify** Run focused daemon/server tests for metadata-only discovery, candidate validation, local and Cloud authorization, idle admission and update results.
 
-**Commits** `c941817c2` implements the host API, Dev release-source contract and managed installer. [Evidence](stage-1-evidence.md) records the focused suites, disposable systemd launcher check and signed Dev installation over the daemon HTTP API. The integration below also covers the Cloud route.
+**Commits** `c941817c2` implements the host API, Dev release-source contract and managed installer. [Evidence](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/dev-release-channel/stage-1-evidence.md) records the focused suites, disposable systemd launcher check and signed Dev installation over the daemon HTTP API. The integration below also covers the Cloud route.
 
 ## Stage 2 — Dev release publication
 
@@ -57,7 +57,7 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 
 **Verify** Focused desktop OTA and About tests plus an isolated candidate build. Cover switching back to Stable, persisted preference, signing keys and no unsafe downgrade.
 
-**Commits** `f07f2f1fd` adds the channel preference and signed Dev SSH bootstrap. [Evidence](stage-3-evidence.md) records the candidate build, focused tests and included launch compatibility decision. A live shell and published feed still need release validation.
+**Commits** `f07f2f1fd` adds the channel preference and signed Dev SSH bootstrap. [Evidence](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/dev-release-channel/stage-3-evidence.md) records the candidate build, focused tests and included launch compatibility decision. A live shell and published feed still need release validation.
 
 ## Stage 4 — Common SSH and Cloud controls
 
@@ -72,7 +72,7 @@ The parent task is `CLO-882`. Its goal is a low-cost Dev release channel and the
 
 **Verify** Focused device tests, authorized Cloud integration, signed Linux package checks and isolated desktop build. Record any behavior that requires a shell release, published Dev artifacts or live verification.
 
-**Commits** `5eb6e065c` shares the update controls and connects both transports to the host updater. [Evidence](stage-4-renderer-evidence.md) records 170 Desktop and app tests, 11 daemon tests, the isolated macOS build and the successful Cloud update of a disposable Ubuntu arm64 host. The update installed signed Dev 5201 via systemd, and the client recovered its success after reconnecting.
+**Commits** `5eb6e065c` shares the update controls and connects both transports to the host updater. [Evidence](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/dev-release-channel/stage-4-renderer-evidence.md) records 170 Desktop and app tests, 11 daemon tests, the isolated macOS build and the successful Cloud update of a disposable Ubuntu arm64 host. The update installed signed Dev 5201 via systemd, and the client recovered its success after reconnecting.
 
 ## Release handoff
 
