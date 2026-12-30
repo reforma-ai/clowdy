@@ -178,15 +178,18 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                                     <Icon aria-hidden />
                                                 </span>
                                             }
-                                            title={machine.name}
+                                            title={
+                                                <span className={styles.name}>
+                                                    <Text variant="sm" weight="medium" wrap="anywhere">
+                                                        {machine.name}
+                                                    </Text>
+                                                    <Text variant="sm" color="secondary" wrap="anywhere">
+                                                        {machine.ownerName ?? machine.ownerUserId}
+                                                    </Text>
+                                                </span>
+                                            }
                                             description={
                                                 <span className={styles.deviceMetadata}>
-                                                    <span>{machine.ownerName ?? machine.ownerUserId}</span>
-                                                    <Chip size="xs" tone={machine.online ? 'success' : 'neutral'}>
-                                                        {machine.online
-                                                            ? m.desktop_connections_online()
-                                                            : m.desktop_conversation_offline()}
-                                                    </Chip>
                                                     {isAdmin && (
                                                         <span>
                                                             {resourceAccessSummary(
@@ -196,6 +199,11 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                                             )}
                                                         </span>
                                                     )}
+                                                    <Chip size="xs" tone={machine.online ? 'success' : 'neutral'}>
+                                                        {machine.online
+                                                            ? m.desktop_connections_online()
+                                                            : m.desktop_conversation_offline()}
+                                                    </Chip>
                                                     {!machine.controllerRequired && (
                                                         <Text variant="sm" color="warning">
                                                             {m.org_devices_remote_off()}
