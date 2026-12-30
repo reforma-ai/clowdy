@@ -128,7 +128,7 @@ const agentPathOf = (
 
 /**
  * Documents whose path has every word typed, source by source and folder by folder in the order the tree lists them. The path is the document's own in the project
- * folder (`.briefback/acp/plan.md`, `.clowdy/docs/decisions/pricing.md`: the root of its source, then its path), which is what the words are matched in. A document of the
+ * folder (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/acp/plan.md, `.clowdy/docs/decisions/pricing.md`: the root of its source, then its path), which is what the words are matched in. A document of the
  * folder the chat works in (`home`, the main folder for none) reaches the agent by that path, relative to its working directory, which is the worktree when the chat has
  * one, and the tree is the worktree's (`getDocsTree` with the workspace); another folder's by its absolute path. With several folders the suggestion names the folder,
  * and the folder's name counts as part of the path when searching.

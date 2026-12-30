@@ -1,5 +1,5 @@
 /**
- * Collaboration backends the desktop is connected to, all at once (Stage 7 of `.briefback/distributed-backend/plan.md`).
+ * Collaboration backends the desktop is connected to, all at once (Stage 7 of https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/distributed-backend/plan.md).
  *
  * Main owns the list and every credential: the page names a connection only by its `id`, and main adds the bearer and the
  * protocol header to each request it forwards (`BackendsBridge.request`). Clowdy Cloud is always listed; a self-hosted backend

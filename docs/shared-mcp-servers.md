@@ -18,4 +18,4 @@ is part of the shared server configuration.
 
 Start a supported agent session in an eligible Space to use the shared tools.
 For configuration precedence and runtime details, see the
-[MCP domain map](../.briefback/docs/map/mcp.md).
+[MCP domain map](architecture/mcp.md).

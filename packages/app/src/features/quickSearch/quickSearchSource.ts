@@ -115,7 +115,7 @@ const isNoise = (path: string) =>
  * the daemon's list of the place's document sources; the content from the place's file manager, which searches through the daemon (ripgrep) and, where a provider has no search, reads the files itself.
  * All three are what the Files and Docs tabs show, so a file or a plan that only the worktree has is found, and one that only the folder's own checkout has is not, in a
  * chat of the worktree. A worktree that is not made yet has none of them: the lists are empty, and the chats are still searched. A hidden file that git
- * tracks (`.briefback/acp/plan.md`, `.github/workflows/ci.yml`, `.eslintrc`) is found by its name though the tree does not show it, after the files that are not hidden where they match
+ * tracks (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/acp/plan.md, `.github/workflows/ci.yml`, `.eslintrc`) is found by its name though the tree does not show it, after the files that are not hidden where they match
  * alike: it is part of the project. The hidden files that only the tree knows (git ignores them: caches, `.DS_Store`, a local `.env`) are left out unless the tree shows them.
  */
 export function quickSearchSource(

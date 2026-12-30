@@ -213,7 +213,7 @@ The existing Linux installation over SSH and desktop SSH tunnel remain supported
 
 Legacy Direct connections, incoming-access controls and Direct server commands have been retired. Existing saved connection records, credentials and stored settings remain on disk and are not converted to SSH or deleted. They no longer open a listener or connect. Choose this computer, enroll the machine with a backend, or configure SSH explicitly.
 
-An enrolled device can provide workspace access to approved clients when remote access and membership permit it. See the [device transport map](../../../.briefback/docs/map/device-transport.md) for the authorization and capability boundaries.
+An enrolled device can provide workspace access to approved clients when remote access and membership permit it. See the [device transport map](../../../docs/architecture/device-transport.md) for the authorization and capability boundaries.
 
 ## Web pages
 

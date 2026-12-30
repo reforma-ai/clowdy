@@ -20,9 +20,9 @@ Do not build this on the OpenCode Clowdy installs today. That package is `openco
 
 ## Topic pages
 
-- [checklist.md](checklist.md) — what Claude Code and Codex show in Clowdy, what an ACP agent has to send, and what OpenCode 2 and Pi actually did
-- [measurements.md](measurements.md) — the commands and the trimmed output
-- [configuration.md](configuration.md) — detecting a local server and handing the chosen model over at launch
+- [checklist.md](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/local-models/research/checklist.md) — what Claude Code and Codex show in Clowdy, what an ACP agent has to send, and what OpenCode 2 and Pi actually did
+- [measurements.md](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/local-models/research/measurements.md) — the commands and the trimmed output
+- [configuration.md](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/local-models/research/configuration.md) — detecting a local server and handing the chosen model over at launch
 - [plan.md](plan.md) — build order, size, and the check for each stage
 
 ## Important files
@@ -41,7 +41,7 @@ Do not build this on the OpenCode Clowdy installs today. That package is `openco
 
 Read after the first probe, once the parent pointed at these notes, and checked against the current tree where a fact is used below. The usage and `/compact` lines were then run again. OMP is not a candidate. It is still registered in `apps/daemon/src/providers/builtin.ts`. The parent says it is being removed.
 
-Confirmed from `.briefback/provider-capabilities/research/` (`CLO-463`, docs fetched the same day, no binary then):
+Confirmed from [research in Git](https://github.com/reforma-ai/clowdy/tree/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-capabilities/research) (`CLO-463`, docs fetched the same day, no binary then):
 
 - OpenCode's ACP mode is a persona (`build` / `plan`), not a permission preset. Do not map it with `modePermissions`. The live session offered those two values and nothing else.
 - Permission options are `allow_once`, `allow_always`, `reject_once`. Seen on both 1.19.6 (`bash`) and 2.4.3 (`shell`).
@@ -53,10 +53,10 @@ Confirmed from `.briefback/provider-capabilities/research/` (`CLO-463`, docs fet
 
 Corrected:
 
-- `opencode.md` and `.briefback/provider-parity/research/inventory.md` describe `opencode.ts` as a launch spec with no `models`. The file now has `openCodeModels` (`opencode models`) and `managedNpm` for `opencode-ai`. `CLO-463` later added model discovery. The parity inventory was not updated.
+- `opencode.md` and [inventory.md in Git](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-parity/research/inventory.md) describe `opencode.ts` as a launch spec with no `models`. The file now has `openCodeModels` (`opencode models`) and `managedNpm` for `opencode-ai`. `CLO-463` later added model discovery. The parity inventory was not updated.
 - The same OpenCode page says prompt `usage` and `usage_update` (`used`, `size`, USD `cost`). The first probe reported zeros and no update because the fake stream never sent `usage`, even though OpenCode set `stream_options.include_usage`. With usage on the last chunk, the doc holds.
-- `.briefback/provider-surfaces/research/` (2026-11-18) says a chat has no model or effort. The desktop now reads `model.efforts` (`modelSelection.ts`). That snapshot is not the current picker.
-- `.briefback/antigravity-pi/research/pi.md` says no Pi adapter was installed or ranked. `CLO-469` has since pinned `pi-acp` 0.0.35, and this probe ran that pin. The README limits it named are still true: MCP servers are stored and unused, and tools run without an ACP permission request.
+- [research in Git](https://github.com/reforma-ai/clowdy/tree/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-surfaces/research) (2026-11-18) says a chat has no model or effort. The desktop now reads `model.efforts` (`modelSelection.ts`). That snapshot is not the current picker.
+- [pi.md in Git](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/antigravity-pi/research/pi.md) says no Pi adapter was installed or ranked. `CLO-469` has since pinned `pi-acp` 0.0.35, and this probe ran that pin. The README limits it named are still true: MCP servers are stored and unused, and tools run without an ACP permission request.
 
 Extended, not in those notes: v2 versus the `opencode-ai` 1.x line Clowdy installs, `OPENCODE_CONFIG_CONTENT` for one local model, steering (`injected`), `shell` as the v2 permission action, and the compaction template failure on a two-message session. `CLO-431` says keep the existing OpenCode registration and verify it. This is that registration pointed at a local base URL, not a second provider. Install and update stay with `CLO-430`.
 

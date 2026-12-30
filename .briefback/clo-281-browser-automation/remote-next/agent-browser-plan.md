@@ -35,13 +35,13 @@ The [hosted screenshot slice](https://github.com/reforma-ai/clowdy/blob/060bb1b9
 
 The [hosted click slice](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/clo-281-browser-automation/remote-next/clo-1020-click-report.md) uses viewport CSS coordinates for a single left click under the same existing grant. Chromium verification covers a screenshot-to-click sequence, denial and takeover while a press is in flight. Hosted keyboard and click share the press and release acknowledgement code.
 
-The [production admission research](../research/hosted-admission/index.md) found that the ordinary run still opens via Desktop, while the hosted runtime only receives explicit fixture grants. Keep both of the existing tool's entry points. A first URL open creates the run's tab, and subsequent URL navigation stays in the tab it controls. Attaching to the selected tab uses the user's current authorized selection for the run's device and place, preserving that page. A missing, foreign, stale or ambiguous selection is refused. Site approval and tab identity remain separate checks.
+The [production admission research](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/clo-281-browser-automation/research/hosted-admission/index.md) found that the ordinary run still opens via Desktop, while the hosted runtime only receives explicit fixture grants. Keep both of the existing tool's entry points. A first URL open creates the run's tab, and subsequent URL navigation stays in the tab it controls. Attaching to the selected tab uses the user's current authorized selection for the run's device and place, preserving that page. A missing, foreign, stale or ambiguous selection is refused. Site approval and tab identity remain separate checks.
 
 ### CLO-1027 — Admit both actions through the ordinary agent tool
 
 Working chat: `cht_01MAW43M0FBRNPKH7S036CAYS7`. Extend the existing run composition, BrowserRepl and broker selection using trusted run and actor context and the current action and approval path. The runtime adapter supplies create, attach and navigation for the validated hosted target. Verify no Desktop fallback after a hosted route has been selected. Use the Store-backed normal tool path and the sandboxed Chromium fixture to cover both paths, approval denial, redirect origin checks, viewer detachment and takeover. Start with the run and broker code and avoid changes to `hosted.ts`, hosted input protocol and viewer while CLO-1026 owns them.
 
-The [ownership contract](../research/hosted-admission/ownership.md) identifies the authenticated command-entry source, the boundary between a run and a selected session, and the hybrid route that must carry the same enrolled authority.
+The [ownership contract](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/clo-281-browser-automation/research/hosted-admission/ownership.md) identifies the authenticated command-entry source, the boundary between a run and a selected session, and the hybrid route that must carry the same enrolled authority.
 
 The [first admission slice](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/clo-281-browser-automation/remote-next/clo-1027-first-slice.md) exercises both intents at the ordinary tool entry with a Store-backed run and an injected hosted adapter. The production selection provider remains unconnected until run capture, enrollment checks and the actual hosted target can be verified together.
 
@@ -69,7 +69,7 @@ The [opt-in checkpoint](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26
 
 ## CLO-936 — Device-routed Desktop control
 
-Depends on CLO-1020 and CLO-935. The [native controller plan](clo-936-plan.md) covers transport, the routed tab adapter and run admission on stock Electron. Keep the current manual native and hosted modes available while agent admission is verified.
+Depends on CLO-1020 and CLO-935. The [native controller plan](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/clo-281-browser-automation/remote-next/clo-936-plan.md) covers transport, the routed tab adapter and run admission on stock Electron. Keep the current manual native and hosted modes available while agent admission is verified.
 
 - [ ] Exercise the real authenticated controller path with two disposable devices. Switching worktrees preserves the original grant's scope. Hiding the panel alone leaves the tab and grant usable.
 - [ ] Disconnect Desktop during a pending action. Verify the tool reports unavailable, the run can use its other tools, and late actions/results cannot cross into a replacement connection or tab.

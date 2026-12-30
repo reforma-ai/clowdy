@@ -17,7 +17,7 @@ const NOT_SIGNED_IN = `Grok is not signed in: sign in from Providers, or run ${S
 
 /**
  * The built-in tools of Grok Build 1.0.98, which a run for text takes out one by one. Grok has no way to take them all out: its headless docs say a `--tools` entry that names no tool leaves
- * the others on, and `--tools ''` left all 24 on and ran `date` (`.briefback/provider-text/research/verification/grok.md`, run 1). There is no command that lists them (`grok help`, `grok inspect
+ * the others on, and `--tools ''` left all 24 on and ran `date` (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-text/research/verification/grok.md, run 1). There is no command that lists them (`grok help`, `grok inspect
  * --json` and `grok models` do not), so the list is copied from the `tool_definitions.json` that a plain `grok -p` run writes into its session, which was read again on 2026-12-03 for 1.0.98: 25
  * names, these 24 and `web_fetch`, which `--disable-web-search` removes. A Grok that adds a tool is not covered by it: `cleanup` reads the same file after every run and says so in the log.
  */
@@ -153,7 +153,7 @@ async function cleanup({ target, env, cwd, run, signal }: CleanupContext): Promi
 }
 
 /**
- * Grok Build's `grok -p`, as `.briefback/provider-text/research/verification/grok.md` measured it on 1.0.98 with the person's own login: no tool in the request (the 24 above denied one
+ * Grok Build's `grok -p`, as https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-text/research/verification/grok.md measured it on 1.0.98 with the person's own login: no tool in the request (the 24 above denied one
  * by one, web search off), no memory, no sub-agent, our instruction as the whole system prompt, a low reasoning effort and one turn, in an empty home and an empty working folder, a
  * request of about 700 tokens and 1 to 3 s of model time. The prompt is on standard input (`-p` with no words reads it).
  *

@@ -10,7 +10,7 @@ The user resumed the feasibility check on 2026-12-25. The [native SSH prototype]
 ## Context
 
 - **CLO-544** tracks remote agent browser sessions under **CLO-281**. **CLO-932** tracks the completed SSH feasibility check. The user prefers a native Desktop tab with remote egress and prioritized the device-hosted preview as the first mode to try.
-- [Browser placement research](research/remote-browser-runtime.md) records the decision and the alternatives. [Earlier desktop proxy investigation](remote-next/index.md) records the containment and transport issues to revisit. The adjacent [browser control plan](plan.md) covers existing local automation.
+- [Browser placement research](research/remote-browser-runtime.md) records the decision and the alternatives. [Earlier desktop proxy investigation](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/clo-281-browser-automation/remote-next/index.md) records the containment and transport issues to revisit. The adjacent [browser control plan](plan.md) covers existing local automation.
 - The initial research and handoff were recorded on `clowdy/dev`. Resume from the task references and confirm the tracked checkout before adding prototype files.
 
 ## Selected direction
@@ -22,7 +22,7 @@ The user resumed the feasibility check on 2026-12-25. The [native SSH prototype]
 ## CLO-932 acceptance checks
 
 1. On an isolated Desktop and a disposable remote host, open the same localhost URL with distinct responses on the two machines. Verify the native tab sees the remote marker. Check remote-only DNS, HTTPS, WebSocket and the network exit recorded by a controlled endpoint. Exercise an agent action on the same tab with the panel closed.
-2. Compare one authenticated route against the constraints in the [previous proxy investigation](remote-next/index.md). Verify separation of local and remote browser storage and no direct desktop egress when the remote connection is lost or replaced. Include subresources, workers and browser network channels in the containment checks.
+2. Compare one authenticated route against the constraints in the [previous proxy investigation](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/clo-281-browser-automation/remote-next/index.md). Verify separation of local and remote browser storage and no direct desktop egress when the remote connection is lost or replaced. Include subresources, workers and browser network channels in the containment checks.
 3. Record the environments, observed behavior and remaining gaps. Choose supported transport scope after the prototype. Existing refusal of remote agent actions stays in effect until production containment and authorization are verified.
 
 The disposable fixture exercised the native tab on macOS with authenticated SSH to Ubuntu. Product integration and containment of additional network channels remain part of CLO-544.

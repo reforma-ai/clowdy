@@ -6,7 +6,7 @@ import path from 'node:path';
 import { isValidRemoteUser, type RemoteEnvironment, type RemoteFailure } from '../../shared/remote';
 
 /**
- * The system OpenSSH client, driven as three kinds of process (`.briefback/clo-280-remote-linux/plan.md`, decisions 1 to 3):
+ * The system OpenSSH client, driven as three kinds of process (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/clo-280-remote-linux/plan.md, decisions 1 to 3):
  * `ssh-keyscan` to look at a host's key, `ssh` to read its `daemon.json`, and `ssh -N -L` to carry the daemon's port.
  *
  * Every command is an argument array, never a shell string. What the person typed (host, user, identity file, data folder)

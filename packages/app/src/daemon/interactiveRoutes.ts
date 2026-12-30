@@ -3,7 +3,7 @@ import { classifyRequest } from './requestScheduler';
 import type { InteractiveLane, InteractiveMethod } from '@clowdy/protocol';
 
 /**
- * Routes the desktop keeps on HTTP by the socket contract (`.briefback/interactive-websocket/contract.md`): streams, uploads and downloads
+ * Routes the desktop keeps on HTTP by the socket contract (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/interactive-websocket/contract.md): streams, uploads and downloads
  * (`classifyRequest` names them `event` and `bulk`), and these. Everything else the desktop asks goes on the socket; a route the daemon does not
  * serve there fails with `unsupported_route`, which is the daemon's allowlist to extend, never a reason to try HTTP.
  */

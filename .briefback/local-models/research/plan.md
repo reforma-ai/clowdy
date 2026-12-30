@@ -6,11 +6,11 @@ Research implied this sequence. It is not a committed plan, and it does not star
 
 A daemon probe for Ollama `:11434/api/tags`, LM Studio `:1234/v1/models`, llama.cpp `:8080/v1/models`, plus a typed base URL. No install of those servers.
 
-Check: point it at the fake server from [measurements.md](measurements.md) on each path shape. The list is `fake-local` and nothing else. A closed port is "not running".
+Check: point it at the fake server from [measurements.md](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/local-models/research/measurements.md) on each path shape. The list is `fake-local` and nothing else. A closed port is "not running".
 
 ## 2. Launch OpenCode 2 on that model — medium
 
-`@opencode/cli` rather than `opencode-ai`. `opencode acp` with `OPENCODE_CONFIG_CONTENT`, `disabled_providers`, and the permission table in [configuration.md](configuration.md). Provider `permissions` default `ask`. Do not map `build` / `plan` onto Clowdy's presets. Isolate config and the database from the home directory, and prove a tool's `git` still sees the person's own config.
+`@opencode/cli` rather than `opencode-ai`. `opencode acp` with `OPENCODE_CONFIG_CONTENT`, `disabled_providers`, and the permission table in [configuration.md](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/local-models/research/configuration.md). Provider `permissions` default `ask`. Do not map `build` / `plan` onto Clowdy's presets. Isolate config and the database from the home directory, and prove a tool's `git` still sees the person's own config.
 
 The install refusal in `existingOpenCodeState()` stays. This machine has `~/.local/share/opencode`, so "Install OpenCode 1" is the wrong button. The launch uses a v2 binary Clowdy owns, or the one already on `PATH` if `opencode --version` is 2.x.
 
@@ -20,7 +20,7 @@ Check: the ACP script in the measurements, against the fake server. `session/new
 
 Add the `chatTitle` setting so a `session_info_update.title` that arrives during the turn is kept. OpenCode does not advertise `sessionCapabilities.title`, so Clowdy will not wait after the turn and will not call `session/set_title`. That matches what v2 did.
 
-Do not set `spec.compact` yet. A clean `/compact` already emits `_meta["opencode/compaction"]` with `failed`, and v1 ignores that meta, so the turn looks successful. The button waits until that failure is visible, or a real model returns `completed` and a smaller `used`. Do not set `fork`. v1's `noFork` is what `.briefback/provider-capabilities/research/gaps.md` already recommends, and the probe agreed: a missing message id still forked the whole session.
+Do not set `spec.compact` yet. A clean `/compact` already emits `_meta["opencode/compaction"]` with `failed`, and v1 ignores that meta, so the turn looks successful. The button waits until that failure is visible, or a real model returns `completed` and a smaller `used`. Do not set `fork`. v1's `noFork` is what [gaps.md in Git](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-capabilities/research/gaps.md) already recommends, and the probe agreed: a missing message id still forked the whole session.
 
 Set `limit.context` from the server when it has one. OpenCode uses that number as `usage_update.size`. Do not invent `used`. A server that omits usage, after OpenCode asked for `include_usage`, leaves the ring empty on purpose.
 
