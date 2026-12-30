@@ -145,6 +145,10 @@ it.each([
 ])('performs the requested session sign-out: %s', async (source, path, id) => {
     window.history.replaceState(null, '', '/account');
     vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    // The confirmation is anchored to the settings dialog. Happy DOM gives it no layout box.
+    const bounds = new DOMRect(0, 0, 320, 240);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue(bounds);
+    vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
     const writes: string[] = [];
     const bodies: string[] = [];
     vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
