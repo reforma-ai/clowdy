@@ -36,40 +36,6 @@ function chatTheme(dark: boolean) {
     };
 }
 
-function applySketchFinish(root: Element) {
-    const create = (tag: string) => root.ownerDocument.createElementNS(root.namespaceURI, tag);
-    const ink = create('g');
-    for (const child of [...root.children]) {
-        if (!child.matches('style, defs, title, desc')) ink.append(child);
-    }
-
-    // Keep the label groups and transforms so Mermaid's scoped styles still apply.
-    const labels = ink.cloneNode(true) as Element;
-    for (const element of [...labels.querySelectorAll('*')].reverse()) {
-        if (
-            element.matches('defs, style, marker') ||
-            (!element.closest('text, foreignObject') && !element.childElementCount)
-        ) {
-            element.remove();
-        } else {
-            element.removeAttribute('id');
-        }
-    }
-
-    const defs = create('defs');
-    defs.innerHTML = `<filter id="${root.id}-sketch-ink" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
-        <feTurbulence baseFrequency="0.012" seed="4" result="paper"/>
-        <feDisplacementMap in="SourceGraphic" in2="paper" scale="5" xChannelSelector="R" yChannelSelector="G"/>
-    </filter>`;
-
-    // Draw the geometry through one filter and overlay the original, undistorted labels.
-    const labelStyle = create('style');
-    labelStyle.textContent = '[data-sketch-ink] :is(text, foreignObject) { visibility: hidden !important; }';
-    ink.setAttribute('data-sketch-ink', '');
-    ink.setAttribute('filter', `url(#${root.id}-sketch-ink)`);
-    root.append(defs, labelStyle, ink, labels);
-}
-
 function renderDiagram(
     source: string,
     dark: boolean,
@@ -94,8 +60,7 @@ function renderDiagram(
                       theme: 'base',
                       themeVariables: chatTheme(dark),
                       themeCSS: '.edgeLabel rect { opacity: 1; }',
-                      look: chatLook,
-                      handDrawnSeed: 1,
+                      look: 'classic',
                       flowchart: { padding: 8, nodeSpacing: 24, rankSpacing: 24 },
                   }
                 : { theme: dark ? 'dark' : 'default' }),
@@ -110,7 +75,10 @@ function renderDiagram(
         if (root.localName !== 'svg') {
             throw new Error(m.common_invalid_diagram_image());
         }
-        if (chatLook === 'handDrawn') applySketchFinish(root);
+        if (chatLook === 'handDrawn') {
+            const { drawByHand } = await import('./drawByHand');
+            drawByHand(root);
+        }
         const [, , width, height] = (root.getAttribute('viewBox') ?? '').split(/\s+/).map(Number);
         if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {
             root.setAttribute('width', String(width));

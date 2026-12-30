@@ -44,4 +44,6 @@ Electron rendered a real Markdown list above the timeline at 520 and 720 px. The
 
 - [x] Strengthen the irregularity across shapes and connections, leaving the labels readable and Classic unchanged. Compare both looks and themes in Electron. Tracked in CLO-1202.
 
-The hand-drawn renderer applies a single SVG displacement pass to the geometry and overlays the original label positions. An independent review and Electron comparisons covered flowcharts and sequence diagrams in light and dark. At 400 px the diagram fit its block, kept unique IDs, and switched between the image and the original source.
+The first revision displaced SVG pixels, which made thin strokes look torn. The follow-up bends the vector outlines and connections by small amounts, using solid fills and preserving labels and arrow markers. Coincident strokes follow the same curve so they read as one line.
+
+Electron comparisons covered flowcharts and sequence diagrams in both themes. A 400 px fixture checked fitting, source view, colored shapes and the window shape's dividers.
