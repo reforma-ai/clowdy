@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-30
+
+- Agents can draw cards, tables and charts in chat answers, with local controls such as a report period selector. Widgets appear as the answer streams and open again from chat history (awaiting integration, desktop needs a new installer).
+
 ## 2026-12-29
 
 - Clowdy for iPhone, iPad and Android enters development preview with a bundled workspace UI, iPad adaptive layout, Clowdy Cloud and self-hosted sign-in, native networking, secure credential storage, iOS/iPadOS and Android Capacitor projects and system sharing (awaiting device verification).
