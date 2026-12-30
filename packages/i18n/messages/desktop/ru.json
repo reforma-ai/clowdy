@@ -2284,8 +2284,18 @@
     "desktop_workspace_no_commits_yet_text": "Пока нет коммитов",
     "desktop_workspace_rebase_in_progress_text": "Выполняется rebase",
     "desktop_workspace_merge_in_progress_text": "Выполняется слияние",
-    "desktop_workspace_resolve_conflicts_text": "Разрешите конфликты",
-    "desktop_workspace_resolve_conflicts_line": "Попросить агента в чате",
+    "desktop_workspace_resolve_conflicts_text": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Разрешить {count} конфликт",
+                "category=few": "Разрешить {count} конфликта",
+                "category=many": "Разрешить {count} конфликтов",
+                "category=*": "Разрешить {count} конфликта"
+            }
+        }
+    ],
     "desktop_workspace_check_out_a_branch_before_syncing_text": "Переключитесь на ветку перед синхронизацией",
     "desktop_workspace_make_your_first_commit_before_syncing_text": "Создайте первый коммит перед синхронизацией",
     "desktop_workspace_complete_or_abort_the_merge_first_text": "Сначала завершите или отмените слияние",

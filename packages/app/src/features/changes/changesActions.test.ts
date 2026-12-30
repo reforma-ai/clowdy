@@ -218,10 +218,15 @@ describe('syncButton', () => {
                 title: 'Add an origin remote to sync this repository',
             });
         }
+        expect(sync(status({ origin: false, merging: { conflicts: 1 } }, null))).toEqual({
+            kind: 'no_origin',
+            label: 'Resolve 1 conflict',
+            tone: 'danger',
+            action: 'resolve_conflicts',
+        });
         expect(sync(status({ origin: false, merging: { conflicts: 2 } }, null))).toEqual({
             kind: 'no_origin',
-            label: 'Resolve conflicts',
-            line: 'Ask agent in chat',
+            label: 'Resolve 2 conflicts',
             tone: 'danger',
             action: 'resolve_conflicts',
         });
@@ -250,8 +255,7 @@ describe('syncButton', () => {
         });
         expect(sync(status({ merging: { conflicts: 2 } }))).toEqual({
             kind: 'blocked',
-            label: 'Resolve conflicts',
-            line: 'Ask agent in chat',
+            label: 'Resolve 2 conflicts',
             tone: 'danger',
             action: 'resolve_conflicts',
         });
