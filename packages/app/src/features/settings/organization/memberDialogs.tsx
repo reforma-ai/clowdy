@@ -161,28 +161,26 @@ function ManageMemberDialog({
             title={m.web_manage_person({ name })}
             onSubmit={() => void save(membershipOf(scope))}
             actions={
-                <Button type="submit" color="contrast" isPending={pending}>
-                    {m.web_save_access()}
-                </Button>
+                <>
+                    <ConfirmButton
+                        variant="filling"
+                        color="danger"
+                        confirmVariant="filled"
+                        confirmColor="danger"
+                        confirmLabel={m.web_confirm_removal()}
+                        className={styles.remove}
+                        isDisabled={pending}
+                        onConfirm={() => save(null)}
+                    >
+                        {m.web_remove_member()}
+                    </ConfirmButton>
+                    <Button type="submit" color="contrast" isPending={pending}>
+                        {m.web_save_access()}
+                    </Button>
+                </>
             }
         >
             <ScopeFields value={scope} onChange={setScope} spaces={spaces} isDisabled={pending} />
-            <div className={styles.removal}>
-                <Text variant="sm" color="secondary" className={styles.removalText}>
-                    {m.web_ends_their_access_here_their_account_and_history_stay()}
-                </Text>
-                <ConfirmButton
-                    variant="bordered"
-                    size="sm"
-                    confirmVariant="filled"
-                    confirmColor="danger"
-                    confirmLabel={m.web_confirm_removal()}
-                    isDisabled={pending}
-                    onConfirm={() => save(null)}
-                >
-                    {m.web_remove_member()}
-                </ConfirmButton>
-            </div>
             <Failure text={error} />
         </DialogLayout>
     );
