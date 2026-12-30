@@ -6,3 +6,8 @@
 
     overflow: hidden;
 }
+
+/* The title of a page is large, so its row stands lower than the close button of other drawers. */
+.window:global([data-modal-drawer]) {
+    --drawer-close-top: var(--spacing-16);
+}

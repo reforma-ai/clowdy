@@ -182,7 +182,7 @@
         /* The first row, the search field or the title with Back, is level with the drawer's close button, which is over the end of it. */
         --settings-close-inset: var(--drawer-close-inset, var(--spacing-8));
 
-        padding: calc(var(--settings-close-inset) - 1px) 0 0;
+        padding: calc(var(--drawer-close-top, var(--spacing-8)) - 1px) 0 0;
     }
 
     .root[data-compact] .sidebarHeader {
@@ -214,6 +214,11 @@
     .root[data-compact] .header {
         padding: 0 var(--spacing-xl) var(--spacing-lg);
         gap: var(--spacing-md);
+    }
+
+    /* With nothing under the title, the content starts as far below its row as the window's edge is above it. */
+    .root[data-compact] .header:not(:has(.description:not(:empty))) {
+        padding-bottom: var(--spacing-4);
     }
 
     /* Back, the title and the action are in the row of the close button. An action that does not fit goes under the title. */
