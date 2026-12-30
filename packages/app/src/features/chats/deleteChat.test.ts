@@ -25,13 +25,13 @@ vi.mock('@clowdy/components/modals', async importOriginal => ({
 vi.mock('@clowdy/components/Toast', () => ({ toast: { error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
 
 describe('deleteMessage', () => {
-    it('explains what deletion means without mentioning threads when there are none', () => {
-        expect(deleteMessage(0)).toBe('You can’t undo this. Tasks stay in the space.');
+    it('omits the body copy when there are no threads', () => {
+        expect(deleteMessage(0)).toBeUndefined();
     });
 
     it('says how many threads go with the chat', () => {
-        expect(deleteMessage(1)).toBe('This will also delete 1 thread. You can’t undo this. Tasks stay in the space.');
-        expect(deleteMessage(5)).toBe('This will also delete 5 threads. You can’t undo this. Tasks stay in the space.');
+        expect(deleteMessage(1)).toBe('This will also delete 1 thread');
+        expect(deleteMessage(5)).toBe('This will also delete 5 threads');
     });
 });
 
@@ -180,7 +180,8 @@ describe('deleteChat', () => {
         });
         await show();
 
-        expect(container.textContent).toContain(deleteMessage(0));
+        expect(container.textContent).not.toContain('Tasks stay');
+        expect(container.textContent).not.toContain('You can’t undo this');
         expect(switches()).toHaveLength(1);
         expect(switchByLabel(COMBINED_LABEL)!.checked).toBe(true);
 

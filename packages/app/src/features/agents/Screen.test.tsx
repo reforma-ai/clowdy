@@ -2572,7 +2572,7 @@ describe('threads', () => {
                 confirmLabel: 'Delete chat',
                 message: expect.objectContaining({
                     props: expect.objectContaining({
-                        text: 'This will also delete 5 threads. You can’t undo this. Tasks stay in the space.',
+                        text: 'This will also delete 5 threads',
                     }),
                 }),
             }),

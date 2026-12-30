@@ -2431,14 +2431,13 @@
         }
     ],
     "desktop_settings_git_fetched_time": "Fetch {when}",
-    "desktop_settings_chat_delete_consequences": "Esta acción no se puede deshacer. Las tareas se conservan en Space.",
     "desktop_settings_chat_delete_threads": [
         {
-            "declarations": ["input count", "input consequences", "local category = count: plural"],
+            "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "También se eliminará {count} hilo. {consequences}",
-                "category=*": "También se eliminarán {count} hilos. {consequences}"
+                "category=one": "También se eliminará {count} hilo",
+                "category=*": "También se eliminarán {count} hilos"
             }
         }
     ],

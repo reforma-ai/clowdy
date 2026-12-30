@@ -2503,16 +2503,15 @@
         }
     ],
     "desktop_settings_git_fetched_time": "Fetch {when}",
-    "desktop_settings_chat_delete_consequences": "Это действие нельзя отменить. Задачи останутся в Space.",
     "desktop_settings_chat_delete_threads": [
         {
-            "declarations": ["input count", "input consequences", "local category = count: plural"],
+            "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Также будет удалена {count} ветка. {consequences}",
-                "category=few": "Также будут удалены {count} ветки. {consequences}",
-                "category=many": "Также будут удалены {count} веток. {consequences}",
-                "category=*": "Также будут удалены {count} ветки. {consequences}"
+                "category=one": "Также будет удалена {count} ветка",
+                "category=few": "Также будут удалены {count} ветки",
+                "category=many": "Также будут удалены {count} веток",
+                "category=*": "Также будут удалены {count} ветки"
             }
         }
     ],

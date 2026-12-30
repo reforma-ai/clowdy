@@ -14,12 +14,10 @@ import { perform } from './commands';
 import type { Chat } from '@clowdy/protocol';
 import type { ProjectState, RootStore } from '../../stores';
 
-export function deleteMessage(threadCount: number): string {
-    const consequences = m.desktop_settings_chat_delete_consequences();
+export function deleteMessage(threadCount: number): string | undefined {
+    if (threadCount === 0) return undefined;
 
-    if (threadCount === 0) return consequences;
-
-    return m.desktop_settings_chat_delete_threads({ count: threadCount, consequences });
+    return m.desktop_settings_chat_delete_threads({ count: threadCount });
 }
 
 /**

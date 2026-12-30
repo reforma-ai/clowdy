@@ -2438,14 +2438,13 @@
         }
     ],
     "desktop_settings_git_fetched_time": "Last fetched {when}",
-    "desktop_settings_chat_delete_consequences": "You can’t undo this. Tasks stay in the space.",
     "desktop_settings_chat_delete_threads": [
         {
-            "declarations": ["input count", "input consequences", "local category = count: plural"],
+            "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "This will also delete {count} thread. {consequences}",
-                "category=*": "This will also delete {count} threads. {consequences}"
+                "category=one": "This will also delete {count} thread",
+                "category=*": "This will also delete {count} threads"
             }
         }
     ],

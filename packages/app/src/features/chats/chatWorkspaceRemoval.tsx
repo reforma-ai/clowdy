@@ -179,7 +179,7 @@ function writeChoice(
 export interface ChatWorktreeRemovalMessageProps {
     root: RootStore;
     chat: Pick<Chat, 'id' | 'projectId' | 'workspace'>;
-    text: string;
+    text?: string;
     choice: ChatWorkspaceRemovalChoice;
     project?: ProjectState;
 }
@@ -364,12 +364,20 @@ export function ChatWorktreeRemovalMessage({ root, chat, text, choice, project }
     const isSafe = Boolean(answer?.eligible && !answer.blockedReason && answer.safe);
     const hasObstacles = Boolean(answer?.eligible && !answer.blockedReason && !answer.safe);
     const warnings = hasObstacles && answer ? buildWarnings(answer, removeWorktree, deleteBranch, autoSync) : [];
+    const hasWorktreeUi =
+        inspection.kind === 'loading' || inspection.kind === 'error' || isBlocked || isSafe || hasObstacles;
+
+    if (!text && !hasWorktreeUi) return null;
 
     return (
         <Box gap="lg">
-            <Text variant="md" color="secondary">
-                {text}
-            </Text>
+            <Show when={text}>
+                {copy => (
+                    <Text variant="md" color="secondary">
+                        {copy}
+                    </Text>
+                )}
+            </Show>
 
             {hasObstacles &&
                 !answer?.missing &&
