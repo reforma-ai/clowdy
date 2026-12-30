@@ -37,30 +37,30 @@ Technical:
 
 ### Stage 1: The daemon keeps totals
 
-**Depends on:** None. **Tasks:** `CLO-1175`. **Owns:** `apps/daemon/src/db`, the callers of `recordActivity`, `packages/protocol/src/usage.ts`
+**Depends on:** None. **Tasks:** `CLO-1175`. **Commits:** `250e794e5`. **Owns:** `apps/daemon/src/db`, the callers of `recordActivity`, `packages/protocol/src/usage.ts`
 
-- [ ] Complete
-  - [ ] Migration folds the events and drops them
-  - [ ] Months older than three are folded once a day
-  - [ ] `GET /v1/usage` answers from the totals
+- [x] Complete
+  - [x] Migration folds the events and drops them
+  - [x] Months older than three are folded once a day
+  - [x] `GET /v1/usage` answers from the totals
 
 ### Stage 2: Clowdy Cloud keeps the totals of an account
 
-**Depends on:** Stage 1. **Tasks:** `CLO-1176`. **Owns:** `apps/daemon/src/backend`
+**Depends on:** Stage 1. **Tasks:** `CLO-1176`. **Commits:** `50f3bb710`. **Owns:** `apps/daemon/src/backend`
 
-- [ ] Complete
-  - [ ] Schema 47 for SQLite and PostgreSQL
-  - [ ] Routes for the device (digests, periods) and for the person (read, switch)
-  - [ ] The daemon sends what differs, to Clowdy Cloud only
+- [x] Complete
+  - [x] Schema 47 for SQLite and PostgreSQL
+  - [x] Routes for the device (digests, periods) and for the person (read, switch)
+  - [x] The daemon sends what differs, to Clowdy Cloud only
 
 ### Stage 3: The page shows the past year and the devices that are away
 
 **Depends on:** Stage 2. **Tasks:** `CLO-1177`. **Owns:** `packages/app/src/features/settings/usage`, i18n, README, CHANGELOG
 
-- [ ] Complete
-  - [ ] The period of 12 months
-  - [ ] Cloud totals stand in for devices that did not answer
-  - [ ] The switch, with what is sent said beside it
+- [x] Complete
+  - [x] The period of 12 months
+  - [x] Cloud totals stand in for devices that did not answer
+  - [x] The switch, with what is sent said beside it
 
 ## Checks
 

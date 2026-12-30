@@ -1,10 +1,13 @@
 import { useEffect, useState } from 'react';
 
+import { CLOUD_BACKEND_CONNECTION_ID } from '../../../bridge/backends';
 import { isUnknownRequest } from '../../../daemon/transport';
 import { useRootStore } from '../../../stores';
-import { connectedTransport, deviceChoices, deviceFailure, openDevice } from '../../backends/useDevice';
+import { isConnected } from '../../backends/backendsView';
+import { connectedTransport, deviceChoices, deviceFailure, machineIdOn, openDevice } from '../../backends/useDevice';
+import { daysOf } from './usageView';
 
-import type { UsageStatistics } from '@clowdy/protocol';
+import type { AccountUsage, UsageStatistics } from '@clowdy/protocol';
 import type { DeviceChoice } from '../../backends/useDevice';
 import type { UsagePeriod } from './usageView';
 
@@ -19,22 +22,34 @@ export interface DeviceUsage extends Answer {
     device: DeviceChoice;
 }
 
+/** The totals Clowdy Cloud has of a device that did not answer itself. */
+export type CloudUsage = AccountUsage['sources'][number] & {
+    /** Absent for a device that is no longer in the account. */
+    name?: string;
+};
+
 interface PeriodAnswers {
     period: UsagePeriod;
     byDevice: ReadonlyMap<string, Answer>;
+    /** What Clowdy Cloud answered for the account, `usage` being absent when it does not keep any. */
+    cloud?: { account: string; usage?: AccountUsage };
 }
 
-const NOTHING_READ: ReadonlyMap<string, Answer> = new Map();
-
 /**
- * The usage of every device of the user that is online. Each is counted as soon as it answers, so a slow one holds up nobody, and a device that is not connected is opened
- * first. Until something of a newly chosen period arrived, the answers are still those of the period before. Call it from an observer component.
+ * The usage of every device of the user. Those that are online answer themselves, each counted as soon as it does, so a slow one holds up nobody, and a device that is not
+ * connected is opened first. Clowdy Cloud stands in for the others. Until something of a newly chosen period arrived, the answers are still those of the period before. Call
+ * it from an observer component.
  */
 export function useUsage(period: UsagePeriod) {
     const root = useRootStore();
     const { devices } = deviceChoices(root);
     const connected = devices.filter(({ daemonId }) => connectedTransport(root, daemonId));
     const closed = devices.filter(({ daemonId }) => !connectedTransport(root, daemonId));
+    const connection = root.backends?.connectionOf(CLOUD_BACKEND_CONNECTION_ID);
+    const account =
+        connection && isConnected(connection) && connection.user
+            ? `${connection.backendId}:${connection.user.id}`
+            : undefined;
     const [current, setCurrent] = useState<PeriodAnswers>();
     const [previous, setPrevious] = useState<PeriodAnswers>();
     /** The devices whose opening is over, and whether it was refused. */
@@ -43,20 +58,19 @@ export function useUsage(period: UsagePeriod) {
     const connectedKey = connected.map(({ daemonId }) => daemonId).join('\n');
     const closedKey = closed.map(({ daemonId }) => daemonId).join('\n');
 
+    const change = (update: (answers: PeriodAnswers) => PeriodAnswers) =>
+        setCurrent(now => update(now && now.period === period ? now : { period, byDevice: new Map() }));
+
     useEffect(() => {
         let active = true;
-        const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
         const answer = (daemonId: string, next: Answer) => {
             if (!active) return;
-            setCurrent(now => ({
-                period,
-                byDevice: new Map([...(now && now.period === period ? now.byDevice : []), [daemonId, next]]),
-            }));
+            change(now => ({ ...now, byDevice: new Map([...now.byDevice, [daemonId, next]]) }));
             if (next.usage) setPrevious(undefined);
         };
         for (const daemonId of connectedKey.split('\n')) {
             const transport = connectedTransport(root, daemonId);
-            void transport?.getUsage({ ...(period !== undefined && { days: period }), timeZone }).then(
+            void transport?.getUsage(queryOf(period)).then(
                 usage => answer(daemonId, { usage }),
                 (error: unknown) => answer(daemonId, { isOutdated: isUnknownRequest(error) })
             );
@@ -65,6 +79,26 @@ export function useUsage(period: UsagePeriod) {
             active = false;
         };
     }, [root, connectedKey, period, attempt]);
+
+    useEffect(() => {
+        if (!account) return;
+        let active = true;
+        const answer = (usage?: AccountUsage) => {
+            if (!active) return;
+            change(now => ({ ...now, cloud: { account, usage } }));
+            if (usage?.sources.length) setPrevious(undefined);
+        };
+        const { days, timeZone } = queryOf(period);
+        const query = new URLSearchParams({ ...(days && { days: String(days) }), timeZone });
+        void root.backends!.request<AccountUsage>(CLOUD_BACKEND_CONNECTION_ID, 'GET', `/v1/usage?${query}`).then(
+            answer,
+            // Out of reach, or from before it kept usage: the devices that answer are counted all the same.
+            () => answer()
+        );
+        return () => {
+            active = false;
+        };
+    }, [root, account, period, attempt]);
 
     useEffect(() => {
         let active = true;
@@ -83,34 +117,61 @@ export function useUsage(period: UsagePeriod) {
         };
     }, [root, closedKey, attempt]);
 
-    const answers = current && current.period === period ? current.byDevice : NOTHING_READ;
-    const pending = connected.filter(({ daemonId }) => !answers.has(daemonId));
+    const cloudOf = (answers?: PeriodAnswers) => (answers?.cloud?.account === account ? answers?.cloud : undefined);
+    const answers: PeriodAnswers = current && current.period === period ? current : { period, byDevice: new Map() };
+    const pending = connected.filter(({ daemonId }) => !answers.byDevice.has(daemonId));
+    const isCloudPending = account !== undefined && !cloudOf(answers);
     const isUnreachable = ({ daemonId }: DeviceChoice) => {
         const over = opened.get(daemonId);
         // An opening can be over while the device is still connecting.
         return over !== undefined && (over.isRefused || deviceFailure(root, daemonId) !== undefined);
     };
-    const hasUsage = [...answers.values()].some(({ usage }) => usage);
-    const isPrevious = !hasUsage && pending.length > 0 && previous !== undefined;
-    const shown = isPrevious ? previous : { period, byDevice: answers };
+    const hasUsage =
+        [...answers.byDevice.values()].some(({ usage }) => usage) || Boolean(cloudOf(answers)?.usage?.sources.length);
+    const isPrevious = !hasUsage && (pending.length > 0 || isCloudPending) && previous !== undefined;
+    const shown = isPrevious ? previous : answers;
+
+    const read = connected.flatMap((device): DeviceUsage[] => {
+        const answer = shown.byDevice.get(device.daemonId);
+        return answer ? [{ device, ...answer }] : [];
+    });
+    const answered = new Set(read.map(({ usage }) => usage?.sourceId));
+    const machines = root.backends?.directories.get(CLOUD_BACKEND_CONNECTION_ID)?.machines;
+    const cloud = (cloudOf(shown)?.usage?.sources ?? [])
+        .filter(({ sourceId }) => !answered.has(sourceId))
+        .map((source): CloudUsage => ({ ...source, name: machines?.find(({ id }) => id === source.machineId)?.name }));
+    const inCloud = new Set(cloud.map(({ machineId }) => machineId));
+    const isCovered = ({ daemonId }: DeviceChoice) =>
+        inCloud.has(machineIdOn(CLOUD_BACKEND_CONNECTION_ID, daemonId) ?? '');
 
     return {
         /** The period the answers are of. */
         period: shown.period,
         isPrevious,
-        devices: connected.flatMap((device): DeviceUsage[] => {
-            const answer = shown.byDevice.get(device.daemonId);
-            return answer ? [{ device, ...answer }] : [];
-        }),
-        waiting: [...pending, ...closed.filter(device => !isUnreachable(device))],
-        unreachable: closed.filter(isUnreachable),
+        devices: read.filter(({ usage, device }) => usage || !isCovered(device)),
+        cloud,
+        isLoading: pending.length > 0 || isCloudPending || closed.some(device => !isUnreachable(device)),
+        waiting: [...pending, ...closed.filter(device => !isUnreachable(device))].filter(device => !isCovered(device)),
+        unreachable: closed.filter(isUnreachable).filter(device => !isCovered(device)),
+        /** Whether the account keeps the usage in Clowdy Cloud. Unknown while that cannot be read. */
+        sync: cloudOf(shown)?.usage?.sync,
+        setSync: async (sync: boolean) => {
+            await root.backends!.request(CLOUD_BACKEND_CONNECTION_ID, 'PATCH', '/v1/usage', { sync });
+            if (account) change(now => ({ ...now, cloud: { account, usage: { sync, sources: [] } } }));
+            setPrevious(undefined);
+        },
         /** Call it with the choice of another period: what is on show stays until the next answers. */
         keep: () => {
-            if (hasUsage) setPrevious({ period, byDevice: answers });
+            if (hasUsage) setPrevious(answers);
         },
         retry: () => {
             setCurrent(undefined);
             setAttempt(count => count + 1);
         },
     };
+}
+
+function queryOf(period: UsagePeriod) {
+    const days = daysOf(period);
+    return { ...(days !== undefined && { days }), timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone };
 }

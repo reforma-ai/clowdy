@@ -4626,7 +4626,7 @@
     "org_mcp_inherited": "Inherited from {organization}",
     "org_mcp_shared_with": "Shared with {organization}",
     "desktop_usage": "Usage",
-    "desktop_usage_description": "What agents have done on the devices connected now",
+    "desktop_usage_description": "What agents have done on your devices",
     "desktop_usage_period": "Period",
     "desktop_usage_days": "{count} days",
     "desktop_usage_all_time": "All time",
@@ -4661,5 +4661,15 @@
     "desktop_usage_connecting": "Still waiting for: {devices}",
     "desktop_usage_unread": "Not counted, couldn't be read: {devices}",
     "desktop_usage_outdated": "Not counted, needs a Clowdy update: {devices}",
-    "desktop_usage_chart_hint": "Use the arrow keys to read each bar"
+    "desktop_usage_chart_hint": "Use the arrow keys to read each bar",
+    "desktop_usage_year": "12 months",
+    "desktop_usage_local_spaces": "Spaces without sync",
+    "desktop_usage_from_cloud": "Counted from Clowdy Cloud, as of their last sync: {devices}",
+    "desktop_usage_removed_device": "a removed device",
+    "desktop_usage_sync": "Keep usage in Clowdy Cloud",
+    "desktop_usage_sync_description": "Counts devices that are offline or removed. Only dates, agents, models, counts and the IDs of cloud Spaces are sent, never texts, titles or paths.",
+    "desktop_usage_sync_stop_title": "Stop keeping usage in Clowdy Cloud?",
+    "desktop_usage_sync_stop_message": "What is kept there is deleted for all your devices. Each device keeps its own numbers, but those of removed devices are lost.",
+    "desktop_usage_sync_stop": "Stop and delete",
+    "desktop_usage_sync_failed": "Couldn't change the usage sync"
 }

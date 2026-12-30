@@ -4629,7 +4629,7 @@
     "org_mcp_inherited": "Heredados de {organization}",
     "org_mcp_shared_with": "Compartido con {organization}",
     "desktop_usage": "Uso",
-    "desktop_usage_description": "Lo que han hecho los agentes en los dispositivos conectados ahora",
+    "desktop_usage_description": "Lo que han hecho los agentes en tus dispositivos",
     "desktop_usage_period": "Período",
     "desktop_usage_days": "{count} días",
     "desktop_usage_all_time": "Todo",
@@ -4664,5 +4664,15 @@
     "desktop_usage_connecting": "Esperando todavía a: {devices}",
     "desktop_usage_unread": "Sin contar, no se pudo leer: {devices}",
     "desktop_usage_outdated": "Sin contar, necesita actualizar Clowdy: {devices}",
-    "desktop_usage_chart_hint": "Usa las flechas para leer cada barra"
+    "desktop_usage_chart_hint": "Usa las flechas para leer cada barra",
+    "desktop_usage_year": "12 meses",
+    "desktop_usage_local_spaces": "Spaces sin sincronizar",
+    "desktop_usage_from_cloud": "Contados desde Clowdy Cloud, según su última sincronización: {devices}",
+    "desktop_usage_removed_device": "un dispositivo eliminado",
+    "desktop_usage_sync": "Guardar el uso en Clowdy Cloud",
+    "desktop_usage_sync_description": "Cuenta los dispositivos sin conexión o eliminados. Solo se envían fechas, agentes, modelos, cantidades y los ID de los Spaces en la nube, nunca textos, títulos ni rutas.",
+    "desktop_usage_sync_stop_title": "¿Dejar de guardar el uso en Clowdy Cloud?",
+    "desktop_usage_sync_stop_message": "Lo guardado allí se elimina para todos tus dispositivos. Cada dispositivo conserva sus números, pero los de los dispositivos eliminados se pierden.",
+    "desktop_usage_sync_stop": "Detener y eliminar",
+    "desktop_usage_sync_failed": "No se pudo cambiar la sincronización del uso"
 }

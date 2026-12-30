@@ -134,7 +134,7 @@ export function UsageChart({ metric, unit, bars, label }: UsageBars & { metric: 
                     >
                         {(bars.length - 1 - index) % labelStep === 0 && (
                             <Text variant="xs" color="secondary" className={styles.axisLabel}>
-                                {axisLabel(bar, unit)}
+                                {axisLabel(bar, { unit, bars })}
                             </Text>
                         )}
                     </span>

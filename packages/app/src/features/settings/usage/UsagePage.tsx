@@ -1,6 +1,9 @@
+import { openConfirmModal } from '@clowdy/components/modals';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import { formatList, getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
@@ -10,6 +13,8 @@ import { useState } from 'react';
 import { ToggleButton as Tile, ToggleButtonGroup as Tiles } from 'react-aria-components';
 import { createPortal } from 'react-dom';
 
+import { CLOUD_BACKEND_CONNECTION_ID } from '../../../bridge/backends';
+import { displayError } from '../../../shared/i18nDaemon';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { type RootStore, useRootStore } from '../../../stores';
 import { ProviderIcon } from '../providers/ProviderIcon';
@@ -33,12 +38,15 @@ import {
     type UsageSpaceEntry,
     usageBars,
 } from './usageView';
-import { type DeviceUsage, useUsage } from './useUsage';
+import { type CloudUsage, type DeviceUsage, useUsage } from './useUsage';
 
 import type { ReactNode } from 'react';
 import type { DeviceChoice } from '../../backends/useDevice';
 
-const periodKey = (period: UsagePeriod) => String(period ?? 'all');
+function periodLabel(period: UsagePeriod): string {
+    if (period === 'all') return m.desktop_usage_all_time();
+    return period === 'year' ? m.desktop_usage_year() : m.desktop_usage_days({ count: period });
+}
 
 const PER_UNIT = {
     day: m.desktop_usage_per_day,
@@ -62,6 +70,18 @@ function spacesOf(root: RootStore, { device, usage }: DeviceUsage): UsageSpaceEn
             id: isOwn ? `${device.daemonId}:${projectId}` : projectId,
             device: device.name,
         };
+    });
+}
+
+/** The Spaces of a device that Clowdy Cloud answered for. It knows only its own Spaces by name. */
+function cloudSpacesOf(root: RootStore, { sourceId, name, spaces }: CloudUsage): UsageSpaceEntry[] {
+    const backendId = root.backends?.connectionOf(CLOUD_BACKEND_CONNECTION_ID)?.backendId;
+    const device = name ?? m.desktop_usage_removed_device();
+    return spaces.map(({ spaceId, name: known, ...total }) => {
+        if (!spaceId)
+            return { ...total, id: `local:${sourceId}`, projectId: '', name: m.desktop_usage_local_spaces(), device };
+        const projectId = (backendId && root.uiProjectIdOfSpace({ backendId, spaceId })) || spaceId;
+        return { ...total, id: projectId, projectId, name: root.projectById(projectId)?.name ?? known, device };
     });
 }
 
@@ -138,7 +158,50 @@ function Ranking({
     );
 }
 
-/** Settings > Usage: what the activity journals of the user's connected devices counted. The tiles choose what the chart and the rankings show. */
+/** The choice of the account to keep the totals of its devices in Clowdy Cloud. */
+function CloudSync({ sync, onChange }: { sync: boolean; onChange: (sync: boolean) => Promise<void> }) {
+    const [isSaving, setSaving] = useState(false);
+    const start = async () => {
+        setSaving(true);
+        try {
+            await onChange(true);
+        } catch (error) {
+            toast.error({ title: m.desktop_usage_sync_failed(), message: displayError(error) });
+        }
+        setSaving(false);
+    };
+
+    return (
+        <SettingsLayout.Card>
+            <SettingsLayout.Row
+                searchId="usage.sync"
+                title={m.desktop_usage_sync()}
+                description={m.desktop_usage_sync_description()}
+            >
+                <Switch
+                    size="sm"
+                    aria-label={m.desktop_usage_sync()}
+                    isSelected={sync}
+                    isDisabled={isSaving}
+                    onChange={isOn => {
+                        if (isOn) void start();
+                        else
+                            openConfirmModal({
+                                title: m.desktop_usage_sync_stop_title(),
+                                message: m.desktop_usage_sync_stop_message(),
+                                confirmLabel: m.desktop_usage_sync_stop(),
+                                destructive: true,
+                                errorIn: 'dialog',
+                                onConfirm: () => onChange(false),
+                            });
+                    }}
+                />
+            </SettingsLayout.Row>
+        </SettingsLayout.Card>
+    );
+}
+
+/** Settings > Usage: what the user's devices counted. The tiles choose what the chart and the rankings show. */
 export const UsagePage = observer(function UsagePage({ headerTarget }: { headerTarget: HTMLElement | null }) {
     const root = useRootStore();
     const [period, setPeriod] = useState<UsagePeriod>(30);
@@ -157,18 +220,22 @@ export const UsagePage = observer(function UsagePage({ headerTarget }: { headerT
         reading.waiting.length > 0 && m.desktop_usage_connecting(namesOf(reading.waiting)),
         unread.length > 0 && m.desktop_usage_unread(namesOf(unread)),
         outdated.length > 0 && m.desktop_usage_outdated(namesOf(outdated)),
+        reading.cloud.length > 0 &&
+            m.desktop_usage_from_cloud({
+                devices: formatList(reading.cloud.map(({ name }) => name ?? m.desktop_usage_removed_device())),
+            }),
     ].filter(note => note !== false);
 
     const content = () => {
-        if (read.length === 0) {
-            return reading.waiting.length > 0 ? (
+        if (read.length === 0 && reading.cloud.length === 0) {
+            return reading.isLoading ? (
                 <PanelLoadingState label={m.desktop_usage_loading()} />
             ) : (
                 <ReadFailed message={notes[0] ?? m.desktop_usage_failed()} onRetry={reading.retry} />
             );
         }
 
-        const usage = combineUsage(read.map(device => device.usage!));
+        const usage = combineUsage([...read.map(device => device.usage!), ...reading.cloud]);
         const { unit, bars } = usageBars(usage, reading.period);
         const title = PER_UNIT[unit]({ metric: metricLabel(metric) });
         const hasModels = metric === 'tokens' || metric === 'cost';
@@ -219,7 +286,10 @@ export const UsagePage = observer(function UsagePage({ headerTarget }: { headerT
                     title="Spaces"
                     metric={metric}
                     rows={rankSpaces(
-                        read.flatMap(device => spacesOf(root, device)),
+                        [
+                            ...read.flatMap(device => spacesOf(root, device)),
+                            ...reading.cloud.flatMap(source => cloudSpacesOf(root, source)),
+                        ],
                         metric
                     )}
                     iconOf={({ projectId }) => {
@@ -227,6 +297,7 @@ export const UsagePage = observer(function UsagePage({ headerTarget }: { headerT
                         return project ? <ProjectIcon project={project} /> : <Folder />;
                     }}
                 />
+                {reading.sync !== undefined && <CloudSync sync={reading.sync} onChange={reading.setSync} />}
                 <div className={styles.notes}>
                     {[m.desktop_usage_since({ date: fullDate(usage.startedAt) }), ...notes].map(note => (
                         <Text key={note} variant="sm" color="secondary">
@@ -245,17 +316,15 @@ export const UsagePage = observer(function UsagePage({ headerTarget }: { headerT
                     <ToggleButtonGroup
                         size="sm"
                         aria-label={m.desktop_usage_period()}
-                        selectedKeys={[periodKey(period)]}
+                        selectedKeys={[String(period)]}
                         onSelectionChange={([key]) => {
                             reading.keep();
-                            setPeriod(USAGE_PERIODS.find(candidate => periodKey(candidate) === key));
+                            setPeriod(USAGE_PERIODS.find(candidate => String(candidate) === key)!);
                         }}
                     >
                         {USAGE_PERIODS.map(candidate => (
-                            <ToggleButtonGroupItem key={periodKey(candidate)} value={periodKey(candidate)}>
-                                {candidate === undefined
-                                    ? m.desktop_usage_all_time()
-                                    : m.desktop_usage_days({ count: candidate })}
+                            <ToggleButtonGroupItem key={candidate} value={String(candidate)}>
+                                {periodLabel(candidate)}
                             </ToggleButtonGroupItem>
                         ))}
                     </ToggleButtonGroup>,

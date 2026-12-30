@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import {
     combineUsage,
+    daysOf,
     formatMetric,
     modelTitle,
     rankModels,
@@ -12,7 +13,7 @@ import {
 } from './usageView';
 
 import type { UsageStatistics } from '@clowdy/protocol';
-import type { UsageSpaceEntry } from './usageView';
+import type { UsagePeriod, UsageSpaceEntry } from './usageView';
 
 const at = (date: string) => new Date(`${date}T12:00:00`).getTime();
 const day = (date: string, messages: number) => ({ date, ...sumUsage([{ messages }]) });
@@ -53,8 +54,7 @@ describe('combineUsage', () => {
 
 describe('usageBars', () => {
     const now = at('2026-12-30');
-    const barsOf = (usage: UsageStatistics, period: 7 | 30 | undefined) =>
-        usageBars(combineUsage([usage]), period, now);
+    const barsOf = (usage: UsageStatistics, period: UsagePeriod) => usageBars(combineUsage([usage]), period, now);
 
     it('keeps a bar for a quiet day of the period', () => {
         const { unit, bars } = barsOf(journal('2026-11-01', [day('2026-12-28', 4)]), 7);
@@ -81,17 +81,47 @@ describe('usageBars', () => {
     });
 
     it('counts by weeks from Monday, and by months once weeks are too many', () => {
-        const weeks = barsOf(journal('2026-10-01', [day('2026-12-21', 1), day('2026-12-27', 2)]), undefined);
+        const weeks = barsOf(journal('2026-10-01', [day('2026-12-21', 1), day('2026-12-27', 2)]), 'all');
 
         expect(weeks.unit).toBe('week');
         expect(weeks.bars.at(-1)).toMatchObject({ from: '2026-12-28', to: '2026-12-30', messages: 0 });
         expect(weeks.bars.at(-2)).toMatchObject({ from: '2026-12-21', to: '2026-12-27', messages: 3 });
 
-        const months = barsOf(journal('2025-01-10', [day('2026-12-01', 1), day('2026-12-29', 2)]), undefined);
+        const months = barsOf(journal('2025-01-10', [day('2026-12-01', 1), day('2026-12-29', 2)]), 'all');
 
         expect(months.unit).toBe('month');
         expect(months.bars).toHaveLength(24);
         expect(months.bars.at(-1)).toMatchObject({ from: '2026-12-01', messages: 3 });
+    });
+
+    it('covers this month and the eleven before it in a year', () => {
+        expect(daysOf('year', now)).toBe(364);
+        expect(daysOf('year', at('2026-03-31'))).toBe(365);
+        expect(daysOf('all', now)).toBeUndefined();
+    });
+
+    it('has a bar for each month once a device keeps older ones as a whole', () => {
+        const months = [
+            { month: '2026-07', ...sumUsage([{ messages: 5 }]) },
+            { month: '2026-08', ...sumUsage([{ messages: 6 }]) },
+        ];
+        const usage = combineUsage([
+            { ...journal('2026-07-20', [day('2026-09-02', 1), day('2026-12-30', 2)]), months },
+            // Another device has not folded its August yet.
+            journal('2026-08-01', [day('2026-08-01', 10), day('2026-08-31', 20)]),
+        ]);
+        const { unit, bars } = usageBars(usage, 'year', now);
+
+        expect(usage.total.messages).toBe(44);
+        expect(unit).toBe('month');
+        expect(bars.map(({ from, messages }) => [from, messages])).toEqual([
+            ['2026-07-01', 5],
+            ['2026-08-01', 36],
+            ['2026-09-01', 1],
+            ['2026-10-01', 0],
+            ['2026-11-01', 0],
+            ['2026-12-01', 2],
+        ]);
     });
 });
 

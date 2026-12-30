@@ -3,14 +3,14 @@ import * as m from '@clowdy/i18n/messages';
 
 import { formatTokens } from '../../../shared/tokens';
 
-import type { UsageDay, UsageModel, UsageSpace, UsageStatistics, UsageTotals } from '@clowdy/protocol';
+import type { UsageDay, UsageModel, UsageMonth, UsageSpace, UsageSums, UsageTotals } from '@clowdy/protocol';
 
 /** What a tile counts and the chart shows. */
 export const USAGE_METRICS = ['tokens', 'cost', 'chats', 'messages', 'runs', 'worktrees'] as const;
 export type UsageMetric = (typeof USAGE_METRICS)[number];
 
-/** The periods of the page, in calendar days; none is everything collected. */
-export const USAGE_PERIODS = [7, 30, undefined] as const;
+/** The periods of the page: so many calendar days, this month with the eleven before it, or everything collected. */
+export const USAGE_PERIODS = [7, 30, 'year', 'all'] as const;
 export type UsagePeriod = (typeof USAGE_PERIODS)[number];
 
 /** Above so many days a bar is a week, and above so many weeks a month: more bars would be too thin to tell apart. */
@@ -98,15 +98,21 @@ export interface CombinedUsage {
     startedAt: number;
     total: UsageTotals;
     days: UsageDay[];
+    /** What is older than the days a device keeps apart. */
+    months: UsageMonth[];
     models: UsageModel[];
 }
 
-/** The journals of several devices as one. Spaces are combined apart, since only the window knows which of them are the same (`rankSpaces`). */
-export function combineUsage(parts: readonly UsageStatistics[]): CombinedUsage {
+/** The totals of several devices as one. Spaces are combined apart, since only the window knows which of them are the same (`rankSpaces`). */
+export function combineUsage(parts: readonly UsageSums<unknown>[]): CombinedUsage {
     const days = grouped(
         parts.flatMap(part => part.days),
         day => day.date
     ).map(([date, same]) => ({ date, ...sumUsage(same) }));
+    const months = grouped(
+        parts.flatMap(part => part.months),
+        ({ month }) => month
+    ).map(([month, same]) => ({ month, ...sumUsage(same) }));
     const models = grouped(
         parts.flatMap(part => part.models),
         ({ engine, model }) => `${engine ?? ''}\0${model ?? ''}`
@@ -117,8 +123,9 @@ export function combineUsage(parts: readonly UsageStatistics[]): CombinedUsage {
 
     return {
         startedAt: Math.min(...parts.map(part => part.startedAt)),
-        total: sumUsage(days),
+        total: sumUsage([...days, ...months]),
         days: days.sort((a, b) => (a.date < b.date ? -1 : 1)),
+        months,
         models,
     };
 }
@@ -131,6 +138,15 @@ export function localDate(at: number): string {
 }
 
 const addDays = (date: string, days: number) => new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
+
+/** How many calendar days the period has until today, today included. Nothing for all time. */
+export function daysOf(period: UsagePeriod, now = Date.now()): number | undefined {
+    if (period === 'all') return undefined;
+    if (period !== 'year') return period;
+    const today = new Date(now);
+    const first = localDate(new Date(today.getFullYear(), today.getMonth() - 11, 1).getTime());
+    return Math.round((Date.parse(localDate(now)) - Date.parse(first)) / DAY_MS) + 1;
+}
 
 export interface UsageBar extends UsageTotals {
     /** The first and the last calendar day the bar stands for. */
@@ -146,19 +162,19 @@ export interface UsageBars {
 /** The bars of a period, oldest first and with no gap for a quiet day. Days before anything was collected get no bar: nothing is known of them. */
 export function usageBars(usage: CombinedUsage, period: UsagePeriod, now = Date.now()): UsageBars {
     const today = localDate(now);
-    const dates = [
-        ...usage.days.map(({ date }) => date),
-        period === undefined || localDate(usage.startedAt) > addDays(today, 1 - period)
-            ? localDate(usage.startedAt)
-            : addDays(today, 1 - period),
-    ].sort();
+    const days = daysOf(period, now);
+    const firstDay = days === undefined ? '' : addDays(today, 1 - days);
+    const counted = [...usage.days, ...usage.months.map(({ month, ...total }) => ({ date: `${month}-01`, ...total }))];
+    const dates = [...counted.map(({ date }) => date), [localDate(usage.startedAt), firstDay].sort()[1]!].sort();
     const first = dates[0]!;
     const last = [today, dates.at(-1)!].sort()[1]!;
-    const byDate = new Map(usage.days.map(day => [day.date, day]));
+    // One device can have a month as a whole while another still has its days.
+    const byDate = new Map(grouped(counted, ({ date }) => date).map(([date, same]) => [date, sumUsage(same)]));
     const all: (Counts & { date: string })[] = [];
-    for (let date = first; date <= last; date = addDays(date, 1)) all.push(byDate.get(date) ?? { date });
+    for (let date = first; date <= last; date = addDays(date, 1)) all.push({ date, ...byDate.get(date) });
 
-    const unit = all.length <= MAX_BARS ? 'day' : all.length <= MAX_BARS * 7 ? 'week' : 'month';
+    const unit =
+        usage.months.length > 0 || all.length > MAX_BARS * 7 ? 'month' : all.length > MAX_BARS ? 'week' : 'day';
     // Weeks start on Monday.
     const bucketOf = (date: string) =>
         unit === 'day'
@@ -194,11 +210,12 @@ function dayFormat(options: Intl.DateTimeFormatOptions): Intl.DateTimeFormat {
     return new Intl.DateTimeFormat(locale === 'en' ? 'en-GB' : locale, { ...options, timeZone: 'UTC' });
 }
 
-/** The label of a bar on the axis: `19 Dec`, or `Dec 2026` for a month. */
-export function axisLabel({ from }: UsageBar, unit: UsageBars['unit']): string {
-    return dayFormat(
-        unit === 'month' ? { month: 'short', year: 'numeric' } : { day: 'numeric', month: 'short' }
-    ).format(Date.parse(from));
+/** The label of a bar on the axis: `19 Dec`, or `Dec` for a month, with the year once a month can come twice. */
+export function axisLabel({ from }: UsageBar, { unit, bars }: UsageBars): string {
+    return dayFormat({
+        month: 'short',
+        ...(unit === 'month' ? bars.length > 12 && { year: 'numeric' } : { day: 'numeric' }),
+    }).format(Date.parse(from));
 }
 
 /** What a bar stands for, in full: `Sat, 19 December`, `14–20 December`. */

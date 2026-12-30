@@ -27,6 +27,7 @@ let root: RootStore;
 let mac: FixtureTransport;
 let server: FixtureTransport;
 let stop: (() => void) | undefined;
+let routes: Parameters<typeof mockBackends>[1];
 
 beforeEach(async () => {
     const create = Modal.create.bind(Modal);
@@ -34,14 +35,12 @@ beforeEach(async () => {
     mac = new FixtureTransport();
     server = Object.assign(new FixtureTransport(), { isLocal: false });
     const backends = new Backends();
-    const started = backends.start(
-        mockBackends([CLOUD_IN], {
-            'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
-            'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
-            'GET /v1/teams': ok([]),
-        }),
-        mac
-    );
+    routes = {
+        'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
+        'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
+        'GET /v1/teams': ok([]),
+    };
+    const started = backends.start(mockBackends([CLOUD_IN], routes), mac);
     stop = started.stop;
     await started.loaded;
     root = new RootStore(mac, {
@@ -179,6 +178,31 @@ describe('Usage', () => {
 
         await vi.waitFor(() => expect(container.textContent).toContain('needs a Clowdy update: Server'));
         expect(tile('Chats')?.textContent).toBe('Chats3');
+    });
+
+    it('counts a device that is away from the cloud, and one that answers only once', async () => {
+        const [here, away] = [counted(3), counted(4)];
+        const source = (usage: UsageStatistics, machineId: string) => ({ ...usage, machineId, spaces: [] });
+        const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+        routes![`GET /v1/usage?days=30&timeZone=${encodeURIComponent(timeZone)}`] = ok({
+            sync: true,
+            sources: [source(here, 'm_mac'), source(away, 'm_server'), source(counted(10), 'm_gone')],
+        });
+        const change = vi.fn(() => ok({ sync: false }));
+        routes!['PATCH /v1/usage'] = change;
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(here);
+        vi.spyOn(server, 'getUsage').mockRejectedValue(new Error('Broken'));
+        await open('usage');
+
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats17'));
+        expect(container.textContent).toContain('as of their last sync: Server and a removed device');
+        expect(container.textContent).not.toContain("couldn't be read");
+
+        await press(named<HTMLElement>(container, 'input', 'Keep usage in Clowdy Cloud')!);
+        await press([...document.querySelectorAll('button')].find(item => item.textContent === 'Stop and delete')!);
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+        expect(change).toHaveBeenCalledWith(expect.objectContaining({ body: { sync: false } }));
+        expect(container.textContent).toContain("couldn't be read: Server");
     });
 
     it('offers another try when nothing could be read', async () => {

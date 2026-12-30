@@ -958,6 +958,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         ],
         keywords: 'statistics stats chart graph analytics spend money price',
     },
+    {
+        id: 'usage.sync',
+        pageId: 'usage',
+        targetId: 'usage.sync',
+        label: m.desktop_usage_sync,
+        description: m.desktop_usage_sync_description,
+        keywords: 'privacy cloud statistics devices',
+    },
 
     // About
     {
