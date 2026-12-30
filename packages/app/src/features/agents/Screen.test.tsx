@@ -2026,8 +2026,9 @@ describe('the archive', () => {
         await draw(() => project().runs.set(run.id, { ...run, awaitingUser: true }));
         expect(rowOf('c-5').querySelector('[aria-label="Waiting for you"] [data-tone="accent"]')).not.toBeNull();
 
+        // The work ended and the agent reports it in a turn of its own, which leaves the run's status as it was.
         await draw(() => project().runs.set(run.id, { ...run, background: [] }));
-        expect(rowOf('c-5').querySelector('[aria-label="Waiting for background work"] svg')).not.toBeNull();
+        expect(rowOf('c-5').querySelector('[aria-label="Working"] [data-tone="success"]')).not.toBeNull();
     });
 
     it('cannot be asked of a chat whose agents work, and the list keeps it', async () => {

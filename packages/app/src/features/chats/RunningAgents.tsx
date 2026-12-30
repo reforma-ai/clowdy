@@ -23,7 +23,7 @@ import {
     ComposerBannerRows,
     ComposerBannerStatus,
 } from './ComposerBanner';
-import { isRunActive } from './chatRun';
+import { chatRunStatus, isRunActive } from './chatRun';
 import { perform } from './commands';
 import styles from './RunningAgents.module.css';
 import {
@@ -83,7 +83,7 @@ function completedActivity(elapsed: string | undefined, finishedAt: number | und
 function agentsSummary(rows: ReturnType<typeof summaryWork>['rows']): string {
     const counts = new Map<string, number>();
     for (const { run } of rows) {
-        const status = run ? shownRunStatus(run) : 'idle';
+        const status = run ? chatRunStatus(run) : 'idle';
         counts.set(status, (counts.get(status) ?? 0) + 1);
     }
 
@@ -109,7 +109,7 @@ function agentsSummary(rows: ReturnType<typeof summaryWork>['rows']): string {
 
 /** Show status and live metrics in the summary without repeating Working. */
 function summaryStatus(run: Run | undefined, progress: string) {
-    const status = run && shownRunStatus(run);
+    const status = run && chatRunStatus(run);
     const label = status ? RUN_STATUS_VIEW[status].label : m.desktop_conversation_idle();
 
     if (status === 'succeeded')
