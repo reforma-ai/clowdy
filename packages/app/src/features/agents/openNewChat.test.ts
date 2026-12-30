@@ -1,10 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { UiStore } from '../../stores/UiStore';
 import { newChatDefaults } from '../chats/newChatDefaults';
-import { openNewChat } from './openNewChat';
+import { openNewChat, startNewChat } from './openNewChat';
 
 import type { ProjectState } from '../../stores/ProjectState';
+import type { DaemonProjectBinding } from '../../stores/RootStore';
 
 describe('folder new chat', () => {
     it('uses the new worktree default before the project has loaded and preserves an open draft', () => {
@@ -17,7 +18,7 @@ describe('folder new chat', () => {
             openNewChat(undefined, ui);
             expect(ui.draftWorkspace).toBeNull();
         } finally {
-            newChatDefaults.setWorktree('current');
+            newChatDefaults.setWorktree('last');
         }
     });
 
@@ -36,5 +37,133 @@ describe('folder new chat', () => {
         const checkoutDraft = ui.draftId;
         openNewChat(project, ui, 'main');
         expect(ui.draftId).toBe(checkoutDraft);
+    });
+});
+
+describe('startNewChat with Last used', () => {
+    const project = {
+        project: {
+            id: 'p',
+            folders: [
+                { id: 'main', path: '/project' },
+                { id: 'api', path: '/project/api' },
+            ],
+        },
+        chats: new Map(),
+        chatList: [],
+        runs: new Map(),
+    } as unknown as ProjectState;
+
+    const makeRoot = (
+        uiStore: UiStore,
+        remembered: ReturnType<NonNullable<Parameters<typeof startNewChat>[0]['lastSpaceChatPlace']>>
+    ) => {
+        const localBinding = { daemonId: 'local', state: project } as unknown as DaemonProjectBinding;
+        return {
+            selectedProjectId: 'p',
+            selectedProject: project,
+            ui: uiStore,
+            activePlaceBinding: vi.fn(() => localBinding),
+            requestedDaemonId: vi.fn(() => 'local'),
+            lastSpaceChatPlace: vi.fn(() => remembered),
+        };
+    };
+
+    it('reopens the remembered remote device, folder, and new worktree mode', () => {
+        const uiStore = new UiStore();
+        const remoteBinding = {
+            daemonId: 'enrolled:cloud:m_server',
+            state: project,
+        } as unknown as DaemonProjectBinding;
+        newChatDefaults.setWorktree('last');
+        startNewChat(
+            makeRoot(uiStore, {
+                binding: remoteBinding,
+                daemonId: remoteBinding.daemonId,
+                folderId: 'api',
+                workspace: { mode: 'new' as const },
+            })
+        );
+
+        const ui = uiStore.forProject('p');
+        expect(ui.draft).toBe(true);
+        expect(ui.draftDaemonId).toBe('enrolled:cloud:m_server');
+        expect(ui.draftFolderId).toBe('api');
+        expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+    });
+
+    it('reopens the remembered existing worktree or main checkout', () => {
+        const uiStore = new UiStore();
+        const localBinding = { daemonId: 'local', state: project } as unknown as DaemonProjectBinding;
+        newChatDefaults.setWorktree('last');
+
+        startNewChat(
+            makeRoot(uiStore, {
+                binding: localBinding,
+                daemonId: 'local',
+                folderId: null,
+                workspace: { mode: 'existing', path: '/wt/feat' },
+            })
+        );
+        expect(uiStore.forProject('p').draftWorkspace).toEqual({ mode: 'existing', path: '/wt/feat' });
+
+        uiStore.forProject('p').openChat(null);
+        startNewChat(
+            makeRoot(uiStore, {
+                binding: localBinding,
+                daemonId: 'local',
+                folderId: null,
+                workspace: null,
+            })
+        );
+        expect(uiStore.forProject('p').draftWorkspace).toBeNull();
+    });
+
+    it('keeps new worktree mode on the fallback device when the remembered device is unavailable', () => {
+        const uiStore = new UiStore();
+        newChatDefaults.setWorktree('last');
+
+        startNewChat(
+            makeRoot(uiStore, {
+                binding: undefined,
+                daemonId: undefined,
+                folderId: null,
+                workspace: { mode: 'new' as const },
+            })
+        );
+
+        const ui = uiStore.forProject('p');
+        expect(ui.draftDaemonId).toBe('local');
+        expect(ui.draftFolderId).toBeNull();
+        expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+    });
+
+    it('handles an empty backend-only project shell when the remembered device is unavailable', () => {
+        const uiStore = new UiStore();
+        newChatDefaults.setWorktree('last');
+        const emptyShell = {
+            project: { id: 'p', folders: [] },
+            chats: new Map(),
+            chatList: [],
+            runs: new Map(),
+        } as unknown as ProjectState;
+
+        startNewChat({
+            selectedProjectId: 'p',
+            selectedProject: emptyShell,
+            ui: uiStore,
+            activePlaceBinding: vi.fn(() => undefined),
+            requestedDaemonId: vi.fn(() => undefined),
+            lastSpaceChatPlace: vi.fn(() => ({
+                binding: undefined,
+                daemonId: undefined,
+                folderId: null,
+                workspace: { mode: 'new' as const },
+            })),
+        });
+
+        const ui = uiStore.forProject('p');
+        expect(ui.draftFolderId).toBeNull();
+        expect(ui.draftWorkspace).toEqual({ mode: 'new' });
     });
 });

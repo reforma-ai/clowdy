@@ -25,6 +25,18 @@ describe('startingChoice', () => {
 });
 
 describe('NewChatDefaults', () => {
+    it('defaults to Last used for new chat worktree and persists explicit choices', () => {
+        const storage = memoryStorage();
+        const defaults = new NewChatDefaults(storage);
+        expect(defaults.worktree).toBe('last');
+
+        defaults.setWorktree('current');
+        expect(new NewChatDefaults(storage).worktree).toBe('current');
+
+        defaults.setWorktree('last');
+        expect(new NewChatDefaults(storage).worktree).toBe('last');
+    });
+
     it('defaults to Copilot (safe) and keeps explicitly selected Manual', () => {
         const storage = memoryStorage();
         const first = new NewChatDefaults(storage);
