@@ -10,25 +10,41 @@ import {
 
 import type { Connect, Plugin } from 'vite';
 
+const FRAME_STYLES = new URL('../packages/app/src/stream/markdown/widgetFrame.css', import.meta.url);
+const FONT_STYLES = new URL('../packages/styles/src/fonts.css', import.meta.url);
+
+/** The app's font faces with the files inside: the frame has no origin and may not request them. */
+function inlineFonts(): string {
+    return readFileSync(FONT_STYLES, 'utf8').replace(
+        /url\('([^']+\.woff2)'\)/g,
+        (_, file: string) => `url(data:font/woff2;base64,${readFileSync(new URL(file, FONT_STYLES), 'base64')})`
+    );
+}
+
 /** Serve the runtime from the same OpenDIL installation that the shared app imports. */
 export function opendilRuntimePlugin(): Plugin {
     const requireFromApp = createRequire(new URL('../packages/app/package.json', import.meta.url));
     const runtime = join(dirname(requireFromApp.resolve('@snackbit/opendil/package.json')), 'dist/runtime');
-    // Keep widget figures proportional, including in chart tooltips. The bootstrap and its CSP hash stay intact.
-    const frame = readFileSync(join(runtime, basename(OPENDIL_FRAME_PATH)), 'utf8').replace(
-        '</head>',
-        '<style>/* Clowdy */ :where(.dil-scope) * { font-variant-numeric: normal !important; }</style></head>'
-    );
+    // The frame's CSP allows inline styles and data: fonts, and the bootstrap with its CSP hash stays intact.
+    const page = readFileSync(join(runtime, basename(OPENDIL_FRAME_PATH)), 'utf8');
+    // Read again on each request, so an edit of the stylesheet shows after a reload.
+    const frame = () => {
+        const styles = `${inlineFonts()}\n${readFileSync(FRAME_STYLES, 'utf8')}`;
+
+        return Buffer.from(page.replace('</head>', () => `<style>/* Clowdy */\n${styles}</style></head>`));
+    };
+    const script = readFileSync(join(runtime, basename(OPENDIL_SCRIPT_PATH)));
     const assets = new Map([
-        [OPENDIL_FRAME_PATH, Buffer.from(frame)],
-        [OPENDIL_SCRIPT_PATH, readFileSync(join(runtime, basename(OPENDIL_SCRIPT_PATH)))],
+        [OPENDIL_FRAME_PATH, frame],
+        [OPENDIL_SCRIPT_PATH, () => script],
     ]);
 
     const serve: Connect.NextHandleFunction = (request, response, next) => {
         const pathname = request.url?.split('?', 1)[0];
-        const asset = pathname && assets.get(pathname);
-        if (!asset || (request.method !== 'GET' && request.method !== 'HEAD')) return next();
+        const read = pathname && assets.get(pathname);
+        if (!read || (request.method !== 'GET' && request.method !== 'HEAD')) return next();
 
+        const asset = read();
         if (pathname === OPENDIL_FRAME_PATH) {
             response.setHeader('content-type', 'text/html; charset=utf-8');
             response.setHeader('content-security-policy', OPENDIL_FRAME_POLICY);
@@ -50,8 +66,8 @@ export function opendilRuntimePlugin(): Plugin {
             server.middlewares.use(serve);
         },
         generateBundle() {
-            for (const [pathname, source] of assets) {
-                this.emitFile({ type: 'asset', fileName: pathname.slice(1), source });
+            for (const [pathname, read] of assets) {
+                this.emitFile({ type: 'asset', fileName: pathname.slice(1), source: read() });
             }
         },
     };
