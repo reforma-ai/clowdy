@@ -4,7 +4,6 @@ import { useEffect } from 'react';
 
 import { isUnknownRequest, TransportError } from '../../daemon/transport';
 import { reasonOf } from '../../shell/cloneJob';
-import { folderChooser } from '../../shell/folderChooser';
 import { isConnected } from '../backends/backendsView';
 import { type SpaceFolderSetup, spaceFolderSetupAccount } from './SpaceFolderSetup';
 
@@ -77,12 +76,6 @@ export function useFolderSetup(setup: SpaceFolderSetup | undefined): void {
         if (!setup) return;
         void setup.root.githubFor(setup.transport).refresh();
     }, [setup, settingsOpen]);
-}
-
-/** Asks for one folder of the device. */
-export function folderPicker(setup: SpaceFolderSetup, picked: (path: string) => void): (() => void) | undefined {
-    const choose = folderChooser(setup.transport, setup.root.daemonLabel(setup.daemonId));
-    return choose && (() => void choose().then(([path]) => path && picked(path)));
 }
 
 /** Why the folders of a Space could not get their places on a device. */

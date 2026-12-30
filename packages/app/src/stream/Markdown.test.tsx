@@ -300,6 +300,49 @@ describe('Markdown', () => {
         expect(out).toContain('aria-label="Copy code"');
     });
 
+    describe('runnable commands', () => {
+        const RUN = 'aria-label="Run in terminal"';
+        const onRunCommand = async () => undefined;
+        const reply = (text: string, links: StreamLinks = {}, streaming = false) =>
+            renderToStaticMarkup(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={{ onRunCommand, ...links }}>
+                        <AssistantMessage text={text} at={0} streaming={streaming} />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            );
+
+        it('gives a command the agent marked a button that runs it, and no other block', () => {
+            expect(reply('```bash run\ngh auth login\n```')).toContain(RUN);
+            expect(reply('```bash\ngh auth login\n```')).not.toContain(RUN);
+            expect(reply('```js run\nalert(1)\n```')).not.toContain(RUN);
+            expect(reply('```bash run\n```')).not.toContain(RUN);
+        });
+
+        it('waits for the whole command while the message is still arriving', () => {
+            expect(reply('```bash run\nrm -rf ./', {}, true)).not.toContain(RUN);
+            expect(reply('```bash run\nrm -rf ./dist\n```\n\nThen', {}, true)).toContain(RUN);
+        });
+
+        it('does not run half a command of an answer that was stopped, in a list as well', () => {
+            const whole = '```bash run\nls\n```\n\n';
+
+            expect(reply('```bash run\nrm -rf ./')).not.toContain(RUN);
+            expect(reply('1. Clean:\n\n    ```bash run\n    rm -rf ./')).not.toContain(RUN);
+            expect(reply(`${whole}\`\`\`bash run\nrm -rf ./`).split(RUN)).toHaveLength(2);
+            expect(reply('1. Clean:\n\n    ```bash run\n    rm -rf ./dist\n    ```')).toContain(RUN);
+        });
+
+        it('offers it only in what an agent wrote in the chat, on a device it can be run on', () => {
+            const text = '```bash run\ngh auth login\n```';
+
+            expect(html(text, { onRunCommand })).not.toContain(RUN);
+            expect(html(text, { onRunCommand }, { fromPerson: true })).not.toContain(RUN);
+            expect(reply(text, { onRunCommand: undefined })).not.toContain(RUN);
+            expect(reply(text, { machineContentUnavailable: true })).not.toContain(RUN);
+        });
+    });
+
     it('keeps Mermaid source available before a diagram can render', () => {
         const out = html('```mermaid\nflowchart TD\nA --> B\n```');
 

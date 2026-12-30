@@ -1,5 +1,0 @@
-{"config":"jpeg-q5-per-frame","frames":150,"bytesPerFrame":108220,"kbps":12986,"encodeCpuMsPerFrame":14.34,"decodeCpuMsPerFrame":1.72,"ssim":0.993313,"psnrDb":39.683723}
-{"config":"h264-crf23-zerolatency","frames":150,"bytesPerFrame":5419,"kbps":650,"encodeCpuMsPerFrame":10.76,"decodeCpuMsPerFrame":0.68,"ssim":0.999664,"psnrDb":53.314090}
-{"config":"h264-crf30-zerolatency","frames":150,"bytesPerFrame":4259,"kbps":511,"encodeCpuMsPerFrame":8.45,"decodeCpuMsPerFrame":0.66,"ssim":0.998566,"psnrDb":46.600085}
-{"config":"vp8-crf10-realtime","frames":150,"bytesPerFrame":2533,"kbps":304,"encodeCpuMsPerFrame":249.63,"decodeCpuMsPerFrame":0.76,"ssim":0.975735,"psnrDb":30.088016}
-{"config":"vp8-crf30-realtime","frames":150,"bytesPerFrame":2725,"kbps":327,"encodeCpuMsPerFrame":179.55,"decodeCpuMsPerFrame":0.85,"ssim":0.985172,"psnrDb":32.150361}

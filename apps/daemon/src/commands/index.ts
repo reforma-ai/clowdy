@@ -104,22 +104,24 @@ const asyncHandlers: AsyncHandlers = {
 };
 
 /**
- * When a command that has both kinds of handler takes the async one: a delete that removes the chat's worktree waits for git, a plain delete does not; so does a chat made with a
- * `workspace` (git reads the repository, or switches the folder's checkout, first), and a chat made in the folder as it is does not.
+ * When a command with both kinds of handler requires the async one: git removes the worktree for `chat.delete` with `removeWorkspace`, and reads
+ * the repository or switches the checkout for `chat.create` with a `workspace`.
  */
 const waitsWhen: { [T in SometimesAsyncCommandType]: (command: CommandOf<T>) => boolean } = {
     'chat.create': command => command.workspace !== undefined,
     'chat.delete': command => command.removeWorkspace === true,
 };
 
-/** Whether the command takes its `AsyncHandlers` entry: always for a command that has no other, and when `waitsWhen` says so for one that has. */
-const isAsync = (command: Command): boolean =>
+/** Whether the command has no applicable synchronous handler. */
+const requiresAsync = (command: Command): boolean =>
     command.type in asyncHandlers &&
     ((waitsWhen as Record<string, ((command: Command) => boolean) | undefined>)[command.type]?.(command) ?? true);
 
-/** A network command can wait for an agent, git, or a task on the collaboration backend. */
+/** Network deletes can also wait for an idle agent session before deleting the chat. */
 export const waitsForAgent = (command: Command): boolean =>
-    isAsync(command) || (command.type === 'chat.create' && command.taskId !== undefined);
+    command.type === 'chat.delete' ||
+    requiresAsync(command) ||
+    (command.type === 'chat.create' && command.taskId !== undefined);
 
 /** The async commands being run, by actor and request id: a repeat before completion shares the flight; another actor stays isolated. */
 const flights = new WeakMap<Store, Map<string, Promise<CommandResult>>>();
@@ -228,7 +230,7 @@ export function executeCommand(
         return prior;
     }
 
-    if (isAsync(command)) {
+    if (requiresAsync(command)) {
         return {
             ok: false,
             requestId: command.requestId,

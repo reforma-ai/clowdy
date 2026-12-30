@@ -75,6 +75,7 @@ import type {
     GitChanges,
     GitCloneEvent,
     GitCloneRequest,
+    GitCloneSpace,
     GitCloneTarget,
     GitCommitResult,
     GitDiscardRequest,
@@ -161,6 +162,8 @@ import type {
     WorkerSpaceFolderDiscoveryResult,
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
+    WorkerSpaceFolderResetRequest,
+    WorkerSpaceFolderResetResult,
     WorkspaceId,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
@@ -506,6 +509,8 @@ export class HttpTransport implements Transport {
                 ...this.#channel,
                 capabilities: {
                     ...this.#channel.capabilities,
+                    spaceCloneTarget: workspaceOperations.includes('git-space-clone-target'),
+                    spaceFolderReset: workspaceOperations.includes('space-folder-reset'),
                     deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                         operation => workspaceOperations.includes(operation)
                     ),
@@ -911,6 +916,8 @@ export class HttpTransport implements Transport {
             ...this.#channel,
             capabilities: {
                 ...this.#channel.capabilities,
+                spaceCloneTarget: workspaceOperations?.includes('git-space-clone-target'),
+                spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
                 deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                     operation => workspaceOperations?.includes(operation)
                 ),
@@ -1217,7 +1224,26 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitRemote(projectId, 'fetch'), { ...place } satisfies GitRemoteRequest);
     }
 
-    getGitCloneTarget(url: string, folder?: string, signal?: AbortSignal): Promise<GitCloneTarget> {
+    async getGitCloneTarget(
+        url: string,
+        folder?: string,
+        signal?: AbortSignal,
+        space?: GitCloneSpace
+    ): Promise<GitCloneTarget> {
+        if (!folder && space && this.capabilities.spaceCloneTarget !== false) {
+            const { backendId, spaceId } = space;
+            const spaceName =
+                space.spaceName
+                    .replace(/\p{Cc}/gu, ' ')
+                    .trim()
+                    .slice(0, 200) || 'Space';
+            const query = new URLSearchParams({ url, spaceId, spaceName, ...(backendId ? { backendId } : {}) });
+            try {
+                return await this.#read(`${ROUTES.gitSpaceCloneTarget}?${query}`, signal);
+            } catch (error) {
+                if (!isUnknownRequest(error) && !(error instanceof TransportError && error.status === 404)) throw error;
+            }
+        }
         const query = new URLSearchParams({ url, ...(folder !== undefined && { folder }) });
 
         return this.#read(`${ROUTES.gitCloneTarget}?${query}`, signal);
@@ -1988,6 +2014,10 @@ export class HttpTransport implements Transport {
 
     attachSpaceFolders(request: WorkerSpaceFolderAttachRequest): Promise<WorkerSpaceFolderAttachResult> {
         return this.#write(ROUTES.backendWorkerSpaceFoldersAttach, request);
+    }
+
+    resetSpaceFolder(request: WorkerSpaceFolderResetRequest): Promise<WorkerSpaceFolderResetResult> {
+        return this.#write(ROUTES.backendWorkerSpaceFolderReset, request);
     }
 
     placeSpaceFolders(request: WorkerSpaceFolderPlaceRequest): Promise<WorkerSpaceFolderPlaceResult> {

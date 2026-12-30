@@ -79,10 +79,14 @@ function titleOf(item: StreamItem, body: UserBody): string {
 export function turnMarks(items: readonly StreamItem[]): TurnMark[] {
     const marks: TurnMark[] = [];
     let current: TurnMark | null = null;
+    let answered = false;
 
     for (const item of items) {
         if (item.body.kind === 'user') {
+            if (item.body.from?.kind === 'threadNotice' && current !== null && !answered) continue;
+
             current = { id: item.id, title: titleOf(item, item.body), reply: '' };
+            answered = false;
             marks.push(current);
             continue;
         }
@@ -91,7 +95,10 @@ export function turnMarks(items: readonly StreamItem[]): TurnMark[] {
 
         const reply = plainOf(item, item.body.text);
 
-        if (reply !== '') current.reply = reply;
+        if (reply !== '') {
+            current.reply = reply;
+            if (item.body.done) answered = true;
+        }
     }
 
     return marks;

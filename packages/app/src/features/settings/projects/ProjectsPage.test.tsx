@@ -381,7 +381,7 @@ describe('ProjectsPage project', () => {
             'car-rental-api~/car-rental-api',
         ]);
         const menu = await folderMenu('car-rental-api');
-        expect([...menu.keys()]).toEqual(['Rename', 'Open in GitHub', 'Hide folder', 'Remove…']);
+        expect([...menu.keys()]).toEqual(['Edit', 'Open in GitHub', 'Hide folder', 'Remove…']);
         expect(menu.get('Open in GitHub')!.getAttribute('href')).toBe('https://github.com/acme/car-rental-api');
         expect(container.textContent).not.toContain('Branch');
         expect(container.textContent).not.toContain('Change folder');
@@ -400,7 +400,7 @@ describe('ProjectsPage project', () => {
         await open(FIXTURE_PROJECT_ID, {}, withFolders(FIXTURE_PROJECT_ID, '/Users/dev/car-rental-api'));
 
         const menu = await folderMenu('car-rental-api');
-        expect([...menu.keys()]).toEqual(['Rename', 'Open in…', 'Open in GitHub', 'Hide folder', 'Remove…']);
+        expect([...menu.keys()]).toEqual(['Edit', 'Open in…', 'Open in GitHub', 'Hide folder', 'Remove…']);
         await click(menu.get('Open in…')!);
         await flush();
         const programs = [...document.body.querySelectorAll<HTMLElement>('[aria-label="Open in"] [role="menuitem"]')];
@@ -932,11 +932,11 @@ describe('ProjectsPage project', () => {
 });
 
 describe('ProjectsPage, a folder that is gone', () => {
-    const chooseFolder = async () => {
+    const editFolder = async () => {
         await click(button('More actions for car-rental-api'));
         await click(
             [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
-                item => item.textContent === 'Choose folder…'
+                item => item.textContent === 'Edit'
             )!
         );
     };
@@ -965,7 +965,10 @@ describe('ProjectsPage, a folder that is gone', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
 
-        await chooseFolder();
+        await editFolder();
+        await click(inDialog('Browse…'));
+        expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api']);
+        await click(inDialog('Save'));
         await flush();
 
         expect(choose).toHaveBeenCalledOnce();
@@ -1040,10 +1043,13 @@ describe('ProjectsPage, a folder that is gone', () => {
             { getProjectsInfo: async () => [info] },
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
-        await chooseFolder();
+        await editFolder();
+        await click(inDialog('Browse…'));
         await flush();
 
         expect(folderPaths(FIXTURE_EMPTY_PROJECT_ID)).toEqual(['/Users/dev/clowdy', '/Users/dev/car-rental-api']);
+        expect(inDialog('Save').disabled).toBe(true);
+        await click(inDialog('Cancel'));
 
         (window as { desktop?: unknown }).desktop = undefined;
         await open(
@@ -1052,8 +1058,8 @@ describe('ProjectsPage, a folder that is gone', () => {
             withFolders(FIXTURE_EMPTY_PROJECT_ID, '/Users/dev/car-rental-api')
         );
 
-        await click(button('More actions for car-rental-api'));
-        expect(document.body.querySelector('[role="menu"]')?.textContent).not.toContain('Choose folder…');
+        await editFolder();
+        expect(inDialog('Browse…')).toBeUndefined();
     });
 });
 
@@ -1210,7 +1216,7 @@ describe('Worktrees settings and folder names', () => {
         await open(FIXTURE_PROJECT_ID, {}, folders());
 
         for (const name of ['car-rental', 'car-rental-api', 'notes'])
-            expect((await folderMenu(name)).has('Rename')).toBe(true);
+            expect((await folderMenu(name)).has('Edit')).toBe(true);
 
         await open(FIXTURE_PERSONAL_PROJECT_ID);
 
@@ -1238,14 +1244,14 @@ describe('Worktrees settings and folder names', () => {
 
     it('saves a custom folder name and clears it back to the automatic name', async () => {
         await open(FIXTURE_PROJECT_ID, {}, folders(SETTINGS));
-        await click((await folderMenu('car-rental-api')).get('Rename')!);
+        await click((await folderMenu('car-rental-api')).get('Edit')!);
         const nameInput = () => document.body.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!;
-        expect(nameInput().value).toBe('');
+        expect(nameInput().value).toBe('car-rental-api');
         typeInto(nameInput(), '  Backend  ');
         await act(async () => nameInput().closest('form')!.requestSubmit());
         await flush();
         expect(settingsOf(FIXTURE_PROJECT_ID, API)).toMatchObject({ name: 'Backend', baseBranch: 'dev' });
-        await click((await folderMenu('Backend')).get('Rename')!);
+        await click((await folderMenu('Backend')).get('Edit')!);
         await flush();
         expect(nameInput().value).toBe('Backend');
         expect(nameInput().placeholder).toBe('car-rental-api');

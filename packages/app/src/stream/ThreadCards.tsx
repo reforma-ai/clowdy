@@ -4,7 +4,7 @@ import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown } from '@clowdy/icons/10';
+import { ChevronDown } from '@clowdy/icons/8';
 import { Robot2 } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { type ReactNode, use, useId } from 'react';
@@ -136,6 +136,7 @@ function AgentCardHeader({
                 {onOpen ? (
                     <Button
                         variant="inline"
+                        size="unset"
                         className={styles.noticeTitleButton}
                         onPress={onOpen}
                         aria-describedby={running && activity ? activityId : undefined}
@@ -168,8 +169,8 @@ function AgentCardHeader({
                         <Button
                             type="button"
                             iconOnly
-                            size="xs"
-                            variant="filling"
+                            size="unset"
+                            variant="inline"
                             color="secondary"
                             className={styles.noticeToggle}
                             aria-label={toggleLabel}
@@ -293,7 +294,7 @@ export function ThreadMessageCard({ chatId, title, text, turn }: ThreadMessageCa
 }
 
 /** One thread that stopped: rendered through the unified `AgentCard` with the thread's provider mark. */
-function NoticeCard({ notice }: { notice: ThreadNotice }) {
+export function NoticeCard({ notice }: { notice: ThreadNotice }) {
     const open = useOpenChat(notice.chatId);
     const title = useChatTitle(notice.chatId, notice.title);
     const engine = useChatEngine(notice.chatId);

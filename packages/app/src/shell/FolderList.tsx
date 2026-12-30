@@ -14,6 +14,7 @@ import styles from './FolderList.module.css';
 import { FolderRow } from './FolderRow';
 import { folderChooser } from './folderChooser';
 
+import type { GitCloneSpace } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 import type { CloneJob } from './cloneJob';
 
@@ -55,6 +56,7 @@ export interface FolderListProps<T> {
      * Absent: the list does not clone.
      */
     transport?: Transport;
+    cloneSpace?: GitCloneSpace;
     /** What the user calls the device of `transport`, for the windows that ask for a folder or a repository. */
     deviceName?: string;
     isBusy?: boolean;
@@ -85,6 +87,7 @@ export function FolderList<T>({
     onAdd,
     onClone,
     transport,
+    cloneSpace,
     deviceName,
     isBusy = false,
     empty,
@@ -182,7 +185,15 @@ export function FolderList<T>({
                   ) : (
                       <div className={styles.empty}>{empty}</div>
                   ))}
-            {onAdd && <FolderAdder onAdd={onAdd} onClone={onClone} transport={transport} deviceName={deviceName} />}
+            {onAdd && (
+                <FolderAdder
+                    onAdd={onAdd}
+                    onClone={onClone}
+                    transport={transport}
+                    cloneSpace={cloneSpace}
+                    deviceName={deviceName}
+                />
+            )}
         </div>
     );
 }
@@ -203,11 +214,13 @@ function FolderAdder({
     onAdd,
     onClone,
     transport,
+    cloneSpace,
     deviceName,
 }: {
     onAdd: (paths: string[]) => void;
     onClone?: (job: CloneJob) => void;
     transport?: Transport;
+    cloneSpace?: GitCloneSpace;
     deviceName?: string;
 }) {
     const [path, setPath] = useState('');
@@ -224,6 +237,7 @@ function FolderAdder({
                     transport,
                     root,
                     deviceName,
+                    space: cloneSpace,
                     onClone: onClone ?? (job => void job.result.then(made => made !== undefined && onAdd([made]))),
                 })
             }

@@ -74,7 +74,7 @@ async function copilotRead(context: ProbeContext): Promise<ProviderRead> {
 }
 
 /**
- * GitHub Copilot CLI over `copilot --acp`, measured on 1.0.119 (macOS arm64, 2026-12-02; `.briefback/provider-trial/copilot.md`), signed in through the owner's `gh`. One real chat
+ * GitHub Copilot CLI over `copilot --acp`, measured on 1.0.119 (macOS arm64, 2026-12-02; https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-trial/copilot.md), signed in through the owner's `gh`. One real chat
  * (one request, "0.28 AI Credits" by its own `/usage`) was run through a throwaway daemon, as the owner asked for no more: `Bash` ran `wc -l notes.md fruit.txt` and answered, with no permission
  * request under Manual (`allow_all` off), so a request itself was not seen; the context reported was 20,406 of 272,000 tokens.
  *

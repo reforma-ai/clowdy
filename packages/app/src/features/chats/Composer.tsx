@@ -2041,6 +2041,9 @@ export function Composer({
                                         >
                                             <Clip />
                                         </Button>
+                                        {!editMode && !simplified && !hideContextRing && (
+                                            <ContextRing chat={chat} run={run} />
+                                        )}
                                     </div>
                                     <input
                                         ref={picker}
@@ -2058,25 +2061,17 @@ export function Composer({
                                     />
 
                                     <div className={styles.end}>
-                                        {/* The model and the context belong to the chat, not to a message that is sent again: an edit frame has neither. */}
-                                        {!editMode && (
-                                            <>
-                                                {!simplified && !hideContextRing && (
-                                                    <ContextRing chat={chat} run={run} />
-                                                )}
-
-                                                {!model.noProvider && (
-                                                    <ModelPicker
-                                                        allowFast
-                                                        disabled={modelLocked}
-                                                        choice={model.choice}
-                                                        providers={model.providers}
-                                                        onPick={next => {
-                                                            if (!modelLocked) model.pick(next);
-                                                        }}
-                                                    />
-                                                )}
-                                            </>
+                                        {/* The model belongs to the chat, not to a message that is sent again: an edit frame has none. */}
+                                        {!editMode && !model.noProvider && (
+                                            <ModelPicker
+                                                allowFast
+                                                disabled={modelLocked}
+                                                choice={model.choice}
+                                                providers={model.providers}
+                                                onPick={next => {
+                                                    if (!modelLocked) model.pick(next);
+                                                }}
+                                            />
                                         )}
 
                                         <DictationButton target={dictationTarget} isDisabled={draftLocked} />

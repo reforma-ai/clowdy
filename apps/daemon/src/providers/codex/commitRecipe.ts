@@ -3,7 +3,7 @@ import type { Recipe } from '../recipe';
 const INSTRUCTIONS = 'You write git commit messages. Reply with the single line asked for, nothing else.';
 
 /**
- * Codex's `codex exec` with everything it lets go of switched off, as `.briefback/git-integration/research/spikes.md` (Spike A) measured it on `codex-cli 0.171.0`: the person's
+ * Codex's `codex exec` with everything it lets go of switched off, as https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/git-integration/research/spikes.md (Spike A) measured it on `codex-cli 0.171.0`: the person's
  * config is ignored (`--ignore-user-config`, so no MCP servers, plugins or hooks, and the model and effort are set here), the cheapest model at low effort, no shell, no plan,
  * no agents, no skills list, no environment or permission blocks, no project documents, the built-in instructions replaced by one line, and nothing written to disk
  * (`--ephemeral`, a read-only sandbox). About 6.3K tokens and 4 s instead of 21.5K and 7.4 s. `exec` and `wait` stay in the request, which the model catalog forces. The features are

@@ -96,11 +96,13 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
 
 const ring = () =>
     container.querySelector<HTMLElement>('[aria-label^="Compact context"], [aria-label^="Context usage"]');
+const attachButton = () => container.querySelector<HTMLButtonElement>('button[aria-label="Attach files"]');
 const modelPill = () => container.querySelector<HTMLButtonElement>('button[aria-label^="Model:"]');
 const tooltip = () => document.querySelector('[role="dialog"][aria-label="Context usage"]');
 const summarize = () => tooltip()?.querySelector('button');
 const meter = () => tooltip()?.querySelector<HTMLElement>('[role="meter"]');
-const arc = () => ring()!.querySelector('circle[stroke-dasharray]');
+const capsule = () => ring()!.querySelector<HTMLElement>('[data-tone]');
+const capsuleFill = () => ring()!.querySelector<HTMLElement>('[data-context-fill]');
 
 const pointer = {
     bubbles: true,
@@ -192,12 +194,12 @@ afterEach(() => {
 });
 
 describe('the ring', () => {
-    it('is drawn when the orchestrator has a reading, right before the model pill', async () => {
+    it('is drawn when the orchestrator has a reading, right after the attach button', async () => {
         await mount({ chat: chatOn(), run: runOf() });
 
         expect(ring()).not.toBeNull();
         expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 21% full');
-        expect(modelPill()!.previousElementSibling).toBe(ring());
+        expect(attachButton()!.nextElementSibling).toBe(ring());
     });
 
     it('is not drawn on the new-chat page', async () => {
@@ -223,15 +225,15 @@ describe('the ring', () => {
         expect(modelPill()).not.toBeNull();
     });
 
-    it('draws the percent as an arc and no arc for an empty window', async () => {
+    it('draws the percent as a filled capsule and no fill for an empty window', async () => {
         const { update } = await mount({ chat: chatOn(), run: runOf() });
 
-        expect(arc()!.getAttribute('stroke-dasharray')).toBe('21 79');
+        expect(capsuleFill()!.style.width).toBe('21%');
 
         await update({ run: runOf({ context: { used: 0, size: 250_000 } }) });
 
         expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 0% full');
-        expect(arc()).toBeNull();
+        expect(capsuleFill()).toBeNull();
     });
 
     it('stays for a chat whose orchestrator has finished: the last reading is kept', async () => {
@@ -314,7 +316,7 @@ describe('its tooltip', () => {
         await mount({ chat: chatOn(), run: filled(percent) });
         await focusRing();
 
-        expect(ring()!.querySelector('svg')!.getAttribute('data-tone')).toBe(tone);
+        expect(capsule()!.getAttribute('data-tone')).toBe(tone);
         expect(meter()?.getAttribute('data-tone')).toBe(tone);
         expect(tooltip()!.textContent).toContain(`${percent}% full`);
     });
@@ -461,7 +463,7 @@ describe('compaction from the readout', () => {
         await focusRing();
         expect(summarize()!.getAttribute('data-disabled')).toBe('true');
         expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 21% full');
-        expect(arc()).not.toBeNull();
+        expect(capsuleFill()).not.toBeNull();
         expect(meter()?.getAttribute('aria-valuenow')).toBe('21');
         expect(summarize()!.textContent).toBe('Summarize');
         expect(tooltip()!.textContent).not.toContain('Summary queued');

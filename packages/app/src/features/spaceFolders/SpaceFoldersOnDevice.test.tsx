@@ -189,6 +189,32 @@ const repositories = { [PICKED]: NOTES };
 const addFolders = () => buttonNamed(container, m.desktop_settings_folder_add_folders());
 const addFromGit = () => buttonNamed(container, m.desktop_settings_folder_add_git());
 
+it('stages the default location and resets the folder on the selected device on Save', async () => {
+    const { device, localPicker, paths, writes } = await open({ web: false, folders: [FIRST] });
+    const reset = vi.spyOn(device, 'resetSpaceFolder');
+    await vi.waitFor(() => expect(paths(SERVER)).toHaveLength(1));
+    const before = paths(SERVER)!;
+
+    const more = () => container.querySelector<HTMLButtonElement>('[data-folder-menu]');
+    await vi.waitFor(() => expect(more()).not.toBeNull());
+    await press(more());
+    await press(document.body.querySelector('[role="menuitem"][data-key="edit"]'));
+    const editor = Modal.opened.at(-1)!.windowEl!;
+    const useDefault = () => buttonNamed(editor, m.desktop_settings_folder_use_default());
+    await vi.waitFor(() => expect(useDefault()).toBeDefined());
+    await press(useDefault());
+    expect(reset).not.toHaveBeenCalled();
+    expect(paths(SERVER)).toEqual(before);
+    await press(buttonNamed(editor, m.common_save()));
+
+    await vi.waitFor(() => expect(paths(SERVER)).toEqual(['/Users/dev/Clowdy/Projects/opened-space/app']));
+    expect(reset.mock.calls[0]?.[0].folders).toEqual([
+        { id: FIRST.id, name: FIRST.name, git: FIRST.git, previousPath: before[0] },
+    ]);
+    expect(localPicker).not.toHaveBeenCalled();
+    expect(writes()).toEqual([]);
+});
+
 /** Picks the folder in the list of the device's folders. */
 async function pick() {
     await press(addFolders());
@@ -353,7 +379,13 @@ describe('a folder added on another device', () => {
         await type(address!, NOTES);
         await vi.waitFor(() => expect(buttonNamed(form, m.desktop_settings_clone_submit())?.disabled).toBe(false));
         await press(buttonNamed(form, m.desktop_settings_clone_submit()));
-        await vi.waitFor(() => expect(cloneGit).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() =>
+            expect(cloneGit).toHaveBeenCalledWith(
+                { url: NOTES, path: '/Users/dev/Clowdy/Projects/opened-space/notes' },
+                expect.any(Function),
+                expect.any(AbortSignal)
+            )
+        );
         await act(async () => reactRoot.render(null));
 
         await act(async () => clone.resolve(PICKED));

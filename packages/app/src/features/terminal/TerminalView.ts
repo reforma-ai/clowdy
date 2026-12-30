@@ -108,6 +108,10 @@ export class TerminalView implements TerminalViewHandle {
         this.#syncQuote();
     }
 
+    focus(): void {
+        if (this.#host) this.#xterm?.focus();
+    }
+
     /** Leaves the host and takes the xterm's element along. */
     unmount(): void {
         this.#quoteButton?.host.remove();

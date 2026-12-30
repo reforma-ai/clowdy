@@ -41,6 +41,11 @@
     corner-shape: superellipse(var(--squircle-value));
 }
 
+.pathInput {
+    flex: 1 1 100%;
+    min-width: 0;
+}
+
 .folderIcon {
     flex: none;
     color: var(--color-secondary-muted-text);
@@ -53,8 +58,7 @@
     user-select: text;
 }
 
-.destination[aria-busy='true'] .path,
-.path[aria-busy='true'] {
+.destinationRow[aria-busy='true'] .path {
     color: var(--color-secondary-muted-text);
 }
 

@@ -100,7 +100,7 @@ export const prepareChatMove = (async (services, command) => {
     const beforeMoving = [before.chat, ...samePlaceDescendants(store, before.project, before.chat)];
     await Promise.all(
         beforeMoving.flatMap(member =>
-            member.orchestratorRunId ? [driver.closeIdleSessionForMove(member.orchestratorRunId)] : []
+            member.orchestratorRunId ? [driver.closeIdleSession(member.orchestratorRunId)] : []
         )
     );
 

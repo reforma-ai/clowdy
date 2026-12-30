@@ -13,6 +13,10 @@ Respect the chat's Delivery policy first:
 
 Some repositories are reached through the Clowdy GitHub App. Type plain `git push`, `git pull` and `git fetch` there too: Clowdy runs them, for the current branch and `origin` only, and says so when it refuses another form. `gh` has no access to them, so open the pull request with `clowdy git pr-create --title "<title>" --body-file -` (add `--base <branch>` or `--draft` when needed) after pushing. It prints the address and links it to the chat. Everywhere else use `gh` or `glab`.
 
+## Screenshots in a pull request
+
+When a GitHub pull request changes the interface and you already have screenshots of it, put one to four in the description. Look at each first: they become as public as the repository, so leave out secrets, personal data and other projects. Write `![alt](/tmp/a.png)` in the body and pass `--attach /tmp/a.png` to `gh pr create` or `gh pr edit` (`gh` 2.99+), which replaces the path with the uploaded address. If it fails, check whether the pull request was created before you retry. Where `--attach` is not available, go without images and say so; never commit screenshots for this.
+
 ## Merging a pull request
 
 With `Merge when ready` on, Clowdy messages you when a linked pull request looks ready. It never merges the PR itself, so the merge and what follows are yours:

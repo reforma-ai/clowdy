@@ -41,6 +41,7 @@ import type {
     GitChanges,
     GitCloneEvent,
     GitCloneRequest,
+    GitCloneSpace,
     GitCloneTarget,
     GitCommitResult,
     GitDiscardResult,
@@ -122,6 +123,8 @@ import type {
     WorkerSpaceFolderDiscoveryResult,
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
+    WorkerSpaceFolderResetRequest,
+    WorkerSpaceFolderResetResult,
     WorkspaceId,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
@@ -449,7 +452,12 @@ export interface Transport {
      * Where a clone of `url` would go (`GET git/clone-target`): the `folder` the person chose, or the daemon's projects folder when none, and the folder the repository would be cloned into,
      * absent while `url` names no repository. Asked as the address and the folder change, so `signal` drops an answer that is no longer wanted. Rejects with a `TransportError` when the daemon cannot say.
      */
-    getGitCloneTarget: (url: string, folder?: string, signal?: AbortSignal) => Promise<GitCloneTarget>;
+    getGitCloneTarget: (
+        url: string,
+        folder?: string,
+        signal?: AbortSignal,
+        space?: GitCloneSpace
+    ) => Promise<GitCloneTarget>;
     /** Lists subdirectories of a folder on this daemon (defaults to home directory); owner-only. */
     listDirectories?: (path?: string, signal?: AbortSignal) => Promise<DirectoryListing>;
     /**
@@ -828,6 +836,7 @@ export interface Transport {
         signal?: AbortSignal
     ) => Promise<WorkerSpaceFolderDiscoveryResult>;
     attachSpaceFolders: (request: WorkerSpaceFolderAttachRequest) => Promise<WorkerSpaceFolderAttachResult>;
+    resetSpaceFolder?: (request: WorkerSpaceFolderResetRequest) => Promise<WorkerSpaceFolderResetResult>;
     /** Gives every folder of the Space a place there: the checkout it finds, else an empty folder. Looking for them takes seconds. */
     placeSpaceFolders: (request: WorkerSpaceFolderPlaceRequest) => Promise<WorkerSpaceFolderPlaceResult>;
     getBackendWorker: () => Promise<WorkerBackendState>;

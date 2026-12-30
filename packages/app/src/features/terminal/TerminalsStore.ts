@@ -1,6 +1,8 @@
 import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, reaction, runInAction } from 'mobx';
 
+import { type TypeCommandResult, typeCommand } from './typeCommand';
+
 import type { FolderId, ProjectId, TerminalInfo, WorkspaceId } from '@clowdy/protocol';
 import type { TerminalStreamStatus } from '../../daemon/terminalStream';
 import type { Transport } from '../../daemon/transport';
@@ -11,7 +13,12 @@ export const FIRST_SIZE = { cols: 80, rows: 24 };
 /** What the window holds for a terminal while it lives here: ended with the session, when the terminal is closed or gone. */
 export interface TerminalViewHandle {
     dispose: () => void;
+    /** Takes the keyboard, when the terminal is on screen. */
+    focus?: () => void;
 }
+
+/** The daemon cannot tell whether these run a command (`TerminalInfo.busy` is never set on Windows), so a command could be typed into a program that still runs. */
+const UNKNOWN_BUSY_SHELL = /^(pwsh|powershell|cmd)$/i;
 
 /** A shell of the daemon as this window knows it. */
 export class TerminalSession {
@@ -71,6 +78,10 @@ export class TerminalsStore {
     readonly #closing = new Set<string>();
     /** The shells being made for a place with none, keyed as `chosen` is, so two asks at once make one. */
     readonly #starting = new Map<string, Promise<TerminalSession | undefined>>();
+    /** The shells `runCommand` made: the next command runs in one of them that is free. */
+    readonly #commandShells = new Set<string>();
+    /** Those a command is being typed into right now. */
+    readonly #typing = new Set<string>();
     /** Ref-counted project observers that keep `TerminalsStore` loaded and poll unstreamed running shells. */
     readonly #observers = new Map<ProjectId, { count: number; release: () => void }>();
 
@@ -284,6 +295,62 @@ export class TerminalsStore {
     }
 
     /**
+     * Runs a command in the place: in a shell an earlier command was run in, when one is at its prompt, else in a new one, which stays open for the next. `onShell` is told which, before the
+     * command is typed, so it can be shown. Resolves whether the command was sent (`error` says why not, when it is known).
+     */
+    async runCommand(
+        projectId: ProjectId,
+        folderId: FolderId,
+        workspaceId: WorkspaceId | undefined,
+        command: string,
+        onShell: (session: TerminalSession) => void
+    ): Promise<boolean> {
+        const ours = () =>
+            this.sessionsOf(projectId, folderId, workspaceId).filter(session => this.#commandShells.has(session.id));
+
+        await this.load(projectId);
+
+        // Whether a shell is free changes without the window being told, unless it is on screen.
+        if (ours().length > 0) await this.reload(projectId);
+
+        const free = ours().findLast(session => session.isRunning && !session.isBusy && !this.#typing.has(session.id));
+
+        if (free) {
+            const result = await this.#type(free, command, false, onShell);
+
+            // What was read of the shell was old: it runs something, so the command gets a shell of its own.
+            if (result !== 'busy') return result === 'sent';
+
+            free.update({ busy: true });
+        }
+
+        const made = await this.start(projectId, folderId, undefined, workspaceId);
+
+        if (!made) return false;
+        if (!UNKNOWN_BUSY_SHELL.test(made.info.shell)) this.#commandShells.add(made.id);
+
+        return (await this.#type(made, command, true, onShell)) === 'sent';
+    }
+
+    async #type(
+        session: TerminalSession,
+        command: string,
+        fresh: boolean,
+        onShell: (session: TerminalSession) => void
+    ): Promise<TypeCommandResult> {
+        this.#typing.add(session.id);
+        this.select(session);
+        onShell(session);
+
+        try {
+            return await typeCommand(this.transport, session.id, command, fresh);
+        } finally {
+            this.#typing.delete(session.id);
+            session.view?.focus?.();
+        }
+    }
+
+    /**
      * Opens the terminal of an agent's sign-in on this host (`Transport.createSignInTerminal`): the daemon types the login command and runs it, and the terminal ends with it.
      * One at a time for an agent: the one it has is returned while it still runs. Resolves `undefined` when none could be made (`error` says why).
      */
@@ -336,6 +403,7 @@ export class TerminalsStore {
     forget(session: TerminalSession): void {
         session.view?.dispose();
         session.view = undefined;
+        this.#commandShells.delete(session.id);
         this.sessions = this.sessions.filter(candidate => candidate !== session);
 
         for (const [agentId, held] of this.signIns) if (held === session) this.signIns.delete(agentId);
@@ -355,6 +423,8 @@ export class TerminalsStore {
         this.#generation.clear();
         this.#closing.clear();
         this.#starting.clear();
+        this.#commandShells.clear();
+        this.#typing.clear();
     }
 
     #bumpGeneration(projectId: ProjectId): void {

@@ -76,6 +76,13 @@ const notice = item(1, { kind: 'user', text: '', from: { kind: 'threadNotice', t
 const draw = (items: StreamItem[], links: StreamLinks = {}) =>
     act(async () => root.render(<StreamView items={items} links={links} />));
 const cards = (slot: string) => [...container.querySelectorAll<HTMLElement>(`[data-slot="${slot}"]`)];
+const phaseTrigger = () =>
+    [...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find(button =>
+        /threads? finished/i.test(button.textContent ?? '')
+    )!;
+const expandPhase = async () => {
+    await act(async () => phaseTrigger().click());
+};
 const linkNamed = (scope: HTMLElement, name: string) =>
     [...scope.querySelectorAll('button')].find(
         button => button.textContent === name || button.getAttribute('aria-label') === name
@@ -134,6 +141,7 @@ describe('a message from another thread', () => {
 
     it('holds the icon in the attribution line under the bubble', async () => {
         await draw([message, notice]);
+        await expandPhase();
 
         expect(cards('thread-message')).toHaveLength(1);
         expect(cards('thread-notice')).toHaveLength(notices.length);
@@ -176,6 +184,7 @@ describe('a message from another thread', () => {
     it('draws the words of a thread message in a bubble above the sender attribution, and keeps thread notices collapsed until opened', async () => {
         layout = { scrollHeight: 900, clientHeight: 300 };
         await draw([message, notice]);
+        await expandPhase();
 
         const [refunds, , login] = cards('thread-notice');
 
@@ -232,12 +241,14 @@ describe('a message from another thread', () => {
 });
 
 describe('threads that stopped', () => {
-    it('is one compact row per thread in one group, titled with name and outcome status', async () => {
+    it('folds multiple stopped threads into one phase line and renders one compact row per thread when expanded', async () => {
         await draw([notice]);
 
-        const group = container.querySelector('[role="group"][aria-label="Threads that stopped"]')!;
+        expect(phaseTrigger().textContent).toContain('4 threads finished');
+        expect(cards('thread-notice')).toHaveLength(0);
 
-        expect(group.getAttribute('data-turn')).toBe('i-1');
+        await expandPhase();
+
         expect(
             cards('thread-notice').map(card => ({
                 title: card.querySelector('[class*="noticeTitle"]')?.textContent,
@@ -251,11 +262,24 @@ describe('threads that stopped', () => {
             { title: 'Load test', status: 'Finished', outcome: 'finished' },
         ]);
         expect(cards('thread-notice').every(card => card.querySelector('svg'))).toBe(true);
-        expect(group.textContent).not.toContain('·');
+        expect(container.textContent).not.toContain('·');
+    });
+
+    it('renders a single stopped thread as one compact row without wrapping it in a phase group', async () => {
+        const single = item(1, { kind: 'user', text: '', from: { kind: 'threadNotice', threads: [notices[0]] } });
+        await draw([single]);
+
+        const group = container.querySelector('[role="group"][aria-label="Threads that stopped"]')!;
+        expect(group.getAttribute('data-turn')).toBe('i-1');
+        expect(cards('thread-notice')).toHaveLength(1);
+        expect(cards('thread-notice')[0].querySelector('[class*="noticeTitle"]')?.textContent).toBe(
+            'Write the refund tests'
+        );
     });
 
     it('keeps each notice collapsed to one header line by default, and omits the toggle when there is no message', async () => {
         await draw([notice]);
+        await expandPhase();
 
         const [refunds, failed, login, load] = cards('thread-notice');
 
@@ -270,6 +294,7 @@ describe('threads that stopped', () => {
 
     it('expands the full message and background status when Show message is pressed, and collapses on Hide message', async () => {
         await draw([notice]);
+        await expandPhase();
 
         const [refunds, , , load] = cards('thread-notice');
 
@@ -293,6 +318,7 @@ describe('threads that stopped', () => {
         const onOpenChat = vi.fn();
 
         await draw([notice], { onOpenChat, hasChat: chatId => chatId !== 'c-a' });
+        await expandPhase();
         await act(async () => linkNamed(cards('thread-notice')[1], 'Migrate the payments table')!.click());
 
         expect(onOpenChat).toHaveBeenCalledWith('c-b');
@@ -304,6 +330,7 @@ describe('threads that stopped', () => {
         await draw([notice], {
             chatOfId: id => (id === 'c-a' ? { id, title: 'Refund tests' } : undefined),
         });
+        await expandPhase();
 
         expect(cards('thread-notice')[0].textContent).toContain('Refund tests');
         expect(cards('thread-notice')[1].textContent).toContain('Migrate the payments table');
@@ -318,6 +345,7 @@ describe('threads that stopped', () => {
                 return undefined;
             },
         });
+        await expandPhase();
 
         const [finished, failed, interrupted, unstarted] = cards('thread-notice');
 
@@ -344,6 +372,7 @@ describe('threads that stopped', () => {
         });
 
         await draw([extraNotice]);
+        await expandPhase();
 
         const [moved, bgOnly] = cards('thread-notice');
 
@@ -360,14 +389,21 @@ describe('threads that stopped', () => {
 
     it('has no title button where nothing opens chats', async () => {
         await draw([notice]);
+        await expandPhase();
 
         expect(linkNamed(cards('thread-notice')[0], 'Write the refund tests')).toBeUndefined();
     });
 
-    it('is a turn of the rail, named by the threads that stopped', () => {
-        expect(turnMarks([message, notice]).map(mark => mark.title)).toEqual([
+    it('is a turn of the rail after an answer, named by the threads that stopped, with a matching data-turn anchor', async () => {
+        const reply = item(1, { kind: 'assistant', text: 'Started them.', done: true });
+        const afterReply = item(2, { kind: 'user', text: '', from: { kind: 'threadNotice', threads: notices } });
+
+        expect(turnMarks([message, reply, afterReply]).map(mark => mark.title)).toEqual([
             'Use the staging keys',
             'Write the refund tests finished, Migrate the payments table failed, Fix login was interrupted, Load test finished',
         ]);
+
+        await draw([message, reply, afterReply]);
+        expect(container.querySelector('[data-turn="i-2"]')).not.toBeNull();
     });
 });

@@ -397,7 +397,7 @@ export function antigravityPlatform(
 }
 
 /**
- * Antigravity keeps its own conversations and account, independently of Gemini CLI. Measured on 1.5.22 (macOS arm64, 2026-12-02; `.briefback/provider-trial/antigravity.md`), signed in on a
+ * Antigravity keeps its own conversations and account, independently of Gemini CLI. Measured on 1.5.22 (macOS arm64, 2026-12-02; https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-trial/antigravity.md), signed in on a
  * Starter Quota account, with real chats through a throwaway daemon and raw ACP runs:
  * - `session/new` reports `model` (one model, `gemini-4-hydrogen`), `thought_level` (low, medium, high, xhigh; high is the default) and `mode` (`default`, `accept-edits`, `auto`, `plan`),
  *   beside legacy `models` that fold the level into the id (`gemini-4-hydrogen-high`), which Clowdy does not use. Its `context` is 1,048,576 tokens.

@@ -128,6 +128,7 @@ import type {
     WorkerSpaceFolderAttachRequest,
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
+    WorkerSpaceFolderResetRequest,
     WorkspaceId,
     WorktreeNamesDocument,
     WorktreeStart,
@@ -3840,6 +3841,15 @@ export class RootStore {
     /** An attachment consumes cloud identities; its local projection must not be published as a new catalog. */
     async attachSpaceFolders(input: WorkerSpaceFolderAttachRequest, daemonId: string): Promise<void> {
         await this.#changeSpaceFolders(input, daemonId, transport => transport.attachSpaceFolders(input));
+    }
+
+    async resetSpaceFolder(input: WorkerSpaceFolderResetRequest, daemonId: string): Promise<string> {
+        const { path } = await this.#changeSpaceFolders(input, daemonId, transport => {
+            if (!transport.resetSpaceFolder || transport.capabilities?.spaceFolderReset === false)
+                throw new Error(m.desktop_space_folders_update_device({ device: this.daemonLabel(daemonId) }));
+            return transport.resetSpaceFolder(input);
+        });
+        return path;
     }
 
     /** Gives every folder of the Space a place on the device. The window and the Space that opens behind it ask for the same thing at once: one search answers both. */

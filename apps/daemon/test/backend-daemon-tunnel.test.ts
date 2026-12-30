@@ -10,7 +10,7 @@ import { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
 import { appendItem } from '../src/domain/items';
 import { closeFixtures, fixture } from './backend-workspace-fixture';
 import { openFolder } from './fs-helpers';
-import { cleanTempDirs, makeRepo, tempDir, waitFor } from './helpers';
+import { cleanTempDirs, git, makeRepo, tempDir, waitFor } from './helpers';
 
 afterAll(cleanTempDirs);
 afterEach(closeFixtures);
@@ -289,6 +289,34 @@ test('the enrolled owner can attach and rediscover a folder on that daemon witho
             spaceLinks: [{ backendId: f.backendId, spaceId: f.space.id, projectId: result.projectId }],
         },
     });
+});
+
+test('the enrolled owner can reset a checkout to the default on the selected daemon', async () => {
+    const f = await fixture();
+    const path = realpathSync(makeRepo(tempDir('enrolled-checkout'), 'infra'));
+    const url = 'https://example.test/team/infra.git';
+    git(path, 'remote', 'add', 'origin', url);
+    const folder = { id: 'infra', name: 'Infra', git: { url } };
+    const post = (action: string, entry: object) =>
+        f.remote(f.client.token, `backend-worker/space-folders/${action}`, 'POST', {
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({
+                backendId: f.backendId,
+                spaceId: f.space.id,
+                spaceName: 'Main',
+                folders: [entry],
+            }),
+        });
+    const attached = await post('attach', { ...folder, path });
+    expect(attached.status).toBe(200);
+    const reset = await post('reset', { ...folder, previousPath: path });
+    expect(reset.status).toBe(200);
+    const result = (await reset.json()) as { projectId: string; path: string };
+    expect(result).toEqual({
+        ...(await attached.json()),
+        path: join(realpathSync(f.h.config.projectsDir), 'main', 'infra'),
+    });
+    expect(git(path, 'remote', 'get-url', 'origin').trim()).toBe(url);
 });
 
 test.each(['another backend', 'an inaccessible Space'])('an enrolled owner cannot attach under %s', async scope => {

@@ -6,7 +6,7 @@ import { SwitchIndicator } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronDown } from '@clowdy/icons/12';
-import { ArrowUpRight, Close, Copy, Edit, EyeOff, Folder, GitFolder, More } from '@clowdy/icons/14';
+import { ArrowUpRight, Close, Copy, Edit, EyeOff, Folder, More } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 
@@ -172,11 +172,6 @@ interface SpaceFolderActionProps {
     onCancel?: () => void;
 }
 
-/** Whether the button of the folder already asks for its place, so its menu does not. */
-function asksForPlace(entry: SpaceFolderEntry): boolean {
-    return copiesOf(entry).length > 0 || Boolean(entry.view?.setup?.hasFiles) || (!isReady(entry) && !entry.clone);
-}
-
 /** The one button of a folder: the next step for one that is not ready, or the end of a clone. A ready folder has none. */
 export const SpaceFolderAction = observer(function SpaceFolderAction({
     entry,
@@ -328,36 +323,23 @@ function CopyItem({ path, onChoose }: { path: string; onChoose: () => void }) {
     );
 }
 
-interface SpaceFolderMenuProps extends Omit<SpaceFolderActionProps, 'onCancel'> {
-    /** Why the folder cannot be moved now. */
-    pickBlocked?: string;
+interface SpaceFolderMenuProps {
+    entry: SpaceFolderEntry;
     isHidden?: boolean;
     onToggleHidden?: () => void;
-    onRename?: () => void;
-    /** Gives the folder another repository, in the Space and so for everybody. */
-    onChangeRepository?: () => void;
+    onEdit?: () => void;
     onRemove?: () => void;
     isRemoveDisabled?: boolean;
 }
 
 /** What a folder can have done to it at any time. The menu stands in every row, so nothing in the list moves under the pointer. */
 export function SpaceFolderMenu(props: SpaceFolderMenuProps) {
-    const { entry, onPick, onCloneFromGit, onToggleHidden, onRename, onChangeRepository, onRemove } = props;
+    const { entry, onToggleHidden, onEdit, onRemove } = props;
     const { name, view } = entry;
     // Programs of this computer open the folders on it, also the ones that still wait for their files.
     const isRemote = isRemoteDaemon(useOptionalPlaceTransport());
     const openPath = view && !view.missing && canOpenPaths() && !isRemote ? view.folder.path : undefined;
-    const canPick = onPick && (onCloneFromGit || !asksForPlace(entry));
-    if (
-        !onRename &&
-        !onChangeRepository &&
-        !canPick &&
-        !openPath &&
-        !view?.remote?.href &&
-        !onToggleHidden &&
-        !onRemove
-    )
-        return null;
+    if (!onEdit && !openPath && !view?.remote?.href && !onToggleHidden && !onRemove) return null;
 
     return (
         <MenuTrigger>
@@ -372,7 +354,7 @@ export function SpaceFolderMenu(props: SpaceFolderMenuProps) {
                 <More />
             </Button>
             <Popover placement="bottom end" spacing="xs">
-                <SpaceFolderMenuItems {...props} onPick={canPick ? onPick : undefined} openPath={openPath} />
+                <SpaceFolderMenuItems {...props} openPath={openPath} />
             </Popover>
         </MenuTrigger>
     );
@@ -381,14 +363,10 @@ export function SpaceFolderMenu(props: SpaceFolderMenuProps) {
 /** The items by themselves, so the programs of the computer are read when a menu opens and not for every row. */
 function SpaceFolderMenuItems({
     entry,
-    onPick,
     openPath,
-    pickBlocked,
-    isDisabled,
     isHidden = false,
     onToggleHidden,
-    onRename,
-    onChangeRepository,
+    onEdit,
     onRemove,
     isRemoveDisabled,
 }: SpaceFolderMenuProps & { openPath?: string }) {
@@ -402,7 +380,7 @@ function SpaceFolderMenuItems({
               effects: openEffects,
           }).filter(action => action.program)
         : [];
-    const hasTopItems = Boolean(onRename || onChangeRepository || onPick || actions.length > 0 || site);
+    const hasTopItems = Boolean(onEdit || actions.length > 0 || site);
 
     return (
         <Menu
@@ -411,29 +389,7 @@ function SpaceFolderMenuItems({
             selectionAppearance="control"
             dependencies={[isHidden]}
         >
-            {onRename && <MenuItem id="rename" icon={<Edit />} text={m.common_rename()} onAction={onRename} />}
-            {onPick && (
-                <MenuItem
-                    id="change"
-                    icon={<Folder />}
-                    text={
-                        entry.view?.missing ? m.desktop_space_folders_choose_folder() : m.desktop_space_folders_change()
-                    }
-                    description={pickBlocked}
-                    stacked
-                    isDisabled={isDisabled || Boolean(pickBlocked)}
-                    onAction={onPick}
-                />
-            )}
-            {onChangeRepository && (
-                <MenuItem
-                    id="repository"
-                    icon={<GitFolder />}
-                    text={m.desktop_space_folders_change_repository()}
-                    isDisabled={isDisabled}
-                    onAction={onChangeRepository}
-                />
-            )}
+            {onEdit && <MenuItem id="edit" icon={<Edit />} text={m.desktop_settings_copy_edit()} onAction={onEdit} />}
             <OpenInSubmenu
                 actions={actions}
                 onAction={key => actions.find(action => action.id === key)?.run()}

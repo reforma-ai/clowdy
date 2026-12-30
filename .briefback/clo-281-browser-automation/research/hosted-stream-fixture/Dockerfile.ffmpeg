@@ -1,5 +1,0 @@
-# CLO-1018: adds the Debian ffmpeg encoders (libx264, libvpx) to the pinned CLO-1013 fixture image.
-FROM clo1013-bench-chromium
-USER root
-RUN apt-get update -qq && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
-USER node

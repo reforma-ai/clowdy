@@ -1,5 +1,18 @@
 // @vitest-environment happy-dom
-import { Brain, Diff, Edit, Folder, Gallery, Message, Read, Search, Terminal, Tool } from '@clowdy/icons/14';
+import {
+    Brain,
+    Diff,
+    Edit,
+    Folder,
+    Gallery,
+    Message,
+    Read,
+    Robot2,
+    RobotMessage,
+    Search,
+    Terminal,
+    Tool,
+} from '@clowdy/icons/14';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
@@ -109,6 +122,22 @@ describe('groupIcons', () => {
             overflow: false,
         });
     });
+    it('uses Robot2 for native sub-agents (including linked child calls) and RobotMessage for thread notices', () => {
+        const linked = toolItem('Task: check', {});
+        const notice = makeItem({
+            kind: 'user',
+            text: '',
+            from: { kind: 'threadNotice', threads: [{ chatId: 'c-1', title: 'Helper', outcome: 'finished' }] },
+        });
+        const items = [toolItem('Agent', { description: 'Audit' }), linked, notice];
+
+        expect(
+            groupIcons(items, new Set([`${linked.runId}:${linked.body.kind === 'tool' ? linked.body.toolCallId : ''}`]))
+        ).toEqual({
+            icons: [Robot2, RobotMessage],
+            overflow: false,
+        });
+    });
 });
 
 describe('ToolGroup icon rendering', () => {
@@ -154,5 +183,45 @@ describe('ToolGroup icon rendering', () => {
         const strip = container.querySelector('button[aria-expanded] span[aria-hidden]')!;
         expect(strip.querySelectorAll('svg')).toHaveLength(4);
         expect(strip.hasAttribute('data-overflow')).toBe(false);
+    });
+
+    it('previews a running parent tool ahead of a running sub-agent, and falls back to the running sub-agent description', async () => {
+        const runningSubagent = makeItem({
+            kind: 'tool',
+            toolCallId: 'tc-sub',
+            name: 'Agent',
+            input: { description: 'Browser inventory', subagent_type: 'Explore' },
+            state: 'running',
+        });
+        const runningCommand = makeItem({
+            kind: 'tool',
+            toolCallId: 'tc-cmd',
+            name: 'Bash',
+            input: { command: 'bun test' },
+            state: 'running',
+        });
+
+        await act(async () => root.render(<ToolGroup items={[runningSubagent, runningCommand]} live active />));
+        expect(container.querySelector('[role="status"]')?.textContent).toContain('Running tests');
+
+        await act(async () =>
+            root.render(
+                <ToolGroup
+                    items={[
+                        runningSubagent,
+                        makeItem({
+                            kind: 'tool',
+                            toolCallId: 'tc-read',
+                            name: 'Read',
+                            input: { file_path: 'a.ts' },
+                            state: 'done',
+                        }),
+                    ]}
+                    live
+                    active
+                />
+            )
+        );
+        expect(container.querySelector('[role="status"]')?.textContent).toContain('Browser inventory');
     });
 });

@@ -38,6 +38,8 @@ export interface StreamLinks {
     agentNameOfChat?: (chatId: ChatId) => string | undefined;
     /** Opens a referenced chat or a chat a thread's card names (the thread that wrote, or the one that stopped). */
     onOpenChat?: (chatId: ChatId) => void;
+    /** Runs a command the agent marked as runnable, in the place of the chat whose stream is displayed. Without it such a command has no button. */
+    onRunCommand?: (command: string) => Promise<unknown>;
     onOpenMessage?: (chatId: ChatId, itemId: string) => void;
     /** Opens the page of a sub-agent its card names, bringing it out of the archive first. Without it the card opens nothing. */
     onOpenRun?: (runId: RunId) => void;

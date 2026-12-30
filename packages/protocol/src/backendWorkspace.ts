@@ -6,6 +6,7 @@ import {
     workerSpaceFolderAttachSchema,
     workerSpaceFolderDiscoverySchema,
     workerSpaceFolderPlaceSchema,
+    workerSpaceFolderResetSchema,
 } from './backendWorker';
 import { isNewChatDraftKey } from './browserAnnotations';
 import { BROWSER_TUNNEL_OPERATION, BROWSER_TUNNEL_PATH } from './browserTunnel';
@@ -542,6 +543,13 @@ const OPERATION_SPECS = [
         bodySchema: workerSpaceFolderPlaceSchema,
     }),
     defineOp({
+        operation: 'space-folder-reset',
+        method: 'POST',
+        path: '/v1/backend-worker/space-folders/reset',
+        ownerOnly: true,
+        bodySchema: workerSpaceFolderResetSchema,
+    }),
+    defineOp({
         operation: 'path-resolve',
         method: 'GET',
         path: `${P}/path/resolve`,
@@ -1034,6 +1042,14 @@ const OPERATION_SPECS = [
         method: 'GET',
         path: '/v1/git/clone-target',
         query: { url: text(2048), folder: text(255) },
+        ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'git-space-clone-target',
+        method: 'GET',
+        path: '/v1/git/space-clone-target',
+        query: { url: text(2048), spaceId: id, backendId: id, spaceName: text(200) },
+        required: ['spaceId', 'spaceName'],
         ownerOnly: true,
     }),
     defineOp({
@@ -1598,7 +1614,8 @@ export function isBackendWorkspaceSpaceFolderOperation(operation: BackendWorkspa
     return (
         operation === 'space-folders-discover' ||
         operation === 'space-folders-attach' ||
-        operation === 'space-folders-place'
+        operation === 'space-folders-place' ||
+        operation === 'space-folder-reset'
     );
 }
 

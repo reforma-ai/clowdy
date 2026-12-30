@@ -296,6 +296,7 @@
     "desktop_conversation_context_used": "Использование контекста",
     "desktop_conversation_conversation_path": "Ход беседы",
     "desktop_conversation_copy_code": "Скопировать код",
+    "desktop_conversation_run_in_terminal": "Запустить в терминале",
     "desktop_conversation_copy_message": "Скопировать сообщение",
     "desktop_conversation_detached_head": "Отделённый HEAD",
     "desktop_conversation_dictate": "Диктовать",
@@ -895,6 +896,7 @@
     "desktop_workspace_view_details": "Подробности",
     "desktop_workspace_tidy_up_results": "Результаты очистки",
     "desktop_workspace_couldn_t_start_a_terminal": "Не удалось запустить терминал",
+    "desktop_workspace_couldn_t_run_the_command": "Не удалось запустить команду",
     "desktop_workspace_edit_commands_and_links": "Редактировать команды и ссылки",
     "desktop_workspace_commands_detect": "Найти команды и серверы",
     "desktop_workspace_commands_add_server": "Добавить dev-сервер",
@@ -1761,10 +1763,9 @@
     "desktop_settings_space_same_folders": "В Space «{name}» уже есть те же папки",
     "desktop_settings_space_added": "Space «{name}» добавлен",
     "desktop_settings_space_opened_same_folders": "Открыт Space «{name}» с теми же папками",
-    "desktop_settings_folder_use_default": "По умолчанию",
+    "desktop_settings_folder_use_default": "Сбросить путь",
     "desktop_settings_clone_to": "Клонировать в",
     "desktop_settings_clone_browse": "Выбрать…",
-    "desktop_settings_clone_subfolder_hint": "Clowdy клонирует репозиторий в эту вложенную папку",
     "desktop_settings_clone_invalid_url": "Введите корректный URL репозитория",
     "desktop_settings_folder_choose_one": "Выберите одну папку",
     "desktop_settings_space_one": "Space",
@@ -1880,7 +1881,7 @@
     "desktop_settings_account_sign_in": "Войти",
     "desktop_settings_account_paste": "Вставьте {hint}",
     "desktop_settings_account_wait_code": "Код отправлен. Ожидаем завершения работы {name}.",
-    "desktop_settings_provider_context_limit": "Лимит контекста",
+    "desktop_settings_provider_context_limit": "Автосжатие при",
     "desktop_settings_provider_context_limit_auto": "Авто",
     "desktop_settings_provider_context_limit_default": "{limit} (по умолчанию)",
     "desktop_settings_provider_context_limit_desc": "Сжимает переписку, когда она достигает этого числа токенов. У модели с меньшим окном остаётся свой лимит. Изменения применятся при следующем запуске.",
@@ -2285,8 +2286,18 @@
     "desktop_workspace_no_commits_yet_text": "Пока нет коммитов",
     "desktop_workspace_rebase_in_progress_text": "Выполняется rebase",
     "desktop_workspace_merge_in_progress_text": "Выполняется слияние",
-    "desktop_workspace_resolve_conflicts_text": "Разрешите конфликты",
-    "desktop_workspace_resolve_conflicts_line": "Попросить агента в чате",
+    "desktop_workspace_resolve_conflicts_text": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Разрешить {count} конфликт",
+                "category=few": "Разрешить {count} конфликта",
+                "category=many": "Разрешить {count} конфликтов",
+                "category=*": "Разрешить {count} конфликта"
+            }
+        }
+    ],
     "desktop_workspace_check_out_a_branch_before_syncing_text": "Переключитесь на ветку перед синхронизацией",
     "desktop_workspace_make_your_first_commit_before_syncing_text": "Создайте первый коммит перед синхронизацией",
     "desktop_workspace_complete_or_abort_the_merge_first_text": "Сначала завершите или отмените слияние",
@@ -3383,6 +3394,28 @@
             }
         }
     ],
+    "desktop_tool_group_subagent": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "запустил {count} субагента",
+                "category=few": "запустил {count} субагента",
+                "category=*": "запустил {count} субагентов"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_notice": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "завершилась {count} ветка",
+                "category=few": "завершились {count} ветки",
+                "category=*": "завершилось {count} веток"
+            }
+        }
+    ],
     "desktop_tool_group_thread_spawn": [
         {
             "declarations": ["input count", "local category = count: plural"],
@@ -4440,11 +4473,12 @@
     "desktop_space_folders_other": "Другая папка…",
     "desktop_space_folders_used_by_other": "Используется в другом Space",
     "desktop_space_folders_fix": "Исправить",
-    "desktop_space_folders_change": "Изменить папку…",
-    "desktop_space_folders_change_repository": "Сменить репозиторий…",
-    "desktop_space_folders_repository_title": "Сменить репозиторий: {name}",
-    "desktop_space_folders_repository_hint": "Клоны на устройствах всех участников перейдут на новый адрес, когда откроют этот Space. Файлы и ветки останутся как есть.",
-    "desktop_space_folders_repository_submit": "Сменить репозиторий",
+    "desktop_space_folder_edit_title": "Изменить папку",
+    "desktop_space_folder_location_default": "Путь по умолчанию",
+    "desktop_space_folder_path_not_saved": "Не удалось сохранить путь к папке",
+    "desktop_space_folder_edit_partial": "Часть изменений сохранена. Проверь оставшиеся поля и попробуй ещё раз.",
+    "desktop_space_folder_edit_repository_first": "Сначала сохрани URL репозитория, затем выбери его папку",
+    "desktop_space_folders_repository_hint": "Клоны перейдут на новый URL при следующем открытии спейса",
     "desktop_space_folders_repository_changed": "Репозиторий изменён",
     "desktop_space_folders_repository_failed": "Не удалось сменить репозиторий в {names}",
     "desktop_space_folders_repository_switched": "Новый адрес репозитория: {names}",

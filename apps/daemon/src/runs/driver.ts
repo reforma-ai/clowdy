@@ -393,15 +393,14 @@ export class RunDriver {
         });
     }
 
-    /** Stops just the idle provider process, so the next turn can open in a different working directory. */
-    async closeIdleSessionForMove(runId: string): Promise<void> {
+    /** Requests closure of the idle provider process and returns a bounded wait when one is closing. */
+    closeIdleSession(runId: string): Promise<void> | undefined {
         const lease = this.idleLeases.get(runId);
         if (!lease) return;
         const closing = this.flights.get(runId);
         lease.turn?.abort();
-        if (closing) {
-            await Promise.race([closing, sleep(2 * this.deps.config.timings.killGraceMs, this.stopping.signal)]);
-        }
+        const timeoutMs = 2 * this.deps.config.timings.killGraceMs;
+        return closing && Promise.race([closing, sleep(timeoutMs, this.stopping.signal)]);
     }
 
     /** Forgets an unconfirmed idle process only when its recorded identity is gone. */

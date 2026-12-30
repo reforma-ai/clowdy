@@ -91,7 +91,7 @@ function answer(run: { code: number | null; stdout: string; stderr: string }): s
 }
 
 /**
- * GitHub Copilot's `copilot` in a one-shot mode, as `.briefback/provider-text/research/verification/copilot.md` measured it on 1.0.119 with the person's own login: no tool in the request
+ * GitHub Copilot's `copilot` in a one-shot mode, as https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/provider-text/research/verification/copilot.md measured it on 1.0.119 with the person's own login: no tool in the request
  * (`--available-tools ''` is the empty allow list; with the flag last, with nothing after it, Copilot ignores it and keeps all 21), none of the person's instruction files or MCP servers, our
  * instruction added to Copilot's own system prompt by an agent of its own, JSON lines out, 5 to 11 s. Each run is one premium request of the person's plan (`premiumRequests: 1` in its `result`).
  * The prompt is on standard input, since `-p` is not given and standard input is not a terminal. The model is Copilot's own choice (`auto`).

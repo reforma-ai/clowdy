@@ -414,9 +414,8 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 };
 
 /**
- * `chat.fork` and `chat.edit` ask the agent to copy its session first, so they are the chat commands that wait: see `prepareFork` and `prepareEdit`. `chat.delete` waits
- * only with `removeWorkspace`, for git to remove the worktree and its branch (`removeChatWorkspace`, which refuses with a `conflict` that says why when it must): the
- * chat is deleted after it, in the transaction, and nothing is deleted when the removal fails.
+ * `chat.fork` and `chat.edit` ask the agent to copy its session first: see `prepareFork` and `prepareEdit`. `chat.delete` waits for retained agent sessions
+ * to close. With `removeWorkspace` it also waits for git to remove the worktree and its branch before deleting the chat.
  */
 export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' | 'chat.edit' | 'chat.delete'> = {
     /**
@@ -507,7 +506,16 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
         }),
 
     'chat.delete': async (services, command) => {
-        const { store, config, attachments } = services;
+        const { store, config, attachments, driver } = services;
+        const plan = workflowTree(store, command.chatId);
+        refuseBusyTree(services, plan);
+        const closingSessions = plan.tree
+            .flatMap(chat => runsOfChat(store.db, chat.id))
+            .map(run => driver.closeIdleSession(run.id))
+            .filter(closing => closing !== undefined);
+        if (closingSessions.length > 0) await Promise.all(closingSessions);
+
+        if (!command.removeWorkspace) return () => chatHandlers['chat.delete'](services, command);
 
         cancelWorkflowsOfTree(services, command.chatId, 'The chat that started the workflow was deleted');
         await removeChatWorkspace(store, config, command.chatId);

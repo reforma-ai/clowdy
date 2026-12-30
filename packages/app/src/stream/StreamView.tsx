@@ -446,6 +446,7 @@ export const StreamView = observer(function StreamView({
         childCallsRef.current = nextChildCalls;
     const childCalls = childCallsRef.current;
     const marks = useMemo(() => turnMarks(items), [items]);
+    const turnIds = useMemo(() => new Set(marks.map(mark => mark.id)), [marks]);
     const blocks = useMemo(() => streamBlocks(items, active, childCalls), [items, active, childCalls]);
     const trackPromptJump = onCanJumpToLastPromptChange !== undefined;
 
@@ -676,6 +677,11 @@ export const StreamView = observer(function StreamView({
                                                             block={block}
                                                             context={rowContext}
                                                             reveal={block.items.some(item => item.id === revealMessage)}
+                                                            turn={
+                                                                block.items[0] && turnIds.has(block.items[0].id)
+                                                                    ? block.items[0].id
+                                                                    : undefined
+                                                            }
                                                         />
                                                         {endsHistory(block) && divider}
                                                     </Fragment>
@@ -687,6 +693,13 @@ export const StreamView = observer(function StreamView({
                                                             items={block.items}
                                                             live={block === liveToolGroup}
                                                             showWorkingPlaceholder={showWorkingPlaceholder}
+                                                            active={active}
+                                                            childCalls={childCalls}
+                                                            turn={
+                                                                block.items[0] && turnIds.has(block.items[0].id)
+                                                                    ? block.items[0].id
+                                                                    : undefined
+                                                            }
                                                         />
                                                         {endsHistory(block) && divider}
                                                     </Fragment>

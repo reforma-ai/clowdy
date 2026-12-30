@@ -4,6 +4,7 @@ import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { pathForCheckout } from '../../stream/toolView';
 import { chatPlace, placePath } from '../sidePanel/currentPlace';
+import { runInTerminal } from '../terminal/openInTerminal';
 import { openChat, openRun } from './archiveChat';
 import { chatProvider, startedChatProvider } from './chatProvider';
 import { openMessage } from './messageNavigation';
@@ -89,8 +90,32 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
         [transport, project.id, folderId, workspaceId, cwd]
     );
 
+    const chatId = chat?.id;
+    const hasTerminal = root.ui.hasPanelTab('terminal');
+    const onRunCommand = useMemo(
+        () =>
+            chatId !== undefined && hasTerminal
+                ? async (command: string) => {
+                      // Read at the click: the first turn makes the chat's worktree after the page was drawn.
+                      const current = project.chats.get(chatId);
+
+                      if (!current) return;
+
+                      await runInTerminal(
+                          root,
+                          project.id,
+                          chatPlace(project.project.folders, current),
+                          command,
+                          transport
+                      );
+                  }
+                : undefined,
+        [root, project, transport, chatId, hasTerminal]
+    );
+
     return useMemo(
         (): ConversationLinks => ({
+            onRunCommand,
             cwd,
             taskOfKey: (key: string) => project.taskOfKey(key),
             skillOfName,
@@ -120,6 +145,6 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
             },
             onOpenRun: (runId: string) => void openRun(root, project, ui, runId),
         }),
-        [project, ui, root, agents, skillOfName, cwd, attachmentBlob, annotationBlob, imagePathBlob]
+        [project, ui, root, agents, skillOfName, cwd, attachmentBlob, annotationBlob, imagePathBlob, onRunCommand]
     );
 }

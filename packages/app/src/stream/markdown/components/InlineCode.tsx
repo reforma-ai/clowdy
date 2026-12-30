@@ -227,6 +227,7 @@ export function StreamdownInlineCode(props: StreamdownInlineCodeProps) {
                 <FileChip
                     path={path}
                     lines={lines}
+                    isWritten={!fileLink}
                     selectLine={Number.isSafeInteger(firstLine) && firstLine > 0 ? firstLine : undefined}
                 />
             </ClipboardChip>
@@ -321,7 +322,7 @@ const CandidateCode = observer(function CandidateCode({
                     data: { path },
                 }}
             >
-                <FileChip path={path} />
+                <FileChip path={path} isWritten />
             </ClipboardChip>
         );
     return (

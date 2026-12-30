@@ -1,3 +1,0 @@
-[eval] true
-[eval] {"switched":{"hasImage":false,"address":"","text":"New tabEnter a URL to preview your app","after":[{"detach":"8f615ccf-bd3e-4842-9b0a-6ac6d3f68f13","project":"prj_01MAW3JVTXNAG7E68MAFV53Z25"}]},"records":[{"action":"open","sessionId":"8f615ccf-bd3e-4842-9b0a-6ac6d3f68f13","at":5366.200000047684},{"attach":"8f615ccf-bd3e-4842-9b0a-6ac6d3f68f13","project":"prj_01MAW3JVTXNAG7E68MAFV53Z25","at":5649.299999952316},{"frame":1,"url":"http://127.0.0.1:42083/","at":5705.5},{"detach":"8f615ccf-bd3e-4842-9b0a-6ac6d3f68f13","project":"prj_01MAW3JVTXNAG7E68MAFV53Z25"}]}
-Saved .briefback/clo-281-browser-automation/remote-next/real-ui-clo1017/switch-other-650.png (1300x1360)

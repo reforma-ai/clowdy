@@ -12,7 +12,6 @@
     transition: none;
 }
 
-/* Let the shared overlay scroll the entire preview, including long images. */
 .overlay:global([data-modal-overlay]).overlay {
     --modal-overlay-background: color-mix(in srgb, var(--color-surface) 78%, transparent);
     --lightbox-inset: var(--spacing-40);
@@ -43,6 +42,22 @@
     max-height: none;
 }
 
+/* An image at its own size can be wider than the screen too, so the overlay scrolls both ways and nothing above the image holds it back. */
+.overlay:global([data-modal-overlay]).overlay:has(.stage[data-zoomed]) {
+    align-items: safe center;
+    overflow-x: auto;
+}
+
+.overlay:global([data-modal-overlay]):has(.stage[data-zoomed]) .window:global([data-modal-window]),
+.overlay:global([data-modal-overlay]):has(.stage[data-zoomed]) :global([data-modal-data]) {
+    max-width: none;
+}
+
+/* An image that scrolls can be under the close button. */
+.overlay:global([data-modal-overlay]):has(.stage:is([data-long], [data-zoomed])) :global([data-modal-close]) {
+    background-color: var(--color-surface);
+}
+
 /* No window of its own: the picture, thumbnails and caption sit straight on the backdrop. */
 .window:global([data-modal-window]) {
     --modal-background: transparent;
@@ -69,7 +84,7 @@
 
     .thumbs,
     .caption,
-    .image,
+    .zoom,
     .stage:not([data-status='loaded']),
     .stage[data-small-image] {
         pointer-events: auto;
@@ -134,6 +149,7 @@
         --lightbox-image-max-height: calc(
             var(--lightbox-content-height) -
             var(--lightbox-strip, 0px) -
+            var(--spacing-lg) -
             var(--lightbox-caption)
         );
 
@@ -167,14 +183,10 @@
         border-radius: var(--radius-lg);
     }
 
-    /* As large as its image, which is never narrower than a caption needs unless it is a long one. */
+    /* As large as its image, but never narrower than a caption needs. */
     .stage[data-status='loaded']:not([data-small-image]) {
-        min-width: 0;
-        min-height: 0;
-    }
-
-    .stage[data-status='loaded'][data-long] {
         min-width: 12rem;
+        min-height: 0;
     }
 
     .stage:not([data-status='loaded']),
@@ -211,18 +223,30 @@
         justify-content: center;
     }
 
-    /* A very tall image fills the width and extends the overlay’s scroll area. */
-    .stage[data-long] {
-        align-items: flex-start;
-    }
-
-    .stage[data-long] .image {
-        max-height: none;
-    }
-
     .stage[data-small-image] {
         width: var(--lightbox-stage-size);
         aspect-ratio: 1;
+    }
+
+    .zoom {
+        display: block;
+        min-width: 0;
+        max-width: 100%;
+        padding: 0;
+        border: 0;
+        border-radius: var(--radius-lg);
+        background: none;
+        cursor: zoom-in;
+        outline: 2px solid transparent;
+        outline-offset: 1px;
+    }
+
+    .zoom[aria-disabled] {
+        cursor: default;
+    }
+
+    .zoom:focus-visible {
+        outline-color: var(--color-primary);
     }
 
     .image {
@@ -233,9 +257,39 @@
         max-height: var(--lightbox-image-max-height);
     }
 
-    .stage[data-small-image] .image {
+    /* A very tall image fits the width and extends the overlay’s scroll area. */
+    .stage[data-long] .image {
+        max-height: none;
+    }
+
+    .viewer:has(.stage[data-zoomed]) {
+        max-width: none;
+    }
+
+    .picture:has(.stage[data-zoomed]) {
+        flex: none;
+    }
+
+    .stage[data-zoomed],
+    .stage[data-zoomed] .zoom,
+    .stage[data-zoomed] .image {
+        max-width: none;
+        max-height: none;
+    }
+
+    .stage[data-zoomed] .zoom {
+        flex: none;
+        cursor: zoom-out;
+    }
+
+    .stage[data-small-image] .zoom {
         width: 80%;
         height: 80%;
+    }
+
+    .stage[data-small-image] .image {
+        width: 100%;
+        height: 100%;
         max-height: none;
         border-radius: 0;
         box-shadow: none;
@@ -279,13 +333,33 @@
         width: 100%;
     }
 
-    /* The image is in the middle of the screen, with equal room over it and for the caption under it. */
+    /* The image is in the middle of the screen; a tall one gives the room over it to the caption, so nothing scrolls. */
     .viewer {
         display: grid;
-        grid-template-rows: 1fr auto 1fr auto;
+        grid-template-rows: minmax(0, 1fr) auto minmax(max-content, 1fr) auto;
         grid-template-columns: minmax(0, 1fr);
         gap: 0;
+        height: var(--lightbox-content-height);
+    }
+
+    /* An image larger than the screen makes the viewer larger, and the overlay scrolls. */
+    .viewer:has(.stage:is([data-long], [data-zoomed])) {
+        height: auto;
         min-height: var(--lightbox-content-height);
+    }
+
+    .overlay:global([data-modal-overlay]):has(.stage[data-zoomed]) .window:global([data-modal-window]) {
+        width: max-content;
+        min-width: 100%;
+    }
+
+    .viewer:has(.stage[data-zoomed]) {
+        grid-template-columns: auto;
+    }
+
+    .viewer:has(.stage[data-zoomed]) .thumbs {
+        width: 0;
+        min-width: 100%;
     }
 
     /* The strip is at the bottom, so the image gives up its height instead of its width. */

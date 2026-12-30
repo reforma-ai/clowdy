@@ -260,7 +260,6 @@ export const FolderWorktreesList = observer(function FolderWorktreesList({
                                                   projectId,
                                                   folderId: folder.id,
                                                   name: group.name,
-                                                  section: 'worktree',
                                               })
                                 }
                                 selection={

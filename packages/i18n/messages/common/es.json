@@ -28,6 +28,8 @@
     "common_clear": "Borrar",
     "common_images": "Imágenes",
     "common_couldn_t_load_image": "No se pudo cargar la imagen",
+    "common_zoom_in": "Acercar",
+    "common_zoom_out": "Alejar",
     "common_front_matter": "Metadatos iniciales",
     "common_text": "Texto",
     "common_bold": "Negrita",

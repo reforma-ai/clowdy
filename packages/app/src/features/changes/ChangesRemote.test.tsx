@@ -731,7 +731,7 @@ describe('the sync button in the sidebar', () => {
         }
     );
 
-    it('shows Resolve conflicts with Ask agent in chat subtitle, danger tone, and attention icon when merging has conflicts', async () => {
+    it('shows Resolve N conflicts with danger tone, attention icon, and no second line when merging has conflicts', async () => {
         await start({ gitWrites: { remote: 'level' } });
         act(() =>
             runInAction(() => {
@@ -743,10 +743,10 @@ describe('the sync button in the sidebar', () => {
         expect(syncKind()).toBe('blocked');
         expect(syncButton().closest('[data-sync]')?.getAttribute('data-sync-tone')).toBe('danger');
         expect(syncButton().disabled).toBe(false);
-        expect(syncCopy()).toBe('Resolve conflictsAsk agent in chat');
-        expect(syncButton().getAttribute('aria-label')).toBe('Resolve conflicts');
+        expect(syncCopy()).toBe('Resolve 2 conflicts');
+        expect(syncButton().getAttribute('aria-label')).toBe('Resolve 2 conflicts');
         expect(syncButton().querySelector('svg')).not.toBeNull();
-        expect(syncDetail()).toBe('Ask agent in chat');
+        expect(syncDetail()).toBeUndefined();
         expect(sidebar().textContent).not.toContain('Merge has conflicts');
         await act(async () => {
             syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));

@@ -8,7 +8,9 @@ import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
+import { TransportError } from '../../../daemon/transport';
 import { PlaceTransportProvider } from '../../../daemon/usePlaceTransport';
+import { homeFolder } from '../../../shared/homeFolder';
 import { displayError } from '../../../shared/i18nDaemon';
 import { openCloneRepository } from '../../../shell/CloneRepositoryForm';
 import { FolderList } from '../../../shell/FolderList';
@@ -18,7 +20,7 @@ import { daemonProjects } from '../../../stores/daemonScope';
 import { DevicePicker } from '../../backends/DevicePicker';
 import { deviceChoices, useDevice } from '../../backends/useDevice';
 import { projectsInfoOf } from '../../openWith/projectsInfoStore';
-import { canChangeRepository, openChangeRepository } from '../../spaceFolders/ChangeRepositoryDialog';
+import { openEditFolder } from '../../spaceFolders/EditFolderDialog';
 import {
     SpaceFolderAction,
     SpaceFolderMenu,
@@ -26,20 +28,14 @@ import {
     spaceFolderStatus,
 } from '../../spaceFolders/SpaceFolderRow';
 import { SpaceFolderSetup } from '../../spaceFolders/SpaceFolderSetup';
-import {
-    folderPicker,
-    spaceFolderConnection,
-    spaceFolderSetupScope,
-    useFolderSetup,
-} from '../../spaceFolders/SpaceFolders';
+import { spaceFolderConnection, spaceFolderSetupScope, useFolderSetup } from '../../spaceFolders/SpaceFolders';
 import { type FolderClone, spaceClones } from '../../spaceFolders/spaceClones';
-import { openFolderSettings } from './FolderWorkspaceDialog';
-import { addFolders, locateFolderByDialog, removeFolder, reorderSpaceFolders } from './projectActions';
+import { addFolders, locateFolder, removeFolder, reorderSpaceFolders, setFolderSettings } from './projectActions';
 import { folderViews } from './projectView';
 import { mergeSpaceFolderRows } from './spaceFolderRows';
 import { useProjectsInfo } from './useProjectsInfo';
 
-import type { BackendScope, Project, ProjectFolder, ProjectId, ProjectInfo } from '@clowdy/protocol';
+import type { BackendScope, GitCloneSpace, Project, ProjectFolder, ProjectId, ProjectInfo } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { Transport } from '../../../daemon/transport';
 import type { CloneJob } from '../../../shell/cloneJob';
@@ -129,6 +125,7 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
                 key={JSON.stringify([scope?.account, scope?.spaceId, daemonId, Boolean(connection)])}
                 root={root}
                 spaceProjectId={initial.id}
+                cloneSpace={{ spaceId: initial.id, ...root.spaceForUiProject(initial.id), spaceName: initial.name }}
                 isPersonal={Boolean(initial.personal)}
                 daemonId={daemonId}
                 project={project}
@@ -181,6 +178,7 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
 const FolderEditorSession = observer(function FolderEditorSession({
     root,
     spaceProjectId,
+    cloneSpace,
     isPersonal,
     daemonId,
     project,
@@ -192,6 +190,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
 }: {
     root: RootStore;
     spaceProjectId: ProjectId;
+    cloneSpace: GitCloneSpace;
     isPersonal: boolean;
     daemonId: string;
     project?: Project;
@@ -330,17 +329,33 @@ const FolderEditorSession = observer(function FolderEditorSession({
     };
 
     const canAdd = Boolean(project) || publishes;
-    const pickerOf = ({ view, row }: (typeof entries)[number]) => {
-        if (row && setup)
-            return folderPicker(setup, path => {
-                const previousPath = view?.folder.path;
-                const create = !view || Boolean(view.setup) || view.missing;
-                if (setup.isCurrent() && path !== previousPath)
-                    void setup.choosePath(row.folder.id, path, { previousPath, create });
-            });
-        if (!view || !project || setup?.status === 'loading' || !folderChooser(transport)) return undefined;
-        return () => void change(() => locateFolderByDialog(root, transport, project, view.folder));
-    };
+    const browseFolders = folderChooser(transport, root.daemonLabel(daemonId));
+    const moveFolder = (
+        { view, row }: (typeof entries)[number],
+        path: string,
+        previousPath = view?.folder.path ?? row?.path
+    ) =>
+        change(async () => {
+            if (path === previousPath) return true;
+            if (row && setup) {
+                const current = setup.rows.find(item => item.folder.id === row.folder.id);
+                if (!current || (current.path && current.path !== previousPath))
+                    throw new Error(m.desktop_settings_space_folders_reopen());
+                return setup.choosePath(row.folder.id, path, {
+                    previousPath,
+                    create: !view || Boolean(view.setup) || view.missing,
+                });
+            }
+            return view && project
+                ? locateFolder(
+                      root,
+                      transport,
+                      project,
+                      { ...view.folder, path: previousPath ?? view.folder.path },
+                      path
+                  )
+                : false;
+        });
     // One that something else on the device clones is not for this window to start or to wait for.
     const isRunning = ({ projectId, folderId }: FolderClone) => spaceClones.isRunning(projectId, folderId);
     const emptyError =
@@ -373,8 +388,15 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 renderStatus={entry => entry.status}
                 renderDetails={entry => <SpaceFolderProblem entry={entry} />}
                 renderActions={(entry, remove) => {
-                    const { view } = entry;
-                    const onPick = pickerOf(entry);
+                    const { view, row } = entry;
+                    const browse =
+                        (row && setup) || (view && project && setup?.status !== 'loading') ? browseFolders : undefined;
+                    const onPick =
+                        browse &&
+                        (() =>
+                            void browse().then(([path]) => {
+                                if (path) void moveFolder(entry, path);
+                            }));
                     const agentsWork = Boolean(view?.isMain && (info?.activeRuns ?? 0) > 0);
                     const isBusy = pending || Boolean(setup?.busy);
                     const folderKeys = folderKeysOf(entry);
@@ -385,6 +407,62 @@ const FolderEditorSession = observer(function FolderEditorSession({
                         isBusy ||
                         Boolean(entry.row && setup?.unpaired) ||
                         Boolean(view?.setup?.cloning || (entry.clone && isRunning(entry.clone)));
+                    const canRename = view && project && !project.personal;
+                    const canMove = browse && !isBlocked;
+                    const git = row?.folder.git;
+                    const canReset =
+                        !isBlocked &&
+                        row &&
+                        view &&
+                        git &&
+                        setup &&
+                        transport.resetSpaceFolder &&
+                        transport.capabilities?.spaceFolderReset !== false;
+                    const repository =
+                        publishes && row && git?.previous !== undefined && !isBlocked
+                            ? { setup, folder: row.folder }
+                            : undefined;
+                    const edit = () =>
+                        openEditFolder({
+                            name: view?.folder.settings?.name ?? '',
+                            defaultName:
+                                (project &&
+                                    view &&
+                                    folderNames(
+                                        project.folders.map(folder =>
+                                            folder.id === view.folder.id
+                                                ? { ...folder, settings: { ...folder.settings, name: undefined } }
+                                                : folder
+                                        )
+                                    )[project.folders.findIndex(folder => folder.id === view.folder.id)]) ??
+                                entry.name,
+                            rename: canRename
+                                ? name => setFolderSettings(root, transport, project, view.folder, { name })
+                                : undefined,
+                            path: view?.folder.path ?? row?.path,
+                            home: homeFolder.forTransport(transport),
+                            browse: canMove ? browse : undefined,
+                            move:
+                                canMove && !agentsWork
+                                    ? async (path, previousPath) => {
+                                          const moved = await moveFolder(entry, path, previousPath);
+                                          const current =
+                                              row && setup?.rows.find(item => item.folder.id === row.folder.id);
+                                          if (!moved)
+                                              throw new TransportError(
+                                                  current?.failure?.message ?? m.desktop_space_folder_path_not_saved(),
+                                                  409,
+                                                  undefined,
+                                                  current?.failure?.details
+                                              );
+                                          return current?.path ?? path;
+                                      }
+                                    : undefined,
+                            pathBlocked: agentsWork ? m.desktop_space_folders_agents_working() : undefined,
+                            reset: canReset ? previousPath => setup.resetPath(row.folder.id, previousPath) : undefined,
+                            repositoryUrl: git?.url ?? view?.remote?.href ?? view?.remote?.text,
+                            repository,
+                        });
                     const { job } = entry;
                     const onCloneFromGit =
                         project && view?.missing && setup?.status !== 'loading'
@@ -410,32 +488,11 @@ const FolderEditorSession = observer(function FolderEditorSession({
                             {!job && (
                                 <SpaceFolderMenu
                                     entry={entry}
-                                    onPick={onPick}
-                                    onCloneFromGit={onCloneFromGit}
-                                    pickBlocked={agentsWork ? m.desktop_space_folders_agents_working() : undefined}
-                                    isDisabled={isBlocked}
+                                    onEdit={canRename || canMove || canReset || repository ? edit : undefined}
                                     isHidden={hidden}
                                     onToggleHidden={
                                         canHide
                                             ? () => root.setFolderHidden(spaceProjectId, daemonId, folderKeys, !hidden)
-                                            : undefined
-                                    }
-                                    onRename={
-                                        view && project && !project.personal
-                                            ? () =>
-                                                  openFolderSettings({
-                                                      root,
-                                                      transport,
-                                                      projectId: project.id,
-                                                      folderId: view.folder.id,
-                                                      name: entry.name,
-                                                      section: 'name',
-                                                  })
-                                            : undefined
-                                    }
-                                    onChangeRepository={
-                                        publishes && entry.row && canChangeRepository(entry.row.folder)
-                                            ? () => openChangeRepository(setup, entry.row!.folder)
                                             : undefined
                                     }
                                     onRemove={remove}
@@ -477,6 +534,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 canDrop={({ items, target }) => Boolean(target?.view && items.every(item => item.view))}
                 onAdd={canAdd ? add : undefined}
                 onClone={job => startClone(job)}
+                cloneSpace={cloneSpace}
                 transport={transport}
                 deviceName={root.daemonLabel(daemonId)}
                 empty={
