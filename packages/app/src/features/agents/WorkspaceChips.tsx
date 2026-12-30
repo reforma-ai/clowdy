@@ -341,6 +341,7 @@ const WorkspaceChip = observer(function WorkspaceChip({
                   },
                   trail: base === undefined ? undefined : m.desktop_from_base({ base }),
                   tooltip: base === undefined ? undefined : m.desktop_from_base({ base }),
+                  tooltipWhenClipped: 'trail' as const,
                   ariaLabel: m.desktop_where_it_runs_new_worktree_detail({
                       detail: base === undefined ? '' : ` ${m.desktop_from_base({ base })}`,
                   }),
@@ -430,6 +431,7 @@ const WorkspaceChip = observer(function WorkspaceChip({
                     trail={'trail' in trigger ? trigger.trail : undefined}
                     aria-label={trigger.ariaLabel}
                     tooltip={'tooltip' in trigger ? trigger.tooltip : undefined}
+                    tooltipWhenClipped={'tooltipWhenClipped' in trigger ? trigger.tooltipWhenClipped : undefined}
                     missing={missing.has(selectedFolderId) || ('missing' in trigger && trigger.missing)}
                     isDisabled={disabled}
                     disabledReason={disabledReason}
