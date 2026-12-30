@@ -238,6 +238,7 @@ describe('Settings', () => {
             'Memory',
             'MCPs',
             'Security',
+            'Usage',
             'About',
         ]);
         expect(sidebarPages()).toHaveLength(SETTINGS_PAGES.length);

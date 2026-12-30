@@ -13,6 +13,9 @@ import { Backends } from '../backends/backendsStore';
 import { CLOUD_IN, machine, mockBackends, ok } from '../backends/testing';
 import { named } from './accessibleName';
 import { SettingsWindow } from './SettingsWindow';
+import { localDate } from './usage/usageView';
+
+import type { UsageStatistics } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -89,6 +92,103 @@ async function choose(name: string, option: string) {
         [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === option)!
     );
 }
+
+describe('Usage', () => {
+    const counted = (chats: number): UsageStatistics => {
+        const total = {
+            inputTokens: 0,
+            cacheInputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 0,
+            costUsd: 0,
+            chats,
+            threads: 0,
+            messages: 0,
+            runs: 0,
+            worktrees: 0,
+        };
+        return { startedAt: Date.now(), days: [{ date: localDate(Date.now()), ...total }], models: [], spaces: [] };
+    };
+    const tile = (name: string) =>
+        [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(item => item.textContent?.startsWith(name));
+
+    it('adds up the devices, reads another period and shows what the tile counts', async () => {
+        const read = vi.spyOn(mac, 'getUsage').mockResolvedValue(counted(3));
+        vi.spyOn(server, 'getUsage').mockResolvedValue(counted(4));
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats7'));
+
+        await press(tile('Chats')!);
+        expect(container.textContent).toContain('Chats per day');
+
+        await press(tile('All time')!);
+        await vi.waitFor(() => expect(read).toHaveBeenLastCalledWith({ timeZone: expect.any(String) }));
+    });
+
+    it('does not wait for a slow device, and names it until it answers', async () => {
+        let answer = (_usage: UsageStatistics) => {};
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(counted(3));
+        vi.spyOn(server, 'getUsage').mockReturnValue(new Promise(resolve => (answer = resolve)));
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+        await vi.waitFor(() => expect(server.getUsage).toHaveBeenCalled());
+        expect(container.textContent).toContain('Still waiting for: Server');
+
+        await act(async () => answer(counted(4)));
+        expect(tile('Chats')?.textContent).toBe('Chats7');
+        expect(container.textContent).not.toContain('Still waiting for');
+    });
+
+    it('waits when all time is chosen before anything has answered', async () => {
+        let answer = (_usage: UsageStatistics) => {};
+        const slow = new Promise<UsageStatistics>(resolve => (answer = resolve));
+        vi.spyOn(mac, 'getUsage').mockReturnValue(slow);
+        vi.spyOn(server, 'getUsage').mockReturnValue(slow);
+        await open('usage');
+        await press(tile('All time')!);
+        expect(container.textContent).toContain('Adding up the usage');
+
+        await act(async () => answer(counted(3)));
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats6'));
+    });
+
+    it('keeps two Spaces of the same ID apart when nothing links them', async () => {
+        const space = { projectId: FIXTURE_PROJECT_ID, name: 'Copied' };
+        const usage = counted(3);
+        const own = { ...usage, spaces: [{ ...usage.days[0]!, ...space }] };
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(own);
+        vi.spyOn(server, 'getUsage').mockResolvedValue(own);
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats6'));
+        await press(tile('Chats')!);
+
+        expect([...container.querySelectorAll('main li, section li')].map(row => row.textContent)).toHaveLength(2);
+    });
+
+    it('counts the others and names a device that is too old to be asked', async () => {
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(counted(3));
+        vi.spyOn(server, 'getUsage').mockRejectedValue(new TransportError('This daemon request is not supported', 400));
+        await open('usage');
+
+        await vi.waitFor(() => expect(container.textContent).toContain('needs a Clowdy update: Server'));
+        expect(tile('Chats')?.textContent).toBe('Chats3');
+    });
+
+    it('offers another try when nothing could be read', async () => {
+        const read = vi.spyOn(mac, 'getUsage').mockRejectedValue(new Error('Broken'));
+        vi.spyOn(server, 'getUsage').mockRejectedValue(new Error('Broken'));
+        await open('usage');
+        const again = await vi.waitFor(() => {
+            const found = [...container.querySelectorAll('button')].find(item => item.textContent === 'Try again');
+            expect(found).toBeDefined();
+            return found!;
+        });
+
+        read.mockResolvedValue(counted(3));
+        await press(again);
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+    });
+});
 
 it('names the device that has the folders of a Space this computer has not', async () => {
     const getRootSnapshot = server.getRootSnapshot.bind(server);

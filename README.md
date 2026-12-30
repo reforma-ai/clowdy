@@ -183,7 +183,7 @@ Make Clowdy yours: customize the Space switcher, side rails, panel sizes, theme,
 
 **Interface language (preview).** Choose English, Español or Русский in Desktop Settings → Appearance or in your Web profile. You can also follow your device’s language. Your signed-in Web profile can save a language for future account emails.
 
-**Know when your attention is needed.** See which agents are working and which chats have new replies or are waiting for you. Jump straight to the chat from the app or from the native macOS activity indicator, with menu bar, notch and Dynamic Island placements on supported Macs. Choose in-app or system notifications. Monitor subscription reset times, context usage and prompt cache hit rates where supported. Clowdy also bundles RTK to reduce unnecessary terminal output in agent context.
+**Know when your attention is needed.** See which agents are working and which chats have new replies or are waiting for you. Jump straight to the chat from the app or from the native macOS activity indicator, with menu bar, notch and Dynamic Island placements on supported Macs. Choose in-app or system notifications. Monitor subscription reset times, context usage and prompt cache hit rates where supported. Settings → Usage charts the tokens, API-price cost, chats, messages, agent runs and worktrees of your connected devices over time. Clowdy also bundles RTK to reduce unnecessary terminal output in agent context.
 
 ![Demo of the Space switcher, opening a worktree file beside the conversation and returning to the chat layout](./assets/readme-workspace-layout.gif)
 

@@ -1,0 +1,126 @@
+@reference '@clowdy/styles/rulesets';
+
+.chart {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    grid-template-rows: 12rem auto;
+    gap: var(--spacing-sm) var(--spacing-md);
+    /* Half of the highest number of the scale stands over its line. */
+    padding-block-start: var(--spacing-sm);
+}
+
+/* The numbers share one cell, so the scale is as wide as the longest of them. */
+.scale {
+    display: grid;
+}
+
+.tick {
+    position: relative;
+    grid-area: 1 / 1;
+    place-self: end;
+    translate: 0 50%;
+    white-space: nowrap;
+}
+
+.plot {
+    position: relative;
+    outline: none;
+    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    touch-action: pan-y;
+}
+
+.plot:focus-visible {
+    @ruleset focus-ring;
+}
+
+.line {
+    position: absolute;
+    inset-inline: 0;
+    height: 1px;
+    background-color: var(--color-secondary-muted-light);
+}
+
+.bars {
+    position: absolute;
+    inset: 0;
+    display: flex;
+}
+
+.band {
+    display: flex;
+    flex: 1;
+    align-items: flex-end;
+    justify-content: center;
+    min-width: 0;
+    padding-inline: 1px;
+}
+
+.band[data-active] {
+    background-color: var(--color-secondary-muted-light);
+}
+
+.bar {
+    width: 100%;
+    max-width: 1.5rem;
+    min-height: 2px;
+    border-radius: var(--radius-xs) var(--radius-xs) 0 0;
+    background-color: var(--color-contrast);
+}
+
+.bar[data-empty] {
+    visibility: hidden;
+}
+
+.axis {
+    display: flex;
+    grid-column: 2;
+    height: 1rem;
+}
+
+.axisBand {
+    display: flex;
+    flex: 1;
+    justify-content: center;
+    min-width: 0;
+}
+
+/* Under many thin bars the last date would stand past the end of the plot. */
+.axisBand[data-end] {
+    justify-content: flex-end;
+}
+
+.axisLabel {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.tooltip {
+    position: absolute;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 8.5rem;
+    margin-inline: var(--spacing-sm);
+    padding: var(--spacing-md) var(--spacing-lg);
+    border: 1px solid var(--color-surface-border);
+    border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-surface-float);
+    box-shadow: var(--shadow-float);
+    pointer-events: none;
+    white-space: nowrap;
+}
+
+.part {
+    display: flex;
+    justify-content: space-between;
+    gap: var(--spacing-lg);
+}
+
+.hidden {
+    @ruleset visually-hidden;
+}

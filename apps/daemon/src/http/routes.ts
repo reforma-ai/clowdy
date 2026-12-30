@@ -24,6 +24,7 @@ import {
     PROTOCOL_VERSION,
     parseArchiveRetention,
     parseGitScope,
+    parseUsageDays,
     projectUiOrderInputSchema,
     RELEASE_CHANNELS,
     REMOTE_BROWSER_TURN_HEADER,
@@ -82,6 +83,7 @@ import {
 import { getProject } from '../db/projects';
 import { childResults, getRun } from '../db/runs';
 import { getToolImage, getToolImageSource } from '../db/toolImages';
+import { usageStatistics } from '../db/usage';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
@@ -180,6 +182,7 @@ export interface RouteContext {
 const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/power$/,
     /^\/v1\/database(?:\/compact)?$/,
+    /^\/v1\/usage$/,
     /^\/v1\/browser-settings$/,
     /^\/v1\/browser-preview\/setup$/,
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
@@ -589,6 +592,20 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/usage$/,
+            handle: (_request, url) => {
+                const wanted = url.searchParams.get('days');
+                const days = wanted === null ? undefined : parseUsageDays(wanted);
+                const timeZone = url.searchParams.get('timeZone');
+
+                if (wanted !== null && days === undefined) throw invalid('days is not a number of days');
+                if (!timeZone) throw invalid('timeZone is required');
+
+                return json(usageStatistics(store.db, { days, timeZone }));
+            },
+        },
         // The size is read from file sizes and page counts, never by a scan. A compaction answers only once it is over: the daemon does nothing else while it runs.
         {
             method: 'GET',

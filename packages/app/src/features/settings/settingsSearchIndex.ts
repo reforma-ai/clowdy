@@ -942,6 +942,23 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         when: context => context.isDarwin !== false,
     },
 
+    // Usage
+    {
+        id: 'usage.activity',
+        pageId: 'usage',
+        targetId: 'usage.activity',
+        label: m.desktop_usage,
+        description: m.desktop_usage_description,
+        options: () => [
+            m.desktop_usage_tokens(),
+            m.desktop_usage_cost(),
+            m.desktop_workspace_chats(),
+            m.desktop_usage_messages(),
+            m.desktop_usage_runs(),
+        ],
+        keywords: 'statistics stats chart graph analytics spend money price',
+    },
+
     // About
     {
         id: 'about.repository',

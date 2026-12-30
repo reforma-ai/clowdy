@@ -147,6 +147,8 @@ import type {
     TerminalCreate,
     TerminalId,
     TerminalInfo,
+    UsageQuery,
+    UsageStatistics,
     WorkerBackendLink,
     WorkerBackendLinkRequest,
     WorkerBackendPairRequest,
@@ -2063,6 +2065,10 @@ export class HttpTransport implements Transport {
 
     async saveProjectWorktreeNames(projectId: ProjectId, update: WorktreeNamesUpdate): Promise<WorktreeNamesDocument> {
         return this.#rpc('PUT', ROUTES.projectWorktreeNames(projectId), { body: update });
+    }
+
+    getUsage(query: UsageQuery): Promise<UsageStatistics> {
+        return this.#get(ROUTES.usage(query));
     }
 
     getDatabaseInfo: Transport['getDatabaseInfo'] = this.#endpoint('getDatabaseInfo');

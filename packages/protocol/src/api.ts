@@ -13,6 +13,7 @@ import type {
 } from './domain';
 import type { GitRemoteAction } from './git';
 import type { MessageDescriptor } from './messages';
+import type { UsageQuery } from './usage';
 
 /** Version of this contract. The daemon refuses clients that send a different major in `x-clowdy-protocol`. */
 export const PROTOCOL_VERSION = 2;
@@ -99,6 +100,7 @@ export interface RunPromptSuggestion {
  * GET  /v1/database                       -> DatabaseInfo (the size of the database and what a compaction needs; reads file sizes and page counts, never scans)
  * POST /v1/database/compact               -> DatabaseCompactResult (no body; rewrites the database file once: the daemon answers nothing while it runs, about 5 s per GB in use.
  *                                            409 with `DatabaseCompactRefusal` in `error.details` while a run is at work or when the free disk is below what it needs)
+ * GET  /v1/usage?days=&timeZone=          -> UsageStatistics (the activity journal summed by calendar day, model and Space; `days` is the last so many days, everything without it)
  * GET  /v1/snapshot                       -> RootSnapshot
  * GET  /v1/projects/:id/snapshot          -> ProjectSnapshot
  * GET  /v1/projects/info                  -> ProjectInfo[] (one per project, in the order of the snapshot: whether each of its folders exists, its
@@ -267,6 +269,8 @@ export const ROUTES = {
     prepareServerAutoUpdate: '/v1/server-auto-update/prepare',
     database: '/v1/database',
     databaseCompact: '/v1/database/compact',
+    usage: ({ days, timeZone }: UsageQuery) =>
+        `/v1/usage?${days === undefined ? '' : `days=${days}&`}timeZone=${encodeURIComponent(timeZone)}`,
     backendWorker: '/v1/backend-worker',
     backendWorkerSpaceFoldersDiscover: '/v1/backend-worker/space-folders/discover',
     backendWorkerSpaceFoldersAttach: '/v1/backend-worker/space-folders/attach',
