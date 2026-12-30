@@ -2697,17 +2697,26 @@ export class RootStore {
         for (const peer of peers ?? this.enrolled.values()) {
             const link = this.#linkOfSession(peer, projectId);
             if (!link) continue;
-            const local = this.projects.find(candidate => {
-                const own = this.#ownLink(candidate.id);
-                return own?.backendId === link.backendId && own?.spaceId === link.spaceId;
-            });
-            if (local) return local.id;
-            const shared = this.allSharedSpaces.find(
-                choice => choice.connection.backendId === link.backendId && choice.space.id === link.spaceId
-            );
-            if (shared) return keyOf(shared);
+            const id = this.uiProjectIdOfSpace(link);
+            if (id) return id;
         }
         return projectId;
+    }
+
+    /** What the sidebar shows for a Space of an account: the project of this computer that is linked to it, or the Space itself. */
+    uiProjectIdOfSpace({
+        backendId,
+        spaceId,
+    }: Pick<WorkerBackendLink, 'backendId' | 'spaceId'>): ProjectId | undefined {
+        const local = this.projects.find(candidate => {
+            const own = this.#ownLink(candidate.id);
+            return own?.backendId === backendId && own?.spaceId === spaceId;
+        });
+        if (local) return local.id;
+        const shared = this.allSharedSpaces.find(
+            choice => choice.connection.backendId === backendId && choice.space.id === spaceId
+        );
+        return shared && keyOf(shared);
     }
 
     /** The `ProjectUi` owning a sidebar Space or project ID. */

@@ -188,6 +188,18 @@ postgres('PostgreSQL snapshot import', () => {
         ]);
     });
 
+    test('upgrades PostgreSQL v46 to v47 with room for usage totals', async () => {
+        await migratePostgres(sql);
+        await sql.unsafe('DROP TABLE usage_periods; DROP TABLE usage_sources');
+        await sql`UPDATE clowdy_postgres_schema SET version=46`;
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 47n }]);
+        expect(Array.from(await sql`SELECT * FROM usage_periods`)).toEqual([]);
+        expect(Array.from(await sql`SELECT * FROM usage_sources`)).toEqual([]);
+    });
+
     test('upgrades PostgreSQL v45 to v46 by backfilling Backlog first on existing Spaces without duplicating it', async () => {
         await migratePostgres(sql);
         await sql`INSERT INTO teams (id, name) VALUES ('team', 'Team')`;

@@ -5,10 +5,10 @@ import { actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
 import { workerStoreFor } from '../backend/client';
 import { assertTaskCanStart, readTaskForChat, sameTaskSource, taskCacheScope } from '../backend/taskStart';
 import { cachedSpaceBranchPrefix, spaceBranchPrefix } from '../backend/worker/settings';
-import { recordActivity } from '../db/activity';
 import { readBranchPrefix } from '../db/appSettings';
 import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
 import { getRun, listActiveRuns, setRunWork } from '../db/runs';
+import { recordUsage } from '../db/usage';
 import { listWorkflowRuns } from '../db/workflowRuns';
 import {
     chatFolder,
@@ -385,7 +385,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             backendTaskNotes: backendTaskNotes(services, command.chatId),
         });
 
-        recordActivity(services.store.db, { kind: 'chat.message', at: Date.now(), projectId, chatId, runId });
+        recordUsage(services.store.db, { projectId, at: Date.now(), messages: 1 });
 
         return { chatId, runId };
     },

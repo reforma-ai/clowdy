@@ -165,6 +165,13 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions,
     },
     {
+        id: 'chat.widgets',
+        pageId: 'chat',
+        targetId: 'chat.widgets',
+        label: m.desktop_settings_chat_widgets,
+        description: m.desktop_settings_chat_widgets_desc,
+    },
+    {
         id: 'chat.recaps',
         pageId: 'chat',
         targetId: 'chat.recaps',
@@ -933,6 +940,31 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_copy_full_disk_access,
         description: m.desktop_settings_extra_may_be_needed_to_import_safari_data,
         when: context => context.isDarwin !== false,
+    },
+
+    // Usage
+    {
+        id: 'usage.activity',
+        pageId: 'usage',
+        targetId: 'usage.activity',
+        label: m.desktop_usage,
+        description: m.desktop_usage_description,
+        options: () => [
+            m.desktop_usage_tokens(),
+            m.desktop_usage_cost(),
+            m.desktop_workspace_chats(),
+            m.desktop_usage_messages(),
+            m.desktop_usage_runs(),
+        ],
+        keywords: 'statistics stats chart graph analytics spend money price',
+    },
+    {
+        id: 'usage.sync',
+        pageId: 'usage',
+        targetId: 'usage.sync',
+        label: m.desktop_usage_sync,
+        description: m.desktop_usage_sync_description,
+        keywords: 'privacy cloud statistics devices',
     },
 
     // About

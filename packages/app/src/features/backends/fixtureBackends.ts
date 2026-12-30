@@ -1,6 +1,7 @@
 import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 
 import type {
+    AccountUsage,
     BackendAccountSession,
     BackendActor,
     BackendMachineView,
@@ -697,6 +698,39 @@ function fixtureMcpServers() {
 
 const ME: NonNullable<BackendConnection['user']> = { id: 'user_max', name: 'Max' };
 
+/** Seven months of a device that is gone, as Clowdy Cloud has them. */
+function usageOfRemovedDevice(): AccountUsage['sources'][number] {
+    const months = Array.from({ length: 7 }, (_, index) => {
+        const month = new Date();
+        month.setDate(1);
+        month.setMonth(month.getMonth() - 10 + index);
+        const share = 0.4 + 0.12 * index;
+        return {
+            month: month.toLocaleDateString('en-CA').slice(0, 7),
+            inputTokens: Math.round(2.1e10 * share),
+            cacheInputTokens: Math.round(2.1e10 * share),
+            cacheReadTokens: Math.round(2e10 * share),
+            outputTokens: Math.round(9e7 * share),
+            costUsd: 3_400 * share,
+            chats: Math.round(900 * share),
+            threads: Math.round(500 * share),
+            messages: Math.round(3_100 * share),
+            runs: Math.round(2_000 * share),
+            worktrees: Math.round(120 * share),
+        };
+    });
+    const { month: _month, ...total } = months.at(-1)!;
+    return {
+        sourceId: 'f'.repeat(32),
+        machineId: 'machine_gone',
+        startedAt: new Date(`${months[0]!.month}-01T12:00:00`).getTime(),
+        days: [],
+        months,
+        models: [{ engine: 'claude', model: 'claude-opus-5-5', ...total }],
+        spaces: [total],
+    };
+}
+
 export function fixtureBackends(search = ''): BackendsBridge {
     const memories = new Map<string, ReturnType<typeof fixtureMemory>>();
     const mcps = new Map<string, ReturnType<typeof fixtureMcpServers>>();
@@ -706,6 +740,7 @@ export function fixtureBackends(search = ''): BackendsBridge {
     const doc = (id: string, scope: BackendSettingsScope): BackendSettingsDocument =>
         documents.get(`${id}:${scope}`) ?? { values: {}, revision: 0 };
     const isSignedOut = new URLSearchParams(search).has('signedOut');
+    let syncsUsage = true;
     let connections = isSignedOut ? CONNECTIONS.filter(connection => connection.id === 'cloud') : CONNECTIONS;
     const saved = new Map<string, string>();
     const listeners = new Set<(connections: BackendConnection[]) => void>();
@@ -759,6 +794,14 @@ export function fixtureBackends(search = ''): BackendsBridge {
             return answer(saved);
         }
         if (scope && method === 'GET') return answer(doc(connectionId, scope));
+        if (path.startsWith('/v1/usage')) {
+            if (method === 'PATCH') syncsUsage = (body as { sync: boolean }).sync;
+            return answer(
+                method === 'PATCH'
+                    ? { sync: syncsUsage }
+                    : { sync: syncsUsage, sources: syncsUsage ? [usageOfRemovedDevice()] : [] }
+            );
+        }
         if (path === '/v1/preferences') {
             const kept = preferences.get(connectionId) ?? { values: {}, revision: 0 };
             if (method === 'GET') return answer(structuredClone(kept));

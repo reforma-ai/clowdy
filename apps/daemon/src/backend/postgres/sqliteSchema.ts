@@ -1,4 +1,4 @@
-/** Schema 45 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 47 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -665,6 +665,18 @@ export const SQLITE_SCHEMA = [
         name: 'teams',
         tbl_name: 'teams',
         sql: 'CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'usage_sources',
+        tbl_name: 'usage_sources',
+        sql: 'CREATE TABLE usage_sources (\n        userId TEXT NOT NULL REFERENCES users(id),\n        sourceId TEXT NOT NULL,\n        machineId TEXT NOT NULL,\n        startedAt INTEGER NOT NULL,\n        PRIMARY KEY(userId, sourceId)\n    )',
+    },
+    {
+        type: 'table',
+        name: 'usage_periods',
+        tbl_name: 'usage_periods',
+        sql: 'CREATE TABLE usage_periods (\n        userId TEXT NOT NULL REFERENCES users(id),\n        sourceId TEXT NOT NULL,\n        period TEXT NOT NULL,\n        digest TEXT NOT NULL,\n        value TEXT NOT NULL,\n        PRIMARY KEY(userId, sourceId, period)\n    )',
     },
     {
         type: 'table',
@@ -3010,6 +3022,25 @@ export const TABLES: {
             { name: 'serverId', type: 'TEXT', pk: 2 },
             { name: 'enabled', type: 'INTEGER', pk: 0 },
             { name: 'updatedAt', type: 'INTEGER', pk: 0 },
+        ],
+    },
+    {
+        name: 'usage_sources',
+        columns: [
+            { name: 'userId', type: 'TEXT', pk: 1 },
+            { name: 'sourceId', type: 'TEXT', pk: 2 },
+            { name: 'machineId', type: 'TEXT', pk: 0 },
+            { name: 'startedAt', type: 'INTEGER', pk: 0 },
+        ],
+    },
+    {
+        name: 'usage_periods',
+        columns: [
+            { name: 'userId', type: 'TEXT', pk: 1 },
+            { name: 'sourceId', type: 'TEXT', pk: 2 },
+            { name: 'period', type: 'TEXT', pk: 3 },
+            { name: 'digest', type: 'TEXT', pk: 0 },
+            { name: 'value', type: 'TEXT', pk: 0 },
         ],
     },
 ];

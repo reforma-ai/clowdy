@@ -228,6 +228,8 @@ import type {
     TerminalId,
     TerminalInfo,
     ThreadNotice,
+    UsageQuery,
+    UsageStatistics,
     WorkerBackendLink,
     WorkerBackendLinkRequest,
     WorkerBackendPairRequest,
@@ -3338,6 +3340,84 @@ export class FixtureTransport implements Transport {
         diskFreeBytes: 80_000_000_000,
         compactNeedsBytes: 3_214_000_000,
     };
+
+    readonly #usageSourceId = crypto.randomUUID();
+
+    /** Forty days of made-up work, the same on every read. Spaces are the fixture's own, plus one that was removed. */
+    async getUsage({ days }: UsageQuery): Promise<UsageStatistics> {
+        const kept = 40;
+        const dates = Array.from({ length: kept }, (_, index) => {
+            const day = new Date();
+            day.setDate(day.getDate() - (kept - 1 - index));
+            return { index, date: day.toLocaleDateString('en-CA') };
+        }).slice(-(days ?? kept));
+        const wave = (index: number, step: number) => 0.55 + 0.45 * Math.sin(index * step) * Math.cos(index * 0.7);
+        const counted = dates.map(({ index, date }) => ({
+            date,
+            inputTokens: Math.round(1.4e9 * wave(index, 1.3)),
+            cacheInputTokens: Math.round(1.4e9 * wave(index, 1.3)),
+            cacheReadTokens: Math.round(1.36e9 * wave(index, 1.3)),
+            outputTokens: Math.round(5e6 * wave(index, 1.3)),
+            costUsd: 240 * wave(index, 0.9),
+            chats: Math.round(70 * wave(index, 1.7)),
+            threads: Math.round(43 * wave(index, 1.7)),
+            messages: Math.round(230 * wave(index, 1.1)),
+            runs: Math.round(150 * wave(index, 0.8)),
+            worktrees: Math.round(9 * wave(index, 2.1)),
+        }));
+        const shareOf = (share: number) => {
+            const sum = (key: Exclude<keyof (typeof counted)[number], 'date'>) =>
+                counted.reduce((total, day) => total + day[key], 0) * share;
+            return {
+                inputTokens: Math.round(sum('inputTokens')),
+                cacheInputTokens: Math.round(sum('cacheInputTokens')),
+                cacheReadTokens: Math.round(sum('cacheReadTokens')),
+                outputTokens: Math.round(sum('outputTokens')),
+                costUsd: sum('costUsd'),
+                chats: Math.round(sum('chats')),
+                threads: Math.round(sum('threads')),
+                messages: Math.round(sum('messages')),
+                runs: Math.round(sum('runs')),
+                worktrees: Math.round(sum('worktrees')),
+            };
+        };
+        const model = (engine: string, name: string, share: number, costShare = 0) => {
+            const { inputTokens, cacheInputTokens, cacheReadTokens, outputTokens } = shareOf(share);
+            return {
+                engine,
+                model: name,
+                inputTokens,
+                cacheInputTokens,
+                cacheReadTokens,
+                outputTokens,
+                costUsd: shareOf(costShare).costUsd,
+            };
+        };
+        const shares = [0.62, 0.21, 0.09, 0.05];
+        const { projects } = this.#data;
+
+        return {
+            sourceId: this.#usageSourceId,
+            startedAt: Date.now() - (kept - 1) * DAY_MS,
+            days: counted,
+            months: [],
+            models: [
+                model('antigravity', 'gemini-4-hydrogen', 0.29),
+                model('codex', 'gpt-6.2-sol', 0.25),
+                model('claude', 'claude-opus-5-6', 0.2, 0.62),
+                model('claude', 'claude-opus-5-5', 0.14, 0.34),
+                model('codex', 'gpt-6.1-sol', 0.07),
+                model('claude', 'claude-sonnet-5-6', 0.03, 0.03),
+                model('claude', 'claude-haiku-5-5', 0.02, 0.01),
+            ],
+            spaces: [
+                ...projects
+                    .slice(0, shares.length)
+                    .map(({ id, name }, index) => ({ projectId: id, name, ...shareOf(shares[index]!) })),
+                { projectId: 'prj_removed', ...shareOf(0.03) },
+            ],
+        };
+    }
 
     async getDatabaseInfo(): Promise<DatabaseInfo> {
         return {

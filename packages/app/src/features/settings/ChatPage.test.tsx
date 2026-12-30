@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { devicePreferences } from '../../stores/devicePreferences';
 import { Markdown } from '../../stream/Markdown';
 import { ChatListPreferences, chatListPreferences } from '../agents/chatListPreferences';
 import { busyEnter } from '../chats/busyEnter';
@@ -76,6 +77,8 @@ function reset() {
     for (const block of SUMMARY_BLOCKS) composerBannerPreferences.setVisibility(block, 'always');
     swipeToReply.setEnabled(true);
     recapPreference.setEnabled(true);
+    localStorage.removeItem('clowdy:devices-chat-widgets');
+    devicePreferences.reload();
     const idleDefaults = new IdleContextPreference(undefined);
     idleContextPreference.setEnabled(idleDefaults.enabled);
     idleContextPreference.setThreshold(idleDefaults.threshold);
@@ -152,6 +155,19 @@ describe('ChatPage', () => {
             ).toBe(true)
         );
         expect(input.checked).toBe(false);
+    });
+
+    it('turns off the skill that teaches agents to draw widgets', async () => {
+        const input = () => container.querySelector<HTMLInputElement>('input[aria-label="Widgets in answers"]')!;
+        const skill = async () =>
+            (await store.transport.getSkills()).entries.find(entry => entry.name === 'clowdy:chat-widgets');
+        expect(input().checked).toBe(true);
+
+        await act(async () => input().click());
+
+        await vi.waitFor(() => expect(input().checked).toBe(false));
+        expect((await skill())?.enabled).toBe(false);
+        expect(JSON.parse(localStorage.getItem('clowdy:devices-chat-widgets')!)).toBe(false);
     });
 
     it('shows the archive retention of the device among its settings', async () => {

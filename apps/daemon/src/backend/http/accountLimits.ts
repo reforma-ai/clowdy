@@ -122,8 +122,8 @@ const ROUTE_WORDS = new Set(
         directory ensure execute folders github icon identity import installations invitations labels local-chats
         locations machine-chats machines members memberships memory mine organizations pairings physical-code
         physical-confirm-desktop physical-requests preferences preview profile recovery redeem request requests
-        resolved revision revoke revoke-others session sessions settings setup space-order spaces state stream
-        summary task-attachment-usage task-retention tasks teams terminals transfer unarchive user users worker
+        resolved revision revoke revoke-others session sessions settings setup sources space-order spaces state stream
+        summary task-attachment-usage task-retention tasks teams terminals transfer unarchive usage user users worker
     `
         .trim()
         .split(/\s+/)

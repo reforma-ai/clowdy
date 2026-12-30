@@ -189,6 +189,7 @@ describe('workspace route boundary', () => {
             ['POST', '/v1/archive-retention', 'http'],
             ['GET', '/v1/archive-retention/preview?value=7', 'http'],
             ['GET', '/v1/database', 'http'],
+            ['GET', '/v1/usage?days=30&timeZone=America%2FNew_York', 'http'],
             ['POST', '/v1/database/compact', 'http'],
         ] as const) {
             expect(classifyBackendWorkspaceRoute(ownerTarget[0], ownerTarget[1], ownerTarget[2])).toEqual({

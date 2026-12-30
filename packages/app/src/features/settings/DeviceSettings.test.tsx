@@ -13,6 +13,9 @@ import { Backends } from '../backends/backendsStore';
 import { CLOUD_IN, machine, mockBackends, ok } from '../backends/testing';
 import { named } from './accessibleName';
 import { SettingsWindow } from './SettingsWindow';
+import { localDate } from './usage/usageView';
+
+import type { UsageStatistics } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,6 +27,7 @@ let root: RootStore;
 let mac: FixtureTransport;
 let server: FixtureTransport;
 let stop: (() => void) | undefined;
+let routes: Parameters<typeof mockBackends>[1];
 
 beforeEach(async () => {
     const create = Modal.create.bind(Modal);
@@ -31,14 +35,12 @@ beforeEach(async () => {
     mac = new FixtureTransport();
     server = Object.assign(new FixtureTransport(), { isLocal: false });
     const backends = new Backends();
-    const started = backends.start(
-        mockBackends([CLOUD_IN], {
-            'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
-            'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
-            'GET /v1/teams': ok([]),
-        }),
-        mac
-    );
+    routes = {
+        'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
+        'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
+        'GET /v1/teams': ok([]),
+    };
+    const started = backends.start(mockBackends([CLOUD_IN], routes), mac);
     stop = started.stop;
     await started.loaded;
     root = new RootStore(mac, {
@@ -89,6 +91,203 @@ async function choose(name: string, option: string) {
         [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === option)!
     );
 }
+
+describe('Usage', () => {
+    const counted = (chats: number): UsageStatistics => {
+        const total = {
+            inputTokens: 0,
+            cacheInputTokens: 0,
+            cacheReadTokens: 0,
+            outputTokens: 0,
+            costUsd: 0,
+            chats,
+            threads: 0,
+            messages: 0,
+            runs: 0,
+            worktrees: 0,
+        };
+        return {
+            sourceId: crypto.randomUUID(),
+            startedAt: Date.now(),
+            days: [{ date: localDate(Date.now()), ...total }],
+            months: [],
+            models: [],
+            spaces: [],
+        };
+    };
+    const tile = (name: string) =>
+        [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(item => item.textContent?.startsWith(name));
+
+    it('adds up the devices, reads another period and shows what the tile counts', async () => {
+        const read = vi.spyOn(mac, 'getUsage').mockResolvedValue(counted(3));
+        vi.spyOn(server, 'getUsage').mockResolvedValue(counted(4));
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats7'));
+
+        await press(tile('Chats')!);
+        expect(container.textContent).toContain('Chats per day');
+
+        await press(tile('All time')!);
+        await vi.waitFor(() => expect(read).toHaveBeenLastCalledWith({ timeZone: expect.any(String) }));
+    });
+
+    it('does not wait for a slow device, and names it until it answers', async () => {
+        let answer = (_usage: UsageStatistics) => {};
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(counted(3));
+        vi.spyOn(server, 'getUsage').mockReturnValue(new Promise(resolve => (answer = resolve)));
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+        await vi.waitFor(() => expect(server.getUsage).toHaveBeenCalled());
+        expect(container.textContent).toContain('Still waiting for: Server');
+
+        await act(async () => answer(counted(4)));
+        expect(tile('Chats')?.textContent).toBe('Chats7');
+        expect(container.textContent).not.toContain('Still waiting for');
+    });
+
+    it('waits when all time is chosen before anything has answered', async () => {
+        let answer = (_usage: UsageStatistics) => {};
+        const slow = new Promise<UsageStatistics>(resolve => (answer = resolve));
+        vi.spyOn(mac, 'getUsage').mockReturnValue(slow);
+        vi.spyOn(server, 'getUsage').mockReturnValue(slow);
+        await open('usage');
+        await press(tile('All time')!);
+        expect(container.textContent).toContain('Adding up the usage');
+
+        await act(async () => answer(counted(3)));
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats6'));
+    });
+
+    it('keeps two Spaces of the same ID apart when nothing links them', async () => {
+        const space = { projectId: FIXTURE_PROJECT_ID, name: 'Copied' };
+        const usage = counted(3);
+        const own = { ...usage, spaces: [{ ...usage.days[0]!, ...space }] };
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(own);
+        vi.spyOn(server, 'getUsage').mockResolvedValue(own);
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats6'));
+        await press(tile('Chats')!);
+
+        expect([...container.querySelectorAll('main li, section li')].map(row => row.textContent)).toHaveLength(2);
+    });
+
+    it('counts the others and names a device that is too old to be asked', async () => {
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(counted(3));
+        vi.spyOn(server, 'getUsage').mockRejectedValue(new TransportError('This daemon request is not supported', 400));
+        await open('usage');
+
+        await vi.waitFor(() => expect(container.textContent).toContain('needs a Clowdy update: Server'));
+        expect(tile('Chats')?.textContent).toBe('Chats3');
+    });
+
+    describe('from Clowdy Cloud', () => {
+        const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+        const route = (days: number) => `GET /v1/usage?days=${days}&timeZone=${encodeURIComponent(timeZone)}`;
+        const [here, away] = [counted(3), counted(4)];
+        const source = (usage: UsageStatistics, machineId: string) => ({ ...usage, machineId, spaces: [] });
+        const sources = [source(here, 'm_mac'), source(away, 'm_server'), source(counted(10), 'm_gone')];
+        let sync: boolean;
+        const answer = () => ok({ sync, sources: sync ? sources : [] });
+        const toggle = async () => press(named<HTMLElement>(container, 'input', 'Keep usage in Clowdy Cloud')!);
+        const isOn = () => named<HTMLInputElement>(container, 'input', 'Keep usage in Clowdy Cloud')!.checked;
+        const stopKeeping = async () => {
+            await toggle();
+            await press([...document.querySelectorAll('button')].find(item => item.textContent === 'Stop and delete')!);
+        };
+
+        beforeEach(() => {
+            sync = true;
+            routes![route(30)] = answer;
+            routes![route(7)] = answer;
+            routes!['PATCH /v1/usage'] = ({ body }) => {
+                sync = (body as { sync: boolean }).sync;
+                return ok({ sync });
+            };
+            vi.spyOn(mac, 'getUsage').mockResolvedValue(here);
+            vi.spyOn(server, 'getUsage').mockRejectedValue(new Error('Broken'));
+        });
+
+        it('counts a device that is away, and one that answers only once', async () => {
+            await open('usage');
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats17'));
+            expect(container.textContent).toContain('as of their last sync: Server and a removed device');
+            expect(container.textContent).not.toContain("couldn't be read");
+
+            await stopKeeping();
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+            expect(sync).toBe(false);
+            expect(container.textContent).toContain("couldn't be read: Server");
+        });
+
+        it('keeps the numbers of a period chosen while the switch is saved', async () => {
+            sync = false;
+            await open('usage');
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+            let save = () => {};
+            routes!['PATCH /v1/usage'] = () =>
+                new Promise(resolve => {
+                    save = () => {
+                        sync = true;
+                        resolve(ok({ sync }));
+                    };
+                });
+            routes![route(7)] = () => {
+                routes![route(7)] = answer;
+                return new Promise(() => {});
+            };
+            await toggle();
+            await press(tile('7 days')!);
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+            await act(async () => save());
+
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats17'));
+            expect(isOn()).toBe(true);
+        });
+
+        it('does not bring back what was deleted when an older read answers late', async () => {
+            await open('usage');
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats17'));
+            let answerLate = () => {};
+            routes![route(7)] = () => {
+                routes![route(7)] = answer;
+                return new Promise(resolve => (answerLate = () => resolve(ok({ sync: true, sources }))));
+            };
+            server.getUsage = () => new Promise(() => {});
+            mac.getUsage = () => new Promise(() => {});
+            await press(tile('7 days')!);
+            await stopKeeping();
+            mac.getUsage = async () => here;
+            await act(async () => answerLate());
+
+            await vi.waitFor(() => expect(sync).toBe(false));
+            await vi.waitFor(() => expect(container.textContent).toContain('Adding up the usage'));
+            expect(container.textContent).not.toContain('a removed device');
+        });
+
+        it('offers the switch even when nothing could be read', async () => {
+            sync = false;
+            vi.spyOn(mac, 'getUsage').mockRejectedValue(new Error('Broken'));
+            await open('usage');
+            await vi.waitFor(() => expect(container.textContent).toContain('Try again'));
+            expect(isOn()).toBe(false);
+        });
+    });
+
+    it('offers another try when nothing could be read', async () => {
+        const read = vi.spyOn(mac, 'getUsage').mockRejectedValue(new Error('Broken'));
+        vi.spyOn(server, 'getUsage').mockRejectedValue(new Error('Broken'));
+        await open('usage');
+        const again = await vi.waitFor(() => {
+            const found = [...container.querySelectorAll('button')].find(item => item.textContent === 'Try again');
+            expect(found).toBeDefined();
+            return found!;
+        });
+
+        read.mockResolvedValue(counted(3));
+        await press(again);
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+    });
+});
 
 it('names the device that has the folders of a Space this computer has not', async () => {
     const getRootSnapshot = server.getRootSnapshot.bind(server);

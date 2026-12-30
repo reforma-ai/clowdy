@@ -18,7 +18,7 @@ Wire still lacks independent Auto content width/height, favicon bytes or authori
 
 App typecheck exit 0 after correcting the new test's capability fixture. Ten changed source/test files Biome clean; final test fixture was formatted by its author. Focused transport/parity/registry/channel tests passed 29 before the extra deadline test; final socket suite passed 6/6. Viewer and lifecycle suites passed 23/23. Combined final focused suite result is recorded on task.
 
-Visual report and six inspected screenshots: `visual-clo1017/README.md`. Actual hosted component rendered at 650 and 320 CSS pixels in disposable hidden Electron, synthetic transport, covering stream/legacy/error/install/loading. Verified real Blob load acknowledgement, normalized click with revision zero, same-session hide/remount without HTTP reopen/close. Fixture listener PID 23184 stopped. Root also inspected narrow stream screenshot; existing toolbar fits. No live app/device touched. Fixture helpers are evidence only, not production runtime.
+Visual report and six inspected screenshots: [archived visual report](https://github.com/reforma-ai/clowdy/blob/fc03143dc71fe79c340ac93d1f6fe9e43432e03d/.briefback/clo-281-browser-automation/remote-next/visual-clo1017/README.md). Actual hosted component rendered at 650 and 320 CSS pixels in disposable hidden Electron, synthetic transport, covering stream/legacy/error/install/loading. Verified real Blob load acknowledgement, normalized click with revision zero, same-session hide/remount without HTTP reopen/close. Fixture listener PID 23184 stopped. Root also inspected narrow stream screenshot; existing toolbar fits. No live app/device touched. Fixture helpers are evidence only, not production runtime.
 
 Relevant checked source SHA-256:
 

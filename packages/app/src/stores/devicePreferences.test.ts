@@ -8,7 +8,7 @@ import { FixtureTransport } from '../daemon/fixtureTransport';
 import { Backends } from '../features/backends/backendsStore';
 import { CLOUD_IN, machine, mockBackends, ok } from '../features/backends/testing';
 import { branchPrefix } from '../features/chats/branchPrefix';
-import { DevicePreferences, devicePreferences } from './devicePreferences';
+import { DevicePreferences, devicePreferences, WIDGETS_SKILL } from './devicePreferences';
 import { followedPreferences, takePreference } from './followedPreferences';
 import { RootStore } from './RootStore';
 
@@ -301,4 +301,29 @@ test('the app follows the release channel of the account also while its computer
     expect(setReleaseChannel).not.toHaveBeenCalled();
     arrives('devices-release-channel', 'dev');
     await vi.waitFor(() => expect(setReleaseChannel).toHaveBeenCalledExactlyOnceWith('dev'));
+});
+
+const widgetsOf = async (transport: FixtureTransport) =>
+    (await transport.getSkills()).entries.find(({ name }) => name === WIDGETS_SKILL)?.enabled;
+
+test('widgets turned off for the account are off on every device', async () => {
+    await root.openEnrolledDaemon(MINE);
+    start();
+    await preferences.chooseForAll(root, 'chatWidgets', false);
+    await vi.waitFor(async () =>
+        expect([await widgetsOf(mac), await widgetsOf(servers.m_server!)]).toEqual([false, false])
+    );
+});
+
+test('without an account a choice for all goes to the connected devices, and is not kept when none takes it', async () => {
+    account.isSynced = false;
+    await root.openEnrolledDaemon(MINE);
+    start();
+    await preferences.chooseForAll(root, 'chatWidgets', false);
+    expect([await widgetsOf(mac), await widgetsOf(servers.m_server!)]).toEqual([false, false]);
+
+    for (const transport of [mac, servers.m_server!])
+        vi.mocked(transport.command).mockRejectedValueOnce(new Error('offline'));
+    await expect(preferences.chooseForAll(root, 'chatWidgets', true)).rejects.toThrow();
+    expect(preferences.values.chatWidgets).toBe(false);
 });

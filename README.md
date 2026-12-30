@@ -78,6 +78,8 @@ Keep shared skills in Clowdy and add project-specific skills where you need them
 
 Add MCP servers in Settings globally or for a single Space, or keep a project's server definitions in `.clowdy/.mcp.json` alongside its code. Clowdy passes enabled servers to supported agent sessions and can handle OAuth sign-in for compatible remote HTTP servers. If you're developing an MCP server, keep it in the Space where you test it without editing each provider's configuration.
 
+Organization administrators can [share an MCP server](./docs/shared-mcp-servers.md) with selected members, for one Space or the whole Organization.
+
 You can also ask an agent to add an MCP server from its URL or command. Confirm the registration in chat, complete any required sign-in in Settings → MCPs, then reconnect or start a supported agent session to load the tools.
 
 ### One memory, any agent
@@ -128,6 +130,8 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Screenshots in chat** (awaiting integration): Open an image an agent shares from the conversation or its Outputs while the original file is available.
 
+**Widgets in chat** (awaiting integration): Agents can include cards, tables and charts in their answers. A control can switch a time range or recalculate a total inside the answer, and the widget is available when you reopen the chat. Turn it off with Widgets in answers in Settings > Chat.
+
 **Live work progress** (awaiting integration): When an agent reports a structured checklist, the Info panel shows every step above Tasks and Agents, the message box can show the same panel based on Settings → Chat, and chat rows plus the activity menu wrap their status dot in a progress pill with a step-list card on hover. Short requests without a checklist show the regular working indicator.
 
 ![Demo of answering an interactive agent question and enabling Autopilot](./assets/readme-autopilot.gif)
@@ -167,7 +171,7 @@ Clowdy records every call and shows workflow activity in chat. If the daemon res
 
 The shared task board makes the task-driven process visible and editable for both you and your agents.
 
-Follow a Kanban board or filtered list, assign work to people, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`.
+Follow a Kanban board or filtered list, assign work to people, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`. [Work on a task with an agent](./docs/tasks.md).
 
 The Docs view keeps research, plans and specifications beside the work. Clowdy integrates with Briefback and recognizes Spec Kit, OpenSpec and Kiro documents.
 
@@ -181,7 +185,7 @@ Make Clowdy yours: customize the Space switcher, side rails, panel sizes, theme,
 
 **Interface language (preview).** Choose English, Español or Русский in Desktop Settings → Appearance or in your Web profile. You can also follow your device’s language. Your signed-in Web profile can save a language for future account emails.
 
-**Know when your attention is needed.** See which agents are working and which chats have new replies or are waiting for you. Jump straight to the chat from the app or from the native macOS activity indicator, with menu bar, notch and Dynamic Island placements on supported Macs. Choose in-app or system notifications. Monitor subscription reset times, context usage and prompt cache hit rates where supported. Clowdy also bundles RTK to reduce unnecessary terminal output in agent context.
+**Know when your attention is needed.** See which agents are working and which chats have new replies or are waiting for you. Jump straight to the chat from the app or from the native macOS activity indicator, with menu bar, notch and Dynamic Island placements on supported Macs. Choose in-app or system notifications. Monitor subscription reset times, context usage and prompt cache hit rates where supported. Settings → Usage charts the tokens, API-price cost, chats, messages, agent runs and worktrees of your devices over the last year (awaiting integration). While you are signed in to Clowdy Cloud, it keeps these totals for your account, so devices that are offline still count. It gets dates, agents, models, counts and the IDs of cloud Spaces, never texts, titles or paths, and you can switch it off on the same page. Self-hosted servers never get them. Clowdy also bundles RTK to reduce unnecessary terminal output in agent context.
 
 ![Demo of the Space switcher, opening a worktree file beside the conversation and returning to the chat layout](./assets/readme-workspace-layout.gif)
 

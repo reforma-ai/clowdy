@@ -9,7 +9,7 @@
 **Goal:** A chat lists what its work produced (files, folders and links) in an Outputs section of the Info panel.
 **Approach:** The daemon keeps outputs per root chat, following chat pull request links for storage, thread propagation and events, and task references for validation. Agents add them with chat tools. The app merges them with the outputs of the chat's tasks and draws them as an Info panel block.
 **Feature task:** `CLO-1049`
-**Research and specs:** `.briefback/task-outputs/plan.md` (the task model this reuses). Findings are in **Current behavior** below.
+**Research and specs:** [Task domain map](../docs/map/tasks.md) (the task model this reuses). Findings are in **Current behavior** below.
 
 ## Current behavior
 

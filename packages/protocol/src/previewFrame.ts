@@ -8,6 +8,12 @@
  */
 export const PREVIEW_FRAME_PATH = '/preview-frame';
 
+export const OPENDIL_RUNTIME_DIRECTORY = 'opendil';
+export const OPENDIL_FRAME_PATH = `/${OPENDIL_RUNTIME_DIRECTORY}/frame.html`;
+export const OPENDIL_SCRIPT_PATH = `/${OPENDIL_RUNTIME_DIRECTORY}/frame.js`;
+// OpenDIL supplies its own CSP in the document. The response adds the sandbox even for direct navigation.
+export const OPENDIL_FRAME_POLICY = "sandbox allow-scripts; frame-ancestors 'self'";
+
 export const PREVIEW_FRAME_SANDBOX = 'allow-scripts allow-forms';
 
 export const PREVIEW_FRAME_POLICY = [

@@ -7,12 +7,10 @@ import {
     resolveAutopilotPolicy,
     STOPPED_TOOL,
     STOPPED_TOOL_MESSAGE,
-    shownRunStatus,
 } from '@clowdy/protocol';
 
 import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
 import { toAttachment } from '../attachments/service';
-import { recordActivity } from '../db/activity';
 import { readBrowserSiteAccess, readLocalWork } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import {
@@ -44,9 +42,9 @@ import {
     toldPolicyAfterCut,
     upsertRun,
 } from '../db/runs';
+import { recordUsage } from '../db/usage';
 import { countWorkflowRuns } from '../db/workflowRuns';
 import { appendItem, publishItemFlags, updateItem } from '../domain/items';
-import { registeredPlaceForPath } from '../domain/places';
 import { assertChatAvailable, assertNotBeingCloned, assertWorkspaceAvailable, runPlace } from '../domain/workspaces';
 import { hasOpenWorkPlanSteps } from '../engine/acp/work-plan';
 import { conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
@@ -301,7 +299,7 @@ export class RunService {
                 nextPrompt: input.nextPrompt,
                 nextAttachments: input.nextAttachments,
             });
-            this.recordCreation(run);
+            recordUsage(this.store.db, { projectId: run.projectId, at: run.createdAt, runs: 1 });
             this.store.emit(project.id, { type: 'run.upserted', run });
 
             return run;
@@ -343,40 +341,11 @@ export class RunService {
             };
 
             upsertRun(this.store.db, run);
-            this.recordCreation(run);
+            recordUsage(this.store.db, { projectId: run.projectId, at: run.createdAt, runs: 1 });
             this.store.emit(run.projectId, { type: 'run.upserted', run });
 
             return run;
         });
-    }
-
-    private recordCreation(run: Run): void {
-        const chat = run.chatId ? getChat(this.store.db, run.chatId) : undefined;
-        let runKind: 'orchestrator' | 'thread' | 'workflow' | 'native' = 'orchestrator';
-        if (run.origin === 'native') runKind = 'native';
-        else if (chat?.workflowRunId) runKind = 'workflow';
-        else if (chat?.parentChatId) runKind = 'thread';
-        recordActivity(this.store.db, {
-            kind: 'run.created',
-            at: run.createdAt,
-            projectId: run.projectId,
-            chatId: run.chatId,
-            runId: run.id,
-            executionPlace: this.activityPlace(run),
-            status: run.status,
-            engine: run.engine,
-            model: run.model,
-            runKind,
-        });
-    }
-
-    private activityPlace(run: Run) {
-        // Native sub-agents run inside their root's provider session.
-        const id = run.origin === 'native' ? run.rootRunId : run.id;
-        const cwd = this.store.db
-            .query<{ cwd: string | null }, [string]>('SELECT cwd FROM runs WHERE id = ?')
-            .get(id)?.cwd;
-        return cwd ? (registeredPlaceForPath(this.store, run.projectId, cwd) ?? null) : undefined;
     }
 
     /** The mode of the chat a run belongs to, which decides whether its orchestrator may ask the user. A thread never asks, whatever its chat says: it reports to its parent. */
@@ -560,7 +529,6 @@ export class RunService {
 
             refreshRunMessages(next);
             upsertRun(this.store.db, next);
-            this.recordTransition(run, next, now);
             if (status === 'running' && run.activeSince === undefined) {
                 // After the first slot, the prompt may reach the provider: only a normal rewind remains safe.
                 setRunWork(this.store.db, runId, { pendingEditItemId: null });
@@ -585,34 +553,6 @@ export class RunService {
             }
 
             return next;
-        });
-    }
-
-    private recordTransition(previous: Run, next: Run, at: number): void {
-        const awaitingUser = shownRunStatus(next) === 'waiting_user';
-        const usageLimited = next.usageLimitUntil !== undefined;
-        if (
-            previous.status === next.status &&
-            (shownRunStatus(previous) === 'waiting_user') === awaitingUser &&
-            (previous.usageLimitUntil !== undefined) === usageLimited
-        ) {
-            return;
-        }
-
-        recordActivity(this.store.db, {
-            kind: 'run.transition',
-            at,
-            projectId: next.projectId,
-            chatId: next.chatId,
-            runId: next.id,
-            executionPlace: this.activityPlace(next),
-            from: previous.status,
-            to: next.status,
-            engine: next.engine,
-            model: next.model,
-            failureCode: next.failureCode,
-            awaitingUser,
-            usageLimited,
         });
     }
 
@@ -1376,9 +1316,7 @@ export class RunService {
 
             this.update(runId, current => {
                 const { awaitingUser: _awaiting, autoAnswer: _autoAnswer, ...rest } = current;
-                const next = awaiting ? { ...rest, awaitingUser: true } : rest;
-                this.recordTransition(current, next, Date.now());
-                return next;
+                return awaiting ? { ...rest, awaitingUser: true } : rest;
             });
         } catch (error) {
             console.warn(
@@ -1896,20 +1834,15 @@ export class RunService {
         }
 
         this.update(runId, run => {
-            recordActivity(this.store.db, {
-                kind: 'run.usage',
-                at: Date.now(),
+            recordUsage(this.store.db, {
                 projectId: run.projectId,
-                chatId: run.chatId,
-                runId,
-                executionPlace: this.activityPlace(run),
+                at: Date.now(),
                 engine: run.engine,
                 model: usage.model,
                 inputTokens,
-                outputTokens,
                 cacheInputTokens,
                 cacheReadTokens,
-                cacheWriteTokens,
+                outputTokens,
                 costUsd,
             });
             const previous = run.usage;

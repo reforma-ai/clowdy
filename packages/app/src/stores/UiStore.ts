@@ -58,6 +58,7 @@ export const SETTINGS_PAGES = [
     'memory',
     'mcp',
     'security',
+    'usage',
     'about',
 ] as const;
 

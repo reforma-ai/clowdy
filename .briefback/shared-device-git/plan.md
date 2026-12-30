@@ -2,7 +2,7 @@
 
 **Goal:** a member of an Organization working on a device shared with them pushes, syncs and opens pull requests from the app and through the agent without the device's owner, also when the device has only the Clowdy GitHub App connected.
 **Task:** CLO-1149. **Branch:** `kachurun/shared-device-git`, from `kachurun/mobile-web-shell`.
-**Earlier decisions:** `.briefback/github-auth/plan.md`, `.briefback/org-shared-resources/plan.md`.
+**Earlier decisions:** `.briefback/github-auth/plan.md`, [Device transport map](../docs/map/device-transport.md#boundaries).
 
 ## Decisions of the user
 

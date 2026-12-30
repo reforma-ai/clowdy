@@ -25,6 +25,12 @@ describe('formatTokens', () => {
         expect(formatTokens(2_040_000)).toBe('2M');
     });
 
+    it('writes billions as 1B or 12.5B', () => {
+        expect(formatTokens(999_900_000)).toBe('999.9M');
+        expect(formatTokens(999_960_000)).toBe('1B');
+        expect(formatTokens(12_460_000_000)).toBe('12.5B');
+    });
+
     it('carries a rounding over to the next unit instead of reading 1000K', () => {
         expect(formatTokens(999_949)).toBe('999.9K');
         expect(formatTokens(999_960)).toBe('1M');

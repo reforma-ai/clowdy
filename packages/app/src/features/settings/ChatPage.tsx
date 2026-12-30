@@ -24,6 +24,7 @@ import { newChatDefaults } from '../chats/newChatDefaults';
 import { recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
+import { ChatWidgetsRow } from './ChatWidgetsRow';
 import { InfoPanelSettings } from './InfoPanelSettings';
 import { autopilotLevelOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
@@ -162,6 +163,7 @@ export function ChatPage() {
                             onChange={enabled => recapPreference.setEnabled(enabled)}
                         />
                     </SettingsLayout.Row>
+                    <ChatWidgetsRow />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 

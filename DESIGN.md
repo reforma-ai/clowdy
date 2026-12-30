@@ -318,6 +318,13 @@ In both:
 - **One centre line** for every control at the right end, whatever its size: a 24px and a 30px button share the middle, so the larger one has 3px less inset.
 - **The room that shows is what counts.** The line box adds about 4px above the capitals and nested paddings add up: compare the distance from the card's edge to the letters with the distance to the left edge and to the first row.
 
+### Chat widgets
+
+An agent's widget in an answer (`clowdy-ui` fence) is drawn by OpenDIL in an isolated frame. `packages/app/src/stream/markdown/widgetFrame.css` gives it the look of the components here, with the token values `WidgetBlock` sends.
+
+- **Neutral by default.** Primary buttons, checked controls and the first series of a chart are Contrast, the second is a neutral gray. Hues come from the third series on, in an order that color-blind readers can tell apart. Terracotta is only the focus.
+- **No frame by default.** A widget stands in the answer like a Markdown table. The agent adds a bordered card when several parts read better as one unit. A table inside a card drops its own frame and takes the card's edges.
+
 ### Inputs / Fields
 
 - **Style:** filled Warm Stone, squircle, 36px at `md`, body type. Prefix/suffix sit inside the plate.

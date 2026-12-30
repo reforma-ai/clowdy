@@ -19,6 +19,7 @@ import {
 } from '../../packages/protocol/src/previewFrame.ts';
 import { pinCssLayerOrderPlugin } from '../../packages/styles/layer-order.ts';
 import { observingComponents } from '../../scripts/observing-components.ts';
+import { opendilRuntimePlugin } from '../../scripts/opendil-runtime.ts';
 
 const require = createRequire(import.meta.url);
 const isProd = process.env.NODE_ENV === 'production';
@@ -70,6 +71,7 @@ export default defineConfig({
     },
     plugins: [
         compileMessages(),
+        opendilRuntimePlugin(),
         pinCssLayerOrderPlugin(),
         { ...localesPlugin.vite({ locales: ['en-US', 'es-ES', 'ru-RU'] }), enforce: 'pre' },
         babel({

@@ -187,8 +187,8 @@ describe('auth', () => {
             DROP TABLE chat_image_outputs;
             DROP TABLE tool_image_sources;
             DROP TABLE chat_ci_runs;
-            DROP TABLE activity_events;
-            DROP TABLE activity_collection;
+            DROP TABLE usage_totals;
+            DROP TABLE usage_source;
             DROP TABLE chat_read_meta;
             DROP TABLE chat_read_state;
             DROP TABLE composer_drafts;
