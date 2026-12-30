@@ -1,5 +1,5 @@
 /**
- * Dictation on this computer (`.briefback/voice-dictation/plan.md`): where the recognizer and the model are, the
+ * Dictation on this computer: where the recognizer and the model are, the
  * microphone permission, and the bridge's IPC. Everything stays on this computer: the page sends samples to main, main
  * to the utility process; nothing goes to the daemon or the network, except the model's own download when asked.
  */

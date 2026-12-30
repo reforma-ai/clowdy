@@ -10,7 +10,7 @@ From `apps/desktop`:
 bun scripts/check-transport-baseline.ts [--samples 20] [--rtt 0,50,100,200,500] [--only renderer|backend] [--out file.json]
 ```
 
-The run takes about 6.5 minutes. It writes JSON with p50/p95/max per operation and phase, plus counters. The JSON of runs A and B is in `baseline-runs/` for comparison with stage 2 and 3 candidates. It exits 1 if a cell fails to run. It uses only loopback, a temporary Electron profile and a temporary backend store, and it removes them at the end, including after SIGINT or SIGTERM. It never touches the running app, the daemon, user data or the network.
+The run takes about 6.5 minutes. It writes JSON with p50/p95/max per operation and phase, plus counters. The JSON of runs A and B is in [archived baseline-runs](https://github.com/reforma-ai/clowdy/tree/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/remote-transport/baseline-runs) for comparison with stage 2 and 3 candidates. It exits 1 if a cell fails to run. It uses only loopback, a temporary Electron profile and a temporary backend store, and it removes them at the end, including after SIGINT or SIGTERM. It never touches the running app, the daemon, user data or the network.
 
 Files, all new:
 

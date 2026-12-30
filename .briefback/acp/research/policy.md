@@ -1,6 +1,6 @@
 # Subscription login and terms: does going through ACP change the picture
 
-Snapshot 2026-11-17. This page reports what primary sources say and what the code does. It is not legal advice and gives no verdict. Existing Clowdy note: `.briefback/mvp/research/claude-agent-sdk.md` (section 1, dated 2026-11-17) and `.briefback/mvp/research/codex-sdk.md`. I re-fetched the three Anthropic pages and the OpenAI app-server page on 2026-11-17; the pages carry no revision dates except where stated.
+Snapshot 2026-11-17. This page reports what primary sources say and what the code does. It is not legal advice and gives no verdict. Existing Clowdy note: [archived claude-agent-sdk.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/mvp/research/claude-agent-sdk.md) (section 1, dated 2026-11-17) and [archived codex-sdk.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/mvp/research/codex-sdk.md). I re-fetched the three Anthropic pages and the OpenAI app-server page on 2026-11-17; the pages carry no revision dates except where stated.
 
 ## Summary
 
@@ -66,7 +66,7 @@ The existing note's conclusion ("personal use on the user's own machine and logi
 - https://cursor.com/docs/cli/acp; https://geminicli.com/docs/cli/acp-mode/ (page says updated 2026-04-10)
 - claude-agent-acp `3205f0b`: `src/hide-claude-auth.ts`, `src/auth-methods.ts`, `README.md`, `CHANGELOG.md`; codex-acp `b9503ae`: `README.md`
 - bb `f1c5304`: `apps/web/src/compare/compare-content.tsx`, `plugins/provider-claude-code/src/bridge/provider-maintenance.ts`; Orca `cbc8119e`: `src/main/rate-limits/providers/**`, `src/main/claude-accounts/**`
-- `.briefback/mvp/research/claude-agent-sdk.md`, `.briefback/mvp/research/codex-sdk.md`
+- [archived claude-agent-sdk.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/mvp/research/claude-agent-sdk.md), [archived codex-sdk.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/mvp/research/codex-sdk.md)
 
 ## Open questions
 

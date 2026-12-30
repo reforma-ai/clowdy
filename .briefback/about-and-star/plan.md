@@ -9,7 +9,7 @@
 
 **Goal:** Give people who downloaded Clowdy a quiet way to star the repository, and give the app an About page that holds its links, the state of its daemon, and its credits.
 **Approach:** Stages 1 to 3 are renderer code and a root script, so they ship over the air with no shell release. Stage 1 adds the Settings page and the repository links it and the card share; Stage 2 adds the one-time card to the chat list; Stage 3 generates the credits file the page links to. Stage 4 is the shell part (menu item, version fields) and waits for the next shell version bump.
-Research: `research/index.md` (read it for file maps and constraints).
+Research: [archived index.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/about-and-star/research/index.md) (read it for file maps and constraints).
 
 **Decisions**
 

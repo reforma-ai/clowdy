@@ -31,7 +31,7 @@ These do not need a new engine concept. A provider sets a field or a method.
 | Sub-agents | v2: `children.ts` for any v2 agent. Claude can disable tools `Agent`, `Task`, `ListAgents`. Codex can set `agents.enabled` and `features.multi_agent_v2` to false. The guide says those keys were not run against a live adapter yet | v1 agents do not get `children.ts`. A v1 sub-agent is visible only if updates carry `_meta.claudeCode.parentToolUseId`, which is Claude's adapter shape. Cursor is v1. Its sub-agent behavior is the CLO-349 area and was not investigated |
 | Background wake | `wakesOnBackgroundEnd` is meaningful on v2. Codex sets it. Claude leaves it unset and reports itself (comment and `acp-layers.test.ts`) | On v1 the flag does nothing useful: the guide says background snapshots of that kind are a v2 `state_update`. **Unknown** whether any v1 program reports background work another way |
 | Elicitation | `elicitation: true` on Claude and Codex. The engine forwards MCP forms when the spec says the adapter was verified | **Unknown** for the others. A custom agent can set the flag in JSON after a check |
-| `taskTools: 'mcp'` | No built-in sets it. The guide says to set it only after the shell route fails | **Unknown** which of the nine fail the shell route. Research note cited by the guide: `.briefback/task-cli/research/real-agents.md` (not re-read here) |
+| `taskTools: 'mcp'` | No built-in sets it. The guide says to set it only after the shell route fails | **Unknown** which of the nine fail the shell route. Research note cited by the guide: [archived real-agents.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/task-cli/research/real-agents.md) (not re-read here) |
 
 ## Git text
 

@@ -1,6 +1,6 @@
 # Stage 2 measurement (CLO-745)
 
-One full candidate run of the transport fixture against the stage 2 code, compared with baseline run B (`baseline.md`). The candidate JSON is `baseline-runs/stage2-candidate-pool.json`.
+One full candidate run of the transport fixture against the stage 2 code, compared with baseline run B (`baseline.md`). The candidate JSON is [archived stage2-candidate-pool.json](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/remote-transport/baseline-runs/stage2-candidate-pool.json).
 
 ## What was measured
 

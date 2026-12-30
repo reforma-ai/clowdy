@@ -1,6 +1,6 @@
 # Skills over ACP: the agent-agnostic path, and what bb and Orca did
 
-Snapshot 2026-11-17. Clowdy side: `apps/daemon/AGENTS.md` "Skills", `apps/daemon/src/skills/*`, `apps/daemon/src/runs/prompts.ts`, `.briefback/mvp/research/skills-in-engines.md` (existing, dated 2026-11-17: probes of the Claude Agent SDK 0.3.325 and Codex 0.169). ACP side: `docs/rfds/agent-skills.mdx`, `docs/rfds/additional-directories.mdx` in the protocol repo at `ecd1765`; adapters at `3205f0b` (Claude) and `b9503ae` (Codex). bb at `f1c5304`, Orca at `cbc8119e`. Observed = read in source; inferred = my reading; nothing was run.
+Snapshot 2026-11-17. Clowdy side: `apps/daemon/AGENTS.md` "Skills", `apps/daemon/src/skills/*`, `apps/daemon/src/runs/prompts.ts`, [archived skills-in-engines.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/mvp/research/skills-in-engines.md) (existing, dated 2026-11-17: probes of the Claude Agent SDK 0.3.325 and Codex 0.169). ACP side: `docs/rfds/agent-skills.mdx`, `docs/rfds/additional-directories.mdx` in the protocol repo at `ecd1765`; adapters at `3205f0b` (Claude) and `b9503ae` (Codex). bb at `f1c5304`, Orca at `cbc8119e`. Observed = read in source; inferred = my reading; nothing was run.
 
 ## Summary
 
@@ -71,7 +71,7 @@ Pattern **[inferred]**: `.agents/skills` is read by Codex, Cursor, OpenCode, Pi,
 - `claude-agent-acp@3205f0b`: `src/new-session-meta.ts`, `src/v1/session-fingerprint.ts`, `src/slash-commands.ts`; `codex-acp@b9503ae`: `src/CodexAcpClient.ts`, `src/CodexCommands.ts`, `src/UnsupportedSkills.ts`
 - bb `f1c5304`: `docs/configuration.md` "Skills", `packages/provider-bridge-acp/src/bridge/bridge.ts`, `plugins/provider-acp/src/known-agents.ts`, `plugins/provider-claude-code/src/bridge/skill-plugins.ts`
 - Orca `cbc8119e`: `src/main/acp/launch/{acp-visuals-skill.ts,acp-launch-registry.ts}`, `skill-guides/orchestration.md`
-- `.briefback/mvp/research/skills-in-engines.md` (Clowdy, 2026-11-17)
+- [archived skills-in-engines.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/mvp/research/skills-in-engines.md) (Clowdy, 2026-11-17)
 
 ## Open questions
 

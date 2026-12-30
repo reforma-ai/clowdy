@@ -16,7 +16,7 @@ People uses the shared Table with Avatar and role/access Chip, keeping Manage an
 - Web production build passed, exit 0; existing large-chunk warning remains
 - Independent review passed; reviewer removed unused CSS, checked scoped lint/typecheck
 - Chrome fixture at 1718×1035 (reference CSS dimensions) and 390×1035: People, Spaces, Space detail, Policy and account captured with mocked auth responses, no document horizontal overflow
-- Screenshots under `.briefback/web-administration/screenshots/`; `section-fixture.mjs` records the fixture. Additional profile editor and invitation forms captured at both widths
+- [Archived screenshots and fixture](https://github.com/reforma-ai/clowdy/tree/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/web-administration). Additional profile editor and invitation forms captured at both widths
 - Visually inspected desktop People/Spaces/Policy and narrow People/detail/account; fixed initially clipped narrow Manage actions and recaptured
 
 ## Integration notes and limits

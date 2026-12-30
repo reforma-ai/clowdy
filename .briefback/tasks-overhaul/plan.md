@@ -4,7 +4,7 @@
 
 **Goal:** the Tasks section (a tab of the right side panel) looks and behaves like a finished part of the app: design system components and tokens, one-line header at every width, half and wide sizes, a task opened over the list, Back that works, a List that stays fast with 1000+ tasks, a real filter, an archive that is a place with a way out, and label management.
 
-**Origin:** the user's review of 2026-12-09 (autopilot night run, no questions possible) plus two audits and an advisor's answer, condensed in `research/audit.md`. This plan replaces the "Out of scope: redesign" of `.briefback/tasks-in-panel/plan.md`: the user has now asked for exactly that redesign, half width and Back included.
+**Origin:** the user's review of 2026-12-09 (autopilot night run, no questions possible) plus two audits and an advisor's answer, condensed in [archived audit.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/tasks-overhaul/research/audit.md). This plan replaces the "Out of scope: redesign" of [archived plan.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/tasks-in-panel/plan.md): the user has now asked for exactly that redesign, half width and Back included.
 
 ## Decisions (made by the orchestrator in autopilot; each is an assumption the user can revert)
 
@@ -45,12 +45,12 @@ Shared files with two owners: `useTasksScope.ts` (stage 1 navigation, stage 3 me
 
 ## Checks
 
-- Each stage: `bun run lint` and `bun run typecheck` in `apps/desktop` (and `packages/components` when touched), the Vitest files of what it changed (`bunx vitest run <files>` in the package), screenshots with `tools/shot.sh` at 1100 and 1440 wide (and 700 for half width) of its own surfaces.
-- Integration (orchestrator): merge, lint, typecheck, the desktop tests of `features/tasks`, `features/sidePanel`, `stores`; screenshots of every surface; perf with `tools/perf.sh` + `tools/mk3.js` at 1000 tasks.
+- Each stage: `bun run lint` and `bun run typecheck` in `apps/desktop` (and `packages/components` when touched), the Vitest files of what it changed (`bunx vitest run <files>` in the package), screenshots with [archived shot.sh](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/tasks-overhaul/tools/shot.sh) at 1100 and 1440 wide (and 700 for half width) of its own surfaces.
+- Integration (orchestrator): merge, lint, typecheck, the desktop tests of `features/tasks`, `features/sidePanel`, `stores`; screenshots of every surface; perf with [archived perf.sh](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/tasks-overhaul/tools/perf.sh) + [archived mk3.js](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/tasks-overhaul/tools/mk3.js) at 1000 tasks.
 
-## Tools
+## Tools from the archived checkout
 
-`tools/shot.sh <name> <width> <height> '<js>'` with `REPO=<checkout root> PORT=<dev server port> SHOTS=<dir>`: opens the Tasks tab on the fixture renderer, exposes `window.__ui` (project UI store) and `window.__ps` (project state), runs the JS, saves `<name>.png` and a 1440-wide `<name>-s.png`. `tools/perf.sh` + `tools/mk3.js` (replace `NNN` with the count and `MODEV` with `board` or `list`) create tasks through the fixture transport and time search keystrokes. Start the fixture renderer per `apps/desktop/AGENTS.md` ("Checking the UI without a person") with your own port and `CLOWDY_VITE_CACHE_DIR`.
+`tools/shot.sh <name> <width> <height> '<js>'` with `REPO=<checkout root> PORT=<dev server port> SHOTS=<dir>`: opens the Tasks tab on the fixture renderer, exposes `window.__ui` (project UI store) and `window.__ps` (project state), runs the JS, saves `<name>.png` and a 1440-wide `<name>-s.png`. [archived perf.sh](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/tasks-overhaul/tools/perf.sh) + [archived mk3.js](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/tasks-overhaul/tools/mk3.js) (replace `NNN` with the count and `MODEV` with `board` or `list`) create tasks through the fixture transport and time search keystrokes. Start the fixture renderer per `apps/desktop/AGENTS.md` ("Checking the UI without a person") with your own port and `CLOWDY_VITE_CACHE_DIR`.
 
 ## Landed (2026-12-09)
 

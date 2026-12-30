@@ -46,7 +46,7 @@ Clowdy's daemon runs agents only through `@anthropic-ai/claude-agent-sdk` (`apps
 | Orca `stablyai/orca` (MIT) | `cbc8119e` | 2026-11-17 |
 | Anthropic legal-and-compliance, Agent SDK plan article, Zed blog; OpenAI app-server and auth pages | fetched 2026-11-17; Zed post 2026-05-14 (update 2026-06-16); support-article notes 2026-06-15 and 2026-10-07 | see `policy.md` |
 
-Clowdy files read: `AGENTS.md`, `apps/daemon/AGENTS.md`, `apps/daemon/src/engine/{types,index,fake}.ts`, `engine/claude/*.ts`, `apps/daemon/src/runs/{driver,limits,service,native,tools,tool-kit}.ts`, `apps/daemon/src/config.ts`, `packages/protocol/src/{domain,commands}.ts`, `apps/desktop/src/renderer/features/settings/{Screen,EnginePage}.tsx`, `.briefback/mvp/research/{claude-agent-sdk,codex-sdk,skills-in-engines}.md`, `.briefback/references.md`.
+Clowdy files read: `AGENTS.md`, `apps/daemon/AGENTS.md`, `apps/daemon/src/engine/{types,index,fake}.ts`, `engine/claude/*.ts`, `apps/daemon/src/runs/{driver,limits,service,native,tools,tool-kit}.ts`, `apps/daemon/src/config.ts`, `packages/protocol/src/{domain,commands}.ts`, `apps/desktop/src/renderer/features/settings/{Screen,EnginePage}.tsx`, [original SDK and skills notes](https://github.com/reforma-ai/clowdy/tree/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/mvp/research), `.briefback/references.md`.
 
 Clones are in the scratchpad (`.../scratchpad/{bb-clone,orca-clone,acp-protocol-clone,acp-sdk-clone,acp-registry-clone,acp-claude-adapter-clone,acp-codex-adapter-clone}/`); read only, nothing installed or run.
 

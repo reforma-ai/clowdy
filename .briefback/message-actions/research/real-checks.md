@@ -1,6 +1,6 @@
 # Real checks: message actions
 
-Stage 3 of `.briefback/message-actions/plan.md`. The question: does `session/fork` with `_meta.jetbrains.air.fork` (`{ version: 1, messageId }`) work end to end through the daemon's own engine, at the message id the daemon stored at a turn end? Date: 2026-11-20 (local evening). Nothing here is a test: it spends the owner's subscription, so it is run by hand, and rerun on every bump of an adapter pin (`catalog.ts`, `AgentSpec.fork`).
+Stage 3 of [archived plan.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/message-actions/plan.md). The question: does `session/fork` with `_meta.jetbrains.air.fork` (`{ version: 1, messageId }`) work end to end through the daemon's own engine, at the message id the daemon stored at a turn end? Date: 2026-11-20 (local evening). Nothing here is a test: it spends the owner's subscription, so it is run by hand, and rerun on every bump of an adapter pin (`catalog.ts`, `AgentSpec.fork`).
 
 ## Verdict
 
@@ -266,7 +266,7 @@ finally {
 
 # Stage 4: `chat.fork` on Claude Code
 
-Stage 4 of `.briefback/message-actions/plan.md`. The question: does `chat.fork` (provider fork first, then the chat, the run holding the copy's session and the copied history) work end to end on the real Claude Code adapter, and do the copy's later turns, a fork of a fork, and a fork made while the source works behave? Date: 2026-11-21 (local). `claude-agent-acp@0.107.0`, the user's `claude` 2.1.312, model `haiku`. Codex was not run (its flag is off). Like Stage 3 it spends the owner's subscription, so it is run by hand.
+Stage 4 of [archived plan.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/message-actions/plan.md). The question: does `chat.fork` (provider fork first, then the chat, the run holding the copy's session and the copied history) work end to end on the real Claude Code adapter, and do the copy's later turns, a fork of a fork, and a fork made while the source works behave? Date: 2026-11-21 (local). `claude-agent-acp@0.107.0`, the user's `claude` 2.1.312, model `haiku`. Codex was not run (its flag is off). Like Stage 3 it spends the owner's subscription, so it is run by hand.
 
 ## Verdict
 
@@ -572,7 +572,7 @@ finally {
 
 # Stage 5: `chat.edit` on Claude Code
 
-Stage 5 of `.briefback/message-actions/plan.md`. The question: does `chat.edit` (provider fork at the point before the edited message, one transaction that cuts the stream and sends the new text on the copy; a fresh session with the first-message prefix for the first message) work end to end on the real Claude Code adapter, and is the cut chat consistent afterwards? Date: 2026-11-21 (local). `claude-agent-acp@0.107.0`, the user's `claude` 2.1.312, model `haiku`. Codex was not run (its flag is off). It spends the owner's subscription, so it is run by hand: nine tiny prompts.
+Stage 5 of [archived plan.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/message-actions/plan.md). The question: does `chat.edit` (provider fork at the point before the edited message, one transaction that cuts the stream and sends the new text on the copy; a fresh session with the first-message prefix for the first message) work end to end on the real Claude Code adapter, and is the cut chat consistent afterwards? Date: 2026-11-21 (local). `claude-agent-acp@0.107.0`, the user's `claude` 2.1.312, model `haiku`. Codex was not run (its flag is off). It spends the owner's subscription, so it is run by hand: nine tiny prompts.
 
 ## Verdict
 

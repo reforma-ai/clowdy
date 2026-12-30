@@ -1,6 +1,6 @@
 # Cursor: can a Clowdy run get its own config location without losing the login?
 
-Snapshot 2026-11-18. Follows `cursor-launch-flag.md` (the flag and `session/set_config_option` both persist the model as the person's default for every later `cursor-agent`). Facts only, no design.
+Snapshot 2026-11-18. Follows [archived cursor-launch-flag.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/provider-surfaces/research/cursor-launch-flag.md) (the flag and `session/set_config_option` both persist the model as the person's default for every later `cursor-agent`). Facts only, no design.
 
 Tags: **[observed]** printed by a command or probe I ran; **[inferred]** my reading of Cursor's own program code (not run); **[not verified]** not checked.
 

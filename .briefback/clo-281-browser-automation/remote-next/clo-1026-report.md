@@ -9,7 +9,7 @@ Implemented uncommitted on hosted-click base09b1ba49d plus coordinator integrati
 - Worker: apps/daemon/src/backend/worker/hostedBrowserStream.ts +test
 - Advertisement: apps/daemon/src/http/routes.ts; test/hosted-browser.test.ts
 - Viewer: packages/app/src/features/browser/HostedBrowserPage.tsx +test; hostedStreamViewer.ts +test
-- Disposable evidence: new remote-next/pointer-relay directory; new selection compatibility probe under research/hosted-pointer-fixture
+- Disposable evidence: [archived pointer relay evidence](https://github.com/reforma-ai/clowdy/tree/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/clo-281-browser-automation/remote-next/pointer-relay); new selection compatibility probe under research/hosted-pointer-fixture
 
 Fresh pointer:true on successful streaming open gates rich input. Stream-only finite mouse move/down/up/cancel plus bounded wheelXY reuse session/control ID/revision. Old clients/workers retain click and vertical scroll; no speculative probe. Viewer captures image pointer events, preserves press/release/keyboard ordering and coalesces adjacent moves/wheels only. Native HTML drop uses ordinary mouse events and final target-over progression; no experimental interception. Secondary/double click and hover supported without duplicate legacy activation. No new controls/panels.
 
@@ -21,7 +21,7 @@ Protocol36 focused tests pass. Runtime/worker20 tests58assertions pass, includin
 
 One independent integrated reviewer found three lifecycle defects: queueddown aftercancel, releaseSent leaking between gestures, and blur forgetting localpointer. All fixed with regressions; same reviewer final re-review found no remaining confirmed findings. Root also requested old-up/new-gesture epoch regression, implemented and passing.
 
-Actual HostedBrowserPage+HttpTransport+enrolled relay+sandboxedChromium156 proof: nativeHTMLdrop,JSslider,textselection,hover,secondary/doubleclick,wheelXY,keyboardinterop; delayed bridge75ms perTCPchunk/direction; hide/projectswitch sameUUID oneopen retainedform; navigation no staleup inreplacement; resize cleanup/newgesture; absentmarkerlegacyclick; normal/narrow screenshots inspected. All final fixture modes exit0. Commands/logs/limitations: pointer-relay/README.md. Scoped source fingerprints: pointer-relay/source.sha256.
+Actual HostedBrowserPage+HttpTransport+enrolled relay+sandboxedChromium156 proof: nativeHTMLdrop,JSslider,textselection,hover,secondary/doubleclick,wheelXY,keyboardinterop; delayed bridge75ms perTCPchunk/direction; hide/projectswitch sameUUID oneopen retainedform; navigation no staleup inreplacement; resize cleanup/newgesture; absentmarkerlegacyclick; normal/narrow screenshots inspected. All final fixture modes exit0. Commands/logs/limitations: [archived README.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/clo-281-browser-automation/remote-next/pointer-relay/README.md). Scoped source fingerprints: [archived source.sha256](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/clo-281-browser-automation/remote-next/pointer-relay/source.sha256).
 
 Selection initially failed because fixture endpoint was beyond intrinsic16pxtext in absolute zeroheight layout; rawCDP800/noAuto/noStream reproduced it. Corrected fixture endpoint, not product code. See research/hosted-pointer-fixture/selection-compatibility.md.
 
@@ -42,7 +42,7 @@ Checks (all exit 0):
 
 New regressions prove passive hover does not dispatch or take over, deliberate down takes over and subsequent manual hover works, and changed scroll during held-pointer cleanup prevents agent mouse dispatch. The hover test uses the existing attachment callback directly; it does not construct a new broker grant. The cleanup regression exercises viewport change, not a new held-cleanup authorization revocation scenario. Existing grant revocation tests also pass.
 
-Revised fingerprints for the eight original production paths and the added regression file are in `pointer-relay/review-fixes-source.sha256`. Original `source.sha256` is retained as the exact earlier real-relay evidence boundary. No new real Chromium/relay or screenshot run was performed for these guard corrections. Earlier disposable relay and inspected screenshots are reused only for unchanged viewer and gesture cases; these two corrections are verified by focused runtime regressions and independent source review. No live environment or other work was changed, and no commits/PRs were created.
+Revised fingerprints for the eight original production paths and the added regression file are in [archived review-fixes-source.sha256](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/clo-281-browser-automation/remote-next/pointer-relay/review-fixes-source.sha256). Original `source.sha256` is retained as the exact earlier real-relay evidence boundary. No new real Chromium/relay or screenshot run was performed for these guard corrections. Earlier disposable relay and inspected screenshots are reused only for unchanged viewer and gesture cases; these two corrections are verified by focused runtime regressions and independent source review. No live environment or other work was changed, and no commits/PRs were created.
 
 ## Final integrated check
 

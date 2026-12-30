@@ -8,7 +8,7 @@ Page-scoped invisible textarea focuses only after explicit preview interaction; 
 
 Unicode-safe1024 UTF16 batches,32 operations/8192 totaltextunits bounded FIFO shared with focus clicks preserves ordering. Independent acknowledgements continue. LastACK metadata admits typing during same-revision image decode; revision/nav/resize/disconnect/scope changes retire queues. Non-ok/ambiguous input never retries/replays.
 
-Checks:36 app viewer/helper tests,1 advertisement route test,6 schema tests pass; app/daemon/protocol types0; scopedBiome clean. Independent review found two races (focusclick overtaken, decode-time text loss); both fixed/regression covered and re-review passed. Actual relay proof/screenshots: keyboard-relay/README.md.
+Checks:36 app viewer/helper tests,1 advertisement route test,6 schema tests pass; app/daemon/protocol types0; scopedBiome clean. Independent review found two races (focusclick overtaken, decode-time text loss); both fixed/regression covered and re-review passed. Actual relay proof/screenshots: [archived README.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/clo-281-browser-automation/remote-next/keyboard-relay/README.md).
 
 Limits: finite runtime editing keys, not arbitrary shortcuts. DOM composition/paste events are tested, not native OS IME/clipboard integration. Absent-marker models oldworker; no historical binary run. No full suite/commits/live app/devices.
 

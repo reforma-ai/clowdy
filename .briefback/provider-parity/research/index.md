@@ -49,7 +49,7 @@ A later chat can add a provider by writing a module and naming it in `PROVIDERS`
 
 - Read the working tree. Provider-related paths above were clean against HEAD. Other dirty files in the checkout were not opened for this question.
 - Daemon guide: extracted `## Agents` and `## Providers` from `apps/daemon/AGENTS.md` (lines 287–364). The rest of that file was not read. Desktop `AGENTS.md` was searched, not read through.
-- Background notes used, then checked against code: `.briefback/permission-modes/plan.md` (Stage 1 is done), `.briefback/agent-accounts/research/index.md` (2026-11-18, stale on login), `.briefback/message-actions/research/engine-and-providers.md` (pins and fork; Claude's pin is now `0.109.0`).
+- Background notes used, then checked against code: `.briefback/permission-modes/plan.md` (Stage 1 is done), [archived index.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/agent-accounts/research/index.md) (2026-11-18, stale on login), [archived engine-and-providers.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/message-actions/research/engine-and-providers.md) (pins and fork; Claude's pin is now `0.109.0`).
 - Not opened: vendor docs, live CLIs, `bun run probe`, Windows runs, adapter source at the current pins, `packages/icons` beyond the three marks `ProviderIcon` imports.
 - Tests were read where they pin policy. None were run.
 

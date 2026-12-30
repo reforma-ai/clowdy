@@ -110,7 +110,7 @@ ACP events with no `EngineEvent` today: `plan`, `available_commands_update`, `cu
 ## Sources
 
 - Clowdy files listed at the top; `apps/daemon/AGENTS.md` sections Runtime, Claude engine, API decisions.
-- `.briefback/mvp/research/claude-agent-sdk.md` and `.briefback/mvp/research/codex-sdk.md` (existing notes, dated 2026-11-17).
+- [archived claude-agent-sdk.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/mvp/research/claude-agent-sdk.md) and [archived codex-sdk.md](https://github.com/reforma-ai/clowdy/blob/060bb1b9c6ce26c47f7bc14c2016c7cfc3127f96/.briefback/mvp/research/codex-sdk.md) (existing notes, dated 2026-11-17).
 - ACP facts: `acp-protocol.md` and `agents-and-adapters.md` in this folder; bb `packages/provider-bridge-acp/src/bridge/bridge.ts@f1c5304`; claude-agent-acp `src/v1/acp-agent.ts`, `src/session-usage.ts`, `docs/subagent-sessions.md` at `3205f0b`; codex-acp `docs/steering.md`, `src/QuotaMeta.ts` at `b9503ae`.
 
 ## Open questions
