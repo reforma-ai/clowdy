@@ -12,7 +12,7 @@
 import { execFile } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { createReadStream } from 'node:fs';
-import { appendFile, open, readdir, readFile, stat, writeFile } from 'node:fs/promises';
+import { appendFile, open, readdir, readFile, stat } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -40,23 +40,6 @@ export interface ShellDecisionInput {
 }
 
 export const shellTag = (version: string) => `v${version}`;
-
-/** Describes the final signed APK so the Android app can verify the file before opening the installer. */
-export async function prepareAndroidRelease(dir: string, version: string, versionCode: number): Promise<string[]> {
-    if (!Number.isInteger(versionCode) || versionCode < 1 || versionCode > 2_147_483_647) {
-        throw new Error('The Android release needs a valid workflow run number for its version code');
-    }
-
-    const apk = path.join(dir, `Clowdy-${version}-android.apk`);
-    const { size } = await stat(apk);
-    if (size === 0 || size > 512 * 1024 * 1024) throw new Error(`Invalid Android release APK size: ${size}`);
-    const hash = createHash('sha256');
-    for await (const chunk of createReadStream(apk)) hash.update(chunk as Buffer);
-
-    const metadata = path.join(dir, 'Clowdy-android.json');
-    await writeFile(metadata, `${JSON.stringify({ version, versionCode, sha256: hash.digest('hex'), size })}\n`);
-    return [apk, metadata];
-}
 
 /** Refuse missing, empty, or obviously malformed installer artifacts before a release is created. */
 export async function validateShellArtifacts(dir: string, version: string): Promise<void> {
@@ -290,10 +273,6 @@ async function publish(): Promise<void> {
         .filter(name => /\.(dmg|zip|blockmap|exe|7z|yml)$/.test(name) && !name.startsWith('builder-'))
         .map(name => path.join(releaseDir, name));
 
-    const android = process.env.CLOWDY_ANDROID_RELEASE === 'true';
-    if (android)
-        files.push(...(await prepareAndroidRelease(releaseDir, version, Number(process.env.GITHUB_RUN_NUMBER))));
-
     files.push(path.join(releaseDir, 'manifest.json'), path.join(releaseDir, archive), ...serverFiles);
 
     if (!files.some(file => file.endsWith('latest-mac.yml')) || !files.some(file => file.endsWith('latest.yml'))) {
@@ -308,7 +287,7 @@ async function publish(): Promise<void> {
     await createRelease({
         tag,
         title: `Clowdy ${version}`,
-        notes: `Clowdy ${version}. Download the .dmg for your Mac (arm64 for Apple silicon) or Clowdy-Setup.exe for Windows.${android ? ' Download the .apk for Android.' : ''}`,
+        notes: `Clowdy ${version}. Download the .dmg for your Mac (arm64 for Apple silicon) or Clowdy-Setup.exe for Windows.`,
         target: process.env.GITHUB_SHA ?? (await run('git', ['rev-parse', 'HEAD'], { cwd: repoRoot })).stdout.trim(),
         draft: true,
         files,

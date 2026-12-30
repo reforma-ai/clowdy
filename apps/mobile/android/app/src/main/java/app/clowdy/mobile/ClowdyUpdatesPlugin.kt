@@ -37,7 +37,7 @@ class ClowdyUpdatesPlugin : Plugin() {
     private val activeDownload = AtomicReference<Call?>()
 
     private data class Update(val version: String, val versionCode: Int, val sha256: String, val size: Long) {
-        val url = "https://github.com/reforma-ai/clowdy/releases/download/v$version/Clowdy-$version-android.apk"
+        val url = "https://github.com/reforma-ai/clowdy/releases/download/mobile/Clowdy-$version-android.apk"
     }
 
     @PluginMethod

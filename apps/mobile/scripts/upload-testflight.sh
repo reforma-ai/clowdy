@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-: "${VERSION:?Set the desktop release version}"
+: "${VERSION:?Set the mobile release version}"
 : "${APPLE_TEAM_ID:?Set the Apple Developer team ID}"
 : "${IOS_DISTRIBUTION_CERTIFICATE:?Set the base64 Apple Distribution certificate in mobile-release}"
 : "${IOS_DISTRIBUTION_PASSWORD:?Set the certificate password in mobile-release}"

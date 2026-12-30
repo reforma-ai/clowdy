@@ -1,16 +1,10 @@
 import { createHash } from 'node:crypto';
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'vitest';
 
-import {
-    checkShellListing,
-    decideShell,
-    newestShell,
-    prepareAndroidRelease,
-    validateShellArtifacts,
-} from './release-shell';
+import { checkShellListing, decideShell, newestShell, validateShellArtifacts } from './release-shell';
 
 import type { Release } from './github';
 
@@ -96,20 +90,6 @@ describe('release artifact validation', () => {
         );
     });
     afterEach(() => rmSync(dir, { recursive: true, force: true }));
-    test('prepares the APK and matching public update metadata', async () => {
-        const apk = path.join(dir, 'Clowdy-0.1.3-android.apk');
-        writeFileSync(apk, 'abc');
-        const files = await prepareAndroidRelease(dir, '0.1.3', 47);
-        expect({ files, metadata: JSON.parse(readFileSync(files[1]!, 'utf8')) }).toEqual({
-            files: [apk, path.join(dir, 'Clowdy-android.json')],
-            metadata: {
-                version: '0.1.3',
-                versionCode: 47,
-                sha256: 'ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad',
-                size: 3,
-            },
-        });
-    });
     test('accepts the expected artifact types and feeds', async () => {
         await expect(validateShellArtifacts(dir, '0.1.3')).resolves.toBeUndefined();
     });

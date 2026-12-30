@@ -1,6 +1,8 @@
 # Release Clowdy for Android and iOS
 
-The [shell release workflow](../../.github/workflows/release-shell.yml) uses `apps/desktop/package.json` for the version of all installers. A version bump on `main` starts the release. Android's signed `Clowdy-<version>-android.apk` goes into the same `v<version>` GitHub Release as the desktop installers. After that release publishes, the iOS job uploads the matching iPhone and iPad build to App Store Connect for TestFlight.
+The [mobile release workflow](../../.github/workflows/release-mobile.yml) runs after a push to `main` that touches the mobile app or its shared build inputs. You can also run **Release mobile** from `main` in GitHub Actions. It builds the web bundle once, then packages Android and iOS in parallel. The mobile version uses the major and minor from `apps/mobile/package.json` and the first-parent commit count on `main` as the patch. That count is also the Android version code.
+
+The signed `Clowdy-<version>-android.apk` goes into the [mobile GitHub prerelease](https://github.com/reforma-ai/clowdy/releases/tag/mobile). The iOS job independently uploads the matching iPhone and iPad build to App Store Connect for TestFlight. Neither needs a desktop shell version bump.
 
 ## Set up GitHub Actions
 
@@ -17,9 +19,9 @@ Use the same private Android signing key for every release so an installed APK c
 | `ANDROID_KEY_ALIAS` | Signing key alias |
 | `ANDROID_KEY_PASSWORD` | Signing key password. Use the keystore password if the key has the same password |
 
-Set `CLOWDY_ANDROID_RELEASE` to `true`. The workflow aligns, signs and verifies the APK before the release can be published. The Android update number comes from the workflow run number. Download the APK from the published release to install or update on Android.
+Set `CLOWDY_ANDROID_RELEASE` to `true`. The workflow aligns, signs and verifies the APK before publishing it. Download the highest-version APK from the mobile prerelease for the first installation.
 
-The APK from this workflow can check for updates in **Settings → About**. The release includes `Clowdy-android.json`, which gives the app the Android version code, size and checksum of the signed APK. When an update is available, Clowdy downloads and verifies it, then opens Android's installer for confirmation. If Android asks to allow installs from Clowdy, enable that permission and return to tap **Update** again. A release without Android assets offers no APK update.
+The APK from this workflow can check for updates in **Settings → About**. The mobile prerelease includes `Clowdy-android.json`, which gives the app the Android version code, size and checksum of the signed APK. The publisher uploads the APK before announcing it and keeps the ten most recent APKs. When an update is available, Clowdy downloads and verifies it, then opens Android's installer for confirmation. If Android asks to allow installs from Clowdy, enable that permission and return to tap **Update** again.
 
 Anyone upgrading from an APK built before in-app updates must first install a newer signed APK from GitHub. Android requires the installed app and its update to use the same signing key. The workflow enables this feature only for the APK it publishes directly; normal local Android builds omit the install permission.
 
@@ -40,6 +42,6 @@ Use the signing team's ID in the `APPLE_TEAM_ID` repository Actions variable. Se
 
 After processing, assign the build to a group under **App Store Connect → Clowdy → TestFlight**. You can enable automatic distribution for an internal group once it has testers. External groups need Apple's first-build beta review. Complete export compliance information in App Store Connect if prompted.
 
-If an upload fails, fix the credential or App Store Connect issue and re-run the failed TestFlight job on that release run. Its GitHub Release is already available.
+If a TestFlight upload fails, fix the credential or App Store Connect issue and re-run the failed job within three days while the web artifact is still available. After that, start a fresh mobile run from `main`. Android publication runs independently.
 
 See [Android APK signing](https://developer.android.com/tools/apksigner), [Apple build uploads](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/), and [TestFlight internal testing](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).

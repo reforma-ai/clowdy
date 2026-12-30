@@ -32,7 +32,7 @@ describe('Android update discovery', () => {
         }).toEqual({
             version: '0.1.18',
             status: 'installer',
-            url: 'https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-android.json',
+            url: 'https://github.com/reforma-ai/clowdy/releases/download/mobile/Clowdy-android.json',
             input: apk,
         });
     });

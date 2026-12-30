@@ -31,7 +31,7 @@ Running one coding agent is easy. Running a whole team across several projects w
 
 And it all feels effortless: the tools you use dozens of times a day are right beside the conversation, not scattered across apps and terminal windows.
 
-The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), the desktop release workflow publishes the Android APK to GitHub Releases and uploads the iPhone and iPad build to TestFlight. The GitHub APK can download updates from Settings and hand them to Android's installer.
+The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), changes to the mobile app and its shared packages on `main` publish Android APKs to the mobile GitHub prerelease and upload iPhone and iPad builds to TestFlight. The GitHub APK can download updates from Settings and hand them to Android's installer.
 
 ## Installation
 

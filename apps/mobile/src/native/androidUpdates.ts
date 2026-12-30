@@ -1,5 +1,5 @@
 import { registerPlugin } from '@capacitor/core';
-import { RELEASES_URL } from '@clowdy/constants';
+import { GITHUB_URL } from '@clowdy/constants';
 
 import { nativeFetch } from './nativeFetch';
 
@@ -17,7 +17,7 @@ interface AndroidUpdatesPlugin {
     install(release: AndroidRelease): Promise<{ status: 'installer' | 'permission' }>;
 }
 
-const releaseMetadataUrl = `${RELEASES_URL}/download/Clowdy-android.json`;
+const releaseMetadataUrl = `${GITHUB_URL}/releases/download/mobile/Clowdy-android.json`;
 const releaseOrigins = new Set([
     'https://github.com',
     'https://release-assets.githubusercontent.com',
@@ -76,7 +76,7 @@ export function createAndroidUpdates(plugin: AndroidUpdatesPlugin, fetchRelease 
         if (!info.enabled) return null;
 
         const response = await readRelease(fetchRelease);
-        // Releases made before Android publication, or while it is off, have no metadata.
+        // There is no metadata until the first Android release publishes.
         if (response.status === 404) return null;
         if (!response.ok) throw new Error(`Couldn't check for an Android update (${response.status})`);
 

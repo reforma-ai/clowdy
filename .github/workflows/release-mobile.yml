@@ -1,0 +1,191 @@
+name: Release mobile
+
+on:
+    push:
+        branches:
+            - main
+        paths:
+            - 'apps/mobile/**'
+            - 'packages/app/**'
+            - 'packages/components/**'
+            - 'packages/config-typescript/**'
+            - 'packages/constants/**'
+            - 'packages/file-manager/**'
+            - 'packages/i18n/**'
+            - 'packages/icons/**'
+            - 'packages/lib/**'
+            - 'packages/protocol/**'
+            - 'packages/styles/**'
+            - 'scripts/observing-components.ts'
+            - 'scripts/opendil-runtime.ts'
+            - 'apps/desktop/scripts/github.ts'
+            - 'package.json'
+            - 'bun.lock'
+            - 'bunfig.toml'
+            - 'postcss.config.mjs'
+            - '.github/workflows/release-mobile.yml'
+    workflow_dispatch: {}
+
+# Queue main builds so releases cannot race or replace a pending build.
+concurrency:
+    group: release-mobile-${{ github.ref }}
+    queue: max
+
+permissions:
+    contents: read
+
+env:
+    NODE_VERSION: 24
+
+jobs:
+    web:
+        if: github.ref == 'refs/heads/main' && (vars.CLOWDY_ANDROID_RELEASE == 'true' || vars.CLOWDY_TESTFLIGHT_RELEASE == 'true')
+        runs-on: ubuntu-latest
+        outputs:
+            version: ${{ steps.version.outputs.version }}
+            build-code: ${{ steps.version.outputs.build-code }}
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  fetch-depth: 0
+            - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - name: Set mobile release version
+              id: version
+              run: |
+                  series="$(bun -p 'require("./apps/mobile/package.json").version.split(".").slice(0, 2).join(".")')"
+                  build_code="$(git rev-list --first-parent --count HEAD)"
+                  printf 'version=%s.%s\nbuild-code=%s\n' "$series" "$build_code" "$build_code" >> "$GITHUB_OUTPUT"
+            - run: bun install --frozen-lockfile
+            - run: bun run --cwd packages/icons build
+            - run: bun run --cwd apps/mobile build
+            - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+              with:
+                  name: mobile-web
+                  if-no-files-found: error
+                  overwrite: true
+                  retention-days: 3
+                  path: apps/mobile/dist
+
+    android:
+        needs: web
+        if: vars.CLOWDY_ANDROID_RELEASE == 'true'
+        runs-on: ubuntu-latest
+        environment: mobile-release
+        env:
+            VERSION: ${{ needs.web.outputs.version }}
+            BUILD_CODE: ${{ needs.web.outputs.build-code }}
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+            - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+              with:
+                  distribution: temurin
+                  java-version: '21'
+            - name: Install Android SDK packages
+              run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
+            - run: bun install --frozen-lockfile
+            - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+              with:
+                  name: mobile-web
+                  path: apps/mobile/dist
+            - run: bun run --cwd apps/mobile cap:sync android
+            - name: Build the Android APK
+              working-directory: apps/mobile/android
+              run: >-
+                  ./gradlew --no-daemon :app:assembleRelease -PclowdySideloadUpdates=true
+                  -PclowdyVersion="$VERSION" -PclowdyVersionCode="$BUILD_CODE"
+            - name: Sign and verify the Android APK
+              shell: bash
+              working-directory: apps/mobile/android
+              env:
+                  ANDROID_KEYSTORE: ${{ secrets.ANDROID_KEYSTORE }}
+                  ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+                  ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+                  ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+              run: |
+                  : "${ANDROID_KEYSTORE:?Set the base64 Android release keystore in mobile-release}"
+                  : "${ANDROID_KEYSTORE_PASSWORD:?Set the Android keystore password in mobile-release}"
+                  : "${ANDROID_KEY_ALIAS:?Set the Android signing key alias in mobile-release}"
+                  : "${ANDROID_KEY_PASSWORD:?Set the Android signing key password in mobile-release}"
+                  signing_dir="$(mktemp -d "$RUNNER_TEMP/android-signing.XXXXXX")"
+                  trap 'rm -rf "$signing_dir"' EXIT
+                  printf '%s' "$ANDROID_KEYSTORE" | base64 --decode > "$signing_dir/release.keystore"
+                  unset ANDROID_KEYSTORE
+                  tools="$ANDROID_HOME/build-tools/37.0.0"
+                  apk="$RUNNER_TEMP/Clowdy-$VERSION-android.apk"
+                  "$tools/zipalign" -f -P 16 4 app/build/outputs/apk/release/app-release-unsigned.apk "$signing_dir/aligned.apk"
+                  "$tools/apksigner" sign --ks "$signing_dir/release.keystore" --ks-key-alias "$ANDROID_KEY_ALIAS" \
+                      --ks-pass env:ANDROID_KEYSTORE_PASSWORD --key-pass env:ANDROID_KEY_PASSWORD \
+                      --out "$apk" "$signing_dir/aligned.apk"
+                  "$tools/apksigner" verify "$apk"
+            - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+              with:
+                  name: mobile-android
+                  if-no-files-found: error
+                  overwrite: true
+                  retention-days: 3
+                  path: ${{ runner.temp }}/Clowdy-${{ env.VERSION }}-android.apk
+
+    publish-android:
+        needs: [web, android]
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+              with:
+                  name: mobile-android
+                  path: ${{ runner.temp }}/mobile-android
+            - name: Publish Android release
+              run: bun apps/mobile/scripts/release-android.ts "$RUNNER_TEMP/mobile-android" "$VERSION" "$BUILD_CODE"
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  VERSION: ${{ needs.web.outputs.version }}
+                  BUILD_CODE: ${{ needs.web.outputs.build-code }}
+
+    ios-testflight:
+        needs: web
+        if: vars.CLOWDY_TESTFLIGHT_RELEASE == 'true'
+        runs-on: xcode-27
+        environment: mobile-release
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+            - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - run: bun install --frozen-lockfile
+            - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+              with:
+                  name: mobile-web
+                  path: apps/mobile/dist
+            - run: bun run --cwd apps/mobile cap:sync ios
+            - name: Archive and upload to TestFlight
+              run: bash apps/mobile/scripts/upload-testflight.sh
+              env:
+                  VERSION: ${{ needs.web.outputs.version }}
+                  APPLE_TEAM_ID: ${{ vars.APPLE_TEAM_ID }}
+                  IOS_DISTRIBUTION_CERTIFICATE: ${{ secrets.IOS_DISTRIBUTION_CERTIFICATE }}
+                  IOS_DISTRIBUTION_PASSWORD: ${{ secrets.IOS_DISTRIBUTION_PASSWORD }}
+                  IOS_PROVISIONING_PROFILE: ${{ secrets.IOS_PROVISIONING_PROFILE }}
+                  APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+                  APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
+                  APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}

@@ -2,6 +2,8 @@
 
 Feature task `CLO-1197`. [Research](research/index.md).
 
+The follow-up [mobile release plan](../mobile-release/plan.md) moves the update feed and APK downloads to the `mobile` GitHub prerelease and cuts mobile builds independently on `main`.
+
 Hook the installed Android app into Clowdy's stable GitHub Releases. After finding a newer APK, Clowdy downloads it and opens Android's installer. The user authorizes the install in Android. iPhone beta distribution uses the existing TestFlight workflow.
 
 ## Stage 1 · Release metadata (`CLO-1200`)

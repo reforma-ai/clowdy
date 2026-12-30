@@ -1,26 +1,36 @@
-# Mobile builds with desktop releases
+# Independent mobile releases
 
 Feature task `CLO-1194`. [Research](research/index.md).
 
-The Android APK belongs to the existing versioned desktop GitHub Release. The iOS build uses the same version and goes to TestFlight after GitHub publication. Each mobile platform is enabled after its signing credentials are available. Releases keep the existing `main` and version checks.
+Build mobile updates after changes to mobile inputs on `main`. Build the web bundle once and run the native jobs in parallel. The Android APK and update manifest go to the `mobile` GitHub prerelease. The iOS build of the same mobile version goes to TestFlight independently. The workflow uses the major and minor from `apps/mobile/package.json` and the first-parent commit count on `main` as the patch and Android build code. A manual run can build the same way. Each platform remains opt-in after credentials are configured.
 
-## Stage 1 · Android APK (`CLO-1196`)
+## Earlier signing work (`CLO-1196`, `CLO-1195`)
 
-- [x] Build a versioned release APK, sign and verify it after the build, and configure the existing publisher to attach it to the draft when Android publication is enabled.
+- [x] Build and sign a versioned APK and build the iOS device archive from the original shell release workflow.
 - [x] Verify the signed APK locally with an ephemeral test key and check the desktop publisher.
+- [x] Document and configure TestFlight upload with App Store Connect credentials.
 
-Edit the shell release workflow and publisher, `apps/mobile/android/app/build.gradle`, and the Android release setup documentation. Reuse the shell version and publish job.
+The user later confirmed a separate automatic mobile workflow because desktop OTA rarely needs a shell release. The native signing and archiving steps carry forward.
 
-## Stage 2 · TestFlight (`CLO-1195`)
+## Automatic workflow (`CLO-1205`)
 
-- [x] Configure the workflow to archive and upload the matching iOS build after the GitHub release publishes when TestFlight is enabled.
-- [x] Verify the device archive without distribution signing and document the GitHub and Apple setup for uploading and testing.
+- [x] Separate mobile jobs from the shell workflow. Build once and sync the artifact independently on each runner.
+- [x] Check the resulting workflow and measure build stages locally. Credential and runner setup time will be measured on the first hosted release.
 
-Edit the shell release workflow, the Release configuration of the Xcode app target, and the iOS release setup documentation. The two stages share a workflow and are integrated in the coordinating chat. TestFlight waits for GitHub publication at runtime.
+Own the mobile and shell workflow YAML and the mobile package version. The Android publisher command is `bun apps/mobile/scripts/release-android.ts <apk-directory> <version> <version-code>` with `GH_TOKEN`, `GITHUB_REPOSITORY` and `GITHUB_SHA` available. Keep write access in the release-publish job.
+
+## Android publication and discovery (`CLO-1204`)
+
+- [x] Publish the signed versioned APK before advancing `Clowdy-android.json` in the mobile prerelease. Keep recent APKs for clients that already read their metadata and protect the channel from stale reruns.
+- [x] Point both Android discovery and the native installer at the mobile prerelease and verify the publisher and feed contract.
+
+Own the release scripts, client URL changes and release documentation. The channel is `mobile`, so the metadata URL is `releases/download/mobile/Clowdy-android.json` and the APK filename keeps the `Clowdy-<version>-android.apk` pattern. Reuse the existing GitHub Releases helper. The current desktop Latest release has no published APK, so the first public Android update build can use the new URL directly.
 
 ## Integrated verification
 
-- [x] Review the mobile publication paths and validate the workflow and scripts locally.
-- [ ] Confirm the APK on GitHub Releases and the matching build in TestFlight after configuring credentials and cutting the first enabled release from `main`.
+- [x] Review publication and update discovery and verify the new workflow locally.
+- [ ] Confirm the APK on GitHub Releases and the matching build in TestFlight when the first enabled automatic run executes on `main`.
 
 Checked base `c1c6ba70b` with this plan's changes. The mobile Vite build and Capacitor sync succeeded. Gradle built the release APK on JDK 21 and Android SDK 37. The workflow signing step verified it with an ephemeral key, and `aapt` printed version `0.1.17` and version code `100`. Xcode 27.3 archived the unsigned device app with version `0.1.17`, build `100.1`, and the app privacy manifest. All 20 focused desktop release tests passed. Biome, Bash and plist checks passed. Actionlint passed with its stale runner-label warning for the [official `xcode-27` image](https://blog.github.com/changelog/2026-10-15-xcode-27-runner-image-generally-available/) filtered out. Independent review found and prompted fixes for the release flag normalization and the app privacy manifest.
+
+For the independent workflow, checked base `5d30dd166` with the split applied. On this Mac, icons built in 2.35s, Vite built in 61.36s, and both Capacitor syncs took under a second combined. Android release assembly took 29.30s and the unsigned iOS device archive took 42.47s. Both used mobile version `0.1.362`, and APK inspection confirmed build code `362` and the sideload install permission after the workflow signing step ran with a test key. Passed 12 mobile publisher and discovery tests, 22 desktop release tests, mobile typecheck, scoped Biome and Bash syntax. Actionlint passed with warnings for the documented `xcode-27` runner and [concurrency queue](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency#example-queueing-multiple-pending-runs) filtered because its schema predates both. The shell release workflow and publisher match the version before mobile jobs were added. Review prompted handling of GitHub starter assets, keeping pending runs queued, and documenting the retry window. Hosted timing and signed distribution remain open until release credentials are configured.
