@@ -98,9 +98,9 @@ body:has([data-mobile-shell]) [data-toast]:not(:has([role='progressbar'])) {
     }
 }
 
-/* The page is drawn for a mouse, close and small. On a phone everything in `rem` is larger: the text is 16px, and what a finger presses grows with it. */
+/* The page is drawn for a mouse, close and small. On a phone everything in `rem` is larger: the text is 16px, and what a finger presses grows with it. Auth pages keep the default root size and tune their own phone scale in `auth-layout.css`. */
 @media (max-width: 767px) and (pointer: coarse), (pointer: coarse) and (max-height: 500px) {
-    html {
+    html:not(:has(.auth-page)) {
         font-size: 125%;
     }
 }
