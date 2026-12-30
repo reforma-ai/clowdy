@@ -28,6 +28,12 @@
         }
     }
 
+    @media (pointer: coarse) {
+        .handle {
+            --resizable-handle-hit-size: var(--spacing-24);
+        }
+    }
+
     .handle::after {
         content: '';
         position: absolute;

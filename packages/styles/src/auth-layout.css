@@ -1,11 +1,15 @@
 .auth-page {
+    --auth-page-inset: var(--spacing-40);
     --form-column: max(420px, 0.4 * (100vw - 3 * var(--spacing-40)));
 
     display: grid;
     grid-template-columns: var(--form-column) minmax(0, 1fr);
     gap: var(--spacing-40);
     min-height: 100dvh;
-    padding: var(--spacing-40);
+    padding: calc(var(--auth-page-inset) + env(safe-area-inset-top, 0px))
+        calc(var(--auth-page-inset) + env(safe-area-inset-right, 0px))
+        calc(var(--auth-page-inset) + env(safe-area-inset-bottom, 0px))
+        calc(var(--auth-page-inset) + env(safe-area-inset-left, 0px));
     background: var(--color-surface);
 }
 
@@ -124,7 +128,7 @@
 
 @media (max-width: 480px) {
     .auth-page {
-        padding: var(--spacing-24);
+        --auth-page-inset: var(--spacing-24);
     }
     .auth-brand {
         padding-bottom: 0;

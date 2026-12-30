@@ -5,15 +5,15 @@
     flex-shrink: 0;
     flex-direction: column;
     gap: var(--spacing-lg);
-    width: var(--side-rail-width);
-    padding-top: calc(var(--title-band-height) + var(--spacing-lg));
-    padding-right: 1px;
+    width: calc(var(--side-rail-width) + env(safe-area-inset-right, 0px));
+    padding-top: calc(var(--title-band-height) + var(--spacing-lg) + env(safe-area-inset-top, 0px));
+    padding-right: calc(1px + env(safe-area-inset-right, 0px));
     padding-bottom: calc(var(--plate-inset) + var(--spacing-lg));
 }
 
 /* When the mascot sits above the tabs, its slot already supplies the title band's height. */
 .rail[data-rail-mascot] {
-    padding-top: var(--titlebar-trailing-height);
+    padding-top: calc(var(--titlebar-trailing-height) + env(safe-area-inset-top, 0px));
 }
 
 .rail > button {

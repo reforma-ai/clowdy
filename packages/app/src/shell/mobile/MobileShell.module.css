@@ -50,7 +50,8 @@
     width: 100%;
     min-width: 0;
     /* The views, not the shell, keep off the edges of the screen, so what is drawn over a view reaches them. */
-    padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+        env(safe-area-inset-left, 0px);
     background-color: var(--color-surface);
 }
 

@@ -362,3 +362,22 @@ describe('MobileShell', () => {
         });
     });
 });
+
+it('keeps the phone shell above the visual viewport keyboard and releases its frame on close', async () => {
+    const viewport = Object.assign(new EventTarget(), { height: window.innerHeight - 300, offsetTop: 24 });
+    vi.stubGlobal('visualViewport', viewport);
+    // Remount to attach the viewport that this WebView provides at startup.
+    await act(async () => reactRoot.render(null));
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={store}>
+                <AppShell />
+            </RootStoreProvider>
+        )
+    );
+    const shell = container.querySelector<HTMLElement>('[data-mobile-shell]')!;
+    expect([shell.style.top, shell.style.height]).toEqual(['24px', `${window.innerHeight - 300}px`]);
+    Object.assign(viewport, { height: window.innerHeight, offsetTop: 0 });
+    await act(async () => viewport.dispatchEvent(new Event('resize')));
+    expect([shell.style.top, shell.style.height, shell.style.bottom]).toEqual(['', '', '']);
+});

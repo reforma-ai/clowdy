@@ -3,8 +3,8 @@
     display: flex;
     flex-shrink: 0;
     align-items: center;
-    height: var(--title-band-height);
-    padding-top: 1px;
+    height: calc(var(--title-band-height) + env(safe-area-inset-top, 0px));
+    padding-top: calc(1px + env(safe-area-inset-top, 0px));
 }
 
 .history {
@@ -41,4 +41,8 @@
     .end {
         display: none;
     }
+}
+
+.listIcon {
+    transform: scaleX(-1);
 }

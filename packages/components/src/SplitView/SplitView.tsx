@@ -67,10 +67,11 @@ export const SplitView = observer(function SplitView({
     className,
     onKeyDown,
 }: SplitViewProps) {
-    const compact = useCompactScreen();
+    const compactScreen = useCompactScreen();
     const panel = usePanelRef();
     const id = useId();
     const [boxRef, width] = useBoxWidth();
+    const compact = compactScreen || (width > 0 && width < mainMinWidth + sidebarMinWidth);
     // A group built in a box that has no width yet (a host that mounts the view in the same pass that sizes its column) lays itself out at that width, which squeezes the sidebar to
     // its narrowest and leaves it there once the box grows. So it is built when the box has a width, and stays built.
     const [sized, setSized] = useState(false);
@@ -120,25 +121,15 @@ export const SplitView = observer(function SplitView({
                 onKeyDown?.(event);
             }}
         >
-            {compact && (
-                <>
-                    <div className={cn(styles.column, styles.single)} inert={sidebarShown} data-column="main">
-                        {main(mainActions)}
-                    </div>
-                    <div className={cn(styles.column, styles.single)} inert={!sidebarShown} data-column="sidebar">
-                        {sidebar(sidebarActions)}
-                    </div>
-                </>
-            )}
-            {!compact && sized && (
+            {(compact || sized) && (
                 <>
                     <ResizablePanelGroup
                         orientation="horizontal"
-                        // Only the person's own drag is kept: a window that is resized, or a width the range had to correct, changes the layout too.
+                        disabled={compact}
+                        // Only the person's own drag is kept, never a temporary container constraint.
                         onLayoutChanged={(_layout, meta) => {
-                            if (!meta.isUserInteraction) return;
+                            if (compact || !meta.isUserInteraction) return;
 
-                            // After the layout has landed: a key press announces its change a step before the panel's size shows it.
                             requestAnimationFrame(() => {
                                 if (panel.current) onSidebarWidthChange?.(panel.current.getSize().inPixels);
                             });
@@ -146,19 +137,23 @@ export const SplitView = observer(function SplitView({
                     >
                         <ResizablePanel
                             id={`${id}-main`}
-                            className={styles.column}
-                            minSize={mainMinWidth}
+                            className={cn(styles.column, compact && styles.single)}
+                            minSize={compact ? 0 : mainMinWidth}
+                            inert={compact && sidebarShown}
+                            style={compact && sidebarShown ? { visibility: 'hidden' } : undefined}
                             data-column="main"
                         >
                             {main(mainActions)}
                         </ResizablePanel>
 
-                        {sidebarShown && (
+                        {(compact || sidebarShown) && (
                             <SidebarPanel
                                 panelRef={panel}
                                 width={sidebarWidth}
                                 minWidth={sidebarMinWidth}
                                 resizeLabel={resizeLabel}
+                                compact={compact}
+                                shown={sidebarShown}
                             >
                                 {sidebar(sidebarActions)}
                             </SidebarPanel>
@@ -224,12 +219,16 @@ function SidebarPanel({
     width,
     minWidth,
     resizeLabel,
+    compact,
+    shown,
     children,
 }: {
     panelRef: ReturnType<typeof usePanelRef>;
     width: number;
     minWidth: number;
     resizeLabel: string;
+    compact: boolean;
+    shown: boolean;
     children: ReactNode;
 }) {
     const [opened] = useState(width);
@@ -242,9 +241,11 @@ function SidebarPanel({
             <ResizablePanel
                 id={id}
                 panelRef={panelRef}
-                className={styles.column}
+                className={cn(styles.column, compact && styles.single)}
+                inert={compact && !shown}
+                style={compact && !shown ? { visibility: 'hidden' } : undefined}
                 defaultSize={opened}
-                minSize={minWidth}
+                minSize={compact ? 0 : minWidth}
                 groupResizeBehavior="preserve-pixel-size"
                 data-column="sidebar"
             >

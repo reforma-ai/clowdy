@@ -151,3 +151,10 @@
     opacity: 1;
     transition-delay: 0s;
 }
+
+@media (hover: none) {
+    .sizeButton {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}
