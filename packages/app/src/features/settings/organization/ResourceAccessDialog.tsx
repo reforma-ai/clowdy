@@ -252,9 +252,25 @@ export function ResourceAccessDialog(props: ResourceAccessDialogProps) {
                 )
             }
             actions={
-                <Button type="submit" color="contrast" isPending={pending}>
-                    {m.web_save_access()}
-                </Button>
+                <>
+                    {props.onDetach && (
+                        <ConfirmButton
+                            variant="filling"
+                            color="danger"
+                            confirmVariant="filled"
+                            confirmColor="danger"
+                            confirmLabel={m.web_confirm_removal()}
+                            className={styles.remove}
+                            isDisabled={pending}
+                            onConfirm={() => run(props.onDetach!)}
+                        >
+                            {m.resource_access_detach()}
+                        </ConfirmButton>
+                    )}
+                    <Button type="submit" color="contrast" isPending={pending}>
+                        {m.web_save_access()}
+                    </Button>
+                </>
             }
         >
             <ResourceAccessFields
@@ -267,24 +283,6 @@ export function ResourceAccessDialog(props: ResourceAccessDialogProps) {
                 hideOwnerMode={props.hideOwnerMode}
                 isDisabled={pending}
             />
-            {props.onDetach && (
-                <div className={styles.removal}>
-                    <Text variant="sm" color="secondary" className={styles.removalText}>
-                        {m.resource_access_detach_note()}
-                    </Text>
-                    <ConfirmButton
-                        variant="bordered"
-                        size="sm"
-                        confirmVariant="filled"
-                        confirmColor="danger"
-                        confirmLabel={m.web_confirm_removal()}
-                        isDisabled={pending}
-                        onConfirm={() => run(props.onDetach!)}
-                    >
-                        {m.resource_access_detach()}
-                    </ConfirmButton>
-                </div>
-            )}
             {error && (
                 <Text variant="sm" color="danger" role="alert">
                     {error}

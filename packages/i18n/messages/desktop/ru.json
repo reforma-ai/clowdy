@@ -4706,7 +4706,6 @@
     "resource_access_no_members": "В этой организации нет активных участников",
     "resource_access_load_failed": "Не удалось загрузить участников организации",
     "resource_access_detach": "Убрать из организации",
-    "resource_access_detach_note": "Убирает этот ресурс из организации",
     "resource_access_selected_count": "Выбрано: {count}",
     "org_devices_title": "Устройства",
     "org_devices_empty": "К этой организации не подключены устройства",

@@ -4548,7 +4548,6 @@
     "resource_access_no_members": "Esta organización no tiene miembros activos",
     "resource_access_load_failed": "No se pudieron cargar los miembros de la organización",
     "resource_access_detach": "Quitar de la organización",
-    "resource_access_detach_note": "Quita este recurso de la organización",
     "resource_access_selected_count": "{count} seleccionados",
     "org_devices_title": "Dispositivos",
     "org_devices_empty": "No hay dispositivos vinculados a esta organización",

@@ -4545,7 +4545,6 @@
     "resource_access_no_members": "This organization has no active members",
     "resource_access_load_failed": "Couldn't load organization members",
     "resource_access_detach": "Remove from organization",
-    "resource_access_detach_note": "Removes this resource from the organization",
     "resource_access_selected_count": "{count} selected",
     "org_devices_title": "Devices",
     "org_devices_empty": "No devices attached to this organization",
