@@ -4,11 +4,13 @@ import { MermaidDiagram } from '@clowdy/components/MermaidDiagram';
 import { Show } from '@clowdy/components/Show';
 import * as m from '@clowdy/i18n/messages';
 import { getLanguageFromPath } from '@clowdy/lib';
+import { use } from 'react';
 
 import { ClipboardChip } from '../ClipboardChip';
 import { chipLabelFromPath } from '../chipPath';
-import { parseCodeFenceInfo } from '../codeCitation';
+import { isRunnableFence, isSameCode, parseCodeFenceInfo } from '../codeCitation';
 import { FileChip } from '../FileChip';
+import { RunCommandButton, RunnableCommandsContext } from '../RunCommandButton';
 import { sanitizeStreamdownProps } from '../sanitizeStreamdownProps';
 
 import type { HTMLAttributes, ReactNode } from 'react';
@@ -19,17 +21,30 @@ type StreamdownCodeProps = Omit<ExtraProps, keyof ExtraProps> &
         className?: string;
         children?: ReactNode;
         onScroll?: unknown;
+        /** What stands after the language in the opening fence. */
+        metastring?: string;
     };
 
-/** Fenced code: a block with a language is highlighted as it is; one that names a file (` ```src/a.ts ` or ` ```12:20:src/a.ts `) gets the file's chip over it and its line numbers. */
+/** Fenced code: a block with a language is highlighted as it is; one that names a file (` ```src/a.ts ` or ` ```12:20:src/a.ts `) gets the file's chip over it and its line numbers; a command the agent marked (` ```bash run `) can be run. */
 export function StreamdownCodeBlock(props: ExtraProps) {
-    const { className, children, onScroll: _onScroll, ...rest } = sanitizeStreamdownProps(props) as StreamdownCodeProps;
+    const {
+        className,
+        children,
+        metastring,
+        onScroll: _onScroll,
+        ...rest
+    } = sanitizeStreamdownProps(props) as StreamdownCodeProps;
+    const { allowed, unclosed } = use(RunnableCommandsContext);
     const parsed = parseCodeFenceInfo(className);
     // Markdown adds a line feed to fenced code. Keep the snippet's original whitespace for copying.
     const code = (children?.toString() ?? '').replace(/\n$/, '');
     const file = parsed.kind === 'file' ? parsed : undefined;
     const language = file ? getLanguageFromPath(file.path) : parsed.kind === 'language' ? parsed.language : 'text';
     const lines = file?.startLine != null && file.endLine != null ? `${file.startLine}-${file.endLine}` : undefined;
+
+    // Half a command must not run: the rest is still arriving, or never came.
+    const isWhole = unclosed === undefined || !isSameCode(unclosed, code);
+    const isRunnable = allowed && isWhole && !file && code.trim() !== '' && isRunnableFence(language, metastring);
 
     if (language === 'mermaid' && !file) {
         return (
@@ -73,6 +88,7 @@ export function StreamdownCodeBlock(props: ExtraProps) {
                 startingLineNumber={file?.startLine}
                 {...rest}
             />
+            {isRunnable && <RunCommandButton command={code} />}
             {code !== '' && (
                 <CopyButton
                     data-code-copy

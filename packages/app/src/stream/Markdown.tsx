@@ -1,14 +1,16 @@
 import { Card } from '@clowdy/components/Card';
 import { cn } from '@clowdy/lib';
-import { useRef } from 'react';
+import { useMemo, useRef } from 'react';
 import { type AnimateOptions, Streamdown } from 'streamdown';
 
 import { recapPreference } from '../features/chats/recapPreference';
 import styles from './Markdown.module.css';
 import { useCopyMessageSelection } from './markdown/ClipboardChip';
+import { unclosedFence } from './markdown/codeCitation';
 import { TableBreakoutContext } from './markdown/components/Table';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
 import { separateOrderedLists } from './markdown/orderedListBreaks';
+import { RunnableCommandsContext } from './markdown/RunCommandButton';
 import { extractRecap } from './markdown/recap';
 import { useStreamingContainment } from './useStreamingContainment';
 import './markdown/markdown.css';
@@ -26,6 +28,8 @@ export interface MarkdownProps {
     allowRecap?: boolean;
     /** Allow top-level tables to break out beyond the surrounding reading column width. */
     breakoutTables?: boolean;
+    /** The chat's agent wrote it: a command it marked as runnable gets a button that runs it in the terminal. */
+    runnableCommands?: boolean;
 }
 
 /** A message's text as Markdown, rendered into elements (never injected as HTML) by Streamdown, tuned for streaming. */
@@ -35,38 +39,45 @@ export function Markdown({
     fromPerson = false,
     allowRecap = false,
     breakoutTables = false,
+    runnableCommands = false,
 }: MarkdownProps) {
     const content = useRef<HTMLDivElement>(null);
     useCopyMessageSelection(content);
     useStreamingContainment(content, streaming && !fromPerson);
+    const runnable = useMemo(
+        () => (runnableCommands && !fromPerson ? { allowed: true, unclosed: unclosedFence(text) } : { allowed: false }),
+        [text, runnableCommands, fromPerson]
+    );
     const recap = allowRecap && !fromPerson ? extractRecap(text, streaming) : undefined;
     const showRecap = Boolean(recap?.recap.trim() && recapPreference.enabled);
     const bodyText = recap ? (showRecap ? recap.body : [recap.body, recap.after].filter(Boolean).join('\n\n')) : text;
 
     return (
-        <div ref={content} className={cn(styles.text, fromPerson && styles.person)}>
-            {bodyText !== '' && (
-                <MarkdownText
-                    text={bodyText}
-                    streaming={streaming && (!recap || (!showRecap && !recap.open))}
-                    fromPerson={fromPerson}
-                    breakoutTables={breakoutTables}
-                />
-            )}
-            {showRecap && recap && (
-                <Card variant="filled" paddingX="lg" paddingY="md" className={styles.recap} data-message-recap="">
-                    <MarkdownText text={recap.recap} streaming={recap.open} />
-                </Card>
-            )}
-            {showRecap && recap?.after && (
-                <MarkdownText
-                    text={recap.after}
-                    streaming={streaming && !recap.open}
-                    fromPerson={fromPerson}
-                    breakoutTables={breakoutTables}
-                />
-            )}
-        </div>
+        <RunnableCommandsContext value={runnable}>
+            <div ref={content} className={cn(styles.text, fromPerson && styles.person)}>
+                {bodyText !== '' && (
+                    <MarkdownText
+                        text={bodyText}
+                        streaming={streaming && (!recap || (!showRecap && !recap.open))}
+                        fromPerson={fromPerson}
+                        breakoutTables={breakoutTables}
+                    />
+                )}
+                {showRecap && recap && (
+                    <Card variant="filled" paddingX="lg" paddingY="md" className={styles.recap} data-message-recap="">
+                        <MarkdownText text={recap.recap} streaming={recap.open} />
+                    </Card>
+                )}
+                {showRecap && recap?.after && (
+                    <MarkdownText
+                        text={recap.after}
+                        streaming={streaming && !recap.open}
+                        fromPerson={fromPerson}
+                        breakoutTables={breakoutTables}
+                    />
+                )}
+            </div>
+        </RunnableCommandsContext>
     );
 }
 

@@ -73,6 +73,7 @@ export function AssistantMessage({
                     text={displayText(text, streaming)}
                     streaming={streaming}
                     allowRecap
+                    runnableCommands
                     breakoutTables={breakoutTables}
                 />
             )}

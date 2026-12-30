@@ -5,6 +5,7 @@ import { isPlaceReady, type Place } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from './useTerminalsStore';
 
 import type { ProjectId } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
 import type { RootStore } from '../../stores';
 
 /**
@@ -61,4 +62,45 @@ export async function openInTerminal(
     root.projectUi(projectId).openSidePanelTab('terminal');
 
     return true;
+}
+
+/**
+ * Runs a command an agent wrote in the Terminal tab of the place, and shows the tab with its shell chosen. The shell stays open, and the next command runs in it once it is free
+ * (`TerminalsStore.runCommand`). The command still runs when the person has gone elsewhere meanwhile, without the panel following. A toast says so when it could not be run.
+ */
+export async function runInTerminal(
+    root: RootStore,
+    projectId: ProjectId,
+    place: Place,
+    command: string,
+    transport: Transport
+): Promise<boolean> {
+    const ui = root.projectUi(projectId);
+    const version = ui.beginSidePanelNavigation();
+    const navigation = ui.navigationVersion;
+    const store = terminalsStoreOf(transport);
+    const ready = isPlaceReady(place);
+    const sent =
+        ready &&
+        (await store.runCommand(projectId, place.folder.id, place.workspace?.id, command, () => {
+            if (ui.sidePanelPlaceVersion !== version || ui.navigationVersion !== navigation) return;
+
+            ui.setSidePanelPlace(place, root.daemonIdForTransport(transport));
+            ui.openSidePanelTab('terminal');
+        }));
+
+    if (!sent) {
+        const { error } = store;
+
+        toast.error({
+            get title() {
+                return m.desktop_workspace_couldn_t_run_the_command();
+            },
+            get message() {
+                return ready ? error || undefined : m.desktop_workspace_the_worktree_is_not_made_yet();
+            },
+        });
+    }
+
+    return sent;
 }

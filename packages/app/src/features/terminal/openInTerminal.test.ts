@@ -11,7 +11,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
 import { RootStore } from '../../stores';
-import { openInTerminal } from './openInTerminal';
+import { openInTerminal, runInTerminal } from './openInTerminal';
 import { terminalsStoreOf } from './useTerminalsStore';
 
 import type { Place } from '../sidePanel/currentPlace';
@@ -139,6 +139,100 @@ describe('opening a worktree in the Terminal tab', () => {
             message: 'The worktree is not made yet',
         });
         expect(terminalsStoreOf(store.transport).sessions).toEqual([]);
+        expect(ui().sidePanelOpen).toBe(false);
+    });
+});
+
+describe('running a command in the Terminal tab', () => {
+    const screenOf = async (id: string) => {
+        let screen = '';
+
+        store.transport
+            .openTerminal(id, {
+                onScreen: message => {
+                    screen = message.screen;
+                },
+                onOutput: vi.fn(),
+                onExit: vi.fn(),
+                onStatus: vi.fn(),
+                onGone: vi.fn(),
+            })
+            .close();
+
+        return screen;
+    };
+
+    it('shows the tab with a new shell, runs the command in it, and runs the next one in the same shell', async () => {
+        expect(await runInTerminal(store, FIXTURE_PROJECT_ID, PLACE, 'gh auth login', store.transport)).toBe(true);
+        expect(ui().sidePanelOpen).toBe(true);
+        expect(ui().sidePanelTab).toBe('terminal');
+        expect(shells()).toHaveLength(1);
+
+        expect(await runInTerminal(store, FIXTURE_PROJECT_ID, PLACE, 'git push', store.transport)).toBe(true);
+        expect(shells()).toHaveLength(1);
+
+        const screen = await screenOf(shells()[0]!.id);
+
+        expect(screen).toContain('fixture: gh auth login: command not found');
+        expect(screen).toContain('fixture: git push: command not found');
+        expect(toasts.error).not.toHaveBeenCalled();
+    });
+
+    it('leaves the shells the person opened alone, and one that still runs a command', async () => {
+        await openInTerminal(store, FIXTURE_PROJECT_ID, PLACE, '');
+        await runInTerminal(store, FIXTURE_PROJECT_ID, PLACE, 'bun run dev', store.transport);
+        expect(shells()).toHaveLength(2);
+
+        const list = store.transport.listTerminals.bind(store.transport);
+        const busy = shells()[1]!.id;
+
+        vi.spyOn(store.transport, 'listTerminals').mockImplementation(async projectId =>
+            (await list(projectId)).map(info => (info.id === busy ? { ...info, busy: true } : info))
+        );
+        await runInTerminal(store, FIXTURE_PROJECT_ID, PLACE, 'git status', store.transport);
+
+        expect(shells()).toHaveLength(3);
+        expect(await screenOf(busy)).not.toContain('git status');
+    });
+
+    it('gives the command a new shell when the one it chose turns out to run something', async () => {
+        await runInTerminal(store, FIXTURE_PROJECT_ID, PLACE, 'python3', store.transport);
+
+        const open = store.transport.openTerminal.bind(store.transport);
+        const busy = shells()[0]!.id;
+
+        vi.spyOn(store.transport, 'openTerminal').mockImplementation((id, handlers) =>
+            open(id, {
+                ...handlers,
+                onScreen: screen => handlers.onScreen(id === busy ? { ...screen, busy: true } : screen),
+            })
+        );
+
+        expect(await runInTerminal(store, FIXTURE_PROJECT_ID, PLACE, 'git status', store.transport)).toBe(true);
+        expect(shells()).toHaveLength(2);
+        expect(await screenOf(busy)).not.toContain('git status');
+        expect(await screenOf(shells()[1]!.id)).toContain('fixture: git status');
+    });
+
+    it('gives two commands started at once a shell each', async () => {
+        await Promise.all([
+            runInTerminal(store, FIXTURE_PROJECT_ID, PLACE, 'one', store.transport),
+            runInTerminal(store, FIXTURE_PROJECT_ID, PLACE, 'two', store.transport),
+        ]);
+
+        expect(shells()).toHaveLength(2);
+    });
+
+    it('says why in a toast, with the panel as it was, when there is no shell to run it in', async () => {
+        vi.spyOn(store.transport, 'createTerminal').mockRejectedValue(
+            new TransportError('This machine already runs 16 terminals', 409)
+        );
+
+        expect(await runInTerminal(store, FIXTURE_PROJECT_ID, PLACE, 'ls', store.transport)).toBe(false);
+        expect(toasts.error).toHaveBeenCalledWith({
+            title: 'Couldn’t run the command',
+            message: 'This machine already runs 16 terminals',
+        });
         expect(ui().sidePanelOpen).toBe(false);
     });
 });
