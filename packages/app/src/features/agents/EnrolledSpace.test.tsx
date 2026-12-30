@@ -18,9 +18,10 @@ import { overrideTransport } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
 import { PlaceTransportProvider, useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { DeviceStatusToast } from '../../shell/DeviceStatusToast';
-import { deviceStatusText } from '../../shell/deviceStatusText.testing';
+import { deviceStatusBecomes, deviceStatusText } from '../../shell/deviceStatusText.testing';
 import { Shell } from '../../shell/Shell';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
+import { BANNER_DELAY_MS } from '../../stores/RootStore';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
 import { newChatDraftKey } from '../chats/composerDrafts';
@@ -1156,7 +1157,7 @@ describe('Enrolled machines in one Space', () => {
             await renderList();
             expect(deviceStatusText()).toBeUndefined();
             act(() => {
-                vi.advanceTimersByTime(3000);
+                vi.advanceTimersByTime(BANNER_DELAY_MS);
             });
             expect(deviceStatusText()).toBe(m.desktop_reconnecting_name({ name: 'Build box' }));
         } finally {
@@ -2287,7 +2288,7 @@ describe('Enrolled machines in one Space', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Build box' }));
+        await deviceStatusBecomes(m.desktop_syncing_name({ name: 'Build box' }));
         expect(
             container.querySelector(`[contenteditable="true"][aria-label="${m.desktop_conversation_message()}"]`)
         ).not.toBeNull();
@@ -2301,7 +2302,7 @@ describe('Enrolled machines in one Space', () => {
                 </RootStoreProvider>
             );
         });
-        expect(deviceStatusText()).toBeUndefined();
+        await deviceStatusBecomes(undefined);
         expect(container.querySelector('[data-device-section="enrolled:team:machine_build"]')).toBeNull();
         expect(root.selectedProjectId).toBe(FIXTURE_PROJECT_ID);
         expect(root.spaceMachineChoices(FIXTURE_PROJECT_ID).map(choice => choice.daemonId)).toEqual(['local']);

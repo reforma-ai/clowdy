@@ -53,6 +53,7 @@ const CHAT_COMMANDS = new Set([
     'output-add',
     'output-remove',
     'output-list',
+    'share-image',
     'ci-follow',
     'ci-unfollow',
 ]);

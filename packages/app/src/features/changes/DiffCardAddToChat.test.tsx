@@ -18,6 +18,8 @@ import ChangesTab from './ChangesTab';
 import { changesSidebarLayout } from './sidebarLayout';
 import { sourceControlPreferences } from './sourceControlPreferences';
 
+import type { QuoteReference } from '@clowdy/protocol';
+
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
 /**
@@ -162,8 +164,14 @@ describe('Add to chat over a diff card', () => {
     });
 
     it("quotes the words selected in a card with the file's path and their lines of the new text", async () => {
-        const quoted: string[] = [];
-        const unregister = registerComposer(text => quoted.push(text));
+        const quoted: QuoteReference[] = [];
+        const unregister = registerComposer(
+            () => undefined,
+            undefined,
+            undefined,
+            undefined,
+            quote => quoted.push(quote) > 0
+        );
 
         await draw();
 
@@ -176,7 +184,9 @@ describe('Add to chat over a diff card', () => {
 
         await act(async () => button('src/booking/price.ts')!.click());
 
-        expect(quoted).toEqual([`\`src/booking/price.ts:1-2\`\n\`\`\`ts\n${lines[0]}\n${lines[1]}\n\`\`\``]);
+        expect(quoted).toMatchObject([
+            { kind: 'file', path: 'src/booking/price.ts', from: 1, to: 2, text: `${lines[0]}\n${lines[1]}` },
+        ]);
         expect(editor.state.selection.main.empty).toBe(true);
 
         unregister();

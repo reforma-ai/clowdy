@@ -181,6 +181,12 @@ async function fullSpace(f: Fixture, name: string) {
             [task.id, space.id, machine.machine.id, f.user.id, `old-${name}`]
         );
         await tx.execute('INSERT INTO space_icons ("spaceId",icon,"updatedAt") VALUES ($1,$2,1)', [space.id, '{}']);
+        await tx.execute(
+            `INSERT INTO organization_mcp_servers
+             (id,"teamId","spaceId","scopeKey",name,"nameLower",transport,"createdByUserId","createdAt","updatedAt")
+             VALUES ($1,$2,$3,$3,'Docs','docs','http',$4,1,1)`,
+            [`mcp-${name}`, team.id, space.id, f.user.id]
+        );
         await tx.execute('INSERT INTO machine_grants ("machineId","spaceId") VALUES ($1,$2)', [
             machine.machine.id,
             space.id,
