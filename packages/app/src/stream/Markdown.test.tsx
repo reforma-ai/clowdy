@@ -68,6 +68,22 @@ describe('Markdown', () => {
             expect(out).toContain('data-streamdown="code-block"');
             expect(out).not.toContain('data-streamdown="widget"');
         });
+
+        it('opens a live HTML preview in a clowdy-preview fence for assistant answers only', () => {
+            const mockup = '<div><h1>Mockup</h1></div>';
+            const out = reply(`Look\n\n\`\`\`clowdy-preview\n${mockup}\n\`\`\``);
+
+            expect(out).toMatch(/Look.*data-streamdown="preview"/s);
+            expect(out).not.toContain('data-streamdown="code-block"');
+
+            const userOut = html(`\`\`\`clowdy-preview\n${mockup}\n\`\`\``, {}, { fromPerson: true });
+            expect(userOut).toContain('data-streamdown="code-block"');
+            expect(userOut).not.toContain('data-streamdown="preview"');
+
+            const htmlSample = reply(`\`\`\`html\n${mockup}\n\`\`\``);
+            expect(htmlSample).toContain('data-streamdown="code-block"');
+            expect(htmlSample).not.toContain('data-streamdown="preview"');
+        });
     });
 
     describe('agent recaps', () => {
@@ -251,6 +267,22 @@ describe('Markdown', () => {
 
         expect(out).toContain('src="data:image/png;base64,iVBORw0KGgo="');
         expect(out).not.toContain('javascript:');
+    });
+
+    it('preserves local workspace, temp, and file:// image paths for the image loader without enabling https or UNC images', () => {
+        const imagePathBlob = async () => new Blob(['png'], { type: 'image/png' });
+        const out = html(
+            '![Rel](./docs/arch.png) ![Abs](/tmp/shot.png) ![File](file:///tmp/flow.svg) ![Win](C:\\Users\\me\\shot.png) ![Unc](file://attacker/share/x.png) ![Web](https://evil.example/p.png)',
+            { imagePathBlob }
+        );
+
+        expect(out).toContain('data-image-path="./docs/arch.png"');
+        expect(out).toContain('data-image-path="/tmp/shot.png"');
+        expect(out).toContain('data-image-path="/tmp/flow.svg"');
+        expect(out).toContain('data-image-path="C:\\Users\\me\\shot.png"');
+        expect(out).not.toContain('data-image-path="//attacker/share/x.png"');
+        expect(out).not.toContain('data-image-path="https://evil.example/p.png"');
+        expect(out).not.toContain('[blocked]');
     });
 
     it('keeps the formatting HTML of an agent as elements', () => {

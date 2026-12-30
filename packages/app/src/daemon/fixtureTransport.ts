@@ -2880,6 +2880,17 @@ export class FixtureTransport implements Transport {
         return entry ? { path: resolved, kind: entry.kind, relative } : { path: resolved, kind: null, relative: null };
     }
 
+    async getImageAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
+        const resolved = await this.resolvePath(projectId, place, path);
+        if (resolved.kind !== 'file' || resolved.relative === null) throw new TransportError('Image not found', 404);
+        const file = await this.fileSystem(projectId, place.folderId, place.workspaceId).read(
+            resolved.relative,
+            signal
+        );
+        if (file.kind === 'binary') return file.blob;
+        return new Blob([file.text], { type: /\.svg$/i.test(resolved.relative) ? 'image/svg+xml' : 'text/plain' });
+    }
+
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {
         const project = this.#project(projectId);
         const folder = project.folders.find(candidate => candidate.id === folderId);

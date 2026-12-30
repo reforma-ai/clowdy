@@ -11,6 +11,39 @@ import type { ToolImageData, ToolImageMime } from '@clowdy/protocol';
 import type { ToolImageSource } from './db/toolImages';
 
 const IMAGE_NAME = /\.(?:png|jpe?g|webp|gif)$/i;
+const SVG_NAME = /\.svg$/i;
+
+export type SafeImageMime = ToolImageMime | 'image/svg+xml';
+
+function isSvgPayload(bytes: Buffer): boolean {
+    const text = bytes.toString('utf8');
+    let i = text.startsWith('\uFEFF') ? 1 : 0;
+
+    while (i < text.length) {
+        while (i < text.length && /\s/.test(text[i]!)) i++;
+        if (text.startsWith('<!--', i)) {
+            const end = text.indexOf('-->', i + 4);
+            if (end < 0) return false;
+            i = end + 3;
+            continue;
+        }
+        if (text.startsWith('<?', i)) {
+            const end = text.indexOf('?>', i + 2);
+            if (end < 0) return false;
+            i = end + 2;
+            continue;
+        }
+        if (text.slice(i, i + 9).toLowerCase() === '<!doctype') {
+            const end = text.indexOf('>', i + 9);
+            if (end < 0) return false;
+            i = end + 1;
+            continue;
+        }
+        break;
+    }
+
+    return /^<svg(?=[\s/>])/i.test(text.slice(i, i + 5));
+}
 
 /** Names of the tools that generate images, as the app draws them (`isImageGenerationTool` in `packages/app/src/stream/toolView.ts`): the agents' own, and `image_generation` for the rest. */
 export const isImageGenerationTool = (name: string): boolean =>
@@ -59,7 +92,7 @@ export function hasImagePayload(bytes: Buffer, mime: ToolImageMime): boolean {
  * Reads an image from a path that is not to be trusted (a program reported it, or a model wrote it). It has to be a regular file that really lies below the folder `root`, of at most
  * `MAX_TOOL_IMAGE_BYTES`, whose bytes are an image; anything else is `undefined`.
  */
-async function readImageBytes(path: string, root: string) {
+async function readImageBytes(path: string, root: string, options?: { allowSvg?: boolean }) {
     let handle: Awaited<ReturnType<typeof open>> | undefined;
 
     try {
@@ -87,9 +120,24 @@ async function readImageBytes(path: string, root: string) {
         const data = buffer.subarray(0, offset);
         const mimeType = imageMimeOf(data);
 
-        if (!mimeType || !safeImageDimensions(data, mimeType)) return undefined;
+        if (mimeType) {
+            if (!safeImageDimensions(data, mimeType)) return undefined;
+            return {
+                mimeType: mimeType as SafeImageMime,
+                data,
+                identity: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`,
+            };
+        }
 
-        return { mimeType, data, identity: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}` };
+        if (options?.allowSvg && SVG_NAME.test(real) && isSvgPayload(data)) {
+            return {
+                mimeType: 'image/svg+xml' as const,
+                data,
+                identity: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`,
+            };
+        }
+
+        return undefined;
     } catch {
         return undefined;
     } finally {
@@ -99,7 +147,18 @@ async function readImageBytes(path: string, root: string) {
 
 export async function readImageFile(path: string, root: string): Promise<ToolImageData | undefined> {
     const image = await readImageBytes(path, root);
-    return image && { mimeType: image.mimeType, data: image.data.toString('base64') };
+    return image && image.mimeType !== 'image/svg+xml'
+        ? { mimeType: image.mimeType, data: image.data.toString('base64') }
+        : undefined;
+}
+
+/** Reads a raster or SVG image confined to `root`, for safe Markdown image display. */
+export async function readSafeImage(
+    path: string,
+    root: string
+): Promise<{ mimeType: SafeImageMime; data: Buffer } | undefined> {
+    const image = await readImageBytes(path, root, { allowSvg: true });
+    return image && { mimeType: image.mimeType, data: image.data };
 }
 
 /** Serve only the exact image the agent had access to when it shared this path. */
@@ -110,9 +169,10 @@ export async function readImageSource({
     identity,
 }: Omit<ToolImageSource, 'identity'> & { identity?: string }) {
     const image = await readImageBytes(path, root);
-    if (!image || (identity !== undefined && image.identity !== identity)) return undefined;
+    if (!image || image.mimeType === 'image/svg+xml' || (identity !== undefined && image.identity !== identity))
+        return undefined;
     if (createHash('sha256').update(image.data).digest('hex') !== digest) return undefined;
-    return image;
+    return image as { mimeType: ToolImageMime; data: Buffer; identity: string };
 }
 
 /** The image files directly in `folder`, oldest first. Links are not files here. A folder that is not there has none. */

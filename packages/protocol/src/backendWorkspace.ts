@@ -77,7 +77,7 @@ const placePath = (value: string) =>
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
 const text = (max: number) => (value: string) => value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
 function absolutePath(value: string): boolean {
-    if (value.length > 4096 || !text(4096)(value)) return false;
+    if (value.length > 4096 || !text(4096)(value) || /^[/\\]{2}/.test(value)) return false;
     const rest = /^[A-Za-z]:[\\/]/.test(value) ? value.slice(3) : value.startsWith('/') ? value.slice(1) : null;
     return rest !== null && rest.split(/[\\/]/).every(segment => segment !== '.' && segment !== '..');
 }
@@ -546,6 +546,13 @@ const OPERATION_SPECS = [
         method: 'GET',
         path: `${P}/path/resolve`,
         query: { ...at, path: placePath },
+        required: ['folderId', 'path'],
+    }),
+    defineOp({
+        operation: 'path-image',
+        method: 'GET',
+        path: `${P}/path/image`,
+        query: { ...at, path: value => placePath(value) || absolutePath(value) },
         required: ['folderId', 'path'],
     }),
 

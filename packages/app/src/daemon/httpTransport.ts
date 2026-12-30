@@ -1628,6 +1628,15 @@ export class HttpTransport implements Transport {
         );
     }
 
+    async getImageAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
+        const route = `/v1/projects/${encodeURIComponent(projectId)}/path/image?${placeQuery(place, { path })}`;
+        const response = await this.#fetch(this.#base + route, { headers: this.#headers, ...(signal && { signal }) });
+
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
+
+        return await this.#body(response).blob();
+    }
+
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {
         const files = new HttpFileSystem({
             rpc: (method, path, body, signal) =>

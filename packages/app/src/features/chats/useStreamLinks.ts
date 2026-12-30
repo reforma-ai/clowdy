@@ -15,6 +15,16 @@ import type { StreamLinks } from '../../stream/StreamLinks';
 /** The links of a conversation: every one is there, since the page that holds them opens chats and reads files itself. */
 export type ConversationLinks = StreamLinks & Required<Pick<StreamLinks, 'attachmentBlob' | 'onOpenChat'>>;
 
+const IMAGE_EXT = /\.(png|jpe?g|gif|webp|svg)$/i;
+
+function imageMimeFromPath(path: string): string | undefined {
+    const ext = IMAGE_EXT.exec(path)?.[1]?.toLowerCase();
+    if (!ext) return undefined;
+    if (ext === 'jpg' || ext === 'jpeg') return 'image/jpeg';
+    if (ext === 'svg') return 'image/svg+xml';
+    return `image/${ext}`;
+}
+
 /**
  * What the text of a conversation may point at in the app, the same on every page that shows one: a task key in a message is a chip that opens the task (an archived
  * one is known to the window too, `ProjectState.taskOfKey`), a skill it asks for is a chip, a thread's card opens that thread and a sub-agent's card its page.
@@ -43,12 +53,38 @@ export function useStreamLinks(chat?: Chat): ConversationLinks {
         async (path: string, signal?: AbortSignal) => {
             if (!folderId) throw new Error('Image unavailable');
             const ref = { folderId, workspaceId };
-            const resolved = await transport.resolvePath(project.id, ref, pathForCheckout(path, cwd), signal);
-            if (resolved.kind !== 'file' || resolved.relative === null) throw new Error('Image unavailable');
-            const file = await transport
-                .fileSystem(project.id, ref.folderId, ref.workspaceId)
-                .read(resolved.relative, signal);
-            return file.kind === 'binary' ? file.blob : new Blob([file.text]);
+            const checkoutPath = pathForCheckout(path, cwd);
+            const readFromWorkspace = async () => {
+                const resolved = await transport.resolvePath(project.id, ref, checkoutPath, signal);
+                if (resolved.kind !== 'file' || resolved.relative === null) throw new Error('Image unavailable');
+                const file = await transport
+                    .fileSystem(project.id, ref.folderId, ref.workspaceId)
+                    .read(resolved.relative, signal);
+                if (file.kind === 'binary') {
+                    const mime = imageMimeFromPath(resolved.relative);
+                    return mime && (!file.blob.type || file.blob.type === 'application/octet-stream')
+                        ? new Blob([file.blob], { type: mime })
+                        : file.blob;
+                }
+                if (/\.svg$/i.test(resolved.relative)) {
+                    return new Blob([file.text], { type: 'image/svg+xml' });
+                }
+                return new Blob([file.text]);
+            };
+            const isOutside = /^(?:\/|[A-Za-z]:[\\/]|~(?:[\\/]|$))/.test(checkoutPath);
+            if (!isOutside) {
+                try {
+                    return await readFromWorkspace();
+                } catch {
+                    return transport.getImageAtPath(project.id, ref, checkoutPath, signal);
+                }
+            }
+            try {
+                return await transport.getImageAtPath(project.id, ref, checkoutPath, signal);
+            } catch {
+                // Older daemons lack `/path/image` but may still resolve a path inside the workspace.
+                return readFromWorkspace();
+            }
         },
         [transport, project.id, folderId, workspaceId, cwd]
     );
