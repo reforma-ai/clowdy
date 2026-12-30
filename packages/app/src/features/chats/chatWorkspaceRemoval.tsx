@@ -182,10 +182,9 @@ export interface ChatWorktreeRemovalMessageProps {
     text: string;
     choice: ChatWorkspaceRemovalChoice;
     project?: ProjectState;
-    offerMerge?: boolean;
 }
 
-const MergeBeforeArchive = observer(function MergeBeforeArchive({
+const WorktreeMergeOffer = observer(function WorktreeMergeOffer({
     root,
     chat,
     workspace,
@@ -243,14 +242,7 @@ const MergeBeforeArchive = observer(function MergeBeforeArchive({
  * - Obstacles (dirty, unmerged/unpushed, open PR, base branch, stranded HEAD): two switches, OFF by default, with dynamic warning Alerts.
  * - Blocked (or failed check): locked full-opacity Switch with handle lock icon and hover tooltip.
  */
-export function ChatWorktreeRemovalMessage({
-    root,
-    chat,
-    text,
-    choice,
-    project,
-    offerMerge,
-}: ChatWorktreeRemovalMessageProps) {
+export function ChatWorktreeRemovalMessage({ root, chat, text, choice, project }: ChatWorktreeRemovalMessageProps) {
     const asked = isLastActiveChatInManagedWorktree(root, chat, project);
     const [inspection, setInspection] = useState<InspectionState>(() =>
         asked ? { kind: 'loading' } : { kind: 'idle' }
@@ -379,13 +371,12 @@ export function ChatWorktreeRemovalMessage({
                 {text}
             </Text>
 
-            {offerMerge &&
-                hasObstacles &&
+            {hasObstacles &&
                 !answer?.missing &&
                 answer?.branchIntegrated === false &&
                 answer.branch &&
                 chat.workspace && (
-                    <MergeBeforeArchive root={root} chat={chat} workspace={chat.workspace} branch={answer.branch} />
+                    <WorktreeMergeOffer root={root} chat={chat} workspace={chat.workspace} branch={answer.branch} />
                 )}
 
             <Show when={inspection.kind === 'loading'}>

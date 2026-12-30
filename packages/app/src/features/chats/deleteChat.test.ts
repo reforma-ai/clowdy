@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
-import { act, createElement, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import * as m from '@clowdy/i18n/messages';
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createFixtureData, FIXTURE_WORKSPACE_CHAT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
@@ -16,8 +17,10 @@ import type { Chat, ChatWorkspaceRemoval } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-// `Modal` cannot load under the desktop's Vitest (decorators); the dialog is what `openConfirmModal` was given, drawn here by hand.
-vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
+vi.mock('@clowdy/components/modals', async importOriginal => ({
+    ...(await importOriginal<typeof import('@clowdy/components/modals')>()),
+    openConfirmModal: vi.fn(),
+}));
 // A refusal or warning is a toast, which has no host here.
 vi.mock('@clowdy/components/Toast', () => ({ toast: { error: vi.fn(), info: vi.fn(), warning: vi.fn() } }));
 
@@ -36,8 +39,7 @@ const COMBINED_LABEL = 'Also remove the worktree and its branch';
 const WORKTREE_ONLY_LABEL = 'Also remove the worktree';
 const BRANCH_LABEL = 'Also delete the branch';
 
-let container: HTMLDivElement;
-let view: Root;
+let container: HTMLElement;
 let transport: FixtureTransport;
 let store: RootStore;
 let workspaceChat: Chat;
@@ -59,10 +61,10 @@ const settle = () =>
     act(async () => {
         await new Promise(resolve => setTimeout(resolve, 0));
     });
-/** Draws what the confirmation holds, as the dialog would, and waits for the answer of the read. */
-async function show(message: ReactNode) {
-    await act(async () => view.render(message));
+/** Waits for the inspection in the visible confirmation. */
+async function show() {
     await settle();
+    container = Modal.visible.at(-1)!.overlay;
 }
 /** Presses Delete: what the dialog's button does. */
 const confirm = () => opened().onConfirm();
@@ -84,6 +86,10 @@ const safeAnswer = (overrides: Partial<ChatWorkspaceRemoval> = {}): ChatWorkspac
 
 beforeEach(async () => {
     vi.mocked(openConfirmModal).mockClear();
+    const modals = await vi.importActual<typeof import('@clowdy/components/modals')>('@clowdy/components/modals');
+    vi.mocked(openConfirmModal).mockImplementation((options, modalOptions) =>
+        modals.openConfirmModal(options, { ...modalOptions, animate: false })
+    );
     vi.mocked(toast.warning).mockClear();
 
     const data = withFixtureWorkspace(createFixtureData());
@@ -93,14 +99,12 @@ beforeEach(async () => {
     await store.load();
     await gitAutoSyncOf(transport).save(false);
     workspaceChat = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
-    container = document.createElement('div');
-    document.body.append(container);
-    view = createRoot(container);
 });
 
 afterEach(async () => {
-    await act(async () => view.unmount());
-    container.remove();
+    await act(async () => {
+        for (const modal of Modal.opened.reverse()) await modal.close(false);
+    });
     store.dispose();
     vi.restoreAllMocks();
 });
@@ -128,7 +132,7 @@ describe('deleteChat', () => {
 
         deleteChat(store, workspaceChat, false, 0);
         expect(openConfirmModal).toHaveBeenCalledTimes(1);
-        await show(opened().message);
+        await show();
 
         expect(container.textContent).toContain(COMBINED_LABEL);
         expect(switchByLabel(COMBINED_LABEL)!.checked).toBe(true);
@@ -139,6 +143,28 @@ describe('deleteChat', () => {
             removeWorkspace: true,
             workspaceRemoval: { deleteBranch: true },
         });
+    });
+
+    it('opens the merge picker from the delete confirmation and keeps the chat and its worktree', async () => {
+        const command = vi.spyOn(store, 'command');
+        const project = store.selectedProject!;
+        store.ui.forProject(project.id).openChat(workspaceChat.id);
+        deleteChat(store, workspaceChat, true, 0);
+        await show();
+
+        const merge = [...container.querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === m.desktop_git_merge_into_branch()
+        )!;
+        await act(async () => merge.click());
+        await settle();
+
+        const picker = Modal.visible
+            .at(-1)
+            ?.overlay.querySelector(`button[aria-label="${m.desktop_workspace_destination_branch()}"]`);
+        expect(Boolean(picker)).toBe(true);
+        expect(command).not.toHaveBeenCalled();
+        expect(project.chats.get(workspaceChat.id)?.workspace).toEqual(workspaceChat.workspace);
+        expect(store.ui.forProject(project.id).chatId).toBe(workspaceChat.id);
     });
 
     it('defaults one combined switch ON when safe, and sends plain delete when turned OFF', async () => {
@@ -152,7 +178,7 @@ describe('deleteChat', () => {
             destructive: true,
             errorIn: 'dialog',
         });
-        await show(opened().message);
+        await show();
 
         expect(container.textContent).toContain(deleteMessage(0));
         expect(switches()).toHaveLength(1);
@@ -178,7 +204,7 @@ describe('deleteChat', () => {
         vi.spyOn(transport, 'getChatWorkspaceRemoval').mockResolvedValue(safeAnswer({ hasOriginBranch: true }));
 
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
+        await show();
         await confirm();
 
         expect(command).toHaveBeenLastCalledWith({
@@ -209,7 +235,7 @@ describe('deleteChat', () => {
         });
 
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
+        await show();
 
         expect(switches()).toHaveLength(2);
         expect(switchByLabel(WORKTREE_ONLY_LABEL)!.checked).toBe(false);
@@ -273,7 +299,7 @@ describe('deleteChat', () => {
         });
 
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
+        await show();
 
         await act(async () => switchByLabel(BRANCH_LABEL)!.click());
         expect(switchByLabel(WORKTREE_ONLY_LABEL)!.checked).toBe(true);
@@ -306,7 +332,7 @@ describe('deleteChat', () => {
         });
 
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
+        await show();
 
         const lockedBranch = container.querySelector('[data-locked="true"]');
         expect(lockedBranch).not.toBeNull();
@@ -333,7 +359,7 @@ describe('deleteChat', () => {
             blockedReason: 'The worktree is locked',
         });
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
+        await show();
 
         expect(container.querySelector('[data-locked="true"]')).not.toBeNull();
         await confirm();
@@ -341,7 +367,7 @@ describe('deleteChat', () => {
 
         vi.spyOn(transport, 'getChatWorkspaceRemoval').mockRejectedValue(new TransportError('git did not answer', 503));
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
+        await show();
 
         expect(container.querySelector('[data-locked="true"]')).not.toBeNull();
         await confirm();
@@ -353,7 +379,7 @@ describe('deleteChat', () => {
         vi.spyOn(transport, 'getChatWorkspaceRemoval').mockResolvedValue(safeAnswer());
 
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
+        await show();
         await confirm();
 
         expect(toast.warning).toHaveBeenCalledWith({
@@ -371,7 +397,7 @@ describe('deleteChat', () => {
         });
 
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
+        await show();
         expect(switchByLabel(COMBINED_LABEL)!.checked).toBe(true);
 
         await confirm();
@@ -387,12 +413,12 @@ describe('deleteChat', () => {
         const plain = store.selectedProject!.chats.get('c-4')!;
 
         deleteChat(store, plain, true, 0);
-        await show(opened().message);
+        await show();
         expect(plain.workspace).toBeUndefined();
 
         const external: Chat = { ...workspaceChat, workspace: { ...workspaceChat.workspace!, managed: false } };
         deleteChat(store, external, true, 0);
-        await show(opened().message);
+        await show();
 
         expect(read).not.toHaveBeenCalled();
         expect(switches()).toHaveLength(0);
@@ -406,7 +432,7 @@ describe('deleteChat', () => {
             error: { code: 'conflict', message: 'The worktree has changes that are not committed' },
         });
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
+        await show();
 
         await expect(confirm()).rejects.toThrow('The worktree has changes that are not committed');
         expect(switchByLabel(COMBINED_LABEL)!.checked).toBe(true);
@@ -417,11 +443,12 @@ describe('deleteChat', () => {
 
         vi.spyOn(transport, 'getChatWorkspaceRemoval').mockReturnValue(new Promise(resolve => (answer = resolve)));
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
-        await act(async () => view.render(createElement('div')));
+        await show();
+        await act(async () => Modal.visible.at(-1)!.close(false));
         await act(async () => answer({ removable: true, eligible: true, safe: true }));
 
-        expect(switches()).toHaveLength(0);
+        expect(container.isConnected).toBe(false);
+        expect(switchByLabel(COMBINED_LABEL)).toBeNull();
     });
 
     it('pins expectedBranch when branchCommit is present and keeps user toggle changes even if autoSync resolves late to false', async () => {
@@ -433,7 +460,7 @@ describe('deleteChat', () => {
         vi.spyOn(transport, 'getChatWorkspaceRemoval').mockResolvedValue(safeAnswer({ branchCommit: commit }));
 
         deleteChat(store, workspaceChat, true, 0);
-        await show(opened().message);
+        await show();
 
         // User turns the safe switch OFF before autoSync finishes resolving.
         await act(async () => switchByLabel(COMBINED_LABEL)!.click());
