@@ -21,9 +21,8 @@ function movesInside(target: EventTarget | null): boolean {
 }
 
 /**
- * Slides between the views with two fingers, since one finger already replies to a message, switches the space and scrolls wide content. One finger does what is left of that:
- * to the right from the left half of the chat it opens the list, and to the left over the chat beside the list it closes it. The track follows the fingers and the view changes
- * when they let go; the stylesheet moves it the rest of the way. The shade over the chat darkens as far as the list is out. Returns whether the fingers hold the track now.
+ * Slides between the views with two fingers. From the chat, one finger can open the list from the left half or the tools from the right half, and close the list over the chat
+ * beside it. The track follows the fingers and changes views on release. The shade over the chat darkens as far as the list is out. Returns whether the fingers hold the track now.
  */
 export function useViewSwipe(
     track: RefObject<HTMLElement | null>,
@@ -92,9 +91,12 @@ export function useViewSwipe(
             {
                 fingers: 2,
                 alone: ({ x, target }, pull) => {
-                    const { view, offsetOf } = latest.current;
+                    const { view, has, offsetOf } = latest.current;
                     if (view === 'list') return pull < 0 && x > offsetOf('list');
-                    return view === 'chat' && pull > 0 && x < node.offsetWidth / 2 && !movesInside(target);
+                    if (view !== 'chat' || movesInside(target)) return false;
+
+                    const middle = node.offsetWidth / 2;
+                    return pull > 0 ? x < middle : x > middle && has('tools');
                 },
             }
         );

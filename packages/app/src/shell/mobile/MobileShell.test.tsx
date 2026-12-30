@@ -182,7 +182,7 @@ describe('MobileShell', () => {
             expect(shade.inert).toBe(false);
         });
 
-        it('leaves the right half, a swipe to the left and the tools alone', async () => {
+        it('leaves outward swipes in the chat and single-finger swipes in the tools alone', async () => {
             await swipe(160, 300, { count: 1 });
             expect(view()).toBe('chat');
             await swipe(140, 10, { count: 1 });
@@ -190,6 +190,12 @@ describe('MobileShell', () => {
 
             await press(m.desktop_conversation_tools());
             await swipe(40, 240, { count: 1 });
+            expect(view()).toBe('tools');
+        });
+
+        it('opens the tools with a swipe to the left from the right half of the chat', async () => {
+            await swipe(260, 60, { count: 1, target: container.querySelector('main')! });
+
             expect(view()).toBe('tools');
         });
 

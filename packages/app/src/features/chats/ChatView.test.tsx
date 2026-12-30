@@ -908,9 +908,13 @@ describe('Reply in a chat', () => {
         expect(message.style.translate).toBe('');
     });
 
-    it('has no swipe once the setting is off: the message stays where it is, the wheel is not taken and no card comes', async () => {
-        swipeToReply.setEnabled(false);
+    it.each([
+        { reason: 'the setting is off', compact: false, enabled: false },
+        { reason: 'the chat is on a phone', compact: true, enabled: true },
+    ])('keeps the Reply button and ignores a message swipe when $reason', async ({ compact, enabled }) => {
+        swipeToReply.setEnabled(enabled);
         await start();
+        store.ui.setCompact(compact);
         await draw('c-2');
 
         const message = container.querySelector<HTMLElement>('[data-message]')!;

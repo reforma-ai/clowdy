@@ -116,7 +116,7 @@ export function ChatView({
             : undefined;
     const ownAgent = chatProvider(chat, run);
     const editBusy = isRunActive(run);
-    const swipes = swipeToReply.enabled;
+    const swipes = !root.ui.compact && swipeToReply.enabled;
     // Reply puts a message in the message box as a card, or quotes selected words into the draft; a fork is a conversation to go on in, and an edit sends the
     // message again: a chat that is read only has none of them. The chat is rewritten from a message only at rest, so while the agent works Edit is not drawn.
     const hasAsk = root.ui.hasPanelTab('sideChats');
