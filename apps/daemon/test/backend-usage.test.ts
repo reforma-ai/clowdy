@@ -176,7 +176,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             expect((await usage()).sources).toEqual([]);
         });
 
-        test('a daemon sends what the cloud lacks, and only to the cloud', async () => {
+        test('a daemon sends what the backend lacks', async () => {
             const { url, usage, space, paired, store } = await backend();
             const h = await startHarness();
             cleanup.push(() => h.stop());
@@ -200,10 +200,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             recordUsage(db, { projectId: 'prj_own', at: noon('2026-08-02'), messages: 2 });
             recordUsage(db, { projectId: 'prj_other', at: noon('2026-12-30'), messages: 3 });
 
-            await new UsageSync(h.store, worker, 'https://cloud.example').sync();
-            expect((await usage()).sources).toEqual([]);
-
-            const sync = new UsageSync(h.store, worker, url);
+            const sync = new UsageSync(h.store, worker);
             await sync.sync();
             const [source] = (await usage()).sources;
             expect(source).toMatchObject(usageSource(db));

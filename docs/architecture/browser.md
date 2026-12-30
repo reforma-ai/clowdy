@@ -18,6 +18,11 @@ in-memory profile under [DeviceBrowsers](../../apps/desktop/src/main/browser/dev
   site storage. The service handles readable Firefox profiles on macOS and
   Windows, and checks Chromium profiles and Safari on macOS. Keep source
   discovery and import outside device and hosted profiles.
+- Agents drive the built-in browser through `clowdy computer js`. The
+  [Computer Use guide](../../packages/system-skills/skills/computer-use/SKILL.md)
+  describes the JavaScript entry point. The
+  [browser history recorder](../../apps/daemon/src/runs/browser-history.ts)
+  publishes the browser actions shown in chat.
 - Use the [desktop browser guide](../../apps/desktop/AGENTS.md) for native
   view and agent controls. The [import check](../../apps/desktop/scripts/check-browser-import.ts)
   exercises profile import with a desktop fixture.

@@ -80,7 +80,7 @@ export function parseUsageDays(value: string): number | undefined {
     return days <= MAX_USAGE_DAYS ? days : undefined;
 }
 
-/** The totals of a period (`2026-12-30` or `2026-08`) for one Space, agent and model, as a device sends them to Clowdy Cloud. A count of zero is left out. */
+/** The totals of a period (`2026-12-30` or `2026-08`) for one Space, agent and model, as a device sends them to the backends it is paired with. A count of zero is left out. */
 export interface UsageRecord extends Partial<UsageTotals> {
     /** A Space of the backend that gets the record. A Space of the device alone is not named. */
     spaceId?: string;

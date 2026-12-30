@@ -95,7 +95,8 @@ function grouped<T extends Counts>(items: readonly T[], keyOf: (item: T) => stri
 }
 
 export interface CombinedUsage {
-    startedAt: number;
+    /** Absent when no device could be read. */
+    startedAt?: number;
     total: UsageTotals;
     days: UsageDay[];
     /** What is older than the days a device keeps apart. */
@@ -122,7 +123,7 @@ export function combineUsage(parts: readonly UsageSums<unknown>[]): CombinedUsag
     });
 
     return {
-        startedAt: Math.min(...parts.map(part => part.startedAt)),
+        startedAt: parts.length > 0 ? Math.min(...parts.map(part => part.startedAt)) : undefined,
         total: sumUsage([...days, ...months]),
         days: days.sort((a, b) => (a.date < b.date ? -1 : 1)),
         months,
@@ -165,7 +166,9 @@ export function usageBars(usage: CombinedUsage, period: UsagePeriod, now = Date.
     const days = daysOf(period, now);
     const firstDay = days === undefined ? '' : addDays(today, 1 - days);
     const counted = [...usage.days, ...usage.months.map(({ month, ...total }) => ({ date: `${month}-01`, ...total }))];
-    const dates = [...counted.map(({ date }) => date), [localDate(usage.startedAt), firstDay].sort()[1]!].sort();
+    // With nothing read the chart is empty, and still as long as the period.
+    const start = usage.startedAt === undefined ? firstDay || addDays(today, -29) : localDate(usage.startedAt);
+    const dates = [...counted.map(({ date }) => date), start > firstDay ? start : firstDay].sort();
     const first = dates[0]!;
     const last = [today, dates.at(-1)!].sort()[1]!;
     // One device can have a month as a whole while another still has its days.
