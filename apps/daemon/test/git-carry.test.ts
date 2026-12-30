@@ -121,8 +121,8 @@ test('the Windows wrapper asks the daemon first and runs the real git when told 
         ':scan',
         ':listed',
         'if not defined CLOWDY_GIT_URL goto run',
-        'set CLOWDY_GIT_URL | findstr /i /l "github.com" >nul || goto run',
-        'set CLOWDY_GIT_URL | findstr /i /l /e /g:"%CLOWDY_GIT_LIST%" >nul || goto run',
+        'set CLOWDY_GIT_URL|findstr /i /l "github.com" >nul || goto run',
+        'set CLOWDY_GIT_URL|findstr /i /l /e /g:"%CLOWDY_GIT_LIST%" >nul || goto run',
         'call "%CLOWDY_CLI%" git-carry %*',
         'if not "%CARRY_EXIT%"=="86" exit /b %CARRY_EXIT%',
         ':run',
@@ -131,6 +131,8 @@ test('the Windows wrapper asks the daemon first and runs the real git when told 
     ].map(at);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(lines.filter(line => line === '"%REAL_GIT%" %*')).toHaveLength(1);
+    // Inside brackets cmd.exe takes a `)` or `&` of a path for its own.
+    expect(lines.filter(line => /\(.*%(?:REAL_GIT|CLOWDY_GIT_GLOBALS)%/.test(line))).toEqual([]);
     // Every way to the CLI passes the look at the list, and every label that is gone to is there.
     const labels = new Set(lines.filter(line => line.startsWith(':')).map(line => line.slice(1)));
     for (const [, label] of lines.join('\n').matchAll(/goto (\w+)/g)) expect(labels).toContain(label!);

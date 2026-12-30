@@ -322,7 +322,7 @@ export class GitHubGitTransport implements GitNetwork {
             return git([], env, 'address' in target ? target.address : target.remote);
 
         const scoped = this.#team ? teamGitEnv(env) : transportedEnv(env, protocolOf(route));
-        const noHooks = await this.#prepare().then(() => join(this.#directory, 'no-hooks'));
+        await this.#prepare();
         // A clone names the address itself; any other command names a stand-in remote that no file can define ahead (its name is random).
         const standIn = 'address' in target ? '' : `${STAND_IN_PREFIX}${randomUUID()}`;
         const tracking = 'address' in target ? '' : target.remote;
@@ -349,10 +349,10 @@ export class GitHubGitTransport implements GitNetwork {
                         flag: 'wx',
                     });
 
-                    let hooks = noHooks;
+                    // Made anew for each run, and empty for a read: in a folder that stays, somebody could leave a hook.
+                    const hooks = join(operation, 'hooks');
+                    await mkdir(hooks, { mode: 0o700 });
                     if (ownHooks !== undefined) {
-                        hooks = join(operation, 'hooks');
-                        await mkdir(hooks, { mode: 0o700 });
                         for (const name of PUSH_HOOKS)
                             await writeFile(
                                 join(hooks, name),
@@ -393,8 +393,6 @@ export class GitHubGitTransport implements GitNetwork {
             for (const entry of await readdir(this.#directory)) {
                 if (entry.startsWith('op-')) await rm(join(this.#directory, entry), { recursive: true, force: true });
             }
-
-            await mkdir(join(this.#directory, 'no-hooks'), { recursive: true, mode: 0o700 });
         })().catch(error => {
             this.#prepared = undefined;
             throw error instanceof Error && error.name === 'CommandError'
