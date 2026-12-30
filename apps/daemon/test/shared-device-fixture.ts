@@ -3,6 +3,7 @@ import { join } from 'node:path';
 
 import { LOCAL_OWNER_ACTOR, memberActor } from '../src/actor';
 import { executeCommandAsync } from '../src/commands';
+import { getProject } from '../src/db/projects';
 import { WriteEnvironment } from '../src/git/writeEnv';
 import { GitHubRepositoryModes } from '../src/github/repositoryModes';
 import { cleanup, confirmFixtureClient, fixture } from './backend-workspace-fixture';
@@ -140,6 +141,7 @@ export async function sharedDevice(
         ...setup,
         path,
         bare,
+        projectOf: () => getProject(f.h.store.db, project.id as string)!,
         P: `projects/${project.id}`,
         projectId: project.id as string,
         folderId: project.folders[0].id as string,

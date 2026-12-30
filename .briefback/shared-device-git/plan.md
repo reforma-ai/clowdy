@@ -27,6 +27,8 @@
 - `git-auto-sync-get` and `pull-request-attribution-get` are readable by a member. Without them creating a pull request fails before it is sent and a commit does not sync as the device is set to. Changing them stays with the owner.
 - A checkout that is no folder of the project and no worktree of the caller's is refused as a destination. For the owner only another person's worktree is.
 - The transport refuses a certificate authority set in the repository's own configuration, and runs no program the repository configures while the credential exists.
+- The profile is kept in `member_profiles` (migration 84), so a turn that runs while the member is away has it.
+- `GIT_CONFIG_PARAMETERS` turns signing off, not `GIT_CONFIG_COUNT`: Codex keeps variables named `KEY` from a shell command, and git then fails on every call.
 - A member's commits are unsigned also when the backend sent no profile.
 
 ## Stage 1 – Buttons on a shared device (CLO-1150)
@@ -37,14 +39,16 @@
   - [x] App: update message, no owner-only reads shown as errors
   - [x] Tests as a member and the owner, native and App mode
 
+**Commit:** `e7726818f`.
+
 ## Stage 2 – A member's name in commits (CLO-1151)
 
 Depends on stage 1 (the contract revision).
 
 - [ ] Complete
-  - [ ] Profile from the backend with the request, kept on the device
-  - [ ] Commit button, agent and terminal
-  - [ ] Tests of the three ways
+  - [x] Profile from the backend with the request, kept on the device
+  - [x] Commit button, agent and terminal
+  - [x] Tests of the three ways
 
 ## Stage 3 – The agent's push, pull and fetch through the App (CLO-1152)
 

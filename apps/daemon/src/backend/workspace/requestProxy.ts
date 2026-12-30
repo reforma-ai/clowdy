@@ -4,6 +4,7 @@ import {
     daemonFailureEnvelope,
     getBackendWorkspaceOperation,
     isBackendWorkspaceLiveOperation,
+    MEMBER_PROFILE_REVISION,
     REMOTE_BROWSER_CONTROL_OPERATION,
     REMOTE_BROWSER_TURN_REST,
     validateBackendWorkspaceJsonBody,
@@ -41,6 +42,7 @@ import {
 } from './wire';
 
 import type { WorkerSpaceFolderAttachRequest, WorkerSpaceFolderPlaceRequest } from '@clowdy/protocol';
+import type { BackendTransaction } from '../database';
 import type { BackendMachines } from '../machines';
 import type { LiveRequestAuthority } from './executionGrants';
 
@@ -55,6 +57,16 @@ const FOLDER_OPERATIONS: ReadonlySet<string> = new Set(['space-folders-place', '
 function folderBodyForPeer(peer: TunnelPeer, canonical: string): string {
     const body = JSON.parse(canonical) as WorkerSpaceFolderPlaceRequest | WorkerSpaceFolderAttachRequest;
     return JSON.stringify({ ...body, folders: foldersForPeer(peer, body.folders) });
+}
+
+/** Who a member is in the commits the device makes for them; `null` for an account with no verified email. */
+async function commitProfile(tx: BackendTransaction, userId: string): Promise<{ name: string; email: string } | null> {
+    return (
+        (await tx.one<{ name: string; email: string }>(
+            'SELECT u.name, e.email FROM users u JOIN account_emails e ON e."userId"=u.id WHERE u.id=$1',
+            [userId]
+        )) ?? null
+    );
 }
 
 interface PendingRequest {
@@ -327,7 +339,9 @@ export class TunnelRequestProxy {
                 const pending = this.requests.get(requestId);
                 if (!pending) return;
                 const validationEpoch = this.validationEpoch;
-                const spaceIds = await this.host.store.db.write(async tx => {
+                const wantsProfile =
+                    access.access !== 'owner' && (peer.data.workspaceRevision ?? 0) >= MEMBER_PROFILE_REVISION;
+                const { spaceIds, profile } = await this.host.store.db.write(async tx => {
                     await validateTunnelContext(
                         tx,
                         this.host,
@@ -340,9 +354,12 @@ export class TunnelRequestProxy {
                     );
                     const spaces = await this.host.store.access.spacesOf(tx, access.userId);
                     const usableTeams = new Set(access.usableTeamIds === 'all' ? [] : access.usableTeamIds);
-                    return spaces
-                        .filter(space => access.access === 'owner' || usableTeams.has(space.teamId))
-                        .map(space => space.id);
+                    return {
+                        spaceIds: spaces
+                            .filter(space => access.access === 'owner' || usableTeams.has(space.teamId))
+                            .map(space => space.id),
+                        profile: wantsProfile ? await commitProfile(tx, access.userId) : undefined,
+                    };
                 });
                 if (this.validationEpoch === validationEpoch) pending.lastValidatedAt = Date.now();
                 if (
@@ -389,6 +406,7 @@ export class TunnelRequestProxy {
                             userId: access.userId,
                             owner: access.access === 'owner',
                             spaceIds,
+                            ...(profile !== undefined && { profile }),
                             ...((peer.data.executionGrantVersion ?? 0) >= 1 && { clientId: opaqueClientId }),
                         },
                     })

@@ -418,8 +418,16 @@ describe('daemon actor isolation (Stage B1)', () => {
         expect(await call('POST', '/v1/database/compact', bob, {})).toMatchObject({ code: 'unauthorized' });
         expect(await call('GET', '/v1/backend-worker', bob)).toMatchObject({ code: 'unauthorized' });
         expect(
-            await call('POST', `/v1/projects/${shared.id}/git/push`, bob, { folderId: shared.folders[0]!.id })
+            await call('POST', `/v1/projects/${shared.id}/git/publish`, bob, {
+                folderId: shared.folders[0]!.id,
+                name: 'mine',
+                private: true,
+            })
         ).toMatchObject({ code: 'unauthorized' });
+        // A push is open to the member: what refuses it is the repository, which has nowhere to push to.
+        expect(
+            await call('POST', `/v1/projects/${shared.id}/git/push`, bob, { folderId: shared.folders[0]!.id })
+        ).toMatchObject({ code: 'invalid', message: 'The repository has no origin' });
         expect(
             await call('POST', `/v1/projects/${shared.id}/git/branch-delete`, bob, {
                 action: 'delete',
