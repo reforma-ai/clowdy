@@ -976,8 +976,10 @@ test('a run without a checkout clones into the folder of the Space, not into a c
 
 test('a run of somebody else never takes a checkout of the owner', async () => {
     const f = await runFixture();
-    await expect(f.run([f.cloud], false)).rejects.toThrow('Only the machine owner');
+    // It gets a clone of its own, and the address of this Space is not a real one.
+    await expect(f.run([f.cloud], false)).rejects.toThrow('Git could not clone this repository');
     expect(f.worker.folderLinks('backend', 'space')).toEqual([]);
+    expect(f.paths()).toEqual([]);
 });
 
 test('a run clones again into the place of a checkout that is gone from the disk', async () => {

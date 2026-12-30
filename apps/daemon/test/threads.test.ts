@@ -953,6 +953,7 @@ describe('thread_spawn', () => {
             'memory_write',
             'memory_delete',
             'plan_update',
+            'chat_share_image',
             'ask_user',
         ]);
     });

@@ -803,7 +803,11 @@ describe('Reply in a chat', () => {
         (field() as HTMLElement & { editor: { getText: (options?: { blockSeparator?: string }) => string } }).editor;
     const written = () => editor().getText({ blockSeparator: '\n' });
 
-    const card = () => container.querySelector<HTMLElement>('[role="group"][aria-label^="Replying to"]');
+    // The card over the message box. A sent reply has one of the same kind in its bubble.
+    const card = () =>
+        [...container.querySelectorAll<HTMLElement>('[role="group"][aria-label^="Replying to"]')].find(
+            group => !group.closest('[data-message]')
+        ) ?? null;
     const wheel = (target: Element, deltaX: number) =>
         target.dispatchEvent(new WheelEvent('wheel', { deltaX, deltaY: 0, bubbles: true, cancelable: true }));
     // A swipe replies when it is over, once the wheel has been quiet for a while.
