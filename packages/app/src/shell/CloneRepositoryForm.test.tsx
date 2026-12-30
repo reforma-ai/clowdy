@@ -60,6 +60,7 @@ const address = () =>
 const folderField = () =>
     document.body.querySelector<HTMLInputElement>(`input[aria-label="${m.desktop_settings_clone_to()}"]`)!;
 const destination = () =>
+    (folderField()?.value ?? '') +
     [...(dialog()?.querySelectorAll('[aria-live="polite"]') ?? [])].map(region => region.textContent).join('');
 const browse = () => button(m.desktop_settings_clone_browse());
 const useDefault = () => button(m.desktop_settings_folder_use_default());
@@ -83,7 +84,10 @@ async function press(element: HTMLElement | undefined) {
 async function aim(url: string, folder = '') {
     type(address(), url);
 
-    if (folder) type(folderField(), folder);
+    if (folder) {
+        type(folderField(), folder);
+        act(() => folderField().blur());
+    }
 
     await afterDelay();
 }
@@ -138,17 +142,15 @@ describe('Clone repository', () => {
         expect(document.activeElement).toBe(address());
         expect(address().placeholder).toBe('https://github.com/owner/repo.git');
         expect(button('Clone')!.disabled).toBe(true);
-        // A plain browser has a field for the folder, and its placeholder is the folder used when it stays empty.
-        expect(folderField().placeholder).toBe('~/Clowdy/Projects');
-        expect(destination()).toBe('');
+        expect(folderField().placeholder).toBe('');
+        expect(destination()).toBe('~/Clowdy/Projects');
     });
 
     it('says the repository is made inside the default folder when no folder was chosen, with the whole path', async () => {
         await open({}, { chooseDirectories: async () => [] });
         await aim(REPOSITORY);
 
-        expect(destination()).toContain('~/Clowdy/Projects/booking-api');
-        expect(destination()).toContain(m.desktop_settings_clone_subfolder_hint());
+        expect(destination()).toBe('~/Clowdy/Projects/booking-api');
         expect(button('Clone')!.disabled).toBe(false);
     });
 
@@ -156,13 +158,14 @@ describe('Clone repository', () => {
         await open();
 
         await aim(REPOSITORY, '/Users/dev/somewhere/new');
-        expect(destination()).toBe('');
+        expect(destination()).toBe('~/somewhere/new');
         expect(button('Clone')!.disabled).toBe(false);
 
         type(folderField(), '/Users/dev/empty/');
+        act(() => folderField().blur());
         await afterDelay();
         // The separator a copy leaves at the end is no difference.
-        expect(destination()).toBe('');
+        expect(destination()).toBe('~/empty');
         expect(button('Clone')!.disabled).toBe(false);
     });
 
@@ -185,13 +188,17 @@ describe('Clone repository', () => {
         expect(asked.at(-1)).toBe('/Users/dev/my');
     });
 
-    it('says a folder named after the repository is made inside a chosen folder that has files', async () => {
+    it('shows the subfolder inside a typed parent and restores the default destination on request', async () => {
         await open();
         await aim(REPOSITORY, '/Users/dev/code');
 
-        expect(destination()).toContain('~/code/booking-api');
-        expect(destination()).toContain(m.desktop_settings_clone_subfolder_hint());
+        expect(destination()).toBe('~/code/booking-api');
         expect(button('Clone')!.disabled).toBe(false);
+
+        await press(useDefault());
+        await afterDelay();
+        expect(document.activeElement).toBe(address());
+        expect(destination()).toBe('~/Clowdy/Projects/booking-api');
     });
 
     it('takes the folder from the system dialog in the desktop app, and goes back to the default folder on request', async () => {
@@ -310,11 +317,21 @@ describe('Clone repository', () => {
         slow = true;
         type(folderField(), '/Users/dev/code');
         await afterDelay();
-        expect(destination()).toBe('');
+        expect(destination()).toBe('/Users/dev/code');
         expect(button('Clone')!.disabled).toBe(true);
 
         await act(async () => answer({ folder: '/Users/dev/code', path: '/Users/dev/code/booking-api' }));
         expect(button('Clone')!.disabled).toBe(false);
+        // The daemon's answer stays out of the way while the person is typing.
+        expect(folderField().value).toBe('/Users/dev/code');
+        await act(async () => {
+            folderField().dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+            );
+        });
+        await settle();
+        expect(document.activeElement).toBe(button('Clone'));
+        expect(destination()).toBe('~/code/booking-api');
     });
 
     it('closes the dialog, shows progress and adds the finished clone', async () => {

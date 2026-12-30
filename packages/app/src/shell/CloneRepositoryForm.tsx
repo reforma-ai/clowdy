@@ -102,14 +102,17 @@ export function CloneRepositoryForm({
     const { modal } = useModalContext();
     const [url, setUrl] = useState('');
     const [folder, setFolder] = useState(destination ?? '');
+    // While the path is edited, keep the user's text intact as the daemon resolves it.
+    const [editingPath, setEditingPath] = useState<string>();
     const [answer, setAnswer] = useState<TargetAnswer>();
     // The default folder as the daemon last named it, which says where an unchosen folder is while the address changes.
     const [known, setKnown] = useState<string>();
     const [kept, setKept] = useState<KeptFailure>();
     const asked = useRef<string>(undefined);
     const starting = useRef(false);
+    const addressInput = useRef<HTMLInputElement>(null);
     const browseButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
-    const folderInput = useRef<HTMLInputElement>(null);
+    const cloneButton = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
     const destinationLabel = useId();
     const choose = folderChooser(transport, deviceName);
     const address = url.trim();
@@ -168,13 +171,14 @@ export function CloneRepositoryForm({
     const pick = choose && (() => void choose().then(applyPicked));
     const reset = () => {
         setFolder('');
-        (browseButton.current ?? folderInput.current)?.focus();
+        (browseButton.current ?? addressInput.current)?.focus();
     };
 
     const preview = address && answer?.folder === chosen ? answer.target : undefined;
     const previewPath = preview?.path && (destination ?? preview.path);
     const parts = preview && previewPath ? targetParts(previewPath, preview.folder, home) : undefined;
     const base = target?.folder ?? (chosen || known);
+    const displayedPath = previewPath ?? base;
     const pathText = parts ? (
         <>
             {parts.head}
@@ -189,7 +193,6 @@ export function CloneRepositoryForm({
         current?.error ??
         target?.blocked ??
         (current && address && !path ? m.desktop_settings_clone_invalid_url() : '');
-    const showTypedPreview = !pick && !destination && previewPath && comparable(previewPath) !== comparable(chosen);
 
     return (
         <DialogLayout
@@ -200,7 +203,7 @@ export function CloneRepositoryForm({
                     <Button variant="bordered" onPress={() => modal.cancel()}>
                         {m.common_cancel()}
                     </Button>
-                    <Button type="submit" color="contrast" isDisabled={!canClone}>
+                    <Button ref={cloneButton} type="submit" color="contrast" isDisabled={!canClone}>
                         {m.desktop_settings_clone_submit()}
                     </Button>
                 </>
@@ -213,6 +216,7 @@ export function CloneRepositoryForm({
                     aria-label={m.desktop_settings_copy_repository_address()}
                     value={url}
                     onChange={setUrl}
+                    inputRef={addressInput}
                     placeholder="https://github.com/owner/repo.git"
                     autoFocus
                 />
@@ -229,45 +233,43 @@ export function CloneRepositoryForm({
                         </Button>
                     )}
                 </div>
-                {pick || destination ? (
-                    <div className={styles.destinationRow}>
-                        <div className={styles.destination} aria-live="polite" aria-busy={!current}>
+                <div className={styles.destinationRow} aria-busy={!current}>
+                    {pick || destination ? (
+                        <div className={styles.destination} aria-live="polite">
                             <Folder aria-hidden className={styles.folderIcon} />
-                            <Text className={styles.path} title={previewPath ?? base}>
-                                {pathText}
-                            </Text>
+                            <Text className={styles.path}>{pathText}</Text>
                         </div>
-                        {!destination && (
-                            <Button ref={browseButton} variant="bordered" onPress={pick}>
-                                {m.desktop_settings_clone_browse()}
-                            </Button>
-                        )}
-                    </div>
-                ) : (
-                    <Input
-                        type="text"
-                        aria-label={m.desktop_settings_clone_to()}
-                        value={folder}
-                        onChange={setFolder}
-                        inputRef={folderInput}
-                        placeholder={known ? tildePath(known, home) : '/Users/you/code'}
-                    />
-                )}
-                <div className={styles.feedback} aria-live="polite">
-                    {showTypedPreview && (
-                        <Text className={styles.path} title={previewPath} aria-busy={!current}>
-                            {pathText}
-                        </Text>
+                    ) : (
+                        <Input
+                            type="text"
+                            className={styles.pathInput}
+                            aria-label={m.desktop_settings_clone_to()}
+                            value={editingPath ?? (displayedPath ? tildePath(displayedPath, home) : '')}
+                            onFocus={() => setEditingPath(displayedPath ?? '')}
+                            onBlur={() => setEditingPath(undefined)}
+                            onChange={value => {
+                                setEditingPath(value);
+                                setFolder(value);
+                            }}
+                            onSubmit={() => {
+                                if (canClone) cloneButton.current?.focus();
+                            }}
+                            spellCheck={false}
+                            autoCapitalize="none"
+                        />
                     )}
-                    {problem ? (
+                    {pick && !destination && (
+                        <Button ref={browseButton} variant="bordered" onPress={pick}>
+                            {m.desktop_settings_clone_browse()}
+                        </Button>
+                    )}
+                </div>
+                <div className={styles.feedback} aria-live="polite">
+                    {problem && (
                         <Text variant="sm" color="danger">
                             {problem}
                         </Text>
-                    ) : current && parts?.inside ? (
-                        <Text variant="sm" color="secondary">
-                            {m.desktop_settings_clone_subfolder_hint()}
-                        </Text>
-                    ) : null}
+                    )}
                 </div>
             </div>
 

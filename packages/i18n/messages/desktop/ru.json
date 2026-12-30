@@ -1760,7 +1760,6 @@
     "desktop_settings_folder_use_default": "По умолчанию",
     "desktop_settings_clone_to": "Клонировать в",
     "desktop_settings_clone_browse": "Выбрать…",
-    "desktop_settings_clone_subfolder_hint": "Clowdy клонирует репозиторий в эту вложенную папку",
     "desktop_settings_clone_invalid_url": "Введите корректный URL репозитория",
     "desktop_settings_folder_choose_one": "Выберите одну папку",
     "desktop_settings_space_one": "Space",

@@ -1727,7 +1727,6 @@
     "desktop_settings_folder_use_default": "Usar la predeterminada",
     "desktop_settings_clone_to": "Clonar en",
     "desktop_settings_clone_browse": "Examinar…",
-    "desktop_settings_clone_subfolder_hint": "Clowdy clonará el repositorio en esta subcarpeta",
     "desktop_settings_clone_invalid_url": "Introduce una URL válida del repositorio",
     "desktop_settings_folder_choose_one": "Elige una carpeta",
     "desktop_settings_space_one": "Space",
