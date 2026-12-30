@@ -119,15 +119,15 @@ Static presentation-only SVG for small custom schematics or diagrams. Provide a 
 
 ### Timeline
 
-Use a fixed time column so event labels share a left edge with proportional digits. Center each marker on the first line and stretch the connector with the row when a label wraps. Use one Markdown heading before the block.
+Inset the timeline like a Markdown list. Use a fixed time column so event labels share a left edge with proportional digits. Center each marker on the first line and stretch the connector with the row when a label wraps. Use one Markdown heading before the block.
 
 ```dil
 {@body const events = [{id:"meet",time:"19:00",label:"Meet up"},{id:"play",time:"19:30",label:"First round"},{id:"break",time:"20:30",label:"Pizza break"}]}
 
-<box gap={0}>
+<box gap={0} padding={{x:1}}>
   {#each events as event, index}
-    <row gap={2} align="stretch">
-      <box flex="0 0 8px" align="center" gap={0}>
+    <row gap={1} align="stretch">
+      <box flex="0 0 12px" align="center" gap={0}>
         <box width={2} height={index === 0 ? 5 : 9} background={index === 0 ? "transparent" : "surface-tertiary"}/>
         <box width={8} height={8} radius="full" background="primary"/>
         {#if index < events.length - 1}

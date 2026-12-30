@@ -32,3 +32,10 @@ Dependencies: none
 - Real Chromium pointer input moved the range from 6 to 10, and the Right Arrow moved it to 11. The track is 4 px high and the thumb is 14 px wide.
 - Electron rendered both Mermaid looks in light and dark. The Appearance control rerendered an existing diagram, persisted the choice, and still showed the original source. The desktop fixture checked widths of 380, 500, and 860 px. The review findings were fixed by scoping the preference to the chat stream, using an SVG-safe font stack, and hiding connectors behind opaque edge labels.
 - The focused app test run passed 83 tests. App and components typechecks passed.
+
+## Visual follow-up
+
+- [x] Align timeline markers and text with the chat list inset on CLO-1203. Capture chat Markdown separately from Appearance so the screenshot shows the real gap above the heading.
+- [x] Use the theme foreground for Mermaid node outlines on CLO-1202. Verify both modes against the light and dark backgrounds.
+
+Electron rendered a real Markdown list above the timeline at 520 and 720 px. The heading gap is 12 px above and 8 px below. Time labels start at 20 px next to the native list at 20.55 px, with timeline marker centers at 10 px. The classic light diagram uses the near-black foreground stroke and the hand-drawn dark diagram uses the near-white foreground stroke.

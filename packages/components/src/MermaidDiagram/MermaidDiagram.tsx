@@ -21,7 +21,7 @@ function chatTheme(dark: boolean) {
         background: color('--color-background'),
         primaryColor: color('--color-surface'),
         primaryTextColor: text,
-        primaryBorderColor: color('--color-primary'),
+        primaryBorderColor: text,
         secondaryColor: color('--color-secondary-light'),
         secondaryTextColor: text,
         secondaryBorderColor: color('--color-secondary-border-hover'),
