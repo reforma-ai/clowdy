@@ -932,6 +932,32 @@ describe('GET /v1/projects/:id/worktrees', () => {
         ]);
     });
 
+    test('lists worktrees with active chats ahead of unused Clowdy-made and archived-chat worktrees', async () => {
+        const { rows, start, found, repo, h } = await setup();
+        const external = found('external-unused');
+        const archivedChat = await start();
+        const archivedWorktree = archivedChat.workspace!;
+        const activeChat = await start();
+        const activeWorktree = activeChat.workspace!;
+        const externalWithActiveChat = found('external-active');
+
+        h.ok('chat.setArchived', { chatId: archivedChat.id, archived: true });
+        await start({ mode: 'existing', path: externalWithActiveChat });
+
+        const listed = git(repo, 'worktree', 'list', '--porcelain')
+            .split('\n')
+            .filter(line => line.startsWith('worktree '))
+            .map(line => real(line.slice('worktree '.length)));
+        const kind = (paths: string[]) => listed.filter(path => paths.map(real).includes(path));
+
+        expect((await rows()).map(row => row.path)).toEqual([
+            listed[0],
+            ...kind([activeWorktree.path, externalWithActiveChat]),
+            real(archivedWorktree.path),
+            real(external),
+        ]);
+    });
+
     test('lists every worktree of a repository with many, in the order git lists them, though they are read a few at a time', async () => {
         const { rows, found, repo } = await setup();
         const names = Array.from({ length: 9 }, (_, index) => `many-${index}`);

@@ -17,6 +17,7 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { worktreeKey } from '../agents/worktreeCards';
 import { SettingsDialog } from '../settings/SettingsDialog';
 
 import type { FolderWorktrees } from '@clowdy/protocol';
@@ -312,6 +313,108 @@ describe('Manage worktrees', () => {
             DETACHED_WORKTREE,
         ]);
         expect(dialog()!.querySelector('input[aria-label="Folder name"]')).toBeNull();
+    });
+
+    it('orders active-chat worktrees above unused ones, keeping sidebar order and missing last', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const baseChat = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        const usedExternal = '/Users/dev/worktrees/car-rental/active-second';
+        const unusedManaged = '/Users/dev/Clowdy/workspaces/car-rental/unused01/car-rental';
+        data.worktrees!['/Users/dev/car-rental']!.unshift(
+            { path: unusedManaged, branch: 'clowdy/unused01', head: '1111111', changes: 0, merged: true },
+            { path: usedExternal, branch: 'feat/active-second', head: '2222222', changes: 0, merged: false }
+        );
+        data.chats.push({
+            ...structuredClone(baseChat),
+            id: 'c-active-second',
+            workspace: {
+                ...baseChat.workspace!,
+                id: 'w-active-second',
+                path: usedExternal,
+                branch: 'feat/active-second',
+            },
+        });
+
+        await open({ data });
+        await act(async () => {
+            store.ui
+                .forProject(FIXTURE_PROJECT_ID)
+                .setWorktreeOrder([
+                    worktreeKey('fld_car_rental', FOUND_WORKTREE),
+                    worktreeKey('fld_car_rental', usedExternal),
+                    worktreeKey('fld_car_rental', CLOWDY_WORKTREE),
+                ]);
+        });
+        await settle();
+
+        expect(rowsOf(group('car-rental')).map(item => item.dataset.worktreePath)).toEqual([
+            '/Users/dev/car-rental',
+            usedExternal,
+            CLOWDY_WORKTREE,
+            FOUND_WORKTREE,
+            unusedManaged,
+            LOCKED_WORKTREE,
+            MISSING_WORKTREE,
+        ]);
+    });
+
+    it('matches saved sidebar order through workspace path aliases in Settings', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const baseChat = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        const canonicalPath = '/private/var/worktrees/car-rental/alias-active';
+        const aliasPath = '/var/worktrees/car-rental/alias-active';
+        data.chats.push({
+            ...structuredClone(baseChat),
+            id: 'c-alias-active',
+            workspace: {
+                ...baseChat.workspace!,
+                id: 'w-alias-active',
+                path: aliasPath,
+                branch: 'feat/alias-active',
+            },
+        });
+        const baseTransport = new FixtureTransport({ data });
+        const original = await baseTransport.getProjectWorktrees(FIXTURE_PROJECT_ID);
+        const aliased = original.map(entry =>
+            entry.folderId === 'fld_car_rental'
+                ? {
+                      ...entry,
+                      worktrees: [
+                          ...entry.worktrees,
+                          {
+                              path: canonicalPath,
+                              branch: 'feat/alias-active',
+                              head: '3333333',
+                              main: false,
+                              missing: false,
+                              changes: 0,
+                              submodules: false,
+                              managed: true,
+                              workspaceId: 'w-alias-active',
+                              chats: [{ id: 'c-alias-active', title: 'Alias chat', archived: false }],
+                              blocked: 'chats' as const,
+                          },
+                      ],
+                  }
+                : entry
+        );
+
+        await open({ data, overrides: { getProjectWorktrees: async () => aliased } });
+        await act(async () => {
+            store.ui
+                .forProject(FIXTURE_PROJECT_ID)
+                .setWorktreeOrder([
+                    worktreeKey('fld_car_rental', aliasPath),
+                    worktreeKey('fld_car_rental', CLOWDY_WORKTREE),
+                ]);
+        });
+        await settle();
+
+        expect(
+            rowsOf(group('car-rental'))
+                .slice(0, 3)
+                .map(item => item.dataset.worktreePath)
+        ).toEqual(['/Users/dev/car-rental', canonicalPath, CLOWDY_WORKTREE]);
     });
 
     it("marks the folder's own checkout with its branch and whether it has local changes, and gives it no Remove", async () => {

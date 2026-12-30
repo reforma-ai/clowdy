@@ -27,7 +27,6 @@ import { currentPlace } from '../sidePanel/currentPlace';
 import { spaceClones } from '../spaceFolders/spaceClones';
 import { useFolderClone, useFolderSetupState } from '../spaceFolders/useFolderSetupState';
 import { draftTarget, visibleChats } from './agentTree';
-import { chatListPreferences } from './chatListPreferences';
 import styles from './DraftChat.module.css';
 import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
@@ -560,16 +559,12 @@ export const DraftChat = observer(function DraftChat({
                                                     ...aliases,
                                                 ])?.name
                                             }
-                                            sidebarGrouped={ui.groupByWorktree}
                                             draftWorktrees={ui.newChatDrafts.drafts.flatMap(draft =>
                                                 (draft.folderId ?? mainFolder(project.project).id) ===
                                                     target.folder.id && draft.workspace?.mode === 'existing'
                                                     ? [draft.workspace.path]
                                                     : []
                                             )}
-                                            showUnusedWorktrees={
-                                                ui.groupByWorktree && chatListPreferences.showUnusedWorktrees
-                                            }
                                             main={mainBranch.controls}
                                             disabled={locked}
                                             onChoose={choice => {
