@@ -2575,7 +2575,8 @@ describe('threads', () => {
                         text: 'This will also delete 5 threads. You can’t undo this. Tasks stay in the space.',
                     }),
                 }),
-            })
+            }),
+            expect.anything()
         );
     });
 });
