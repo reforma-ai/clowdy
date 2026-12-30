@@ -24,7 +24,7 @@ import { accountOf, type Backends } from './backendsStore';
 import { connectionName, isConnected } from './backendsView';
 import { SignInButton } from './CloudSignInHero';
 import styles from './DesktopAuthGate.module.css';
-import { SignInWaiting } from './SignInWaiting';
+import { SignInWaiting, signInServerName } from './SignInWaiting';
 import { useSignInPending } from './useSignInPending';
 import { changeWorkPlace } from './workPlace';
 
@@ -44,13 +44,13 @@ export function authGateOf(backends: Backends): AuthGate | undefined {
     return backends.connections.some(({ status }) => status === 'starting') ? 'loading' : 'signIn';
 }
 
-/** Opens the desktop workspace after signing in or choosing to work locally. The web app has its own gate. */
+/** Opens the workspace of an app that signs in itself (`ownsSignIn`) after signing in or choosing to work locally. The web app has its own gate. */
 export const DesktopAuthGate = observer(function DesktopAuthGate({ children }: { children: ReactNode }) {
     const root = useRootStore();
     const { backends } = root;
-    const gate = backends && !root.isWebPage && !root.isUsingLocalWorkspace ? authGateOf(backends) : undefined;
+    const gate = backends && root.ownsSignIn && !root.isUsingLocalWorkspace ? authGateOf(backends) : undefined;
     const isClosed = gate === 'signIn' || gate === 'failed';
-    const signedIn = !root.isWebPage && backends?.hasSignedInAccount === true;
+    const signedIn = root.ownsSignIn && backends?.hasSignedInAccount === true;
     const wasSignedIn = useRef(signedIn);
 
     useEffect(() => {
@@ -67,14 +67,16 @@ export const DesktopAuthGate = observer(function DesktopAuthGate({ children }: {
 
     if (gate === 'loading') return <ScreenLoader fullScreen />;
 
-    const continueLocally = () => {
-        root.continueWithoutAccount();
-        // Without an account there is only this computer. While it is off, it has to come back.
-        if (root.cloudOnly && backends.bridge)
-            void changeWorkPlace(root, backends.bridge, 'all').catch(error =>
-                toast.error({ title: m.desktop_work_place_failed(), message: reasonOf(error) })
-            );
-    };
+    const continueLocally = root.canContinueLocally
+        ? () => {
+              root.continueWithoutAccount();
+              // Without an account there is only this computer. While it is off, it has to come back.
+              if (root.cloudOnly && backends.bridge)
+                  void changeWorkPlace(root, backends.bridge, 'all').catch(error =>
+                      toast.error({ title: m.desktop_work_place_failed(), message: reasonOf(error) })
+                  );
+          }
+        : undefined;
     return gate === 'failed' ? (
         <ReadingFailed onContinue={continueLocally} />
     ) : (
@@ -147,13 +149,13 @@ function ContinueWithoutAccount({ disabled, onContinue }: { disabled?: boolean; 
     );
 }
 
-function ReadingFailed({ onContinue }: { onContinue: () => void }) {
+function ReadingFailed({ onContinue }: { onContinue?: () => void }) {
     return (
         <AuthPage title={m.desktop_connections_gate_title()} caption={m.desktop_connections_gate_reading_failed()}>
             <Button size="lg" color="contrast" fullWidth onPress={() => location.reload()}>
                 {m.common_retry()}
             </Button>
-            <ContinueWithoutAccount onContinue={onContinue} />
+            {onContinue && <ContinueWithoutAccount onContinue={onContinue} />}
         </AuthPage>
     );
 }
@@ -184,7 +186,8 @@ const SignInPage = observer(function SignInPage({
     onContinue,
 }: {
     backends: Backends;
-    onContinue: () => void;
+    /** Absent where there is no work without an account. */
+    onContinue?: () => void;
 }) {
     const { bridge } = backends;
     const [preferredId, setPreferredId] = useState<string | null>(null);
@@ -197,6 +200,15 @@ const SignInPage = observer(function SignInPage({
     const [isServerOpen, setIsServerOpen] = useState(false);
     const isCancelled = useRef(false);
     const signingIn = isStarting || pending !== null;
+    /** The browser waits for a press here, so what to press comes before Cancel. */
+    const codeFirst = pending?.authorizeUrl !== undefined;
+    const waiting = pending && !pending.loopback && (
+        <SignInWaiting
+            code={pending.verificationCode}
+            authorizeUrl={pending.authorizeUrl}
+            serverName={signInServerName(backends.connections, pending)}
+        />
+    );
 
     const signIn = async (input: BackendSignInInput) => {
         if (!bridge || signingIn) return;
@@ -267,6 +279,7 @@ const SignInPage = observer(function SignInPage({
             }
         >
             <div className={styles.actions}>
+                {codeFirst && waiting}
                 <SignInButton
                     signingIn={signingIn}
                     verificationCode={pending?.verificationCode}
@@ -282,14 +295,14 @@ const SignInPage = observer(function SignInPage({
                     onSignIn={() => target && void signIn({ connectionId: target.id })}
                     onCancelSignIn={cancel}
                 />
-                {signingIn && pending && !pending.loopback && <SignInWaiting code={pending.verificationCode} />}
+                {!codeFirst && waiting}
                 {failure !== undefined && !signingIn && (
                     <Text variant="sm" color="danger" role="alert">
                         {reasonOf(failure)}
                     </Text>
                 )}
             </div>
-            <ContinueWithoutAccount disabled={signingIn} onContinue={onContinue} />
+            {onContinue && <ContinueWithoutAccount disabled={signingIn} onContinue={onContinue} />}
         </AuthPage>
     );
 });

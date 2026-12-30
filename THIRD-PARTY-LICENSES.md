@@ -196,7 +196,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-541 packages from the production dependencies of the desktop app, the daemon and the backend's web pages, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+555 packages from the production dependencies of the desktop app, the daemon, the backend's web pages and the mobile app, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -204,6 +204,20 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@antfu/install-pkg` | 2.1.0 | MIT | Copyright (c) 2021 Anthony Fu \<https://github.com/antfu\> | https://github.com/antfu-collective/install-pkg |
 | `@babel/runtime` | 7.29.14 | MIT | Copyright (c) 2014-present Sebastian McKenzie and other contributors | https://github.com/babel/babel |
 | `@braintree/sanitize-url` | 7.1.2 | MIT | Copyright (c) 2017 Braintree | https://github.com/braintree/sanitize-url |
+| `@capacitor/app` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
+| `@capacitor/browser` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
+| `@capacitor/clipboard` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
+| `@capacitor/core` | 9.2.1 | MIT | Copyright (c) 2017-present Drifty Co. | https://github.com/ionic-team/capacitor |
+| `@capacitor/filesystem` | 9.0.0 | MIT | Copyright (c) 2025 Ionic | https://github.com/ionic-team/capacitor-filesystem |
+| `@capacitor/haptics` | 9.0.0 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-haptics |
+| `@capacitor/keyboard` | 9.0.0 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-keyboard |
+| `@capacitor/local-notifications` | 9.0.1 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-local-notifications |
+| `@capacitor/network` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
+| `@capacitor/preferences` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
+| `@capacitor/share` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
+| `@capacitor/splash-screen` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
+| `@capacitor/status-bar` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
+| `@capacitor/synapse` | 1.0.4 | ISC | Copyright (c) 2025 Ionic | https://www.npmjs.com/package/@capacitor/synapse |
 | `@chevrotain/cst-dts-gen` | 13.2.0 | Apache-2.0 | Copyright (c) the @chevrotain/cst-dts-gen authors † | https://github.com/Chevrotain/chevrotain |
 | `@chevrotain/gast` | 13.2.0 | Apache-2.0 | Copyright (c) the @chevrotain/gast authors † | https://github.com/Chevrotain/chevrotain |
 | `@chevrotain/regexp-to-ast` | 13.2.0 | Apache-2.0 | Copyright (c) the @chevrotain/regexp-to-ast authors † | https://github.com/Chevrotain/chevrotain |
@@ -2579,6 +2593,34 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+```
+
+### MIT (11 packages)
+
+```text
+[The copyright notice of each package is in the table above]
+https://ionic.io
+
+MIT License
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
 ### MIT (lodash-es, lodash.escaperegexp, lodash.isequal)

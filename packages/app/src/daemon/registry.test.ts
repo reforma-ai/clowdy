@@ -8,7 +8,7 @@ import { homeFolder } from '../shared/homeFolder';
 import { RootStore, UNRESOLVED_DAEMON_ID } from '../stores/RootStore';
 import { createFixtureData } from './fixtureData';
 import { FixtureTransport } from './fixtureTransport';
-import { DaemonRegistry } from './registry';
+import { DaemonRegistry, enrolledTransport } from './registry';
 
 import type { BackendWorkspaceBinding } from '../bridge/backends';
 import type { KeyValueStorage } from '../stores/storage';
@@ -1060,5 +1060,42 @@ describe('Multi-daemon RootStore routing & fail-closed persistence', () => {
         } finally {
             root.dispose();
         }
+    });
+});
+
+describe('enrolledTransport', () => {
+    const binding: BackendWorkspaceBinding = {
+        daemonId: enrolledDaemonId('conn_1', 'mach_1'),
+        url: 'https://backend.example/v1/machines/mach_1/daemon',
+        token: 'client-token',
+        status: 'connected',
+    };
+
+    it('reaches the device through the network it is given', async () => {
+        const opened: string[] = [];
+        class NativeSocket {
+            readyState = 0;
+            constructor(url: string) {
+                opened.push(url);
+            }
+            send() {}
+            close() {}
+        }
+        const fetch = vi.fn(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response('icon'));
+        const transport = enrolledTransport(binding, { fetch, WebSocket: NativeSocket as unknown as typeof WebSocket });
+
+        const stop = transport.subscribe(
+            0,
+            () => undefined,
+            () => undefined
+        );
+        await transport.getAttachment('p1', 'a1');
+
+        expect(opened).toEqual([
+            expect.stringContaining('wss://backend.example/v1/machines/mach_1/daemon/v1/interactive'),
+        ]);
+        expect(new Headers(fetch.mock.calls[0]![1]?.headers).get('authorization')).toBe('Bearer client-token');
+        stop();
+        transport.close?.();
     });
 });

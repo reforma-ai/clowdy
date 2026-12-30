@@ -442,3 +442,12 @@
     border-radius: 0;
     corner-shape: square;
 }
+
+@media (hover: none) {
+    .status[data-has-action] .action {
+        position: relative;
+        inset-inline-end: auto;
+        opacity: 1;
+        pointer-events: auto;
+    }
+}

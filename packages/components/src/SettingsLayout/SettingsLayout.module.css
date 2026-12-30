@@ -177,6 +177,23 @@
         margin-block: -9999px;
     }
 
+    .root[data-narrow] .sidebar {
+        width: 192px;
+        min-width: 192px;
+    }
+
+    .root[data-narrow] .header {
+        padding-inline: var(--spacing-24);
+    }
+
+    .root[data-narrow] .header::after {
+        inset-inline: var(--spacing-24);
+    }
+
+    .root[data-narrow] .scrollContent {
+        padding-inline: var(--spacing-24);
+    }
+
     .root[data-compact] {
         --settings-field-width: min(14rem, 100%);
         /* The first row, the search field or the title with Back, is level with the drawer's close button, which is over the end of it. */

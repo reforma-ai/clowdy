@@ -9,6 +9,7 @@ import { spaceSwitcher } from '../features/agents/spaceSwitcherPreference';
 import { ClientTrustNotice } from '../features/backends/ClientTrustNotice';
 import { notificationPreferences } from '../features/notifications/notificationPreferences';
 import { CornerMascot } from '../features/sidePanel/CornerMascot';
+import { PanelIcon } from '../features/sidePanel/PanelIcon';
 import { commandTooltip } from '../hotkeys';
 import { useRootStore } from '../stores';
 import { ActivityStatus } from './ActivityStatus';
@@ -21,7 +22,17 @@ import { UsageStatus } from './UsageStatus';
  * On macOS the traffic lights sit at the left, then come back and forward; on Windows the caption buttons sit at the right, over the rail and a part of the band, and the
  * band leaves room for that part, with the mascot before Back. Search, optional space tabs and agent activity follow navigation; usage sits at the right edge.
  */
-export const TitleBand = observer(function TitleBand({ showMascot = false }: { showMascot?: boolean }) {
+export const TitleBand = observer(function TitleBand({
+    showMascot = false,
+    chatsCollapsible = false,
+    chatsOpen = false,
+    onToggleChats,
+}: {
+    showMascot?: boolean;
+    chatsCollapsible?: boolean;
+    chatsOpen?: boolean;
+    onToggleChats?: () => void;
+}) {
     const root = useRootStore();
     const { history } = root;
 
@@ -32,6 +43,18 @@ export const TitleBand = observer(function TitleBand({ showMascot = false }: { s
                     <>
                         <div className={styles.history}>
                             {showMascot && <CornerMascot placement="title" />}
+                            {chatsCollapsible && (
+                                <Button
+                                    variant="filling"
+                                    size="sm"
+                                    iconOnly
+                                    aria-label={m.desktop_settings_copy_chats()}
+                                    aria-expanded={chatsOpen}
+                                    onPress={onToggleChats}
+                                >
+                                    <PanelIcon state="small" className={styles.listIcon} />
+                                </Button>
+                            )}
                             <Button
                                 variant="filling"
                                 size="sm"

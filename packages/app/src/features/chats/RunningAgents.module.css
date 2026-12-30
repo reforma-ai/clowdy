@@ -31,3 +31,12 @@
         pointer-events: auto;
     }
 }
+
+@media (hover: none) {
+    .backgroundAction {
+        position: relative;
+        inset-inline-end: auto;
+        opacity: 1;
+        pointer-events: auto;
+    }
+}

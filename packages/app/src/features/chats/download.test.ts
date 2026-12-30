@@ -1,6 +1,8 @@
+import { toast } from '@clowdy/components/Toast';
 import { marked } from 'marked';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
+import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { downloadChat, downloadTranscript } from './download';
 
 import type { Chat, StreamItem, StreamItemBody } from '@clowdy/protocol';
@@ -77,5 +79,41 @@ describe('chat download', () => {
         expect(getItems).toHaveBeenCalledWith({ chatId: 'c' });
         expect(saveMarkdown).toHaveBeenCalledWith('привет-chat-conversation.md', downloadTranscript(chat, source));
         vi.unstubAllGlobals();
+    });
+});
+
+describe('chat download without the desktop app', () => {
+    const transport = { getItems: async () => items({ kind: 'assistant', text: 'Saved', done: true }) };
+    const download = () => downloadChat(transport as unknown as Transport, chat);
+
+    afterEach(() => vi.unstubAllGlobals());
+
+    it('hands the file to a mobile shell, and takes a dismissed sheet for no error', async () => {
+        vi.stubGlobal('window', {});
+        const saveOrShareFile = vi.fn(async (_file: { name: string; mediaType: string; bytes: Uint8Array }) => false);
+        const unregister = registerMobilePlatformHooks({ saveOrShareFile });
+        const failed = vi.spyOn(toast, 'error');
+        await download();
+        unregister();
+
+        const file = saveOrShareFile.mock.calls[0]![0];
+        expect({ ...file, bytes: new TextDecoder().decode(file.bytes) }).toEqual({
+            name: 'привет-chat-conversation.md',
+            mediaType: 'text/markdown;charset=utf-8',
+            bytes: downloadTranscript(chat, await transport.getItems()),
+        });
+        expect(failed).not.toHaveBeenCalled();
+    });
+
+    it('downloads the file in a browser', async () => {
+        const link = { href: '', download: '', click: vi.fn() };
+        vi.stubGlobal('window', {});
+        vi.stubGlobal('document', { createElement: () => link });
+        const create = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:chat');
+        await download();
+
+        expect(link).toMatchObject({ href: 'blob:chat', download: 'привет-chat-conversation.md' });
+        expect(link.click).toHaveBeenCalledOnce();
+        create.mockRestore();
     });
 });

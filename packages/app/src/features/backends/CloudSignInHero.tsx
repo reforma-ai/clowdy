@@ -90,6 +90,8 @@ export interface CloudSignInHeroProps {
     signingIn: boolean;
     disabled?: boolean;
     verificationCode?: string;
+    authorizeUrl?: string;
+    serverName?: string;
     loopback?: boolean;
     failure?: string | Error;
     signInLabel: string;
@@ -105,6 +107,8 @@ export function CloudSignInHero({
     signingIn,
     disabled = false,
     verificationCode,
+    authorizeUrl,
+    serverName,
     loopback,
     failure,
     signInLabel,
@@ -141,7 +145,9 @@ export function CloudSignInHero({
                     onCancelSignIn={onCancelSignIn}
                 />
             </div>
-            {signingIn && verificationCode && !loopback && <SignInWaiting code={verificationCode} />}
+            {signingIn && verificationCode && !loopback && (
+                <SignInWaiting code={verificationCode} authorizeUrl={authorizeUrl} serverName={serverName} />
+            )}
             {failure && (
                 <Text variant="sm" color="danger" align="center" role="alert">
                     {failure ? reasonOf(failure) : ''}

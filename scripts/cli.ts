@@ -33,6 +33,7 @@ Commands:
   licenses              Regenerate THIRD-PARTY-LICENSES.md: the npm packages that ship in the app, plus the hand-written entries of scripts/licenses-extra.md
   server build [linux-x64|linux-arm64] [--version <v>]  Build the Linux server package into apps/daemon/dist/server (default: this machine's architecture)
   server install <user@host> [--port <n>] [--identity <key>]  Build the package for that host's architecture, copy it over ssh, run its installer
+  mobile <dev|build|sync|ios|android>  Develop, build, sync or open the Capacitor mobile app
   help                  Show this help
 
 Examples:
@@ -67,6 +68,9 @@ switch (command) {
     case 'licenses':
         await licensesCommand(root, args);
         break;
+    case 'mobile':
+        await mobile(args);
+        break;
     case 'server':
         await serverCommand(root, args);
         break;
@@ -80,6 +84,22 @@ switch (command) {
         console.error(`Unknown command: ${command}\n`);
         console.error(HELP);
         process.exit(1);
+}
+
+async function mobile([action, ...rest]: string[]): Promise<void> {
+    const scripts: Record<string, string> = {
+        dev: 'dev',
+        build: 'build',
+        sync: 'cap:sync',
+        ios: 'cap:ios',
+        android: 'cap:android',
+    };
+    const script = action && Object.hasOwn(scripts, action) ? scripts[action] : undefined;
+    if (!script) {
+        console.error('Usage: ./clowdy mobile <dev|build|sync|ios|android>');
+        process.exit(1);
+    }
+    await run(script, rest, 'apps/mobile');
 }
 
 async function build([os, ...rest]: string[]): Promise<void> {

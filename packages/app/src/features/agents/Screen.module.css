@@ -116,3 +116,10 @@
     border-top: 1px solid var(--color-surface-border);
     padding-block-start: var(--spacing-xl);
 }
+
+@media (hover: none) {
+    .checkoutCopyBranch {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}

@@ -1,6 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Play } from '@clowdy/icons/12';
+import { openExternalUrl } from '@clowdy/lib/externalLink';
 import { when } from 'mobx';
 
 import { isLocalAddress } from '../../bridge/linkDestinations';
@@ -310,7 +311,7 @@ export async function openServer(
 
     // The address goes to the system browser when the built-in browser is off, and, from outside the panel, where the person sends such links (Settings → Browser). The window's own `open` is a link like any other: the main process takes it there.
     if (!enabled || (mode === 'new-tab' && browserPreference.destinationOf(server.url) === 'system')) {
-        window.open(server.url, '_blank', 'noopener');
+        openExternalUrl(server.url, { features: 'noopener' });
 
         return done;
     }

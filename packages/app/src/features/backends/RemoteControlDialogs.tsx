@@ -24,6 +24,7 @@ import { BackendRequestError } from './backendsStore';
 import { expiryLabel, isConnected, localPlatform, pairCommand, remotePairCommand } from './backendsView';
 import { CloudSignInHero } from './CloudSignInHero';
 import styles from './RemoteControlDialogs.module.css';
+import { signInServerName } from './SignInWaiting';
 import { useSignInPending } from './useSignInPending';
 
 import type { BackendMachineView, BackendPairing } from '@clowdy/protocol';
@@ -94,6 +95,8 @@ function CloudSignInStep({
         }
     };
 
+    const matchingPending = pending?.connectionId === targetId ? pending : null;
+
     return (
         <CloudSignInHero
             titleId={embedded ? undefined : titleId}
@@ -105,8 +108,10 @@ function CloudSignInStep({
             description={description}
             signingIn={signingIn}
             disabled={!bridge || !cloud}
-            verificationCode={pending?.connectionId === targetId ? pending.verificationCode : undefined}
-            loopback={pending?.connectionId === targetId ? pending.loopback : undefined}
+            verificationCode={matchingPending?.verificationCode}
+            authorizeUrl={matchingPending?.authorizeUrl}
+            serverName={matchingPending ? signInServerName(store.connections, matchingPending) : undefined}
+            loopback={matchingPending?.loopback}
             failure={failure ? reasonOf(failure) : ''}
             signInLabel={m.desktop_connections_sign_in_with_browser()}
             onSignIn={() => void startSignIn()}

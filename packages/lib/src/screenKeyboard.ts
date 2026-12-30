@@ -4,7 +4,9 @@
  * real one is pressed, and again once a drawn one is seen to take its part of the page. What was found is kept for the next visit.
  */
 
-const TOUCH_QUERY = '(pointer: coarse)';
+// An iPad keeps a touchscreen when a trackpad becomes its primary pointer; also check `(pointer: coarse)` directly.
+const ANY_TOUCH_QUERY = '(any-pointer: coarse)';
+const PRIMARY_TOUCH_QUERY = '(pointer: coarse)';
 const STORAGE_KEY = 'clowdy:hardware-keyboard';
 
 /** The least a drawn keyboard takes from the height of the page, in px: more than the browser's own bars, and than the strip of buttons a tablet has over a real keyboard. */
@@ -15,7 +17,9 @@ const EDITABLE = 'input, textarea, [contenteditable]:not([contenteditable="false
 let hardware = false;
 
 const isTouch = () =>
-    typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(TOUCH_QUERY).matches;
+    typeof window !== 'undefined' &&
+    typeof window.matchMedia === 'function' &&
+    (window.matchMedia(ANY_TOUCH_QUERY).matches || window.matchMedia(PRIMARY_TOUCH_QUERY).matches);
 
 /** Whether a text field that takes the focus now would bring a keyboard up on the screen. */
 export function usesScreenKeyboard(): boolean {
@@ -64,7 +68,12 @@ export function watchScreenKeyboard(win: Window = window): () => void {
         // A key of a drawn keyboard has no place on a real one (`code`), or comes while the keyboard is in sight.
         const isReal = event.code !== '' && event.code !== 'Unidentified' && event.key !== 'Unidentified';
 
-        if (event.isTrusted && isReal && !event.isComposing && isTouch() && !isDrawn()) set(true);
+        if (!event.isTrusted || !isTouch()) return;
+
+        // A floating iPad keyboard does not resize the viewport, but its keys still lack a physical code.
+        if (event.code === '' && event.key !== 'Unidentified' && win.document.activeElement?.matches(EDITABLE))
+            set(false);
+        else if (isReal && !event.isComposing && !isDrawn()) set(true);
     };
 
     try {
@@ -77,9 +86,11 @@ export function watchScreenKeyboard(win: Window = window): () => void {
     show();
 
     // A tablet put on a stand with a trackpad, or taken off it.
-    const pointer = win.matchMedia(TOUCH_QUERY);
+    const anyPointer = win.matchMedia(ANY_TOUCH_QUERY);
+    const primaryPointer = win.matchMedia(PRIMARY_TOUCH_QUERY);
 
-    pointer.addEventListener('change', show);
+    anyPointer.addEventListener('change', show);
+    primaryPointer.addEventListener('change', show);
 
     const view: EventTarget = win.visualViewport ?? win;
 
@@ -87,7 +98,8 @@ export function watchScreenKeyboard(win: Window = window): () => void {
     win.addEventListener('keydown', onKeyDown, true);
 
     return () => {
-        pointer.removeEventListener('change', show);
+        anyPointer.removeEventListener('change', show);
+        primaryPointer.removeEventListener('change', show);
         view.removeEventListener('resize', onResize);
         win.removeEventListener('keydown', onKeyDown, true);
         page.removeAttribute('data-screen-keyboard');

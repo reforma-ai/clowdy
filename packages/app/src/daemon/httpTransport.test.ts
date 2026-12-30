@@ -2140,3 +2140,71 @@ describe('HttpTransport over backend tunnel', () => {
         }
     });
 });
+
+describe('an injected network', () => {
+    /** Records the sockets the transport opens; none of them ever answers. */
+    function recordedSockets() {
+        const urls: string[] = [];
+        class NativeSocket extends EventTarget {
+            readyState = 0;
+            constructor(url: string | URL) {
+                super();
+                urls.push(new URL(url).pathname);
+            }
+            send() {}
+            close() {}
+        }
+        return { urls, Socket: NativeSocket as unknown as typeof WebSocket };
+    }
+
+    it('opens the interactive, terminal, hosted browser and file watch sockets with the given class, never with the global one', async () => {
+        const browserSocket = vi.fn();
+        vi.stubGlobal('WebSocket', browserSocket);
+        const { urls, Socket } = recordedSockets();
+        const transport = new HttpTransport({
+            url: 'https://backend.example/v1/machines/m1/daemon',
+            token: 'fixture',
+            isLocal: false,
+            workspaceOperations: ['hosted-browser-stream'],
+            fetch: scriptedFetch([]).fetchImpl,
+            WebSocket: Socket,
+        });
+        const base = '/v1/machines/m1/daemon/v1';
+
+        try {
+            const stopEvents = transport.subscribe(
+                0,
+                () => undefined,
+                () => undefined
+            );
+            expect(urls.splice(0)).toEqual([`${base}/interactive`]);
+
+            const terminal = transport.openTerminal('t1', {
+                onScreen: () => undefined,
+                onOutput: () => undefined,
+                onExit: () => undefined,
+                onStatus: () => undefined,
+                onGone: () => undefined,
+            });
+            expect(urls.splice(0)).toEqual([`${base}/terminals/t1/stream`]);
+
+            const browser = transport.openHostedBrowserStream('p1', 's1', {
+                onFrame: () => undefined,
+                onError: () => undefined,
+            });
+            expect(urls.splice(0)).toEqual([`${base}/projects/p1/browser-preview/stream`]);
+
+            const stopWatch = transport.fileSystem('p1', 'f1').watch!(() => undefined);
+            await vi.waitFor(() => expect(urls).toEqual([`${base}/projects/p1/fs/watch-socket`]));
+
+            expect(browserSocket).not.toHaveBeenCalled();
+            stopWatch();
+            browser.close();
+            terminal.close();
+            stopEvents();
+        } finally {
+            transport.close();
+            vi.unstubAllGlobals();
+        }
+    });
+});

@@ -19,3 +19,43 @@
 .sidebar {
     --panel-width: 100%;
 }
+
+/* Keep both panels mounted across orientation changes. Only their presentation changes. */
+.layout[data-overlay] {
+    position: relative;
+    overflow: visible !important;
+}
+
+.layout[data-overlay] > :global([data-sidebar-drawer]) {
+    position: absolute;
+    z-index: var(--z-overlay);
+    inset: 0 auto 0 0;
+    width: min(22rem, calc(100vw - var(--spacing-48))) !important;
+    flex: none !important;
+    overflow: hidden !important;
+    visibility: hidden;
+    background-color: var(--color-surface);
+    border-right: 1px solid var(--color-surface-border);
+}
+
+.layout[data-overlay-open] > :global([data-sidebar-drawer]) {
+    visibility: visible;
+}
+
+.layout[data-overlay] > :global([data-sidebar-page]) {
+    flex: 1 !important;
+    width: 100% !important;
+}
+
+.scrim {
+    position: absolute;
+    z-index: var(--z-raised);
+    inset: 0;
+    border: 0;
+    background-color: var(--color-modal-overlay);
+}
+
+.layout[data-overlay] .sidebar {
+    height: 100%;
+    overflow: hidden !important;
+}

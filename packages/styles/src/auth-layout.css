@@ -1,11 +1,15 @@
 .auth-page {
+    --auth-page-inset: var(--spacing-40);
     --form-column: max(420px, 0.4 * (100vw - 3 * var(--spacing-40)));
 
     display: grid;
     grid-template-columns: var(--form-column) minmax(0, 1fr);
     gap: var(--spacing-40);
     min-height: 100dvh;
-    padding: var(--spacing-40);
+    padding: calc(var(--auth-page-inset) + env(safe-area-inset-top, 0px))
+        calc(var(--auth-page-inset) + env(safe-area-inset-right, 0px))
+        calc(var(--auth-page-inset) + env(safe-area-inset-bottom, 0px))
+        calc(var(--auth-page-inset) + env(safe-area-inset-left, 0px));
     background: var(--color-surface);
 }
 
@@ -125,8 +129,12 @@
 /* Phone scale: compact auth typography and spacing while keeping comfortable touch targets. */
 @media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
     .auth-page {
-        padding: max(var(--spacing-24), env(safe-area-inset-top)) max(var(--spacing-20), env(safe-area-inset-right))
-            max(var(--spacing-24), env(safe-area-inset-bottom)) max(var(--spacing-20), env(safe-area-inset-left));
+        --auth-page-inset: var(--spacing-24);
+
+        padding: calc(var(--spacing-24) + env(safe-area-inset-top, 0px))
+            calc(var(--spacing-20) + env(safe-area-inset-right, 0px))
+            calc(var(--spacing-24) + env(safe-area-inset-bottom, 0px))
+            calc(var(--spacing-20) + env(safe-area-inset-left, 0px));
     }
 
     .auth-column {

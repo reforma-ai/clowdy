@@ -3,6 +3,7 @@ import { useEffect } from 'react';
 
 import { openQuickSearch, quickSearchCommands } from '../features/quickSearch';
 import { hotkeys, installDispatcher, useCommands } from '../hotkeys';
+import { interceptExternalLinks } from '../platform/externalLinkClicks';
 import { useRootStore } from '../stores';
 import { connectBrowserBack } from './browserBack';
 import { shellCommands } from './shellCommands';
@@ -10,11 +11,12 @@ import { spaceSwitch } from './spaceSwitch';
 
 const APP_NAME = 'Clowdy';
 
-/** What the window does whichever shell it has: the app's keys and commands, the fade between spaces, Back of the browser, and the title with the name of the open one. The shell calls it once. */
+/** What the window does whichever shell it has: the app's keys and commands, the fade between spaces, Back of the browser, links out of a native shell, and the title with the name of the open one. The shell calls it once. */
 export function useShellServices(): void {
     const root = useRootStore();
 
     useEffect(() => installDispatcher(hotkeys), []);
+    useEffect(() => interceptExternalLinks(), []);
     useEffect(() => (root.isWebPage ? connectBrowserBack(root.history) : undefined), [root]);
     useEffect(() => {
         root.setSpaceSwitch(spaceSwitch);
