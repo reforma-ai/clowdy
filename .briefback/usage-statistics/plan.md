@@ -17,11 +17,13 @@ Asked for by the user:
 - Totals by day for three months, by month before that, and a view of the past year.
 - The totals sync to the cloud without personal data, status transitions or texts.
 
+- Totals go to every backend a device is paired with, whoever runs it. Clowdy Cloud alone was the first choice, and the user asked for this one.
+- The page shows its tiles and chart with zeros when nothing could be read, under the message that says why.
+
 Taken from the recommended answers after the question card ran out of time. **The user has not confirmed them:**
 
 - Sync is on by default. One switch for the account is on the Usage page, and switching it off deletes the totals in the cloud.
 - A Space leaves the device only as the ID of a Space of that cloud. Local Spaces become one row without a name.
-- Totals go to Clowdy Cloud only, never to a self-hosted backend.
 - The raw events are deleted once they are folded, and none are written after that.
 
 Technical:
