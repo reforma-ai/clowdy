@@ -277,9 +277,10 @@ describe('a comment', () => {
     it('draws the Markdown: a list, and the code of a task key as a chip that opens the task', async () => {
         await show(ready([AGENTS]));
 
-        expect(article('c-agent').querySelectorAll('[data-streamdown="list-item"]')).toHaveLength(2);
+        const listItems = article('c-agent').querySelectorAll('[data-streamdown="list-item"]');
+        expect(listItems).toHaveLength(2);
         expect(article('c-agent').querySelector('[aria-label="Open /api/pay"]')).not.toBeNull();
-        expect(article('c-agent').querySelector('[data-streamdown="inline-code"]')?.textContent).toBe('402');
+        expect(listItems[1]?.querySelector('[data-streamdown="inline-code"]')?.textContent).toBe('402');
 
         const chip = [...article('c-agent').querySelectorAll('button')].find(button =>
             button.textContent?.includes('CAR-34')
