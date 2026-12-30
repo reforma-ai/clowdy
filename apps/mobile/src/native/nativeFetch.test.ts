@@ -236,4 +236,34 @@ describe('explicit native HTTP', () => {
         boundary.emit('httpStreamEnd', { requestId, error: 'Connection lost' });
         await expect(response.text()).rejects.toBeInstanceOf(TypeError);
     });
+
+    it('returns a 304 conditional response without treating it as a redirect', async () => {
+        const boundary = nativeBoundary();
+        boundary.plugin.httpRequest.mockResolvedValue({
+            status: 304,
+            statusText: 'Not Modified',
+            headers: { etag: 'version-1' },
+            bodyBase64: '',
+        });
+        const response = await boundary.fetch('https://server.test/v1/data', { redirect: 'error' });
+        expect({ status: response.status, body: response.body, etag: response.headers.get('etag') }).toEqual({
+            status: 304,
+            body: null,
+            etag: 'version-1',
+        });
+    });
+
+    it('returns a 304 conditional SSE response with no stream body', async () => {
+        const boundary = nativeBoundary();
+        boundary.plugin.httpStreamStart.mockResolvedValue({
+            status: 304,
+            statusText: 'Not Modified',
+            headers: { 'content-type': 'text/event-stream' },
+        });
+        const response = await boundary.fetch('https://server.test/v1/events', {
+            redirect: 'error',
+            headers: { Accept: 'text/event-stream' },
+        });
+        expect({ status: response.status, body: response.body }).toEqual({ status: 304, body: null });
+    });
 });

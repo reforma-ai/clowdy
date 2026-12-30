@@ -22,6 +22,10 @@ const boundary = vi.hoisted(() => {
     return {
         listeners,
         listen,
+        closeAll: vi.fn(async () => undefined),
+        rmdir: vi.fn(async (_options: unknown) => undefined),
+        checkPermissions: vi.fn(async () => ({ display: 'granted' })),
+        requestPermissions: vi.fn(),
         schedule: vi.fn(async (_options: unknown) => undefined),
         share: vi.fn(async (_options: unknown) => ({ activityType: '' })),
         writeFile: vi.fn(async (_options: unknown) => ({ uri: 'file:///cache/shared.bin' })),
@@ -45,7 +49,7 @@ vi.mock('@capacitor/core', () => ({
 vi.mock('@capacitor/clipboard', () => ({ Clipboard: { write: vi.fn() } }));
 vi.mock('@capacitor/filesystem', () => ({
     Directory: { Cache: 'CACHE' },
-    Filesystem: { writeFile: boundary.writeFile },
+    Filesystem: { writeFile: boundary.writeFile, rmdir: boundary.rmdir },
 }));
 vi.mock('@capacitor/haptics', () => ({
     Haptics: { impact: vi.fn() },
@@ -64,12 +68,13 @@ vi.mock('@capacitor/status-bar', () => ({
 vi.mock('@capacitor/local-notifications', () => ({
     LocalNotifications: {
         addListener: boundary.listen,
-        checkPermissions: async () => ({ display: 'granted' }),
+        checkPermissions: boundary.checkPermissions,
+        requestPermissions: boundary.requestPermissions,
         schedule: boundary.schedule,
     },
 }));
 vi.mock('@clowdy/app/theme', () => ({ onSystemBarThemeChange: () => () => undefined }));
-vi.mock('./clowdyNative', () => ({ isNativeMobile: () => true }));
+vi.mock('./clowdyNative', () => ({ isNativeMobile: () => true, ClowdyNative: { wsCloseAll: boundary.closeAll } }));
 vi.mock('./mobileBackends', () => ({ mobileBackends: { wakeSignInPoll: boundary.wakePoll } }));
 
 let stop: () => void;
@@ -120,6 +125,26 @@ describe('native platform integration', () => {
         ).toBe(false);
         expect(boundary.writeFile).toHaveBeenCalledWith(expect.objectContaining({ data: 'AP+A', directory: 'CACHE' }));
         expect(boundary.share).toHaveBeenCalledWith({ title: 'report.bin', url: 'file:///cache/shared.bin' });
+    });
+
+    it('clears stale native sockets and shared cache files at startup', () => {
+        expect(boundary.closeAll).toHaveBeenCalledTimes(1);
+        expect(boundary.rmdir).toHaveBeenCalledWith({ path: 'share', directory: 'CACHE', recursive: true });
+    });
+
+    it.each(['.', '..'])('normalizes the special filename %s before sharing', async name => {
+        await getMobilePlatformHooks().saveOrShareFile!({ name, mediaType: 'text/plain', bytes: new Uint8Array([65]) });
+        expect(boundary.writeFile).toHaveBeenCalledWith(
+            expect.objectContaining({ path: expect.stringMatching(/^share\/[^/]+\/download$/) })
+        );
+    });
+
+    it('does not request notification permissions while backgrounded', async () => {
+        boundary.listeners.get('appStateChange')!({ isActive: false });
+        boundary.checkPermissions.mockResolvedValueOnce({ display: 'prompt' });
+        expect(await getMobilePlatformHooks().notifyLocal!(notification)).toBe(false);
+        expect(boundary.requestPermissions).not.toHaveBeenCalled();
+        expect(boundary.schedule).not.toHaveBeenCalled();
     });
 
     it('wakes the root and sign-in polling after resume and reconnection', () => {

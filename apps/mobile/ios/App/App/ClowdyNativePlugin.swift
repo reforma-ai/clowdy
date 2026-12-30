@@ -26,7 +26,13 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
         }
         var request = URLRequest(url: url)
         request.httpMethod = call.getString("method") ?? "GET"
-        request.timeoutInterval = Double(max(1, call.getInt("timeoutMs") ?? 60000)) / 1000
+        let timeoutMs = call.getInt("timeoutMs") ?? (streaming ? 0 : 60_000)
+        guard timeoutMs >= 0 else {
+            call.reject("Invalid timeout")
+            return
+        }
+        // URLRequest's zero interval is not an unlimited idle timeout.
+        request.timeoutInterval = timeoutMs == 0 ? 86400 : Double(timeoutMs) / 1000
         for (key, value) in call.getObject("headers") ?? [:] where key.lowercased() != "origin" {
             if let value = value as? String { request.setValue(value, forHTTPHeaderField: key) }
         }
@@ -206,6 +212,11 @@ private final class NativeHTTP: NSObject, URLSessionDataDelegate, @unchecked Sen
         let config = URLSessionConfiguration.ephemeral
         config.httpShouldSetCookies = false
         config.urlCache = nil
+        config.timeoutIntervalForRequest = request.timeoutInterval
+        // SSE can remain open through long-running clone/sync operations.
+        config.timeoutIntervalForResource =
+            (call.getInt("timeoutMs") ?? (streaming ? 0 : 60_000)) == 0
+            ? 0 : request.timeoutInterval
         session = URLSession(configuration: config, delegate: self, delegateQueue: queue)
         task = session.dataTask(with: request)
     }
@@ -297,6 +308,8 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
     private var pendingBytes = 0
     private var sends: [(URLSessionWebSocketTask.Message, Int)] = []
     private var sending = false
+    private var pendingClose: (code: Int, reason: String)?
+    private var closeSent = false
     init(plugin: ClowdyNativePlugin, id: String, request: URLRequest) {
         self.plugin = plugin
         self.id = id
@@ -342,6 +355,9 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
                     }
                     self.receive()
                 case .failure(let error):
+                    // Local close can end receive before the close handshake completes.
+                    // The task delegate (or bounded fallback) owns termination in that case.
+                    if self.closeSent { return }
                     // A close frame can complete receive before didCloseWith is delivered.
                     if self.task.closeCode != .invalid {
                         self.finish(
@@ -356,7 +372,7 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
     }
     func send(_ call: CAPPluginCall) {
         queue.async {
-            guard self.opened && !self.closed, let value = call.getString("data") else {
+            guard self.opened && !self.closed && self.pendingClose == nil, let value = call.getString("data") else {
                 call.reject("WebSocket is not open")
                 return
             }
@@ -380,7 +396,11 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
         }
     }
     private func drain() {
-        guard !closed && !sending && !sends.isEmpty else { return }
+        guard !closed && !sending else { return }
+        guard !sends.isEmpty else {
+            if let pendingClose { sendClose(code: pendingClose.code, reason: pendingClose.reason) }
+            return
+        }
         sending = true
         let (message, size) = sends.removeFirst()
         task.send(message) { error in
@@ -411,10 +431,31 @@ private final class NativeSocket: NSObject, URLSessionWebSocketDelegate, @unchec
     }
     func close(code: Int, reason: String) {
         queue.async {
-            guard !self.closed else { return }
-            self.task.cancel(
-                with: URLSessionWebSocketTask.CloseCode(rawValue: code) ?? .normalClosure, reason: Data(reason.utf8))
-            self.finish(code: code, reason: reason, clean: true)
+            guard !self.closed && self.pendingClose == nil else { return }
+            self.pendingClose = (code, reason)
+            if !self.opened {
+                self.task.cancel(
+                    with: URLSessionWebSocketTask.CloseCode(rawValue: code) ?? .normalClosure,
+                    reason: Data(reason.utf8))
+                self.finish(code: code, reason: reason, clean: true)
+                return
+            }
+            // Preserve accepted frames and their ordering before sending the close frame.
+            self.drain()
+        }
+    }
+    private func sendClose(code: Int, reason: String) {
+        guard !closed && !closeSent else { return }
+        closeSent = true
+        task.cancel(
+            with: URLSessionWebSocketTask.CloseCode(rawValue: code) ?? .normalClosure,
+            reason: Data(reason.utf8))
+        // Do not invalidate the session until its close callback confirms completion.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 5) { [weak self] in
+            guard let self else { return }
+            self.queue.async {
+                if !self.closed { self.finish(code: 1006, reason: "", clean: false) }
+            }
         }
     }
     func urlSession(

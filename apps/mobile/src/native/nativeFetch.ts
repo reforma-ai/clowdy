@@ -58,7 +58,10 @@ export function createNativeFetch(plugin: ClowdyNativePlugin): FetchRequest {
                     redirect: redirect === 'follow' ? 'follow' : 'error',
                 });
                 if (signal.aborted) throw abortError();
-                if (redirect !== 'follow' && (result.redirected || (result.status >= 300 && result.status < 400))) {
+                if (
+                    redirect !== 'follow' &&
+                    (result.redirected || (result.status >= 300 && result.status < 400 && result.status !== 304))
+                ) {
                     throw new TypeError('Native HTTP redirect refused');
                 }
                 return new Response(emptyBody(result.status) ? null : base64ToBytes(result.bodyBase64), result);
@@ -96,7 +99,7 @@ export function createNativeFetch(plugin: ClowdyNativePlugin): FetchRequest {
             if (signal.aborted) throw abortError();
             const result = await plugin.httpStreamStart(options);
             if (signal.aborted) throw abortError();
-            if (result.status >= 300 && result.status < 400) {
+            if (result.status >= 300 && result.status < 400 && result.status !== 304) {
                 cancelNative();
                 throw new TypeError('Native HTTP redirect refused');
             }

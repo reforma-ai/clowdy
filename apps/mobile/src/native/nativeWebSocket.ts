@@ -35,6 +35,7 @@ export function createNativeWebSocket(plugin: ClowdyNativePlugin): typeof WebSoc
         readonly #early: NativeEvents['wsMessage'][] = [];
         #queuedBytes = 0;
         #nativeBytes = 0;
+        #bufferEventVersion = 0;
         #sendQueue = Promise.resolve();
         #terminal = false;
 
@@ -99,6 +100,7 @@ export function createNativeWebSocket(plugin: ClowdyNativePlugin): typeof WebSoc
                     else if (this.readyState === this.OPEN) this.#message(event);
                 });
                 await this.#listen('wsBuffered', event => {
+                    this.#bufferEventVersion++;
                     this.#nativeBytes = Math.max(0, event.bufferedAmount);
                 });
                 await this.#listen('wsError', () => this.#fail());
@@ -157,12 +159,15 @@ export function createNativeWebSocket(plugin: ClowdyNativePlugin): typeof WebSoc
                 try {
                     if (this.#terminal) return;
                     const bytes = value instanceof Blob ? new Uint8Array(await value.arrayBuffer()) : value;
+                    const bufferEventVersion = this.#bufferEventVersion;
                     const result = await plugin.wsSend({
                         socketId: this.#socketId,
                         data: typeof bytes === 'string' ? bytes : bytesToBase64(bytes),
                         isBinary: typeof bytes !== 'string',
                     });
-                    if (!this.#terminal) this.#nativeBytes = Math.max(0, result.bufferedAmount);
+                    if (!this.#terminal && bufferEventVersion === this.#bufferEventVersion) {
+                        this.#nativeBytes = Math.max(0, result.bufferedAmount);
+                    }
                 } catch {
                     this.#fail();
                 } finally {

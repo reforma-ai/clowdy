@@ -198,4 +198,24 @@ describe('explicit native WebSocket', () => {
         expect(boundary.plugin.wsSend).not.toHaveBeenCalled();
         socket.close();
     });
+
+    it('keeps a newer native buffer drain when an older send result arrives late', async () => {
+        const boundary = nativeBoundary();
+        const socket = new boundary.WebSocket('wss://server.test/v1/socket');
+        await boundary.connected();
+        boundary.emit('wsOpen', { protocol: '' });
+        let finish: ((value: { bufferedAmount: number }) => void) | undefined;
+        boundary.plugin.wsSend.mockImplementationOnce(
+            () =>
+                new Promise(resolve => {
+                    finish = resolve;
+                })
+        );
+        socket.send('hello');
+        await vi.waitFor(() => expect(boundary.plugin.wsSend).toHaveBeenCalledTimes(1));
+        boundary.emit('wsBuffered', { bufferedAmount: 0 });
+        finish?.({ bufferedAmount: 5 });
+        await vi.waitFor(() => expect(socket.bufferedAmount).toBe(0));
+        socket.close();
+    });
 });

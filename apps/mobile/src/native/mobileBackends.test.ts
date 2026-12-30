@@ -105,7 +105,16 @@ function signInServer(
                 })
             );
         if (request.url.endsWith('/v1/identity'))
-            return json({ backendId, principal: { kind: 'client' }, user: { id: 'member-1', name: 'Max' } });
+            return json({
+                backendId,
+                principal: { kind: 'client', backendId, userId: 'member-1' },
+                user: {
+                    id: 'member-1',
+                    name: 'Max',
+                    email: 'max@example.com',
+                    avatar: { kind: 'uploaded', updatedAt: 123 },
+                },
+            });
         return json({ ok: true });
     });
 }
@@ -374,6 +383,95 @@ describe('mobile device grant sign in', () => {
         expect(env.preferences.get('clowdy:mobile:backends')).not.toContain(CLOUD_TOKEN);
         expect(env.dependencies.closeBrowser).toHaveBeenCalledOnce();
         expect(snapshots.at(-1)).toBeNull();
+    });
+
+    it('hydrates the approved account profile before reporting sign in complete', async () => {
+        const env = boundary();
+        await env.bridge.list();
+        signInServer(env);
+        const signedIn = env.bridge.signIn({ connectionId: 'cloud' });
+        await vi.waitFor(async () => {
+            expect(await env.bridge.pendingSignIn()).not.toBeNull();
+        });
+        env.controller.wakeSignInPoll();
+        expect(await signedIn).toMatchObject({
+            user: {
+                id: 'member-1',
+                name: 'Max',
+                email: 'max@example.com',
+                avatar: { kind: 'uploaded', updatedAt: 123 },
+            },
+        });
+        expect(await env.bridge.list()).toMatchObject([
+            { status: 'connected', user: { name: 'Max', email: 'max@example.com' } },
+        ]);
+    });
+
+    it('rejects a different principal returned during profile hydration', async () => {
+        const env = boundary();
+        await env.bridge.list();
+        signInServer(env);
+        const signedIn = env.bridge.signIn({ connectionId: 'cloud' });
+        const rejected = expect(signedIn).rejects.toMatchObject({ reason: 'mismatch' });
+        await vi.waitFor(async () => {
+            expect(await env.bridge.pendingSignIn()).not.toBeNull();
+        });
+        env.respond(request =>
+            request.url.endsWith('/auth/desktop/poll')
+                ? json({
+                      status: 'complete',
+                      state: request.body.state,
+                      backendId: 'cloud-backend',
+                      credential: {
+                          token: CLOUD_TOKEN,
+                          principal: { kind: 'client', backendId: 'cloud-backend', userId: 'member-1' },
+                      },
+                  })
+                : json({
+                      backendId: 'cloud-backend',
+                      principal: { kind: 'client', backendId: 'cloud-backend', userId: 'other-member' },
+                      user: { id: 'other-member', name: 'Someone else' },
+                  })
+        );
+        env.controller.wakeSignInPoll();
+        await rejected;
+        expect(await env.bridge.list()).toMatchObject([{ status: 'unauthorized', user: null }]);
+    });
+
+    it('never publishes a consent code when cancellation arrives during start', async () => {
+        const env = boundary();
+        await env.bridge.list();
+        let release!: (response: Response) => void;
+        let state: unknown;
+        env.respond(request =>
+            request.url.endsWith('/auth/desktop/start')
+                ? new Promise(resolve => {
+                      state = request.body.state;
+                      release = resolve;
+                  })
+                : json({ ok: true })
+        );
+        const pending: unknown[] = [];
+        env.bridge.onSignInChange(value => pending.push(value));
+        const signedIn = env.bridge.signIn({ connectionId: 'cloud' });
+        const rejected = expect(signedIn).rejects.toMatchObject({ reason: 'cancelled' });
+        await vi.waitFor(() => {
+            expect(release).toBeTypeOf('function');
+        });
+        const cancelled = env.bridge.cancelSignIn();
+        release(
+            json({
+                id: 'transaction-123',
+                pollSecret: 'secret_123456789012345678901',
+                state,
+                backendId: 'cloud-backend',
+                verificationCode: 'ABCD-EFGH',
+            })
+        );
+        expect(await cancelled).toBe(true);
+        await rejected;
+        expect(pending).toEqual([null]);
+        expect(env.requests.at(-1)?.url).toBe(`${CLOUD}/auth/desktop/cancel`);
     });
 
     it('rejects a mismatched saved server before exposing a consent page', async () => {

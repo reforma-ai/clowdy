@@ -13,7 +13,7 @@ import { dispatchNativeBack, registerMobilePlatformHooks } from '@clowdy/app/pla
 import { onSystemBarThemeChange } from '@clowdy/app/theme';
 
 import { bytesToBase64 } from './base64';
-import { isNativeMobile } from './clowdyNative';
+import { ClowdyNative, isNativeMobile } from './clowdyNative';
 import { mobileBackends } from './mobileBackends';
 
 import type { NotificationTarget } from '@clowdy/app/bridge/bridge';
@@ -56,6 +56,10 @@ export function installPlatformBridge(): () => void {
             .catch(() => undefined);
     };
     const native = isNativeMobile();
+    const shareCleanup = native
+        ? Filesystem.rmdir({ path: 'share', directory: Directory.Cache, recursive: true }).catch(() => undefined)
+        : Promise.resolve();
+    if (native) void ClowdyNative.wsCloseAll().catch(() => undefined);
     stops.push(
         registerMobilePlatformHooks({
             previewFramePath: '/preview-frame.html',
@@ -76,7 +80,9 @@ export function installPlatformBridge(): () => void {
                 },
                 saveOrShareFile: async (file: { name: string; mediaType: string; bytes: Uint8Array }) => {
                     // biome-ignore lint/suspicious/noControlCharactersInRegex: Native share filenames must not contain control characters
-                    const name = file.name.replace(/[/\\\u0000-\u001f]/g, '_') || 'download';
+                    const sanitized = file.name.replace(/[/\\\u0000-\u001f]/g, '_');
+                    const name = !sanitized || sanitized === '.' || sanitized === '..' ? 'download' : sanitized;
+                    await shareCleanup;
                     const result = await Filesystem.writeFile({
                         path: `share/${crypto.randomUUID()}/${name}`,
                         directory: Directory.Cache,
@@ -99,10 +105,7 @@ export function installPlatformBridge(): () => void {
                 ) => {
                     if (active) return false;
                     try {
-                        let permission = await LocalNotifications.checkPermissions();
-                        if (permission.display === 'prompt' || permission.display === 'prompt-with-rationale') {
-                            permission = await LocalNotifications.requestPermissions();
-                        }
+                        const permission = await LocalNotifications.checkPermissions();
                         if (active || permission.display !== 'granted') return false;
                         await LocalNotifications.schedule({
                             notifications: [

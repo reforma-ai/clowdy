@@ -673,6 +673,7 @@ export class MobileBackendsBridge {
             )
                 throw new MobileSignInError('unsupported', 'This server does not offer browser sign in');
             transaction.proof = { id: start.id, pollSecret: start.pollSecret, state: transaction.state };
+            if (transaction.cancelled) throw new MobileSignInError('cancelled', 'Sign in cancelled');
             if (transaction.connection.backendId && transaction.connection.backendId !== start.backendId)
                 throw new MobileSignInError('mismatch', 'The server identity does not match this connection');
             const expiresAt = typeof start.expiresAt === 'number' ? Math.min(start.expiresAt, deadline) : deadline;
@@ -739,7 +740,7 @@ export class MobileBackendsBridge {
                     if (typeof answer.expiresAt === 'number' && answer.expiresAt > 0)
                         this.#expiry.set(transaction.connection.id, answer.expiresAt);
                     else this.#expiry.delete(transaction.connection.id);
-                    const next: BackendConnection = {
+                    let next: BackendConnection = {
                         ...transaction.connection,
                         backendId: start.backendId,
                         user: { id: principal.userId, name: '' },
@@ -749,6 +750,33 @@ export class MobileBackendsBridge {
                     this.#mismatched.delete(next.id);
                     this.#connections.set(next.id, next);
                     await this.#persist();
+                    // The credential is durable before profile hydration, so a lost connection cannot lose an approved grant.
+                    let identityResponse: Response | undefined;
+                    try {
+                        identityResponse = await this.#send(next, '/v1/identity', { method: 'GET' }, token);
+                    } catch {
+                        // A transient profile lookup failure leaves the securely saved sign-in available for Retry.
+                    }
+                    if (identityResponse?.ok) {
+                        const identity = (await identityResponse.json()) as BackendIdentity;
+                        if (
+                            identity.backendId !== next.backendId ||
+                            identity.principal?.kind !== 'client' ||
+                            identity.principal.backendId !== next.backendId ||
+                            identity.principal.userId !== principal.userId ||
+                            (identity.user &&
+                                (identity.user.id !== principal.userId || typeof identity.user.name !== 'string'))
+                        ) {
+                            this.#mismatched.add(next.id);
+                            this.#set({ ...next, user: null, status: 'unauthorized' });
+                            throw new MobileSignInError('mismatch', 'The server returned another account identity');
+                        }
+                        next = { ...next, user: identity.user ?? next.user };
+                    } else if (identityResponse?.status === 401 || identityResponse?.status === 403) {
+                        this.#set({ ...next, user: null, status: 'unauthorized' });
+                        throw new MobileSignInError('refused', 'The server refused the signed in credential');
+                    }
+                    this.#connections.set(next.id, next);
                     this.#emit();
                     await (this.#options.closeBrowser ?? (() => Browser.close()))().catch(() => undefined);
                     return next;

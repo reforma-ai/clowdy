@@ -124,7 +124,7 @@ class ClowdyNativePlugin : Plugin() {
         try {
             val id = required(call, "requestId")
             val task = client.newCall(request(call))
-            val timeout = call.getInt("timeoutMs") ?: if (streaming) 0 else 30_000
+            val timeout = call.getInt("timeoutMs") ?: if (streaming) 0 else 60_000
             require(timeout >= 0) { "Invalid timeout" }
             task.timeout().timeout(timeout.toLong(), TimeUnit.MILLISECONDS)
             val state = HttpState(task, streaming)
@@ -276,7 +276,9 @@ class ClowdyNativePlugin : Plugin() {
                     override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
                         synchronized(state) {
                             state.closing = true
-                            webSocket.close(code, reason)
+                            // Empty peer close frames use 1005, which cannot be sent on the wire.
+                            val safeCode = if (code == 1000 || code in 3000..4999) code else 1000
+                            webSocket.close(safeCode, reason)
                         }
                     }
 
