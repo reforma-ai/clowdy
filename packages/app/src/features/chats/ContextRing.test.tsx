@@ -158,11 +158,11 @@ const runOf = (rest: Partial<Run> = {}) =>
         engine: 'claude',
         model: 'opus',
         effort: 'high',
-        context: { used: 53_000, size: 250_000 },
+        context: { used: 105_000, size: 500_000 },
         ...rest,
     }) as Run;
-/** A run whose window is 100K tokens, `used` thousand of them taken. */
-const filled = (used: number) => runOf({ context: { used: used * 1_000, size: 100_000 } });
+/** A run with a 200K context window filled to the given percentage. */
+const filled = (percent: number) => runOf({ context: { used: percent * 2_000, size: 200_000 } });
 
 const withoutCompact = (agentId: string): ModelStoreOptions => ({
     change: data => {
@@ -194,7 +194,7 @@ afterEach(() => {
 });
 
 describe('the ring', () => {
-    it('is drawn when the orchestrator has a reading, right after the attach button', async () => {
+    it('is drawn for a reading above the threshold, right after the attach button', async () => {
         await mount({ chat: chatOn(), run: runOf() });
 
         expect(ring()).not.toBeNull();
@@ -225,15 +225,18 @@ describe('the ring', () => {
         expect(modelPill()).not.toBeNull();
     });
 
-    it('draws the percent as a filled capsule and no fill for an empty window', async () => {
-        const { update } = await mount({ chat: chatOn(), run: runOf() });
+    it('first draws the filled capsule at 100K tokens', async () => {
+        const { update } = await mount({
+            chat: chatOn(),
+            run: runOf({ context: { used: 99_999, size: 250_000 } }),
+        });
 
-        expect(capsuleFill()!.style.width).toBe('21%');
+        expect(ring()).toBeNull();
 
-        await update({ run: runOf({ context: { used: 0, size: 250_000 } }) });
+        await update({ run: runOf({ context: { used: 100_000, size: 250_000 } }) });
 
-        expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 0% full');
-        expect(capsuleFill()).toBeNull();
+        expect(ring()!.getAttribute('aria-label')).toBe('Context usage, 40% full');
+        expect(capsuleFill()!.style.width).toBe('40%');
     });
 
     it('stays for a chat whose orchestrator has finished: the last reading is kept', async () => {
@@ -273,7 +276,7 @@ describe('its tooltip', () => {
         await settle();
 
         expect(tooltip()!.textContent).toContain('21% full');
-        expect(tooltip()!.textContent).toContain('~53K / 250K');
+        expect(tooltip()!.textContent).toContain('~105K / 500K');
         expect(tooltip()!.querySelectorAll('[role="meter"]')).toHaveLength(1);
         expect(summarize()?.textContent).toContain('Summarize');
         expect(meter()?.getAttribute('aria-valuenow')).toBe('21');
@@ -342,8 +345,8 @@ describe('its tooltip', () => {
 
         await update({ run: runOf({ context: { used: 25_000, size: 250_000 } }) });
 
-        expect(tooltip()!.textContent).toContain('10% full');
-        expect(meter()?.getAttribute('data-tone')).toBe('normal');
+        expect(ring()).toBeNull();
+        expect(tooltip()).toBeNull();
     });
 
     it('offers a summarize action when the agent can', async () => {

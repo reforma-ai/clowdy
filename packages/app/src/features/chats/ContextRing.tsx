@@ -24,7 +24,7 @@ export interface ContextRingProps {
 export function ContextRing({ chat, run }: ContextRingProps) {
     const { agents } = useAgents();
 
-    if (!chat || !run?.context) return null;
+    if (!chat || !run?.context || run.context.used < 100_000) return null;
 
     return <ContextRingReadout key={chat.id} chat={chat} run={run} fill={contextFill(run.context)} agents={agents} />;
 }
@@ -107,7 +107,7 @@ function ContextRingReadout({
                 onOpenChange={value => {
                     if (!value) close();
                 }}
-                placement="top start"
+                placement="top"
                 offset={6}
                 shouldCloseOnInteractOutside={element => !trigger.current?.contains(element)}
                 spacing="md"
