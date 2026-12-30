@@ -2671,4 +2671,90 @@ describe('a chat whose orchestrator waits for an answer', () => {
         });
         expect(form()?.textContent).not.toContain('Auto-answer in');
     });
+
+    it('cancels the auto-answer timeout when switching into a chat with a waiting question', async () => {
+        await start(undefined, data => {
+            const item = data.items['r-orch-3']?.find(entry => entry.body.kind === 'question');
+            if (item?.body.kind === 'question') {
+                item.body.autoAnswerAt = Date.now() + 180_000;
+            }
+        });
+
+        // Start in a neighboring chat: c-3's auto-answer timer stays untouched while user is in c-1.
+        await draw('c-1');
+        const command = vi.spyOn(store, 'command');
+        expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'run.cancelQuestionTimeout' }));
+
+        // Switching to c-3 cancels the waiting question's timeout right away.
+        await draw('c-3');
+        expect(command).toHaveBeenCalledWith({
+            type: 'run.cancelQuestionTimeout',
+            runId: 'r-orch-3',
+            questionId: 'q-store',
+        });
+        expect(form()?.textContent).not.toContain('Auto-answer in');
+    });
+
+    it('keeps the timer running when a question appears in the open chat until the user moves the pointer or scrolls', async () => {
+        await start(undefined, data => {
+            const item = data.items['r-orch-3']?.find(entry => entry.body.kind === 'question');
+            if (item?.body.kind === 'question') {
+                item.body.autoAnswerAt = Date.now() + 180_000;
+            }
+        });
+        await draw('c-3');
+
+        const command = vi.spyOn(store, 'command');
+        const page = container.firstElementChild as HTMLElement;
+
+        // Stationary pointer events do not cancel the countdown.
+        await act(async () => {
+            page.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 300, clientY: 200 }));
+            page.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 301, clientY: 200 }));
+        });
+        expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'run.cancelQuestionTimeout' }));
+        expect(form()?.textContent).toContain('Auto-answer in');
+
+        // Real pointer movement in the chat cancels the countdown once.
+        await act(async () => {
+            page.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 320, clientY: 200 }));
+            page.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 340, clientY: 200 }));
+        });
+        expect(command).toHaveBeenCalledTimes(1);
+        expect(command).toHaveBeenCalledWith({
+            type: 'run.cancelQuestionTimeout',
+            runId: 'r-orch-3',
+            questionId: 'q-store',
+        });
+        expect(form()?.textContent).not.toContain('Auto-answer in');
+    });
+
+    it('keeps the timer running while Settings covers the chat and cancels it once the chat is revealed', async () => {
+        await start(undefined, data => {
+            const item = data.items['r-orch-3']?.find(entry => entry.body.kind === 'question');
+            if (item?.body.kind === 'question') {
+                item.body.autoAnswerAt = Date.now() + 180_000;
+            }
+        });
+        await act(async () => {
+            store.ui.openSettings();
+        });
+        await draw('c-3');
+
+        const command = vi.spyOn(store, 'command');
+        expect(command).not.toHaveBeenCalledWith(expect.objectContaining({ type: 'run.cancelQuestionTimeout' }));
+        expect(form()?.textContent).toContain('Auto-answer in');
+
+        await act(async () => {
+            store.ui.closeSettings();
+        });
+        await render('c-3');
+
+        expect(command).toHaveBeenCalledWith({
+            type: 'run.cancelQuestionTimeout',
+            runId: 'r-orch-3',
+            questionId: 'q-store',
+        });
+        expect(form()?.textContent).not.toContain('Auto-answer in');
+    });
 });
