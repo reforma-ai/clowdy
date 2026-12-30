@@ -38,12 +38,18 @@ export interface ResourceAccessFieldsProps {
     onChange: (value: ResourceAccessValue) => void;
     loadMembers: () => Promise<ResourceAccessMembers>;
     ownerUserId?: string;
+    /** The user looking at it is the owner, so the texts speak to them. */
+    isOwn?: boolean;
     isDisabled?: boolean;
     hideOwnerMode?: boolean;
 }
 
-export function resourceAccessSummary(mode: BackendResourceAccessMode, userIds: readonly string[] = []): string {
-    if (mode === 'owner') return m.resource_access_owner();
+export function resourceAccessSummary(
+    mode: BackendResourceAccessMode,
+    userIds: readonly string[] = [],
+    isOwn = false
+): string {
+    if (mode === 'owner') return isOwn ? m.resource_access_only_me() : m.resource_access_owner();
     if (mode === 'admins') return m.resource_access_admins();
     if (mode === 'all') return m.resource_access_all();
     return m.resource_access_selected_count({ count: userIds.length });
@@ -55,6 +61,7 @@ export function ResourceAccessFields({
     onChange,
     loadMembers,
     ownerUserId,
+    isOwn = false,
     isDisabled,
     hideOwnerMode = false,
 }: ResourceAccessFieldsProps) {
@@ -78,13 +85,15 @@ export function ResourceAccessFields({
         };
     }, [teamId, loadMembers, retry, value.mode]);
     const descriptions = {
-        owner: m.resource_access_owner_description(),
+        owner: isOwn ? m.resource_access_only_me_description() : m.resource_access_owner_description(),
         admins: m.resource_access_admins_description(),
         all: m.resource_access_all_description(),
         selected: m.resource_access_selected_description(),
     };
     const items = [
-        ...(!hideOwnerMode || value.mode === 'owner' ? [{ id: 'owner', name: m.resource_access_owner() }] : []),
+        ...(!hideOwnerMode || value.mode === 'owner'
+            ? [{ id: 'owner', name: resourceAccessSummary('owner', [], isOwn) }]
+            : []),
         { id: 'admins', name: m.resource_access_admins() },
         { id: 'all', name: m.resource_access_all() },
         { id: 'selected', name: m.resource_access_selected() },
@@ -95,7 +104,7 @@ export function ResourceAccessFields({
         ) ?? [];
     return (
         <>
-            <FormField layout="vertical">
+            <FormField layout="vertical" descriptionPlacement="bottom">
                 <FormField.Label>{m.resource_access_mode()}</FormField.Label>
                 <FormField.Description>{descriptions[value.mode]}</FormField.Description>
                 <Select
@@ -115,7 +124,7 @@ export function ResourceAccessFields({
                 <div className={styles.members}>
                     {ownerUserId && !hideOwnerMode && (
                         <Text variant="sm" color="secondary">
-                            {m.resource_access_owner_note()}
+                            {isOwn ? m.resource_access_only_me_note() : m.resource_access_owner_note()}
                         </Text>
                     )}
                     {error ? (
@@ -199,6 +208,7 @@ export interface ResourceAccessDialogProps {
     initialMode: BackendResourceAccessMode;
     initialUserIds: string[];
     ownerUserId?: string;
+    isOwn?: boolean;
     loadMembers: () => Promise<ResourceAccessMembers>;
     onSave: (input: BackendResourceAccessInput) => Promise<unknown>;
     onDetach?: () => Promise<unknown>;
@@ -253,6 +263,7 @@ export function ResourceAccessDialog(props: ResourceAccessDialogProps) {
                 onChange={setValue}
                 loadMembers={props.loadMembers}
                 ownerUserId={props.ownerUserId}
+                isOwn={props.isOwn}
                 hideOwnerMode={props.hideOwnerMode}
                 isDisabled={pending}
             />

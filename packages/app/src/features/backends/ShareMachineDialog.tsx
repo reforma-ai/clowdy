@@ -105,10 +105,12 @@ export const ShareMachineDialog = observer(function ShareMachineDialog({
                         {org => {
                             const share = shares.find(item => item.teamId === org.id);
                             const canManage = org.role === 'admin' && share?.canManage !== false;
-                            const description = share
+                            const isOwn = machine.ownerUserId === connection.user?.id;
+                            const access = share && resourceAccessSummary(share.mode, share.userIds, isOwn);
+                            const description = access
                                 ? canManage
-                                    ? resourceAccessSummary(share.mode, share.userIds)
-                                    : `${resourceAccessSummary(share.mode, share.userIds)}, ${m.device_sharing_detach_only()}`
+                                    ? access
+                                    : `${access}, ${m.device_sharing_detach_only()}`
                                 : m.device_sharing_not_shared();
                             return (
                                 <GridListItem id={org.id} textValue={org.name}>
@@ -144,6 +146,7 @@ export const ShareMachineDialog = observer(function ShareMachineDialog({
                                                                 initialMode: share.mode,
                                                                 initialUserIds: share.userIds,
                                                                 ownerUserId: machine.ownerUserId,
+                                                                isOwn,
                                                                 loadMembers: () =>
                                                                     backends.request<ResourceAccessMembers>(
                                                                         connection.id,

@@ -1,6 +1,7 @@
 export { FormField } from './FormField';
 
 export type {
+    FormFieldDescriptionPlacement,
     FormFieldDescriptionProps,
     FormFieldErrorProps,
     FormFieldLabelAlign,

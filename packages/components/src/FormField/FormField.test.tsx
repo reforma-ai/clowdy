@@ -47,6 +47,32 @@ describe('FormField with a Textarea', () => {
     });
 });
 
+describe('FormField description', () => {
+    it.each([
+        ['top', ['label', 'description', 'control']],
+        ['bottom', ['label', 'control', 'description']],
+    ] as const)('stands at the %s and still describes the control', (descriptionPlacement, order) => {
+        act(() =>
+            root.render(
+                <FormField layout="vertical" descriptionPlacement={descriptionPlacement}>
+                    <FormField.Label>Command</FormField.Label>
+                    <FormField.Description>Runs on start</FormField.Description>
+                    <Textarea />
+                </FormField>
+            )
+        );
+
+        const slots = [...container.querySelectorAll('[data-slot]')]
+            .map(element => element.getAttribute('data-slot'))
+            .filter(slot => slot !== 'copy');
+
+        expect(slots).toEqual(order);
+        expect(container.querySelector('textarea')!.getAttribute('aria-describedby')).toBe(
+            container.querySelector('[data-slot="description"]')!.id
+        );
+    });
+});
+
 describe('FormField errors', () => {
     it('reserves space and describes the control only while the error has content', () => {
         const draw = (error: string | boolean | null | undefined) =>

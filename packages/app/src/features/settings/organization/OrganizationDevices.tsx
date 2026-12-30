@@ -99,6 +99,7 @@ export const OrganizationDevices = observer(function OrganizationDevices({
             initialMode: machine.share.mode,
             initialUserIds: machine.share.userIds,
             ownerUserId: machine.ownerUserId,
+            isOwn: machine.ownerUserId === connection.user?.id,
             loadMembers,
             onSave: async input => {
                 await setResourceAccess(backends, connection, teamId, 'machine', machine.id, input);
@@ -151,7 +152,7 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                 <SettingsLayout.Card divided={false} className={styles.deviceCard}>
                     <GridList
                         keyboardNavigationBehavior="tab"
-                        dependencies={[isAdmin]}
+                        dependencies={[isAdmin, connection?.user?.id]}
                         aria-label={m.org_devices_title()}
                         className={styles.deviceList}
                         items={machines}
@@ -161,7 +162,8 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                 platform: machine.platform,
                                 distro: machine.capabilities?.distro,
                             });
-                            const canUse = machine.share.canUse || machine.ownerUserId === connection?.user?.id;
+                            const isOwn = machine.ownerUserId === connection?.user?.id;
+                            const canUse = machine.share.canUse || isOwn;
                             const needsClientTrust =
                                 canUse &&
                                 machine.controllerRequired &&
@@ -189,7 +191,8 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                                         <span>
                                                             {resourceAccessSummary(
                                                                 machine.share.mode,
-                                                                machine.share.userIds
+                                                                machine.share.userIds,
+                                                                isOwn
                                                             )}
                                                         </span>
                                                     )}
@@ -323,6 +326,8 @@ function AddOrganizationDeviceDialog({
                 onChange={setValue}
                 loadMembers={loadMembers}
                 ownerUserId={machine?.ownerUserId}
+                // Only the user's own devices are offered here.
+                isOwn
                 isDisabled={pending}
             />
             {error && (
