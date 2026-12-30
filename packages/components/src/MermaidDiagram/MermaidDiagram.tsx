@@ -58,8 +58,8 @@ function applySketchFinish(root: Element) {
 
     const defs = create('defs');
     defs.innerHTML = `<filter id="${root.id}-sketch-ink" x="-20%" y="-20%" width="140%" height="140%" color-interpolation-filters="sRGB">
-        <feTurbulence baseFrequency="0.019" numOctaves="2" seed="4" result="paper"/>
-        <feDisplacementMap in="SourceGraphic" in2="paper" scale="12" xChannelSelector="R" yChannelSelector="G"/>
+        <feTurbulence baseFrequency="0.012" seed="4" result="paper"/>
+        <feDisplacementMap in="SourceGraphic" in2="paper" scale="5" xChannelSelector="R" yChannelSelector="G"/>
     </filter>`;
 
     // Draw the geometry through one filter and overlay the original, undistorted labels.
