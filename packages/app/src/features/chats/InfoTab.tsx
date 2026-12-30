@@ -7,6 +7,7 @@ import { useChatStream, useOptionalRootStore, useProjectState, useProjectUi } fr
 import { isInfoPinned } from '../sidePanel/alwaysShowInfo';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { hasInfoTarget, infoChat } from '../sidePanel/infoSelection';
+import { InfoPanelMenu, useInfoPanelMenu } from './InfoPanelMenu';
 import styles from './InfoTab.module.css';
 import { infoPanelPreferences } from './infoPanelPreferences';
 import { SummaryContext } from './SummaryBlocks';
@@ -27,6 +28,8 @@ export function InfoTab() {
     const git = useSummaryGit(chat, hasPlace && secondaryReady);
     const pickerKey = git ? JSON.stringify([git.place.folder.id, git.place.workspace?.id, chat?.id]) : '';
     const panel = useRef<HTMLDivElement>(null);
+    const contextMenu = useInfoPanelMenu();
+    const pinned = root ? isInfoPinned(root.ui) : false;
     const showContext = chat !== undefined && infoPanelPreferences.isShown('context');
 
     useLayoutEffect(
@@ -43,8 +46,15 @@ export function InfoTab() {
     );
 
     return (
-        <div ref={panel} className={styles.column}>
-            {!(root && isInfoPinned(root.ui)) && (
+        <div
+            ref={panel}
+            className={styles.column}
+            role="region"
+            aria-label={m.desktop_conversation_info()}
+            tabIndex={pinned ? 0 : undefined}
+            {...contextMenu.triggerProps}
+        >
+            {!pinned && (
                 <PanelHeader data-info-header="">
                     <span role="heading" aria-level={2}>
                         {m.desktop_conversation_info()}
@@ -71,6 +81,7 @@ export function InfoTab() {
                     {showContext && <SummaryContext chat={chat} run={run} />}
                 </div>
             </ComposerBannerVariantContext>
+            {contextMenu.isOpen && <InfoPanelMenu contextMenu={contextMenu} />}
         </div>
     );
 }
