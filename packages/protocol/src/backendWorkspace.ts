@@ -1023,6 +1023,14 @@ const OPERATION_SPECS = [
         ownerOnly: true,
     }),
     defineOp({
+        operation: 'git-space-clone-target',
+        method: 'GET',
+        path: '/v1/git/space-clone-target',
+        query: { url: text(2048), spaceId: id, backendId: id, spaceName: text(200) },
+        required: ['spaceId', 'spaceName'],
+        ownerOnly: true,
+    }),
+    defineOp({
         operation: 'git-clone',
         method: 'POST',
         transport: 'sse',

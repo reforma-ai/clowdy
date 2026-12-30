@@ -58,6 +58,7 @@ import {
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { workerStoreFor } from '../backend/client';
 import { folderLinksOf, folderSetupState, realPath } from '../backend/worker/folderSetup';
+import { spaceCloneTarget } from '../backend/worker/spaceDirectory';
 import { WorkerStore } from '../backend/worker/store';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import {
@@ -1887,6 +1888,29 @@ export function createRoutes(context: RouteContext): Route[] {
                         url.searchParams.get('folder') ?? undefined
                     )
                 ),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git\/space-clone-target$/,
+            handle: (request, url) => {
+                requireOwner(request);
+                const { searchParams } = url;
+                const spaceId = searchParams.get('spaceId');
+                const spaceName = searchParams.get('spaceName');
+                const backendId = searchParams.get('backendId') ?? undefined;
+                if (
+                    !spaceId ||
+                    spaceId.length > 200 ||
+                    !spaceName ||
+                    spaceName.length > 200 ||
+                    (backendId && backendId.length > 200)
+                )
+                    throw invalid('Choose a Space for this repository');
+                const worker = workerStoreFor(services.config.dataDir);
+                return json(
+                    spaceCloneTarget(services, worker, searchParams.get('url') ?? '', { backendId, spaceId, spaceName })
+                );
+            },
         },
         {
             method: 'GET',

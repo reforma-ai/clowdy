@@ -190,6 +190,7 @@ export interface RunPromptSuggestion {
  *                                            the first publish, an update that merges the base, and abort of a merge that stopped). A merge that stops on conflicts answers `state: 'conflicts'`.
  *                                            Body `GitRemoteRequest`, described in `git.ts`
  * GET  /v1/git/clone-target?url=&folder= -> GitCloneTarget (where a clone of `url` would go: the folder the person chose, or the projects folder, and the path in it)
+ * GET  /v1/git/space-clone-target?url=&spaceId=&spaceName=&backendId= -> GitCloneTarget (the default clone path for a Space on this device)
  * POST /v1/git/clone                    -> SSE `GitCloneEvent` (clones `url` into `path` with the person's own git, no prompt for a password; closing the request cancels). Body `GitCloneRequest`.
  * POST /v1/projects/:id/git/sync          -> SSE `GitSyncEvent` (fetch, integrate and send a branch on origin). Body `GitSyncRequest`.
  * GET  /v1/projects/:id/git/branches?folderId=&workspaceId= -> GitBranches (the branches a place can switch to: local, those only `origin` has, the recent ones)
@@ -367,6 +368,7 @@ export const ROUTES = {
     projectGitMerge: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/merge`,
     projectGitDiscard: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/discard`,
     gitCloneTarget: '/v1/git/clone-target',
+    gitSpaceCloneTarget: '/v1/git/space-clone-target',
     gitClone: '/v1/git/clone',
     fsDirectories: '/v1/fs/directories',
     projectGitSync: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/git/sync`,

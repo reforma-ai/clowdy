@@ -10,6 +10,7 @@ import { repositoryName } from '../../git/clone';
 import { switchOrigin } from '../../git/origin';
 import { isRemoteGitUrl } from '../../workspace-provisioning/gitRemote';
 import { isEmptyFolder, realPath, removeUnusedFolder } from './folderSetup';
+import { spaceProjectsDirectory } from './spaceDirectory';
 import { materializeSpaceProject, withSpaceProvisionLock } from './spaceEnsure';
 
 import type {
@@ -461,7 +462,7 @@ export class WorkerSpaceFolders {
             type Connected = Parameters<WorkerSpaceFolders['connect']>[0]['folders'][number];
             const added: Connected[] = [];
             const moved: Connected[] = [];
-            let projectsDir: string | undefined;
+            let spaceDirectory: string | undefined;
 
             for (const folder of input.folders) {
                 const gitUrl = folder.git?.url ?? null;
@@ -505,7 +506,12 @@ export class WorkerSpaceFolders {
                     : free
                       ? { path: free, origin: 'found' as const }
                       : {
-                            path: await this.freePath((projectsDir ??= await this.projectsDir()), folder, taken),
+                            path: await this.freePath(
+                                (spaceDirectory ??= spaceProjectsDirectory(this.services, this.worker, input)),
+                                folder,
+                                taken,
+                                isCloning
+                            ),
                             origin: 'placed' as const,
                             create: true as const,
                         };
@@ -703,30 +709,21 @@ export class WorkerSpaceFolders {
         return matched;
     }
 
-    private async projectsDir(): Promise<string> {
-        const { projectsDir } = this.services.config;
-        try {
-            await mkdir(projectsDir, { recursive: true });
-            return await realpath(projectsDir);
-        } catch {
-            throw invalid(`Couldn't make ${projectsDir}`);
-        }
-    }
-
-    /** A folder in the projects folder that nothing uses: a missing or empty one, with a number after the name when others are in the way. */
+    /** A missing or empty folder in the Space's directory, numbered when others are in the way. */
     private async freePath(
-        projectsDir: string,
+        spaceDirectory: string,
         folder: WorkerSpaceFolderPlaceRequest['folders'][number],
-        taken: ReadonlySet<string>
+        taken: ReadonlySet<string>,
+        isCloning: (path: string) => boolean
     ): Promise<string> {
         const name = folderNameFor(folder);
         for (let count = 1; ; count++) {
-            const path = join(projectsDir, count === 1 ? name : `${name}-${count}`);
+            const path = join(spaceDirectory, count === 1 ? name : `${name}-${count}`);
             const isFree = await lstat(path).then(
                 info => info.isDirectory() && isEmptyFolder(path) === true,
                 () => true
             );
-            if (isFree && !taken.has(path)) return path;
+            if (isFree && !taken.has(path) && !isCloning(path)) return path;
         }
     }
 }

@@ -146,6 +146,8 @@ export class WorkerStore {
                 createdAt INTEGER NOT NULL, updatedAt INTEGER NOT NULL, PRIMARY KEY(backendId, id));
             CREATE TABLE IF NOT EXISTS folder_links (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL,
                 folderId TEXT NOT NULL, rootPath TEXT NOT NULL, origin TEXT, gitUrl TEXT, PRIMARY KEY(backendId, spaceId, folderId));
+            CREATE TABLE IF NOT EXISTS space_directory_names (backendId TEXT NOT NULL, spaceId TEXT NOT NULL, name TEXT NOT NULL UNIQUE,
+                PRIMARY KEY(backendId, spaceId));
             CREATE TABLE IF NOT EXISTS local_task_chats (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE, spaceId TEXT NOT NULL,
                 localChatId TEXT NOT NULL, taskId TEXT NOT NULL, PRIMARY KEY(backendId, localChatId, taskId));
             CREATE TABLE IF NOT EXISTS task_cache (backendId TEXT NOT NULL REFERENCES memberships(backendId) ON DELETE CASCADE,
@@ -564,6 +566,38 @@ export class WorkerStore {
             rootPath: string;
         }[];
         return rows.map(row => row.rootPath);
+    }
+
+    /** A Space keeps its default directory name while it can be used. */
+    spaceDirectoryName(
+        backendId: string,
+        spaceId: string,
+        preferred: string,
+        occupied: (name: string, reserved: boolean) => boolean
+    ): string {
+        const lookup = this.db.query<{ name: string }, [string, string]>(
+            'SELECT name FROM space_directory_names WHERE backendId=? AND spaceId=?'
+        );
+        const saved = lookup.get(backendId, spaceId);
+        if (saved && !occupied(saved.name, true)) return saved.name;
+
+        return this.db
+            .transaction(() => {
+                const current = lookup.get(backendId, spaceId);
+                if (current && !occupied(current.name, true)) return current.name;
+                const taken = this.db.query('SELECT 1 FROM space_directory_names WHERE name=?');
+                for (let count = 1; ; count++) {
+                    const name = count === 1 ? preferred : `${preferred}-${count}`;
+                    if (taken.get(name) || occupied(name, false)) continue;
+                    this.db.run(
+                        `INSERT INTO space_directory_names VALUES (?,?,?)
+                        ON CONFLICT(backendId, spaceId) DO UPDATE SET name=excluded.name`,
+                        [backendId, spaceId, name]
+                    );
+                    return name;
+                }
+            })
+            .immediate();
     }
 
     folderLinks(backendId: string, spaceId: string): SpaceFolderLink[] {

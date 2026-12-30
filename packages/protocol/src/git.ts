@@ -734,10 +734,16 @@ export type GitSyncEvent =
     | { type: 'result'; result: GitSyncResult }
     | { type: 'error'; status: number; message: string; hint?: string };
 
+export interface GitCloneSpace {
+    /** Absent for a Space that only exists on the device. */
+    backendId?: string;
+    spaceId: string;
+    spaceName: string;
+}
+
 /**
- * What `GET /v1/git/clone-target?url=&folder=` says of where a clone would go, so the window can show the whole path before anything is cloned. `folder` is the one the
- * person chose (absent: the daemon's projects folder, where a folderless project goes). The target is `folder` itself when that is missing or an empty folder, which is
- * what the person means by "clone into this folder", and `folder/<repository>` when it holds anything: the name is the last part of `url` without `.git`.
+ * A clone preview gives the absolute target before anything is cloned. A chosen folder is the target when missing or empty.
+ * Otherwise the target is a child named for the repository, under the chosen folder or the default parent.
  */
 export interface GitCloneTarget {
     /** The folder the person chose, or the projects folder when none was: where the clone goes, in the person's words. */
