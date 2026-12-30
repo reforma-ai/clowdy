@@ -353,6 +353,49 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
 
     const headers = { authorization: `Bearer ${auth}`, 'content-type': 'application/json' };
     const ended = 'The credential of this session is no longer valid: the agent session it belongs to has ended';
+    // Before the commands are listed: it is a git command the agent typed, and says on one line why it did not run.
+    if (argv[0] === 'git-carry') {
+        const args = argv.slice(1);
+        const { GIT_DIR: gitDir, GIT_WORK_TREE: workTree } = io.env;
+        const cwd = process.cwd();
+        const asked = parseGitInvocation(args, cwd, { gitDir, workTree });
+        if (!asked) return CARRY_NATIVE;
+        // The wrapper hands over only a repository of the App's, where git has no sign-in of its own: a daemon that does not answer is the end of it.
+        const stopped = async (reason: string) => {
+            const line = reason.replace(/\s+/g, ' ');
+            await io.stderr(
+                `fatal: git ${asked.command} did not run. This repository uses the Clowdy GitHub App, which only Clowdy can reach. ${line}`
+            );
+            return EXIT.unreachable;
+        };
+        let answer: { isError: boolean; text: string };
+        try {
+            const response = await io.fetch(`${base}/call`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    name: 'git_carry',
+                    arguments: { args, cwd, ...(gitDir && { gitDir }), ...(workTree && { workTree }) },
+                }),
+                timeout: false,
+            });
+            if (response.status === 401) return await stopped(ended);
+            if (!response.ok) return await stopped(`The Clowdy daemon answered HTTP ${response.status}`);
+            answer = (await response.json()) as typeof answer;
+        } catch (error) {
+            return await stopped(unreachable(error));
+        }
+        // Said on one stream, as git says it.
+        if (answer.isError) {
+            await io.stderr(`fatal: ${answer.text}`);
+            return EXIT.refused;
+        }
+        const result = JSON.parse(answer.text) as CarryResult;
+        if (!result.carried) return CARRY_NATIVE;
+        await io.stderr(result.message);
+        return result.conflicts ? EXIT.refused : EXIT.done;
+    }
+
     let tools: CliTool[];
 
     try {
@@ -402,39 +445,6 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
             // Post-commit sync never turns a succeeded local commit into a failure.
         }
         return EXIT.done;
-    }
-
-    if (argv[0] === 'git-carry') {
-        const args = argv.slice(1);
-        const { GIT_DIR: gitDir, GIT_WORK_TREE: workTree } = io.env;
-        const cwd = process.cwd();
-        if (!parseGitInvocation(args, cwd, { gitDir, workTree })) return CARRY_NATIVE;
-        try {
-            const response = await io.fetch(`${base}/call`, {
-                method: 'POST',
-                headers,
-                body: JSON.stringify({
-                    name: 'git_carry',
-                    arguments: { args, cwd, ...(gitDir && { gitDir }), ...(workTree && { workTree }) },
-                }),
-                timeout: false,
-            });
-            if (!response.ok) throw new Error(`HTTP ${response.status}`);
-            const answer = (await response.json()) as { isError: boolean; text: string };
-            // Said on one stream, as git says it.
-            if (answer.isError) {
-                await io.stderr(`fatal: ${answer.text}`);
-                return EXIT.refused;
-            }
-            const result = JSON.parse(answer.text) as CarryResult;
-            if (!result.carried) return CARRY_NATIVE;
-            await io.stderr(result.message);
-            return result.conflicts ? EXIT.refused : EXIT.done;
-        } catch (error) {
-            // The repository is in App mode as far as the wrapper knows, and there git has no credential to go on with.
-            await io.stderr(`fatal: ${unreachable(error)}`);
-            return EXIT.unreachable;
-        }
     }
 
     if (group === 'with-lock') {

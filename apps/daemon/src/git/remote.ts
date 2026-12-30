@@ -63,6 +63,14 @@ const FAILURE: Record<GitRemoteAction, string> = {
     abort: 'abort the merge',
 };
 
+/** Whether a push stopped because Git LFS, which sends its files from the `pre-push` hook, had no sign-in: the App's credential is gone by then, and is not for hooks. */
+const isLfsSignIn = (stderr: string): boolean =>
+    /\blfs\b/i.test(stderr) &&
+    /authenti|authoriz|credential|could not read (?:username|password)|\b40[13]\b|access denied/i.test(stderr);
+
+const LFS_UNAVAILABLE =
+    'Git LFS could not sign in to send its files: the Clowdy GitHub App is used for the commits only. Push from a checkout that signs in to GitHub itself';
+
 /** What the person is told beside the hook's line when a hook refused to commit a merge: the merge is still there, with its files staged. */
 const MERGE_OPEN_HINT = 'The merge is still open. Change its message and complete it, or abort the merge.';
 
@@ -964,6 +972,7 @@ export class GitRemote {
             : await prepareSshEnv(baseEnv);
         if (expectedRepository) await this.#checkPushRepository(place, env, expectedRepository);
         let upstream: string | undefined;
+        let transported = false;
 
         const run = await this.#network.run(
             { cwd: place.path, remote: ORIGIN },
@@ -972,6 +981,7 @@ export class GitRemote {
             async (config, scoped, remote) => {
                 // `origin` stands where the remote goes; the transport may name a remote of its own there (a GitHub.com origin), which `-u` must not record.
                 const standIn = isStandIn(remote);
+                transported = standIn;
                 if (expectedRepository) {
                     await this.#checkPushRepository(place, standIn ? env : scoped, expectedRepository);
                     if (standIn) {
@@ -997,6 +1007,8 @@ export class GitRemote {
         );
 
         // The first publish over a stand-in remote: the upstream `-u` would have set, to `origin`, once the push went through.
+        if (transported && run.code !== 0 && isLfsSignIn(run.stderr)) throw conflict(LFS_UNAVAILABLE);
+
         if (upstream?.startsWith(HEADS) && run.code === 0 && run.error === undefined && !run.timedOut)
             await this.#setSyncUpstream(place, upstream.slice(HEADS.length), upstream);
 

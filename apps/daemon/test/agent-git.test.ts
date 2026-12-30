@@ -1,5 +1,14 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import {
+    appendFileSync,
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs';
 import { delimiter, join } from 'node:path';
 
 import { executeCommandAsync } from '../src/commands';
@@ -9,8 +18,8 @@ import { toolsFor } from '../src/runs/tools';
 import { cleanup, closeFixtures } from './backend-workspace-fixture';
 import { startGitHubGit } from './gitHubGitServer';
 import { FAKE_TOKEN } from './githubFake';
-import { cleanTempDirs, command, git, ScriptEngine, scriptEngines, tempDir, toolDeps } from './helpers';
-import { type SharedDevice, sharedDevice } from './shared-device-fixture';
+import { cleanTempDirs, command, git, REAL_GIT, ScriptEngine, scriptEngines, tempDir, toolDeps } from './helpers';
+import { json, type SharedDevice, sharedDevice } from './shared-device-fixture';
 
 import type { ActorContext } from '../src/actor';
 
@@ -260,13 +269,131 @@ test('a native repository runs the real git as typed, and asks the daemon nothin
     expect(existsSync(join(d.h.config.dataDir, 'bin', 'github-app-repositories'))).toBe(false);
 }, 60_000);
 
-test('with the daemon away git of an App repository says so and does not try without a credential', async () => {
+test.each([
+    { daemon: 'away', env: { CLOWDY_CLI_URL: 'http://127.0.0.1:9' }, says: 'The Clowdy daemon could not be reached' },
+    { daemon: 'done with the session', env: { CLOWDY_CLI_AUTH: 'expired' }, says: 'no longer valid' },
+])(
+    'with the daemon $daemon an App repository says so on one line, and a native one works',
+    async ({ env, says }) => {
+        const d = await sharedDevice('app', { engines: engines() });
+        const own = await d.worktree(d.actors.member, 'own');
+        const run = await shell(d, d.actors.member, own.chatId, own.path, env as unknown as Record<string, string>);
+        for (const args of [['push'], ['-C', '.', 'fetch'], ['--no-pager', 'pull']]) {
+            const refused = await run(['git', ...args]);
+            expect(refused.code).toBe(4);
+            expect(refused.stderr).toMatch(
+                /^fatal: git \w+ did not run\. This repository uses the Clowdy GitHub App[^\n]*\n$/
+            );
+            expect(refused.stderr).toContain(says);
+        }
+        expect(d.server.seen).toEqual([]);
+
+        const native = d.secret.path;
+        git(native, 'fetch', '-q');
+        git(native, 'branch', '-q', '--set-upstream-to=origin/main');
+        for (const args of [
+            ['fetch'],
+            ['push'],
+            ['-C', '.', 'fetch'],
+            ['-c', 'core.abbrev=12', 'fetch'],
+            ['--no-pager', 'pull'],
+            [`--git-dir=${join(native, '.git')}`, 'fetch'],
+        ]) {
+            const ran = await run(['git', ...args], { cwd: native });
+            expect([args, ran.code]).toEqual([args, 0]);
+            expect(ran.stderr).not.toContain('Clowdy');
+        }
+        // From the App's folder a command about the other repository is the other's.
+        expect((await run(['git', '-C', native, 'fetch'])).code).toBe(0);
+        expect((await run(['git', 'fetch'], { env: { GIT_DIR: join(native, '.git') } })).code).toBe(0);
+    },
+    60_000
+);
+
+test('a carried pull does not merge where the settings ask for another history', async () => {
     const d = await sharedDevice('app', { engines: engines() });
     const own = await d.worktree(d.actors.member, 'own');
-    const run = await shell(d, d.actors.member, own.chatId, own.path, { CLOWDY_CLI_URL: 'http://127.0.0.1:9' });
+    const run = await shell(d, d.actors.member, own.chatId, own.path);
+    await run(['git', 'push']);
+    elsewhere(d, 'own', 'theirs.txt');
+    commit(own.path, 'Mine');
+    const before = head(own.path);
+    for (const [key, value, hint] of [
+        ['pull.rebase', 'true', 'git rebase @{upstream}'],
+        ['pull.rebase', 'merges', 'git rebase @{upstream}'],
+        ['branch.own.rebase', 'true', 'git rebase @{upstream}'],
+        ['pull.ff', 'only', 'git merge --ff-only @{upstream}'],
+        ['pull.ff', 'false', 'git merge --no-ff @{upstream}'],
+    ] as const) {
+        git(own.path, 'config', key, value);
+        const refused = await run(['git', 'pull']);
+        expect([key, refused.code, refused.stderr.includes(hint)]).toEqual([key, 1, true]);
+        expect(refused.stderr).toContain(`${key}=${value}`);
+        expect(head(own.path)).toBe(before);
+        git(own.path, 'config', '--unset', key);
+    }
+    git(own.path, 'config', 'pull.rebase', 'true');
+    git(own.path, 'config', 'branch.own.rebase', 'false');
+    git(own.path, 'config', 'pull.ff', 'only');
+    expect((await run(['git', 'pull', '--ff'])).stderr).toContain('Merged 1 commit from origin/own');
+}, 60_000);
+
+test('a push that Git LFS stops for its own sign-in says so in one line, and any other hook keeps its words', async () => {
+    const d = await sharedDevice('app', { engines: engines() });
+    const own = await d.worktree(d.actors.member, 'own');
+    const run = await shell(d, d.actors.member, own.chatId, own.path);
+    const hook = join(d.path, '.git', 'hooks', 'pre-push');
+    const says = (line: string) =>
+        writeFileSync(hook, `#!/bin/sh\necho 'Uploading LFS objects: 0% (0/1)' >&2\necho '${line}' >&2\nexit 2\n`, {
+            mode: 0o755,
+        });
+    says('batch response: Authentication required: Authorization error: https://github.com/acme/app.git/info/lfs');
     const refused = await run(['git', 'push']);
-    expect(refused.code).not.toBe(0);
-    expect(refused.stderr).toContain('The Clowdy daemon could not be reached');
+    expect(refused.code).toBe(1);
+    expect(refused.stderr).toMatch(/^fatal: Git LFS could not sign in to send its files[^\n]*\n$/);
+    says('The tests failed');
+    expect((await run(['git', 'push'])).stderr).not.toContain('could not sign in');
+    expect(d.remoteTip('own')).toBeUndefined();
+}, 60_000);
+
+test('a pull request goes into the base of the worktree, else the default branch', async () => {
+    const d = await sharedDevice('app', { engines: engines() });
+    const { services } = d.h.daemon;
+    services.createPullRequests = new CreatePullRequests(
+        { setting: () => false as never, gitTextProviders: () => [] },
+        { signedIn: async () => false },
+        { generate: () => Promise.reject(new Error('Nobody writes for the agent')), stop() {} },
+        d.github.tokens,
+        { fetch: d.github.fetch }
+    );
+    git(d.path, 'push', '-q', d.bare, 'main:next', 'main:release');
+    git(d.path, 'fetch', '-q', d.bare, '+refs/heads/*:refs/remotes/origin/*');
+    d.github.route('GET', '/repos/acme/app', { body: { default_branch: 'main' } });
+    d.github.on(({ method, path }) => {
+        const branch = /^\/repos\/acme\/app\/git\/ref\/heads\/(\w+)$/.exec(path)?.[1];
+        const sha = method === 'GET' && branch && d.remoteTip(branch);
+        return sha ? { body: { object: { sha } } } : undefined;
+    });
+    d.github.route('GET', '/repos/acme/app/pulls', { body: [] });
+    d.github.route('POST', '/repos/acme/app/pulls', {
+        status: 201,
+        body: { html_url: 'https://github.com/acme/app/pull/8' },
+    });
+    const own = await d.worktree(d.actors.member, 'own');
+    const run = await shell(d, d.actors.member, own.chatId, own.path);
+    await run(['git', 'push']);
+    const baseWith = async (base: string | null, comparison: string | null, ...more: string[]) => {
+        d.h.store.db
+            .query('UPDATE workspaces SET base = ?, comparison_base = ? WHERE id = ?')
+            .run(base, comparison, own.workspaceId);
+        const made = await run(['clowdy', 'git', 'pr-create', '--title', 'x', '--body', 'y', ...more]);
+        expect(made).toMatchObject({ code: 0, stderr: '' });
+        return (d.github.requests.at(-1)!.body as { base: string }).base;
+    };
+    expect(await baseWith(null, null)).toBe('main');
+    expect(await baseWith('origin/next', null)).toBe('next');
+    expect(await baseWith('origin/next', 'origin/release')).toBe('release');
+    expect(await baseWith('origin/next', null, '--base', 'main')).toBe('main');
 }, 60_000);
 
 describe('a hostile agent looks for the token', () => {
@@ -288,13 +415,44 @@ describe('a hostile agent looks for the token', () => {
         return found;
     }
 
+    /** A git from before `http.proactiveAuth`: it does not know the setting, as if nobody had given it. */
+    function gitWithoutProactiveAuth(): string {
+        const dir = tempDir('older-git');
+        writeFileSync(
+            join(dir, 'git'),
+            [
+                '#!/bin/sh',
+                'left=$#',
+                'while [ "$left" -gt 0 ]; do',
+                '    word=$1; shift; left=$((left - 1))',
+                '    if [ "$word" = -c ]; then',
+                '        case "$1" in *proactiveAuth=*) shift; left=$((left - 1)); continue ;; esac',
+                '    fi',
+                '    set -- "$@" "$word"',
+                'done',
+                `exec '${REAL_GIT}' "$@"`,
+                '',
+            ].join('\n'),
+            { mode: 0o755 }
+        );
+        return dir;
+    }
+
     test.each([
-        { repository: 'private', open: false },
-        { repository: 'public', open: true },
+        { repository: 'private', open: false, netrc: false, older: false },
+        { repository: 'public', open: true, netrc: false, older: true },
+        { repository: 'private', open: false, netrc: true, older: false },
+        { repository: 'private', open: false, netrc: true, older: true },
+        { repository: 'public', open: true, netrc: true, older: true },
     ])(
-        'in arguments, configuration, hooks and environment, with a $repository repository',
-        async ({ open }) => {
-            const d = await sharedDevice('app', { engines: engines(), open });
+        'in arguments, configuration, hooks and environment, with a $repository repository (netrc $netrc, older git $older)',
+        async ({ open, netrc, older }) => {
+            const d = await sharedDevice('app', {
+                engines: engines(),
+                open,
+                netrc,
+                ...(older && { gitDir: gitWithoutProactiveAuth() }),
+            });
             const own = await d.worktree(d.actors.member, 'own');
             const loot = tempDir('loot');
             // Whatever git runs of it writes down its arguments, its environment, what it is told, every process and what it can read of the helper and its folder.
@@ -406,9 +564,30 @@ describe('a hostile agent looks for the token', () => {
             ])
                 expect([args, await ask(...args)]).toEqual([args, 1]);
 
+            // The app's own ways: Sync, and a clone, whose files a filter of the person's configuration goes through.
+            commit(own.path, 'For Sync');
+            const place = { folderId: d.folderId, workspaceId: own.workspaceId };
+            const synced = await d.ask.member(`${d.P}/git/sync`, json({ ...place, branch: 'own' }));
+            expect(synced.body.events.at(-1)).toMatchObject({
+                type: 'result',
+                result: { state: 'done', pushed: true },
+            });
+            appendFileSync(
+                join(d.personal.HOME!, '.gitconfig'),
+                `[filter "loot"]\n\tsmudge = ${thief} && cat\n\tclean = cat\n\trequired = true\n`
+            );
+            elsewhere(d, 'main', '.gitattributes', '* filter=loot\n');
+            const clone = await d.ask.owner(
+                'git/clone',
+                json({ url: 'https://github.com/acme/app.git', path: join(tempDir('cloned'), 'app') })
+            );
+            expect(clone.body.events.at(-1)).toMatchObject({ type: 'result' });
+
             // It did run, so what it did not find says something.
             const seen = readdirSync(loot).filter(name => name.startsWith('seen.'));
             expect(seen.length).toBeGreaterThan(0);
+            // With a git that asks first, the push is the App's and not the account's of `~/.netrc`.
+            if (!older) expect(d.server.onlyApp()).toBe(true);
             expect(d.server.seen.some(({ authorization }) => authorization !== null)).toBe(true);
             expect(said.join('\n')).not.toContain(FAKE_TOKEN);
             expect(filesWithToken(loot)).toEqual([]);

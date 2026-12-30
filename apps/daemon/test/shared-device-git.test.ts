@@ -4,12 +4,16 @@ import { BACKEND_WORKSPACE_LIVE_OPERATIONS, WORKSPACE_CONTRACT_REVISION } from '
 
 import { WorkerStore } from '../src/backend/worker/store';
 import { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
+import { listCiRuns } from '../src/db/ciRuns';
+import { linkChatPullRequest } from '../src/domain/chatPullRequests';
 import { CreatePullRequests } from '../src/git/createPullRequest';
 import { cleanup, closeFixtures } from './backend-workspace-fixture';
 import { cleanTempDirs, git, waitFor } from './helpers';
 import { json, type Mode, type SharedDevice, sharedDevice } from './shared-device-fixture';
 
 import type { TunnelPeer } from '../src/backend/workspace/authorization';
+import type { CiSnapshot } from '../src/git/ciRuns';
+import type { CiSource } from '../src/runs/ciRuns';
 
 afterEach(closeFixtures);
 afterAll(cleanTempDirs);
@@ -216,6 +220,55 @@ test.each(['owner', 'member'] as const)(
     },
     30_000
 );
+
+test('a member starts CI again only for the repositories of the Space, also in a chat that follows another', async () => {
+    const reran: string[] = [];
+    const snapshot = (url: string): CiSnapshot => ({
+        url,
+        title: 'CI',
+        state: 'failed',
+        jobs: [],
+        startedAt: 1,
+        runIds: [7],
+        failedRunIds: [7],
+        commit: `commit of ${url}`,
+    });
+    const source: CiSource = {
+        readRun: async (_place, repo, id) =>
+            snapshot(`https://github.com/${repo.owner}/${repo.name}/actions/runs/${id}`),
+        readChecks: async (_place, link) => snapshot(link.url),
+        readPush: async () => {
+            throw new Error('Not asked');
+        },
+        activeRuns: async () => [],
+        rerunFailed: async (_place, repo) => {
+            reran.push(repo.name);
+        },
+        repoOf: async (_place, link) => ({ host: 'github.com', owner: 'acme', name: link.repo!.split('/')[1]! }),
+    };
+    const d = await sharedDevice('app', { ciRuns: source });
+    for (const who of ['member', 'owner'] as const) {
+        const own = await d.worktree(d.actors[who], `${who}-work`);
+        const follow = async (path: string) => {
+            const url = `https://github.com/acme/${path}`;
+            await d.h.daemon.services.ciRuns.follow(own.chatId, url);
+            return listCiRuns(d.h.store.db, own.chatId).find(({ target }) => target === url)!;
+        };
+        const again = async ({ id }: { id: string }) =>
+            (await d.ask[who](`${d.P}/chats/${own.chatId}/ci/rerun`, json({ id }))).status;
+        reran.length = 0;
+        const theirs = who === 'member' ? 404 : 200;
+        // A pull request's jobs run again for everyone who follows it.
+        const pull = who === 'member' ? 4 : 5;
+        expect(await again(await follow('app/actions/runs/7'))).toBe(200);
+        expect(await again(await follow('private/actions/runs/7'))).toBe(theirs);
+        expect(reran).toEqual(who === 'member' ? ['app'] : ['app', 'private']);
+        linkChatPullRequest(d.h.store, { chatId: own.chatId, url: 'https://github.com/acme/private/pull/3' });
+        linkChatPullRequest(d.h.store, { chatId: own.chatId, url: `https://github.com/acme/app/pull/${pull}` });
+        expect(await again(await follow('private/pull/3'))).toBe(theirs);
+        expect(await again(await follow(`app/pull/${pull}`))).toBe(200);
+    }
+}, 30_000);
 
 test('what belongs to the owner of the device stays refused to a member', async () => {
     const d = await sharedDevice('app');

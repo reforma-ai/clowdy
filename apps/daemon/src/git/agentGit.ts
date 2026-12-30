@@ -96,6 +96,7 @@ export class AgentGit {
             );
 
         await this.#onlyOrigin(root, command, branch);
+        if (command === 'pull') await this.#onlyMerge(root, branch, asked.overrules ?? []);
 
         try {
             return { carried: true, ...(await this.#run(place, command, branch)) };
@@ -117,6 +118,32 @@ export class AgentGit {
             if (remote !== 'origin') throw invalid(carryRefusal(command, `The remote ${remote} is not supported`));
             return;
         }
+    }
+
+    /** The daemon's pull merges, and goes forward where it can. A setting that asks for another history is not passed over: the agent is told how to have it. */
+    async #onlyMerge(root: string, branch: string | undefined, overrules: string[]): Promise<void> {
+        const set = async (keys: string[]) => {
+            for (const key of keys) {
+                const value = await gitAnswer(root, ['config', '--get', key]);
+                if (value !== undefined) return { key, value: value.trim().toLowerCase() };
+            }
+            return undefined;
+        };
+        const isOff = (value: string) => ['false', 'no', 'off', '0'].includes(value);
+        const rebase = overrules.includes('rebase') ? undefined : await set([`branch.${branch}.rebase`, 'pull.rebase']);
+
+        if (rebase && !isOff(rebase.value))
+            throw invalid(carryRefusal('pull', `${rebase.key}=${rebase.value} is not supported`));
+
+        const ff = overrules.includes('ff') ? undefined : await set(['pull.ff']);
+
+        if (ff && (ff.value === 'only' || isOff(ff.value)))
+            throw invalid(
+                carryRefusal(
+                    'pull',
+                    `pull.ff=${ff.value} is not supported: run git fetch, then git merge ${ff.value === 'only' ? '--ff-only' : '--no-ff'} @{upstream}`
+                )
+            );
     }
 
     async #run(

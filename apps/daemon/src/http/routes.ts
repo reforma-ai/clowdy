@@ -88,6 +88,7 @@ import { chatsOfWorkspace } from '../db/workspaces';
 import { readDocsTree } from '../docs/tree';
 import { chatImageOutputs, chatOutputs, removeChatOutput } from '../domain/chatOutputs';
 import {
+    isRepositoryInSpace,
     linkChatPullRequest,
     listHydratedChatPullRequests,
     pullRequestInSpace,
@@ -147,6 +148,7 @@ import type { Services } from '../commands';
 import type { ViewedPlace } from '../db/viewed';
 import type { Place } from '../domain/places';
 import type { BaseOptions } from '../git/status';
+import type { MayRerun } from '../runs/ciRuns';
 
 let cpuPrevious: { idle: number; total: number; at: number } | undefined;
 let cpuLoad: number | undefined;
@@ -1529,7 +1531,14 @@ export function createRoutes(context: RouteContext): Route[] {
                 const chat = requireChat(store, chatId, actor);
                 if (chat.projectId !== id) throw notFound('Chat', chatId);
                 const run = await readJson(request, z.strictObject({ id: z.string().min(1).max(100) }));
-                await services.ciRuns.rerun(chatId, run.id);
+                const project = requireProject(store, id);
+                // A chat follows what its agent names, also in a repository the owner of the device can reach and the member has no folder of.
+                const mayRerun: MayRerun = async target =>
+                    'repo' in target
+                        ? isRepositoryInSpace(project, target.repo)
+                        : (await pullRequestInSpace(store, project, target.url, actor, services.pullRequestCi)) !==
+                          undefined;
+                await services.ciRuns.rerun(chatId, run.id, actor.owner ? undefined : mayRerun);
                 return json({ ok: true });
             },
         },

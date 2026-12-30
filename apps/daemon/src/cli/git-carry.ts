@@ -18,6 +18,8 @@ export interface GitInvocation {
     gitDir?: string;
     /** The branch the command names; `HEAD` when it says so. */
     branch?: string;
+    /** The settings of git that the command overrules with an option of its own (`--no-rebase`, `--ff`). */
+    overrules?: ('rebase' | 'ff')[];
     /** The first thing of it that the daemon does not do, as it was typed. */
     unsupported?: string;
 }
@@ -91,6 +93,7 @@ export function parseGitInvocation(
 
     const carried = command as CarriedCommand;
     const words: string[] = [];
+    const overrules: ('rebase' | 'ff')[] = [];
     let ended = false;
 
     for (const word of args.slice(index + 1)) {
@@ -98,6 +101,8 @@ export function parseGitInvocation(
         else if (word === '--') ended = true;
         else if (word === '-h' || word === '--help') return undefined;
         else if (!OPTIONS[carried].has(word)) refuse(word);
+        else if (word === '--no-rebase') overrules.push('rebase');
+        else if (word === '--ff') overrules.push('ff');
     }
 
     const [remote, refspec, ...more] = words;
@@ -115,6 +120,7 @@ export function parseGitInvocation(
         cwd,
         ...(gitDir !== undefined && { gitDir: resolve(cwd, gitDir) }),
         ...(branch && { branch }),
+        ...(overrules.length > 0 && { overrules }),
         ...(unsupported !== undefined && { unsupported }),
     };
 }

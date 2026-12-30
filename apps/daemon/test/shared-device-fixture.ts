@@ -1,5 +1,5 @@
 import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { delimiter, join } from 'node:path';
 
 import { LOCAL_OWNER_ACTOR, memberActor } from '../src/actor';
 import { executeCommandAsync } from '../src/commands';
@@ -46,14 +46,35 @@ function ownersGit(signing: boolean) {
  */
 export async function sharedDevice(
     mode: Mode,
-    { signing = false, open = false, ...options }: DaemonOptions & { signing?: boolean; open?: boolean } = {}
+    {
+        signing = false,
+        open = false,
+        netrc = false,
+        gitDir,
+        ...options
+    }: DaemonOptions & {
+        signing?: boolean;
+        /** Reads need no sign-in, as of a public repository. */
+        open?: boolean;
+        /** `~/.netrc` of the device has a sign-in of another account for the server. */
+        netrc?: boolean;
+        /** A folder with a `git` that the daemon's writes find first. */
+        gitDir?: string;
+    } = {}
 ) {
     const github = new FakeGitHub();
-    const server = startGitHubGit({ open });
+    const server = startGitHubGit({ open, ...(netrc && { other: 'netrc_account_password' }) });
     cleanup.push(() => server.stop());
-    const personal = ownersGit(signing);
+    const personal: Record<string, string> = ownersGit(signing);
+    if (netrc)
+        writeFileSync(
+            join(personal.HOME!, '.netrc'),
+            'machine 127.0.0.1\nlogin other\npassword netrc_account_password\n',
+            { mode: 0o600 }
+        );
+    const writes = { ...personal, ...(gitDir && { PATH: `${gitDir}${delimiter}${process.env.PATH}` }) };
     const f = await fixture({
-        gitEnvironment: new WriteEnvironment({ env: () => ({ ...process.env, ...personal }) }),
+        gitEnvironment: new WriteEnvironment({ env: () => ({ ...process.env, ...writes }) }),
         githubApp: github.tokens as GitHubAppAuth,
         githubGitServer: server.url,
         ...options,

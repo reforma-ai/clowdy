@@ -182,7 +182,9 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                     .min(1)
                     .max(250)
                     .optional()
-                    .describe("Branch to merge into; the repository's default one"),
+                    .describe(
+                        "Branch to merge into; the base of the chat's worktree, else the repository's default branch"
+                    ),
                 draft: z.boolean().optional().describe('Open it as a draft'),
                 cwd: z.string().optional().describe('Folder of the repository; the current one'),
             }),

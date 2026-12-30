@@ -10,6 +10,7 @@ import { hostAccess } from './pullRequest';
 import { asObject, asString } from './pullRequestRollup';
 import { checkCreateRepository, checkRequestDestination, pullRequestBaseName } from './pullRequestTarget';
 import { workingTreeRoot } from './state';
+import { mergeBaseOf } from './status';
 
 import type { GitPullRequestCreateTarget } from '@clowdy/protocol';
 import type { Place } from '../domain/places';
@@ -274,6 +275,19 @@ export class CreatePullRequests {
         return url;
     }
 
+    /** The branch a worktree is compared with, under the name it has on the host. Nothing for a folder's own checkout. */
+    async #worktreeBase(place: Place, branch: string): Promise<string | undefined> {
+        const { comparisonBase, base } = place.workspace ?? {};
+        if (!comparisonBase && !base) return undefined;
+        const found = await mergeBaseOf(place);
+        const name = ('name' in found && found.name ? found.name : undefined)?.replace(
+            /^(?:refs\/remotes\/)?origin\//,
+            ''
+        );
+
+        return name === branch ? undefined : name;
+    }
+
     /** Whether the place's repository is reached through the App. */
     usesApp(place: Place): Promise<boolean> {
         return this.options.useApp?.(place) ?? Promise.resolve(true);
@@ -281,7 +295,7 @@ export class CreatePullRequests {
 
     /**
      * Opens a pull request that somebody already wrote (the agent, `clowdy git pr-create`), through the App alone: from the branch that is checked out, which GitHub has to
-     * have at the commit it is at here. Without a `base` it goes into the repository's default branch. One that is open for the branch already is refused with its address.
+     * have at the commit it is at here. Without a `base` it goes into the base of the worktree, as the button's does, else into the repository's default branch. One that is open for the branch already is refused with its address.
      */
     async open(
         place: Place,
@@ -304,6 +318,7 @@ export class CreatePullRequests {
         if (this.#running.has(key)) throw conflict('A PR is already being created for this branch');
         this.#running.add(key);
         try {
+            const chosen = request.base ?? (await this.#worktreeBase(place, branch));
             const path = `/repos/${repo.owner}/${repo.name}`;
             const withRepository = <T>(run: (call: GitHubCall) => Promise<T>): Promise<T> => {
                 signal.throwIfAborted();
@@ -331,14 +346,14 @@ export class CreatePullRequests {
                 }
                 if (asString(asObject(asObject(ref)?.object)?.sha) !== commit)
                     throw conflict(`GitHub has another commit of ${branch} than this checkout. Run git push first`);
-                const name = request.base ?? asString(asObject(await read(path))?.default_branch);
+                const name = chosen ?? asString(asObject(await read(path))?.default_branch);
                 if (!name) throw unavailable(UNREADABLE);
                 if (name === branch)
                     throw invalid(`${branch} is the base itself. Work on another branch, or give another --base`);
-                if (request.base !== undefined)
+                if (chosen !== undefined)
                     await read(
                         `${path}/git/ref/heads/${encodeURIComponent(name)}`,
-                        `${name} is not a branch on GitHub`
+                        `${name} is not a branch on GitHub${request.base === undefined ? '. Name the branch to merge into with --base' : ''}`
                     );
                 return name;
             });

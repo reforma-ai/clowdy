@@ -6,11 +6,12 @@ import { git, REAL_GIT, tempDir } from './helpers';
 
 /**
  * A local smart-HTTP Git server that stands in for github.com: every request needs the App's token as Basic auth, and says 401 without it, as GitHub does of a private
- * repository. `open` serves reads without one, as of a public repository.
+ * repository. `open` serves reads without one, as of a public repository. `other` is the token of another account that is let in as well.
  */
-export function startGitHubGit({ token = FAKE_TOKEN, open = false } = {}) {
+export function startGitHubGit({ token = FAKE_TOKEN, open = false, other = '' } = {}) {
     const root = tempDir('github-git-server');
     const basic = `Basic ${Buffer.from(`x-access-token:${token}`).toString('base64')}`;
+    const others = other && `Basic ${Buffer.from(`other:${other}`).toString('base64')}`;
     const seen: { path: string; authorization: string | null }[] = [];
     const server = Bun.serve({
         port: 0,
@@ -20,7 +21,7 @@ export function startGitHubGit({ token = FAKE_TOKEN, open = false } = {}) {
             const authorization = request.headers.get('authorization');
             seen.push({ path: `${url.pathname}${url.search}`, authorization });
             const isRead = !`${url.pathname}${url.search}`.includes('git-receive-pack');
-            if (authorization !== basic && !(open && isRead))
+            if (authorization !== basic && !(others && authorization === others) && !(open && isRead))
                 return new Response('auth', { status: 401, headers: { 'WWW-Authenticate': 'Basic realm="GitHub"' } });
 
             const body = request.method === 'POST' ? new Uint8Array(await request.arrayBuffer()) : undefined;
@@ -62,6 +63,8 @@ export function startGitHubGit({ token = FAKE_TOKEN, open = false } = {}) {
 
     return {
         url: `http://127.0.0.1:${server.port}`,
+        /** Whether every request that signed in did so with the App's token. */
+        onlyApp: () => seen.every(({ authorization }) => authorization === null || authorization === basic),
         seen,
         /** Puts what `from` has on `main` on the server as `<owner>/<name>` and gives the bare repository. */
         host(fullName: string, from: string): string {

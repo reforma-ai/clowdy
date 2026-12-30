@@ -23,7 +23,7 @@ describe('what an agent asks of git over the network', () => {
         ['-C sub push', { command: 'push', cwd: '/repo/sub' }],
         ['pull', { command: 'pull' }],
         ['pull origin feat', { command: 'pull', branch: 'feat' }],
-        ['pull --no-rebase', { command: 'pull' }],
+        ['pull --no-rebase --ff', { command: 'pull', overrules: ['rebase', 'ff'] }],
         ['fetch', { command: 'fetch' }],
         ['fetch -v origin', { command: 'fetch' }],
     ])('takes git %s', (line, expected) => {
@@ -117,8 +117,12 @@ test('the Windows wrapper asks the daemon first and runs the real git when told 
     };
     const order = [
         'if not defined CLOWDY_CLI_AUTH goto run',
-        'if not exist "%~dp0github-app-repositories" goto run',
-        'if not defined CARRY goto run',
+        'if not exist "%CLOWDY_GIT_LIST%" goto run',
+        ':scan',
+        ':listed',
+        'if not defined CLOWDY_GIT_URL goto run',
+        'set CLOWDY_GIT_URL | findstr /i /l "github.com" >nul || goto run',
+        'set CLOWDY_GIT_URL | findstr /i /l /e /g:"%CLOWDY_GIT_LIST%" >nul || goto run',
         'call "%CLOWDY_CLI%" git-carry %*',
         'if not "%CARRY_EXIT%"=="86" exit /b %CARRY_EXIT%',
         ':run',
@@ -127,6 +131,13 @@ test('the Windows wrapper asks the daemon first and runs the real git when told 
     ].map(at);
     expect(order).toEqual([...order].sort((a, b) => a - b));
     expect(lines.filter(line => line === '"%REAL_GIT%" %*')).toHaveLength(1);
+    // Every way to the CLI passes the look at the list, and every label that is gone to is there.
+    const labels = new Set(lines.filter(line => line.startsWith(':')).map(line => line.slice(1)));
+    for (const [, label] of lines.join('\n').matchAll(/goto (\w+)/g)) expect(labels).toContain(label!);
+    writeAppRepositories(shim, ['acme/app']);
+    expect(readFileSync(join(shim.dir, 'github-app-repositories.txt'), 'utf8')).toBe('/acme/app\r\n');
+    writeAppRepositories(shim, []);
+    expect(existsSync(join(shim.dir, 'github-app-repositories.txt'))).toBe(false);
 });
 
 describe.each(['sh', 'dash', 'bash', 'zsh', 'busybox'].filter(name => Bun.which(name)))('the wrapper in %s', name => {
@@ -136,7 +147,21 @@ describe.each(['sh', 'dash', 'bash', 'zsh', 'busybox'].filter(name => Bun.which(
         { origin: 'git@github.com:Acme/App.git', args: ['push', '-u', 'origin', 'a b'], asks: true },
         { origin: 'https://github.com/acme/app/', args: ['fetch'], asks: true },
         { origin: 'https://github.com/acme/app', args: ['--no-pager', 'pull'], asks: true },
+        {
+            origin: 'https://github.com/acme/app',
+            args: ['-c', 'core.abbrev=12', '-C', '.', 'fetch', 'x y'],
+            asks: true,
+        },
+        {
+            origin: 'https://example.com/a',
+            args: ['-c', 'url.https://github.com/acme/app.insteadOf=https://example.com/a', 'push'],
+            asks: true,
+        },
         { origin: 'https://github.com/acme/app-two', args: ['fetch'], asks: false },
+        { origin: 'https://github.com/xacme/app', args: ['fetch'], asks: false },
+        { origin: 'https://github.com/acme/app-two', args: ['-C', '.', 'fetch'], asks: false },
+        { origin: 'https://github.com/acme/app-two', args: ['-c', 'core.abbrev=12', 'fetch'], asks: false },
+        { origin: 'https://gitlab.com/acme/app', args: ['--no-pager', 'pull'], asks: false },
         { origin: 'https://gitlab.com/acme/app', args: ['fetch'], asks: false },
         { origin: 'https://github.com/acme/app', args: ['status'], asks: false },
     ])('$origin, $args', ({ origin, args, asks }) => {
@@ -150,7 +175,7 @@ describe.each(['sh', 'dash', 'bash', 'zsh', 'busybox'].filter(name => Bun.which(
         // The real git, which says what it was run with instead of going to the network.
         writeFileSync(
             real,
-            `#!/bin/sh\n[ "$1" = ls-remote ] && exec '${Bun.which('git', { PATH: process.env.PATH! })}' "$@"\necho "real $#:$*"\nexit 5\n`
+            `#!/bin/sh\nfor word; do [ "$word" = ls-remote ] && exec '${Bun.which('git', { PATH: process.env.PATH! })}' "$@"; done\necho "real $#:$*"\nexit 5\n`
         );
         const ran = (answer: number) => {
             writeFileSync(cli, `#!/bin/sh\necho "asked $#:$*"\nexit ${answer}\n`);

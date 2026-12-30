@@ -32,11 +32,20 @@
 - A member's commits are unsigned also when the backend sent no profile.
 
 - The wrapper reads a list of the App's repositories beside it (`github-app-repositories`), so a native repository costs no call to the daemon. The daemon judges again.
-- Hooks: a fetch runs none, a push runs the repository's own after git has claimed the credential, as before. File monitor, lister of alternates and maintenance are off while the credential exists. Without that a fetch of a public repository gave the token to a program the repository configures (shown by the test with the settings removed).
+- No program of the repository or the person runs while the credential exists, whether git asked for it or not. Git signs in from `~/.netrc` without asking and reads a public repository without a sign-in, and then the file stayed there for a hook. A push gets a hooks folder of the daemon, whose `pre-push` and `reference-transaction` remove the credential and then become the real hook. Fetches run no hooks. A clone gets its files after the credential is gone, because a filter may run for them. File monitor, lister of alternates, maintenance, signed pushes and submodule pushes are off for the run.
+- `http.proactiveAuth` (git 2.46 and later) makes the App's sign-in win over `~/.netrc`. An older git may still use the account of `~/.netrc`; the credential is not exposed there either.
+- A hook written in the configuration (`hook.<name>.command`, newer gits) is off in a fetch, and a push with one for `pre-push` is refused, not skipped in silence.
+- The wrapper asks git for the address of `origin` with the same options as the command and hands over only a repository in the list, on Windows too. For any other nothing of Clowdy's is started. A listed one with no daemon fails on one line.
+- The agent's `git pull` is refused where `pull.rebase`, `branch.<name>.rebase` or `pull.ff` ask for something else than the daemon's merge. The Pull button merges as before.
+- `clowdy git pr-create` without `--base` takes the base of the chat's worktree, else the default branch.
+- A member starts CI again only for a repository of the Space's folders, also when the chat follows another.
 - `clowdy git pr-create` and `clowdy git carry` are not approved by themselves in a chat that asks, as `git push` is not.
 
 ## Known limits
 
+- Git LFS in App mode: its files go from the `pre-push` hook, which has no credential of the App. It works where the device signs in to LFS itself, and otherwise the push stops with one line that says so.
+- Hooks of a carried command run in the daemon's environment. They do not see variables the agent set in its shell (`SKIP=...`, `HUSKY=0`), nor its `PATH`.
+- `git.cmd` was not run on Windows. Its test reads the script.
 - The credential is a file of the device's user for the length of one operation. A program of the same user that watches the folder of the daemon can read it, as it can read the owner's other keys. Isolation is out of scope.
 - The machine's own Git configuration (`~/.gitconfig`) is trusted, and an agent of the same user can change it.
 - `git ls-remote`, `git remote update` and `git clone` of an App repository stay with the real git.
@@ -71,6 +80,8 @@ Depends on stage 1 (the contract revision).
   - [x] `clowdy git pr-create`
   - [x] System skills, tool lists, CHANGELOG, README
   - [x] Hostile test for the token
+
+**Commits:** `671b64113`, then the fixes of the independent review.
 
 ## Checks
 
