@@ -1393,7 +1393,7 @@ describe('RootStore sync status', () => {
         const root = new RootStore(new FixtureTransport(), { storage: memoryStorage() });
 
         root.handleFeedStatus('reconnecting');
-        vi.advanceTimersByTime(2000);
+        vi.advanceTimersByTime(BANNER_DELAY_MS - 1000);
         root.handleFeedStatus('reconnecting');
         vi.advanceTimersByTime(1000);
 

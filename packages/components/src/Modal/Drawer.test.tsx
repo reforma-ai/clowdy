@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { backLayerCount, closeTopBackLayer } from '@clowdy/lib/backLayers';
 import { COMPACT_SCREEN_QUERY } from '@clowdy/lib/compactScreen';
 import { act, useState } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -43,6 +44,23 @@ function drag(modal: Modal, distance: number, cancel = false) {
     handle.dispatchEvent(new PointerEvent(cancel ? 'pointercancel' : 'pointerup', init));
 }
 describe('Modal compact drawers', () => {
+    it('is a step back until it closes, and going back closes the top one', async () => {
+        const entries = history.length;
+        const under = Modal.create({ animate: false, type: 'overlay', component: <input /> });
+        await settle();
+        const over = Modal.create({ animate: false, component: <input /> });
+        const own = Modal.create({ animate: false, backStep: false, component: <input /> });
+        await settle();
+        expect([backLayerCount(), history.length]).toEqual([2, entries]);
+        await act(async () => own.close());
+
+        await act(async () => void closeTopBackLayer());
+        expect(Modal.opened).toEqual([under]);
+        expect(over.isClosing).toBe(true);
+        await act(async () => under.close());
+        expect(backLayerCount()).toBe(0);
+    });
+
     it('tracks the visible viewport while a keyboard resizes it and stops listening on close', async () => {
         const viewport = Object.assign(new EventTarget(), { offsetTop: 20, height: 400 });
         vi.stubGlobal('visualViewport', viewport);
@@ -57,6 +75,17 @@ describe('Modal compact drawers', () => {
         await act(async () => modal.close(false));
         viewport.dispatchEvent(new Event('resize'));
         expect(modal.overlay.style.height).toBe('');
+    });
+
+    it('is a step back over another window where neither is a drawer', async () => {
+        compact = false;
+        const under = Modal.create({ animate: false, type: 'overlay', component: <input /> });
+        await settle();
+        const over = Modal.create({ animate: false, closeOnTargetLost: false, component: <input /> });
+        await settle();
+        expect([over.isModal, backLayerCount()]).toEqual([false, 2]);
+        await act(async () => void closeTopBackLayer());
+        expect(Modal.opened).toEqual([under]);
     });
 
     it('defaults to a drawer and can keep a window or a target anchor', async () => {

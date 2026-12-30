@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import * as m from '@clowdy/i18n/messages';
+import { backLayerCount, closeTopBackLayer } from '@clowdy/lib/backLayers';
 import { COMPACT_SCREEN_QUERY } from '@clowdy/lib/compactScreen';
 import { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -791,6 +792,17 @@ describe('SettingsLayout compact navigation', () => {
         expect([sidebar().hidden, content().hidden]).toEqual([true, false]);
         act(() => buttonNamed(m.desktop_settings_copy_back()).click());
         expect([sidebar().hidden, content().hidden]).toEqual([false, true]);
+    });
+
+    it('goes back one level at a time, down to the depth it was opened at', () => {
+        act(() => root.render(<Harness />));
+        pressOption();
+        act(() => buttonNamed('Open detail').click());
+        expect(backLayerCount()).toBe(2);
+        act(() => void closeTopBackLayer());
+        expect([sidebar().hidden, content().hidden]).toEqual([true, false]);
+        act(() => void closeTopBackLayer());
+        expect([sidebar().hidden, content().hidden, backLayerCount()]).toEqual([false, true, 0]);
     });
 
     it('opens the page for a host-routed search result', () => {

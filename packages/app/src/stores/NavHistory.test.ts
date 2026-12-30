@@ -555,6 +555,80 @@ describe('NavHistory recording', () => {
     });
 });
 
+describe('NavHistory on a phone', () => {
+    const shown = () => [ui().sidePanelOpen && ui().sidePanelTab, ui().taskId, ui().chatId];
+
+    beforeEach(() => {
+        root.ui.setCompact(true);
+        ui().openChat('c-1');
+    });
+
+    it('returns to the chat a task was opened from', () => {
+        const { backSteps } = root.history;
+        ui().openTask('t-24');
+        expect(root.history.backSteps).toBe(backSteps + 1);
+        root.history.back();
+        expect(shown()).toEqual([false, null, 'c-1']);
+    });
+
+    it('returns from a task to the board it was opened on, and from the board to the chat', () => {
+        ui().openSidePanelTab('tasks');
+        ui().openTask('t-24', { reveal: false });
+        root.history.back();
+        expect(shown()).toEqual(['tasks', null, 'c-1']);
+        root.history.back();
+        expect(shown()).toEqual([false, null, 'c-1']);
+    });
+
+    it('walks the tools back in the order they were opened', () => {
+        ui().openSidePanelTab('info');
+        ui().openSidePanelTab('changes');
+        root.history.back();
+        expect(shown()[0]).toBe('info');
+        root.history.back();
+        expect(shown()[0]).toBe(false);
+    });
+
+    it('does not open again a task or a tool that was closed', () => {
+        const { backSteps } = root.history;
+        ui().openSidePanelTab('tasks');
+        ui().openTask('t-24', { reveal: false });
+        ui().openTask('t-31', { reveal: false });
+        ui().openTask(null);
+        expect(root.history.backSteps).toBe(backSteps + 1);
+        ui().openSidePanelTab('files');
+        ui().closeSidePanel();
+        expect(root.history.backSteps).toBe(backSteps);
+    });
+
+    it('stays on the board when a task opened from the chat is closed there', () => {
+        ui().openTask('t-24', { reveal: false });
+        ui().openTask(null);
+        expect(shown()).toEqual(['tasks', null, 'c-1']);
+        root.history.back();
+        expect(shown()).toEqual([false, null, 'c-1']);
+    });
+
+    it('takes a window that changes its size for the same place, and records what is opened next', () => {
+        const { backSteps } = root.history;
+        root.ui.setCompact(false);
+        root.ui.setCompact(true);
+        expect(root.history.backSteps).toBe(backSteps);
+        ui().openTask('t-24');
+        expect(root.history.backSteps).toBe(backSteps + 1);
+        root.history.back();
+        expect(shown()).toEqual([false, null, 'c-1']);
+    });
+
+    it('has no steps between tools once the window is wide', () => {
+        const { backSteps } = root.history;
+        ui().openSidePanelTab('info');
+        ui().openSidePanelTab('changes');
+        root.ui.setCompact(false);
+        expect(root.history.backSteps).toBe(backSteps);
+    });
+});
+
 describe('NavHistory entries that are gone', () => {
     const remove = async (command: Parameters<RootStore['command']>[0]) => {
         const result = await root.command(command);

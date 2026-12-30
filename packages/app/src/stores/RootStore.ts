@@ -135,7 +135,9 @@ import type { Backends } from '../features/backends/backendsStore';
 export const UNRESOLVED_DAEMON_ID = '__unresolved__';
 
 /** How long the feed must stay down, with the page on screen, before the person is told. A reconnect inside this time is invisible. */
-export const BANNER_DELAY_MS = 3000;
+export const BANNER_DELAY_MS = 8000;
+/** How long the window says that slow requests are answered again. */
+const COMMUNICATION_RECOVERED_MS = 3000;
 /** How long an enrolled machine may stay offline before its frozen chat list clears until reconnect. */
 export const ENROLLED_OFFLINE_STALE_MS = 30_000;
 const RESYNC_RETRY_MS = 2000;
@@ -2088,7 +2090,7 @@ export class RootStore {
                             runInAction(() => {
                                 this.communicationRecovered = false;
                             }),
-                        BANNER_DELAY_MS
+                        COMMUNICATION_RECOVERED_MS
                     );
                 }
             });
