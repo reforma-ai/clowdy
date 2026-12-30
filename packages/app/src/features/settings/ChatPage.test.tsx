@@ -158,7 +158,7 @@ describe('ChatPage', () => {
     });
 
     it('turns off the skill that teaches agents to draw widgets', async () => {
-        const input = () => container.querySelector<HTMLInputElement>('input[aria-label="Widgets in answers"]')!;
+        const input = () => container.querySelector<HTMLInputElement>('input[aria-label="Generative UI"]')!;
         const skill = async () =>
             (await store.transport.getSkills()).entries.find(entry => entry.name === 'clowdy:chat-widgets');
         expect(input().checked).toBe(true);
