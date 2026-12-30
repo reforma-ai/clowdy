@@ -336,8 +336,13 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
 
             {showCustomForm && <CustomAgent agent={unconfigured ? undefined : agent} />}
 
-            {isOn && settings.length > 0 && (
-                <ProviderSettings name={agent.name} settings={settings} commands={commands} />
+            {isOn && (settings.length > 0 || agent.contextLimit) && (
+                <ProviderSettings
+                    name={agent.name}
+                    settings={settings}
+                    contextLimit={agent.contextLimit}
+                    commands={commands}
+                />
             )}
 
             {!unconfigured && (

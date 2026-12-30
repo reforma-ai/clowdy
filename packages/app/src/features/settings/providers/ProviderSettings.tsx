@@ -1,6 +1,8 @@
 import { Button } from '@clowdy/components/Button';
 import { Collapsible, CollapsibleContent, CollapsibleTrigger, useCollapsible } from '@clowdy/components/Collapsible';
 import { Input } from '@clowdy/components/Input';
+import { ListBoxItem } from '@clowdy/components/List';
+import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Show } from '@clowdy/components/Show';
 import { Switch } from '@clowdy/components/Switch';
@@ -16,7 +18,7 @@ import { useDraftField } from '../useDraftField';
 import styles from './ProviderSettings.module.css';
 import { formatEnv, parseEnv } from './providerView';
 
-import type { AgentInfo, AgentSetting } from '@clowdy/protocol';
+import type { AgentInfo, AgentSetting, ContextLimit } from '@clowdy/protocol';
 import type { useAgentCommands } from './useAgentCommands';
 
 interface SettingsProps {
@@ -162,12 +164,61 @@ export function ProviderAdvanced({ agent, commands }: SettingsProps) {
     );
 }
 
-/** The agent's own settings as switches. Nothing for an agent that has none. */
+/** `450K`, `1M`: the short form the agents' own tools use. */
+function limitLabel(limit: ContextLimit): string {
+    if (limit === 'auto') return m.desktop_settings_provider_context_limit_auto();
+
+    return limit >= 1_000_000 ? `${limit / 1_000_000}M` : `${limit / 1000}K`;
+}
+
+/** How full a conversation gets before the agent compacts it. */
+function ContextLimitRow({
+    limit,
+    commands,
+}: Pick<SettingsProps, 'commands'> & { limit: NonNullable<AgentInfo['contextLimit']> }) {
+    const items = (['auto', ...limit.options] satisfies ContextLimit[]).map(value => ({
+        id: String(value),
+        value,
+        label:
+            value === limit.default
+                ? m.desktop_settings_provider_context_limit_default({ limit: limitLabel(value) })
+                : limitLabel(value),
+    }));
+
+    return (
+        <SettingsLayout.Row
+            as="li"
+            title={m.desktop_settings_provider_context_limit()}
+            description={m.desktop_settings_provider_context_limit_desc()}
+        >
+            <Select
+                size="sm"
+                aria-label={m.desktop_settings_provider_context_limit()}
+                isDisabled={commands.pending.has('contextLimit')}
+                items={items}
+                selectedKey={String(limit.value)}
+                onSelectionChange={(key: unknown) => {
+                    const item = items.find(candidate => candidate.id === key);
+                    if (item && item.value !== limit.value) void commands.setContextLimit(item.value);
+                }}
+            >
+                {item => <ListBoxItem id={item.id} text={item.label} />}
+            </Select>
+        </SettingsLayout.Row>
+    );
+}
+
+/** The agent's own settings as switches, then its context limit where it takes one. */
 export function ProviderSettings({
     name,
     settings,
+    contextLimit,
     commands,
-}: Pick<SettingsProps, 'commands'> & { name: string; settings: AgentSetting[] }) {
+}: Pick<SettingsProps, 'commands'> & {
+    name: string;
+    settings: AgentSetting[];
+    contextLimit?: AgentInfo['contextLimit'];
+}) {
     return (
         <ul className={styles.list} aria-label={m.desktop_provider_settings({ name })}>
             {settings.map(setting => (
@@ -189,6 +240,7 @@ export function ProviderSettings({
                     />
                 </SettingsLayout.Row>
             ))}
+            {contextLimit && <ContextLimitRow limit={contextLimit} commands={commands} />}
         </ul>
     );
 }
