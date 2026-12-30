@@ -765,7 +765,16 @@ describe('the sync button in the sidebar', () => {
         act(() =>
             runInAction(() => {
                 const current = model.facts.status.value;
-                if (current?.isRepository) model.facts.status.value = { ...current, merging: { conflicts: 2 } };
+                if (current?.isRepository)
+                    model.facts.status.value = {
+                        ...current,
+                        merging: { conflicts: 2, subject: "Merge branch 'next' into feat" },
+                        entries: [
+                            { path: 'src/a.ts', unstaged: 'conflicted' },
+                            { path: 'src/clean.ts', unstaged: 'modified' },
+                            { path: 'src/b.ts', unstaged: 'conflicted' },
+                        ],
+                    };
             })
         );
 
@@ -773,7 +782,9 @@ describe('the sync button in the sidebar', () => {
         const unregister = registerComposer(vi.fn(), undefined, appendText);
         try {
             await press(syncButton());
-            expect(appendText).toHaveBeenCalledExactlyOnceWith('Resolve the merge conflicts');
+            expect(appendText).toHaveBeenCalledExactlyOnceWith(
+                "Resolve the merge conflicts (Merge branch 'next' into feat):\n- src/a.ts\n- src/b.ts"
+            );
         } finally {
             unregister();
         }
