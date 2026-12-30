@@ -1,24 +1,25 @@
-.gallery {
+.wrapper {
+    min-width: 0;
+    padding-inline: var(--spacing-sm);
+    margin-block: calc(-1 * var(--spacing-4));
+}
+
+.scroll {
+    --scrollbar-fade: 28px;
+}
+
+.row {
     display: flex;
     flex-wrap: nowrap;
     align-items: flex-start;
     gap: var(--spacing-md);
-    max-width: 100%;
-    padding: var(--spacing-4) var(--spacing-sm);
-    margin-block: calc(-1 * var(--spacing-4));
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
+    padding-block: var(--spacing-4);
 }
 
-.gallery::-webkit-scrollbar {
-    display: none;
+.scroll[data-multi] .row {
+    width: max-content;
 }
 
-.gallery > * {
+.row > * {
     flex: none;
-}
-
-.gallery[data-multi] {
-    --preview-max-height: 180px;
 }

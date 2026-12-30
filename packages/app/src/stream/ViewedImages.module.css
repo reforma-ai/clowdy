@@ -11,22 +11,19 @@
     line-height: var(--spacing-20);
 }
 
+.scroll {
+    --scrollbar-fade: 28px;
+    margin-block: calc(-1 * var(--spacing-4));
+}
+
 .row {
     display: flex;
     flex-wrap: nowrap;
     align-items: flex-start;
     gap: var(--spacing-sm);
-    max-width: 100%;
+    width: max-content;
     padding-block: var(--spacing-4);
-    margin-block: calc(-1 * var(--spacing-4));
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
     --thumb: 160px;
-}
-
-.row::-webkit-scrollbar {
-    display: none;
 }
 
 .thumbnail {

@@ -7,7 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../stores';
-import { SharedImages } from './SharedImages';
+import { fitSharedRowHeight, SHARED_IMAGE_MAX_HEIGHT, SHARED_IMAGE_MIN_HEIGHT, SharedImages } from './SharedImages';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -93,5 +93,27 @@ describe('SharedImages', () => {
 
         act(() => root.unmount());
         store.dispose();
+    });
+});
+
+describe('fitSharedRowHeight', () => {
+    it('keeps 180px when all images fit on one row', () => {
+        expect(fitSharedRowHeight([393 / 852, 393 / 852, 1440 / 900], 516)).toBe(SHARED_IMAGE_MAX_HEIGHT);
+    });
+
+    it('shrinks the shared row height between 50px and 180px so mixed images fit without scrolling', () => {
+        const height = fitSharedRowHeight([393 / 852, 393 / 852, 1440 / 900, 1440 / 900], 516);
+        expect(height).toBeGreaterThan(SHARED_IMAGE_MIN_HEIGHT);
+        expect(height).toBeLessThan(SHARED_IMAGE_MAX_HEIGHT);
+        expect(height).toBe(117);
+    });
+
+    it('clamps at 50px when too many images remain so the row scrolls horizontally', () => {
+        expect(
+            fitSharedRowHeight(
+                Array.from({ length: 10 }, () => 1440 / 900),
+                516
+            )
+        ).toBe(SHARED_IMAGE_MIN_HEIGHT);
     });
 });

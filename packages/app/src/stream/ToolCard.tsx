@@ -6,6 +6,7 @@ import {
     useCollapsible,
 } from '@clowdy/components/Collapsible';
 import { Lightbox, type LightboxImage } from '@clowdy/components/Lightbox';
+import { Scrollable } from '@clowdy/components/Scrollable';
 import { Shimmer } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
@@ -433,6 +434,7 @@ export function ToolImage({
     viewed = false,
     gallery,
     onSourceChange,
+    onDimensionsChange,
     action = false,
     preview = false,
     plain = false,
@@ -444,6 +446,7 @@ export function ToolImage({
     viewed?: boolean;
     gallery?: readonly LightboxImage[];
     onSourceChange?: (key: string, src?: string) => void;
+    onDimensionsChange?: (key: string, dimensions?: { width: number; height: number }) => void;
     action?: boolean;
     /** A small picture that opens in full. A shared image supplies its own title. */
     preview?: boolean | string;
@@ -504,8 +507,11 @@ export function ToolImage({
     const sourceKey = JSON.stringify([item.runId, item.id, image.id, index]);
     useEffect(() => {
         if (src && !failed) onSourceChange?.(sourceKey, src);
-        return () => onSourceChange?.(sourceKey);
-    }, [src, failed, sourceKey, onSourceChange]);
+        return () => {
+            onSourceChange?.(sourceKey);
+            onDimensionsChange?.(sourceKey);
+        };
+    }, [src, failed, sourceKey, onSourceChange, onDimensionsChange]);
 
     if (machineContentUnavailable)
         return <span role="status">{m.desktop_image_unavailable({ number: index + 1 })}</span>;
@@ -585,7 +591,19 @@ export function ToolImage({
                             image: typeof preview === 'string' ? label : label.toLowerCase(),
                         })}
                     >
-                        <img src={src} alt="" onError={() => setFailed(true)} />
+                        <img
+                            src={src}
+                            alt=""
+                            onLoad={event => {
+                                const { naturalWidth, naturalHeight } = event.currentTarget;
+                                if (naturalWidth > 0 && naturalHeight > 0)
+                                    onDimensionsChange?.(sourceKey, { width: naturalWidth, height: naturalHeight });
+                            }}
+                            onError={() => {
+                                onDimensionsChange?.(sourceKey);
+                                setFailed(true);
+                            }}
+                        />
                     </button>
                 )}
             </Lightbox>
@@ -805,20 +823,39 @@ export function ToolImages({
     const images = hideImages ? [] : (call.images ?? []).slice(skipFirstImage ? 1 : 0);
     return (
         <>
-            {images.length > 0 && (
-                <div className={styles.images} data-action={action || undefined}>
-                    {images.map((image, index) => (
-                        <ToolImage
-                            key={`${image.id}-${index}`}
-                            image={image}
-                            item={item}
-                            index={index + (skipFirstImage ? 1 : 0)}
-                            thumbnail={action}
-                            action={action}
-                        />
-                    ))}
-                </div>
-            )}
+            {images.length > 0 &&
+                (action ? (
+                    <div className={styles.images} data-action>
+                        {images.map((image, index) => (
+                            <ToolImage
+                                key={`${image.id}-${index}`}
+                                image={image}
+                                item={item}
+                                index={index + (skipFirstImage ? 1 : 0)}
+                                thumbnail
+                                action
+                            />
+                        ))}
+                    </div>
+                ) : (
+                    <Scrollable
+                        horizontal
+                        vertical={false}
+                        scrollbar={false}
+                        edgeFade
+                        className={styles.imagesScroll}
+                        contentClass={styles.images}
+                    >
+                        {images.map((image, index) => (
+                            <ToolImage
+                                key={`${image.id}-${index}`}
+                                image={image}
+                                item={item}
+                                index={index + (skipFirstImage ? 1 : 0)}
+                            />
+                        ))}
+                    </Scrollable>
+                ))}
             {call.imageError ? (
                 <span className={styles.imageError} role="status">
                     {call.imageError}
@@ -1058,7 +1095,14 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
                         ) : (
                             <>
                                 {item && shots.length > 0 && (
-                                    <div className={styles.previews}>
+                                    <Scrollable
+                                        horizontal
+                                        vertical={false}
+                                        scrollbar={false}
+                                        edgeFade
+                                        className={styles.previewsScroll}
+                                        contentClass={styles.previews}
+                                    >
                                         {shots.map((image, index) => (
                                             <ToolImage
                                                 key={`${image.id}-${index}`}
@@ -1068,7 +1112,7 @@ export function ToolCard({ call, item, hideImages = false }: ToolCardProps) {
                                                 preview
                                             />
                                         ))}
-                                    </div>
+                                    </Scrollable>
                                 )}
                                 {blocks.map(block => (
                                     <Section
