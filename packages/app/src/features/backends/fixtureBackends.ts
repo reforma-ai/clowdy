@@ -700,13 +700,15 @@ const ME: NonNullable<BackendConnection['user']> = { id: 'user_max', name: 'Max'
 
 /** Seven months of a device that is gone, as Clowdy Cloud has them. */
 function usageOfRemovedDevice(): AccountUsage['sources'][number] {
-    const months = Array.from({ length: 7 }, (_, index) => {
+    const counts = Array.from({ length: 7 }, (_, index) => {
         const month = new Date();
         month.setDate(1);
         month.setMonth(month.getMonth() - 10 + index);
         const share = 0.4 + 0.12 * index;
         return {
-            month: month.toLocaleDateString('en-CA').slice(0, 7),
+            period: month.toLocaleDateString('en-CA').slice(0, 7),
+            engine: 'claude',
+            model: 'claude-opus-5-5',
             inputTokens: Math.round(2.1e10 * share),
             cacheInputTokens: Math.round(2.1e10 * share),
             cacheReadTokens: Math.round(2e10 * share),
@@ -719,15 +721,12 @@ function usageOfRemovedDevice(): AccountUsage['sources'][number] {
             worktrees: Math.round(120 * share),
         };
     });
-    const { month: _month, ...total } = months.at(-1)!;
     return {
         sourceId: 'f'.repeat(32),
         machineId: 'machine_gone',
-        startedAt: new Date(`${months[0]!.month}-01T12:00:00`).getTime(),
-        days: [],
-        months,
-        models: [{ engine: 'claude', model: 'claude-opus-5-5', ...total }],
-        spaces: [total],
+        startedAt: new Date(`${counts[0]!.period}-01T12:00:00`).getTime(),
+        counts,
+        spaceNames: {},
     };
 }
 

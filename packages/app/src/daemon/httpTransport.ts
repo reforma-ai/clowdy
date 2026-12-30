@@ -148,7 +148,6 @@ import type {
     TerminalCreate,
     TerminalId,
     TerminalInfo,
-    UsageQuery,
     UsageStatistics,
     WorkerBackendLink,
     WorkerBackendLinkRequest,
@@ -2106,8 +2105,8 @@ export class HttpTransport implements Transport {
         return this.#rpc('PUT', ROUTES.projectWorktreeNames(projectId), { body: update });
     }
 
-    getUsage(query: UsageQuery): Promise<UsageStatistics> {
-        return this.#get(ROUTES.usage(query));
+    getUsage(): Promise<UsageStatistics> {
+        return this.#get(ROUTES.usageCounts);
     }
 
     getDatabaseInfo: Transport['getDatabaseInfo'] = this.#endpoint('getDatabaseInfo');

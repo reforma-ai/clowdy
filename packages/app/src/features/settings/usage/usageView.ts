@@ -3,15 +3,28 @@ import * as m from '@clowdy/i18n/messages';
 
 import { formatTokens } from '../../../shared/tokens';
 
-import type { UsageDay, UsageModel, UsageMonth, UsageSpace, UsageSums, UsageTotals } from '@clowdy/protocol';
+import type { UsageCount, UsageTotals } from '@clowdy/protocol';
 
 /** What a tile counts and the chart shows. */
 export const USAGE_METRICS = ['tokens', 'cost', 'chats', 'messages', 'runs', 'worktrees'] as const;
 export type UsageMetric = (typeof USAGE_METRICS)[number];
 
-/** The periods of the page: so many calendar days, this month with the eleven before it, or everything collected. */
-export const USAGE_PERIODS = [7, 30, 'year', 'all'] as const;
-export type UsagePeriod = (typeof USAGE_PERIODS)[number];
+/** What the chart covers: so many calendar days, a calendar month, a month with the eleven before it, or everything collected. */
+export type UsagePeriod = 7 | 30 | 'month' | 'year' | 'all';
+
+export interface UsageChoice {
+    period: UsagePeriod;
+    /** How many periods before the current one. */
+    back: number;
+    /** A day of the bar that alone is counted. The chart keeps the bars around it. */
+    picked?: string;
+}
+
+/** Calendar days, both ends included. Without `from` it starts with the first that is known. */
+export interface UsageRange {
+    from?: string;
+    to: string;
+}
 
 /** Above so many days a bar is a week, and above so many weeks a month: more bars would be too thin to tell apart. */
 const MAX_BARS = 62;
@@ -94,41 +107,69 @@ function grouped<T extends Counts>(items: readonly T[], keyOf: (item: T) => stri
     return [...groups];
 }
 
+/** What was counted in the days of the range. A month that is no longer kept by day belongs to the range that has its first day. */
+export function countsIn<Count extends UsageCount>(
+    counts: readonly Count[],
+    { from = '', to }: UsageRange,
+    now = Date.now()
+): Count[] {
+    const today = localDate(now);
+    return counts.flatMap(count => {
+        const isDay = count.period.length > 7;
+        // A device can be a time zone ahead of the window.
+        const period = isDay && count.period > today ? today : count.period;
+        const day = firstDayOf(period);
+        return day >= from && day <= to ? [{ ...count, period }] : [];
+    });
+}
+
+const firstDayOf = (period: string) => (period.length > 7 ? period : `${period}-01`);
+
+export interface UsageModel extends Counts {
+    engine?: string;
+    model?: string;
+}
+
 export interface CombinedUsage {
     /** Absent when no device could be read. */
     startedAt?: number;
     total: UsageTotals;
-    days: UsageDay[];
-    /** What is older than the days a device keeps apart. */
-    months: UsageMonth[];
+    /** By calendar day, or by the first day of a month that is no longer kept by day. */
+    days: (UsageTotals & { date: string })[];
+    hasMonths: boolean;
     models: UsageModel[];
 }
 
-/** The totals of several devices as one. Spaces are combined apart, since only the window knows which of them are the same (`rankSpaces`). */
-export function combineUsage(parts: readonly UsageSums<unknown>[]): CombinedUsage {
-    const days = grouped(
-        parts.flatMap(part => part.days),
-        day => day.date
-    ).map(([date, same]) => ({ date, ...sumUsage(same) }));
-    const months = grouped(
-        parts.flatMap(part => part.months),
-        ({ month }) => month
-    ).map(([month, same]) => ({ month, ...sumUsage(same) }));
-    const models = grouped(
-        parts.flatMap(part => part.models),
-        ({ engine, model }) => `${engine ?? ''}\0${model ?? ''}`
-    ).map(([, same]) => {
-        const { engine, model } = same[0]!;
-        return { engine, model, ...sumUsage(same) };
-    });
+export interface UsageSource {
+    startedAt: number;
+    counts: readonly UsageCount[];
+}
 
+/** The totals of several devices as one. Spaces are combined apart, since only the window knows which of them are the same (`rankSpaces`). */
+export function combineUsage(sources: readonly UsageSource[], range: UsageRange, now = Date.now()): CombinedUsage {
+    const counts = countsIn(
+        sources.flatMap(source => source.counts),
+        range,
+        now
+    );
     return {
-        startedAt: parts.length > 0 ? Math.min(...parts.map(part => part.startedAt)) : undefined,
-        total: sumUsage([...days, ...months]),
-        days: days.sort((a, b) => (a.date < b.date ? -1 : 1)),
-        months,
-        models,
+        startedAt: sources.length > 0 ? Math.min(...sources.map(source => source.startedAt)) : undefined,
+        total: sumUsage(counts),
+        days: grouped(counts, ({ period }) => firstDayOf(period)).map(([date, same]) => ({ date, ...sumUsage(same) })),
+        hasMonths: counts.some(({ period }) => period.length === 7),
+        models: grouped(counts, ({ engine, model }) => `${engine ?? ''}\0${model ?? ''}`).map(([, same]) => {
+            const { engine, model } = same[0]!;
+            return { engine, model, ...sumUsage(same) };
+        }),
     };
+}
+
+/** The totals of each of the keys, a Space for one. */
+export function totalsBy<Count extends UsageCount>(
+    counts: readonly Count[],
+    keyOf: (count: Count) => string
+): [string, UsageTotals][] {
+    return grouped(counts, keyOf).map(([key, same]) => [key, sumUsage(same)]);
 }
 
 /** The calendar day of a moment in the time zone of the window, `2026-12-30`. */
@@ -140,13 +181,72 @@ export function localDate(at: number): string {
 
 const addDays = (date: string, days: number) => new Date(Date.parse(date) + days * DAY_MS).toISOString().slice(0, 10);
 
-/** How many calendar days the period has until today, today included. Nothing for all time. */
-export function daysOf(period: UsagePeriod, now = Date.now()): number | undefined {
-    if (period === 'all') return undefined;
-    if (period !== 'year') return period;
-    const today = new Date(now);
-    const first = localDate(new Date(today.getFullYear(), today.getMonth() - 11, 1).getTime());
-    return Math.round((Date.parse(localDate(now)) - Date.parse(first)) / DAY_MS) + 1;
+/** The first day of the month that is so many months after the month of the date. */
+const monthStart = (date: string, months: number) =>
+    new Date(Date.UTC(Number(date.slice(0, 4)), Number(date.slice(5, 7)) - 1 + months, 1)).toISOString().slice(0, 10);
+
+/** The days of the chart. The current period ends today. */
+export function rangeOf({ period, back }: UsageChoice, now = Date.now()): UsageRange {
+    const today = localDate(now);
+    if (period === 'all') return { to: today };
+    if (typeof period === 'number') {
+        const to = addDays(today, -back * period);
+        return { from: addDays(to, 1 - period), to };
+    }
+    const months = period === 'year' ? 12 : 1;
+    const end = addDays(monthStart(today, 1 - back * months), -1);
+    return { from: monthStart(today, 1 - months - back * months), to: end < today ? end : today };
+}
+
+/** How far back the page can go. */
+export interface UsageHistory {
+    /** The first day anything is known of. Absent when no device could be read. */
+    first?: string;
+    /** Set when older days are only kept as months: the first day after them. */
+    byDaySince?: string;
+}
+
+export function historyOf(sources: readonly UsageSource[]): UsageHistory {
+    const periods = sources.flatMap(({ counts }) => counts.map(({ period }) => period));
+    const [first] = [...sources.map(({ startedAt }) => localDate(startedAt)), ...periods.map(firstDayOf)].sort();
+    const lastMonth = periods
+        .filter(period => period.length === 7)
+        .sort()
+        .at(-1);
+    return { first, ...(lastMonth && { byDaySince: monthStart(lastMonth, 1) }) };
+}
+
+/** Whether anything can be told of the period. One of so many days cannot be cut out of whole months. */
+export function isKnown(choice: UsageChoice, { first, byDaySince = '' }: UsageHistory, now = Date.now()): boolean {
+    const { from = '', to } = rangeOf(choice, now);
+    if (first === undefined || to < first) return false;
+    return typeof choice.period !== 'number' || from >= byDaySince;
+}
+
+/** The bar that is picked. More devices can answer after it was, and the bars then start on other days. */
+export const pickedBar = (bars: readonly UsageBar[], { picked }: UsageChoice): UsageBar | undefined =>
+    picked === undefined ? undefined : bars.find(({ from, to }) => from <= picked && picked <= to);
+
+/**
+ * The choice before (-1) or after (1) this one: the next bar while one is picked, which can be in the next period, else the next period. Nothing at the
+ * end of what is known.
+ */
+export function stepUsage(
+    choice: UsageChoice,
+    direction: -1 | 1,
+    history: UsageHistory,
+    barsOf: (choice: UsageChoice) => readonly UsageBar[],
+    now = Date.now()
+): UsageChoice | undefined {
+    const bars = choice.picked === undefined ? [] : barsOf(choice);
+    const current = pickedBar(bars, choice);
+    const index = current ? bars.indexOf(current) : -1;
+    const bar = index < 0 ? undefined : bars[index + direction];
+    if (bar) return { ...choice, picked: bar.from };
+
+    const next: UsageChoice = { period: choice.period, back: choice.back - direction };
+    if (choice.period === 'all' || next.back < 0 || (direction < 0 && !isKnown(next, history, now))) return undefined;
+    return index < 0 ? next : { ...next, picked: barsOf(next).at(direction < 0 ? -1 : 0)?.from };
 }
 
 export interface UsageBar extends UsageTotals {
@@ -160,24 +260,18 @@ export interface UsageBars {
     bars: UsageBar[];
 }
 
-/** The bars of a period, oldest first and with no gap for a quiet day. Days before anything was collected get no bar: nothing is known of them. */
-export function usageBars(usage: CombinedUsage, period: UsagePeriod, now = Date.now()): UsageBars {
-    const today = localDate(now);
-    const days = daysOf(period, now);
-    const firstDay = days === undefined ? '' : addDays(today, 1 - days);
-    const counted = [...usage.days, ...usage.months.map(({ month, ...total }) => ({ date: `${month}-01`, ...total }))];
+/** The bars of a range, oldest first and with no gap for a quiet day. Days before anything was collected get no bar: nothing is known of them. */
+export function usageBars({ startedAt, days, hasMonths }: CombinedUsage, range: UsageRange): UsageBars {
     // With nothing read the chart is empty, and still as long as the period.
-    const start = usage.startedAt === undefined ? firstDay || addDays(today, -29) : localDate(usage.startedAt);
-    const dates = [...counted.map(({ date }) => date), start > firstDay ? start : firstDay].sort();
-    const first = dates[0]!;
-    const last = [today, dates.at(-1)!].sort()[1]!;
-    // One device can have a month as a whole while another still has its days.
-    const byDate = new Map(grouped(counted, ({ date }) => date).map(([date, same]) => [date, sumUsage(same)]));
+    const known = startedAt === undefined ? addDays(range.to, -29) : localDate(startedAt);
+    const isWhole = range.from !== undefined && (startedAt === undefined || known < range.from || known > range.to);
+    // The clock of a device can be ahead.
+    const first = [isWhole ? range.from! : known, range.to, ...days.map(({ date }) => date)].sort()[0]!;
+    const byDate = new Map(days.map(day => [day.date, day]));
     const all: (Counts & { date: string })[] = [];
-    for (let date = first; date <= last; date = addDays(date, 1)) all.push({ date, ...byDate.get(date) });
+    for (let date = first; date <= range.to; date = addDays(date, 1)) all.push({ date, ...byDate.get(date) });
 
-    const unit =
-        usage.months.length > 0 || all.length > MAX_BARS * 7 ? 'month' : all.length > MAX_BARS ? 'week' : 'day';
+    const unit = hasMonths || all.length > MAX_BARS * 7 ? 'month' : all.length > MAX_BARS ? 'week' : 'day';
     // Weeks start on Monday.
     const bucketOf = (date: string) =>
         unit === 'day'
@@ -228,6 +322,46 @@ export function barLabel({ from, to }: UsageBar, unit: UsageBars['unit']): strin
     return dayFormat({ day: 'numeric', month: 'long' }).formatRange(Date.parse(from), Date.parse(to));
 }
 
+/** A bar or a period in few words: `27 Dec`, `17–23 Dec`, `Oct 2026`, with the year where it is not this one. */
+export function shortLabel({ from, to }: { from: string; to: string }, isMonths: boolean, now = Date.now()): string {
+    const isThisYear = from.slice(0, 4) === localDate(now).slice(0, 4);
+    return dayFormat({
+        month: 'short',
+        ...(!isMonths && { day: 'numeric' }),
+        ...((isMonths || !isThisYear) && { year: 'numeric' }),
+    }).formatRange(Date.parse(from), Date.parse(to));
+}
+
+/** The choices of the menu, in groups. */
+export function usagePresets(now = Date.now()): { id: string; label: string; choice: UsageChoice }[][] {
+    const today = localDate(now);
+    return [
+        [
+            { id: 'today', label: m.common_today(), choice: { period: 7, back: 0, picked: today } },
+            {
+                id: 'yesterday',
+                label: m.desktop_usage_yesterday(),
+                choice: { period: 7, back: 0, picked: addDays(today, -1) },
+            },
+        ],
+        [
+            { id: '7', label: m.desktop_usage_days({ count: 7 }), choice: { period: 7, back: 0 } },
+            { id: '30', label: m.desktop_usage_days({ count: 30 }), choice: { period: 30, back: 0 } },
+        ],
+        [
+            { id: 'month', label: m.desktop_usage_this_month(), choice: { period: 'month', back: 0 } },
+            { id: 'last-month', label: m.desktop_usage_last_month(), choice: { period: 'month', back: 1 } },
+        ],
+        [
+            { id: 'year', label: m.desktop_usage_year(), choice: { period: 'year', back: 0 } },
+            { id: 'all', label: m.desktop_usage_all_time(), choice: { period: 'all', back: 0 } },
+        ],
+    ];
+}
+
+export const isSameChoice = (a: UsageChoice, b: UsageChoice): boolean =>
+    a.period === b.period && a.back === b.back && a.picked === b.picked;
+
 export function fullDate(at: number): string {
     return dayFormat({ day: 'numeric', month: 'long', year: 'numeric' }).format(Date.parse(localDate(at)));
 }
@@ -276,7 +410,10 @@ export function rankModels(models: readonly UsageModel[], metric: UsageMetric): 
 }
 
 /** A Space of a device's journal, as the window knows it: `projectId` is the project in the window. */
-export interface UsageSpaceEntry extends UsageSpace {
+export interface UsageSpaceEntry extends UsageTotals {
+    projectId: string;
+    /** Absent once the Space was removed. */
+    name?: string;
     /** The same for the devices that share the Space, and only for them. */
     id: string;
     device: string;

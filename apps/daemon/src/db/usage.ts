@@ -1,9 +1,7 @@
-import { sumUsage, todayIn, USAGE_COUNTS } from '../domain/usage';
-import { invalid } from '../errors';
+import { USAGE_COUNTS } from '../domain/usage';
 
 import type { Database } from 'bun:sqlite';
-import type { UsageQuery, UsageStatistics, UsageTotals } from '@clowdy/protocol';
-import type { UsagePart } from '../domain/usage';
+import type { UsageCount, UsageStatistics, UsageTotals } from '@clowdy/protocol';
 
 /** The full months before the current one that are kept by day. */
 const MONTHS_BY_DAY = 3;
@@ -64,7 +62,7 @@ export function foldUsage(db: Database, now = Date.now()): void {
     }).immediate();
 }
 
-export type UsageRow = UsagePart & UsageTotals & { projectId: string };
+export type UsageRow = UsageCount & UsageTotals & { projectId: string };
 
 export function usageRows(db: Database): UsageRow[] {
     return db
@@ -85,23 +83,18 @@ export function usageSource(db: Database): Pick<UsageStatistics, 'sourceId' | 's
         .get()!;
 }
 
-/** The usage of this device by calendar day, month, model and Space. */
-export function usageStatistics(db: Database, { days, timeZone }: UsageQuery, now = Date.now()): UsageStatistics {
-    const today = todayIn(timeZone, now);
-    if (!today) throw invalid(`Unknown time zone: ${timeZone}`);
-    const { spaces, ...sums } = sumUsage(usageRows(db), { today, days }, ({ projectId }) => projectId);
-    const names = new Map(
-        db
-            .query<{ id: string; name: string }, []>('SELECT id, name FROM projects')
-            .all()
-            .map(({ id, name }) => [id, name])
-    );
+/** Everything this device counted, by calendar day or month, agent, model and Space. */
+export function usageStatistics(db: Database): UsageStatistics {
+    const counts = usageRows(db).map(row => {
+        const count: UsageStatistics['counts'][number] = row;
+        for (const key of USAGE_COUNTS) if (!count[key]) delete count[key];
+        return count;
+    });
+    const counted = new Set(counts.map(({ projectId }) => projectId));
+    const projects = db.query<{ id: string; name: string }, []>('SELECT id, name FROM projects').all();
     return {
         ...usageSource(db),
-        ...sums,
-        spaces: [...spaces].map(([projectId, total]) => {
-            const name = names.get(projectId);
-            return { projectId, ...(name !== undefined && { name }), ...total };
-        }),
+        counts,
+        spaceNames: Object.fromEntries(projects.flatMap(({ id, name }) => (counted.has(id) ? [[id, name]] : []))),
     };
 }

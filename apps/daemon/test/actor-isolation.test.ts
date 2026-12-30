@@ -417,7 +417,7 @@ describe('daemon actor isolation (Stage B1)', () => {
             '/v1/archive-retention',
             '/v1/archive-retention/preview?value=30',
             '/v1/database',
-            '/v1/usage',
+            '/v1/usage/counts',
         ])
             expect(await call('GET', path, bob), path).toMatchObject({ code: 'unauthorized' });
         expect(await call('POST', '/v1/database/compact', bob, {})).toMatchObject({ code: 'unauthorized' });

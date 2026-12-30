@@ -2,62 +2,86 @@ import { describe, expect, it } from 'vitest';
 
 import {
     combineUsage,
-    daysOf,
     formatMetric,
+    historyOf,
     modelTitle,
+    pickedBar,
+    rangeOf,
     rankModels,
     rankSpaces,
+    shortLabel,
+    stepUsage,
     sumUsage,
     usageBars,
     usageTicks,
 } from './usageView';
 
-import type { UsageStatistics } from '@clowdy/protocol';
-import type { UsagePeriod, UsageSpaceEntry } from './usageView';
+import type { UsageChoice, UsagePeriod, UsageSource, UsageSpaceEntry } from './usageView';
 
 const at = (date: string) => new Date(`${date}T12:00:00`).getTime();
-const day = (date: string, messages: number) => ({ date, ...sumUsage([{ messages }]) });
-const journal = (startedAt: string, days: UsageStatistics['days']): UsageStatistics => ({
-    sourceId: startedAt,
+const NOW = at('2026-12-30');
+const source = (startedAt: string, counts: Record<string, number>): UsageSource => ({
     startedAt: at(startedAt),
-    days,
-    months: [],
-    models: [],
-    spaces: [],
+    counts: Object.entries(counts).map(([period, messages]) => ({ period, messages })),
+});
+const barsOf = (sources: readonly UsageSource[], choice: UsageChoice) => {
+    const range = rangeOf(choice, NOW);
+    return usageBars(combineUsage(sources, range, NOW), range);
+};
+const now = (period: UsagePeriod): UsageChoice => ({ period, back: 0 });
+
+describe('rangeOf', () => {
+    it.each<[UsagePeriod, number, string | undefined, string]>([
+        [7, 0, '2026-12-24', '2026-12-30'],
+        [7, 1, '2026-12-17', '2026-12-23'],
+        [30, 0, '2026-12-01', '2026-12-30'],
+        ['month', 0, '2026-12-01', '2026-12-30'],
+        ['month', 1, '2026-11-01', '2026-11-30'],
+        ['month', 12, '2025-12-01', '2025-12-31'],
+        ['year', 0, '2026-01-01', '2026-12-30'],
+        ['year', 1, '2025-01-01', '2025-12-31'],
+        ['all', 0, undefined, '2026-12-30'],
+    ])('%s, %i back', (period, back, from, to) => {
+        expect(rangeOf({ period, back }, NOW)).toEqual({ ...(from && { from }), to });
+    });
 });
 
 describe('combineUsage', () => {
-    it('adds the same days and models of two devices', () => {
-        const model = {
-            engine: 'claude',
-            model: 'opus',
-            inputTokens: 10,
-            cacheInputTokens: 10,
-            cacheReadTokens: 5,
-            outputTokens: 1,
-            costUsd: 2,
-        };
-        const usage = combineUsage([
-            { ...journal('2026-12-20', [day('2026-12-21', 2)]), models: [model] },
-            { ...journal('2026-12-18', [day('2026-12-19', 1), day('2026-12-21', 3)]), models: [model] },
-        ]);
+    const range = { from: '2026-12-19', to: '2026-12-30' };
+
+    it('adds the same days and models of two devices, and leaves out what is before the range', () => {
+        const spent = { engine: 'claude', model: 'opus', inputTokens: 10, costUsd: 2 };
+        const mac = source('2026-12-20', { '2026-12-21': 2 });
+        const usage = combineUsage(
+            [
+                { ...mac, counts: [...mac.counts, { period: '2026-12-21', ...spent }] },
+                {
+                    startedAt: at('2026-12-18'),
+                    counts: [
+                        { period: '2026-12-18', messages: 100 },
+                        { period: '2026-12-21', messages: 3, ...spent },
+                    ],
+                },
+            ],
+            range,
+            NOW
+        );
 
         expect(usage.startedAt).toBe(at('2026-12-18'));
-        expect(usage.total.messages).toBe(6);
-        expect(usage.days.map(({ date, messages }) => [date, messages])).toEqual([
-            ['2026-12-19', 1],
-            ['2026-12-21', 5],
-        ]);
-        expect(usage.models).toMatchObject([{ inputTokens: 20, costUsd: 4 }]);
+        expect(usage.total).toMatchObject({ messages: 5, inputTokens: 20 });
+        expect(usage.days).toMatchObject([{ date: '2026-12-21', messages: 5 }]);
+        expect(usage.models.find(({ model }) => model)).toMatchObject({ inputTokens: 20, costUsd: 4 });
+    });
+
+    it('counts a day the window has not reached as today', () => {
+        const usage = combineUsage([source('2026-12-20', { '2026-12-30': 1, '2026-12-31': 2 })], range, NOW);
+        expect(usage.days).toMatchObject([{ date: '2026-12-30', messages: 3 }]);
     });
 });
 
 describe('usageBars', () => {
-    const now = at('2026-12-30');
-    const barsOf = (usage: UsageStatistics, period: UsagePeriod) => usageBars(combineUsage([usage]), period, now);
-
     it('keeps a bar for a quiet day of the period', () => {
-        const { unit, bars } = barsOf(journal('2026-11-01', [day('2026-12-28', 4)]), 7);
+        const { unit, bars } = barsOf([source('2026-11-01', { '2026-12-28': 4 })], now(7));
 
         expect(unit).toBe('day');
         expect(bars.map(({ from }) => from)).toEqual([
@@ -73,54 +97,59 @@ describe('usageBars', () => {
     });
 
     it('is as long as the period and empty when no device could be read', () => {
-        const nothing = combineUsage([]);
-
-        expect(nothing).toMatchObject({ startedAt: undefined, total: { messages: 0 } });
-        expect(usageBars(nothing, 7, now).bars).toHaveLength(7);
-        expect(usageBars(nothing, 'all', now).bars).toHaveLength(30);
+        expect(combineUsage([], rangeOf(now(7), NOW))).toMatchObject({ startedAt: undefined, total: { messages: 0 } });
+        expect(barsOf([], now(7)).bars).toHaveLength(7);
+        expect(barsOf([], now('all')).bars).toHaveLength(30);
     });
 
     it('has no bars for the time before anything was collected', () => {
-        expect(barsOf(journal('2026-12-28', []), 30).bars.map(({ from }) => from)).toEqual([
+        expect(barsOf([source('2026-12-28', {})], now(30)).bars.map(({ from }) => from)).toEqual([
             '2026-12-28',
             '2026-12-29',
             '2026-12-30',
         ]);
+        // A whole period before it is still drawn.
+        expect(barsOf([source('2026-12-28', {})], { period: 7, back: 1 }).bars).toHaveLength(7);
+    });
+
+    it('has a bar for today when the clock of the only device is ahead', () => {
+        expect(barsOf([source('2026-12-31', {})], now('all')).bars).toMatchObject([{ from: '2026-12-30' }]);
+    });
+
+    it('keeps the picked week when a device with an earlier start answers', () => {
+        const late = source('2026-10-15', {});
+        const choice = { ...now('all'), picked: '2026-10-15' };
+        expect(pickedBar(barsOf([late], choice).bars, choice)).toMatchObject({ from: '2026-10-15' });
+        expect(pickedBar(barsOf([late, source('2026-10-01', {})], choice).bars, choice)).toMatchObject({
+            from: '2026-10-12',
+            to: '2026-10-18',
+        });
     });
 
     it('counts by weeks from Monday, and by months once weeks are too many', () => {
-        const weeks = barsOf(journal('2026-10-01', [day('2026-12-21', 1), day('2026-12-27', 2)]), 'all');
+        const weeks = barsOf([source('2026-10-01', { '2026-12-21': 1, '2026-12-27': 2 })], now('all'));
 
         expect(weeks.unit).toBe('week');
         expect(weeks.bars.at(-1)).toMatchObject({ from: '2026-12-28', to: '2026-12-30', messages: 0 });
         expect(weeks.bars.at(-2)).toMatchObject({ from: '2026-12-21', to: '2026-12-27', messages: 3 });
 
-        const months = barsOf(journal('2025-01-10', [day('2026-12-01', 1), day('2026-12-29', 2)]), 'all');
+        const months = barsOf([source('2025-01-10', { '2026-12-01': 1, '2026-12-29': 2 })], now('all'));
 
         expect(months.unit).toBe('month');
         expect(months.bars).toHaveLength(24);
         expect(months.bars.at(-1)).toMatchObject({ from: '2026-12-01', messages: 3 });
     });
 
-    it('covers this month and the eleven before it in a year', () => {
-        expect(daysOf('year', now)).toBe(364);
-        expect(daysOf('year', at('2026-03-31'))).toBe(365);
-        expect(daysOf('all', now)).toBeUndefined();
-    });
-
     it('has a bar for each month once a device keeps older ones as a whole', () => {
-        const months = [
-            { month: '2026-07', ...sumUsage([{ messages: 5 }]) },
-            { month: '2026-08', ...sumUsage([{ messages: 6 }]) },
-        ];
-        const usage = combineUsage([
-            { ...journal('2026-07-20', [day('2026-09-02', 1), day('2026-12-30', 2)]), months },
-            // Another device has not folded its August yet.
-            journal('2026-08-01', [day('2026-08-01', 10), day('2026-08-31', 20)]),
-        ]);
-        const { unit, bars } = usageBars(usage, 'year', now);
+        const { unit, bars } = barsOf(
+            [
+                source('2026-07-20', { '2026-07': 5, '2026-08': 6, '2026-09-02': 1, '2026-12-30': 2 }),
+                // Another device has not folded its August yet.
+                source('2026-08-01', { '2026-08-01': 10, '2026-08-31': 20 }),
+            ],
+            now('year')
+        );
 
-        expect(usage.total.messages).toBe(44);
         expect(unit).toBe('month');
         expect(bars.map(({ from, messages }) => [from, messages])).toEqual([
             ['2026-07-01', 5],
@@ -130,6 +159,55 @@ describe('usageBars', () => {
             ['2026-11-01', 0],
             ['2026-12-01', 2],
         ]);
+    });
+});
+
+describe('stepUsage', () => {
+    const step = (sources: readonly UsageSource[], choice: UsageChoice, direction: -1 | 1) =>
+        stepUsage(choice, direction, historyOf(sources), of => barsOf(sources, of).bars, NOW);
+    const short = [source('2026-12-18', { '2026-12-18': 1 })];
+
+    it('goes by whole periods, from today to the first day that is known', () => {
+        expect(step(short, now(7), 1)).toBeUndefined();
+        expect(step(short, now(7), -1)).toEqual({ period: 7, back: 1 });
+        expect(step(short, { period: 7, back: 1 }, -1)).toBeUndefined();
+        expect(step(short, { period: 7, back: 1 }, 1)).toEqual(now(7));
+        expect(step(short, now('month'), -1)).toBeUndefined();
+        expect(step(short, now('all'), -1)).toBeUndefined();
+        expect(step([], now(7), -1)).toBeUndefined();
+    });
+
+    it('goes by bars while one is picked, and on into the period beside it', () => {
+        expect(step(short, { ...now(7), picked: '2026-12-30' }, 1)).toBeUndefined();
+        expect(step(short, { ...now(7), picked: '2026-12-30' }, -1)).toEqual({ ...now(7), picked: '2026-12-29' });
+        expect(step(short, { ...now(7), picked: '2026-12-24' }, -1)).toEqual({
+            period: 7,
+            back: 1,
+            picked: '2026-12-23',
+        });
+        expect(step(short, { period: 7, back: 1, picked: '2026-12-23' }, 1)).toEqual({
+            ...now(7),
+            picked: '2026-12-24',
+        });
+        expect(step(short, { period: 7, back: 1, picked: '2026-12-18' }, -1)).toBeUndefined();
+    });
+
+    it('does not cut days out of a month that is kept as a whole', () => {
+        const long = [source('2026-07-20', { '2026-08': 6, '2026-09-02': 1 })];
+
+        expect(step(long, { period: 30, back: 3 }, -1)).toBeUndefined();
+        expect(step(long, { period: 'month', back: 3 }, -1)).toEqual({ period: 'month', back: 4 });
+        expect(barsOf(long, { period: 'month', back: 4 })).toMatchObject({ unit: 'month', bars: [{ messages: 6 }] });
+    });
+});
+
+describe('labels', () => {
+    it('names the year only where it is needed', () => {
+        const label = (from: string, to: string, isMonths = false) => shortLabel({ from, to }, isMonths, NOW);
+        expect(label('2026-12-27', '2026-12-27')).toBe('27 Dec');
+        expect(label('2026-12-17', '2026-12-23')).toMatch(/^17\s?–\s?23 Dec$/);
+        expect(label('2025-12-27', '2025-12-27')).toBe('27 Dec 2025');
+        expect(label('2026-10-01', '2026-10-31', true)).toBe('Oct 2026');
     });
 });
 

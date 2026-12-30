@@ -1,7 +1,7 @@
 import { isUsageName, USAGE_SYNC_LIMITS } from '@clowdy/protocol';
 import { z } from 'zod';
 
-import { sumUsage, todayIn, USAGE_COUNTS } from '../domain/usage';
+import { USAGE_COUNTS } from '../domain/usage';
 import { databaseNumber } from './database';
 import { BackendError } from './errors';
 import { findActiveMachine } from './machines/access';
@@ -11,15 +11,14 @@ import type {
     AccountUsageSource,
     BackendPrincipal,
     UsagePeriodRecords,
-    UsageQuery,
     UsageRecord,
 } from '@clowdy/protocol';
 import type { BackendTransaction } from './database';
 import type { BackendStore } from './store';
 
 const SCOPE = 'usage-sync';
-/** All periods of all devices of an account. A device has about 100 KB after a year. */
-const MAX_ACCOUNT_BYTES = 16 * 1024 * 1024;
+/** All periods of all devices of an account. A device has about 100 KB after a year. One answer has them all, and the desktop app takes 8 MB. */
+const MAX_ACCOUNT_BYTES = 6 * 1024 * 1024;
 
 const count = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).optional();
 const name = z.string().refine(isUsageName).optional();
@@ -134,12 +133,9 @@ export async function writeUsageSource(
 export async function readAccountUsage(
     tx: BackendTransaction,
     store: BackendStore,
-    actor: BackendPrincipal,
-    { days, timeZone }: UsageQuery
+    actor: BackendPrincipal
 ): Promise<AccountUsage> {
     const userId = personOf(store, actor);
-    const today = todayIn(timeZone);
-    if (!today) throw new BackendError('invalid', 'The time zone is not known');
     const sync = await isSynced(tx, userId);
     const sources = await tx.all<{ sourceId: string; machineId: string; startedAt: number }>(
         'SELECT "sourceId", "machineId", "startedAt" FROM usage_sources WHERE "userId"=$1 ORDER BY "sourceId"',
@@ -154,21 +150,18 @@ export async function readAccountUsage(
     return {
         sync,
         sources: sources.map(({ sourceId, machineId, startedAt }) => {
-            const parts = rows
+            const counts = rows
                 .filter(row => row.sourceId === sourceId)
                 .flatMap(({ period, value }) =>
                     (JSON.parse(value) as UsageRecord[]).map(record => ({ ...record, period }))
                 );
-            const { spaces, ...sums } = sumUsage(parts, { today, days }, ({ spaceId }) => spaceId ?? '');
+            const spaceIds = new Set(counts.map(({ spaceId }) => spaceId));
             return {
                 sourceId,
                 machineId,
                 startedAt: databaseNumber(startedAt),
-                ...sums,
-                spaces: [...spaces].map(([spaceId, total]) => {
-                    const known = names.get(spaceId);
-                    return { ...(spaceId && { spaceId }), ...(known !== undefined && { name: known }), ...total };
-                }),
+                counts,
+                spaceNames: Object.fromEntries([...names].filter(([id]) => spaceIds.has(id))),
             };
         }),
     };
