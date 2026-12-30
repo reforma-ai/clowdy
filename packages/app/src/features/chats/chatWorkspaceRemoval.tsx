@@ -1,14 +1,18 @@
-import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
+import { Alert, AlertAction, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Box } from '@clowdy/components/Box';
+import { Button } from '@clowdy/components/Button';
+import { useModalContext } from '@clowdy/components/Modal';
 import { Show } from '@clowdy/components/Show';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
+import { observer } from 'mobx-react-lite';
 import { createElement, type ReactElement, useEffect, useRef, useState } from 'react';
 
 import { displayError } from '../../shared/i18nDaemon';
+import { branchMergeOptions, openBranchMergeDialog } from '../changes/BranchMergeDialog';
 import { gitAutoSyncOf } from '../changes/gitAutoSync';
 import { gitFactsOf } from '../changes/gitFacts';
 import { refreshFolderGit } from '../openWith';
@@ -178,7 +182,60 @@ export interface ChatWorktreeRemovalMessageProps {
     text: string;
     choice: ChatWorkspaceRemovalChoice;
     project?: ProjectState;
+    offerMerge?: boolean;
 }
+
+const MergeBeforeArchive = observer(function MergeBeforeArchive({
+    root,
+    chat,
+    workspace,
+    branch,
+}: {
+    root: RootStore;
+    chat: Pick<Chat, 'id' | 'projectId'>;
+    workspace: NonNullable<Chat['workspace']>;
+    branch: string;
+}) {
+    const { modal } = useModalContext();
+    const transport = root.transportFor({ projectId: chat.projectId, chatId: chat.id });
+    const store = gitFactsOf(transport);
+    const facts = store.of({ projectId: chat.projectId, folderId: workspace.folderId, workspaceId: workspace.id });
+
+    useEffect(() => {
+        const release = store.observeStatus(facts.key);
+        void store.refreshStatus(facts.key);
+        return release;
+    }, [store, facts]);
+
+    const options = branchMergeOptions(facts, transport);
+    const base = facts.base;
+    if (facts.status.stale || options?.current !== branch || base?.state !== 'ready' || base.ahead === 0) return null;
+
+    return (
+        <Alert color="warning">
+            <AlertIcon>
+                <AttentionCircle />
+            </AlertIcon>
+            <AlertDescription>
+                {m.desktop_git_stage_ahead({ count: base.ahead, base: baseDisplayName(base.name) })}
+            </AlertDescription>
+            <AlertAction>
+                <Button
+                    size="sm"
+                    variant="ghost"
+                    isDisabled={!modal.dismissable || facts.switching}
+                    onPress={async () => {
+                        if (modal.isClosing || !modal.dismissable) return;
+                        await modal.close();
+                        openBranchMergeDialog({ ...options, direction: 'into' });
+                    }}
+                >
+                    {m.desktop_git_merge_into_branch()}
+                </Button>
+            </AlertAction>
+        </Alert>
+    );
+});
 
 /**
  * Confirmation body for deleting or archiving a chat with adaptive worktree removal controls:
@@ -186,7 +243,14 @@ export interface ChatWorktreeRemovalMessageProps {
  * - Obstacles (dirty, unmerged/unpushed, open PR, base branch, stranded HEAD): two switches, OFF by default, with dynamic warning Alerts.
  * - Blocked (or failed check): locked full-opacity Switch with handle lock icon and hover tooltip.
  */
-export function ChatWorktreeRemovalMessage({ root, chat, text, choice, project }: ChatWorktreeRemovalMessageProps) {
+export function ChatWorktreeRemovalMessage({
+    root,
+    chat,
+    text,
+    choice,
+    project,
+    offerMerge,
+}: ChatWorktreeRemovalMessageProps) {
     const asked = isLastActiveChatInManagedWorktree(root, chat, project);
     const [inspection, setInspection] = useState<InspectionState>(() =>
         asked ? { kind: 'loading' } : { kind: 'idle' }
@@ -314,6 +378,15 @@ export function ChatWorktreeRemovalMessage({ root, chat, text, choice, project }
             <Text variant="md" color="secondary">
                 {text}
             </Text>
+
+            {offerMerge &&
+                hasObstacles &&
+                !answer?.missing &&
+                answer?.branchIntegrated === false &&
+                answer.branch &&
+                chat.workspace && (
+                    <MergeBeforeArchive root={root} chat={chat} workspace={chat.workspace} branch={answer.branch} />
+                )}
 
             <Show when={inspection.kind === 'loading'}>
                 <Switch size="sm" isPending isSelected={false}>

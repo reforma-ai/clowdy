@@ -1,9 +1,10 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import { openConfirmModal } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 import { Archive } from '@clowdy/icons/14';
-import { act, type ReactNode } from 'react';
-import { createRoot, type Root } from 'react-dom/client';
+import { act } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import {
@@ -23,7 +24,10 @@ import type { KeyValueStorage } from '../../stores/storage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
+vi.mock('@clowdy/components/modals', async importOriginal => ({
+    ...(await importOriginal<typeof import('@clowdy/components/modals')>()),
+    openConfirmModal: vi.fn(),
+}));
 // The refusal of the daemon is a toast, which has no host here.
 vi.mock('@clowdy/components/Toast', () => ({
     toast: {
@@ -371,31 +375,27 @@ describe('unarchiveChat', () => {
 });
 
 describe('archiveChat with a managed worktree', () => {
-    let container: HTMLDivElement;
-    let view: Root;
-
     const settle = () =>
         act(async () => {
             await new Promise(resolve => setTimeout(resolve, 0));
         });
-    async function show(message: ReactNode) {
-        await act(async () => view.render(message));
-        await settle();
-    }
+    const dialog = () => Modal.visible.at(-1)!.overlay;
 
-    beforeEach(() => {
-        vi.mocked(openConfirmModal).mockClear();
+    beforeEach(async () => {
+        const modals = await vi.importActual<typeof import('@clowdy/components/modals')>('@clowdy/components/modals');
+        vi.mocked(openConfirmModal).mockImplementation((options, modalOptions) =>
+            modals.openConfirmModal(options, { ...modalOptions, animate: false })
+        );
         vi.mocked(toast.success).mockClear();
         vi.mocked(toast.warning).mockClear();
         vi.mocked(toast.show).mockClear();
-        container = document.createElement('div');
-        document.body.append(container);
-        view = createRoot(container);
     });
 
     afterEach(async () => {
-        await act(async () => view.unmount());
-        container.remove();
+        await act(async () => {
+            for (const modal of Modal.opened.reverse()) modal.close(false);
+        });
+        vi.mocked(openConfirmModal).mockReset();
     });
 
     it('opens the Archive modal for the last active chat in a ready Clowdy worktree and removes the worktree when confirmed', async () => {
@@ -420,9 +420,9 @@ describe('archiveChat with a managed worktree', () => {
             errorIn: 'dialog',
         });
 
-        await show(modalOptions.message);
+        await settle();
         // The fixture worktree has uncommitted changes and unmerged commits, so both switches start OFF.
-        const inputs = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+        const inputs = [...dialog().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
         expect(inputs).toHaveLength(2);
         expect(inputs[0]!.checked).toBe(false);
         expect(inputs[1]!.checked).toBe(false);
@@ -445,6 +445,34 @@ describe('archiveChat with a managed worktree', () => {
         });
         expect(toast.success).toHaveBeenCalledWith({ message: 'Archived chat and removed worktree' });
         expect(ui().chatId).not.toBe(chat.id);
+    });
+
+    it('opens the destination branch picker without archiving the chat or removing its worktree', async () => {
+        store.dispose();
+        const data = withFixtureWorkspace(createFixtureData());
+        const transport = new FixtureTransport({ data });
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        ui().openChat(chat.id);
+        const promise = archiveChat(store, ui(), chat, true);
+        await settle();
+
+        const merge = [...dialog().querySelectorAll<HTMLButtonElement>('button')].find(
+            button => button.textContent === m.desktop_git_merge_into_branch()
+        )!;
+        await act(async () => merge.click());
+        await settle();
+
+        await expect(promise).resolves.toBe(false);
+        expect({
+            openChat: ui().chatId,
+            archived: isArchived(chat.id),
+            worktree: project().chats.get(chat.id)?.workspace,
+            destinationPicker:
+                dialog().querySelector(`button[aria-label="${m.desktop_workspace_destination_branch()}"]`) !== null,
+        }).toEqual({ openChat: chat.id, archived: false, worktree: chat.workspace, destinationPicker: true });
     });
 
     it('archives with Undo when the user turns worktree removal OFF in the Archive modal', async () => {
@@ -470,9 +498,9 @@ describe('archiveChat with a managed worktree', () => {
 
         const promise = archiveChat(store, ui(), chat, false);
         const modalOptions = vi.mocked(openConfirmModal).mock.calls[0]![0];
-        await show(modalOptions.message);
+        await settle();
 
-        const toggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        const toggle = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
         await act(async () => toggle.click());
         expect(toggle.checked).toBe(false);
 

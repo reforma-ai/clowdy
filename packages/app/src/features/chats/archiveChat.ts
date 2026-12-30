@@ -171,6 +171,7 @@ export async function archiveChat(
                         text: archiveMessage(threadCount),
                         choice,
                         project,
+                        offerMerge: true,
                     }),
                     confirmLabel: m.desktop_settings_chat_archive_action(),
                     errorIn: 'dialog',
