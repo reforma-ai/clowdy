@@ -108,9 +108,9 @@ describe('settingsSearchIndex', () => {
         const awake = searchSettings('awake', allPages, [], { cloudOnly: true });
         expect(awake.some(item => item.id === 'machines.sleep-mode')).toBe(true);
 
-        const workPlace = searchSettings('only this computer', allPages, [], { hasWorkPlace: true });
+        const workPlace = searchSettings('devices in this app', allPages, [], { hasWorkPlace: true });
         expect(workPlace.some(item => item.id === 'machines.work-place')).toBe(true);
-        const noWorkPlace = searchSettings('only this computer', allPages, [], { hasWorkPlace: false });
+        const noWorkPlace = searchSettings('devices in this app', allPages, [], { hasWorkPlace: false });
         expect(noWorkPlace.some(item => item.id === 'machines.work-place')).toBe(false);
     });
 

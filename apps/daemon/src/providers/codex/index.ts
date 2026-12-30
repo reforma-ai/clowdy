@@ -106,6 +106,17 @@ export const codex: Provider = {
             },
             commitMessageSetting('Codex'),
         ],
+        // Codex compacts at 90% of its window at the latest, and its default window (272K on most models) is smaller than most limits, so the window is set to fit the limit.
+        // Codex caps it at the model's maximum. 0.180.0 reported a usable window of 475,000 (95% of 500,000) for a limit of 450,000 (2026-12-29).
+        contextLimit: {
+            default: 'auto',
+            effect: tokens => ({
+                providerData: {
+                    model_context_window: Math.ceil(tokens / 0.9),
+                    model_auto_compact_token_limit: tokens,
+                },
+            }),
+        },
         login: 'codex login',
     },
     ...codexAccount,

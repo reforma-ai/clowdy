@@ -19,12 +19,15 @@ export type FormFieldSize = 'xs' | 'sm' | 'md' | 'lg';
 export type FormFieldLayout = 'horizontal' | 'vertical';
 export type FormFieldLabelPlacement = 'start' | 'top' | 'bottom';
 export type FormFieldLabelAlign = 'start' | 'center' | 'end';
+export type FormFieldDescriptionPlacement = 'top' | 'bottom';
 
 export interface FormFieldProps {
     size?: FormFieldSize;
     layout?: FormFieldLayout;
     labelPlacement?: FormFieldLabelPlacement;
     labelAlign?: FormFieldLabelAlign;
+    /** `bottom` puts the description under the control of a field labelled at the top: for a hint on the value chosen in it. */
+    descriptionPlacement?: FormFieldDescriptionPlacement;
     isDisabled?: boolean;
     isInvalid?: boolean;
     className?: string;
@@ -176,6 +179,7 @@ function FormFieldRoot({
     layout = 'horizontal',
     labelPlacement,
     labelAlign = 'start',
+    descriptionPlacement = 'top',
     isDisabled,
     isInvalid,
     className,
@@ -187,7 +191,9 @@ function FormFieldRoot({
     const errorId = useId();
     const placement = labelPlacementFor(layout, labelPlacement);
     const { label, description, error, control } = splitSlots(children);
-    const packCopy = Boolean(description) && placement !== 'bottom';
+    const descriptionBelow =
+        Boolean(description) && placement === 'top' && descriptionPlacement === 'bottom' && control.length > 0;
+    const packCopy = Boolean(description) && placement !== 'bottom' && !descriptionBelow;
     const describedBy =
         [description ? descriptionId : null, error ? errorId : null].filter(Boolean).join(' ') || undefined;
     const fieldProps = {
@@ -225,6 +231,7 @@ function FormFieldRoot({
                     data-label-align={labelAlign}
                     data-has-control={control.length > 0 || error ? '' : undefined}
                     data-has-description={description ? '' : undefined}
+                    data-description-below={descriptionBelow ? '' : undefined}
                     data-has-error={error ? '' : undefined}
                     data-disabled={isDisabled || undefined}
                     data-invalid={isInvalid || undefined}

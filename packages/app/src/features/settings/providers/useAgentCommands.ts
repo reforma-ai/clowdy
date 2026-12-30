@@ -7,6 +7,7 @@ import { useRootStore } from '../../../stores';
 import { daemonAgentsState, daemonCommand, daemonRefreshAgents, useTargetTransport } from '../../../stores/daemonScope';
 import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 
+import type { ContextLimit } from '@clowdy/protocol';
 import type { CommandInput, Transport } from '../../../daemon/transport';
 import type { RootStore } from '../../../stores';
 
@@ -94,6 +95,8 @@ export function useAgentCommands(agentId: string) {
         setEnabled: (enabled: boolean) => send('enabled', { type: 'agent.update', id: agentId, enabled }),
         setSetting: (settingId: string, value: boolean) =>
             send(`setting:${settingId}`, { type: 'agent.update', id: agentId, settings: { [settingId]: value } }),
+        setContextLimit: (contextLimit: ContextLimit) =>
+            send('contextLimit', { type: 'agent.update', id: agentId, contextLimit }),
         /** `null` goes back to looking for the program. */
         setPath: (path: string | null) => send('path', { type: 'agent.update', id: agentId, path }),
         /** Replaces the variables saved for the agent. */

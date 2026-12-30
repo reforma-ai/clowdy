@@ -23,14 +23,18 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         'Holds the kind of its connection, and asks to update another device that refuses a new request.',
     ],
     'daemon/registry.ts': [
-        17,
-        'Keeps the connections: this computer is the one that needs no account and is never removed.',
+        19,
+        'Keeps the connections: this computer is the one that needs no account and is never removed, also when an account signs out.',
     ],
     'daemon/transport.ts': [2, 'Declares the fields.'],
     'daemon/usePlaceTransport.ts': [1, 'Outside a place, the default device.'],
     'features/agents/AgentList.tsx': [
         4,
         'This computer keeps its unlabelled sidebar group and stays visible while other devices are paused.',
+    ],
+    'features/agents/DeviceMenu.tsx': [
+        8,
+        'This computer has settings pages of its own, and pausing the other devices leaves it on.',
     ],
     'features/agents/DraftChat.tsx': [1, 'The device select is hidden when this computer is the only choice.'],
     'features/agents/DraftMachineSelect.tsx': [
@@ -98,7 +102,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
         'Only this computer gives its own choices to an account that has none, its branch prefix has a store of its own, and the desktop app updates it.',
     ],
     'stores/RootStore.ts': [
-        100,
+        104,
         'Starts, reads, moves and closes the session of this computer, keeps it from opening a second time through its account, and gives the default device where nothing was chosen.',
     ],
     'stores/UiStore.ts': [

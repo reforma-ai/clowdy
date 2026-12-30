@@ -39,6 +39,17 @@ export function isImageGenerateCommand(name: string, input: unknown): boolean {
     );
 }
 
+/** True when a shell tool call runs `clowdy chat share-image` (excluding `--help`), whose own `chat_share_image` preview renders in the stream. */
+export function isShareImageCommand(name: string, input: unknown): boolean {
+    const command = clowdyCommand(name, input);
+    return (
+        command?.group === 'chat' &&
+        command.operation === 'share-image' &&
+        !command.args.includes('--help') &&
+        !command.args.includes('-h')
+    );
+}
+
 /** The body of the one quoted heredoc a command string ends with (`<<'EOF'` … `EOF`), as the command read it. */
 function heredocOf(command: string | readonly string[] | undefined): string | undefined {
     if (typeof command !== 'string' || !command.includes('\n')) return undefined;

@@ -33,6 +33,13 @@
     gap: var(--spacing-sm);
 }
 
+/* The email of a person and what they may do, one under the other. */
+.details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+}
+
 .invitations {
     container-type: inline-size;
 }
@@ -70,18 +77,9 @@
     gap: var(--spacing-md);
 }
 
-.removal {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-md) var(--spacing-xl);
-    padding-top: var(--spacing-xl);
-    border-top: 1px solid var(--color-secondary-muted-border);
-}
-
-.removalText {
-    flex: 1 1 12rem;
+/* Removal stands at the start of the dialog's bottom row, away from the primary action. */
+.remove {
+    margin-inline-end: auto;
 }
 
 .state {
@@ -103,6 +101,11 @@
     & > [role='row'] + [role='row'] {
         border-top: 1px solid var(--color-secondary-muted-border);
     }
+}
+
+/* A long address or command ends in an ellipsis: an inline box would run past the card. */
+.address {
+    display: block;
 }
 
 .deviceMetadata,

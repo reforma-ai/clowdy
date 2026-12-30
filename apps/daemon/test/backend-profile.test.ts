@@ -62,8 +62,8 @@ async function fixture() {
     return { store, local, request, requestV1, login, loginSession };
 }
 
-test('profile requires proof and CSRF, persists own name and avatar, and never shares email', async () => {
-    const { store, local, request, login } = await await fixture();
+test('profile requires proof and CSRF, persists own name and avatar, and shows email to administrators only', async () => {
+    const { store, local, request, requestV1, login, loginSession } = await fixture();
     const headers = await login(local.user.id, 'profile');
     expect((await request('/auth/profile', {})).status).toBe(401);
     expect((await request('/auth/profile', headers)).status).toBe(200);
@@ -87,10 +87,23 @@ test('profile requires proof and CSRF, persists own name and avatar, and never s
     expect(directory.account.avatar.kind).toBe('gravatar');
     const members = await (await request(`/auth/members?teamId=${local.team.id}`, headers)).json();
     expect(members.users[0].avatar.kind).toBe('gravatar');
-    expect(JSON.stringify(members)).not.toContain('profile@example.test');
+    expect(members.users[0].email).toBe('profile@example.test');
     const outsider = await store.db.write(tx => store.createUser(tx, local.admin.principal, 'Outside'));
-    const outsiderHeaders = await login(outsider.user.id, 'outside');
+    const { headers: outsiderHeaders, apiToken } = await loginSession(outsider.user.id, 'outside');
     expect((await request(`/auth/members?teamId=${local.team.id}`, outsiderHeaders)).status).toBe(403);
+    // A plain member reads the names of the people they work with, never their emails.
+    await store.db.write(tx =>
+        store.setMembership(tx, local.admin.principal, local.team.id, outsider.user.id, 'member')
+    );
+    await store.db.write(tx => store.createSpace(tx, local.client.principal, local.team.id, 'Shared Space'));
+    const bearer = { authorization: `Bearer ${apiToken}` };
+    expect((await request(`/auth/members?teamId=${local.team.id}`, outsiderHeaders)).status).toBe(403);
+    expect((await requestV1(`/v1/members?teamId=${local.team.id}`, bearer)).status).toBe(403);
+    const people = await requestV1(`/v1/users?teamId=${local.team.id}`, bearer);
+    expect(people.status).toBe(200);
+    const listed = JSON.stringify(await people.json());
+    expect(listed).toContain('Changed');
+    expect(listed).not.toContain('profile@example.test');
     expect(
         (
             await request('/auth/profile', headers, {

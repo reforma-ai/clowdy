@@ -41,6 +41,8 @@ export function actionResultText(tool: string, result: unknown): string | undefi
                 return `[clowdy] Commit created locally; auto-push failed: ${value.error}`;
             }
             return '';
+        case 'git_pr_create':
+            return typeof value.url === 'string' ? value.url : undefined;
         default:
             return undefined;
     }

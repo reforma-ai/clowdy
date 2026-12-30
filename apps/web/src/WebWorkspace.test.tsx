@@ -138,7 +138,7 @@ it('deep-links /o/:shortId/people straight into Settings > People inside Shell',
         }
         if (path.startsWith('/auth/members')) {
             return Response.json({
-                users: [{ id: 'usr_1', name: 'Ada', disabled: false }],
+                users: [{ id: 'usr_1', name: 'Ada', email: 'ada@example.test', disabled: false }],
                 memberships: [{ userId: 'usr_1', role: 'admin', spaceAccess: 'all', spaceIds: [] }],
             });
         }
@@ -171,6 +171,7 @@ it('deep-links /o/:shortId/people straight into Settings > People inside Shell',
     expect(window.location.pathname).toBe('/o/abc123/people');
     expect(document.body.textContent).toContain('People');
     expect(document.body.textContent).toContain('Ada');
+    expect(document.body.textContent).toContain('ada@example.test');
 }, 15_000);
 
 it('opens Settings > Account under StrictMode at /account and redirects URL to /organizations', async () => {

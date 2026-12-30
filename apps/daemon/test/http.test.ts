@@ -185,6 +185,7 @@ describe('auth', () => {
             DROP TABLE chat_pull_requests;
             DROP TABLE chat_outputs;
             DROP TABLE chat_image_outputs;
+            DROP TABLE tool_image_sources;
             DROP TABLE chat_ci_runs;
             DROP TABLE activity_events;
             DROP TABLE activity_collection;
@@ -195,6 +196,7 @@ describe('auth', () => {
             DROP TABLE project_ui_order;
             DROP TABLE agent_models_cache;
             DROP TABLE project_worktree_names;
+            DROP TABLE member_profiles;
             PRAGMA user_version = 59
         `);
         db.close();

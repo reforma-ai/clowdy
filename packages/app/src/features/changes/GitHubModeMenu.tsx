@@ -8,7 +8,10 @@ import type { GitHubAccessController } from '../../shared/GitHubRepositoryAccess
 
 /** The repository access modes stay in the same submenu as the actions that use them. */
 export function GitHubModeMenu({ controller, disabled }: { controller: GitHubAccessController; disabled: boolean }) {
-    const { access, loading, error, switching, switchMode } = controller;
+    const { access, loading, error, restricted, switching, switchMode } = controller;
+
+    if (restricted) return null;
+
     const repository = access && 'owner' in access ? access : undefined;
     const mode = switching ?? repository?.mode;
     const locked = disabled || !repository;

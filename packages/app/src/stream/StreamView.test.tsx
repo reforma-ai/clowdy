@@ -2340,6 +2340,38 @@ describe('StreamView', () => {
                 vi.restoreAllMocks();
             }
         });
+
+        it('hides afterBlocks while an open question is shown and restores them once answered', async () => {
+            const asked = item(0, { kind: 'user', text: 'Check the release' });
+            const open = item(1, {
+                kind: 'question',
+                questionId: 'q-after',
+                title: 'Which author should commits use?',
+                options: [{ id: 'a', label: 'Member account' }],
+            });
+            const answered = item(1, {
+                kind: 'question',
+                questionId: 'q-after',
+                title: 'Which author should commits use?',
+                options: [{ id: 'a', label: 'Member account' }],
+                answer: 'Member account',
+            });
+            const after = <div data-testid="after-card">CI passed</div>;
+
+            await act(async () =>
+                root.render(
+                    <StreamView items={[asked, open]} active questionOpen onAnswer={vi.fn()} afterBlocks={after} />
+                )
+            );
+            expect(container.querySelector('[data-testid="after-card"]')).toBeNull();
+
+            // Even without `questionOpen` (e.g. a read-only view), an open question panel owns the bottom of the stream.
+            await act(async () => root.render(<StreamView items={[asked, open]} afterBlocks={after} />));
+            expect(container.querySelector('[data-testid="after-card"]')).toBeNull();
+
+            await act(async () => root.render(<StreamView items={[asked, answered]} afterBlocks={after} />));
+            expect(container.querySelector('[data-testid="after-card"]')).not.toBeNull();
+        });
     });
 });
 

@@ -289,6 +289,8 @@ interface OperationInput<Name extends string = string> {
     readonly required?: readonly string[];
     readonly validateQuery?: (params: ReadonlyMap<string, string>) => boolean;
     readonly ownerOnly?: boolean;
+    /** The contract revision (`WORKSPACE_CONTRACT_REVISION`) that opened the operation to members: the worker of an older device takes it from its owner alone. */
+    readonly memberSince?: number;
     /** Requires a server-issued Desktop client credential (excludes `bs:` web browser sessions). */
     readonly desktopOnly?: boolean;
     readonly body?: BackendWorkspaceBody;
@@ -309,6 +311,7 @@ export interface BackendWorkspaceOperationSpec<Name extends string = BackendWork
     readonly required: readonly string[];
     readonly validateQuery?: (params: ReadonlyMap<string, string>) => boolean;
     readonly ownerOnly: boolean;
+    readonly memberSince: number;
     readonly desktopOnly: boolean;
     readonly body: BackendWorkspaceBody;
     readonly maxBodyBytes: number;
@@ -338,6 +341,7 @@ function defineOp<const Name extends string>(input: OperationInput<Name>): Backe
         required: input.required ?? [],
         ...(input.validateQuery && { validateQuery: input.validateQuery }),
         ownerOnly: input.ownerOnly === true,
+        memberSince: input.memberSince ?? 0,
         desktopOnly: input.desktopOnly === true,
         body,
         maxBodyBytes,
@@ -924,7 +928,58 @@ const OPERATION_SPECS = [
         path: `${P}/chats/${ID_TEXT}/ci`,
     }),
 
-    // --- Owner-only GitHub/remote Git operations (blocked for granted members at both tunnel endpoints) ---
+    // --- Remote Git operations of a place, open to a member: the daemon judges the place and what the device can do ---
+    defineOp({
+        operation: 'git-sync',
+        method: 'POST',
+        transport: 'sse',
+        path: `${P}/git/sync`,
+        memberSince: 6,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-remote',
+        method: 'POST',
+        path: `${P}/git/(?:fetch|pull|push|update|abort|merge)`,
+        memberSince: 6,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-pull-request-create',
+        method: 'POST',
+        path: `${P}/git/pull-request/create`,
+        memberSince: 6,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-pull-request-ci-rerun',
+        method: 'POST',
+        path: `${P}/git/pull-request-ci/rerun`,
+        memberSince: 6,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'chat-ci-rerun',
+        method: 'POST',
+        path: `${P}/chats/${ID_TEXT}/ci/rerun`,
+        memberSince: 6,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+    defineOp({
+        operation: 'git-message',
+        method: 'POST',
+        path: `${P}/git/message`,
+        memberSince: 6,
+        deadlineMs: GIT_WRITE_DEADLINE_MS,
+        bodySchema: jsonRecord$,
+    }),
+
+    // --- Owner-only GitHub and GitLab access, publishing and cloning (blocked for granted members at both tunnel endpoints) ---
     defineOp({
         operation: 'git-github-access-get',
         method: 'GET',
@@ -962,55 +1017,6 @@ const OPERATION_SPECS = [
         operation: 'git-publish',
         method: 'POST',
         path: `${P}/git/publish`,
-        ownerOnly: true,
-        deadlineMs: GIT_WRITE_DEADLINE_MS,
-        bodySchema: jsonRecord$,
-    }),
-    defineOp({
-        operation: 'git-sync',
-        method: 'POST',
-        transport: 'sse',
-        path: `${P}/git/sync`,
-        ownerOnly: true,
-        deadlineMs: GIT_WRITE_DEADLINE_MS,
-        bodySchema: jsonRecord$,
-    }),
-    defineOp({
-        operation: 'git-remote',
-        method: 'POST',
-        path: `${P}/git/(?:fetch|pull|push|update|abort|merge)`,
-        ownerOnly: true,
-        deadlineMs: GIT_WRITE_DEADLINE_MS,
-        bodySchema: jsonRecord$,
-    }),
-    defineOp({
-        operation: 'git-pull-request-create',
-        method: 'POST',
-        path: `${P}/git/pull-request/create`,
-        ownerOnly: true,
-        deadlineMs: GIT_WRITE_DEADLINE_MS,
-        bodySchema: jsonRecord$,
-    }),
-    defineOp({
-        operation: 'git-pull-request-ci-rerun',
-        method: 'POST',
-        path: `${P}/git/pull-request-ci/rerun`,
-        ownerOnly: true,
-        deadlineMs: GIT_WRITE_DEADLINE_MS,
-        bodySchema: jsonRecord$,
-    }),
-    defineOp({
-        operation: 'chat-ci-rerun',
-        method: 'POST',
-        path: `${P}/chats/${ID_TEXT}/ci/rerun`,
-        ownerOnly: true,
-        deadlineMs: GIT_WRITE_DEADLINE_MS,
-        bodySchema: jsonRecord$,
-    }),
-    defineOp({
-        operation: 'git-message',
-        method: 'POST',
-        path: `${P}/git/message`,
         ownerOnly: true,
         deadlineMs: GIT_WRITE_DEADLINE_MS,
         bodySchema: jsonRecord$,
@@ -1288,7 +1294,7 @@ const OPERATION_SPECS = [
         deadlineMs: COMMAND_DEADLINE_MS,
         bodySchema: z.strictObject({}),
     }),
-    defineOp({ operation: 'git-auto-sync-get', method: 'GET', path: '/v1/git-auto-sync', ownerOnly: true }),
+    defineOp({ operation: 'git-auto-sync-get', method: 'GET', path: '/v1/git-auto-sync', memberSince: 6 }),
     defineOp({
         operation: 'git-auto-sync-set',
         method: 'POST',
@@ -1336,7 +1342,7 @@ const OPERATION_SPECS = [
         operation: 'pull-request-attribution-get',
         method: 'GET',
         path: '/v1/pull-request-attribution',
-        ownerOnly: true,
+        memberSince: 6,
     }),
     defineOp({
         operation: 'pull-request-attribution-set',
@@ -1615,6 +1621,12 @@ export function classifyBackendWorkspaceRoute(
         target,
         ...(spec.ownerOnly && { ownerOnly: true }),
     };
+}
+
+/** The contract revision a device needs to take this request from a member; `0` when every device does, or none. */
+export function memberRequestRevision(method: string, target: string): number {
+    const route = classifyBackendWorkspaceHttpRoute(method, target);
+    return route ? getBackendWorkspaceOperation(route.operation).memberSince : 0;
 }
 
 /** Classifies an HTTP or SSE request against the Operation Registry without duplicating transport fallback logic. */

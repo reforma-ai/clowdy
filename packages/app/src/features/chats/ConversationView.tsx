@@ -4,7 +4,6 @@ import { ContentColumn } from '@clowdy/components/ContentColumn';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
-import { shownRunStatus } from '@clowdy/protocol';
 import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
 import { i18nDaemon } from '../../shared/i18nDaemon';
@@ -18,7 +17,7 @@ import {
     type StreamViewProps,
 } from '../../stream';
 import styles from './ConversationView.module.css';
-import { isRunActive, liveLine } from './chatRun';
+import { chatRunStatus, isRunActive, liveLine } from './chatRun';
 import { perform } from './commands';
 import { ConversationPromptJumpContext } from './conversationPromptJump';
 import { WorkProgressBanner } from './WorkProgressBanner';
@@ -159,7 +158,7 @@ export function ConversationView({
     const streamItems = stream?.items ?? NO_ITEMS;
     const hasItems = streamItems.length > 0;
     const items = useMemo(() => (leading ? [leading, ...streamItems] : streamItems), [leading, streamItems]);
-    const shown = run && shownRunStatus(run);
+    const shown = run && chatRunStatus(run);
     const workPlan =
         showWorkProgress && ownAnswer === undefined && run?.workPlan?.steps.length ? run.workPlan : undefined;
     // The daemon's usage-limit reason carries the reset time; other queue and retry reasons remain ordinary live lines.

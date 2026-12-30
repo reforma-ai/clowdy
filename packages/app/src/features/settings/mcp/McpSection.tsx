@@ -13,7 +13,6 @@ import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
-import { OrganizationIcon } from '../../../shared/OrganizationIcon';
 import { PathText } from '../../../shared/PathText';
 import { ProjectIcon } from '../../../shared/ProjectIcon';
 import { useRootStore } from '../../../stores';
@@ -70,17 +69,11 @@ export const McpSection = observer(function McpSection() {
     const selectedId = project?.id ?? '';
     const active = scope(selectedId);
     const backends = root.backends ?? defaultBackends;
-    const organizations = root.organizations.filter(item => !item.personal);
-    const selectedOrg = organizations.find(item => `org:${item.id}` === selected);
     const session = root.sessionForTransport(transport);
     const link = project && session && root.spaceLinksOf(session).find(item => item.projectId === project.id);
-    const backendId =
-        (selectedOrg && root.connectionOfOrganization(selectedOrg.id)?.backendId) ||
-        link?.backendId ||
-        root.webAuth?.session.backendId ||
-        backends.activeRemote?.backendId;
+    const backendId = link?.backendId || root.webAuth?.session.backendId || backends.activeRemote?.backendId;
     const teamId = link && root.organizationIdOfSpace(link);
-    const organization = selectedOrg ?? organizations.find(item => item.id === teamId);
+    const organization = root.organizations.find(item => !item.personal && item.id === teamId);
     const shared = useOrganizationMcp(organization?.id, backendId ?? undefined);
     const canManage = organization?.role === 'admin';
     const [sharedPending, setSharedPending] = useState<ReadonlySet<string>>(new Set());
@@ -130,20 +123,15 @@ export const McpSection = observer(function McpSection() {
         };
     };
     const localServers = active.status === 'ready' ? active.catalog.servers : [];
-    const ownShared =
-        shared.servers?.filter(server => (selectedOrg ? server.spaceId === null : server.spaceId === link?.spaceId)) ??
-        [];
-    const servers = selectedOrg
-        ? ownShared.map(mergedEntry)
-        : [
-              ...localServers.filter(
-                  server =>
-                      !server.shared ||
-                      (server.shared.level !== 'organization' &&
-                          !ownShared.some(item => item.id === server.shared?.serverId))
-              ),
-              ...ownShared.map(mergedEntry),
-          ];
+    const ownShared = shared.servers?.filter(server => server.spaceId === link?.spaceId) ?? [];
+    const servers = [
+        ...localServers.filter(
+            server =>
+                !server.shared ||
+                (server.shared.level !== 'organization' && !ownShared.some(item => item.id === server.shared?.serverId))
+        ),
+        ...ownShared.map(mergedEntry),
+    ];
     const inherited =
         project && organization
             ? shared.servers
@@ -177,26 +165,17 @@ export const McpSection = observer(function McpSection() {
             name: m.desktop_settings_mcp_global(),
             count: countOf(''),
             project: undefined,
-            organization: undefined,
         },
-        ...organizations.map(item => ({
-            id: `org:${item.id}`,
-            name: item.name,
-            count: undefined,
-            project: undefined,
-            organization: item,
-        })),
         ...projects.map(item => ({
             id: item.id,
             name: item.name,
             count: countOf(item.id),
             project: item,
-            organization: undefined,
         })),
     ];
 
     const openServerDialog = (server?: McpServerEntry, shareByDefault = false) => {
-        if (organization && shared.connection && (selectedOrg || server?.shared || canManage)) {
+        if (organization && shared.connection && (server?.shared || canManage)) {
             const saved = server && backendServer(server);
             if (server?.shared && !saved) return;
             openFormDialog({
@@ -208,9 +187,9 @@ export const McpSection = observer(function McpSection() {
                         organizationName={organization.name}
                         server={saved}
                         localServer={server?.shared ? undefined : server}
-                        spaceId={selectedOrg || server?.shared?.level === 'organization' ? null : link?.spaceId}
+                        spaceId={server?.shared?.level === 'organization' ? null : link?.spaceId}
                         loadMembers={loadMembers}
-                        onSaveLocal={selectedOrg || saved ? undefined : input => upsert(project?.id, input)}
+                        onSaveLocal={saved ? undefined : input => upsert(project?.id, input)}
                         onSave={async input => {
                             if (saved)
                                 await updateOrganizationMcpServer(
@@ -353,7 +332,7 @@ export const McpSection = observer(function McpSection() {
         const saved = backendServer(server);
         const manageable = server.shared ? Boolean(server.shared.canManage && saved) : true;
         const daemonServer = localServers.find(item => item.id === server.id);
-        const oauth = Boolean(!selectedOrg && daemonServer && window.desktop?.mcpOAuth && server.transport === 'http');
+        const oauth = Boolean(daemonServer && window.desktop?.mcpOAuth && server.transport === 'http');
         return (
             <McpServerRow
                 key={server.id}
@@ -410,7 +389,7 @@ export const McpSection = observer(function McpSection() {
                         : undefined
                 }
                 sharedLabel={
-                    !selectedOrg && server.shared
+                    server.shared
                         ? m.org_mcp_shared_with({ organization: organization?.name ?? server.shared.teamName ?? '' })
                         : undefined
                 }
@@ -427,7 +406,7 @@ export const McpSection = observer(function McpSection() {
         );
     };
 
-    const addServer = (!selectedOrg || canManage) && (
+    const addServer = (
         <Button color="contrast" size="sm" onPress={() => openServerDialog()}>
             <Plus aria-hidden="true" /> {m.desktop_settings_mcp_add()}
         </Button>
@@ -459,41 +438,22 @@ export const McpSection = observer(function McpSection() {
                     <Select
                         aria-label={m.desktop_settings_copy_mcp_scope()}
                         size="sm"
-                        icon={
-                            selectedOrg ? (
-                                <OrganizationIcon organization={selectedOrg} connectionId={shared.connection?.id} />
-                            ) : project ? (
-                                <ProjectIcon project={project} />
-                            ) : (
-                                <Globe />
-                            )
-                        }
+                        icon={project ? <ProjectIcon project={project} /> : <Globe />}
                         items={options}
-                        selectedKey={selectedOrg ? selected : selectedId || 'global'}
+                        selectedKey={selectedId || 'global'}
                         onSelectionChange={(key: unknown) => typeof key === 'string' && setSelected(key)}
                     >
                         {item => (
                             <ListBoxItem
                                 id={item.id}
                                 text={`${item.name}${item.count === undefined ? '' : ` (${item.count})`}`}
-                                icon={
-                                    item.organization ? (
-                                        <OrganizationIcon
-                                            organization={item.organization}
-                                            connectionId={shared.connection?.id}
-                                        />
-                                    ) : item.project ? (
-                                        <ProjectIcon project={item.project} />
-                                    ) : (
-                                        <Globe />
-                                    )
-                                }
+                                icon={item.project ? <ProjectIcon project={item.project} /> : <Globe />}
                             />
                         )}
                     </Select>
                 }
                 description={
-                    !selectedOrg && active.status === 'ready' && active.catalog.configPath ? (
+                    active.status === 'ready' && active.catalog.configPath ? (
                         <ConfigPathLink
                             path={active.catalog.configPath}
                             label={
@@ -507,17 +467,13 @@ export const McpSection = observer(function McpSection() {
                     ) : undefined
                 }
             >
-                {selectedOrg && shared.error ? (
-                    <ReadFailed message={shared.error} onRetry={shared.reload} />
-                ) : selectedOrg && !shared.servers ? (
+                {active.status === 'loading' ? (
                     <McpSkeleton />
-                ) : !selectedOrg && active.status === 'loading' ? (
-                    <McpSkeleton />
-                ) : !selectedOrg && active.status === 'failed' ? (
+                ) : active.status === 'failed' ? (
                     error(active.message)
                 ) : servers.length > 0 ? (
                     <>
-                        <SettingsLayout.Card>
+                        <SettingsLayout.Card divided={false}>
                             <GridList
                                 keyboardNavigationBehavior="tab"
                                 aria-label={m.desktop_settings_copy_clowdy_mcp_servers()}
@@ -526,28 +482,24 @@ export const McpSection = observer(function McpSection() {
                                 {servers.map(renderServer)}
                             </GridList>
                         </SettingsLayout.Card>
-                        {addServer && <SettingsLayout.ListActions>{addServer}</SettingsLayout.ListActions>}
+                        <SettingsLayout.ListActions>{addServer}</SettingsLayout.ListActions>
                     </>
                 ) : (
                     <SettingsLayout.EmptyCard
                         label={
-                            selectedOrg
-                                ? canManage
-                                    ? m.org_mcp_empty()
-                                    : m.org_mcp_member_empty()
-                                : project
-                                  ? m.desktop_settings_mcp_project_empty({ name: project.name })
-                                  : m.desktop_settings_mcp_global_empty()
+                            project
+                                ? m.desktop_settings_mcp_project_empty({ name: project.name })
+                                : m.desktop_settings_mcp_global_empty()
                         }
                         action={addServer}
                     />
                 )}
-                {!selectedOrg && shared.error && <ReadFailed message={shared.error} onRetry={shared.reload} />}
+                {shared.error && <ReadFailed message={shared.error} onRetry={shared.reload} />}
             </SettingsLayout.Section>
 
             {inherited.length > 0 && (
                 <SettingsLayout.Section title={m.org_mcp_inherited({ organization: organization!.name })}>
-                    <SettingsLayout.Card>
+                    <SettingsLayout.Card divided={false}>
                         <GridList
                             keyboardNavigationBehavior="tab"
                             aria-label={m.org_mcp_inherited({ organization: organization!.name })}
@@ -558,62 +510,43 @@ export const McpSection = observer(function McpSection() {
                     </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
-            {!selectedOrg && (
-                <SettingsLayout.Section
-                    searchId="mcp.configs"
-                    title={m.desktop_settings_copy_provider_config_files()}
-                    description={
-                        project
-                            ? m.desktop_settings_mcp_provider_project_desc({ name: project.name })
-                            : m.desktop_settings_mcp_provider_global_desc()
-                    }
-                >
-                    {active.status === 'loading' ? (
-                        <McpSkeleton />
-                    ) : active.status === 'failed' ? (
-                        error(active.message)
-                    ) : configGroups.length > 0 ? (
-                        groupByFolder ? (
-                            configGroups.map(group => (
-                                <SettingsLayout.Card
-                                    as="ul"
-                                    divided
-                                    aria-label={group.name}
-                                    className={styles.folderCard}
-                                    key={group.key}
-                                >
-                                    <SettingsLayout.Block as="li" className={styles.folderHeader}>
-                                        <span className={styles.folderIcon}>
-                                            <Folder aria-hidden="true" />
-                                        </span>
-                                        <div className={styles.folderText}>
-                                            <Text variant="sm" weight="medium" className={styles.folderName}>
-                                                {group.name}
-                                            </Text>
-                                            {group.path && (
-                                                <PathText path={group.path} variant="xs" color="secondary" />
-                                            )}
-                                        </div>
-                                    </SettingsLayout.Block>
-                                    {group.configs.map(config => (
-                                        <McpProviderConfigRow
-                                            key={config.providerId}
-                                            config={config}
-                                            canOpen={canOpen}
-                                            isPending={
-                                                openingKey === `${config.providerId}:${config.folderId ?? 'global'}`
-                                            }
-                                            onOpen={() => void openProviderConfig(config)}
-                                            onCopy={() => openEffects.copy(config.path)}
-                                        />
-                                    ))}
-                                </SettingsLayout.Card>
-                            ))
-                        ) : (
-                            <SettingsLayout.Card as="ul" divided>
-                                {configGroups[0]!.configs.map(config => (
+            <SettingsLayout.Section
+                searchId="mcp.configs"
+                title={m.desktop_settings_copy_provider_config_files()}
+                description={
+                    project
+                        ? m.desktop_settings_mcp_provider_project_desc({ name: project.name })
+                        : m.desktop_settings_mcp_provider_global_desc()
+                }
+            >
+                {active.status === 'loading' ? (
+                    <McpSkeleton />
+                ) : active.status === 'failed' ? (
+                    error(active.message)
+                ) : configGroups.length > 0 ? (
+                    groupByFolder ? (
+                        configGroups.map(group => (
+                            <SettingsLayout.Card
+                                as="ul"
+                                divided
+                                aria-label={group.name}
+                                className={styles.folderCard}
+                                key={group.key}
+                            >
+                                <SettingsLayout.Block as="li" className={styles.folderHeader}>
+                                    <span className={styles.folderIcon}>
+                                        <Folder aria-hidden="true" />
+                                    </span>
+                                    <div className={styles.folderText}>
+                                        <Text variant="sm" weight="medium" className={styles.folderName}>
+                                            {group.name}
+                                        </Text>
+                                        {group.path && <PathText path={group.path} variant="xs" color="secondary" />}
+                                    </div>
+                                </SettingsLayout.Block>
+                                {group.configs.map(config => (
                                     <McpProviderConfigRow
-                                        key={`${config.providerId}:${config.folderId ?? 'global'}`}
+                                        key={config.providerId}
                                         config={config}
                                         canOpen={canOpen}
                                         isPending={openingKey === `${config.providerId}:${config.folderId ?? 'global'}`}
@@ -622,18 +555,31 @@ export const McpSection = observer(function McpSection() {
                                     />
                                 ))}
                             </SettingsLayout.Card>
-                        )
+                        ))
                     ) : (
-                        <SettingsLayout.EmptyCard
-                            label={
-                                project
-                                    ? m.desktop_settings_mcp_provider_project_empty({ name: project.name })
-                                    : m.desktop_settings_mcp_provider_empty()
-                            }
-                        />
-                    )}
-                </SettingsLayout.Section>
-            )}
+                        <SettingsLayout.Card as="ul" divided>
+                            {configGroups[0]!.configs.map(config => (
+                                <McpProviderConfigRow
+                                    key={`${config.providerId}:${config.folderId ?? 'global'}`}
+                                    config={config}
+                                    canOpen={canOpen}
+                                    isPending={openingKey === `${config.providerId}:${config.folderId ?? 'global'}`}
+                                    onOpen={() => void openProviderConfig(config)}
+                                    onCopy={() => openEffects.copy(config.path)}
+                                />
+                            ))}
+                        </SettingsLayout.Card>
+                    )
+                ) : (
+                    <SettingsLayout.EmptyCard
+                        label={
+                            project
+                                ? m.desktop_settings_mcp_provider_project_empty({ name: project.name })
+                                : m.desktop_settings_mcp_provider_empty()
+                        }
+                    />
+                )}
+            </SettingsLayout.Section>
         </SettingsLayout.Page>
     );
 });

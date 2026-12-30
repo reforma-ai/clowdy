@@ -99,6 +99,7 @@ export const OrganizationDevices = observer(function OrganizationDevices({
             initialMode: machine.share.mode,
             initialUserIds: machine.share.userIds,
             ownerUserId: machine.ownerUserId,
+            isOwn: machine.ownerUserId === connection.user?.id,
             loadMembers,
             onSave: async input => {
                 await setResourceAccess(backends, connection, teamId, 'machine', machine.id, input);
@@ -151,7 +152,7 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                 <SettingsLayout.Card divided={false} className={styles.deviceCard}>
                     <GridList
                         keyboardNavigationBehavior="tab"
-                        dependencies={[isAdmin]}
+                        dependencies={[isAdmin, connection?.user?.id]}
                         aria-label={m.org_devices_title()}
                         className={styles.deviceList}
                         items={machines}
@@ -161,7 +162,8 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                 platform: machine.platform,
                                 distro: machine.capabilities?.distro,
                             });
-                            const canUse = machine.share.canUse || machine.ownerUserId === connection?.user?.id;
+                            const isOwn = machine.ownerUserId === connection?.user?.id;
+                            const canUse = machine.share.canUse || isOwn;
                             const needsClientTrust =
                                 canUse &&
                                 machine.controllerRequired &&
@@ -176,23 +178,32 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                                     <Icon aria-hidden />
                                                 </span>
                                             }
-                                            title={machine.name}
+                                            title={
+                                                <span className={styles.name}>
+                                                    <Text variant="sm" weight="medium" wrap="anywhere">
+                                                        {machine.name}
+                                                    </Text>
+                                                    <Text variant="sm" color="secondary" wrap="anywhere">
+                                                        {machine.ownerName ?? machine.ownerUserId}
+                                                    </Text>
+                                                </span>
+                                            }
                                             description={
                                                 <span className={styles.deviceMetadata}>
-                                                    <span>{machine.ownerName ?? machine.ownerUserId}</span>
+                                                    {isAdmin && (
+                                                        <span>
+                                                            {resourceAccessSummary(
+                                                                machine.share.mode,
+                                                                machine.share.userIds,
+                                                                isOwn
+                                                            )}
+                                                        </span>
+                                                    )}
                                                     <Chip size="xs" tone={machine.online ? 'success' : 'neutral'}>
                                                         {machine.online
                                                             ? m.desktop_connections_online()
                                                             : m.desktop_conversation_offline()}
                                                     </Chip>
-                                                    {isAdmin && (
-                                                        <span>
-                                                            {resourceAccessSummary(
-                                                                machine.share.mode,
-                                                                machine.share.userIds
-                                                            )}
-                                                        </span>
-                                                    )}
                                                     {!machine.controllerRequired && (
                                                         <Text variant="sm" color="warning">
                                                             {m.org_devices_remote_off()}
@@ -323,6 +334,8 @@ function AddOrganizationDeviceDialog({
                 onChange={setValue}
                 loadMembers={loadMembers}
                 ownerUserId={machine?.ownerUserId}
+                // Only the user's own devices are offered here.
+                isOwn
                 isDisabled={pending}
             />
             {error && (

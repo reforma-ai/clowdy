@@ -83,7 +83,8 @@ withScripts('GitClone fallbacks', () => {
                 'case " $* " in',
                 `  *" https://github.com/acme/demo.git "*) exec env -u GIT_ALLOW_PROTOCOL "$REAL_GIT" clone --quiet "${bare}" "$dest" ;;`,
                 'esac',
-                'if [ "$1" = config ]; then exec "$REAL_GIT" "$@"; fi',
+                // The files of a clone through the App are checked out by a second command.
+                'case "$1" in config|rev-parse|checkout) exec "$REAL_GIT" "$@" ;; esac',
                 'echo "git@github.com: Permission denied (publickey)." >&2',
                 'exit 128',
             ].join('\n')

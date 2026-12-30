@@ -156,7 +156,8 @@ export async function runTeamGit(
                 if (!credentialGranted || config.length === 0) throw new BackendError('forbidden');
                 const args =
                     operation === 'clone'
-                        ? ['clone', '--', remote, mapping.cloneDestination!]
+                        ? // Without the files: checking them out may run a filter, and no program runs while the credential is there.
+                          ['clone', '--no-checkout', '--', remote, mapping.cloneDestination!]
                         : operation === 'fetch'
                           ? ['fetch', '--prune', '--no-recurse-submodules', '--', remote]
                           : operation === 'delete_branch'
@@ -192,6 +193,23 @@ export async function runTeamGit(
                 if (result.code !== 0 || result.error || result.timedOut) throw new BackendError('forbidden');
             }
         );
+        if (operation === 'clone') {
+            const local = (args: string[]) =>
+                program('git', args, {
+                    cwd: mapping.cloneDestination!,
+                    env,
+                    signal,
+                    timeoutMs: 120_000,
+                    maxChars: 1024,
+                    untilGone: true,
+                });
+            // A repository with no commit has no files to check out.
+            const head = await local(['rev-parse', '--verify', '--quiet', 'HEAD']);
+            if (head.code !== 1) {
+                const files = await local(['-c', 'core.hooksPath=/dev/null', 'checkout', '--quiet', 'HEAD']);
+                if (files.code !== 0 || files.error || files.timedOut) throw new BackendError('forbidden');
+            }
+        }
     } catch {
         throw new BackendError('forbidden', 'Team Git operation failed');
     }

@@ -245,6 +245,7 @@ export interface Transport {
         isLocal?: boolean;
         backendTunnel?: boolean;
         workspaceOperations?: readonly string[];
+        workspaceRevision?: number;
         workspaceTurnPinning?: boolean;
     }) => void;
     /** Closes underlying sockets and releases global wake listeners. */

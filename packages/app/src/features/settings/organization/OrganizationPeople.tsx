@@ -129,7 +129,16 @@ export function OrganizationPeople({
                                             )}
                                         </span>
                                     }
-                                    description={scopeSummary(member)}
+                                    description={
+                                        <span className={styles.details}>
+                                            {user?.email && (
+                                                <Text variant="sm" color="secondary" wrap="anywhere">
+                                                    {user.email}
+                                                </Text>
+                                            )}
+                                            <span>{scopeSummary(member)}</span>
+                                        </span>
+                                    }
                                 >
                                     <Button
                                         variant="bordered"

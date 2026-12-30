@@ -519,7 +519,11 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         const target = h.ok('chat.create', { projectId: chat.projectId, title: 'Earlier decisions' }).chat as Chat;
         h.ok('chat.send', { chatId: target.id, text: 'First question' });
         await waitFor(
-            () => chatOf(target.id).orchestratorRunId && runOf(target.id).status === 'succeeded',
+            () =>
+                chatOf(target.id).orchestratorRunId &&
+                runOf(target.id).status === 'succeeded' &&
+                // Written after the run has ended.
+                chatOf(target.id).runTiming?.endedAt !== undefined,
             'target ends'
         );
 
@@ -1582,10 +1586,13 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'chat_pr_unlink',
             'chat_read',
             'chat_search',
+            'chat_share_image',
             'chat_tell',
             'computer_cleanup',
+            'git_carry',
             'git_post_commit',
             'git_pr_attribution',
+            'git_pr_create',
             'image_generate',
             'lock_acquire',
             'lock_release',
@@ -1635,7 +1642,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             expect({ name, known: Boolean(known) }).toEqual({ name, known: true });
 
             for (const line of lines.filter(candidate => candidate.startsWith('clowdy '))) {
-                expect(line.startsWith(`clowdy ${name.replace('_', ' ')} `)).toBe(true);
+                expect(line.startsWith(`clowdy ${name.replace('_', ' ').replaceAll('_', '-')} `)).toBe(true);
 
                 const flags = [...line.split('#')[0].matchAll(/(?:^|\s)--([a-z][a-z-]*)/g)].map(match => match[1]);
 
@@ -1775,9 +1782,10 @@ describe("clowdy in an agent's shell, against a daemon", () => {
 
         // Re-enable gitAutoSync, but set delivery to merge-checkout: commit stays local.
         writeGitAutoSync(h.daemon.services.store.db, true);
-        const profile = preferencesFromAutopilotPolicy(defaultAutopilotPolicy('off'));
+        const { level } = h.daemon.services.runs.policyOf(parent);
+        const profile = preferencesFromAutopilotPolicy(defaultAutopilotPolicy(level));
         h.ok('settings.setAutopilotProfiles', {
-            profiles: { off: { ...profile, delivery: { ...profile.delivery, mode: 'merge-checkout' } } },
+            profiles: { [level]: { ...profile, delivery: { ...profile.delivery, mode: 'merge-checkout' } } },
         });
         writeFileSync(join(repoDir, 'merge.txt'), 'three\n');
         git(repoDir, 'add', 'merge.txt');

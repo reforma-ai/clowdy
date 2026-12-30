@@ -21,7 +21,7 @@ vi.mock('../chats/InfoTab', async importOriginal => ({
 import { resolveChannelConfig } from '../../daemon/channelConfig';
 import { createUnavailableTransport } from '../../daemon/config';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
-import { deviceStatusText } from '../../shell/deviceStatusText.testing';
+import { deviceStatusBecomes, deviceStatusText } from '../../shell/deviceStatusText.testing';
 import { Shell } from '../../shell/Shell';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from '../backends/backendsStore';
@@ -2138,7 +2138,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Slow Linux' }));
+        await deviceStatusBecomes(m.desktop_syncing_name({ name: 'Slow Linux' }));
         expect(container.querySelector('[data-device-section="enrolled:cloud:mach_fast"]')?.textContent).toContain(
             'Fast Mac thread'
         );
@@ -2151,7 +2151,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(deviceStatusText()).toBeUndefined();
+        await deviceStatusBecomes(undefined);
         expect(
             container.querySelector('[data-device-section="enrolled:cloud:mach_slow"] [data-chat-move-place]')
         ).not.toBeNull();
@@ -2360,7 +2360,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Studio Mac' }));
+        await deviceStatusBecomes(m.desktop_syncing_name({ name: 'Studio Mac' }));
         expect(container.querySelector('section')?.textContent).toContain(m.desktop_loading_chat());
         expect(container.querySelector('section')?.textContent).not.toContain(
             m.desktop_loading_chats_from_device({ machine: 'Studio Mac' })
@@ -2371,7 +2371,7 @@ describe('cloudOnly workspace UI', () => {
             await new Promise(resolve => setTimeout(resolve, 25));
         });
 
-        expect(deviceStatusText()).toBeUndefined();
+        await deviceStatusBecomes(undefined);
         expect(container.textContent).toContain(remoteProjectSnap.chats[0]!.title);
     });
 
@@ -2656,14 +2656,14 @@ describe('cloudOnly workspace UI', () => {
             releaseSecondProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
-        expect(deviceStatusText()).toBe(m.desktop_syncing_name({ name: 'Alpha Mac' }));
+        await deviceStatusBecomes(m.desktop_syncing_name({ name: 'Alpha Mac' }));
 
         // First device finishes second -> loaded sections also stay Alpha before Beta.
         await act(async () => {
             releaseFirstProject();
             await new Promise(resolve => setTimeout(resolve, 25));
         });
-        expect(deviceStatusText()).toBeUndefined();
+        await deviceStatusBecomes(undefined);
         expect(
             [...container.querySelectorAll<HTMLElement>('[data-device-section]')].map(el => el.dataset.deviceSection)
         ).toEqual(['enrolled:cloud:mach_alpha', 'enrolled:cloud:mach_beta']);

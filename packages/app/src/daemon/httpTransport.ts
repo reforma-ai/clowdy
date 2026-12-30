@@ -8,6 +8,7 @@ import {
     hostedBrowserTargetReplySchema,
     INTERACTIVE_SOCKET_PATH,
     MAX_INTERACTIVE_TIMEOUT_MS,
+    memberRequestRevision,
     ROUTES,
     remoteBrowserTurnOf,
 } from '@clowdy/protocol';
@@ -167,6 +168,8 @@ import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
 export interface HttpTransportOptions {
     channel?: ChannelConfig;
     workspaceOperations?: readonly string[];
+    /** The contract revision of the device behind the relay (`WorkspaceCapabilities.revision`). */
+    workspaceRevision?: number;
     /** True only when main's WorkspaceConnection supports HTTP turn pinning and `x-clowdy-turn-attempt`. */
     workspaceTurnPinning?: boolean;
     /** Base URL of the daemon, e.g. `http://127.0.0.1:4310`. */
@@ -444,6 +447,7 @@ export class HttpTransport implements Transport {
     #headers: Record<string, string>;
     #channel: ChannelConfig;
     #workspaceTurnPinning: boolean;
+    #workspaceRevision?: number;
     readonly #refreshToken?: () => Promise<string | null>;
     #inflightRefresh?: Promise<string | null>;
     readonly #fetch: FetchRequest;
@@ -475,6 +479,7 @@ export class HttpTransport implements Transport {
         token,
         channel,
         workspaceOperations,
+        workspaceRevision,
         workspaceTurnPinning = false,
         isLocal = true,
         backendTunnel = false,
@@ -487,6 +492,7 @@ export class HttpTransport implements Transport {
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
         this.#workspaceTurnPinning = workspaceTurnPinning;
+        this.#workspaceRevision = workspaceRevision;
         this.#channel = resolveChannelConfig({ channel, isLocal, backendTunnel });
         if (workspaceOperations)
             this.#channel = {
@@ -755,8 +761,24 @@ export class HttpTransport implements Transport {
         } = {}
     ): Promise<T> {
         const answer = await this.#answer(method, path, options);
-        if (answer.status >= 400) throw refusalBody(answer.body, answer.status, path, this.isLocal);
+        if (answer.status >= 400) {
+            const refused = refusalBody(answer.body, answer.status, path, this.isLocal);
+            throw this.#isFromBeforeMembers(refused, method, path)
+                ? new TransportError(m.desktop_daemon_update_device_required(), refused.status, undefined, {
+                      reason: 'unsupported',
+                  })
+                : refused;
+        }
         return answer.body as T;
+    }
+
+    /** An older device says of what members may do since then that only its owner may. The relay says it better, but it does not see what goes over the socket. */
+    #isFromBeforeMembers({ status }: TransportError, method: InteractiveMethod, path: string): boolean {
+        return (
+            status === 403 &&
+            this.#workspaceRevision !== undefined &&
+            this.#workspaceRevision < memberRequestRevision(method, path)
+        );
     }
 
     /** The original response remains native; only the body consumption is observed. */
@@ -853,6 +875,7 @@ export class HttpTransport implements Transport {
         isLocal,
         backendTunnel,
         workspaceOperations,
+        workspaceRevision,
         workspaceTurnPinning,
     }: {
         url: string;
@@ -860,8 +883,10 @@ export class HttpTransport implements Transport {
         isLocal?: boolean;
         backendTunnel?: boolean;
         workspaceOperations?: readonly string[];
+        workspaceRevision?: number;
         workspaceTurnPinning?: boolean;
     }): void {
+        this.#workspaceRevision = workspaceRevision;
         this.#hostedGeneration++;
         for (const reference of this.#hosted) reference.deref()?.invalidate();
         this.#hosted.clear();

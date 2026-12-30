@@ -1,7 +1,7 @@
 import { statSync } from 'node:fs';
 import { mainFolder } from '@clowdy/protocol';
 
-import { type ActorContext, isWorkspaceVisible } from '../actor';
+import { type ActorContext, canAccessProject, isWorkspaceVisible } from '../actor';
 import { getChat } from '../db/chats';
 import { getProject } from '../db/projects';
 import { getRunWork, listActiveRuns } from '../db/runs';
@@ -84,6 +84,21 @@ export function resolvePlace(
     }
 
     return { folder, workspace, path: workspace.path };
+}
+
+/**
+ * Whether the caller may have work done in `path`, another checkout of a repository of the project that a request reaches by its branch (where Sync and a merge write). The
+ * rule is that of `resolvePlace`: a folder of the project, or a worktree of the caller's own. A member may use no other checkout. The owner of the machine may also use one Clowdy
+ * has no record of, made by hand.
+ */
+export function mayUseCheckout(store: Store, project: Project, path: string, actor: ActorContext): boolean {
+    if (!canAccessProject(actor, project.id)) return false;
+
+    const workspaces = listWorkspacesOfProject(store.db, project.id).filter(each => samePlace(each.path, path));
+
+    if (workspaces.length > 0) return workspaces.every(each => isWorkspaceVisible(store.db, each.id, actor));
+
+    return actor.owner || project.folders.some(folder => samePlace(folder.path, path));
 }
 
 /** The place of a workspace alone, for the routes that are not given its folder (the documents and the file names): the folder is the workspace's own. */

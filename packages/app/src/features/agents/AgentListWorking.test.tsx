@@ -172,7 +172,13 @@ describe('the agent icon of a chat with agents inside', () => {
     it('is the only mark of a chat that rests for its background work, in the place of the command’s icon', async () => {
         const orchestrator = project().runs.get('r-orch-1')!;
 
-        await draw(() => project().runs.set(orchestrator.id, { ...orchestrator, status: 'waiting_background' }));
+        await draw(() =>
+            project().runs.set(orchestrator.id, {
+                ...orchestrator,
+                status: 'waiting_background',
+                background: [{ id: 'bg', kind: 'command', title: 'bun run test' }],
+            })
+        );
 
         expect(marks('c-1')).toEqual(['3 agents work inside']);
         expect(rowOf('c-1').querySelector('[aria-label="Waiting for background work"]')).toBeNull();

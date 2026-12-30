@@ -11,14 +11,23 @@
     line-height: var(--spacing-20);
 }
 
+.scroll {
+    --scrollbar-fade: 28px;
+    margin-block: calc(-1 * var(--spacing-4));
+}
+
 .row {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: flex-start;
     gap: var(--spacing-sm);
+    width: max-content;
+    padding-block: var(--spacing-4);
     --thumb: 160px;
 }
 
 .thumbnail {
+    flex: none;
     width: var(--thumb);
     height: 100px;
     padding: 0;

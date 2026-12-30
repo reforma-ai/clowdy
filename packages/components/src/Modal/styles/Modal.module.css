@@ -223,6 +223,8 @@
         --drawer-radius: calc(var(--modal-border-radius) * var(--squircle-radius-factor));
         /* The close button stands this far from the edges around it. */
         --drawer-close-inset: var(--spacing-8);
+        /* And this far from the top one, for a window whose first row has more room over it. */
+        --drawer-close-top: var(--drawer-close-inset);
         /* The handle stands above the window in this room. */
         --drawer-handle-height: var(--spacing-20);
 
@@ -271,7 +273,7 @@
     }
 
     .root[data-modal-drawer] > .close {
-        top: calc(var(--drawer-close-inset) - 1px) !important;
+        top: calc(var(--drawer-close-top) - 1px) !important;
         right: var(--drawer-close-inset) !important;
         /* Over a header the content keeps in place. */
         z-index: 2 !important;
@@ -327,7 +329,7 @@
     .handle::after {
         content: '';
         position: absolute;
-        inset: 0 0 calc(1px - var(--drawer-close-inset));
+        inset: 0 0 calc(1px - var(--drawer-close-top));
     }
 
     .handle:focus-visible::before {

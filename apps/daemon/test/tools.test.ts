@@ -188,6 +188,8 @@ describe('the tool vocabulary', () => {
         expect(names(orchestrator)).toEqual([
             'git_pr_attribution',
             'git_post_commit',
+            'git_carry',
+            'git_pr_create',
             ...sharedShellTools,
             'task_list',
             'task_get',
@@ -220,6 +222,7 @@ describe('the tool vocabulary', () => {
             'chat_tell',
             'chat_pr_link',
             'chat_pr_unlink',
+            'chat_share_image',
             'chat_output_add',
             'chat_output_remove',
             'chat_output_list',
@@ -233,6 +236,8 @@ describe('the tool vocabulary', () => {
         expect(asking.toolsOf(asking.orchestrator).map(tool => tool.name)).toEqual([
             'git_pr_attribution',
             'git_post_commit',
+            'git_carry',
+            'git_pr_create',
             ...sharedShellTools,
             'task_list',
             'task_get',
@@ -265,6 +270,7 @@ describe('the tool vocabulary', () => {
             'chat_tell',
             'chat_pr_link',
             'chat_pr_unlink',
+            'chat_share_image',
             'chat_output_add',
             'chat_output_remove',
             'chat_output_list',
@@ -362,6 +368,7 @@ describe('the tool vocabulary', () => {
             'chat_tell',
             'chat_pr_link',
             'chat_pr_unlink',
+            'chat_share_image',
             'chat_output_add',
             'chat_output_remove',
             'chat_output_list',
@@ -373,6 +380,8 @@ describe('the tool vocabulary', () => {
         expect(shell()).toEqual([
             'git_pr_attribution',
             'git_post_commit',
+            'git_carry',
+            'git_pr_create',
             ...sharedShellTools,
             ...taskTools,
             ...chatTools,
@@ -380,6 +389,8 @@ describe('the tool vocabulary', () => {
         expect(shell('cli', 'cli')).toEqual([
             'git_pr_attribution',
             'git_post_commit',
+            'git_carry',
+            'git_pr_create',
             ...sharedShellTools,
             ...taskTools,
             'plan_update',
@@ -388,6 +399,8 @@ describe('the tool vocabulary', () => {
         expect(shell('mcp', 'mcp')).toEqual([
             'git_pr_attribution',
             'git_post_commit',
+            'git_carry',
+            'git_pr_create',
             ...sharedShellTools,
             ...chatTools,
         ]);
@@ -422,6 +435,8 @@ describe('the tool vocabulary', () => {
             expect(viaShell.cli && (await listed(viaShell.cli.url, viaShell.cli.auth, '/cli/tools'))).toEqual([
                 'git_pr_attribution',
                 'git_post_commit',
+                'git_carry',
+                'git_pr_create',
                 ...sharedShellTools,
                 ...taskTools,
                 'plan_update',
@@ -430,6 +445,8 @@ describe('the tool vocabulary', () => {
             expect(viaMcp.cli && (await listed(viaMcp.cli.url, viaMcp.cli.auth, '/cli/tools'))).toEqual([
                 'git_pr_attribution',
                 'git_post_commit',
+                'git_carry',
+                'git_pr_create',
                 ...sharedShellTools,
                 ...chatTools,
             ]);

@@ -188,15 +188,6 @@ export const claude: Provider = {
                 effect: on => (on ? {} : { providerData: { disallowedTools: ['Agent', 'Task', 'ListAgents'] } }),
             },
             {
-                id: 'longContext',
-                label: '1M-token context',
-                labelMessage: { key: 'daemon_claude_long_context' },
-                descriptionMessage: { key: 'daemon_claude_long_context_desc' },
-                description: 'Use the 1M-token context window where the plan has one',
-                default: true,
-                effect: on => ({ env: { CLAUDE_CODE_DISABLE_1M_CONTEXT: on ? null : '1' } }),
-            },
-            {
                 // Stated both ways: Claude Code reads `0` as off (`artifact_env_off`), and a variable the person's own shell sets does not turn it on in a run that has it off.
                 id: 'artifacts',
                 label: 'Claude Artifacts',
@@ -218,6 +209,11 @@ export const claude: Provider = {
                 effect: on => ({ env: { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: on ? null : 'false' } }),
             },
         ],
+        // Overrides a window saved with `/autocompact` or in the person's settings. 2.1.358 on Opus 5.6 answered `/context` with a 450k window for 450000 (2026-12-29).
+        contextLimit: {
+            default: 500_000,
+            effect: tokens => ({ env: { CLAUDE_CODE_AUTO_COMPACT_WINDOW: String(tokens) } }),
+        },
         login: 'claude auth login',
         // Hide tools that need a terminal; native workflows have their own setting.
         sessionMeta: { claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode'] } } },

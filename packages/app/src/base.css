@@ -98,9 +98,9 @@ body:has([data-mobile-shell]) [data-toast]:not(:has([role='progressbar'])) {
     }
 }
 
-/* The page is drawn for a mouse, close and small. On a phone everything in `rem` is larger: the text is 16px, and what a finger presses grows with it. */
+/* The page is drawn for a mouse, close and small. On a phone everything in `rem` is larger: the text is 16px, and what a finger presses grows with it. Auth pages keep the default root size and tune their own phone scale in `auth-layout.css`. */
 @media (max-width: 767px) and (pointer: coarse), (pointer: coarse) and (max-height: 500px) {
-    html {
+    html:not(:has(.auth-page)) {
         font-size: 125%;
     }
 }
@@ -246,8 +246,8 @@ body:has([data-mobile-shell]) [data-toast]:not(:has([role='progressbar'])) {
     }
 }
 
-/* No keys to press on a keyboard that is drawn on the screen, so nothing says which. */
-html[data-screen-keyboard] :is([data-hotkey], [data-hotkey-sequence]) {
+/* No keys to press on a keyboard that is drawn on the screen, so nothing says which, except a key such a keyboard has too (Space). */
+html[data-screen-keyboard] :is([data-hotkey], [data-hotkey-sequence]):not([data-screen-key]) {
     display: none;
 }
 

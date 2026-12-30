@@ -2,6 +2,7 @@ import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from '
 import { dirname, isAbsolute, join } from 'node:path';
 import {
     COMMIT_MESSAGE_SETTING_ID,
+    CONTEXT_LIMITS,
     DEFAULT_GLOBAL_PERMISSION,
     DEFAULT_IMAGE_GENERATION,
     followedPreset,
@@ -27,6 +28,7 @@ import type {
     AgentRoleContextSupport,
     AgentSetting,
     CommitMessageProvider,
+    ContextLimit,
     GlobalPermissionPresetId,
     ImageGenerationChoice,
     PermissionPresetId,
@@ -65,6 +67,8 @@ export interface ResolvedAgent {
     protocol: AgentProtocol;
     elicitation?: boolean;
     promptSuggestions?: boolean;
+    /** The tokens the agent is told to compact its conversation at; absent when it decides itself. */
+    contextLimit?: number;
     /** `AgentSpec.wakesOnBackgroundEnd`: the agent starts no report turn for background work that ended, so the runtime tells it. */
     wakesOnBackgroundEnd?: boolean;
     /** The `_meta` of `session/new`, for the options its adapter reads. */
@@ -442,12 +446,16 @@ export class AgentRegistry {
             throw new AgentRegistryError('not_found', `There is no agent called "${id}"`);
         }
 
-        const { name, command, args, path, enabled, env, settings, permission } = patch;
+        const { name, command, args, path, enabled, env, settings, contextLimit, permission } = patch;
 
         for (const settingId of Object.keys(settings ?? {})) {
             if (!settingsFor(this.spec(id)).some(setting => setting.id === settingId)) {
                 throw new AgentRegistryError('invalid', `${this.nameOf(id)} has no setting called "${settingId}"`);
             }
+        }
+
+        if (contextLimit !== undefined && !(this.spec(id)?.contextLimit && isContextLimit(contextLimit))) {
+            throw new AgentRegistryError('invalid', `${this.nameOf(id)} has no context limit called "${contextLimit}"`);
         }
 
         if (permission && !this.permissionsOf(id).presets.some(preset => preset.id === permission)) {
@@ -476,6 +484,7 @@ export class AgentRegistry {
                 ...this.stored.overrides[id],
                 ...(enabled !== undefined && { enabled }),
                 ...(env !== undefined && { env }),
+                ...(contextLimit !== undefined && { contextLimit }),
                 ...(settings !== undefined && { settings: { ...this.stored.overrides[id]?.settings, ...settings } }),
             };
 
@@ -800,6 +809,13 @@ export class AgentRegistry {
                 : undefined;
         const applied = appliedSettings(spec, override, permit.effect);
         const folded = spec.foldEffects?.(applied.effects, spec.sessionMeta);
+        const limit = contextLimitOf(spec, override);
+        // The person's own variable replaces the one that carries the limit, and the agent then never hears of it.
+        const limitReplaced =
+            typeof limit === 'number' &&
+            Object.keys({ ...spec.contextLimit?.effect(limit).env, ...folded?.env }).some(
+                name => override.env?.[name] !== undefined
+            );
         const base = {
             promptSuggestions: settingValue(PROMPT_SUGGESTIONS_SETTING, override),
             id: spec.id,
@@ -823,6 +839,7 @@ export class AgentRegistry {
             ...(spec.compact && { compact: spec.compact }),
             ...(spec.fork && { fork: true }),
             ...(spec.promptSteer && { promptSteer: true }),
+            ...(typeof limit === 'number' && !limitReplaced && { contextLimit: limit }),
             permission: permit.permission,
         };
 
@@ -924,6 +941,13 @@ export class AgentRegistry {
             ...(spec?.envExample && { envExample: spec.envExample }),
             ...(spec?.roleContext && { roleContext: roleContextInfo(spec.roleContext) }),
             settings: settingsOf(spec, override),
+            ...(spec?.contextLimit && {
+                contextLimit: {
+                    value: contextLimitOf(spec, override)!,
+                    default: spec.contextLimit.default,
+                    options: CONTEXT_LIMITS,
+                },
+            }),
             ...(this.gitTextProviders().includes(entry.id) && {
                 gitTextPriority: this.providers.find(provider => provider.spec.id === entry.id)!.gitTextPriority,
             }),
@@ -1112,17 +1136,24 @@ function parseStored(data: unknown, specs: readonly AgentSpec[]): Stored {
 
     for (const [id, value] of Object.entries(isRecord(record.overrides) ? record.overrides : {})) {
         if (isRecord(value)) {
+            const settings = isRecord(value.settings) ? { ...value.settings } : undefined;
+            // Claude Code had a switch for the 1M context instead of a limit. Off held it at 200K, so that is the limit it becomes.
+            const heldAt200k = id === 'claude' && settings?.longContext === false;
+            delete settings?.longContext;
+            const contextLimit = value.contextLimit ?? (heldAt200k ? 200_000 : undefined);
+
             overrides[id] = {
                 ...(typeof value.enabled === 'boolean' && { enabled: value.enabled }),
                 ...(typeof value.path === 'string' && value.path !== '' && { path: value.path }),
                 ...(isStrings(value.env) && { env: value.env }),
-                ...(isRecord(value.settings) && {
+                ...(settings && {
                     settings: Object.fromEntries(
-                        Object.entries(value.settings).filter(
+                        Object.entries(settings).filter(
                             (entry): entry is [string, boolean] => typeof entry[1] === 'boolean'
                         )
                     ),
                 }),
+                ...(isContextLimit(contextLimit) && { contextLimit }),
                 ...(isPreset(value.permission) && { permission: value.permission }),
             };
         }
@@ -1244,10 +1275,19 @@ function permissionsInfo(
     };
 }
 
+const isContextLimit = (value: unknown): value is ContextLimit =>
+    value === 'auto' || (typeof value === 'number' && CONTEXT_LIMITS.includes(value));
+
+/** What the agent compacts at: the person's choice, else Clowdy's default for it. Nothing for an agent that takes no limit. */
+const contextLimitOf = (spec: AgentSpec, override: AgentOverride): ContextLimit | undefined =>
+    spec.contextLimit && (override.contextLimit ?? spec.contextLimit.default);
+
 /** Launch and session effects from settings followed by the chosen permission preset. Later environment overrides win. */
 function appliedSettings(spec: AgentSpec, override: AgentOverride, permission: SettingEffect = {}) {
+    const limit = contextLimitOf(spec, override);
     const effects = [
         ...(spec.settings ?? []).map(setting => setting.effect?.(settingValue(setting, override)) ?? {}),
+        (typeof limit === 'number' && spec.contextLimit?.effect(limit)) || {},
         permission,
     ];
     const env: Record<string, string | null> = {};

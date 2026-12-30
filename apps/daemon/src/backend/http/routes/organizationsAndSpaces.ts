@@ -519,21 +519,7 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 return invitations.declineById(tx, actor.userId, id!);
             },
         ],
-        [
-            'GET',
-            /^\/v1\/members$/,
-            async ({ tx, actor, query }) => {
-                const teamId = query.get('teamId') ?? '';
-                const memberships = await store.memberships(tx, actor, teamId);
-                const users = await Promise.all(
-                    (await store.users(tx, actor, teamId)).map(async user => ({
-                        ...user,
-                        avatar: await profiles.avatar(tx, user.id),
-                    }))
-                );
-                return { memberships, users };
-            },
-        ],
+        ['GET', /^\/v1\/members$/, ({ tx, actor, query }) => profiles.members(tx, actor, query.get('teamId') ?? '')],
         [
             'POST',
             /^\/v1\/members$/,

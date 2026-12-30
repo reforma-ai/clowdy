@@ -85,6 +85,7 @@ export interface BackendExecutionRef extends BackendScope {
 export interface BackendUser {
     id: BackendUserId;
     name: string;
+    /** The verified email: in the account's own summary and in the members list, which only administrators read. */
     email?: string | null;
     avatar?: BackendProfileAvatar;
     /** Server administrator listings only: a disabled account authenticates nowhere and reaches no Organization. */

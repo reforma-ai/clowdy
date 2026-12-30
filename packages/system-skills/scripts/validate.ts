@@ -53,13 +53,14 @@ const CHAT_COMMANDS = new Set([
     'output-add',
     'output-remove',
     'output-list',
+    'share-image',
     'ci-follow',
     'ci-unfollow',
 ]);
 /** The commands of `clowdy workflow`, the daemon's workflow tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
 const WORKFLOW_COMMANDS = new Set(['validate', 'run', 'status', 'history', 'list', 'stop']);
 /** The commands of `clowdy git`, the daemon's git tools marked as shell commands; checked against the daemon like `TASK_COMMANDS`. */
-const GIT_COMMANDS = new Set(['pr-attribution']);
+const GIT_COMMANDS = new Set(['pr-attribution', 'pr-create']);
 /** The board commands are public; lock acquire and release are internal to the local wrapper. */
 const BOARD_COMMANDS = new Set(['post', 'list']);
 const COMPUTER_COMMANDS = new Set(['js', 'cleanup']);

@@ -780,8 +780,8 @@ export function fixtureBackends(search = ''): BackendsBridge {
         if (method === 'GET' && path.startsWith('/v1/members?'))
             return answer({
                 users: [
-                    { ...ME, disabled: false },
-                    { id: 'user_anna', name: 'Anna', disabled: false },
+                    { ...ME, email: 'max@example.com', disabled: false },
+                    { id: 'user_anna', name: 'Anna', email: 'anna@example.com', disabled: false },
                 ],
                 memberships: [
                     { teamId: TEAM.id, userId: ME.id, role: 'admin', spaceAccess: 'all' },

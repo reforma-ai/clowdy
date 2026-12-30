@@ -224,11 +224,24 @@
     white-space: pre-wrap;
 }
 
+.imagesScroll {
+    --scrollbar-fade: 28px;
+    margin-left: var(--spacing-20);
+    margin-block: calc(-1 * var(--spacing-4));
+}
+
 .images {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: flex-start;
     gap: var(--spacing-sm);
-    margin-left: var(--spacing-20);
+    width: max-content;
+    padding-block: var(--spacing-4);
+}
+
+.images > *,
+.previews > * {
+    flex: none;
 }
 
 /* The picture of an action is a small tile as tall as the line of the call, so the row keeps the height of any other call. */
@@ -238,18 +251,30 @@
     --thumb-radius: var(--radius-xs);
 
     align-self: center;
+    width: auto;
+    margin-left: var(--spacing-20);
+    padding-block: 0;
+}
+
+.previewsScroll {
+    --scrollbar-fade: 28px;
+    margin-block: calc(-1 * var(--spacing-4));
 }
 
 /* The screenshot an opened call shows: small, set in under the rule like the pictures of "Viewed image", a press opens it in full. */
 .previews {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: flex-start;
     gap: var(--spacing-sm);
+    width: max-content;
+    padding-block: var(--spacing-4);
 }
 
 .preview {
     display: block;
-    max-width: min(100%, 320px);
+    min-width: 0;
+    max-width: min(100%, var(--preview-max-width, 320px));
     padding: 0;
     overflow: hidden;
     border: 1px solid var(--color-secondary-border);
@@ -265,8 +290,10 @@
 
 .preview img {
     display: block;
-    width: 100%;
-    max-height: 220px;
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: var(--preview-max-height, 220px);
     object-fit: contain;
 }
 

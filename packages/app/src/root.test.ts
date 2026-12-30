@@ -5,6 +5,13 @@ import { describe, expect, it, vi } from 'vitest';
 import { createWebBackendsBridge } from './features/backends/webBackends';
 import { createWebRoot } from './root';
 
+const IDENTITY = {
+    backendId: 'bk_1',
+    protocol: 1,
+    principal: { backendId: 'bk_1', kind: 'client', userId: 'usr_1' },
+    user: { id: 'usr_1', name: 'Ada', disabled: false },
+};
+
 describe('createWebRoot', () => {
     it('forwards binding.refreshToken to enrolled HttpTransport for single-flight 401 recovery', async () => {
         let token: string | null = 'initial-token';
@@ -17,12 +24,7 @@ describe('createWebRoot', () => {
             const url = String(input);
             const auth = new Headers(init?.headers).get('authorization');
             if (url.endsWith('/v1/identity')) {
-                return Response.json({
-                    backendId: 'bk_1',
-                    protocol: 1,
-                    principal: { backendId: 'bk_1', kind: 'client', userId: 'usr_1' },
-                    user: { id: 'usr_1', name: 'Ada', disabled: false },
-                });
+                return Response.json(IDENTITY);
             }
             if (url.endsWith('/daemon/v1/health')) {
                 if (expireNextDaemonHealth && auth === 'Bearer initial-token') {
@@ -69,11 +71,14 @@ describe('createWebRoot', () => {
             operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
             revision: WORKSPACE_CONTRACT_REVISION,
         };
-        const fetchMock = vi.fn(async (input: RequestInfo | URL) =>
-            String(input).endsWith('/daemon/v1/health')
+        const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+            const url = String(input);
+            // A connection nobody is signed in to loses its devices.
+            if (url.endsWith('/v1/identity')) return Response.json(IDENTITY);
+            return url.endsWith('/daemon/v1/health')
                 ? Response.json({ ok: true, protocol: 2, workspace })
-                : Response.json([])
-        ) as unknown as typeof fetch;
+                : Response.json([]);
+        }) as unknown as typeof fetch;
         const { bridge, onToken } = createWebBackendsBridge({
             origin: 'https://cloud.clowdy.app',
             getToken: () => 'token',

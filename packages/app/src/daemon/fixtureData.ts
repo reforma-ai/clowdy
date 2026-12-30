@@ -4,6 +4,7 @@ import {
     branchPrefixOf,
     branchPrefixProblem,
     COMMIT_MESSAGE_SETTING_ID,
+    CONTEXT_LIMITS,
     DEFAULT_GLOBAL_PERMISSION,
     DEFAULT_IMAGE_GENERATION,
     DOC_SOURCES,
@@ -487,6 +488,7 @@ function fixtureAgents(now: number): AgentInfo[] {
     return [
         {
             id: 'claude',
+            contextLimit: { value: 500_000, default: 500_000, options: CONTEXT_LIMITS },
             gitTextPriority: 1,
             chatTitles: { selected: false },
             name: 'Claude Code',
@@ -582,15 +584,6 @@ function fixtureAgents(now: number): AgentInfo[] {
                     default: true,
                 },
                 {
-                    id: 'longContext',
-                    label: '1M-token context',
-                    labelMessage: { key: 'daemon_claude_long_context' },
-                    description: 'Use the 1M-token context window where the plan has one',
-                    descriptionMessage: { key: 'daemon_claude_long_context_desc' },
-                    value: true,
-                    default: true,
-                },
-                {
                     id: 'artifacts',
                     label: 'Claude Artifacts',
                     labelMessage: { key: 'daemon_claude_artifacts' },
@@ -632,6 +625,7 @@ function fixtureAgents(now: number): AgentInfo[] {
             login: 'codex login',
             canSignIn: true,
             canCompact: true,
+            contextLimit: { value: 'auto', default: 'auto', options: CONTEXT_LIMITS },
             promptCacheTtlMs: 30 * MINUTE,
             roleContext: {
                 skillCatalog: true,

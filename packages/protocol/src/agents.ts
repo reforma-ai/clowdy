@@ -83,6 +83,11 @@ export interface AgentInfo {
     signInSession?: AgentSignInSession;
     /** The agent's own settings Clowdy can control, with their current values. Empty or absent when there are none. */
     settings?: AgentSetting[];
+    /**
+     * How full a conversation may get before the agent compacts it (`agent.update`). Absent for an agent Clowdy cannot limit. `value` is what it runs on: the person's
+     * choice, else `default`, which is Clowdy's own for this agent. `options` are the token counts on offer beside `auto`.
+     */
+    contextLimit?: { value: ContextLimit; default: ContextLimit; options: readonly number[] };
     /** Priority of a provider that supports Git text generation; lower is preferred for legacy multi-selection. */
     gitTextPriority?: number;
     /**
@@ -316,6 +321,14 @@ export interface AgentPermissions {
     /** What the agent runs on: `value`, else the global choice, else the supported fallback. */
     effective: PermissionPresetId;
 }
+
+/** A number of tokens, or `auto`: the agent compacts when it sees fit. */
+export type ContextLimit = number | 'auto';
+
+/** The context limits a person can choose from, in tokens. A model with a smaller window keeps its own. */
+export const CONTEXT_LIMITS: readonly number[] = [
+    200_000, 275_000, 350_000, 450_000, 500_000, 650_000, 800_000, 1_000_000,
+];
 
 /** A setting of an agent that Clowdy can turn on or off by itself (an environment variable or a session option). */
 export interface AgentSetting {
