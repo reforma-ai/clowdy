@@ -2132,8 +2132,8 @@ export function Composer({
                                                     }
 
                                                     void send(words, false, true);
-                                                    // A sent message gives focus back to the field; provider setup takes it into Settings.
-                                                    if (!setupOnSend) field.current?.focus();
+                                                    // Keep the on-screen keyboard in its current state after Send.
+                                                    if (!setupOnSend && !usesScreenKeyboard()) field.current?.focus();
                                                 }}
                                                 onStop={() => void stop()}
                                             />

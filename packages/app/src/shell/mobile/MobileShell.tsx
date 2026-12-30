@@ -72,7 +72,7 @@ function useLinger(active: boolean): boolean {
 
 /**
  * The shell of a phone: the list of chats, the chat and the tools are three views side by side, one on show at a time. The window opens on the chat. The list slides in over its left
- * part and the tools take its whole place; buttons at the top of the chat open them, and so does a swipe with two fingers. One finger opens and closes the list. The views draw the same screens the wide shell does.
+ * part and the tools take its whole place. Buttons and swipes open either side. The views draw the same screens the wide shell does.
  */
 export const MobileShell = observer(function MobileShell() {
     useAppLocale();
@@ -84,6 +84,7 @@ export const MobileShell = observer(function MobileShell() {
     const column = useMemo(() => ({ slot, onColumn: setHasColumn }), [slot]);
     const track = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLElement>(null);
+    const chat = useRef<HTMLElement>(null);
     const shade = useRef<HTMLButtonElement>(null);
     const ready = root.phase === 'ready' && !root.isWebInitialLoading;
     // A space with nothing to list, or one that is out of reach, has no column. The way to the others is still there.
@@ -103,6 +104,7 @@ export const MobileShell = observer(function MobileShell() {
     useBackLayer(view === 'list', () => ui.setChatListOpen(false));
     const dragging = useViewSwipe(track, {
         view,
+        chat,
         shade,
         has: next => ready && (next !== 'tools' || available),
         offsetOf: of =>
@@ -129,7 +131,7 @@ export const MobileShell = observer(function MobileShell() {
                     )}
                 </aside>
 
-                <main className={styles.chat} inert={view !== 'chat'}>
+                <main ref={chat} className={styles.chat} inert={view !== 'chat'}>
                     {ready && <ClientTrustNotice />}
                     <div className={styles.page} data-has-bar={ready || undefined}>
                         {ready && <ChatBar hasTools={available} onShow={show} />}

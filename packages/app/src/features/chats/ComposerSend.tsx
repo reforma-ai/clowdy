@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
 import * as m from '@clowdy/i18n/messages';
 import { SendBold, StopBold } from '@clowdy/icons/16';
+import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 
 import { ComposerButtonRing } from '../../shared/ComposerButtonRing';
 
@@ -70,6 +71,10 @@ export function ComposerSend({
             tooltip={
                 stop || showLabel ? name : (tooltipHint ?? tooltipWithHotkey(waits ? WAITS[waits] : label, 'enter'))
             }
+            onMouseDown={event => {
+                // Keep the editor focused so the on-screen keyboard cannot move Send before the click.
+                if (!stop && event.button === 0 && usesScreenKeyboard()) event.preventDefault();
+            }}
             onPress={stop ? onStop : onSend}
         >
             {(pending || stop) && <ComposerButtonRing />}

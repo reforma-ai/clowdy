@@ -385,6 +385,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
               }),
               {
                   cloudOnly: root.cloudOnly,
+                  compact: ui.compact,
                   hasRemoteAccess: Boolean(backends.bridge && cloud),
                   hasWorkPlace: Boolean(backends.bridge?.setRemoteDevicesPaused),
                   hasSshKeys: Boolean(!root.isWebPage && window.desktop?.sshKeys),
