@@ -33,6 +33,13 @@
     gap: var(--spacing-sm);
 }
 
+/* The email of a person and what they may do, one under the other. */
+.details {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+}
+
 .invitations {
     container-type: inline-size;
 }

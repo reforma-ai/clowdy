@@ -8,6 +8,8 @@ import { nameOf } from './names';
 
 import type {
     BackendBrowserProfile,
+    BackendMembership,
+    BackendPrincipal,
     BackendProfileAvatar,
     BackendProfileAvatarUpdate,
     BackendUser,
@@ -183,6 +185,21 @@ export class BackendProfiles {
         )) as Omit<BackendBrowserProfile, 'avatar'> | null;
         if (!row) return undefined;
         return { id: row.id, name: row.name, email: row.email, avatar: await this.avatar(tx, userId) };
+    }
+    /** The people of an Organization with their verified emails. For its administrators only: `memberships` refuses anyone else. */
+    async members(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string
+    ): Promise<{ memberships: BackendMembership[]; users: BackendUser[] }> {
+        const memberships = await this.store.memberships(tx, actor, teamId);
+        const users = await Promise.all(
+            (await this.store.users(tx, actor, teamId)).map(async user => ({
+                ...user,
+                ...(await this.identityUser(tx, user.id)),
+            }))
+        );
+        return { memberships, users };
     }
     async update(
         tx: BackendTransaction,

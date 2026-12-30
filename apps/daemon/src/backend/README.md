@@ -154,7 +154,8 @@ All chats on enrolled machines live in the machine daemon's native SQLite databa
 
 An Organization administrator manages its people through the browser session boundary:
 `GET /auth/members?teamId=`, `POST /auth/members` with `{teamId,userId,membership}`
-(the membership is `{role,spaceAccess,spaceIds?}` or `null` to remove). Existing native
+(the membership is `{role,spaceAccess,spaceIds?}` or `null` to remove). The list carries each
+person's verified email (`null` without one); only an administrator can read it. Existing native
 membership routes and initial CLI provisioning remain available. An Organization administrator
 cannot add an arbitrary backend account by ID; an account joins through its own invitation acceptance.
 
