@@ -12,9 +12,13 @@ What can people turn off in Clowdy without losing access to their work? This is 
 
 ## Research notes
 
+- [BB's extension surface and first-party plugins](bb-plugin-surface.md)
+- [Clowdy's migration candidates and host boundaries](built-in-plugin-migration.md)
 - [Feature inventory and extension boundaries](module-inventory.md)
 - [Side Chats and access to existing work](side-chats.md)
-- [Feasibility of user-authored Info modules](custom-info-modules.md)
+- [Earlier feasibility probe for user-authored Info cards](custom-info-modules.md)
+
+The BB comparison and migration map cover a wider product scope than the Info card probe. They examine replaceable app surfaces, service and agent extensions, and built-in modules that could exercise the same registration contracts as extensions.
 
 ## Evidence
 
