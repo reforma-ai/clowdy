@@ -226,9 +226,26 @@
 
 .images {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: flex-start;
     gap: var(--spacing-sm);
+    max-width: 100%;
     margin-left: var(--spacing-20);
+    padding-block: var(--spacing-4);
+    margin-block: calc(-1 * var(--spacing-4));
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
+}
+
+.images::-webkit-scrollbar,
+.previews::-webkit-scrollbar {
+    display: none;
+}
+
+.images > *,
+.previews > * {
+    flex: none;
 }
 
 /* The picture of an action is a small tile as tall as the line of the call, so the row keeps the height of any other call. */
@@ -238,13 +255,23 @@
     --thumb-radius: var(--radius-xs);
 
     align-self: center;
+    padding-block: 0;
+    margin-block: 0;
+    overflow: visible;
 }
 
 /* The screenshot an opened call shows: small, set in under the rule like the pictures of "Viewed image", a press opens it in full. */
 .previews {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: flex-start;
     gap: var(--spacing-sm);
+    max-width: 100%;
+    padding-block: var(--spacing-4);
+    margin-block: calc(-1 * var(--spacing-4));
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
 }
 
 .preview {

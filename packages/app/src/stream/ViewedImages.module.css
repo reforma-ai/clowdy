@@ -13,12 +13,24 @@
 
 .row {
     display: flex;
-    flex-wrap: wrap;
+    flex-wrap: nowrap;
+    align-items: flex-start;
     gap: var(--spacing-sm);
+    max-width: 100%;
+    padding-block: var(--spacing-4);
+    margin-block: calc(-1 * var(--spacing-4));
+    overflow-x: auto;
+    overflow-y: hidden;
+    scrollbar-width: none;
     --thumb: 160px;
 }
 
+.row::-webkit-scrollbar {
+    display: none;
+}
+
 .thumbnail {
+    flex: none;
     width: var(--thumb);
     height: 100px;
     padding: 0;
