@@ -9,6 +9,7 @@ import type {
     ChatReadState,
     ChatTaskLink,
     DocsFolder,
+    FolderId,
     Project,
     ProjectId,
     ProjectUiOrder,
@@ -29,6 +30,7 @@ import type {
     WorkflowCall,
     WorkflowRun,
     WorkflowRunId,
+    WorkspaceId,
     WorktreeNamesDocument,
     WorktreeStart,
 } from './domain';
@@ -140,6 +142,8 @@ export type EventData =
     | { type: 'github.changed' }
     /** What Settings > Source control > GitLab shows changed (`glab` installed, a sign-in that printed its code or ended, a host added). Clients refetch `GET /v1/gitlab`. */
     | { type: 'gitlab.changed' }
+    /** Background Git activity updated a folder checkout or worktree. Clients refresh Git status for that place. */
+    | { type: 'git.changed'; folderId?: FolderId; workspaceId?: WorkspaceId }
     /** Per-actor chat read state for the event's `projectId`. Carries the full project read state so log coalescing is lossless. */
     | { type: 'chatRead.upserted'; readState: ChatReadState }
     /** Per-actor synced draft for an existing chat or `ask_user` question. */

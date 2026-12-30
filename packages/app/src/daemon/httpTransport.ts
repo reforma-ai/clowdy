@@ -104,6 +104,8 @@ import type {
     GitRemoteRequest,
     GitRemoteResult,
     GitScope,
+    GitSmartModeSettings,
+    GitSmartModeUpdate,
     GitStashRequest,
     GitStashResult,
     GitStatus,
@@ -432,6 +434,7 @@ const ENDPOINTS = {
     getBriefbackStatus: { method: 'GET', path: ROUTES.briefback, shared: true },
     getPowerSettings: { method: 'GET', path: ROUTES.power },
     getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
+    getGitSmartMode: { method: 'GET', path: ROUTES.gitSmartMode },
     getPullRequestAttribution: { method: 'GET', path: ROUTES.pullRequestAttribution },
     getServerReleaseChannel: { method: 'GET', path: ROUTES.serverReleaseChannel },
     getArchiveRetention: { method: 'GET', path: ROUTES.archiveRetention },
@@ -1981,6 +1984,12 @@ export class HttpTransport implements Transport {
 
     setGitAutoSync(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
         return this.#write(ROUTES.gitAutoSync, { enabled, migrate });
+    }
+
+    getGitSmartMode: Transport['getGitSmartMode'] = this.#endpoint('getGitSmartMode');
+
+    setGitSmartMode(update: GitSmartModeUpdate): Promise<GitSmartModeSettings> {
+        return this.#write(ROUTES.gitSmartMode, update);
     }
 
     getPullRequestAttribution: Transport['getPullRequestAttribution'] = this.#endpoint('getPullRequestAttribution');

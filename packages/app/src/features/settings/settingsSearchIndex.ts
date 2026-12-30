@@ -605,6 +605,22 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_git_smart_mode_description,
     },
     {
+        id: 'source-control.auto-update',
+        pageId: 'source-control',
+        targetId: 'source-control.auto-update',
+        label: m.desktop_git_auto_update,
+        description: m.desktop_git_auto_update_description,
+        options: () => [
+            m.desktop_git_auto_update_off(),
+            m.desktop_git_auto_update_15m(),
+            m.desktop_git_auto_update_30m(),
+            m.desktop_git_auto_update_1h(),
+            m.desktop_git_auto_update_4h(),
+            m.desktop_git_auto_update_24h(),
+        ],
+        keywords: 'background sync auto update frequency interval fetch merge worktree',
+    },
+    {
         id: 'source-control.collapse-diffs',
         pageId: 'source-control',
         targetId: 'source-control.collapse-diffs',

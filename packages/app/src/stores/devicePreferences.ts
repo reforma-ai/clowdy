@@ -1,7 +1,13 @@
-import { branchPrefixProblem, DEFAULT_ARCHIVE_RETENTION, DEFAULT_BRANCH_PREFIX } from '@clowdy/protocol';
+import {
+    branchPrefixProblem,
+    DEFAULT_ARCHIVE_RETENTION,
+    DEFAULT_BRANCH_PREFIX,
+    DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
+} from '@clowdy/protocol';
 import { compareStructural, makeAutoObservable, reaction, runInAction, toJS } from 'mobx';
 
 import { gitAutoSyncOf } from '../features/changes/gitAutoSync';
+import { gitSmartModeOf } from '../features/changes/gitSmartMode';
 import {
     currentPullRequestAttribution,
     savePullRequestAttribution,
@@ -16,6 +22,7 @@ import type {
     AutopilotLevel,
     AutopilotLevelProfiles,
     DelegationSettings,
+    GitAutoUpdateInterval,
     ReleaseChannel,
     WorktreeStart,
 } from '@clowdy/protocol';
@@ -37,6 +44,8 @@ export interface DevicePreferenceValues {
     branchPrefix: string;
     pullRequestAttribution: boolean;
     gitAutoSync: boolean;
+    gitSmartMode: boolean;
+    gitAutoUpdateInterval: GitAutoUpdateInterval;
     archiveRetention: ArchiveRetention;
     chatWidgets: boolean;
     releaseChannel: ReleaseChannel;
@@ -160,6 +169,36 @@ const PREFERENCES: { [K in Name]: DevicePreference<DevicePreferenceValues[K]> } 
             return autoSync.enabled;
         },
         write: (_root, session, enabled) => gitAutoSyncOf(session.gatedTransport, session).save(enabled),
+    },
+    gitSmartMode: {
+        key: 'clowdy:devices-git-smart-mode',
+        unset: true,
+        read: async (_root, session) => {
+            const smartMode = gitSmartModeOf(session.gatedTransport, session);
+            await smartMode.known();
+            return smartMode.unsupported ? undefined : smartMode.enabled;
+        },
+        write: async (_root, session, enabled) => {
+            const smartMode = gitSmartModeOf(session.gatedTransport, session);
+            await smartMode.known();
+            if (smartMode.unsupported) return;
+            await smartMode.saveEnabled(enabled);
+        },
+    },
+    gitAutoUpdateInterval: {
+        key: 'clowdy:devices-git-auto-update-interval',
+        unset: DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
+        read: async (_root, session) => {
+            const smartMode = gitSmartModeOf(session.gatedTransport, session);
+            await smartMode.known();
+            return smartMode.unsupported ? undefined : smartMode.autoUpdateInterval;
+        },
+        write: async (_root, session, autoUpdateInterval) => {
+            const smartMode = gitSmartModeOf(session.gatedTransport, session);
+            await smartMode.known();
+            if (smartMode.unsupported) return;
+            await smartMode.saveAutoUpdateInterval(autoUpdateInterval);
+        },
     },
     archiveRetention: {
         key: 'clowdy:devices-archive-retention',

@@ -67,6 +67,8 @@ import type {
     GitPushRequest,
     GitRemoteResult,
     GitScope,
+    GitSmartModeSettings,
+    GitSmartModeUpdate,
     GitStashResult,
     GitStatus,
     GitSwitchRequest,
@@ -819,6 +821,8 @@ export interface Transport {
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
     getGitAutoSync: () => Promise<{ enabled: boolean }>;
     setGitAutoSync: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
+    getGitSmartMode: () => Promise<GitSmartModeSettings>;
+    setGitSmartMode: (update: GitSmartModeUpdate) => Promise<GitSmartModeSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     /** The release channel a managed Linux server updates from; `null` on a device that does not update itself that way. */

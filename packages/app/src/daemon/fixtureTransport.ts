@@ -13,6 +13,7 @@ import {
     chatsForRemovedFolders,
     commitMessageAgent,
     DEFAULT_ARCHIVE_RETENTION,
+    DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
     DEFAULT_GLOBAL_PERMISSION,
     DEFAULT_SLEEP_MODE,
     folderNames,
@@ -136,6 +137,7 @@ import type {
     FolderRemovalPreview,
     FolderSetupState,
     FolderWorktrees,
+    GitAutoUpdateInterval,
     GitBranchDeleteRequest,
     GitBranchDeleteResult,
     GitBranches,
@@ -176,6 +178,8 @@ import type {
     GitRemoteAction,
     GitRemoteResult,
     GitScope,
+    GitSmartModeSettings,
+    GitSmartModeUpdate,
     GitStatus,
     GitSwitchRequest,
     GitSwitchResult,
@@ -3431,6 +3435,8 @@ export class FixtureTransport implements Transport {
         return { siteAccess: this.#browserSiteAccess, enabled, revision: this.#browserRevision };
     }
     #gitAutoSync: boolean | undefined;
+    #gitSmartMode: boolean | undefined;
+    #gitAutoUpdateInterval: GitAutoUpdateInterval | undefined;
     #pullRequestAttribution: boolean | undefined;
     #pullRequestAttributionConflict = false;
 
@@ -3441,6 +3447,24 @@ export class FixtureTransport implements Transport {
     async setGitAutoSync(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
         if (!migrate || this.#gitAutoSync === undefined) this.#gitAutoSync = enabled;
         return this.getGitAutoSync();
+    }
+
+    async getGitSmartMode(): Promise<GitSmartModeSettings> {
+        return {
+            enabled: this.#gitSmartMode ?? true,
+            autoUpdateInterval: this.#gitAutoUpdateInterval ?? DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
+        };
+    }
+
+    async setGitSmartMode(update: GitSmartModeUpdate): Promise<GitSmartModeSettings> {
+        const migrate = update.migrate ?? false;
+        if (update.enabled !== undefined && (!migrate || this.#gitSmartMode === undefined)) {
+            this.#gitSmartMode = update.enabled;
+        }
+        if (update.autoUpdateInterval !== undefined && (!migrate || this.#gitAutoUpdateInterval === undefined)) {
+            this.#gitAutoUpdateInterval = update.autoUpdateInterval;
+        }
+        return this.getGitSmartMode();
     }
 
     async getPullRequestAttribution(): Promise<{ enabled: boolean }> {

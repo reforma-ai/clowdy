@@ -54,7 +54,7 @@ export const workspaceHandlers: Pick<Handlers, 'workspace.open' | 'workspace.set
 };
 
 export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'workspace.remove'> = {
-    'workspace.create': async ({ store, config, actor = LOCAL_OWNER_ACTOR }, command) => {
+    'workspace.create': async ({ store, config, gitRemote, actor = LOCAL_OWNER_ACTOR }, command) => {
         const resolvedPrefix =
             command.branchPrefix === undefined && command.branchName === undefined
                 ? ((await spaceBranchPrefix(config.dataDir, command.projectId)) ?? readBranchPrefix(store.db))
@@ -64,7 +64,7 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
             store,
             config,
             requireProject(store, command.projectId),
-            resolved,
+            { ...resolved, network: gitRemote.network },
             actorChatOwner(actor)
         );
 

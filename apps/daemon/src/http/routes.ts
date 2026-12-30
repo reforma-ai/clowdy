@@ -14,6 +14,7 @@ import {
     deviceBrowserTabsSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     GITHUB_TOOL_IDS,
+    gitSmartModeUpdateSchema,
     hostedBrowserRequestSchema,
     hostedBrowserTargetReplySchema,
     hostedBrowserTargetRequestSchema,
@@ -66,10 +67,13 @@ import {
     readBrowserEnabled,
     readBrowserSettings,
     readGitAutoSync,
+    readGitSmartModeSettings,
     readPullRequestAttribution,
     readThreadLimits,
     writeBrowserSettings,
     writeGitAutoSync,
+    writeGitAutoUpdateInterval,
+    writeGitSmartMode,
     writePullRequestAttribution,
 } from '../db/appSettings';
 import {
@@ -203,7 +207,11 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
 ];
 
 /** Settings of the device that others read, to do as it is set, and only its owner changes. */
-const OWNER_ONLY_CHANGES: readonly RegExp[] = [/^\/v1\/git-auto-sync$/, /^\/v1\/pull-request-attribution$/];
+const OWNER_ONLY_CHANGES: readonly RegExp[] = [
+    /^\/v1\/git-auto-sync$/,
+    /^\/v1\/git-smart-mode$/,
+    /^\/v1\/pull-request-attribution$/,
+];
 
 const PROJECT_ROUTE = /^\/v1\/projects\/([^/]+)(?:\/|$)/;
 
@@ -881,6 +889,26 @@ export function createRoutes(context: RouteContext): Route[] {
                     z.object({ enabled: z.boolean(), migrate: z.boolean().optional() })
                 );
                 return json({ enabled: writeGitAutoSync(store.db, enabled, migrate) });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git-smart-mode$/,
+            handle: () => json(readGitSmartModeSettings(store.db)),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/git-smart-mode$/,
+            handle: async request => {
+                const { enabled, autoUpdateInterval, migrate } = await readJson(request, gitSmartModeUpdateSchema);
+                const settings = store.db.transaction(() => {
+                    if (enabled !== undefined) writeGitSmartMode(store.db, enabled, migrate);
+                    if (autoUpdateInterval !== undefined)
+                        writeGitAutoUpdateInterval(store.db, autoUpdateInterval, migrate);
+                    return readGitSmartModeSettings(store.db);
+                })();
+                services.onGitSmartModeChanged?.();
+                return json(settings);
             },
         },
         {

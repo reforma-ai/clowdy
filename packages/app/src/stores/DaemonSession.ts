@@ -1,7 +1,9 @@
 import { makeAutoObservable, observable, observableRef, runInAction } from 'mobx';
 
+import { gitFactsOf } from '../features/changes/gitFacts';
 import { keepEqual } from '../features/changes/keepEqual';
 import { pullRequestCiOf } from '../features/ciRuns/pullRequestCi';
+import { refreshFolderGit } from '../features/openWith';
 import { afterVisible } from '../shared/afterVisible';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
@@ -312,6 +314,19 @@ export class DaemonSession {
             // Panels read through either of the two.
             for (const transport of new Set([this.transport, this.gatedTransport]))
                 pullRequestCiOf(transport).note(data.url, data.checks);
+        } else if (data.type === 'git.changed') {
+            const folderIds = data.folderId
+                ? [data.folderId]
+                : (
+                      this.states.get(event.projectId)?.project.folders ??
+                      this.projects.find(project => project.id === event.projectId)?.folders ??
+                      []
+                  ).map(folder => folder.id);
+            for (const transport of new Set([this.transport, this.gatedTransport])) {
+                const facts = gitFactsOf(transport);
+                for (const folderId of folderIds) facts.refreshFolder({ projectId: event.projectId, folderId });
+            }
+            for (const folderId of folderIds) refreshFolderGit(event.projectId, folderId);
         } else if (data.type === 'settings.worktreeStart.changed') {
             this.setWorktreeStart(data.value);
         } else if (data.type === 'settings.autopilotProfiles.changed') {

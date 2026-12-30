@@ -22,7 +22,13 @@ import {
 import { type CommandType, commandSchema } from './commands';
 import { deviceBrowserTabRequestSchema } from './desktopTabs';
 import { MAX_FS_QUERY_LENGTH } from './fs';
-import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
+import {
+    gitSmartModeUpdateSchema,
+    MAX_GIT_COMMIT_PATHS,
+    MAX_GIT_DISCARD_PATHS,
+    MAX_GIT_MESSAGE_CHARS,
+    parseGitScope,
+} from './git';
 import { GITHUB_TOOL_IDS } from './github';
 import {
     hostedBrowserRequestSchema,
@@ -1337,6 +1343,14 @@ const OPERATION_SPECS = [
         path: '/v1/git-auto-sync',
         ownerOnly: true,
         bodySchema: z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
+    }),
+    defineOp({ operation: 'git-smart-mode-get', method: 'GET', path: '/v1/git-smart-mode', memberSince: 6 }),
+    defineOp({
+        operation: 'git-smart-mode-set',
+        method: 'POST',
+        path: '/v1/git-smart-mode',
+        ownerOnly: true,
+        bodySchema: gitSmartModeUpdateSchema,
     }),
     defineOp({
         operation: 'server-update-get',

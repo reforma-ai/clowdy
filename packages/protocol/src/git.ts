@@ -133,6 +133,8 @@
  * that is gone from the disk or not made yet and for a git that does not answer in time; the fourth and the viewed routes answer the same.
  */
 
+import { z } from 'zod';
+
 import type { GitHubAccessDetails } from './github';
 
 /**
@@ -1199,3 +1201,32 @@ export type GitStashResult =
     | { diff: string; files: string[] }
     | { done: true }
     | { sides: GitFileSides };
+
+/** Supported background auto-update intervals when Smart mode is enabled. */
+export const GIT_AUTO_UPDATE_INTERVALS = ['off', '15m', '30m', '1h', '4h', '24h'] as const;
+export type GitAutoUpdateInterval = (typeof GIT_AUTO_UPDATE_INTERVALS)[number];
+export const DEFAULT_GIT_AUTO_UPDATE_INTERVAL: GitAutoUpdateInterval = '1h';
+export const gitAutoUpdateIntervalSchema = z.enum(GIT_AUTO_UPDATE_INTERVALS);
+
+/** What `GET` and `POST /v1/git-smart-mode` answer: whether Smart mode is enabled and how often background auto-updates run. */
+export interface GitSmartModeSettings {
+    enabled: boolean;
+    autoUpdateInterval: GitAutoUpdateInterval;
+}
+
+/** The body of `POST /v1/git-smart-mode`: updates `enabled`, `autoUpdateInterval`, or both (`migrate: true` writes only unset keys). */
+export interface GitSmartModeUpdate {
+    enabled?: boolean;
+    autoUpdateInterval?: GitAutoUpdateInterval;
+    migrate?: boolean;
+}
+
+export const gitSmartModeUpdateSchema = z
+    .strictObject({
+        enabled: z.boolean().optional(),
+        autoUpdateInterval: gitAutoUpdateIntervalSchema.optional(),
+        migrate: z.boolean().optional(),
+    })
+    .refine(value => value.enabled !== undefined || value.autoUpdateInterval !== undefined, {
+        message: 'At least one of enabled or autoUpdateInterval is required',
+    });

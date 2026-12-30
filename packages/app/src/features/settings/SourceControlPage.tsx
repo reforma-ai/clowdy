@@ -17,6 +17,7 @@ import { useAgents, useRootStore } from '../../stores';
 import { daemonCommand, useTargetTransport } from '../../stores/daemonScope';
 import { devicePreferences } from '../../stores/devicePreferences';
 import { gitAutoSyncOf } from '../changes/gitAutoSync';
+import { gitSmartModeOf } from '../changes/gitSmartMode';
 import {
     currentPullRequestAttribution,
     savePullRequestAttribution,
@@ -32,7 +33,46 @@ import { SshKeySection } from './sshKey/SshKeyCard';
 import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
 import { WorktreeStartRow } from './WorktreeStartRow';
 
-import type { CommitMessageProvider } from '@clowdy/protocol';
+import type { CommitMessageProvider, GitAutoUpdateInterval } from '@clowdy/protocol';
+
+const AUTO_UPDATE_INTERVAL_OPTIONS: ReadonlyArray<{ id: GitAutoUpdateInterval; label: string }> = [
+    {
+        id: 'off',
+        get label() {
+            return m.desktop_git_auto_update_off();
+        },
+    },
+    {
+        id: '15m',
+        get label() {
+            return m.desktop_git_auto_update_15m();
+        },
+    },
+    {
+        id: '30m',
+        get label() {
+            return m.desktop_git_auto_update_30m();
+        },
+    },
+    {
+        id: '1h',
+        get label() {
+            return m.desktop_git_auto_update_1h();
+        },
+    },
+    {
+        id: '4h',
+        get label() {
+            return m.desktop_git_auto_update_4h();
+        },
+    },
+    {
+        id: '24h',
+        get label() {
+            return m.desktop_git_auto_update_24h();
+        },
+    },
+];
 
 /** What the daemon of the chosen device keeps: its sign-ins, how it writes commits, and where it starts worktrees. */
 const DeviceSourceControl = observer(function DeviceSourceControl() {
@@ -42,7 +82,9 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
     const [saving, setSaving] = useState(false);
     const [attribution, setAttribution] = useState<boolean>();
     const [attributionError, setAttributionError] = useState(false);
-    const autoSync = gitAutoSyncOf(transport, root.sessionForTransport(transport));
+    const session = root.sessionForTransport(transport);
+    const autoSync = gitAutoSyncOf(transport, session);
+    const smartMode = gitSmartModeOf(transport, session);
     const [savingAttribution, setSavingAttribution] = useState(false);
     const attributionEpoch = useRef(0);
     const savingAttributionRef = useRef(false);
@@ -76,6 +118,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                 }
             );
             void autoSync.read();
+            void smartMode.read();
         };
         load();
         window.addEventListener('focus', load);
@@ -86,7 +129,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
             stopFollowing();
             window.removeEventListener('focus', load);
         };
-    }, [autoSync, transport]);
+    }, [autoSync, smartMode, transport]);
 
     async function selectAttribution(enabled: boolean) {
         const epoch = ++attributionEpoch.current;
@@ -116,6 +159,29 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
             devicePreferences.choose('gitAutoSync', enabled, root.sessionForTransport(transport));
         } catch (error) {
             toast.error({ title: m.desktop_settings_auto_sync_save_failed(), message: displayError(error) });
+        }
+    }
+
+    async function toggleSmartMode(enabled: boolean) {
+        try {
+            await smartMode.saveEnabled(enabled);
+            if (!smartMode.unsupported) {
+                devicePreferences.choose('gitSmartMode', enabled, root.sessionForTransport(transport));
+            }
+        } catch (error) {
+            toast.error({ title: m.desktop_settings_smart_mode_save_failed(), message: displayError(error) });
+        }
+    }
+
+    async function selectAutoUpdateInterval(interval: GitAutoUpdateInterval) {
+        if (interval === smartMode.autoUpdateInterval || smartMode.saving) return;
+        try {
+            await smartMode.saveAutoUpdateInterval(interval);
+            if (!smartMode.unsupported) {
+                devicePreferences.choose('gitAutoUpdateInterval', interval, root.sessionForTransport(transport));
+            }
+        } catch (error) {
+            toast.error({ title: m.desktop_settings_auto_update_save_failed(), message: displayError(error) });
         }
     }
 
@@ -241,6 +307,52 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                             onChange={enabled => void toggleAutoSync(enabled)}
                         />
                     </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        searchId="source-control.smart-mode"
+                        title={m.desktop_git_smart_mode()}
+                        description={
+                            smartMode.enabled === undefined && smartMode.error
+                                ? settingReadError(smartMode.error, m.desktop_settings_auto_sync_read_failed())
+                                : m.desktop_git_smart_mode_description()
+                        }
+                    >
+                        <Switch
+                            size="sm"
+                            isDisabled={smartMode.saving || smartMode.enabled === undefined}
+                            isSelected={smartMode.enabled ?? false}
+                            onChange={enabled => void toggleSmartMode(enabled)}
+                        />
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        searchId="source-control.auto-update"
+                        title={m.desktop_git_auto_update()}
+                        description={
+                            smartMode.unsupported
+                                ? m.desktop_daemon_update_device_required()
+                                : smartMode.autoUpdateInterval === undefined && smartMode.error
+                                  ? settingReadError(smartMode.error, m.desktop_settings_auto_sync_read_failed())
+                                  : m.desktop_git_auto_update_description()
+                        }
+                    >
+                        <Select
+                            size="sm"
+                            isDisabled={
+                                smartMode.saving ||
+                                smartMode.unsupported ||
+                                smartMode.enabled !== true ||
+                                smartMode.autoUpdateInterval === undefined
+                            }
+                            items={AUTO_UPDATE_INTERVAL_OPTIONS}
+                            selectedKey={smartMode.autoUpdateInterval ?? null}
+                            placeholder=""
+                            onSelectionChange={(key: unknown) => {
+                                const choice = AUTO_UPDATE_INTERVAL_OPTIONS.find(option => option.id === key);
+                                if (choice) void selectAutoUpdateInterval(choice.id);
+                            }}
+                        >
+                            {option => <ListBoxItem id={option.id} text={option.label} />}
+                        </Select>
+                    </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
@@ -265,19 +377,6 @@ export const SourceControlPage = observer(function SourceControlPage() {
                 description={m.desktop_settings_window_section_description()}
             >
                 <WorktreeDefaultsCard />
-                <SettingsLayout.Card>
-                    <SettingsLayout.Row
-                        searchId="source-control.smart-mode"
-                        title={m.desktop_git_smart_mode()}
-                        description={m.desktop_git_smart_mode_description()}
-                    >
-                        <Switch
-                            size="sm"
-                            isSelected={sourceControlPreferences.smartMode}
-                            onChange={enabled => sourceControlPreferences.setSmartMode(enabled)}
-                        />
-                    </SettingsLayout.Row>
-                </SettingsLayout.Card>
             </SettingsLayout.Section>
             <SettingsLayout.Section title={m.desktop_settings_extra_diffs()} searchId="source-control.diffs">
                 <SettingsLayout.Card>

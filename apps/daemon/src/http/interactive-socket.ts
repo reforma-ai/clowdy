@@ -87,6 +87,8 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read('/v1/archive-retention/preview'),
     read('/v1/git-auto-sync'),
     write('POST', '/v1/git-auto-sync'),
+    read('/v1/git-smart-mode'),
+    write('POST', '/v1/git-smart-mode'),
     read('/v1/pull-request-attribution'),
     write('POST', '/v1/pull-request-attribution'),
     read('/v1/server-update'),

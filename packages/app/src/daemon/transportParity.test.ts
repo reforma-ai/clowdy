@@ -394,6 +394,8 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     installHostedBrowser: t => t.installHostedBrowser(),
     getGitAutoSync: t => t.getGitAutoSync(),
     setGitAutoSync: t => t.setGitAutoSync(true),
+    getGitSmartMode: t => t.getGitSmartMode(),
+    setGitSmartMode: t => t.setGitSmartMode({ enabled: true, autoUpdateInterval: '1h' }),
     getPullRequestAttribution: t => t.getPullRequestAttribution(),
     setPullRequestAttribution: t => t.setPullRequestAttribution(true),
     getServerReleaseChannel: t => t.getServerReleaseChannel(),
@@ -409,6 +411,13 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
             spaceId: 'spc_1',
             spaceName: 'Space',
             folders: [{ id: 'f_1', name: 'App', git: null, path: '/tmp/app' }],
+        }),
+    resetSpaceFolder: t =>
+        t.resetSpaceFolder({
+            backendId: 'b_1',
+            spaceId: 'spc_1',
+            spaceName: 'Space',
+            folders: [{ id: 'f_1', name: 'App', git: null, previousPath: '/tmp/app' }],
         }),
     placeSpaceFolders: t =>
         t.placeSpaceFolders({

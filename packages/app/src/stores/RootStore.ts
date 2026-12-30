@@ -48,6 +48,7 @@ import { followSpaceNames } from '../features/backends/spaceNames';
 import { goneFolderIds, portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { gitAutoSyncOf } from '../features/changes/gitAutoSync';
+import { gitSmartModeOf } from '../features/changes/gitSmartMode';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { readAutopilotProfiles } from '../features/chats/chatModeMemory';
@@ -5239,6 +5240,7 @@ export class RootStore {
                     homeFolder.setFor(session.transport, snapshot.home);
                     homeFolder.setFor(session.gatedTransport, snapshot.home);
                     void gitAutoSyncOf(session.gatedTransport, session).read();
+                    void gitSmartModeOf(session.gatedTransport, session).read();
                     for (const chat of snapshot.activity?.chats ?? []) this.#chatDaemons.add(chat.id, session.daemonId);
                     for (const run of snapshot.activity?.runs ?? []) this.#runDaemons.add(run.id, session.daemonId);
                     for (const state of session.states.values()) this.#indexSessionState(session, state);

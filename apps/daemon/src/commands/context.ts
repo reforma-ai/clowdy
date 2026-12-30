@@ -146,6 +146,8 @@ export interface Services {
     gitLabHosts: GitLabHosts;
     /** The commit message an agent the person chose writes for the files they ticked. */
     commitMessages: CommitMessages;
+    /** Notifies background auto-update maintenance when Smart mode or its interval changes. */
+    onGitSmartModeChanged?: () => void;
 }
 
 export type CommandOf<T extends CommandType> = Extract<Command, { type: T }>;

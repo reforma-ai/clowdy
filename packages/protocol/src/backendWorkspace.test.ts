@@ -912,9 +912,21 @@ test('the remote Git operations of a place are open to members since revision 6,
         expect(classifyBackendWorkspaceHttpRoute('POST', target)?.ownerOnly).toBeUndefined();
         expect(memberRequestRevision('POST', target)).toBe(6);
     }
-    for (const target of ['/v1/git-auto-sync', '/v1/pull-request-attribution']) {
+    for (const target of ['/v1/git-auto-sync', '/v1/git-smart-mode', '/v1/pull-request-attribution']) {
         expect(memberRequestRevision('GET', target)).toBe(6);
         expect(classifyBackendWorkspaceHttpRoute('POST', target)?.ownerOnly).toBe(true);
+    }
+    for (const body of [
+        { enabled: false },
+        { autoUpdateInterval: '30m' },
+        { enabled: true, autoUpdateInterval: '1h', migrate: true },
+    ]) {
+        expect(JSON.parse(parseBackendWorkspaceBody('git-smart-mode-set', JSON.stringify(body)) ?? 'null')).toEqual(
+            body
+        );
+    }
+    for (const bad of [{}, { migrate: true }, { autoUpdateInterval: '5m' }, { enabled: true, extra: 1 }]) {
+        expect(parseBackendWorkspaceBody('git-smart-mode-set', JSON.stringify(bad))).toBeNull();
     }
     for (const [method, target] of [
         ['GET', `${P}/git/github-access?folderId=f1`],

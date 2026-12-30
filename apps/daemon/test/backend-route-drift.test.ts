@@ -104,6 +104,7 @@ const REQUIRED_QUERY_BY_PATH = new Map<string, string>([
     ['/v1/projects/prj_1/chats/cht_1/outputs', 'id=cho_1'],
     ['/v1/projects/prj_1/git/github-access', 'folderId=fld_1'],
     ['/v1/git/gitlab/account', 'host=gitlab.com'],
+    ['/v1/git/space-clone-target', 'spaceId=spc_1&spaceName=Space'],
     ['/v1/gitlab/hosts', 'host=gitlab.example.com'],
     ['/v1/servers', 'projectId=prj_1&folderId=fld_1'],
     ['/v1/terminals', 'projectId=prj_1'],

@@ -151,7 +151,13 @@ export const prepareChatMoveToNewWorktree: AsyncHandlers['chat.moveToNewWorktree
         store,
         config,
         project,
-        { folderId: folder.id, branchName: command.branchName, branchPrefix: command.branchPrefix, sourcePath },
+        {
+            folderId: folder.id,
+            branchName: command.branchName,
+            branchPrefix: command.branchPrefix,
+            sourcePath,
+            network: services.gitRemote.network,
+        },
         getChatOwner(store.db, chat.id)
     );
 

@@ -79,6 +79,7 @@ import { GitLabSetupService } from './gitlab/setup';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
 import { EventLogPruner } from './maintenance/eventLog';
+import { WorktreeAutoUpdate, type WorktreeAutoUpdateOptions } from './maintenance/worktreeAutoUpdate';
 import { WorktreeCleanup, type WorktreeCleanupOptions } from './maintenance/worktreeCleanup';
 import { McpService } from './mcp/service';
 import { PowerService, type SleepBlocker } from './power';
@@ -196,6 +197,7 @@ export interface DaemonOptions {
     /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
     archiveRetention?: ArchiveRetentionOptions | false;
     worktreeCleanup?: WorktreeCleanupOptions | false;
+    worktreeAutoUpdate?: WorktreeAutoUpdateOptions | false;
     /** Reads CI in place of GitHub and GitLab; `false` leaves it unread and the timer that follows it off. */
     ciRuns?: CiSource | false;
     /** Replaces or disables background PR triage polling (tests pass a fake provider or `false`). */
@@ -593,6 +595,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 ),
             }
         );
+        let worktreeAutoUpdate: WorktreeAutoUpdate | undefined;
         const services: Services = {
             browser,
             desktopTabs,
@@ -675,6 +678,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             glab,
             gitLabHosts,
             commitMessages: new CommitMessages({ store, agents, providers, generation: textGeneration }),
+            onGitSmartModeChanged: () => worktreeAutoUpdate?.reconfigure(),
         };
 
         // Expire legacy recovery copies in the background; new discards never create them.
@@ -692,6 +696,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let usageFolding: ReturnType<typeof setInterval> | undefined;
         let stopping: Promise<void> | undefined;
         const worktreeCleanup = new WorktreeCleanup(services, options.worktreeCleanup || undefined);
+        worktreeAutoUpdate = new WorktreeAutoUpdate(services, options.worktreeAutoUpdate || undefined);
 
         const stop = () =>
             (stopping ??= (async () => {
@@ -720,6 +725,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 unsubscribePower?.();
                 power.stop();
                 // Before the store closes: a sweep in the middle of its deletes ends at the next tree.
+                await worktreeAutoUpdate.stop();
                 await worktreeCleanup.stop();
                 await archiveRetention.stop();
                 // The same for the event log's: a sweep in progress ends between two chunks.
@@ -813,6 +819,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         power.start();
         if (options.archiveRetention !== false) archiveRetention.start();
         if (options.worktreeCleanup !== false) worktreeCleanup.start();
+        if (options.worktreeAutoUpdate !== false) worktreeAutoUpdate.start();
         if (options.prTriage !== false) prTriage.start();
         if (options.ciRuns !== false) ciRuns.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
