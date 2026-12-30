@@ -356,6 +356,8 @@
     "desktop_conversation_queued_messages": "Queued messages",
     "desktop_conversation_reading_the_models": "Reading the models…",
     "desktop_conversation_reasoning_effort": "Reasoning effort",
+    "desktop_conversation_preview": "Preview",
+    "desktop_conversation_preview_loading": "Preparing preview",
     "desktop_conversation_option_preview": "Preview of {label}",
     "desktop_conversation_option_preview_open": "Open the preview of {label}",
     "desktop_conversation_option_preview_open_short": "Open large",

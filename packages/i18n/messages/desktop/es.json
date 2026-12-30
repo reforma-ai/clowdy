@@ -347,6 +347,8 @@
     "desktop_conversation_queued_messages": "Mensajes en cola",
     "desktop_conversation_reading_the_models": "Cargando modelos…",
     "desktop_conversation_reasoning_effort": "Reasoning effort",
+    "desktop_conversation_preview": "Vista previa",
+    "desktop_conversation_preview_loading": "Preparando vista previa",
     "desktop_conversation_option_preview": "Vista previa de {label}",
     "desktop_conversation_option_preview_open": "Abrir la vista previa de {label}",
     "desktop_conversation_option_preview_open_short": "Ampliar",

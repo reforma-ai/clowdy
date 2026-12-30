@@ -352,6 +352,8 @@
     "desktop_conversation_queued_messages": "Сообщения в очереди",
     "desktop_conversation_reading_the_models": "Загружаем список моделей…",
     "desktop_conversation_reasoning_effort": "Reasoning effort",
+    "desktop_conversation_preview": "Предпросмотр",
+    "desktop_conversation_preview_loading": "Готовим предпросмотр",
     "desktop_conversation_option_preview": "Превью: {label}",
     "desktop_conversation_option_preview_open": "Открыть превью крупно: {label}",
     "desktop_conversation_option_preview_open_short": "Открыть крупно",

@@ -53,7 +53,7 @@ describe('the previews of a question', () => {
         await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
         expect(cards()).toHaveLength(2);
         expect(row('top').textContent).toContain('[top]');
-        expect(row('side').querySelector('iframe')?.getAttribute('srcdoc')).toContain('<div>side</div>');
+        expect(row('side').querySelector('iframe')?.getAttribute('src')).toBe('/preview-frame');
         expect(row('none').querySelector('[data-slot="option-preview"]')).toBeNull();
 
         const options = OPTIONS.map(({ preview: _preview, ...option }) => option);
@@ -141,11 +141,23 @@ describe('the page of an HTML preview', () => {
         expect(dialog()?.querySelector('h2')?.textContent).toBe('At the top');
     });
 
-    it('frames its picture without scripts', async () => {
+    it('frames its picture in the inert live sandbox so script-drawn mockups render immediately', async () => {
         await act(async () => root.render(<QuestionPanel question={question()} onAnswer={vi.fn()} />));
         const frame = container.querySelector('iframe')!;
-        expect(frame.getAttribute('sandbox')).toBe('allow-same-origin');
+        expect(frame.getAttribute('sandbox')).toBe('allow-scripts allow-forms');
+        expect(frame.getAttribute('src')).toBe('/preview-frame');
         expect(frame.closest('[inert]')).not.toBeNull();
+        expect(frame.dataset.ready).toBeUndefined();
+
+        await act(async () => {
+            window.dispatchEvent(
+                new MessageEvent('message', {
+                    data: { previewHeight: 220, previewWidth: 480 },
+                    source: frame.contentWindow,
+                })
+            );
+        });
+        expect(frame.dataset.ready).toBe('true');
     });
 
     it('has the rules of its Tailwind classes, with the colours of the app', async () => {

@@ -12,14 +12,18 @@ import { chipLabelFromPath } from '../chipPath';
 import { parseCodeFenceInfo } from '../codeCitation';
 import { FileChip } from '../FileChip';
 import { sanitizeStreamdownProps } from '../sanitizeStreamdownProps';
-import { WIDGET_LANGUAGE, WidgetStreamingContext } from '../widgetContext';
+import { PREVIEW_LANGUAGE, WIDGET_LANGUAGE, WidgetStreamingContext } from '../widgetContext';
 
 import type { HTMLAttributes, ReactNode } from 'react';
 import type { ExtraProps } from 'streamdown';
+import type { PreviewBlockProps } from '../PreviewBlock';
 import type { WidgetBlockProps } from '../WidgetBlock';
 
 const WidgetBlock = lazy(() =>
     import('../WidgetBlock').catch(() => ({ default: ({ fallback }: WidgetBlockProps) => fallback }))
+);
+const PreviewBlock = lazy(() =>
+    import('../PreviewBlock').catch(() => ({ default: ({ fallback }: PreviewBlockProps) => fallback }))
 );
 
 type StreamdownCodeProps = Omit<ExtraProps, keyof ExtraProps> &
@@ -97,7 +101,21 @@ export function StreamdownCodeBlock(props: ExtraProps) {
         </div>
     );
 
-    if (language !== WIDGET_LANGUAGE || widgetStreaming === null || !code.trim()) return source;
+    if (widgetStreaming === null || !code.trim()) return source;
+
+    if (language === PREVIEW_LANGUAGE) {
+        const previewSource = incomplete ? code.replace(/(?:^|\n) {0,3}(?:`+|~+)[ \t]*$/, '') : code;
+
+        return (
+            <div data-streamdown="preview">
+                <Suspense fallback={null}>
+                    <PreviewBlock source={previewSource} streaming={widgetStreaming && incomplete} fallback={source} />
+                </Suspense>
+            </div>
+        );
+    }
+
+    if (language !== WIDGET_LANGUAGE) return source;
 
     // While a closing fence is arriving, Markdown briefly treats its backticks or tildes as part of the code.
     // OpenDIL accepts only source that grows, so hold that last line until Markdown knows where it belongs.
