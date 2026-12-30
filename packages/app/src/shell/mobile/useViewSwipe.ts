@@ -1,3 +1,4 @@
+import { triggerHaptic } from '@clowdy/lib/haptics';
 import { useEffect, useRef, useState } from 'react';
 
 import { attachHorizontalSwipe } from '../../gestures/horizontalSwipe';
@@ -106,7 +107,10 @@ export function useViewSwipe(
                     const next = neighbor(x);
                     const goes = next !== undefined && swipeDecision(x, velocity, spanTo(next)) !== 0;
                     letGo();
-                    if (goes) latest.current.onShow(next);
+                    if (goes) {
+                        triggerHaptic('light');
+                        latest.current.onShow(next);
+                    }
                 },
                 cancel: letGo,
             },

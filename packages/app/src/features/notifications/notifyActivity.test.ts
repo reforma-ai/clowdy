@@ -2,6 +2,7 @@
 import { observable } from 'mobx';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import * as projectIconPng from '../native-activity/projectIconPng';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { notificationPreferences } from './notificationPreferences';
@@ -510,5 +511,26 @@ describe('chat notifications', () => {
             notificationPreferences.setIndicator('header');
             notificationPreferences.setCapabilities({ tray: false, notch: false, dynamicIsland: false });
         }
+    });
+});
+
+describe('notifications of a mobile shell', () => {
+    it.each([
+        ['shown', async () => true, 0],
+        ['not shown', async () => false, 1],
+        ['failed', () => Promise.reject(new Error('Not allowed')), 1],
+    ])('%s by the system', async (_name, answer, toasts) => {
+        Object.defineProperty(window, 'desktop', { value: undefined, configurable: true });
+        notificationPreferences.setScope('chats');
+        notificationPreferences.setDelivery('toast');
+        vi.mocked(showNotificationToast).mockClear();
+        const notifyLocal = vi.fn(answer);
+        const unregister = registerMobilePlatformHooks({ notifyLocal });
+        notifyActivity(completion(), root());
+        await new Promise(resolve => setTimeout(resolve, 0));
+        unregister();
+
+        expect(notifyLocal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: 'c1', title: 'A chat' }));
+        expect(showNotificationToast).toHaveBeenCalledTimes(toasts);
     });
 });

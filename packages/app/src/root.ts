@@ -17,10 +17,11 @@ import { remoteEnvironments } from './features/remote/remoteStore';
 import { sshKeySharing } from './features/sshKeys/sshKeySharing';
 import { accountPreferences } from './stores/accountPreferences';
 import { devicePreferences } from './stores/devicePreferences';
-import { type Notice, RootStore, type WakeReason } from './stores/RootStore';
+import { type Notice, RootStore, type RootStoreOptions, type WakeReason } from './stores/RootStore';
 import { type InitialProjectUi, initialUiFromSearch } from './stores/UiStore';
 import { watchUpdates } from './updateOffer';
 
+import type { NotificationTarget } from './bridge/bridge';
 import type { RemoteBridge } from './bridge/remote';
 import type { WebAuthBridge } from './bridge/webAuth';
 import type { KeyValueStorage } from './stores/storage';
@@ -235,6 +236,10 @@ export function createWebRoot({
     initialUi,
     onTokenChange,
     connectionId = CLOUD_BACKEND_CONNECTION_ID,
+    ownsSignIn,
+    canContinueLocally,
+    createEnrolledTransport = enrolledTransport,
+    onNotificationClick,
 }: {
     backendsBridge: BackendsBridge;
     webAuth?: WebAuthBridge;
@@ -242,6 +247,12 @@ export function createWebRoot({
     initialUi?: InitialProjectUi;
     onTokenChange?: (listener: (token: string) => void) => () => void;
     connectionId?: string;
+    ownsSignIn?: RootStoreOptions['ownsSignIn'];
+    canContinueLocally?: RootStoreOptions['canContinueLocally'];
+    /** Reaches a device by other means than the browser's `fetch` and `WebSocket`. */
+    createEnrolledTransport?: RootStoreOptions['createEnrolledTransport'];
+    /** Follows clicks on the notifications of a native shell. Returns what stops it. */
+    onNotificationClick?: (listener: (target: NotificationTarget) => void) => () => void;
 }): { root: RootStore; dispose: () => void } {
     const root = new RootStore(undefined, {
         storage,
@@ -250,11 +261,16 @@ export function createWebRoot({
         initialUi,
         backends,
         ensureWorkspace: backendsBridge.ensureWorkspace,
-        createEnrolledTransport: enrolledTransport,
+        createEnrolledTransport,
         cloudOnly: true,
+        ownsSignIn,
+        canContinueLocally,
         webAuth,
     });
     const stopWorkspaceStatus = backendsBridge.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
+    const stopNotificationClicks = onNotificationClick?.(({ projectId, chatId }) =>
+        root.activity.open(projectId, chatId)
+    );
     const stopTokenWatch = onTokenChange?.(token => root.daemons.applyEnrolledToken(connectionId, token));
     const stopWatchingLinks = root.watchLinks();
     const stopSharedRefresh = root.startSharedRefresh();
@@ -285,6 +301,7 @@ export function createWebRoot({
         disposed = true;
         stopBrowserWake();
         stopWorkspaceStatus?.();
+        stopNotificationClicks?.();
         stopTokenWatch?.();
         backendsStarted.stop();
         stopWatchingLinks();

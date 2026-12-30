@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-29
 
+- Clowdy for iPhone, iPad and Android enters development preview with a bundled workspace UI, iPad adaptive layout, Clowdy Cloud and self-hosted sign-in, native networking, secure credential storage, iOS/iPadOS and Android Capacitor projects and system sharing (awaiting device verification).
 - Deliver work from a device somebody shared with you, without its owner: push, pull, Sync, merge, open pull requests and re-run CI, also when the device has only the Clowdy GitHub App. Your commits carry the name and email of your Clowdy account, from the Commit button, the agent and the terminal. Agents type plain `git push`, `git pull` and `git fetch` in a repository that uses the App and never see its credential, and open pull requests with `clowdy git pr-create`. Older devices ask for an update.
 - Choose when a conversation is compacted: **Context limit** in Settings → Providers sets it from 200K to 1M tokens for Claude Code, Codex and Antigravity, and **Auto** leaves it to the agent. Claude Code starts at 500K. It replaces the 1M-token context switch of Claude Code.
 - Open screenshots an agent shares in the built-in image viewer from the conversation or its **Outputs** while the original file is available.

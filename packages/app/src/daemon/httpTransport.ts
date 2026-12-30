@@ -17,7 +17,7 @@ import { type ChannelConfig, resolveChannelConfig } from './channelConfig';
 import { HostedBrowserSocket, type HostedBrowserStreamHandlers } from './hostedBrowserStream';
 import { HttpFileSystem } from './httpFileSystem';
 import { interactiveLane, isGitPlaceRead } from './interactiveRoutes';
-import { InteractiveSocket, type OpenSocket } from './interactiveSocket';
+import { InteractiveSocket, type OpenSocket, type SocketLike } from './interactiveSocket';
 import { type FetchRequest, scheduleMetadataReads } from './requestScheduler';
 import { readSse } from './sse';
 import { TerminalSocket } from './terminalStream';
@@ -181,8 +181,10 @@ export interface HttpTransportOptions {
     backendTunnel?: boolean;
     /** Optional single-flight bearer refresh when HTTP or WS auth fails with 401 (used by Web sessions). */
     refreshToken?: () => Promise<string | null>;
-    /** For tests. */
+    /** Sends every HTTP request, instead of the browser's. */
     fetch?: FetchRequest;
+    /** Opens every socket, instead of the browser's: the interactive ones, terminals, the hosted browser and file watches. */
+    WebSocket?: typeof WebSocket;
     /** For tests: how long a retry waits. */
     sleep?: (ms: number) => Promise<void>;
     /** For tests: opens the interactive sockets. */
@@ -451,6 +453,7 @@ export class HttpTransport implements Transport {
     readonly #refreshToken?: () => Promise<string | null>;
     #inflightRefresh?: Promise<string | null>;
     readonly #fetch: FetchRequest;
+    readonly #WebSocket: typeof WebSocket | undefined;
     readonly #socketFetch: FetchRequest;
     readonly #sleep: (ms: number) => Promise<void>;
     readonly #bodyTrackers = new WeakMap<
@@ -486,8 +489,10 @@ export class HttpTransport implements Transport {
         refreshToken,
         fetch: fetchImpl = (...args) => fetch(...args),
         sleep = sleepFor,
-        openSocket,
+        WebSocket: Socket,
+        openSocket = Socket && ((url, protocols) => new Socket(url, protocols) as unknown as SocketLike),
     }: HttpTransportOptions) {
+        this.#WebSocket = Socket;
         this.#base = url.replace(/\/+$/, '');
         this.#basePath = basePathOf(this.#base);
         this.#token = token;
@@ -1629,6 +1634,7 @@ export class HttpTransport implements Transport {
             ...(this.#refreshSocketToken && { refreshToken: this.#refreshSocketToken }),
             target: () => ({ base: this.#base, headers: this.#headers }),
             fetch: this.#fetch,
+            ...(this.#WebSocket && { WebSocket: this.#WebSocket }),
             route: ROUTES.projectFs(projectId),
             folderId,
             ...(workspaceId !== undefined && { workspaceId }),
@@ -1835,6 +1841,7 @@ export class HttpTransport implements Transport {
         const stream = new HostedBrowserSocket({
             address: () => ({ url: this.#base.replace(/^http/, 'ws') + path, token: this.#token }),
             handlers,
+            ...(this.#WebSocket && { WebSocket: this.#WebSocket }),
             diagnose: async () => {
                 const response = await this.#socketFetch(this.#base + path, {
                     headers: this.#headers,
@@ -2120,6 +2127,7 @@ export class HttpTransport implements Transport {
             diagnose: this.#diagnose,
             ...(this.#refreshSocketToken && { refreshToken: this.#refreshSocketToken }),
             handlers,
+            ...(this.#WebSocket && { WebSocket: this.#WebSocket }),
             address: () => ({
                 url: `${this.#base.replace(/^http/, 'ws')}${ROUTES.terminalStream(terminalId)}`,
                 token: this.#token,

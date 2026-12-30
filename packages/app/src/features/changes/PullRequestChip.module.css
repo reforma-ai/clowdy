@@ -101,3 +101,10 @@
         gap: var(--spacing-4);
     }
 }
+
+@media (hover: none) {
+    .controls {
+        opacity: 1;
+        pointer-events: auto;
+    }
+}

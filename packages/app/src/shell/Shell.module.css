@@ -5,11 +5,19 @@
     /* A 30px control with equal room above and below; keep clear of the Windows caption buttons. */
     --title-band-height: max(calc(var(--spacing-30) + 2 * var(--plate-inset)), var(--titlebar-trailing-height));
 
+    position: relative;
     display: flex;
     height: 100dvh;
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
     overflow: hidden;
     overscroll-behavior: none;
     color: var(--color-text);
+}
+
+/* Before the rail mounts, the shell still owns the exposed right edge. */
+.shell:not([data-side-rail-shown]) {
+    padding-right: env(safe-area-inset-right, 0px);
 }
 
 /* Two 1px borders complete the 4px visible gap between the surfaces. */

@@ -21,11 +21,18 @@ body {
     height: 100%;
 }
 
-html:has(.auth-page),
-body:has(.auth-page) {
+html:has(.auth-page) {
     height: auto;
     min-height: 100%;
     overflow-y: auto;
+}
+
+/* Keep html as the sole document scroller on auth pages so body's overscroll-behavior does not trap touch or wheel scrolling. */
+body:has(.auth-page) {
+    height: auto;
+    min-height: 100%;
+    overflow: visible;
+    overscroll-behavior: auto;
 }
 
 :focus-visible {

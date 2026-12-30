@@ -16,6 +16,7 @@ import { SearchInput } from '../Input';
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '../List';
 import { Scrollable } from '../Scrollable';
 import { Show } from '../Show';
+import { useBoxWidth } from '../SplitView/useBoxWidth';
 import { Text } from '../Text';
 import {
     layerRest,
@@ -144,7 +145,9 @@ function SettingsLayoutRoot({
     className,
     children,
 }: SettingsLayoutProps) {
-    const compact = useCompactScreen();
+    const compactScreen = useCompactScreen();
+    const [boxRef, width] = useBoxWidth();
+    const compact = compactScreen || (width > 0 && width < 760);
     const [ownPageShown, setOwnPageShown] = useState(false);
     const pageShown = pageShownProp ?? ownPageShown;
     const showPage = (shown: boolean) => {
@@ -281,7 +284,12 @@ function SettingsLayoutRoot({
                 markJumpConsumed,
             }}
         >
-            <div className={cn(styles.root, className)} data-compact={compact || undefined}>
+            <div
+                ref={boxRef}
+                className={cn(styles.root, className)}
+                data-compact={compact || undefined}
+                data-narrow={(width >= 760 && width < 900) || undefined}
+            >
                 {children}
             </div>
         </SettingsLayoutContext>

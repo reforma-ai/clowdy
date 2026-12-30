@@ -1,0 +1,62 @@
+import { registerClipboardWriter } from '@clowdy/lib/clipboard';
+import { registerExternalLinkOpener } from '@clowdy/lib/externalLink';
+import { type HapticStyle, registerHaptics } from '@clowdy/lib/haptics';
+import { PREVIEW_FRAME_PATH } from '@clowdy/protocol/previewFrame';
+
+import type { DesktopNotification } from '../bridge/bridge';
+
+export { writeClipboardText } from '@clowdy/lib/clipboard';
+export { openExternalUrl } from '@clowdy/lib/externalLink';
+export { triggerHaptic } from '@clowdy/lib/haptics';
+
+/** What a native mobile shell does instead of the browser. Each one is optional, and the desktop and web apps register none. */
+export interface MobilePlatformHooks {
+    openExternalUrl?: (url: string) => Promise<void> | void;
+    /** Offers the file to save or share. False when the person dismissed the sheet, which is no error. */
+    saveOrShareFile?: (file: { name: string; mediaType: string; bytes: Uint8Array }) => Promise<boolean>;
+    writeClipboard?: (text: string) => Promise<void>;
+    /** Shows a notification of the system. False when it was not shown, and the app shows a toast instead. */
+    notifyLocal?: (notification: DesktopNotification) => Promise<boolean>;
+    triggerHaptic?: (style: HapticStyle) => void;
+    /** Where the shell serves the page of `@clowdy/protocol/previewFrame`. */
+    previewFramePath?: string;
+}
+
+let hooks: MobilePlatformHooks = {};
+let backHandler: (() => boolean) | undefined;
+
+/** Registers what the shell can do, once at boot. Returns what takes it all away. */
+export function registerMobilePlatformHooks(next: MobilePlatformHooks): () => void {
+    hooks = next;
+    const removers = [
+        next.openExternalUrl && registerExternalLinkOpener(next.openExternalUrl),
+        next.writeClipboard && registerClipboardWriter(next.writeClipboard),
+        next.triggerHaptic && registerHaptics(next.triggerHaptic),
+    ];
+
+    return () => {
+        if (hooks === next) hooks = {};
+        for (const remove of removers) remove?.();
+    };
+}
+
+export function getMobilePlatformHooks(): MobilePlatformHooks {
+    return hooks;
+}
+
+export function getPreviewFramePath(): string {
+    return hooks.previewFramePath ?? PREVIEW_FRAME_PATH;
+}
+
+/** Sets the one handler of the hardware Back button; a later one replaces it. Returns what takes it away. */
+export function registerNativeBackHandler(handler: () => boolean): () => void {
+    backHandler = handler;
+    return () => {
+        if (backHandler === handler) backHandler = undefined;
+    };
+}
+
+/** Takes one step back inside the app. False when there is none, and the shell leaves the app. */
+export function dispatchNativeBack(): boolean {
+    return backHandler?.() ?? false;
+}

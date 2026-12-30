@@ -3,6 +3,7 @@ import { addBackLayer, BACK_LAYER_SETTLE_MS } from '@clowdy/lib/backLayers';
 import { makeAutoObservable } from 'mobx';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { dispatchNativeBack } from '../platform/mobileHooks';
 import { connectBrowserBack } from './browserBack';
 
 /** A browser's list of entries: going through it tells the page later, as a browser does. */
@@ -17,6 +18,9 @@ class Entries {
     pushState(state: unknown) {
         this.states = [...this.states.slice(0, this.at + 1), state];
         this.at++;
+    }
+    back() {
+        this.go(-1);
     }
     go(by: number) {
         setTimeout(() => {
@@ -203,4 +207,45 @@ it('keeps what the router has in its entry', async () => {
     await settle();
 
     expect(browser.state).toEqual({ router: 'kept', clowdyDepth: 1 });
+});
+
+it('takes one step for each hardware Back, through the entry of the browser, and refuses when none is left', async () => {
+    places.visit();
+    await settle();
+    const closed = vi.fn();
+    open(closed);
+    await settle();
+    expect(browser.at).toBe(2);
+
+    expect(dispatchNativeBack()).toBe(true);
+    await settle();
+    expect([closed.mock.calls.length, places.backSteps, browser.at]).toEqual([1, 1, 1]);
+
+    expect(dispatchNativeBack()).toBe(true);
+    await settle();
+    expect([places.backSteps, browser.at]).toEqual([0, 0]);
+
+    expect(dispatchNativeBack()).toBe(false);
+    expect(browser.left).toBe(false);
+});
+
+it('takes a step that has no entry of the browser yet, on a hardware Back', async () => {
+    const closed = vi.fn();
+    open(closed);
+
+    expect(dispatchNativeBack()).toBe(true);
+    await settle();
+    expect([closed.mock.calls.length, browser.at, browser.left]).toEqual([1, 0, false]);
+
+    places.visit();
+    expect(dispatchNativeBack()).toBe(true);
+    await settle();
+    expect([places.backSteps, browser.at]).toEqual([0, 0]);
+});
+
+it('leaves hardware Back to the shell once disconnected', () => {
+    places.visit();
+    disconnect();
+
+    expect(dispatchNativeBack()).toBe(false);
 });

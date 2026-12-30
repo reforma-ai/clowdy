@@ -31,9 +31,11 @@ import type { PanelWidthKind } from './panelWidth';
 export function SidePanelLayout({
     children,
     hasLeadingRail = false,
+    sidebarOverlay = false,
 }: {
     children: ReactNode;
     hasLeadingRail?: boolean;
+    sidebarOverlay?: boolean;
 }) {
     const { open, tab, tabHasTree, expanded } = useSidePanel();
     const kind = tab;
@@ -80,8 +82,15 @@ export function SidePanelLayout({
     }, []);
 
     const sideMinimum = tabHasTree && !expanded ? TREE_PANEL_MIN_WIDTH : SIDE_PANEL_MIN_WIDTH;
-    const pageMinimum = hasLeadingRail ? WINDOW_MIN_WIDTH_WITH_LEADING_RAIL : WINDOW_MIN_WIDTH;
-    const desiredMinimum = pageMinimum + Math.max(0, sidebarWidth - SIDEBAR_MIN_WIDTH);
+    // Derive the existing 10px frame allowance without duplicating its private constant.
+    const frameMinimum = WINDOW_MIN_WIDTH - SIDEBAR_MIN_WIDTH;
+    const pageMinimum =
+        sidebarOverlay || sidebarWidth === 0
+            ? frameMinimum - (hasLeadingRail ? 4 : 0)
+            : hasLeadingRail
+              ? WINDOW_MIN_WIDTH_WITH_LEADING_RAIL
+              : WINDOW_MIN_WIDTH;
+    const desiredMinimum = pageMinimum + (sidebarOverlay ? 0 : Math.max(0, sidebarWidth - SIDEBAR_MIN_WIDTH));
     const windowMinimum =
         open && groupWidth > 0
             ? Math.max(pageMinimum, Math.min(desiredMinimum, groupWidth - sideMinimum))

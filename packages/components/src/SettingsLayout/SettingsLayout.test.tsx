@@ -811,6 +811,46 @@ describe('SettingsLayout compact navigation', () => {
         expect([sidebar().hidden, content().hidden]).toEqual([true, false]);
     });
 
+    it('uses list navigation below 760px in a wide window and keeps the draft across resizing', () => {
+        compact = false;
+        const observers = new Map<Element, ResizeObserverCallback>();
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                constructor(private callback: ResizeObserverCallback) {}
+                observe(element: Element) {
+                    observers.set(element, this.callback);
+                }
+                unobserve(element: Element) {
+                    observers.delete(element);
+                }
+                disconnect() {}
+            }
+        );
+        act(() => root.render(<Harness />));
+        const layout = host.firstElementChild!;
+        const resize = (width: number) =>
+            act(() =>
+                observers.get(layout)?.(
+                    [{ target: layout, contentRect: { width } } as ResizeObserverEntry],
+                    {} as ResizeObserver
+                )
+            );
+        const input = host.querySelector('input[aria-label="Draft"]') as HTMLInputElement;
+        input.value = 'Tablet draft';
+        resize(759);
+        expect([sidebar().hidden, content().hidden]).toEqual([false, true]);
+        pressOption();
+        expect([sidebar().hidden, content().hidden]).toEqual([true, false]);
+        resize(760);
+        expect([sidebar().hidden, content().hidden]).toEqual([false, false]);
+        resize(759);
+        expect([sidebar().hidden, content().hidden]).toEqual([true, false]);
+        expect(host.querySelector('input[aria-label="Draft"]')).toBe(input);
+        expect(input.value).toBe('Tablet draft');
+        vi.unstubAllGlobals();
+    });
+
     it('keeps the mounted draft when switching to desktop and back to the phone list', () => {
         act(() => root.render(<Harness />));
         const input = host.querySelector('input[aria-label="Draft"]') as HTMLInputElement;

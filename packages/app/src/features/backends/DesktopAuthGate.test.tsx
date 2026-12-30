@@ -7,12 +7,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createUnavailableTransport } from '../../daemon/config';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { Backends } from './backendsStore';
 import { authGateOf, DesktopAuthGate } from './DesktopAuthGate';
 import { CLOUD_IN, CLOUD_OUT, DOWN, type MockBackends, mockBackends, TEAM_BACKEND } from './testing';
 
 import type { BackendConnection } from '../../bridge/backends';
+import type { RootStoreOptions } from '../../stores/RootStore';
 
 vi.mock('@clowdy/components/AuthPresentation', () => ({ animateAuthPresentation: () => () => undefined }));
 
@@ -37,7 +39,14 @@ const press = async (name: string) => {
     await settle();
 };
 
-async function mount(bridge: MockBackends | undefined, { cloudOnly = false, isLocalWorkOff = false } = {}) {
+type MountOptions = Pick<RootStoreOptions, 'cloudOnly' | 'ownsSignIn' | 'canContinueLocally'> & {
+    isLocalWorkOff?: boolean;
+};
+
+async function mount(
+    bridge: MockBackends | undefined,
+    { cloudOnly = false, isLocalWorkOff = false, ...capabilities }: MountOptions = {}
+) {
     const transport = new FixtureTransport();
     const backends = new Backends();
     const started = backends.start(bridge, transport);
@@ -50,7 +59,7 @@ async function mount(bridge: MockBackends | undefined, { cloudOnly = false, isLo
               cloudOnly: true,
               computer: transport,
           })
-        : new RootStore(transport, { storage: undefined, backends, cloudOnly });
+        : new RootStore(transport, { storage: undefined, backends, cloudOnly, ...capabilities });
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -67,7 +76,7 @@ async function mount(bridge: MockBackends | undefined, { cloudOnly = false, isLo
     return { backends, started };
 }
 
-async function open(connections: BackendConnection[], options?: { cloudOnly?: boolean; isLocalWorkOff?: boolean }) {
+async function open(connections: BackendConnection[], options?: MountOptions) {
     const bridge = mockBackends(connections);
     const { backends, started } = await mount(bridge, options);
 
@@ -286,5 +295,67 @@ describe('the sign-in page', () => {
 
         expect(bridge.remove).not.toHaveBeenCalled();
         expect(button(m.desktop_connections_sign_in_with_browser())).toBeDefined();
+    });
+});
+
+describe('an app that signs in itself and has no computer', () => {
+    const mobile = { cloudOnly: true, ownsSignIn: true, canContinueLocally: false };
+
+    it('has the gate, without work that needs a computer', async () => {
+        await open([CLOUD_OUT], mobile);
+
+        expect(isGated()).toBe(true);
+        expect(button(m.desktop_connections_sign_in_with_browser())).toBeDefined();
+        expect(button(m.desktop_connections_gate_continue_locally())).toBeUndefined();
+    });
+
+    it('offers only to try again when the connections cannot be read', async () => {
+        const bridge = mockBackends([]);
+        bridge.list.mockRejectedValue(new Error('Locked'));
+        const { started } = await mount(bridge, mobile);
+        await started.loaded.catch(() => undefined);
+        await settle();
+
+        expect(text()).toContain(m.desktop_connections_gate_reading_failed());
+        expect(button(m.common_retry())).toBeDefined();
+        expect(button(m.desktop_connections_gate_continue_locally())).toBeUndefined();
+    });
+
+    it('shows the code and the server before the browser, and opens it as often as asked, also when the copy fails', async () => {
+        const { bridge } = await open([CLOUD_OUT], mobile);
+        const authorizeUrl = 'https://cloud.example/desktop-authorize?id=1';
+        const opener = vi.fn();
+        const writeClipboard = vi.fn(async (_text: string) => undefined);
+        const unregister = registerMobilePlatformHooks({ openExternalUrl: opener, writeClipboard });
+        bridge.signIn.mockImplementation(() => new Promise(() => undefined));
+        await press(m.desktop_connections_sign_in_with_browser());
+        await act(async () =>
+            bridge.sendSignIn({
+                connectionId: 'cloud',
+                url: CLOUD_OUT.url,
+                verificationCode: 'ABCD-1234',
+                authorizeUrl,
+                loopback: false,
+                expiresAt: Date.now() + 60_000,
+            })
+        );
+
+        expect(document.body.querySelector('[data-verification-code]')?.textContent).toBe('ABCD-1234');
+        expect(text()).toContain(m.desktop_connections_enter_code_to_sign_in_to({ server: CLOUD_OUT.name }));
+        expect(opener).not.toHaveBeenCalled();
+
+        await press(m.desktop_connections_copy_code_and_open_browser());
+        expect([writeClipboard.mock.calls, opener.mock.calls]).toEqual([[['ABCD-1234']], [[authorizeUrl]]]);
+
+        await press(m.desktop_connections_open_browser());
+        await press(m.desktop_connections_copy_code());
+        expect([writeClipboard.mock.calls.length, opener.mock.calls.length]).toEqual([2, 2]);
+
+        writeClipboard.mockRejectedValue(new Error('Denied'));
+        vi.spyOn(navigator.clipboard, 'writeText').mockRejectedValue(new Error('Denied'));
+        await press(m.desktop_connections_copy_code_and_open_browser());
+        expect(opener).toHaveBeenCalledTimes(3);
+        expect(text()).toContain('ABCD-1234');
+        unregister();
     });
 });

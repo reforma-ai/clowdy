@@ -29,6 +29,7 @@ import {
     OsWindows,
 } from '@clowdy/icons/assets';
 import { Apple, Github, Gitlab, Google } from '@clowdy/icons/logo';
+import { openExternalUrl } from '@clowdy/lib/externalLink';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -643,11 +644,7 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                                                             onAction={() =>
                                                                 void run(async () => {
                                                                     if (!browserAccount && externalAccountUrl) {
-                                                                        window.open(
-                                                                            externalAccountUrl,
-                                                                            '_blank',
-                                                                            'noopener,noreferrer'
-                                                                        );
+                                                                        openExternalUrl(externalAccountUrl);
                                                                         return;
                                                                     }
                                                                     const result = await webAuth.request<{

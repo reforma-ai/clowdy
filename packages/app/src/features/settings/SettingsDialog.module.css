@@ -11,3 +11,9 @@
 .window:global([data-modal-drawer]) {
     --drawer-close-top: var(--spacing-16);
 }
+
+@media (max-width: 1023px) {
+    .window:global([data-modal-window]) {
+        --modal-overlay-inset: var(--spacing-16);
+    }
+}

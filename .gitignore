@@ -46,3 +46,17 @@ yarn-error.log*
 
 # Daemon failed-file journal (per checkout)
 /apps/daemon/.daemon-test-reruns/
+
+# Capacitor synced web assets and local native build outputs
+apps/mobile/ios/App/App/public/
+apps/mobile/ios/App/App/capacitor.config.json
+apps/mobile/ios/App/build/
+apps/mobile/ios/DerivedData/
+apps/mobile/android/app/src/main/assets/public/
+apps/mobile/android/app/src/main/assets/capacitor.config.json
+apps/mobile/android/app/src/main/assets/capacitor.plugins.json
+apps/mobile/android/capacitor-cordova-android-plugins/
+apps/mobile/android/.gradle/
+apps/mobile/android/build/
+apps/mobile/android/app/build/
+apps/mobile/android/local.properties

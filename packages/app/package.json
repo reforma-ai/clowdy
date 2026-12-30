@@ -19,6 +19,7 @@
         "./theme": "./src/theme.ts",
         "./bridge/*": "./src/bridge/*.ts",
         "./daemon/*": "./src/daemon/*.ts",
+        "./platform/*": "./src/platform/*.ts",
         "./stores": "./src/stores/index.ts",
         "./stores/*": "./src/stores/*.ts",
         "./shell/*": "./src/shell/*.tsx",
