@@ -103,6 +103,11 @@
     }
 }
 
+/* A long address or command ends in an ellipsis: an inline box would run past the card. */
+.address {
+    display: block;
+}
+
 .deviceMetadata,
 .deviceActions {
     display: flex;

@@ -185,7 +185,7 @@ export const OrganizationMcpServers = observer(function OrganizationMcpServers({
                                             </span>
                                         }
                                         description={
-                                            <Text as="span" variant="xs" color="secondary" truncate>
+                                            <Text variant="xs" color="secondary" truncate className={styles.address}>
                                                 {server.transport === 'http'
                                                     ? server.url
                                                     : formatCommandLine(server.command ?? '', server.args ?? [])}
