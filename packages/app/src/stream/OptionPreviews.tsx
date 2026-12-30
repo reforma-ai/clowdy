@@ -155,6 +155,7 @@ export function OptionPreviewDialog({
     }, [isOpen]);
 
     if (!option) return null;
+    const hasMultipleOptions = options.length > 1;
 
     return (
         <Dialog
@@ -173,48 +174,50 @@ export function OptionPreviewDialog({
                 title={option.label}
                 description={option.description}
                 actions={
-                    <>
-                        {options.length > 1 && (
-                            <div className={styles.steps}>
+                    (hasMultipleOptions || onChoose) && (
+                        <>
+                            {hasMultipleOptions && (
+                                <div className={styles.steps}>
+                                    <Button
+                                        size="sm"
+                                        iconOnly
+                                        aria-label={m.desktop_conversation_previous_option()}
+                                        tooltip={m.desktop_conversation_previous_option()}
+                                        onPress={() => step(-1)}
+                                    >
+                                        <ChevronLeft />
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        iconOnly
+                                        aria-label={m.desktop_conversation_next_option()}
+                                        tooltip={m.desktop_conversation_next_option()}
+                                        onPress={() => step(1)}
+                                    >
+                                        <ChevronRight />
+                                    </Button>
+                                    <Text variant="sm" className={styles.position} color="secondary" aria-live="polite">
+                                        {m.desktop_conversation_option_number_of_total({
+                                            number: options.indexOf(option) + 1,
+                                            total: options.length,
+                                        })}
+                                    </Text>
+                                </div>
+                            )}
+                            {onChoose && (
                                 <Button
                                     size="sm"
-                                    iconOnly
-                                    aria-label={m.desktop_conversation_previous_option()}
-                                    tooltip={m.desktop_conversation_previous_option()}
-                                    onPress={() => step(-1)}
+                                    color="primary"
+                                    onPress={() => {
+                                        onChoose(option.id);
+                                        onOpenChange(undefined);
+                                    }}
                                 >
-                                    <ChevronLeft />
+                                    {m.desktop_conversation_choose_this_option()}
                                 </Button>
-                                <Button
-                                    size="sm"
-                                    iconOnly
-                                    aria-label={m.desktop_conversation_next_option()}
-                                    tooltip={m.desktop_conversation_next_option()}
-                                    onPress={() => step(1)}
-                                >
-                                    <ChevronRight />
-                                </Button>
-                                <Text variant="sm" className={styles.position} color="secondary" aria-live="polite">
-                                    {m.desktop_conversation_option_number_of_total({
-                                        number: options.indexOf(option) + 1,
-                                        total: options.length,
-                                    })}
-                                </Text>
-                            </div>
-                        )}
-                        {onChoose && (
-                            <Button
-                                size="sm"
-                                color="primary"
-                                onPress={() => {
-                                    onChoose(option.id);
-                                    onOpenChange(undefined);
-                                }}
-                            >
-                                {m.desktop_conversation_choose_this_option()}
-                            </Button>
-                        )}
-                    </>
+                            )}
+                        </>
+                    )
                 }
             >
                 <div tabIndex={-1} className={styles.mockup} data-slot="option-preview-large">
