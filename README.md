@@ -31,6 +31,8 @@ Running one coding agent is easy. Running a whole team across several projects w
 
 And it all feels effortless: the tools you use dozens of times a day are right beside the conversation, not scattered across apps and terminal windows.
 
+The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting native platform integration and device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. It is not available in the app stores yet. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`.
+
 ## Installation
 
 On macOS, run in a terminal:

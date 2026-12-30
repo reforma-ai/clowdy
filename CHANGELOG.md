@@ -4,6 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-29
 
+- Clowdy for iPhone, iPad and Android enters development preview with a bundled workspace UI, Clowdy Cloud and self-hosted sign-in, native networking, secure credential storage and system sharing (awaiting native platform integration and device verification).
+
 - Open screenshots an agent shares in the built-in image viewer from the conversation or its **Outputs** while the original file is available.
 - Share HTTP and stdio MCP servers across an Organization or a specific Organization Space through Settings → Agents → MCPs and Settings → Organizations → [Org] → MCP servers. Organization administrators manage access using the shared resource access picker (Admins only, All members, or Selected members) with AES-256-GCM write-only encrypted static secrets on the backend, while OAuth 2.1 sign-in stays personal and isolated per user on shared devices. Members see inherited Organization MCPs inside Space settings and can switch any shared MCP on or off for their own account.
 - Merge a pull request and the chat goes on by itself: Clowdy wakes its agent once, when the release, deploy or other CI that the merge started has ended, or soon after a merge that starts none. It works for a merge on the site too, follows **Wake on CI** of the Agent mode, and agents no longer sit in a loop waiting for you to merge.
