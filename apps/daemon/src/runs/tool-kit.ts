@@ -6,6 +6,8 @@ import type { HostedAdmissionRuntime } from '../browser/hostedAdmission';
 import type { Config } from '../config';
 import type { ThreadLimitKey } from '../db/appSettings';
 import type { ToolDefinition } from '../engine/types';
+import type { AgentGit } from '../git/agentGit';
+import type { CreatePullRequests } from '../git/createPullRequest';
 import type { GitRemote } from '../git/remote';
 import type { GitNetwork } from '../github/gitTransport';
 import type { McpService } from '../mcp/service';
@@ -30,6 +32,10 @@ export interface ToolDeps {
     browserAdmission?: HostedAdmissionRuntime;
     gitNetwork?: GitNetwork;
     gitRemote?: Pick<GitRemote, 'push'>;
+    /** The network commands of the agent's git where the repository uses the GitHub App. */
+    agentGit?: Pick<AgentGit, 'carry'>;
+    /** Opens the pull request the agent wrote, where the repository uses the GitHub App. */
+    pullRequests?: Pick<CreatePullRequests, 'open' | 'usesApp'>;
     ciRuns?: Pick<CiRuns, 'follow' | 'unfollow'>;
     mcp?: McpService;
     store: Store;

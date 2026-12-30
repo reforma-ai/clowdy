@@ -51,6 +51,9 @@ import type { Push } from '../git/pushes';
 import type { Store } from '../store';
 import type { MessageDeps } from './messages';
 
+/** Whether whoever asks may start the jobs of a repository again: it is named, or it is the one of a pull request. */
+export type MayRerun = (target: { repo: GitHubRepo } | { url: string }) => Promise<boolean>;
+
 export type CiSource = Pick<CiReader, 'readRun' | 'readChecks' | 'readPush' | 'activeRuns' | 'rerunFailed' | 'repoOf'>;
 
 const MINUTE = 60_000;
@@ -702,7 +705,7 @@ export class CiRuns {
     }
 
     /** Starts the failed jobs again. The card shows them as waiting at once; the next reads bring what GitHub made of it. */
-    async rerun(chatId: string, id: string): Promise<void> {
+    async rerun(chatId: string, id: string, mayRerun?: MayRerun): Promise<void> {
         const { store, source } = this.deps;
         const root = rootChatOf(store, requireChat(store, chatId));
         const record = getCiRun(store.db, id);
@@ -712,6 +715,7 @@ export class CiRuns {
         const link = this.#linkOf(record);
 
         if (link) {
+            if (mayRerun && !(await mayRerun({ url: link.url }))) throw notFound('CI run', id);
             await this.#pullRequestCi.rerun(placeForLink(store, link), link);
             // Whoever starts the jobs again wants to hear of them, also in a chat that rested for long.
             store.tx(() => {
@@ -737,6 +741,7 @@ export class CiRuns {
             const repo = (each.watch.run ?? each.watch.push)?.repo;
 
             if (!repo) throw conflict("This repository can't be reached");
+            if (mayRerun && !(await mayRerun({ repo }))) throw notFound('CI run', id);
 
             await source.rerunFailed(place, repo, each.snapshot.failedRunIds);
             this.#showRestarted(each);

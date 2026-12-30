@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readdir, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, resolve } from 'node:path';
 
 import { conflict, unavailable } from '../errors';
 import { isGitHubComRemote, parseRemote } from '../git/githubRemote';
@@ -36,7 +36,7 @@ const NAME = /^[a-z\d_.-]{1,100}$/i;
 const DROPPED =
     /^(?:GIT_CONFIG|GIT_CONFIG_COUNT|GIT_CONFIG_KEY_\d+|GIT_CONFIG_VALUE_\d+|GIT_CONFIG_PARAMETERS|GIT_ASKPASS|SSH_ASKPASS(?:_REQUIRE)?|GIT_ALLOW_PROTOCOL|GIT_PROTOCOL_FROM_USER|GIT_TRACE.*|GIT_CURL_VERBOSE|GIT_REDACT_COOKIES|GIT_SSL_NO_VERIFY|GIT_SSH.*)$/i;
 
-/** What a network command is for: a read (fetch, ls-remote, clone) or a write (push). Hooks of the repository run only for writes; see `GitHubGitTransport`. */
+/** What a network command is for: a read (fetch, ls-remote, clone) or a write (push). Hooks of the repository run only for writes, once the credential is gone (`hookScript`). */
 export type GitNetworkKind = 'read' | 'write';
 
 /** Where a network command goes: a remote of the repository in `cwd`, by name, or an address a clone is given (run in `cwd`, which need not be a repository). */
@@ -103,6 +103,36 @@ function helperScript(credential: string, url: URL): string {
     ].join('\n');
 }
 
+/** The hooks a push runs: before it sends, and when it moves the tracking branch. */
+const PUSH_HOOKS = ['pre-push', 'reference-transaction'];
+
+/**
+ * The daemon's hook in front of the repository's own: it removes the credential, whether git claimed it or not, and only then becomes the real one, with the
+ * same arguments, input and exit code. The real one gets its git back: without the settings of the transport, which are for this one push, and with the
+ * name of the remote it knows. One that is missing or cannot be run is passed over, as git does.
+ */
+function hookScript(name: string, real: string, credential: string, remote: string, env: Env): string {
+    const secrets = `${quoted(credential)} ${quoted(`${credential}.claimed`)}`;
+    const restored = ['GIT_CONFIG_PARAMETERS', 'GIT_ALLOW_PROTOCOL'].map(key =>
+        env[key] === undefined ? `unset ${key}` : `export ${key}=${quoted(env[key])}`
+    );
+
+    return [
+        '#!/bin/sh',
+        `rm -f ${secrets}`,
+        `for secret in ${secrets}; do [ ! -e "$secret" ] || exit 1; done`,
+        'unset secret',
+        ...restored,
+        `hook=${quoted(real)}`,
+        // Git for Windows takes a program of that name too.
+        '[ -x "$hook" ] || hook="$hook.exe"',
+        '[ -f "$hook" ] && [ -x "$hook" ] || exit 0',
+        ...(name === 'pre-push' ? ['shift', `set -- ${quoted(remote)} "$@"`] : []),
+        'exec "$hook" "$@"',
+        '',
+    ].join('\n');
+}
+
 /**
  * The `-c` pairs of a transported run, before the subcommand. The destination is bound to the verified repository: the command names a remote that exists
  * only here (`remote.<standIn>.url` is the repository's HTTPS address, its fetch refspec fixed to the target remote's tracking refs), so nothing in the
@@ -111,18 +141,15 @@ function helperScript(credential: string, url: URL): string {
  * prefix any rule can have, and a rule of the same length in a config file (which would win) is refused before git runs (`#unsupported`).
  *
  * Git can use nothing but the operation's one-time credential: every credential helper and extra header is cleared at each level a URL-specific setting
- * could match (the generic key, the host, the repository's full address), redirects are not followed, TLS is verified, and only HTTPS is allowed. Hooks:
- * a read runs none (`core.hooksPath` is an empty folder), since a public repository is read without a credential, which would still be there for them; a
- * write runs the person's hooks as before, after git has claimed the credential.
+ * could match (the generic key, the host, the repository's full address), redirects are not followed, TLS is verified, and only HTTPS is allowed. It is asked
+ * for before the first request (`http.proactiveAuth`, git 2.46 and later), so a sign-in for the server in `~/.netrc` is not used in its place.
+ *
+ * No program of the repository or of the person runs while the credential is there. That git asked for it, and so claimed it, cannot be relied on: a public
+ * repository is read without one, and git signs in from `~/.netrc` without asking. So a read runs no hooks (`core.hooksPath` is an empty folder), and a write
+ * runs them through `hookScript`, which removes the credential first. The other programs a repository can have git run in a fetch (the file
+ * monitor, the lister of alternates, the maintenance after it with its own hooks) are off for the same reason: an agent can write that configuration.
  */
-function configOf(
-    route: GitHubRoute,
-    standIn: string,
-    tracking: string,
-    helper: string,
-    kind: GitNetworkKind,
-    hooks: string
-) {
+function configOf(route: GitHubRoute, standIn: string, tracking: string, helper: string, hooks: string) {
     const server = new URL(route.url);
     const levels = ['', `${server.origin}/.`, `${route.url}.`];
     const pairs: string[] = [];
@@ -145,13 +172,23 @@ function configOf(
         set(`${http}extraHeader`, '');
         set(`${http}followRedirects`, 'false');
         set(`${http}sslVerify`, 'true');
+        set(`${http}proactiveAuth`, 'basic');
     }
 
     set('core.askPass', '');
     set('credential.interactive', 'false');
     set('protocol.allow', 'never');
     set(`protocol.${server.protocol.slice(0, -1)}.allow`, 'always');
-    if (kind === 'read') set('core.hooksPath', hooks);
+    set('core.fsmonitor', 'false');
+    set('core.alternateRefsCommand', 'true');
+    set('maintenance.auto', 'false');
+    set('gc.auto', '0');
+    // A signed push runs the signing program, and a submodule's push its own hooks.
+    set('push.gpgSign', 'false');
+    set('push.recurseSubmodules', 'no');
+    set('fetch.recurseSubmodules', 'false');
+    set('submodule.recurse', 'false');
+    set('core.hooksPath', hooks);
 
     return pairs;
 }
@@ -285,13 +322,15 @@ export class GitHubGitTransport implements GitNetwork {
             return git([], env, 'address' in target ? target.address : target.remote);
 
         const scoped = this.#team ? teamGitEnv(env) : transportedEnv(env, protocolOf(route));
-        const hooks = await this.#prepare().then(() => join(this.#directory, 'no-hooks'));
+        const noHooks = await this.#prepare().then(() => join(this.#directory, 'no-hooks'));
         // A clone names the address itself; any other command names a stand-in remote that no file can define ahead (its name is random).
         const standIn = 'address' in target ? '' : `${STAND_IN_PREFIX}${randomUUID()}`;
         const tracking = 'address' in target ? '' : target.remote;
         const remote = standIn === '' ? route.url : standIn;
 
         await this.#unsupported(target.cwd, route, scoped);
+        const configured = await this.#configuredHooks(target.cwd, scoped, kind);
+        const ownHooks = kind === 'write' ? await this.#hooksOf(target.cwd, scoped) : undefined;
 
         try {
             return await this.#tokens.withRepositoryToken(route.owner, route.name, async token => {
@@ -310,8 +349,21 @@ export class GitHubGitTransport implements GitNetwork {
                         flag: 'wx',
                     });
 
+                    let hooks = noHooks;
+                    if (ownHooks !== undefined) {
+                        hooks = join(operation, 'hooks');
+                        await mkdir(hooks, { mode: 0o700 });
+                        for (const name of PUSH_HOOKS)
+                            await writeFile(
+                                join(hooks, name),
+                                hookScript(name, join(ownHooks, name), credential, tracking, env),
+                                { mode: 0o700, flag: 'wx' }
+                            );
+                    }
+
                     const config = [
-                        ...configOf(route, standIn, tracking, helper, kind, hooks),
+                        ...configOf(route, standIn, tracking, helper, hooks),
+                        ...configured,
                         ...(this.#team ? teamGitConfig(route.url) : []),
                     ];
                     // What git resolves the bound remote to with these very overrides, as a last guard; the binding does not depend on it.
@@ -353,6 +405,36 @@ export class GitHubGitTransport implements GitNetwork {
         return this.#prepared;
     }
 
+    /** The folder git takes the repository's hooks from: its own setting, else the one all its worktrees share. */
+    async #hooksOf(cwd: string, env: Env): Promise<string> {
+        const [path] = await this.#lines(cwd, ['rev-parse', '--git-path', 'hooks'], env);
+
+        if (!path) throw unavailable("Couldn't find the repository's hooks");
+
+        return resolve(cwd, path);
+    }
+
+    /**
+     * Newer gits also run hooks that are written in the configuration (`hook.<name>.command`), which no folder of ours stands in front of. They are switched off for the
+     * run. A check before a push that the person set up this way must not be skipped in silence, so such a push is refused.
+     */
+    async #configuredHooks(cwd: string, env: Env, kind: GitNetworkKind): Promise<string[]> {
+        const settings = await this.#lines(cwd, ['config', '--get-regexp', '^hook\\..*\\.(command|event)$'], env, true);
+        const names = new Set<string>();
+
+        for (const line of settings) {
+            const [, name, setting, value] = /^hook\.(.*)\.(command|event)(?: (.*))?$/i.exec(line) ?? [];
+            if (name === undefined) continue;
+            if (name.includes('=') || (kind === 'write' && setting === 'event' && value?.trim() === 'pre-push'))
+                throw conflict(
+                    `The hook ${name} is set in the Git configuration (hook.*.command), which a push through the Clowdy GitHub App can't run. Put it into the hooks folder of the repository`
+                );
+            names.add(name);
+        }
+
+        return [...names].flatMap(name => ['-c', `hook.${name}.enabled=false`]);
+    }
+
     /** The GitHub.com repository every effective address of the target names, or nothing when none names one. */
     async #resolve(target: GitNetworkTarget, env: Env): Promise<GitHubRoute | undefined> {
         const effective = await this.#addresses(target, env);
@@ -384,25 +466,27 @@ export class GitHubGitTransport implements GitNetwork {
      * Refuses a configuration the binding cannot hold against: an `insteadOf` or `pushInsteadOf` rule whose prefix is exactly the repository's address, which
      * ties with the transport's own rewrite, and git keeps the first of equal length. Shorter rules (`url.git@github.com:.insteadOf=https://github.com/`)
      * lose to the transport's and are left as they are.
+     *
+     * So is a certificate authority that the repository's own configuration brings, which an agent can write: with it whoever answers for github.com would be
+     * believed and sent the credential. The one of the machine's configuration stays, for a network that has its own.
      */
     async #unsupported(cwd: string, route: GitHubRoute, env: Env): Promise<void> {
-        if (this.#team) {
-            // The repository's own config (which an agent can write) may not steer the transport; the operator's global and system config may.
-            const settings = await this.#lines(
-                cwd,
-                [
-                    'config',
-                    '--show-scope',
-                    '--name-only',
-                    '--get-regexp',
-                    '^http\\.(.*\\.)?(sslcainfo|sslcapath|sslcert|sslkey|sslverify|proxy|curloptresolve|cookiefile)$',
-                ],
-                env,
-                true
+        // The repository's own config (which an agent can write) may not steer the transport; the operator's global and system config may.
+        const steering = this.#team
+            ? 'sslcainfo|sslcapath|sslcert|sslkey|sslverify|proxy|curloptresolve|cookiefile'
+            : 'sslcainfo|sslcapath';
+        const settings = await this.#lines(
+            cwd,
+            ['config', '--show-scope', '--name-only', '--get-regexp', `^http\\.(.*\\.)?(${steering})$`],
+            env,
+            true
+        );
+        if (settings.some(line => /^(local|worktree)\s/.test(line)))
+            throw conflict(
+                this.#team
+                    ? 'Repository Git transport settings are unavailable for team operations'
+                    : "This repository's Git configuration sets a certificate authority (http.sslCAInfo or http.sslCAPath), so Clowdy will not send its GitHub access there"
             );
-            if (settings.some(line => /^(local|worktree)\s/.test(line)))
-                throw conflict('Repository Git transport settings are unavailable for team operations');
-        }
         const rules = await this.#lines(
             cwd,
             ['config', '--get-regexp', '--', '^url\\..*\\.(insteadof|pushinsteadof)$'],

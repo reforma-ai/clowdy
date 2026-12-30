@@ -286,6 +286,20 @@ describe('isSafeClowdyCommand', () => {
     const posixShim = '/Users/bionic/Library/Application Support/Clowdy Dev/daemon/bin/clowdy';
     const winShim = 'C:\\Users\\bionic\\AppData\\Local\\Clowdy\\bin\\clowdy.cmd';
 
+    test('asks about what leaves the device, however it is written', () => {
+        for (const line of [
+            'clowdy git pr-create --title x --body y',
+            'clowdy git-carry push',
+            'clowdy g"it" carry --args push',
+            `"${posixShim}" git pr-create --title x`,
+            '"$CLOWDY_CLI" git carry --args push',
+            '"${CLOWDY_CLI}" git-carry push',
+        ])
+            expect([line, isSafeClowdyCommand(line, posixShim, 'darwin')]).toEqual([line, false]);
+        expect(isSafeClowdyCommand('clowdy git-carry push', winShim, 'win32')).toBe(false);
+        expect(isSafeClowdyCommand('clowdy task comment CLO-1 "git carry is slow"', posixShim, 'darwin')).toBe(true);
+    });
+
     test('allows single clowdy, $CLOWDY_CLI, and exact shim command invocations on POSIX', () => {
         expect(isSafeClowdyCommand('clowdy git pr-attribution', posixShim, 'darwin')).toBe(true);
         expect(isSafeClowdyCommand('clowdy', posixShim, 'darwin')).toBe(true);

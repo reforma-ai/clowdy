@@ -37,6 +37,7 @@ import { type WorkerExecutionGrantChannel, WorkerExecutionGrantClient } from './
 import { startSocketHeartbeat } from './heartbeat';
 import { ReconnectDelay } from './reconnectDelay';
 
+import type { MemberProfile } from '../../db/memberProfiles';
 import type { SpaceEnsurePayload } from './spaceEnsure';
 import type { WorkerMembership } from './store';
 
@@ -46,6 +47,8 @@ export interface TunnelActor {
     spaceIds: string[];
     /** Backend-derived opaque originating client identity (`cli_<32-hex>`), present when negotiated. */
     clientId?: string;
+    /** Who the member is in commits, as the backend says; `null` when it knows no email of theirs. Absent for the owner and from an older backend. */
+    profile?: MemberProfile | null;
 }
 
 export type WorkspaceLocalFetch = (
@@ -73,25 +76,46 @@ interface Active {
     upload?: CreditedStream;
 }
 
+/** The profile as git can take it: a name or an email with a line break or an angle bracket would end up as something else in a commit. */
+function parseProfile(raw: unknown): MemberProfile | null | undefined {
+    if (raw === undefined) return undefined;
+    if (!raw || typeof raw !== 'object') return null;
+    const { name, email } = raw as { name?: unknown; email?: unknown };
+    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this takes out
+    const clean = (value: unknown) => String(value ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '');
+    const address = clean(email).trim();
+    if (!/^[^\s@]+@[^\s@]+$/.test(address) || address.length > 320) return null;
+    const words = clean(name).trim().slice(0, 200);
+    // Git refuses a name with nothing but punctuation in it.
+    return { name: /[\p{L}\p{N}]/u.test(words) ? words : address.split('@')[0]!, email: address };
+}
+
 function parseActor(raw: unknown, executionGrantVersion: number): TunnelActor | null {
     if (!raw || typeof raw !== 'object') return null;
-    const candidate = raw as { userId?: unknown; owner?: unknown; spaceIds?: unknown; clientId?: unknown };
+    const candidate = raw as {
+        userId?: unknown;
+        owner?: unknown;
+        spaceIds?: unknown;
+        clientId?: unknown;
+        profile?: unknown;
+    };
     if (typeof candidate.userId !== 'string' || !candidate.userId || typeof candidate.owner !== 'boolean') {
         return null;
     }
     if (!Array.isArray(candidate.spaceIds) || !candidate.spaceIds.every(id => typeof id === 'string')) {
         return null;
     }
-    if (candidate.clientId !== undefined) {
-        if (executionGrantVersion < 1 || !isOpaqueClientId(candidate.clientId)) return null;
-        return {
-            userId: candidate.userId,
-            owner: candidate.owner,
-            spaceIds: candidate.spaceIds,
-            clientId: candidate.clientId,
-        };
+    if (candidate.clientId !== undefined && (executionGrantVersion < 1 || !isOpaqueClientId(candidate.clientId))) {
+        return null;
     }
-    return { userId: candidate.userId, owner: candidate.owner, spaceIds: candidate.spaceIds };
+    const profile = candidate.owner ? undefined : parseProfile(candidate.profile);
+    return {
+        userId: candidate.userId,
+        owner: candidate.owner,
+        spaceIds: candidate.spaceIds,
+        ...(candidate.clientId !== undefined && { clientId: candidate.clientId }),
+        ...(profile !== undefined && { profile }),
+    };
 }
 
 export interface ConnectWorkspaceOptions {

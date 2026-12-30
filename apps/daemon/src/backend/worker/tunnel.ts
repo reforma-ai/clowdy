@@ -15,11 +15,13 @@ import { HOSTED_BROWSER_STREAM_REST } from '@clowdy/protocol/hostedBrowserStream
 
 import {
     type ActorContext,
+    actorChatOwner,
     type CloudExecutionGrant,
     LOCAL_OWNER_ACTOR,
     memberActor,
     registerAuthenticatedWorkerAuthority,
 } from '../../actor';
+import { saveMemberProfile } from '../../db/memberProfiles';
 import { CommandError } from '../../errors';
 import { followFsWatch, openProjectFsWatch } from '../../http/fs-watch-socket';
 import { InteractiveSession } from '../../http/interactive-session';
@@ -672,6 +674,10 @@ export function createWorkerTunnelHandler(
             init.signal
         );
         const spec = getBackendWorkspaceOperation(route.operation);
+        const member = actorChatOwner(actorContext);
+
+        if (member && init.actor.profile !== undefined)
+            saveMemberProfile(services.store.db, member, init.actor.profile);
 
         if (spec.ownerOnly && !actorContext.owner) {
             return failure(

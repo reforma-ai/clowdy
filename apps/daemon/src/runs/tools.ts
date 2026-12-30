@@ -58,7 +58,7 @@ export function toolsFor(
         .filter(tool => !denied.has(tool.name) && !(tool.name === 'task_start' && denied.has('thread_spawn')))
         .map(tool => ({
             ...tool,
-            execute: (...input) => actingFor(owner === undefined, () => tool.execute(...input)),
+            execute: (...input) => actingFor(owner === undefined, () => tool.execute(...input), owner),
         }));
 }
 

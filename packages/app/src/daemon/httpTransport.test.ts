@@ -1125,6 +1125,36 @@ describe('HttpTransport commands', () => {
         expect(calls).toHaveLength(1);
     });
 
+    it('says that a device from before members could push needs an update, and leaves a real refusal alone', async () => {
+        const refusal = {
+            ok: false,
+            error: { code: 'unauthorized', message: 'Only the machine owner can access this endpoint' },
+        };
+        const failure = async (workspaceRevision: number, act: (transport: HttpTransport) => Promise<unknown>) => {
+            const { fetchImpl } = scriptedFetch([json(refusal, 403)]);
+            const transport = new TestHttpTransport({
+                url: 'http://d',
+                token: 't',
+                isLocal: false,
+                workspaceRevision,
+                fetch: fetchImpl,
+            });
+            return act(transport).then(
+                () => undefined,
+                (error: TransportError) => error
+            );
+        };
+        const push = (transport: HttpTransport) => transport.pushGit('p1', { folderId: 'f1' });
+
+        const old = await failure(5, push);
+        expect(old?.message).toBe('Update Clowdy on this device to use this feature');
+        expect(isUnknownRequest(old)).toBe(true);
+        expect((await failure(6, push))?.message).toBe(refusal.error.message);
+        // Never open to a member: an update would not help.
+        const access = await failure(5, transport => transport.getGitHubRepositoryAccess('p1', { folderId: 'f1' }));
+        expect(access?.message).toBe(refusal.error.message);
+    });
+
     it('translates an unsupported remote route refusal into an update message while preserving isUnknownRequest', async () => {
         const { fetchImpl } = scriptedFetch([
             json({ error: 'invalid', message: 'This machine does not support this daemon request' }, 400),

@@ -30,7 +30,7 @@ How they plug together: `orchestrate` coordinates work with Clowdy tasks and thr
 
 ## Tools and commands the skills may name
 
-Bare names; the harness adds its prefix. Nothing else may appear in a skill. Git itself is plain `git` in Bash, the agent's own business. The one Clowdy git command is `clowdy git pr-attribution`: read it before creating a commit or pull request and follow the turn's attribution instruction.
+Bare names; the harness adds its prefix. Nothing else may appear in a skill. Git itself is plain `git` in Bash, the agent's own business. The Clowdy git commands are `clowdy git pr-attribution`, read before creating a commit or pull request (follow the turn's attribution instruction), and `clowdy git pr-create`, which opens a pull request where the repository uses the Clowdy GitHub App.
 
 For computer use, the session may also provide `clowdy computer js` and `clowdy computer cleanup`. A disconnected or remote desktop can still refuse an operation.
 

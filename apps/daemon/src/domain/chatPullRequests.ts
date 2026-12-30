@@ -11,7 +11,7 @@ import { requireChat, rootChatOf } from './chats';
 import { gitAnswer } from './git';
 import { resolvePlace } from './places';
 
-import type { Project } from '@clowdy/protocol';
+import type { GitHubRepo, Project } from '@clowdy/protocol';
 import type { ActorContext } from '../actor';
 import type { PullRequests } from '../git/pullRequest';
 import type { PullRequestCi } from '../git/pullRequestCi';
@@ -226,6 +226,20 @@ export async function pullRequestInSpace(
     }
 
     return undefined;
+}
+
+/** Whether a repository is the one of a folder of the space, by the address of its `origin`. */
+export async function isRepositoryInSpace(project: Project, { host, owner, name }: GitHubRepo): Promise<boolean> {
+    const wanted = `${host}/${owner}/${name}`.toLowerCase();
+
+    for (const folder of project.folders) {
+        if (!existsSync(folder.path)) continue;
+        const address = await gitAnswer(folder.path, ['remote', 'get-url', 'origin']);
+        const repo = address === undefined ? undefined : parseRemote(address);
+        if (repo && `${repo.host}/${repo.owner}/${repo.name}`.toLowerCase() === wanted) return true;
+    }
+
+    return false;
 }
 
 /** The title of a pull request of the space by its address, or nothing when it cannot be told. */

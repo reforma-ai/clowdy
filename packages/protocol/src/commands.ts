@@ -256,8 +256,12 @@ export const DELEGATION_TOOL_CATEGORIES = [
     },
     { id: 'images', label: 'Images', tools: ['image_generate'] },
     { id: 'browser', label: 'Browser and computer', tools: ['browser', 'computer_js', 'computer_cleanup'] },
-    // `git_post_commit` stays out: the git hook calls it after a commit and the auto-sync setting switches it, not a role.
-    { id: 'git', label: 'Worktree and Git', tools: ['worktree_name', 'worktree_move', 'git_pr_attribution'] },
+    // `git_post_commit` and `git_carry` stay out: the agent's git calls them, and a role that may use git may push with it.
+    {
+        id: 'git',
+        label: 'Worktree and Git',
+        tools: ['worktree_name', 'worktree_move', 'git_pr_attribution', 'git_pr_create'],
+    },
 ] as const;
 export type DelegationToolCategory = (typeof DELEGATION_TOOL_CATEGORIES)[number]['id'];
 export type DelegationTool = (typeof DELEGATION_TOOL_CATEGORIES)[number]['tools'][number];

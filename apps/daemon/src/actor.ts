@@ -31,15 +31,18 @@ export interface ActorContext {
 
 export const LOCAL_OWNER_ACTOR: ActorContext = { owner: true };
 
-const ownersWork = new AsyncLocalStorage<boolean>();
+const whoseWork = new AsyncLocalStorage<{ owner: boolean; member?: ChatOwner }>();
 
-/** Runs `work`, and what it starts, for the machine's owner or for somebody else (a member whose chat or request it is). */
-export function actingFor<T>(owner: boolean, work: () => T): T {
-    return ownersWork.run(owner, work);
+/** Runs `work`, and what it starts, for the machine's owner or for somebody else (a member whose chat or request it is, `member` when it is known who). */
+export function actingFor<T>(owner: boolean, work: () => T, member?: ChatOwner): T {
+    return whoseWork.run({ owner, ...(!owner && member && { member }) }, work);
 }
 
 /** Whether what runs now is known to be the owner's. False for work nobody asked for, so what only the owner may use stays out of it. */
-export const isOwnersWork = (): boolean => ownersWork.getStore() === true;
+export const isOwnersWork = (): boolean => whoseWork.getStore()?.owner === true;
+
+/** The member what runs now is for. Nothing for the owner's work and for work nobody asked for. */
+export const actingMember = (): ChatOwner | undefined => whoseWork.getStore()?.member;
 
 export function requestActor(context: { actorOf?(request: Request): ActorContext }, request: Request): ActorContext {
     return context.actorOf?.(request) ?? LOCAL_OWNER_ACTOR;

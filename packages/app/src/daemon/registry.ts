@@ -39,6 +39,7 @@ export function enrolledTransport(binding: BackendWorkspaceBinding): Transport {
         token: binding.token,
         isLocal: false,
         workspaceOperations: binding.capabilities?.operations,
+        workspaceRevision: binding.capabilities?.revision,
         ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
         ...(binding.backendTunnel && { backendTunnel: true }),
         ...(binding.refreshToken && { refreshToken: binding.refreshToken }),
@@ -223,6 +224,7 @@ export class DaemonRegistry {
                 url: binding.url,
                 token: binding.token,
                 workspaceOperations: binding.capabilities?.operations,
+                workspaceRevision: binding.capabilities?.revision,
                 ...(binding.workspaceTurnPinning && { workspaceTurnPinning: true }),
             });
         const entry: DaemonEntry = {

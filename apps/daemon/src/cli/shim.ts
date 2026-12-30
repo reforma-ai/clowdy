@@ -10,6 +10,7 @@ import {
     readFileSync,
     realpathSync,
     renameSync,
+    rmSync,
     statSync,
     writeFileSync,
 } from 'node:fs';
@@ -17,6 +18,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { errorMessage } from '../errors';
+import { CARRY_NATIVE } from './git-carry';
 
 /**
  * The program the command runs. It sits beside the module that runs this line: `clowdy.ts` next to this file in the sources, `clowdy.js` next to
@@ -68,6 +70,32 @@ function writeIfChanged(file: string, content: string, mode?: number): void {
 
     if (mode !== undefined && (statSync(file).mode & 0o777) !== mode) {
         chmodSync(file, mode);
+    }
+}
+
+/** Beside the wrapper: the GitHub repositories the App is used for, `owner/name` a line. Not there when there are none, so a device without one pays nothing. */
+const APP_REPOSITORIES = 'github-app-repositories';
+
+/**
+ * Tells the wrapper which repositories its git cannot reach by itself. It only decides whom the wrapper asks: which way a repository goes, and what of a command is done, is
+ * judged by the daemon (`AgentGit`), whatever the file says.
+ */
+export function writeAppRepositories({ dir, command }: Shim, repositories: readonly string[]): void {
+    const file = join(dir, APP_REPOSITORIES);
+    // What `findstr` looks for at the end of an address, with the sign before the owner, so `acme/app` is not found in `xacme/app`.
+    const windows = command.endsWith('.cmd') ? `${file}.txt` : undefined;
+
+    try {
+        if (repositories.length === 0) {
+            for (const path of [file, windows]) if (path) rmSync(path, { force: true });
+            return;
+        }
+        writeIfChanged(file, `${repositories.join('\n')}\n`);
+        if (windows) writeIfChanged(windows, repositories.map(name => `/${name}\r\n`).join(''));
+    } catch (error) {
+        console.warn(
+            `[clowdy] the git wrapper could not be told of the GitHub App's repositories: ${errorMessage(error)}`
+        );
     }
 }
 
@@ -154,8 +182,46 @@ export function installShim(
             'if [ -z "${CLOWDY_CLI_URL:-}" ] || [ -z "${CLOWDY_CLI_AUTH:-}" ]; then',
             '    exec "$real_git" "$@"',
             'fi',
+            `app_repos="$self_dir/${APP_REPOSITORIES}"`,
+            // The daemon runs it, or says that the real git should.
+            'carry() {',
+            '    cli=${CLOWDY_CLI:-}',
+            '    [ -n "$cli" ] && [ -x "$cli" ] || cli="$self_dir/clowdy"',
+            '    "$cli" git-carry "$@"',
+            '    carried=$?',
+            `    [ "$carried" -eq ${CARRY_NATIVE} ] || exit "$carried"`,
+            '}',
+            // Whether the command is about a repository in the list: the first word is how many of the others come before the command. The address is the one git would use, so
+            // it is asked with the same options. Everything else is the real git's, and no daemon is started or asked for it.
+            'is_listed() {',
+            '    [ -s "$app_repos" ] || return 1',
+            '    before=$1',
+            '    shift',
+            '    left=$#',
+            '    while [ "$left" -gt 0 ]; do',
+            '        word=$1',
+            '        shift',
+            '        left=$((left - 1))',
+            '        if [ "$before" -gt 0 ]; then',
+            '            set -- "$@" "$word"',
+            '            before=$((before - 1))',
+            '        fi',
+            '    done',
+            '    url=$("$real_git" "$@" ls-remote --get-url origin 2>/dev/null | tr "[:upper:]" "[:lower:]")',
+            '    url=${url%/}',
+            '    url=${url%.git}',
+            '    case "$url" in *github.com*) ;; *) return 1 ;; esac',
+            '    while IFS= read -r repo; do',
+            '        case "$url" in *[:/]"$repo") return 0 ;; esac',
+            '    done < "$app_repos"',
+            '    return 1',
+            '}',
             'case "${1:-}" in',
-            '    status|diff|log|show|rev-parse|branch|symbolic-ref|ls-files|add|fetch|push|pull|checkout|switch|config|remote|merge-base|rev-list|for-each-ref|worktree|cat-file|stash|tag|describe|blame|grep|shortlog|ls-tree|ls-remote|check-ref-format|check-ignore|--version|--help|-v|-h)',
+            '    push|pull|fetch)',
+            '        if is_listed 0 "$@"; then carry "$@"; fi',
+            '        exec "$real_git" "$@"',
+            '        ;;',
+            '    status|diff|log|show|rev-parse|branch|symbolic-ref|ls-files|add|checkout|switch|config|remote|merge-base|rev-list|for-each-ref|worktree|cat-file|stash|tag|describe|blame|grep|shortlog|ls-tree|ls-remote|check-ref-format|check-ignore|--version|--help|-v|-h)',
             '        exec "$real_git" "$@"',
             '        ;;',
             'esac',
@@ -163,11 +229,13 @@ export function installShim(
             'subcmd=""',
             'skip_hook=0',
             'expect_arg=0',
+            'globals=0',
             'custom_git_dir=0',
             'has_work_tree=0',
             '[ -n "${GIT_DIR:-}" ] && custom_git_dir=1',
             '[ -n "${GIT_WORK_TREE:-}" ] && has_work_tree=1',
             'for arg in "$@"; do',
+            '    [ -n "$subcmd" ] || globals=$((globals + 1))',
             '    if [ "$expect_arg" -eq 1 ]; then',
             '        case "$arg" in',
             '            /*) cwd="$arg" ;;',
@@ -226,6 +294,9 @@ export function installShim(
             '        esac',
             '    fi',
             'done',
+            'case "$subcmd" in',
+            '    push|pull|fetch) if is_listed $((globals - 1)) "$@"; then carry "$@"; fi ;;',
+            'esac',
             '[ "$custom_git_dir" -eq 1 ] && [ "$has_work_tree" -eq 0 ] && skip_hook=1',
             'if [ "$subcmd" != "commit" ] || [ "$skip_hook" -eq 1 ]; then',
             '    exec "$real_git" "$@"',
@@ -257,6 +328,55 @@ export function installShim(
             '    echo git: command not found 1>&2',
             '    exit /b 127',
             ')',
+            'if not defined CLOWDY_CLI_URL goto run',
+            'if not defined CLOWDY_CLI_AUTH goto run',
+            'if not defined CLOWDY_CLI goto run',
+            `set "CLOWDY_GIT_LIST=%~dp0${APP_REPOSITORIES}.txt"`,
+            'if not exist "%CLOWDY_GIT_LIST%" goto run',
+            'set "CLOWDY_GIT_GLOBALS="',
+            'set "CLOWDY_GIT_URL="',
+            // The options before the command go to the git that is asked for the address too. `shift` leaves `%*` whole.
+            ':scan',
+            'if "%~1"=="" goto run',
+            'for %%C in (push pull fetch) do if "%~1"=="%%C" goto listed',
+            'set "CLOWDY_GIT_WORD=%~1"',
+            'if not "%CLOWDY_GIT_WORD:~0,1%"=="-" goto run',
+            'for %%C in (-C --git-dir --work-tree --namespace --super-prefix --exec-path --attr-source) do if "%~1"=="%%C" goto value',
+            'for %%C in (-c --config-env) do if "%~1"=="%%C" goto setting',
+            'set CLOWDY_GIT_GLOBALS=%CLOWDY_GIT_GLOBALS% %1',
+            'shift /1',
+            'goto scan',
+            ':value',
+            'set CLOWDY_GIT_GLOBALS=%CLOWDY_GIT_GLOBALS% %1 "%~2"',
+            'shift /1',
+            'shift /1',
+            'goto scan',
+            // cmd.exe parts `name=value` at the sign unless it is in quotes, so the value may be the next word.
+            ':setting',
+            'set "CLOWDY_GIT_VALUE="',
+            'for /f "tokens=1* delims==" %%A in ("%~2") do set "CLOWDY_GIT_VALUE=%%B"',
+            'if defined CLOWDY_GIT_VALUE goto value',
+            'for %%C in (push pull fetch) do if "%~3"=="%%C" goto value',
+            'set "CLOWDY_GIT_WORD=%~3"',
+            'if "%CLOWDY_GIT_WORD:~0,1%"=="-" goto value',
+            'set CLOWDY_GIT_GLOBALS=%CLOWDY_GIT_GLOBALS% %1 "%~2=%~3"',
+            'shift /1',
+            'shift /1',
+            'shift /1',
+            'goto scan',
+            ':listed',
+            'for /f "usebackq delims=" %%U in (`""%REAL_GIT%"%CLOWDY_GIT_GLOBALS% ls-remote --get-url origin 2^>nul"`) do set "CLOWDY_GIT_URL=%%U"',
+            'if not defined CLOWDY_GIT_URL goto run',
+            'set "CLOWDY_GIT_URL=%CLOWDY_GIT_URL::=/%"',
+            'if "%CLOWDY_GIT_URL:~-1%"=="/" set "CLOWDY_GIT_URL=%CLOWDY_GIT_URL:~0,-1%"',
+            'if /i "%CLOWDY_GIT_URL:~-4%"==".git" set "CLOWDY_GIT_URL=%CLOWDY_GIT_URL:~0,-4%"',
+            // The address is printed by `set`, never put on a command line, where a sign in it could mean something.
+            'set CLOWDY_GIT_URL | findstr /i /l "github.com" >nul || goto run',
+            'set CLOWDY_GIT_URL | findstr /i /l /e /g:"%CLOWDY_GIT_LIST%" >nul || goto run',
+            'call "%CLOWDY_CLI%" git-carry %*',
+            'set "CARRY_EXIT=%ERRORLEVEL%"',
+            `if not "%CARRY_EXIT%"=="${CARRY_NATIVE}" exit /b %CARRY_EXIT%`,
+            ':run',
             '"%REAL_GIT%" %*',
             'set "GIT_EXIT=%ERRORLEVEL%"',
             'if not "%GIT_EXIT%"=="0" exit /b %GIT_EXIT%',

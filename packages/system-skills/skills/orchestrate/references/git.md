@@ -9,6 +9,10 @@ Respect the chat's Delivery policy first:
 - **Merge into target branch:** After checks and any enabled review pass, merge the worktree branch into the main checkout's active working branch without touching uncommitted files there. Stop and report if conflicts or dirty files block a clean merge.
 - **Open PR:** Push the feature branch and open or update a pull request into the target branch (or project's default branch when rules are silent). Write a full description: what changed in product terms, how it was checked, what was not, and what the user should try. Only merge a pull request when `Merge when ready`, your Delivery policy or an explicit user instruction authorizes it; never force-push, rewrite shared history, or merge into a protected release branch against project rules.
 
+## A repository that uses the Clowdy GitHub App
+
+Some repositories are reached through the Clowdy GitHub App. Type plain `git push`, `git pull` and `git fetch` there too: Clowdy runs them, for the current branch and `origin` only, and says so when it refuses another form. `gh` has no access to them, so open the pull request with `clowdy git pr-create --title "<title>" --body-file -` (add `--base <branch>` or `--draft` when needed) after pushing. It prints the address and links it to the chat. Everywhere else use `gh` or `glab`.
+
 ## Merging a pull request
 
 With `Merge when ready` on, Clowdy messages you when a linked pull request looks ready. It never merges the PR itself, so the merge and what follows are yours:

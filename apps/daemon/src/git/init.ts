@@ -7,6 +7,7 @@ import { conflict, invalid, unavailable } from '../errors';
 import { writeLine } from './commit';
 
 import type { GitInitResult } from '@clowdy/protocol';
+import type { MemberProfile } from '../db/memberProfiles';
 import type { Place } from '../domain/places';
 import type { Store } from '../store';
 
@@ -17,7 +18,7 @@ const INITIAL_BRANCH = 'main';
  * `git init -b main` plus an empty first commit, so worktrees work. The commit is made with `Clowdy <clowdy@localhost>` when the person has no identity of their own, and never
  * signed: a new repository has no hook of its own and no signing key to wait for. It is for a folder that is no repository: whoever calls it has checked that.
  */
-export function initRepository(folder: string): void {
+export function initRepository(folder: string, person?: MemberProfile): void {
     const init = git(folder, ['init', '-b', INITIAL_BRANCH]);
 
     if (!init.ok) {
@@ -25,7 +26,8 @@ export function initRepository(folder: string): void {
     }
 
     const hasIdentity = ['user.name', 'user.email'].every(key => git(folder, ['config', key]).stdout !== '');
-    const identity = hasIdentity ? [] : ['-c', 'user.name=Clowdy', '-c', 'user.email=clowdy@localhost'];
+    const { name, email } = person ?? { name: 'Clowdy', email: 'clowdy@localhost' };
+    const identity = hasIdentity && !person ? [] : ['-c', `user.name=${name}`, '-c', `user.email=${email}`];
     const commit = git(folder, [
         ...identity,
         '-c',
@@ -44,6 +46,8 @@ export function initRepository(folder: string): void {
 export interface GitInitOptions {
     /** Where the one-at-a-time line of each place is kept (`exclusive`). */
     store: Store;
+    /** The member the repository is made for, whose first commit it is. */
+    person?: () => MemberProfile | undefined;
 }
 
 /**
@@ -55,10 +59,12 @@ export interface GitInitOptions {
  */
 export class GitInit {
     readonly #store: Store;
+    readonly #person?: GitInitOptions['person'];
     readonly #stopper = new AbortController();
 
-    constructor({ store }: GitInitOptions) {
+    constructor({ store, person }: GitInitOptions) {
         this.#store = store;
+        this.#person = person;
     }
 
     /** Refuses new requests. A request under way is short and ends on its own. */
@@ -67,6 +73,8 @@ export class GitInit {
     }
 
     async init(place: Place): Promise<GitInitResult> {
+        const person = this.#person?.();
+
         if (place.workspace) throw conflict('A worktree is already a git repository');
 
         // Judged and written on one line, so a commit or a second init of the place reads what the one before it left.
@@ -74,7 +82,7 @@ export class GitInit {
             const folder = place.path;
 
             refuseRepository(folder);
-            initRepository(folder);
+            initRepository(folder, person);
 
             const sha = git(folder, ['rev-parse', 'HEAD']).stdout;
 
