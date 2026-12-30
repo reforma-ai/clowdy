@@ -216,7 +216,7 @@ describe('the composer context reading', () => {
         expect(usage.querySelector('[role="progressbar"]')).toBeNull();
     });
 
-    it('hides both context readouts when the window is empty or missing', async () => {
+    it('keeps the column loading and the ring hidden without a usable reading', async () => {
         await changeUi(() =>
             runInAction(() => {
                 const runs = store.selectedProject!.runs;
@@ -225,7 +225,9 @@ describe('the composer context reading', () => {
         );
 
         await chatPage(CHAT_ID);
-        expect(column()?.querySelector('[aria-label="Context usage"]')).toBeNull();
+        const usage = column()!.querySelector('[aria-label="Context usage"]')!;
+        expect(usage.querySelector('[role="progressbar"][aria-label="Updating"]')).not.toBeNull();
+        expect(usage.querySelector('[role="meter"]')).toBeNull();
         expect(container.querySelector('[data-context-ring]')).toBeNull();
         await changeUi(() =>
             runInAction(() => {
@@ -233,7 +235,8 @@ describe('the composer context reading', () => {
                 runs.set('r-orch-1', { ...runs.get('r-orch-1')!, context: undefined });
             })
         );
-        expect(column()?.querySelector('[aria-label="Context usage"]')).toBeNull();
+        expect(column()!.querySelector('[aria-label="Context usage"]')).toBe(usage);
+        expect(usage.querySelector('[role="progressbar"][aria-label="Updating"]')).not.toBeNull();
         expect(container.querySelector('[data-context-ring]')).toBeNull();
     });
 });

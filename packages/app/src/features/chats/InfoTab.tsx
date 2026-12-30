@@ -1,13 +1,12 @@
 import { PanelEmptyState, PanelHeader, PanelLoadingState } from '@clowdy/components/Panel';
 import { Scrollable } from '@clowdy/components/Scrollable';
 import * as m from '@clowdy/i18n/messages';
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useLayoutEffect, useRef } from 'react';
 
 import { useChatStream, useOptionalRootStore, useProjectState, useProjectUi } from '../../stores';
 import { isInfoPinned } from '../sidePanel/alwaysShowInfo';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { hasInfoTarget, infoChat } from '../sidePanel/infoSelection';
-import { isRunActive } from './chatRun';
 import styles from './InfoTab.module.css';
 import { infoPanelPreferences } from './infoPanelPreferences';
 import { SummaryContext } from './SummaryBlocks';
@@ -28,21 +27,7 @@ export function InfoTab() {
     const git = useSummaryGit(chat, hasPlace && secondaryReady);
     const pickerKey = git ? JSON.stringify([git.place.folder.id, git.place.workspace?.id, chat?.id]) : '';
     const panel = useRef<HTMLDivElement>(null);
-    const [lastReading, setLastReading] = useState<{ runId: string; finishedAt?: number }>();
-    const hasContext = !!run?.context && run.context.size > 0;
-    const hasRunTiming = chat?.runTiming !== undefined;
-    const showContext = infoPanelPreferences.isShown('context');
-
-    if (run && hasContext && (lastReading?.runId !== run.id || lastReading.finishedAt !== run.finishedAt)) {
-        setLastReading({ runId: run.id, finishedAt: run.finishedAt });
-    }
-
-    // Resending an edit invalidates the reading just before the run is queued again.
-    const awaitingContext =
-        !hasContext &&
-        run !== undefined &&
-        lastReading?.runId === run.id &&
-        ((run.finishedAt !== undefined && run.finishedAt === lastReading.finishedAt) || isRunActive(run));
+    const showContext = chat !== undefined && infoPanelPreferences.isShown('context');
 
     useLayoutEffect(
         () => () => {
@@ -81,18 +66,10 @@ export function InfoTab() {
                 <PanelEmptyState label={m.desktop_conversation_select_a_chat_to_see_its_info()} fill />
             )}
             <ComposerBannerVariantContext value="popover">
-                {(() => {
-                    const showFooterContext =
-                        showContext && Boolean(chat && (hasContext || awaitingContext || hasRunTiming));
-                    return (
-                        <div className={styles.footer} data-has-context={showFooterContext || undefined}>
-                            <div className={styles.previewDock} data-browser-preview-dock="" />
-                            {showFooterContext && chat && (
-                                <SummaryContext chat={chat} run={run} awaitingReading={awaitingContext} />
-                            )}
-                        </div>
-                    );
-                })()}
+                <div className={styles.footer} data-has-context={showContext || undefined}>
+                    <div className={styles.previewDock} data-browser-preview-dock="" />
+                    {showContext && <SummaryContext chat={chat} run={run} />}
+                </div>
             </ComposerBannerVariantContext>
         </div>
     );

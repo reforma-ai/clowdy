@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAgents } from '../../stores';
 import styles from './ContextRing.module.css';
 import { compactState } from './compactState';
-import { type ContextFill, cacheReadout, contextFill } from './contextUsage';
+import { type ContextFill, cacheReadout, contextFill, MIN_SUMMARIZE_TOKENS } from './contextUsage';
 import { useCompact } from './useCompact';
 
 import type { AgentInfo, Chat, Run } from '@clowdy/protocol';
@@ -24,7 +24,7 @@ export interface ContextRingProps {
 export function ContextRing({ chat, run }: ContextRingProps) {
     const { agents } = useAgents();
 
-    if (!chat || !run?.context || run.context.used < 100_000) return null;
+    if (!chat || !run?.context || run.context.used < MIN_SUMMARIZE_TOKENS) return null;
 
     return <ContextRingReadout key={chat.id} chat={chat} run={run} fill={contextFill(run.context)} agents={agents} />;
 }

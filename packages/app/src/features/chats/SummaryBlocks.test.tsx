@@ -421,24 +421,23 @@ describe('the environment block', () => {
 });
 
 describe('the context block', () => {
-    it('shows the usage meter and compact action without the model name', async () => {
-        await start({ tweak: withContext(92_300, 200_000) });
+    it('shows the usage meter without the model name or a summarize action below 100K', async () => {
+        await start({ tweak: withContext(99_999, 200_000) });
         await open();
 
-        expect(text('Context usage')).toContain('46% full');
+        expect(text('Context usage')).toContain('50% full');
         expect(text('Context usage')).not.toContain('Cache hit rate');
-        expect(text('Context usage')).toContain('~92.3K / 200K');
 
         const meter = block('Context usage').querySelector('[role="meter"]')!;
 
-        expect(meter.getAttribute('aria-valuenow')).toBe('46');
+        expect(meter.getAttribute('aria-valuenow')).toBe('50');
         expect(meter.getAttribute('data-tone')).toBe('primary');
 
         const chat = store.selectedProject!.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
 
         expect(chat.model).toBeDefined();
         expect(text('Context usage')).not.toContain(chat.model);
-        expect(rowIn('Context usage', 'Compact context')).not.toBeNull();
+        expect(rowIn('Context usage', 'Compact context')).toBeNull();
     });
 
     it('shows the measured cache hit rate on the token count tooltip', async () => {
@@ -473,10 +472,10 @@ describe('the context block', () => {
         expect(block('Context usage').querySelector('[role="meter"]')!.getAttribute('aria-valuenow')).toBe('0');
     });
 
-    it('hides the context block when its window size is zero', async () => {
+    it('shows the loading bar when the window size is zero', async () => {
         await start({ tweak: withContext(0, 0) });
         await open();
-        expect(block('Context usage')).toBeNull();
+        expect(block('Context usage').querySelector('[role="progressbar"][aria-label="Updating"]')).not.toBeNull();
     });
 
     it('takes the warning and the danger tone from the same percents as the ring', async () => {
@@ -493,11 +492,12 @@ describe('the context block', () => {
         expect(block('Context usage').querySelector('[role="meter"]')!.getAttribute('data-tone')).toBe('danger');
     });
 
-    it('hides the context block when the orchestrator has no usage', async () => {
+    it('shows the loading bar without an action until the orchestrator reports usage', async () => {
         await start();
         await open();
 
-        expect(block('Context usage')).toBeNull();
+        expect(block('Context usage').querySelector('[role="progressbar"][aria-label="Updating"]')).not.toBeNull();
+        expect(rowIn('Context usage', 'Compact context')).toBeNull();
     });
 });
 
@@ -1592,7 +1592,7 @@ describe('the context row', () => {
     const compacts =
         (available: boolean, native = available) =>
         (data: FixtureData) => {
-            withContext(92_300, 200_000)(data);
+            withContext(100_000, 200_000)(data);
 
             for (const agent of data.agents) {
                 agent.enabled = available;
@@ -1611,10 +1611,10 @@ describe('the context row', () => {
         try {
             act(() => setLocale('ru'));
             const context = container.querySelector('[role="group"][aria-label="Контекст"]');
-            expect(context?.querySelector('[role="meter"]')?.getAttribute('aria-valuetext')).toBe('Использовано 46%');
+            expect(context?.querySelector('[role="meter"]')?.getAttribute('aria-valuetext')).toBe('Использовано 50%');
 
             const action = context!.querySelector<HTMLButtonElement>('button[aria-label="Сжать контекст"]')!;
-            expect(action.textContent).toBe('(Сжать)');
+            expect(action.textContent).toBe('Сжать');
         } finally {
             act(() => setLocale(previous));
         }
@@ -1632,9 +1632,10 @@ describe('the context row', () => {
         const row = rowIn('Context usage', 'Compact context')!;
 
         expect(row).not.toBeNull();
+        expect(row.textContent).toBe('Summarize');
         expect(row.getAttribute('aria-label')).toBe('Compact context');
         expect(row.hasAttribute('disabled')).toBe(false);
-        expect(block('Context usage').querySelector('[role="meter"]')!.getAttribute('aria-valuenow')).toBe('46');
+        expect(block('Context usage').querySelector('[role="meter"]')!.getAttribute('aria-valuenow')).toBe('50');
 
         await press(row);
 
@@ -1702,14 +1703,13 @@ describe('the context row', () => {
         expect(text('Context usage')).not.toContain("This agent can't summarize the context");
     });
 
-    it('shows live run duration in Context usage heading and ticks until finished', async () => {
+    it('shows live run duration in the Context usage heading before the first reading', async () => {
         vi.useFakeTimers({ shouldAdvanceTime: true });
         try {
             const now = new Date(2026, 10, 17, 14, 0, 0).getTime();
             vi.setSystemTime(now);
             await start({
                 tweak: data => {
-                    compacts(true)(data);
                     placeOf(data, FIXTURE_WORKSPACE_CHAT_ID).runTiming = { startedAt: now - 125_000 };
                 },
             });
@@ -1718,6 +1718,8 @@ describe('the context row', () => {
             await open();
 
             const badge = () => block('Context usage').querySelector<HTMLElement>('[aria-label^="Current run:"]')!;
+
+            expect(block('Context usage').querySelector('[role="progressbar"][aria-label="Updating"]')).not.toBeNull();
             expect(badge().textContent).toBe('2m 05s');
             expect(badge().firstElementChild?.textContent).toBe('2m 05s');
             expect(badge().lastElementChild?.querySelector('[data-tone]')?.getAttribute('data-tone')).toBe('success');
@@ -1739,7 +1741,7 @@ describe('the context row', () => {
         }
     });
 
-    it('shows completed run duration in Context usage heading and falls back when context is absent', async () => {
+    it('keeps the completed run duration in the Context usage heading without a reading', async () => {
         const startedAt = new Date(2026, 10, 17, 14, 0, 0).getTime();
         const endedAt = startedAt + 3_900_000;
         await start({
@@ -1759,7 +1761,7 @@ describe('the context row', () => {
         await act(async () => badge.focus());
         await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toMatch(/^Ran from /));
 
-        // Without context (e.g. Cursor), the footer still shows the compact run duration row.
+        // The heading retains the duration when the provider reports no context.
         await start({
             tweak: data => {
                 const run = data.runs.find(
@@ -1772,8 +1774,8 @@ describe('the context row', () => {
         await draw(FIXTURE_WORKSPACE_CHAT_ID);
         await open();
 
-        expect(block('Context usage')).toBeNull();
-        expect(block('Last run').textContent).toContain('1h 05m');
+        expect(block('Context usage').querySelector('[aria-label^="Last run:"]')?.textContent).toBe('1h 05m');
+        expect(block('Context usage').querySelector('[role="progressbar"][aria-label="Updating"]')).not.toBeNull();
     });
 });
 
