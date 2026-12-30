@@ -581,6 +581,24 @@ eachProtocol('a turn on an ACP agent', protocol => {
         }
     });
 
+    test('the context limit the person chose is the window, and a smaller window of the model stays', async () => {
+        const runtime = use();
+        const resolve = runtime.registry.resolve.bind(runtime.registry);
+        runtime.registry.resolve = async id => {
+            const found = await resolve(id);
+            return found.ok ? { ok: true, agent: { ...found.agent, contextLimit: 450_000 } } : found;
+        };
+        const { session } = runtime.start('context 21269 1048576\ncontext 22062 200000\nsay ok');
+        const events = await collect(session);
+
+        await session.close();
+
+        expect(events.filter(event => event.type === 'context')).toEqual([
+            { type: 'context', used: 21_269, size: 450_000 },
+            { type: 'context', used: 22_062, size: 200_000 },
+        ]);
+    });
+
     test('a compact command reports its tool call and the smaller window, and a turn with no words still ends with done', async () => {
         const { session } = use().start('/compact');
         const events = await collect(session);

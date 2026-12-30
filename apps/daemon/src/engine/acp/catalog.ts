@@ -1,6 +1,6 @@
 import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 
-import type { MessageDescriptor, PermissionPresetId } from '@clowdy/protocol';
+import type { ContextLimit, MessageDescriptor, PermissionPresetId } from '@clowdy/protocol';
 
 /** How an agent is started over ACP. */
 export type Launch =
@@ -115,6 +115,11 @@ export interface AgentSpec {
     systemPromptEnv?: (file: string, env: Readonly<Record<string, string>>) => Record<string, string> | undefined;
     /** The agent's own switches, shown with its account. */
     settings?: AgentSettingSpec[];
+    /**
+     * The tokens the agent compacts its conversation at (`AgentInfo.contextLimit`): Clowdy's default for it, and what it is started with for a number (`auto` adds nothing). Absent for an
+     * agent that takes no such limit.
+     */
+    contextLimit?: { default: ContextLimit; effect: (tokens: number) => SettingEffect };
     /**
      * A folder of its own for what the agent keeps between runs (its settings, its session history and, for Cursor, the model every later process
      * starts on): `env` is the variable that moves it, `dir` its name under the daemon's data folder, `platforms` where moving it is verified to
@@ -249,6 +254,8 @@ export interface AgentOverride {
     env?: Record<string, string>;
     /** The values the person chose for the agent's settings (`AgentSettingSpec.id`); one not named has its default. */
     settings?: Record<string, boolean>;
+    /** The person's choice of `AgentSpec.contextLimit`: one of `CONTEXT_LIMITS` or `auto`; absent for Clowdy's default. */
+    contextLimit?: ContextLimit;
     /** The permission preset the person chose for the agent (`AgentPermissions`); absent when they have not, and the agent then runs on its provider's default. */
     permission?: PermissionPresetId;
 }

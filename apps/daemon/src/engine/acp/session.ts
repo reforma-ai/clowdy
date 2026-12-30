@@ -712,7 +712,9 @@ export class AcpSession implements EngineSession {
             compactWindow:
                 agent.id === 'claude'
                     ? readClaudeCompactWindow(options.cwd, { ...inheritedEnv(deps.env), ...agent.env })
-                    : undefined,
+                    : agent.contextLimit
+                      ? Promise.resolve(() => agent.contextLimit)
+                      : undefined,
             openBridge: () => this.access,
             setImageCapability: supported => this.access?.setImageCapability(supported),
             offerTitle: title => this.offerTitle(title),

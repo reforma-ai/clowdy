@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { delimiter, join } from 'node:path';
+import { CONTEXT_LIMITS } from '@clowdy/protocol';
 
 import { Discovery, parseVersion, readLoginPath } from '../src/engine/acp/discovery';
 import { buildAgentEnv, withRtk } from '../src/engine/acp/env';
@@ -899,7 +900,6 @@ describe('AgentRegistry', () => {
                 chrome: true,
                 nativeWorkflows: false,
                 subagents: true,
-                longContext: true,
                 artifacts: false,
                 commitMessage: false,
                 promptSuggestions: true,
@@ -966,7 +966,6 @@ describe('AgentRegistry', () => {
                     connectors: true,
                     chrome: false,
                     subagents: false,
-                    longContext: false,
                     artifacts: true,
                 },
             });
@@ -977,7 +976,6 @@ describe('AgentRegistry', () => {
                 chrome: false,
                 nativeWorkflows: false,
                 subagents: false,
-                longContext: false,
                 artifacts: true,
                 commitMessage: false,
                 promptSuggestions: true,
@@ -988,7 +986,6 @@ describe('AgentRegistry', () => {
             expect(agent.env).not.toHaveProperty('CLAUDE_CODE_DISABLE_AUTO_MEMORY');
             expect(agent.env).not.toHaveProperty('ENABLE_CLAUDEAI_MCP_SERVERS');
             expect(agent.env).toMatchObject({
-                CLAUDE_CODE_DISABLE_1M_CONTEXT: '1',
                 CLAUDE_CODE_ARTIFACT: '1',
                 CLAUDE_CODE_MAX_SUBAGENT_SPAWN_DEPTH: '3',
             });
@@ -1010,7 +1007,6 @@ describe('AgentRegistry', () => {
                 chrome: false,
                 nativeWorkflows: false,
                 subagents: false,
-                longContext: false,
                 artifacts: true,
                 commitMessage: false,
                 promptSuggestions: true,
@@ -1023,6 +1019,70 @@ describe('AgentRegistry', () => {
                     },
                 },
             });
+        });
+
+        test('a context limit reaches each agent in its own way, survives a restart, and Auto leaves it to the agent', async () => {
+            program('claude', '2.1.358 (Claude Code)');
+            program('codex', 'codex-cli 0.180.0');
+            program('agy', '1.6.5');
+            const dataDir = join(root, 'limits');
+            const started = async (id: string) => {
+                const found = await registry(dataDir).resolve(id);
+                if (!found.ok) throw new Error(found.message);
+                return found.agent;
+            };
+            const reg = registry(dataDir);
+
+            // Nobody chose: Claude Code gets Clowdy's default, the others decide themselves.
+            expect((await byId(reg, 'claude'))?.contextLimit).toEqual({
+                value: 500_000,
+                default: 500_000,
+                options: CONTEXT_LIMITS,
+            });
+            expect((await started('claude')).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('500000');
+            expect((await byId(reg, 'codex'))?.contextLimit).toMatchObject({ value: 'auto', default: 'auto' });
+            expect((await started('codex')).env.CODEX_CONFIG).not.toContain('model_context_window');
+            expect((await started('antigravity')).env).not.toHaveProperty('AGY_CLI_AUTO_COMPACT_OVERRIDE');
+
+            for (const id of ['claude', 'codex', 'antigravity']) reg.update(id, { contextLimit: 450_000 });
+
+            expect((await byId(registry(dataDir), 'claude'))?.contextLimit?.value).toBe(450_000);
+            expect((await started('claude')).env.CLAUDE_CODE_AUTO_COMPACT_WINDOW).toBe('450000');
+            expect(JSON.parse((await started('codex')).env.CODEX_CONFIG!)).toMatchObject({
+                model_context_window: 500_000,
+                model_auto_compact_token_limit: 450_000,
+            });
+            expect((await started('antigravity')).env.AGY_CLI_AUTO_COMPACT_OVERRIDE).toBe('450000');
+            expect((await started('codex')).contextLimit).toBe(450_000);
+
+            // The person's own variables win, and the context gauge must not show a limit the agent was not given.
+            reg.update('codex', { env: { CODEX_CONFIG: '{"model":"x"}' } });
+            reg.update('antigravity', { env: { AGY_CLI_AUTO_COMPACT_OVERRIDE: '800000' } });
+            expect(await started('codex')).not.toHaveProperty('contextLimit');
+            expect(await started('antigravity')).not.toHaveProperty('contextLimit');
+
+            reg.update('claude', { contextLimit: 'auto' });
+            expect(await started('claude')).not.toHaveProperty('contextLimit');
+            expect((await started('claude')).env).not.toHaveProperty('CLAUDE_CODE_AUTO_COMPACT_WINDOW');
+            expect(() => reg.update('claude', { contextLimit: 123 })).toThrow('no context limit');
+            expect(() => reg.update('cursor', { contextLimit: 450_000 })).toThrow('no context limit');
+        });
+
+        test('the old 1M switch turned off becomes a 200K limit once, and Auto then stays', async () => {
+            program('claude', '2.1.358 (Claude Code)');
+            const dataDir = join(root, 'long-context');
+            mkdirSync(dataDir);
+            writeFileSync(
+                join(dataDir, 'agents.json'),
+                JSON.stringify({ agents: [], overrides: { claude: { settings: { longContext: false } } } })
+            );
+            const reg = registry(dataDir);
+
+            expect((await byId(reg, 'claude'))?.contextLimit?.value).toBe(200_000);
+            expect((await start(reg)).env).not.toHaveProperty('CLAUDE_CODE_DISABLE_1M_CONTEXT');
+
+            reg.update('claude', { contextLimit: 'auto' });
+            expect((await byId(registry(dataDir), 'claude'))?.contextLimit?.value).toBe('auto');
         });
 
         test("a role's denial of Claude Code tools only adds to what its settings and the catalog deny, and only Claude Code can apply one", async () => {

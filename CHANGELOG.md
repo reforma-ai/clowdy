@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-29
 
+- Choose when a conversation is compacted: **Context limit** in Settings → Providers sets it from 200K to 1M tokens for Claude Code, Codex and Antigravity, and **Auto** leaves it to the agent. Claude Code starts at 500K. It replaces the 1M-token context switch of Claude Code (awaiting integration).
 - Open screenshots an agent shares in the built-in image viewer from the conversation or its **Outputs** while the original file is available.
 - Share HTTP and stdio MCP servers across an Organization or a specific Organization Space through Settings → Agents → MCPs and Settings → Organizations → [Org] → MCP servers. Organization administrators manage access using the shared resource access picker (Admins only, All members, or Selected members) with AES-256-GCM write-only encrypted static secrets on the backend, while OAuth 2.1 sign-in stays personal and isolated per user on shared devices. Members see inherited Organization MCPs inside Space settings and can switch any shared MCP on or off for their own account.
 - Merge a pull request and the chat goes on by itself: Clowdy wakes its agent once, when the release, deploy or other CI that the merge started has ended, or soon after a merge that starts none. It works for a merge on the site too, follows **Wake on CI** of the Agent mode, and agents no longer sit in a loop waiting for you to merge.
