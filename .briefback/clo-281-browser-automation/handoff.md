@@ -10,7 +10,7 @@ The user resumed the feasibility check on 2026-12-25. The [native SSH prototype]
 ## Context
 
 - **CLO-544** tracks remote agent browser sessions under **CLO-281**. **CLO-932** tracks the completed SSH feasibility check. The user prefers a native Desktop tab with remote egress and prioritized the device-hosted preview as the first mode to try.
-- [Browser placement research](research/remote-browser-runtime.md) records the decision and the alternatives. [Earlier desktop proxy investigation](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/clo-281-browser-automation/remote-next/index.md) records the containment and transport issues to revisit. The adjacent [browser control plan](plan.md) covers existing local automation.
+- [Browser placement research](research/remote-browser-runtime.md) records the decision and the alternatives. [Earlier desktop proxy investigation](https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/clo-281-browser-automation/remote-next/index.md) records the containment and transport issues to revisit. The adjacent [original browser control plan](https://github.com/reforma-ai/clowdy/blob/ea68f3f7de0c728c99acbf29c00d003c8d35cdeb/.briefback/clo-281-browser-automation/plan.md) covers existing local automation.
 - The initial research and handoff were recorded on `clowdy/dev`. Resume from the task references and confirm the tracked checkout before adding prototype files.
 
 ## Selected direction
