@@ -173,6 +173,27 @@ describe('Organization MCP servers', () => {
         });
         expect(container.textContent).toContain(scoped ? 'Design' : m.org_mcp_all_spaces_label());
     });
+    it('has no enabled switch beside sharing, except to turn on a server that is off for the organization', async () => {
+        await draw(true, [shared()]);
+        await press(buttonNamed(container, m.desktop_settings_mcp_add()));
+        await settle();
+        expect(input(m.desktop_settings_mcp_target()).value).toBe('');
+        expect(dialog().querySelector('[role="alert"], input[role="switch"]')).toBeNull();
+        for (const modal of Modal.opened) await act(async () => void (await modal.close(false)));
+        await press(buttonNamed(container, m.desktop_settings_copy_edit()));
+        await settle();
+        expect(dialog().querySelector('input[role="switch"]')).toBeNull();
+    });
+    it('turns a server that is off for the organization back on', async () => {
+        await draw(true, [shared({ enabled: false })]);
+        await press(buttonNamed(container, m.desktop_settings_copy_edit()));
+        await settle();
+        expect(dialog().textContent).toContain(m.org_mcp_enabled());
+        await act(async () => dialog().querySelector<HTMLInputElement>('input[role="switch"]')!.click());
+        await press(buttonNamed(dialog(), m.common_save()));
+        await settle();
+        expect(patches).toEqual([expect.objectContaining({ enabled: true })]);
+    });
     it('preserves write-only headers when editing only the name', async () => {
         await draw(true, [shared()]);
         await press(buttonNamed(container, m.desktop_settings_copy_edit()));

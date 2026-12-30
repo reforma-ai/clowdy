@@ -47,7 +47,7 @@ Forms
 - `Textarea` — `autoResize`, `isResizable`, `endAction`.
 - `Select` — `items` + `children(item)`, `showSearch`, `isVirtualized`, `action` (a last row under a line that does something instead of being chosen, like Create organization…).
 - `Checkbox` (`color="contrast"` for a neutral ticked box), `Radio`/`RadioGroup`, `Switch` (`disabledReason` shown while disabled).
-- `FormField` — `.Label`, `.Description`, `.Error` wired to the control.
+- `FormField` — `.Label`, `.Description`, `.Error` wired to the control; `descriptionPlacement="bottom"` puts a hint on the chosen value under the control.
 - `Autocomplete` — search field and list inside a popover; `useAutocompleteEnterAction`.
 - `RichInput` — TipTap message box and composer doc helpers.
 - `MarkdownEditor` — TipTap markdown file editor.

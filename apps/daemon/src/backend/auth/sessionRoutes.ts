@@ -92,22 +92,12 @@ export async function handleSessionAuthGet(ctx: SessionAuthRouteContext): Promis
         );
     if (path === '/auth/invitations')
         return reply(await write(async tx => invitations.list(tx, actor, url.searchParams.get('teamId') ?? '')));
-    if (path === '/auth/members') {
-        const teamId = url.searchParams.get('teamId') ?? '';
-        const memberships = await read(async tx => auth.store.memberships(tx, actor, teamId));
-        return reply({
-            memberships,
-            users: await read(async tx => {
-                const profiles = new BackendProfiles(auth.store);
-                return Promise.all(
-                    (await auth.store.users(tx, actor, teamId)).map(async user => ({
-                        ...user,
-                        avatar: await profiles.avatar(tx, user.id),
-                    }))
-                );
-            }),
-        });
-    }
+    if (path === '/auth/members')
+        return reply(
+            await read(async tx =>
+                new BackendProfiles(auth.store).members(tx, actor, url.searchParams.get('teamId') ?? '')
+            )
+        );
     if (path === '/auth/session') {
         const result = await write(async tx => {
             const csrf = await auth.rotateSessionCsrf(tx, session.id);

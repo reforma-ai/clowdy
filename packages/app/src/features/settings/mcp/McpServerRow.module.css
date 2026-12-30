@@ -29,7 +29,9 @@
     min-width: 0;
 }
 
+/* The list keeps its labels on one line, a long command or address needs more. */
 .summary {
+    white-space: normal;
     overflow-wrap: anywhere;
 }
 
@@ -45,6 +47,11 @@
     .row {
         flex-wrap: wrap;
         gap: var(--spacing-md);
+    }
+
+    /* A lone switch stays at the end, the buttons of a row go under its text instead of squeezing it. */
+    .body {
+        flex-basis: 14rem;
     }
 
     .side {

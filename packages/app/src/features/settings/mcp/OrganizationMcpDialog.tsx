@@ -6,6 +6,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Select } from '@clowdy/components/Select';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { Textarea } from '@clowdy/components/Textarea';
@@ -74,11 +75,14 @@ export function OrganizationMcpDialog(props: OrganizationMcpDialogProps) {
     const [target, setTarget] = useState(() =>
         original?.transport === 'http'
             ? (original.url ?? '')
-            : formatCommandLine(original?.command ?? '', original?.args ?? [])
+            : original
+              ? formatCommandLine(original.command ?? '', original.args ?? [])
+              : ''
     );
     const [shared, setShared] = useState(Boolean(server || !onSaveLocal || props.shareByDefault));
     const [spaceId, setSpaceId] = useState((server ? server.spaceId : props.spaceId) ?? '');
-    const [enabled, setEnabled] = useState(original?.enabled ?? true);
+    // Shared means in use: only a server somebody turned off for the organization still has the switch that turns it on.
+    const [enabled, setEnabled] = useState(server?.enabled ?? true);
     const [access, setAccess] = useState<ResourceAccessValue>(server?.access ?? { mode: 'all', userIds: [] });
     const savedHeaderNames = server?.headerNames ?? [];
     const savedAuthorization =
@@ -158,7 +162,7 @@ export function OrganizationMcpDialog(props: OrganizationMcpDialogProps) {
                     ...(localServer && { id: localServer.id }),
                     name: input.name,
                     ...transportInput,
-                    enabled,
+                    enabled: localServer?.enabled ?? true,
                     ...(isHttp
                         ? { headers: input.headers as Record<string, string> }
                         : { env: input.env as Record<string, string> }),
@@ -266,23 +270,15 @@ export function OrganizationMcpDialog(props: OrganizationMcpDialogProps) {
                 </FormField>
             )}
             {onSaveLocal && !server && (
-                <FormField layout="vertical">
-                    <FormField.Label>{m.org_mcp_sharing()}</FormField.Label>
-                    <Select
-                        aria-label={m.org_mcp_sharing()}
-                        selectedKey={shared ? 'shared' : 'local'}
-                        onSelectionChange={(key: unknown) => setShared(key === 'shared')}
-                        isDisabled={pending}
-                        items={[
-                            { id: 'local', name: m.org_mcp_just_me() },
-                            { id: 'shared', name: m.org_mcp_share_with({ organization: organizationName }) },
-                        ]}
-                    >
-                        {item => <ListBoxItem id={item.id}>{item.name}</ListBoxItem>}
-                    </Select>
-                </FormField>
+                <SettingsLayout.Row
+                    inset={false}
+                    title={<Text variant="heading-5">{m.org_mcp_share_with({ organization: organizationName })}</Text>}
+                    description={shared ? m.org_mcp_share_on() : m.org_mcp_share_off()}
+                >
+                    <Switch isSelected={shared} onChange={setShared} isDisabled={pending} />
+                </SettingsLayout.Row>
             )}
-            {shared && (
+            {!onSaveLocal && (
                 <>
                     {props.spaceId === undefined && (
                         <FormField layout="vertical">
@@ -306,9 +302,11 @@ export function OrganizationMcpDialog(props: OrganizationMcpDialogProps) {
                         hideOwnerMode
                         isDisabled={pending}
                     />
-                    <Switch isSelected={enabled} onChange={setEnabled} isDisabled={pending}>
-                        {m.org_mcp_enabled()}
-                    </Switch>
+                    {server?.enabled === false && (
+                        <Switch isSelected={enabled} onChange={setEnabled} isDisabled={pending}>
+                            {m.org_mcp_enabled()}
+                        </Switch>
+                    )}
                 </>
             )}
             {error && (

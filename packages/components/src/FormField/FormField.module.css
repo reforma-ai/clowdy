@@ -81,6 +81,23 @@
         row-gap: var(--spacing-xxs);
     }
 
+    /* A hint on the chosen value stands under the control, as far from it as the label is above. */
+    .field[data-label-placement='top'][data-description-below] {
+        grid-template-areas:
+            'label'
+            'control'
+            'description';
+        row-gap: var(--spacing-xs);
+    }
+
+    .field[data-description-below][data-has-error] {
+        margin-bottom: 0;
+    }
+
+    .field[data-description-below] .error {
+        position: static;
+    }
+
     .field > [data-slot='label'] {
         grid-area: label;
         min-width: 0;

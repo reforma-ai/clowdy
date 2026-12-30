@@ -182,6 +182,16 @@ function type(value: string) {
     });
 }
 
+/** A space as the editor gets it from any keyboard, also one on the screen that sends no usable keydown. */
+function typeSpace() {
+    act(() => {
+        const { view } = editor();
+        const { from, to } = view.state.selection;
+        const insert = () => view.state.tr.insertText(' ', from, to);
+        if (!view.someProp('handleTextInput', handle => handle(view, from, to, ' ', insert))) view.dispatch(insert());
+    });
+}
+
 async function press(key: string, shiftKey = false, metaKey = false) {
     await act(async () => {
         field().dispatchEvent(
@@ -325,6 +335,32 @@ describe('Composer', () => {
             sent,
             key: container.querySelector('[data-rich-input-suggestion] [data-hotkey]'),
         }).toEqual({ text: 'Check the result', sent: [], key: null });
+    });
+
+    it('accepts a prediction with a typed space, and types a normal space after it', async () => {
+        await mount(accepted, runWith('running'));
+        await mount(accepted, { ...runWith('succeeded'), finishedAt: 123 });
+        typeSpace();
+        expect({ text: text(), sent }).toEqual({ text: 'Check the result', sent: [] });
+        typeSpace();
+        expect({ text: text(), sent }).toEqual({ text: 'Check the result ', sent: [] });
+    });
+
+    it('names Space instead of Tab in the hint on a touch screen', async () => {
+        vi.spyOn(window, 'matchMedia').mockImplementation(
+            query =>
+                ({ matches: query === '(pointer: coarse)', addEventListener() {}, removeEventListener() {} }) as never
+        );
+        await mount(accepted, runWith('running'));
+        await mount(accepted, { ...runWith('succeeded'), finishedAt: 123 });
+        expect(container.querySelector('[data-rich-input-suggestion] [data-hotkey]')?.textContent).toBe('Space');
+        vi.restoreAllMocks();
+    });
+
+    it('types a normal space if no prediction is shown', async () => {
+        await mount(accepted);
+        typeSpace();
+        expect({ text: text(), sent }).toEqual({ text: ' ', sent: [] });
     });
 
     it('does not offer a prediction when opening an already finished chat', async () => {

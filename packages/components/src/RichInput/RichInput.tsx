@@ -49,6 +49,7 @@ import {
 import styles from './RichInput.module.css';
 import { type RichInputTriggerAnchor, RichInputTriggerMenu } from './RichInputTriggerMenu';
 
+import type { EditorView } from '@tiptap/pm/view';
 import type { SuggestionKeyDownProps, SuggestionProps } from '@tiptap/suggestion';
 import type {
     ComposerDoc,
@@ -77,7 +78,7 @@ export type RichInputProps = {
      */
     serializeMention?: RichInputMentionSerializer;
     placeholder?: string;
-    /** A transient next-message prediction, inserted into an empty editor by unmodified Tab. */
+    /** A transient next-message prediction, inserted into an empty editor by unmodified Tab or a typed space. */
     suggestion?: string;
     className?: string;
     disabled?: boolean;
@@ -183,6 +184,23 @@ function createBridge(setMenu: (menu: MenuState | null) => void): Bridge {
     };
 
     return bridge;
+}
+
+function isEmptyDraft({ state: { doc } }: EditorView): boolean {
+    return doc.childCount === 1 && doc.firstChild?.type.name === 'paragraph' && doc.firstChild.content.size === 0;
+}
+
+/** Puts the shown prediction into the empty editor, with the caret after it. False when there is none to take. */
+function acceptSuggestion(view: EditorView, bridge: Bridge): boolean {
+    if (!bridge.suggestion || !isEmptyDraft(view) || !view.editable || bridge.getMenu()) return false;
+
+    const doc = view.state.schema.nodeFromJSON(plainTextToDoc(bridge.suggestion));
+    const tr = closeHistory(view.state.tr).replaceWith(0, view.state.doc.content.size, doc.content);
+
+    tr.setSelection(Selection.near(tr.doc.resolve(tr.doc.content.size), -1));
+    view.dispatch(tr.scrollIntoView());
+
+    return true;
 }
 
 function triggerAnchor(
@@ -588,12 +606,9 @@ export const RichInput = observer(function RichInput({
                         .filter(Boolean)
                         .join(';'),
                 },
+                // Space is taken as typed text, not as a key: a phone's keyboard often sends no usable keydown.
+                handleTextInput: (view, _from, _to, text) => text === ' ' && acceptSuggestion(view, bridge),
                 handleKeyDown: (view, event) => {
-                    const text = bridge.suggestion;
-                    const empty =
-                        view.state.doc.childCount === 1 &&
-                        view.state.doc.firstChild?.type.name === 'paragraph' &&
-                        view.state.doc.firstChild.content.size === 0;
                     if (
                         bridge.onHistoryArrow &&
                         view.editable &&
@@ -611,7 +626,7 @@ export const RichInput = observer(function RichInput({
                         !event.isComposing &&
                         !view.composing
                     ) {
-                        const result = bridge.onHistoryArrow(event.key, bridge.getEditorDoc(), empty);
+                        const result = bridge.onHistoryArrow(event.key, bridge.getEditorDoc(), isEmptyDraft(view));
                         if (result) {
                             event.preventDefault();
                             if (result !== true) {
@@ -628,23 +643,16 @@ export const RichInput = observer(function RichInput({
                         }
                     }
                     if (
-                        text &&
-                        empty &&
-                        view.editable &&
-                        !bridge.getMenu() &&
                         event.key === 'Tab' &&
                         !event.shiftKey &&
                         !event.altKey &&
                         !event.ctrlKey &&
                         !event.metaKey &&
                         !event.isComposing &&
-                        !view.composing
+                        !view.composing &&
+                        acceptSuggestion(view, bridge)
                     ) {
                         event.preventDefault();
-                        const doc = view.state.schema.nodeFromJSON(plainTextToDoc(text));
-                        const tr = closeHistory(view.state.tr).replaceWith(0, view.state.doc.content.size, doc.content);
-                        tr.setSelection(Selection.near(tr.doc.resolve(tr.doc.content.size), -1));
-                        view.dispatch(tr.scrollIntoView());
                         return true;
                     }
                     return handleComposerKeyDown(view, event, {
@@ -886,7 +894,8 @@ export const RichInput = observer(function RichInput({
                 {suggestion && !disabled && (
                     <div className={styles.suggestion}>
                         <span className={styles.suggestionText}>{suggestion}</span>
-                        <Hotkey hotkey="tab" />
+                        {/* A keyboard on the screen has no Tab. `data-screen-key` keeps the hint in sight there (`base.css`). */}
+                        {usesScreenKeyboard() ? <Hotkey hotkey="space" data-screen-key="" /> : <Hotkey hotkey="tab" />}
                     </div>
                 )}
             </div>
