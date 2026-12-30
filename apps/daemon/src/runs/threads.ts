@@ -322,7 +322,7 @@ export class ThreadService {
 
     /** Closes idle provider sessions of threads about to move to another folder or worktree. */
     async closeIdleSessionsForMove(runIds: readonly string[]): Promise<void> {
-        await Promise.all(runIds.map(runId => this.deps.driver.closeIdleSessionForMove(runId)));
+        await Promise.all(runIds.map(runId => this.deps.driver.closeIdleSession(runId)));
     }
 
     /**

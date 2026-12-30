@@ -156,9 +156,8 @@ export type AsyncCommandType =
     | 'workspace.remove';
 
 /**
- * The commands that wait only when they ask for something that needs it (a delete that also removes the chat's worktree waits for git, and so does a chat that is to work in
- * the folder's checkout on another branch): they have a `Handlers` entry for the ordinary case and an `AsyncHandlers` one for the other, which `waitsWhen`
- * (`commands/index.ts`) tells apart.
+ * Commands with both a `Handlers` and an `AsyncHandlers` entry. `waitsWhen` (`commands/index.ts`) identifies the forms
+ * that require the async entry even for a direct call. Network deletes use it to wait for retained sessions.
  */
 export type SometimesAsyncCommandType = 'chat.create' | 'chat.delete';
 

@@ -736,7 +736,7 @@ describe('chat.delete with removeWorkspace', () => {
         expect(existsSync(path)).toBe(true);
     });
 
-    test('is a command for the async path only when it asks for the removal, and a repeat of one that was answered gives the same answer', async () => {
+    test('requires the async path for worktree removal and returns the same answer to a repeated request', async () => {
         const { h, start } = await setup();
         const chat = await start();
         const asked = {
