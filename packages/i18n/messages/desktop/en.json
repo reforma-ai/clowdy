@@ -3142,8 +3142,6 @@
     "desktop_shows_working_agent_counts_under_collapsed_chats": "Shows working agent counts under collapsed chats",
     "desktop_conversation_working_summary_count": "{count} working",
     "desktop_conversation_expand_working_summary": "Expand {title} ({count} working)",
-    "desktop_show_unused_worktrees": "Show unused worktrees",
-    "desktop_shows_worktrees_without_chats_in_the_list": "Shows worktrees without chats in the list",
     "desktop_show_work_progress": "Show work progress",
     "desktop_shows_step_progress_on_chat_rows": "Shows step progress on chat rows",
     "desktop_last_used": "Last used",

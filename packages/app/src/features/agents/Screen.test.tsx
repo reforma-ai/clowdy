@@ -200,7 +200,6 @@ beforeEach(async () => {
     // Happy DOM has no layout. The visibility test below supplies its own viewport.
     vi.stubGlobal('IntersectionObserver', undefined);
     undoStack.clear();
-    chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowFinishedThreads(true);
     // These tests read the list without working summary rows; `AgentListWorking.test.tsx` has the setting on.
     chatListPreferences.setShowWorkingSummary(false);
@@ -220,7 +219,6 @@ afterEach(() => {
     }
     container.remove();
     store.dispose();
-    chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowFinishedThreads(true);
     chatListPreferences.setShowWorkingSummary(true);
 });
@@ -3405,6 +3403,8 @@ describe('worktree cards', () => {
     }
     const mainKey = () => worktreeKey('fld_car_rental', '/Users/dev/car-rental');
     const workspaceKey = () => chatWorktreeKey(project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!)!;
+    const searchFiltersPath = '/Users/dev/worktrees/car-rental/search-filters';
+    const searchFiltersKey = worktreeKey('fld_car_rental', searchFiltersPath);
     const cardRows = () =>
         [...container.querySelectorAll<HTMLElement>('[data-worktree-card]')].map(row => row.dataset.worktreeCard);
     const overview = () =>
@@ -3704,7 +3704,7 @@ describe('worktree cards', () => {
         ).toBe(mainKey());
     });
 
-    it('keeps the main worktree available with no active chats regardless of the unused filter', async () => {
+    it('keeps the main worktree available with no active chats', async () => {
         await restart();
         await draw(() => {
             for (const [id, chat] of project().chats) {
@@ -3715,10 +3715,6 @@ describe('worktree cards', () => {
         });
         await draw();
         expect(cardRows()).toContain(workspaceKey());
-        expect(cardRows()).toContain(mainKey());
-        await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
-        expect(cardRows()).toContain(mainKey());
-        await draw(() => chatListPreferences.setShowUnusedWorktrees(false));
         expect(cardRows()).toContain(mainKey());
         await press(rowOf(mainKey()).querySelector<HTMLElement>('button[aria-label^="New chat in "]')!);
         await draw();
@@ -3733,20 +3729,17 @@ describe('worktree cards', () => {
         const expectedWorktree = workspaceKey();
         const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
         await draw(() => {
-            project().chats.delete(FIXTURE_WORKSPACE_CHAT_ID);
             project().chats.set('c-6a', { ...project().chats.get('c-6a')!, workspace });
             ui().setGroupByWorktree(true);
         });
         await draw();
         expect(rowOf('c-4').closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(mainKey());
-        expect(cardRows()).not.toContain(expectedWorktree);
-        await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
         const link = rowOf('@linked-thread:c-6a');
         expect(link.closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(expectedWorktree);
         expect(link.textContent).toContain('Fix the price rounding');
         const uninstall = installDispatcher(hotkeys);
         try {
-            rowOf(expectedWorktree).focus();
+            rowOf(FIXTURE_WORKSPACE_CHAT_ID).focus();
             await act(async () =>
                 document.activeElement!.dispatchEvent(
                     new KeyboardEvent('keydown', { key: 'j', bubbles: true, cancelable: true })
@@ -3784,7 +3777,6 @@ describe('worktree cards', () => {
             const chat = project().chats.get('c-4')!;
             project().chats.set(chat.id, { ...chat, folderId: 'fld_api' });
             ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
         });
         await draw();
         expect(rowOf('c-4').closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(second);
@@ -3867,37 +3859,41 @@ describe('worktree cards', () => {
         expect(isSelected(key)).toBe(true);
     });
 
-    it.each(['files', 'terminal'] as const)('opens %s from an unused worktree without starting a draft', async tab => {
-        await restart();
-        await draw(() => {
-            ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
-        });
-        const key = cardRows().find(card => card?.includes('search-filters'))!;
-        await press(rowOf(key).querySelector<HTMLElement>('[draggable]')!);
-        await vi.waitFor(() => expect(currentPlace(project(), ui()).workspace?.path).toContain('/search-filters'));
-        await draw();
-        const label =
-            tab === 'files' ? m.desktop_connections_open_in_files() : m.desktop_connections_open_in_terminal();
-        await press(overviewAction(label));
-        await vi.waitFor(() =>
-            expect({
-                tab: ui().sidePanelTab,
-                panelOpen: ui().sidePanelOpen,
-                worktree: currentPlace(project(), ui()).workspace?.path.split('/').pop(),
-                chat: ui().chatId,
-                draft: ui().draftId,
-            }).toEqual({ tab, panelOpen: true, worktree: 'search-filters', chat: null, draft: null })
-        );
-        const workspace = currentPlace(project(), ui()).workspace!;
-        expect(ui().sidePanelPlace?.workspace?.id).toBe(workspace.id);
-        if (tab === 'terminal') {
-            expect(
-                terminalsStoreOf(store.transport).activeOf(FIXTURE_PROJECT_ID, workspace.folderId, workspace.id)?.info
-                    .cwd
-            ).toBe(workspace.path);
+    it.each(['files', 'terminal'] as const)(
+        'opens %s from a worktree overview without selecting its draft',
+        async tab => {
+            await restart();
+            await draw(() => {
+                ui().setGroupByWorktree(true);
+                ui().openDraft([], 'fld_car_rental', { mode: 'existing', path: searchFiltersPath });
+                ui().openChat('c-4');
+            });
+            const key = searchFiltersKey;
+            await press(rowOf(key).querySelector<HTMLElement>('[draggable]')!);
+            await vi.waitFor(() => expect(currentPlace(project(), ui()).workspace?.path).toContain('/search-filters'));
+            await draw();
+            const label =
+                tab === 'files' ? m.desktop_connections_open_in_files() : m.desktop_connections_open_in_terminal();
+            await press(overviewAction(label));
+            await vi.waitFor(() =>
+                expect({
+                    tab: ui().sidePanelTab,
+                    panelOpen: ui().sidePanelOpen,
+                    worktree: currentPlace(project(), ui()).workspace?.path.split('/').pop(),
+                    chat: ui().chatId,
+                    draft: ui().draftId,
+                }).toEqual({ tab, panelOpen: true, worktree: 'search-filters', chat: null, draft: null })
+            );
+            const workspace = currentPlace(project(), ui()).workspace!;
+            expect(ui().sidePanelPlace?.workspace?.id).toBe(workspace.id);
+            if (tab === 'terminal') {
+                expect(
+                    terminalsStoreOf(store.transport).activeOf(FIXTURE_PROJECT_ID, workspace.folderId, workspace.id)
+                        ?.info.cwd
+                ).toBe(workspace.path);
+            }
         }
-    });
+    );
 
     it('keeps a pending terminal closed when switching away from the overview and back', async () => {
         await restart();
@@ -4024,7 +4020,7 @@ describe('worktree cards', () => {
         await restart();
         await draw(() => {
             ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
+            ui().openDraft([], 'fld_car_rental', { mode: 'existing', path: searchFiltersPath });
             ui().openChat('c-4');
         });
         const release = Promise.withResolvers<void>();
@@ -4038,7 +4034,7 @@ describe('worktree cards', () => {
             return result;
         });
 
-        const key = cardRows().find(card => card?.includes('search-filters'))!;
+        const key = searchFiltersKey;
         await press(rowOf(key).querySelector<HTMLElement>('[draggable]')!);
         await press(rowOf('c-4'));
         await act(async () => {
@@ -4124,7 +4120,7 @@ describe('worktree cards', () => {
         expect(menuItem('Remove worktree…')).toBeUndefined();
     });
 
-    it('shows unused worktrees in the list when enabled in Display', async () => {
+    it('shows an additional checkout only while it has a chat or draft', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
         expect(cardRows()).toEqual([
@@ -4133,23 +4129,13 @@ describe('worktree cards', () => {
             worktreeKey('fld_api', '/Users/dev/car-rental-api'),
             worktreeKey('fld_notes', '/Users/dev/notes'),
         ]);
-        expect(container.textContent).not.toContain('Unused worktrees');
-        await openProjectSubmenu('Display');
-        await press(menuItem('Show unused worktrees'));
-        await draw();
-        expect(cardRows().length).toBeGreaterThan(2);
-        expect(container.textContent).not.toContain('Unused worktrees');
-        await press(menuItem('Show unused worktrees'));
-        await draw();
-        expect(cardRows()).toEqual([
-            mainKey(),
-            workspaceKey(),
-            worktreeKey('fld_api', '/Users/dev/car-rental-api'),
-            worktreeKey('fld_notes', '/Users/dev/notes'),
-        ]);
+        await draw(() => ui().openDraft([], 'fld_car_rental', { mode: 'existing', path: searchFiltersPath }));
+        expect(cardRows()).toContain(searchFiltersKey);
+        await draw(() => ui().newChatDrafts.remove(ui().draftId!));
+        expect(cardRows()).not.toContain(searchFiltersKey);
     });
 
-    it('shows each checkout’s pull request on its card, including unused worktrees and other folders', async () => {
+    it('shows pull requests on visible checkout cards across folders', async () => {
         const data = withFixtureWorktrees(createFixtureData());
         const pr = (head: string, state: 'open' | 'draft' | 'merged') => ({
             number: 42,
@@ -4163,30 +4149,23 @@ describe('worktree cards', () => {
         data.branchPullRequests = {
             '/Users/dev/car-rental': {
                 main: [pr('main', 'open')],
-                'search-filters': [pr('search-filters', 'merged')],
+                'clowdy/ab12cd34': [pr('clowdy/ab12cd34', 'merged')],
                 'old-pricing': [pr('old-pricing', 'open')],
             },
             '/Users/dev/car-rental-api': { 'feature/payments': [pr('feature/payments', 'draft')] },
         };
         await restart(data);
-        await draw(() => {
-            ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
-        });
-        const unused = worktreeKey('fld_car_rental', '/Users/dev/worktrees/car-rental/search-filters');
+        await draw(() => ui().setGroupByWorktree(true));
         const missing = worktreeKey('fld_car_rental', '/Users/dev/car-rental-old');
         const api = worktreeKey('fld_api', '/Users/dev/car-rental-api');
         const detached = worktreeKey('fld_api', '/Users/dev/worktrees/car-rental-api/readme');
         const badge = (key: string) => rowOf(key)?.querySelector('[data-pr-state]')?.getAttribute('data-pr-state');
         await vi.waitFor(() =>
-            expect([badge(mainKey()), badge(unused), badge(api)]).toEqual(['open', 'merged', 'draft'])
+            expect([badge(mainKey()), badge(workspaceKey()), badge(api)]).toEqual(['open', 'merged', 'draft'])
         );
         expect(badge(missing)).toBeUndefined();
         expect(badge(detached)).toBeUndefined();
         expect(badge('c-4')).toBeUndefined();
-        await draw(() => chatListPreferences.setShowUnusedWorktrees(false));
-        expect(rowOf(unused)).toBeNull();
-        expect(badge(mainKey())).toBe('open');
         await draw(() => ui().setGroupByWorktree(false));
         await vi.waitFor(() => expect(badge('c-4')).toBe('open'));
     });
@@ -4289,7 +4268,8 @@ describe('worktree cards', () => {
         await restart();
         await draw(() => {
             ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
+            ui().openDraft([], 'fld_car_rental', { mode: 'existing', path: searchFiltersPath });
+            ui().openChat('c-4');
         });
         const original = store.transport.command.bind(store.transport);
         let finish!: () => void;
@@ -4300,7 +4280,7 @@ describe('worktree cards', () => {
             if (input.type === 'workspace.open') await gate;
             return original(input);
         });
-        const card = cardRows().find(key => key?.includes('search-filters'))!;
+        const card = searchFiltersKey;
         await openWorktreeMenu(card);
         await press(menuItem('Open in Files'));
         await draw(() => ui().closeSidePanel());
@@ -4377,24 +4357,12 @@ describe('worktree cards', () => {
         await vi.waitFor(() => expect(project().chats.has('c-4')).toBe(false));
     });
 
-    it('shows archived chat counts for a worktree with no active chats', async () => {
+    it('hides an additional checkout when all its chats are archived', async () => {
         const data = withFixtureWorktrees(createFixtureData());
         data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.archivedAt = Date.now();
         await restart(data);
-        await draw(() => {
-            ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
-        });
-        await vi.waitFor(() =>
-            expect(
-                rowOf(worktreeKey('fld_car_rental', '/Users/dev/Clowdy/workspaces/car-rental/ab12cd34/car-rental'))
-            ).toBeTruthy()
-        );
-        const card = rowOf(
-            worktreeKey('fld_car_rental', '/Users/dev/Clowdy/workspaces/car-rental/ab12cd34/car-rental')
-        ).closest<HTMLElement>('[data-worktree-card]')!;
-        expect(card.textContent).toContain('2 archived chats');
-        expect(card.textContent).not.toContain('No chats');
+        await draw(() => ui().setGroupByWorktree(true));
+        expect(cardRows()).not.toContain(workspaceKey());
     });
 
     it('lists archived threads in their own worktree and restores their archived ancestors when opened', async () => {
@@ -4510,13 +4478,10 @@ describe('worktree cards', () => {
         expect(ui().chatId).not.toBe('c-6a1');
     });
 
-    it('offers an empty archive from an unused worktree menu', async () => {
+    it('offers an empty archive from an empty main checkout', async () => {
         await restart();
-        await draw(() => {
-            ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
-        });
-        const key = cardRows().find(card => card?.includes('search-filters'))!;
+        await draw(() => ui().setGroupByWorktree(true));
+        const key = worktreeKey('fld_api', '/Users/dev/car-rental-api');
         await openGroupArchive(key);
         expect(document.body.textContent).toContain('No archived chats');
     });
@@ -4527,12 +4492,13 @@ describe('worktree cards', () => {
         await restart(data);
         await draw(() => {
             ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
+            ui().openDraft([], 'fld_car_rental', {
+                mode: 'existing',
+                path: project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!.path,
+            });
         });
-        const key = worktreeKey('fld_car_rental', '/Users/dev/Clowdy/workspaces/car-rental/ab12cd34/car-rental');
-        expect(rowKeys()).toContain(`@archive:${key}`);
-        await press(rowOf(key).querySelector<HTMLElement>('button[aria-label^="New chat in "]')!);
-        await draw();
+        const key = workspaceKey();
+        expect(cardRows()).toContain(key);
         expect(rowKeys()).not.toContain(`@archive:${key}`);
         expect(rowOf(key).closest('[data-worktree-card]')!.textContent).not.toContain('No chats');
     });
@@ -4547,11 +4513,14 @@ describe('worktree cards', () => {
         const otherFolderChat = data.chats.find(chat => chat.id === 'c-2')!;
         otherFolderChat.folderId = 'fld_api';
         otherFolderChat.archivedAt = 30;
-        await restart(data);
-        await draw(() => {
-            ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
+        data.chats.push({
+            ...branchChat,
+            id: 'c-active-worktree',
+            orchestratorRunId: undefined,
+            archivedAt: undefined,
         });
+        await restart(data);
+        await draw(() => ui().setGroupByWorktree(true));
 
         await openGroupArchive(workspaceKey());
         let list = document.body.querySelector<HTMLElement>('[aria-label="Archived chats"]')!;
@@ -4593,19 +4562,16 @@ describe('worktree cards', () => {
         ]);
     });
 
-    it('starts a draft in a worktree with no chats from its own menu', async () => {
+    it('starts a draft from the worktree menu', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
-        await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
-        const card = cardRows().find(key => key?.includes('search-filters'))!;
+        const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const card = workspaceKey();
         await openWorktreeMenu(card);
         expect(menuItem('Open in Files')).toBeDefined();
         expect(menuItem('Open in Terminal')).toBeDefined();
         await press(menuItem('New chat'));
-        expect([ui().draft, ui().draftWorkspace]).toEqual([
-            true,
-            { mode: 'existing', path: '/Users/dev/worktrees/car-rental/search-filters' },
-        ]);
+        expect([ui().draft, ui().draftWorkspace]).toEqual([true, { mode: 'existing', path: workspace.path }]);
     });
 
     it('starts a draft in the worktree using its shortcut', async () => {
@@ -4635,12 +4601,9 @@ describe('worktree cards', () => {
 
     it('keeps two worktree drafts and their text when switching and moving one into the other', async () => {
         await restart();
-        await draw(() => {
-            ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
-        });
+        await draw(() => ui().setGroupByWorktree(true));
         const firstCard = workspaceKey();
-        const secondCard = cardRows().find(key => key?.includes('search-filters'))!;
+
         await press(rowOf(firstCard).querySelector<HTMLElement>('button[aria-label^="New chat in "]')!);
         await draw();
         const first = ui().draftId!;
@@ -4649,7 +4612,7 @@ describe('worktree cards', () => {
         await act(async () => {
             editor().commands.insertContent('First worktree words');
         });
-        await press(rowOf(secondCard).querySelector<HTMLElement>('button[aria-label^="New chat in "]')!);
+        await draw(() => ui().openDraft([], 'fld_car_rental', { mode: 'existing', path: searchFiltersPath }));
         await draw();
         const second = ui().draftId!;
         expect(second).not.toBe(first);
@@ -4659,11 +4622,9 @@ describe('worktree cards', () => {
         await press(rowOf(`@draft:${first}`));
         await draw();
         expect([isSelected(`@draft:${first}`), editor().getText()]).toEqual([true, 'First worktree words']);
-        await draw(() =>
-            ui().setDraftWorkspace({ mode: 'existing', path: '/Users/dev/worktrees/car-rental/search-filters' })
-        );
+        await draw(() => ui().setDraftWorkspace({ mode: 'existing', path: searchFiltersPath }));
         expect(rowOf(`@draft:${first}`).closest('[data-worktree-card]')?.getAttribute('data-worktree-card')).toBe(
-            secondCard
+            searchFiltersKey
         );
         await press(rowOf(`@draft:${second}`));
         await draw();
@@ -5036,8 +4997,10 @@ describe('worktree cards', () => {
 
     it('moves a card with its entire group by dragging another card', async () => {
         await restart();
-        await draw(() => ui().setGroupByWorktree(true));
-        await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            ui().openDraft([], 'fld_car_rental', { mode: 'existing', path: searchFiltersPath });
+        });
         const cards = cardRows();
         await drag(cards[1]!, cards[2]!);
         expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], cards[1]]);
@@ -5045,8 +5008,10 @@ describe('worktree cards', () => {
 
     it('previews a worktree card drag on the card property without shifting child chat rows', async () => {
         await restart();
-        await draw(() => ui().setGroupByWorktree(true));
-        await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            ui().openDraft([], 'fld_car_rental', { mode: 'existing', path: searchFiltersPath });
+        });
         const cards = cardRows();
         const cardElements = cards.map(key => container.querySelector<HTMLElement>(`[data-worktree-card="${key}"]`)!);
         const displacedCard = cardElements[1]!;
@@ -5112,7 +5077,8 @@ describe('worktree cards', () => {
         await restart();
         await draw(() => {
             ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
+            ui().openDraft([], 'fld_car_rental', { mode: 'existing', path: searchFiltersPath });
+            ui().openDraft([], 'fld_car_rental', { mode: 'existing', path: '/Users/dev/car-rental-hotfix' });
         });
         const cards = cardRows();
         const pending = workspaceKey();
@@ -5138,8 +5104,8 @@ describe('worktree cards', () => {
         );
         await draw(() => {
             ui().setWorktreeOrder([pending]);
+            ui().openDraft([], 'fld_car_rental', { mode: 'existing', path: searchFiltersPath });
             ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
         });
         await draw();
         const cards = cardRows();
@@ -5147,7 +5113,7 @@ describe('worktree cards', () => {
         await drag(canonical, cards[2]!);
         expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], canonical]);
         await draw(() => project().chats.set(chat.id, { ...chat, archivedAt: 1 }));
-        expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], canonical]);
+        expect(cardRows()).not.toContain(canonical);
         await draw(() => project().chats.set(chat.id, chat));
         expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], canonical]);
     });
@@ -5165,20 +5131,6 @@ describe('worktree cards', () => {
         );
         expect(transfer.setDragImage).toHaveBeenCalledWith(card, expect.any(Number), expect.any(Number));
         expect(card.contains(rowOf(FIXTURE_WORKSPACE_CHAT_ID))).toBe(true);
-    });
-
-    it('moves an occupied worktree among unused worktrees', async () => {
-        await restart();
-        await draw(() => {
-            ui().setGroupByWorktree(true);
-            chatListPreferences.setShowUnusedWorktrees(true);
-        });
-        const cards = cardRows();
-        await drag(cards[1]!, cards[2]!);
-        expect(cardRows().slice(0, 3)).toEqual([cards[0], cards[2], cards[1]]);
-        expect(
-            rowOf(FIXTURE_WORKSPACE_CHAT_ID).closest('[data-worktree-card]')?.getAttribute('data-worktree-card')
-        ).toBe(cards[1]);
     });
 
     it('keeps cross-worktree indicators available beside actions when another status occupies the idle position', async () => {
@@ -5298,7 +5250,7 @@ describe('worktree cards', () => {
         expect(rowOf(workspaceKey()).querySelector('[aria-label="Chats waiting for you"]')).toBeNull();
     });
 
-    it('hides thread-only worktrees until unused worktrees are shown', async () => {
+    it('hides thread-only worktrees and keeps the thread under its parent', async () => {
         await restart();
         const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
         const key = workspaceKey();
@@ -5311,10 +5263,6 @@ describe('worktree cards', () => {
         await draw();
         expect(cardRows()).not.toContain(key);
         expect(rowOf('c-6a')).not.toBeNull();
-        await draw(() => chatListPreferences.setShowUnusedWorktrees(true));
-        expect(cardRows()).toContain(key);
-        await draw(() => chatListPreferences.setShowUnusedWorktrees(false));
-        expect(cardRows()).not.toContain(key);
         expect(cardRows().length).toBeGreaterThan(0);
     });
 

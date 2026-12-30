@@ -74,7 +74,6 @@ const inSettings = () => {
 const reset = () => {
     chatListPreferences.setShowFinishedThreads(true);
     chatListPreferences.setShowWorkingSummary(true);
-    chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowWorkProgress(true);
 };
 
@@ -99,7 +98,6 @@ describe('the options of the Agents list', () => {
         expect(CHAT_LIST_OPTIONS.map(option => [option.title, option.description])).toEqual([
             ['Show working summary', 'Shows working agent counts under collapsed chats'],
             ['Show completed threads', 'Keeps finished delegated work in the chat list'],
-            ['Show unused worktrees', 'Shows worktrees without chats in the list'],
             ['Show work progress', 'Shows step progress on chat rows'],
         ]);
         expect(CHAT_LIST_OPTIONS.some(option => option.description.endsWith('.'))).toBe(false);
@@ -122,13 +120,12 @@ describe('the options of the Agents list', () => {
     });
 
     it('stand in the same order, with the same state, in both places', async () => {
-        chatListPreferences.setShowUnusedWorktrees(true);
         chatListPreferences.setShowFinishedThreads(false);
         await openDisplay();
 
         const menu = inMenu();
 
-        expect(menu.map(({ on }) => on)).toEqual([true, false, true, true]);
+        expect(menu.map(({ on }) => on)).toEqual([true, false, true]);
 
         await act(async () => root.unmount());
         root = createRoot(container);
@@ -139,24 +136,24 @@ describe('the options of the Agents list', () => {
 
     it('turn the same preference on and off from either place', async () => {
         await openDisplay();
-        await press(displayMenu()!.querySelector<HTMLElement>('[role="menuitemcheckbox"][data-key="unused"]')!);
+        await press(displayMenu()!.querySelector<HTMLElement>('[role="menuitemcheckbox"][data-key="progress"]')!);
 
-        expect(chatListPreferences.showUnusedWorktrees).toBe(true);
+        expect(chatListPreferences.showWorkProgress).toBe(false);
 
         await act(async () => root.unmount());
         root = createRoot(container);
         await draw('settings');
-        expect(inSettings().map(({ on }) => on)).toEqual([true, true, true, true]);
+        expect(inSettings().map(({ on }) => on)).toEqual([true, true, false]);
 
         const switches = container.querySelectorAll<HTMLInputElement>('input[role="switch"]');
-        const unused = [...switches].find(
+        const progress = [...switches].find(
             input =>
-                document.getElementById(input.getAttribute('aria-labelledby')!)?.textContent === 'Show unused worktrees'
+                document.getElementById(input.getAttribute('aria-labelledby')!)?.textContent === 'Show work progress'
         )!;
 
-        await act(async () => unused.click());
+        await act(async () => progress.click());
 
-        expect(chatListPreferences.showUnusedWorktrees).toBe(false);
-        expect(inSettings().map(({ on }) => on)).toEqual([true, true, false, true]);
+        expect(chatListPreferences.showWorkProgress).toBe(true);
+        expect(inSettings().map(({ on }) => on)).toEqual([true, true, true]);
     });
 });

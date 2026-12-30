@@ -54,7 +54,6 @@ let transport: FixtureTransport;
 let commits: string[];
 
 beforeEach(async () => {
-    chatListPreferences.setShowUnusedWorktrees(true);
     chatListPreferences.setShowFinishedThreads(true);
     chatListPreferences.setShowWorkingSummary(false);
     container = document.createElement('div');
@@ -82,7 +81,6 @@ afterEach(() => {
     act(() => reactRoot.unmount());
     container.remove();
     store.dispose();
-    chatListPreferences.setShowUnusedWorktrees(false);
     chatListPreferences.setShowWorkingSummary(true);
 });
 

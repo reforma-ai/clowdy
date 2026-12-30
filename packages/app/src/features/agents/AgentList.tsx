@@ -355,7 +355,7 @@ export function AgentList({
             : undefined;
     };
 
-    const { showFinishedThreads, showWorkingSummary, showUnusedWorktrees, showWorkProgress } = chatListPreferences;
+    const { showFinishedThreads, showWorkingSummary, showWorkProgress } = chatListPreferences;
     const rank = new Map(ui.worktreeOrder.map((key, index) => [key, index]));
     const additionalCards: WorktreeCard[] = [];
     const mainCards: WorktreeCard[] = [];
@@ -513,10 +513,7 @@ export function AgentList({
     });
 
     const shownAdditional = additionalCards.filter(
-        card =>
-            draftItems.some(draft => additionalDraftKey(draft) === card.key) ||
-            card.roots.length > 0 ||
-            showUnusedWorktrees
+        card => card.roots.length > 0 || draftItems.some(draft => additionalDraftKey(draft) === card.key)
     );
     const draftCardKey = (draft: NewChatDraft) =>
         additionalDraftKey(draft) ??
@@ -725,9 +722,8 @@ export function AgentList({
                       card.daemonId === binding.daemonId &&
                       !(card.main && awayIds.has(card.folder.id)) &&
                       (card.main ||
-                          visibleBDrafts.some(draft => additionalDraftKey(draft) === card.key) ||
                           card.roots.length > 0 ||
-                          showUnusedWorktrees)
+                          visibleBDrafts.some(draft => additionalDraftKey(draft) === card.key))
               )
             : [];
         const bGroups = groups.filter(item => item.binding === binding && !awayIds.has(item.group.folder.id));

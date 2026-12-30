@@ -3228,8 +3228,6 @@
     "desktop_shows_working_agent_counts_under_collapsed_chats": "Показывает число работающих агентов под свёрнутыми чатами",
     "desktop_conversation_working_summary_count": "{count} в работе",
     "desktop_conversation_expand_working_summary": "Развернуть {title} ({count} в работе)",
-    "desktop_show_unused_worktrees": "Показывать worktrees без чатов",
-    "desktop_shows_worktrees_without_chats_in_the_list": "Показывает в списке worktrees, где нет чатов",
     "desktop_show_work_progress": "Показывать ход работы",
     "desktop_shows_step_progress_on_chat_rows": "Показывает прогресс шагов на строках чатов",
     "desktop_last_used": "Последний выбор",
