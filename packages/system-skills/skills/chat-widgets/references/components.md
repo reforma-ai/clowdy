@@ -117,6 +117,36 @@ Static presentation-only SVG for small custom schematics or diagrams. Provide a 
 
 ## Compact examples
 
+### Timeline
+
+Use a fixed time column so event labels share a left edge with proportional digits. Center each marker on the first line and stretch the connector with the row when a label wraps. Use one Markdown heading before the block.
+
+```dil
+{@body const events = [{id:"meet",time:"19:00",label:"Meet up"},{id:"play",time:"19:30",label:"First round"},{id:"break",time:"20:30",label:"Pizza break"}]}
+
+<box gap={0}>
+  {#each events as event, index}
+    <row gap={2} align="stretch">
+      <box flex="0 0 8px" align="center" gap={0}>
+        <box width={2} height={index === 0 ? 5 : 9} background={index === 0 ? "transparent" : "surface-tertiary"}/>
+        <box width={8} height={8} radius="full" background="primary"/>
+        {#if index < events.length - 1}
+          <box width={2} flex={1} background="surface-tertiary"/>
+        {/if}
+      </box>
+      <box flex={1} gap={0}>
+        {#if index > 0}<box height={4}/>{/if}
+        <row gap={2} align="start">
+          <box flex="0 0 44px"><text color="secondary">{event.time}</text></box>
+          <box flex={1}><text>{event.label}</text></box>
+        </row>
+        {#if index < events.length - 1}<box height={4}/>{/if}
+      </box>
+    </row>
+  {/each}
+</box>
+```
+
 ### Filter, calculator, and copy action
 
 ```dil
