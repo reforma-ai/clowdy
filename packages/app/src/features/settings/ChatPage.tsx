@@ -110,6 +110,8 @@ const VISIBILITY: { id: BannerVisibility; label: string }[] = [
  * decides for its chats is apart, under the device it is for.
  */
 export function ChatPage() {
+    const { ui } = useRootStore();
+
     return (
         <SettingsLayout.Page description={m.desktop_settings_copy_choose_how_chats_look_and_behave()}>
             <SettingsLayout.Section title={m.desktop_settings_copy_messages()} searchId="chat.messages">
@@ -136,17 +138,19 @@ export function ChatPage() {
                         </ToggleButtonGroup>
                     </SettingsLayout.Row>
 
-                    <SettingsLayout.Row
-                        searchId="chat.swipe-reply"
-                        title={m.desktop_settings_copy_swipe_a_message_to_reply()}
-                        description={m.desktop_settings_copy_swipe_left_over_a_message_and_let_go_to_reply_to_it()}
-                    >
-                        <Switch
-                            size="sm"
-                            isSelected={swipeToReply.enabled}
-                            onChange={enabled => swipeToReply.setEnabled(enabled)}
-                        />
-                    </SettingsLayout.Row>
+                    {!ui.compact && (
+                        <SettingsLayout.Row
+                            searchId="chat.swipe-reply"
+                            title={m.desktop_settings_copy_swipe_a_message_to_reply()}
+                            description={m.desktop_settings_copy_swipe_left_over_a_message_and_let_go_to_reply_to_it()}
+                        >
+                            <Switch
+                                size="sm"
+                                isSelected={swipeToReply.enabled}
+                                onChange={enabled => swipeToReply.setEnabled(enabled)}
+                            />
+                        </SettingsLayout.Row>
+                    )}
                     <SettingsLayout.Row
                         searchId="chat.recaps"
                         title={m.desktop_settings_copy_show_recaps()}

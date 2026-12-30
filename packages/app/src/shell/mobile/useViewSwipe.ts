@@ -21,14 +21,14 @@ function movesInside(target: EventTarget | null): boolean {
 }
 
 /**
- * Slides between the views with two fingers, since one finger already replies to a message, switches the space and scrolls wide content. One finger does what is left of that:
- * to the right from the left half of the chat it opens the list, and to the left over the chat beside the list it closes it. The track follows the fingers and the view changes
- * when they let go; the stylesheet moves it the rest of the way. The shade over the chat darkens as far as the list is out. Returns whether the fingers hold the track now.
+ * Slides between the views with two fingers. From the chat, one finger can open the list from the left half or the tools from the right half, and close the list over the chat
+ * beside it. While the track follows the fingers, the chat scales with either panel and darkens next to the list. Returns whether the fingers hold the track now.
  */
 export function useViewSwipe(
     track: RefObject<HTMLElement | null>,
     options: {
         view: MobileView;
+        chat: RefObject<HTMLElement | null>;
         /** What darkens the chat beside the list. */
         shade: RefObject<HTMLElement | null>;
         /** The view can be gone to. */
@@ -56,24 +56,29 @@ export function useViewSwipe(
         const spanTo = (view: MobileView) =>
             Math.abs(latest.current.offsetOf(view) - latest.current.offsetOf(latest.current.view));
         const place = (offset: number) => {
-            const { shade, offsetOf } = latest.current;
+            const { chat, shade, offsetOf } = latest.current;
+            const span = Math.abs(offsetOf(offset < 0 ? 'tools' : 'list'));
+            const progress = span > 0 ? Math.min(1, Math.abs(offset) / span) : 0;
+
             node.style.transform = `translateX(${offset}px)`;
-            // On the shade itself: a variable on the track would restyle everything in the views at every step.
-            if (shade.current)
-                shade.current.style.opacity = String(Math.max(0, Math.min(1, offset / offsetOf('list') || 0)));
+            chat.current?.style.setProperty('--mobile-panel-progress', String(progress));
+            if (shade.current) shade.current.style.opacity = String(offset > 0 ? progress : 0);
         };
         const letGo = () => {
+            const { chat, shade } = latest.current;
             node.style.transform = '';
-            if (latest.current.shade.current) latest.current.shade.current.style.opacity = '';
+            chat.current?.style.removeProperty('--mobile-panel-progress');
+            if (shade.current) shade.current.style.opacity = '';
             setDragging(false);
         };
 
         const swipe = attachHorizontalSwipe(
             node,
             {
-                start: () => {
+                start: touchTravel => {
                     setDragging(true);
-                    return 0;
+                    // Start at the current view even if the first touch move arrived past the threshold.
+                    return -touchTravel;
                 },
                 move: x => {
                     const next = neighbor(x);
@@ -91,10 +96,14 @@ export function useViewSwipe(
             },
             {
                 fingers: 2,
+                touchSlop: 3,
                 alone: ({ x, target }, pull) => {
-                    const { view, offsetOf } = latest.current;
+                    const { view, has, offsetOf } = latest.current;
                     if (view === 'list') return pull < 0 && x > offsetOf('list');
-                    return view === 'chat' && pull > 0 && x < node.offsetWidth / 2 && !movesInside(target);
+                    if (view !== 'chat' || movesInside(target)) return false;
+
+                    const middle = node.offsetWidth / 2;
+                    return pull > 0 ? x < middle : x > middle && has('tools');
                 },
             }
         );

@@ -1,0 +1,25 @@
+.wrapper {
+    min-width: 0;
+    padding-inline: var(--spacing-sm);
+    margin-block: calc(-1 * var(--spacing-4));
+}
+
+.scroll {
+    --scrollbar-fade: 28px;
+}
+
+.row {
+    display: flex;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+    gap: var(--spacing-md);
+    padding-block: var(--spacing-4);
+}
+
+.scroll[data-multi] .row {
+    width: max-content;
+}
+
+.row > * {
+    flex: none;
+}

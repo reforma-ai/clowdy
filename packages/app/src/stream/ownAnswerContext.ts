@@ -16,6 +16,8 @@ export interface QuestionOwnAnswer {
     cancel?: () => Promise<void>;
     cancelBlocked?: boolean;
     cancelTimeout?: () => void | boolean | Promise<void | boolean>;
+    /** Optimistically hides the countdown when the surrounding chat has already cancelled it. */
+    timeoutCancelled?: boolean;
 }
 
 /** Provided by the chat page (`features/chats/OwnAnswerProvider`), which knows the chat's files, mentions and drafts; without it the question has a plain field. */

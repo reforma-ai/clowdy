@@ -491,7 +491,7 @@ const shareImageArguments = z.object({
 function chatShareImageTool(store: Store, run: Run): ToolDefinition {
     const tool = defineTool(
         SHARE_IMAGE_TOOL,
-        'Show an existing screenshot or image in the chat and in Info → Outputs. The preview opens the original file, so leave it in place for the user to view.',
+        'Optionally show an existing screenshot or image you already produced in the chat and in Info → Outputs when seeing it helps the user. Never capture screenshots just to call this. The preview opens the original file, so leave it in place for the user to view.',
         shareImageArguments.extend({
             digest: z.string().regex(/^[a-f0-9]{64}$/),
         }),

@@ -16,6 +16,7 @@ import { ErrorLine } from './ErrorLine';
 import { NoteLine } from './NoteLine';
 import { QuestionCard } from './QuestionCard';
 import { ReasoningLine } from './ReasoningLine';
+import { SharedImages } from './SharedImages';
 import { SubagentCard } from './SubagentCard';
 import { isSubagentTool } from './subagents';
 import { ThreadMessageCard, ThreadNoticeCards } from './ThreadCards';
@@ -265,6 +266,8 @@ export function WorkedRow({
             ).map(part =>
                 part.kind === 'imageViews' ? (
                     <ViewedImages key={part.key} items={part.items} />
+                ) : part.kind === 'sharedImages' ? (
+                    <SharedImages key={part.key} items={part.items} />
                 ) : part.kind === 'tools' ? (
                     <ToolGroup key={part.key} items={part.items} />
                 ) : (

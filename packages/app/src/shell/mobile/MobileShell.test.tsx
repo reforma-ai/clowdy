@@ -82,7 +82,11 @@ const resize = (small: boolean) =>
         phone = small;
         for (const listener of [...screenListeners]) listener();
     });
-const swipe = (from: number, to: number, { count = 2, target = track() as HTMLElement, back = to } = {}) =>
+const swipe = (
+    from: number,
+    to: number,
+    { count = 2, target = track() as HTMLElement, via = (from + to) / 2, back = to } = {}
+) =>
     act(async () => {
         const touch = (type: string, at: number, timeStamp: number, fingers = count) => {
             const event = new Event(type, { bubbles: true, cancelable: true });
@@ -92,7 +96,7 @@ const swipe = (from: number, to: number, { count = 2, target = track() as HTMLEl
             target.dispatchEvent(event);
         };
         touch('touchstart', from, 0);
-        touch('touchmove', (from + to) / 2, 40);
+        touch('touchmove', via, 40);
         touch('touchmove', to, 80);
         if (back !== to) touch('touchmove', back, 120);
         touch('touchend', back, 130, count - 1);
@@ -163,7 +167,7 @@ describe('MobileShell', () => {
             expect(view()).toBe('chat');
         });
 
-        it('darkens the chat as far as the list is out, until the finger lets go', async () => {
+        it('starts the list without a jump and darkens the chat as the list moves', async () => {
             const shade = track().querySelector<HTMLElement>(
                 `:scope > button[aria-label="${m.desktop_conversation_chat()}"]`
             )!;
@@ -175,14 +179,14 @@ describe('MobileShell', () => {
             await swipe(40, 240, { count: 1 });
             container.removeEventListener('touchmove', note);
 
-            expect(steps[0]).toBeGreaterThan(0);
+            expect(steps[0]).toBe(0);
             expect(steps[1]).toBeGreaterThan(steps[0]!);
             expect(steps[1]).toBeLessThan(1);
             expect(shade.style.opacity).toBe('');
             expect(shade.inert).toBe(false);
         });
 
-        it('leaves the right half, a swipe to the left and the tools alone', async () => {
+        it('leaves outward swipes in the chat and single-finger swipes in the tools alone', async () => {
             await swipe(160, 300, { count: 1 });
             expect(view()).toBe('chat');
             await swipe(140, 10, { count: 1 });
@@ -190,6 +194,18 @@ describe('MobileShell', () => {
 
             await press(m.desktop_conversation_tools());
             await swipe(40, 240, { count: 1 });
+            expect(view()).toBe('tools');
+        });
+
+        it('opens the tools with a swipe to the left from the right half of the chat', async () => {
+            const positions: string[] = [];
+            const note = () => void positions.push(track().style.transform);
+
+            container.addEventListener('touchmove', note);
+            await swipe(260, 60, { count: 1, target: container.querySelector('main')!, via: 256 });
+            container.removeEventListener('touchmove', note);
+
+            expect(positions).toEqual(['translateX(0px)', 'translateX(-196px)']);
             expect(view()).toBe('tools');
         });
 

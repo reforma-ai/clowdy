@@ -1,10 +1,18 @@
 import { Button } from '@clowdy/components/Button';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { useCallback, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
-import { openQuestion, type StreamEditing, type StreamMessageActions, type StreamViewHandle } from '../../stream';
+import {
+    hasPointerMoved,
+    isActivityKey,
+    openQuestion,
+    type PointerPoint,
+    type StreamEditing,
+    type StreamMessageActions,
+    type StreamViewHandle,
+} from '../../stream';
 import { useRefreshGitFactsAtRunEnd } from '../changes/useRefreshGitFactsAtRunEnd';
 import { CiRuns } from '../ciRuns/CiRuns';
 import { startSideChat } from '../sideChats/startSideChat';
@@ -21,6 +29,7 @@ import { ConversationView } from './ConversationView';
 import { canCompactChat, chatProvider, chatWritability, handoffAgents } from './chatProvider';
 import { isRunActive, overflowed } from './chatRun';
 import { chatScrollMemory } from './chatScrollMemory';
+import { lastViewedSurface, recordViewedSurface, type SurfaceScope } from './chatSurface';
 import { perform } from './commands';
 import { composerBannerPreferences } from './composerBannerPreferences';
 import { docOfMessage, isDoc, messageOf } from './composerDrafts';
@@ -107,7 +116,7 @@ export function ChatView({
             : undefined;
     const ownAgent = chatProvider(chat, run);
     const editBusy = isRunActive(run);
-    const swipes = swipeToReply.enabled;
+    const swipes = !root.ui.compact && swipeToReply.enabled;
     // Reply puts a message in the message box as a card, or quotes selected words into the draft; a fork is a conversation to go on in, and an edit sends the
     // message again: a chat that is read only has none of them. The chat is rewritten from a message only at rest, so while the agent works Edit is not drawn.
     const hasAsk = root.ui.hasPanelTab('sideChats');
@@ -218,18 +227,89 @@ export function ChatView({
             composer.current?.acceptQuestionDraft(answerKey);
         }
     };
-    const cancelQuestionTimeout = async () => {
-        if (!run || !asked) return false;
+    const chatVisible = sideChat || (!root.ui.settingsOpen && !panel.expanded);
+    const surfaceScope: SurfaceScope = sideChat ? 'side' : 'main';
+    const surfaceKey = `chat:${chat.id}`;
+    const [cancelledTimeoutQuestionId, setCancelledTimeoutQuestionId] = useState<string>();
+    const cancellingTimeoutRef = useRef<string | undefined>(undefined);
+    const pointerAnchorRef = useRef<PointerPoint | null>(null);
+    const switchedIntoChatRef = useRef(false);
+    const wasChatVisibleRef = useRef(chatVisible);
+    const askedQuestionId = asked?.questionId;
+    const askedAutoAnswerAt = asked?.autoAnswerAt;
+
+    useEffect(() => {
+        pointerAnchorRef.current = null;
+        if (askedQuestionId !== cancellingTimeoutRef.current) {
+            cancellingTimeoutRef.current = undefined;
+            setCancelledTimeoutQuestionId(undefined);
+        }
+    }, [askedQuestionId, askedAutoAnswerAt]);
+
+    const cancelQuestionTimeout = useCallback(async () => {
+        if (!run || !askedQuestionId || askedAutoAnswerAt === undefined) return false;
+        if (cancellingTimeoutRef.current === askedQuestionId) return true;
+        cancellingTimeoutRef.current = askedQuestionId;
+        setCancelledTimeoutQuestionId(askedQuestionId);
         const result = await perform(root, {
             type: 'run.cancelQuestionTimeout',
             runId: run.id,
-            questionId: asked.questionId,
+            questionId: askedQuestionId,
         });
+        if (!result.ok && cancellingTimeoutRef.current === askedQuestionId) {
+            cancellingTimeoutRef.current = undefined;
+            setCancelledTimeoutQuestionId(undefined);
+        }
         return result.ok;
-    };
+    }, [root, run, askedQuestionId, askedAutoAnswerAt]);
+
+    useEffect(() => {
+        const wasVisible = wasChatVisibleRef.current;
+        wasChatVisibleRef.current = chatVisible;
+        if (!chatVisible) return;
+
+        const previous = lastViewedSurface(root, surfaceScope);
+        if (!wasVisible || (previous !== undefined && previous !== surfaceKey)) {
+            switchedIntoChatRef.current = true;
+        }
+        recordViewedSurface(root, surfaceKey, surfaceScope);
+    }, [root, chatVisible, surfaceKey, surfaceScope]);
+
+    useEffect(() => {
+        if (!switchedIntoChatRef.current || !chatVisible) return;
+        if (stream && stream.status !== 'ready') return;
+        switchedIntoChatRef.current = false;
+        if (askedAutoAnswerAt !== undefined && document.visibilityState === 'visible') {
+            void cancelQuestionTimeout();
+        }
+    }, [chatVisible, stream, stream?.status, askedAutoAnswerAt, cancelQuestionTimeout]);
+
+    const hasActiveCountdown =
+        chatVisible && askedAutoAnswerAt !== undefined && cancelledTimeoutQuestionId !== askedQuestionId;
 
     return (
-        <div className={styles.page}>
+        <div
+            className={styles.page}
+            onPointerMove={
+                hasActiveCountdown
+                    ? event => {
+                          const next = hasPointerMoved(event, pointerAnchorRef.current);
+                          pointerAnchorRef.current = next.anchor;
+                          if (next.moved) void cancelQuestionTimeout();
+                      }
+                    : undefined
+            }
+            onPointerDown={hasActiveCountdown ? () => void cancelQuestionTimeout() : undefined}
+            onWheel={hasActiveCountdown ? () => void cancelQuestionTimeout() : undefined}
+            onTouchStart={hasActiveCountdown ? () => void cancelQuestionTimeout() : undefined}
+            onKeyDown={
+                hasActiveCountdown
+                    ? event => {
+                          if (isActivityKey(event)) void cancelQuestionTimeout();
+                      }
+                    : undefined
+            }
+        >
             <ChatDropZone
                 disabled={!canCompose}
                 onFiles={files => composer.current?.addFiles(files)}
@@ -275,6 +355,7 @@ export function ChatView({
                             cancel: cancelQuestion,
                             cancelBlocked: ownQuestions.uploading || ownQuestions.note.uploading,
                             cancelTimeout: cancelQuestionTimeout,
+                            timeoutCancelled: cancelledTimeoutQuestionId === asked.questionId,
                         }
                     }
                     cancelledAnswer={questionId => (
