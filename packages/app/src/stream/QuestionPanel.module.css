@@ -50,6 +50,10 @@
     transition: border-color var(--transition-duration-fast);
 }
 
+.card:focus {
+    outline: none;
+}
+
 /* A question the Send press found unanswered. */
 .question[data-invalid] .card {
     border-color: var(--color-danger-border);
