@@ -27,11 +27,11 @@
   - Shared MCPs (especially `stdio`) run strictly inside Spaces belonging to the organization that shared them, never in Personal Spaces or other organizations.
 - **Access Control & Member Overrides:**
   - Reuses `BackendResourceAccess` (`resourceType = 'mcp'`) with modes `admins`, `all` (default on create), `selected` (and `owner` supported by the underlying engine).
-  - Organization administrators can create, edit, change access (`ResourceAccessDialog`), toggle organization-level enabled state, and delete org/shared-Space MCPs.
+  - Organization administrators can create, edit, change access (`ResourceAccessDialog`), and delete org/shared-Space MCPs. A shared MCP is in use: the dialogs have no organization-level enabled switch beside sharing, and only a server whose stored `enabled` is off shows the switch that turns it back on.
   - Non-admin members see only MCPs they have usage access to (`canUse = true`, and for Space-scoped MCPs only Spaces they can access), with `access.userIds` redacted to `[]`. They cannot edit or delete org MCPs, but can toggle their personal `accountEnabled` switch (`user_mcp_preferences`, default `true`) and manage their own OAuth sign-in.
   - Personal organizations cannot share MCPs (`GET` returns empty, mutations return `400`).
 - **Dual UI Entry Points:**
-  - **Settings > Agents > MCPs (`McpSection`):** 3-level scope selector (`Global`, `Organizations`, `Spaces`). In an org Space, admins can create/edit MCPs as local-only or shared with organization members (inline `ResourceAccessFields`), promote an existing local Space MCP to shared, and below Space MCPs see a compact **Inherited from [Org]** block for org-wide MCPs.
+  - **Settings > Agents > MCPs (`McpSection`):** Scope selector with `Global` and the Spaces, without the organizations: a Space already shows the org-wide MCPs. In an org Space, one switch in the dialog shares an MCP with all members (the **Access** button of its row narrows that later); admins can also promote an existing local Space MCP to shared, and below Space MCPs see a compact **Inherited from [Org]** block for org-wide MCPs.
   - **Settings > Organizations > [Org] (`OrganizationMcpServers`):** Mirror **MCP servers** section next to People, Spaces, and Devices showing all org-wide and Space-scoped shared MCPs of that organization (with Space label/chip), add/edit/access/delete for admins, and accessible list + personal toggle for members. Works on both Desktop and Web.
 
 ## Shared Contracts

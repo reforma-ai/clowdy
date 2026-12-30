@@ -738,23 +738,17 @@ describe('McpSection', () => {
         expect(container.textContent).toContain('Requires authorization');
     });
 
-    it('selects organization-wide MCPs separately from Global and Space MCPs', async () => {
+    it('offers Global and Spaces only and shows organization-wide MCPs inside the Space', async () => {
         await openShared(true, [
             sharedServer({ id: 'org-tools', spaceId: null, name: 'organization-tools' }),
             sharedServer(),
         ]);
         expect([...container.querySelectorAll('option')].map(option => option.value)).toEqual([
             'global',
-            'org:team',
             FIXTURE_PERSONAL_PROJECT_ID,
             FIXTURE_PROJECT_ID,
             FIXTURE_EMPTY_PROJECT_ID,
         ]);
-        await select('org:team');
-        await settle();
-        expect(container.querySelector('[aria-label="Edit organization-tools"]')).not.toBeNull();
-        expect(container.textContent).not.toContain(m.org_mcp_shared_with({ organization: 'Studio' }));
-        expect(container.querySelector('[aria-label="Edit shared-tools"]')).toBeNull();
         await select(FIXTURE_PROJECT_ID);
         await settle();
         expect(container.querySelector('[aria-label="Edit shared-tools"]')).not.toBeNull();
@@ -851,22 +845,41 @@ describe('McpSection', () => {
                 dialog.querySelector<HTMLInputElement>(`input[aria-label="${m.desktop_settings_mcp_target()}"]`)!,
                 'https://tools.example/mcp'
             );
-            const sharing = dialog.querySelector<HTMLSelectElement>(`select[aria-label="${m.org_mcp_sharing()}"]`)!;
-            sharing.value = 'shared';
-            sharing.dispatchEvent(new Event('change', { bubbles: true }));
         });
+        // One switch shares with everyone: no separate access or enabled setting beside it.
+        expect(dialog.querySelectorAll('input[role="switch"]')).toHaveLength(1);
+        expect(dialog.textContent).toContain(m.org_mcp_share_with({ organization: 'Studio' }));
+        expect(dialog.textContent).toContain(m.org_mcp_share_off());
+        await act(async () => dialog.querySelector<HTMLInputElement>('input[role="switch"]')!.click());
+        expect(dialog.textContent).toContain(m.org_mcp_share_on());
+        expect(dialog.querySelectorAll('input[role="switch"]')).toHaveLength(1);
+        expect(dialog.textContent).not.toContain(m.resource_access_mode());
         await press(buttonNamed(dialog, m.desktop_settings_mcp_add_button()));
         await settle();
         expect(saved).toEqual([
             expect.objectContaining({
                 name: 'new-space-tools',
                 transport: 'http',
+                enabled: true,
                 spaceId: 'space',
                 access: { mode: 'all', userIds: [] },
             }),
         ]);
         expect(command.mock.calls.filter(([input]) => input.type === 'mcp.upsert')).toEqual([]);
         expect(container.querySelector('[aria-label="Edit new-space-tools"]')).not.toBeNull();
+    });
+
+    it('opens an empty add dialog without an error', async () => {
+        await openShared(true, []);
+        await select(FIXTURE_PROJECT_ID);
+        await settle();
+        await press(buttonNamed(container, m.desktop_settings_mcp_add()));
+        await settle();
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(
+            dialog.querySelector<HTMLInputElement>(`input[aria-label="${m.desktop_settings_mcp_target()}"]`)!.value
+        ).toBe('');
+        expect(dialog.querySelector('[role="alert"]')).toBeNull();
     });
 
     it('shares a local Space MCP before removing its device-only duplicate', async () => {
@@ -881,7 +894,8 @@ describe('McpSection', () => {
                     command: 'bunx',
                     args: ['tools'],
                     env: { API_KEY: 'local-secret' },
-                    enabled: true,
+                    // Off on this device: sharing it turns it on for the organization.
+                    enabled: false,
                     scope: 'project',
                     projectId: FIXTURE_PROJECT_ID,
                 },
@@ -901,6 +915,7 @@ describe('McpSection', () => {
                 command: 'bunx',
                 args: ['tools'],
                 env: { API_KEY: 'local-secret' },
+                enabled: true,
                 spaceId: 'space',
             }),
         ]);
@@ -937,11 +952,10 @@ describe('McpSection', () => {
         expect(patches).toEqual([expect.objectContaining({ name: 'renamed-org-tools', spaceId: null })]);
     });
 
-    it('loads a selected organization from its own backend instead of the active backend', async () => {
+    it('loads the organization of a Space from its own backend instead of the active backend', async () => {
         const { bridge, backends } = await openShared(true, [sharedServer({ spaceId: null })], [], true);
         expect(backends.activeRemote?.id).toBe(TEAM_BACKEND.id);
-        expect(store.connectionOfOrganization('team')?.id).toBe(CLOUD_IN.id);
-        await select('org:team');
+        await select(FIXTURE_PROJECT_ID);
         await settle();
         expect(bridge.request.mock.calls.filter(([request]) => request.path === '/v1/organizations/team/mcp')).toEqual([
             [expect.objectContaining({ connectionId: CLOUD_IN.id, method: 'GET' })],
@@ -951,12 +965,14 @@ describe('McpSection', () => {
         ).not.toBeNull();
     });
 
-    it('does not offer organization creation controls to a member when the organization has no MCPs', async () => {
+    it('does not offer sharing to a member who adds an MCP to a Space', async () => {
         await openShared(false, []);
-        await select('org:team');
+        await select(FIXTURE_PROJECT_ID);
         await settle();
-        expect(buttonNamed(container, m.desktop_settings_mcp_add())).toBeUndefined();
-        expect(container.querySelector('[role="grid"]')).toBeNull();
-        expect(container.textContent).toContain(m.org_mcp_member_empty());
+        await press(buttonNamed(container, m.desktop_settings_mcp_add()));
+        await settle();
+        const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
+        expect(dialog.querySelector('input[role="switch"]')).toBeNull();
+        expect(dialog.textContent).not.toContain(m.org_mcp_share_with({ organization: 'Studio' }));
     });
 });
