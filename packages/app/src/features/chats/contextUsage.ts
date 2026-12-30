@@ -5,6 +5,8 @@ import { type UsageTone, usageTone } from '../settings/providers/providerView';
 
 import type { RunContext, RunUsage } from '@clowdy/protocol';
 
+export const MIN_SUMMARIZE_TOKENS = 100_000;
+
 /** What the ring and its tooltip say of a reading. */
 export interface ContextFill {
     /** How full the window is, as a whole percent between 0 and 100 (a window of no size is empty). */

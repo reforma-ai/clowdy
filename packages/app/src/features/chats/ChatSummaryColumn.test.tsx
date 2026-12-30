@@ -172,7 +172,7 @@ describe('the composer context reading', () => {
                 runInAction(() => {
                     store.agents = store.agents.map(agent => ({ ...agent, canCompact }));
                     const runs = store.selectedProject!.runs;
-                    runs.set('r-orch-1', { ...runs.get('r-orch-1')!, context: { used: 100, size: 1000 } });
+                    runs.set('r-orch-1', { ...runs.get('r-orch-1')!, context: { used: 100_000, size: 200_000 } });
                 })
             );
 
@@ -216,7 +216,7 @@ describe('the composer context reading', () => {
         expect(usage.querySelector('[role="progressbar"]')).toBeNull();
     });
 
-    it('keeps the ring when the column cannot calculate context', async () => {
+    it('keeps the column loading and the ring hidden without a usable reading', async () => {
         await changeUi(() =>
             runInAction(() => {
                 const runs = store.selectedProject!.runs;
@@ -225,15 +225,18 @@ describe('the composer context reading', () => {
         );
 
         await chatPage(CHAT_ID);
-        expect(column()?.querySelector('[aria-label="Context usage"]')).toBeNull();
-        expect(container.querySelector('[data-context-ring]')).not.toBeNull();
+        const usage = column()!.querySelector('[aria-label="Context usage"]')!;
+        expect(usage.querySelector('[role="progressbar"][aria-label="Updating"]')).not.toBeNull();
+        expect(usage.querySelector('[role="meter"]')).toBeNull();
+        expect(container.querySelector('[data-context-ring]')).toBeNull();
         await changeUi(() =>
             runInAction(() => {
                 const runs = store.selectedProject!.runs;
                 runs.set('r-orch-1', { ...runs.get('r-orch-1')!, context: undefined });
             })
         );
-        expect(column()?.querySelector('[aria-label="Context usage"]')).toBeNull();
+        expect(column()!.querySelector('[aria-label="Context usage"]')).toBe(usage);
+        expect(usage.querySelector('[role="progressbar"][aria-label="Updating"]')).not.toBeNull();
         expect(container.querySelector('[data-context-ring]')).toBeNull();
     });
 });

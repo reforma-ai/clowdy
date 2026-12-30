@@ -8,7 +8,7 @@ import { formatDuration, formatMessageTime, StatusDot } from '../../shared';
 import { useNow } from '../../shared/useNow';
 import { useAgents } from '../../stores';
 import { compactState } from './compactState';
-import { cacheReadout, contextFill } from './contextUsage';
+import { cacheReadout, contextFill, MIN_SUMMARIZE_TOKENS } from './contextUsage';
 import styles from './SummaryBlocks.module.css';
 import { SummaryGroup, SummaryRow } from './SummaryRow';
 import { useCompact } from './useCompact';
@@ -58,38 +58,16 @@ function RunDurationBadge({ timing }: { timing: ChatRunTiming }) {
     );
 }
 
-/** Usage, run duration, and inline summarize action, with a loading state while a reading is being replaced. */
-export function SummaryContext({
-    chat,
-    run,
-    awaitingReading = false,
-}: {
-    chat: Chat;
-    run: Run | undefined;
-    awaitingReading?: boolean;
-}) {
+/** Usage, run duration, and inline summarize action, with a loading state until a reading is available. */
+export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined }) {
     const { agents } = useAgents();
-    const fill = run?.context && run.context.size > 0 ? contextFill(run.context) : undefined;
+    const context = run?.context;
+    const fill = context && context.size > 0 ? contextFill(context) : undefined;
     const cache = cacheReadout(run?.usage);
     const compacts = compactState(chat, run, agents);
     const { compact, isPending } = useCompact(chat.id);
     const timing = chat.runTiming;
-
-    if (!fill && !awaitingReading && !timing) return null;
-
-    if (!fill && !awaitingReading && timing) {
-        return (
-            <div className={styles.contextGroup}>
-                <SummaryGroup
-                    title={timing.endedAt === undefined ? m.desktop_run_current() : m.desktop_run_last()}
-                    summary={<RunDurationBadge timing={timing} />}
-                >
-                    {null}
-                </SummaryGroup>
-            </div>
-        );
-    }
-
+    const showSummarize = fill && context && context.used >= MIN_SUMMARIZE_TOKENS && compacts.available;
     const tokens = fill && `${fill.used} / ${fill.size}`;
 
     return (
@@ -101,18 +79,18 @@ export function SummaryContext({
                 <div className={styles.contextRow}>
                     <SummaryRow
                         inlineAction={
-                            compacts.available ? (
+                            showSummarize ? (
                                 <Button
                                     variant="inline"
                                     color="secondary"
                                     className={styles.compact}
                                     aria-label={m.desktop_conversation_compact_context()}
                                     disabledReason={compacts.disabledReason}
-                                    isDisabled={!fill || compacts.queued}
+                                    isDisabled={compacts.queued}
                                     isPending={isPending}
                                     onPress={() => void compact()}
                                 >
-                                    {`(${m.desktop_conversation_summarize()})`}
+                                    {m.desktop_conversation_summarize()}
                                 </Button>
                             ) : undefined
                         }

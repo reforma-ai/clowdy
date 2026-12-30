@@ -14,7 +14,7 @@ import {
 } from '../domain/workspaces';
 import { conflict, errorMessage, notFound } from '../errors';
 import { newId } from '../ids';
-import { canHandOff, prepareResumeTurn, requireEnabled, resetSessionForCompact } from './messages';
+import { canHandOff, isPromptCacheCold, prepareResumeTurn, requireEnabled, resetSessionForCompact } from './messages';
 import { mergeNotices, noticeContent, noticeSummary } from './notices';
 import { STOPPED_TURN_MESSAGE } from './prompts';
 import { sessionReconstructionPrefix } from './sessionReconstruction';
@@ -236,14 +236,14 @@ export class ChatQueue {
     }
 
     /**
-     * `chat.compact`: runs the agent's own compact command (`command`) as a turn of the orchestrator with no `user` item, or resets the session into a
-     * fresh `session-handoff` when the provider has no native compact command. A finished orchestrator gets it at once (clearing any queued compact item);
+     * `chat.compact`: runs the agent's own compact command as a turn of the orchestrator with no `user` item, or resets the session into a
+     * fresh `session-handoff` when the cache has expired or the provider has no native compact command. A finished orchestrator gets it at once (clearing any queued compact item);
      * one that works or waits for background work gets it at the end of the queue (`QueuedMessage.command`) once finished. Asking again while one waits or
      * compacts already changes nothing. Call it in the transaction of the command.
      */
-    compact(chat: Chat, run: Run, command: string | undefined): void {
+    compact(chat: Chat, run: Run): void {
         assertChatAvailable(this.deps.store, chat.id);
-        const { store, runs, driver, agents } = this.deps;
+        const { store, driver, agents } = this.deps;
         const queue = queueOf(chat);
 
         if (!isTerminalRunStatus(run.status)) {
@@ -253,7 +253,7 @@ export class ChatQueue {
                     mode: 'queue',
                     command: 'compact',
                     text: COMPACT_TEXT,
-                    content: command ?? COMPACT_TEXT,
+                    content: agents.compactCommand(run.engine) ?? COMPACT_TEXT,
                     createdAt: Date.now(),
                 };
 
@@ -264,7 +264,7 @@ export class ChatQueue {
         }
 
         if (queue.some(isCompact)) {
-            chat = saveChat(
+            saveChat(
                 store,
                 withQueue(
                     chat,
@@ -274,13 +274,9 @@ export class ChatQueue {
             );
         }
 
-        if (command !== undefined) {
-            runs.resume(run.id, command);
-            driver.launch(run.id);
-            return;
-        }
-
-        resetSessionForCompact({ store, runs, agents }, run);
+        const command = this.nativeCompactCommand(run);
+        if (command === undefined) this.assertCompactResetReady(chat.id, run);
+        this.startCompact(run, command);
     }
 
     /** Takes a message out of the queue. Its files go with it, or back to the project unsent with `keepFiles`, for a message box that takes them again. */
@@ -390,14 +386,9 @@ export class ChatQueue {
                         'The orchestrator is waiting for background work. Compact the chat when it has finished'
                     );
                 }
-                if (!this.deps.agents.compactCommand(run.engine)) {
-                    assertNoPendingChatChange(store, chat.id);
-                    if (!canHandOff(run) || !driver.canHandOffSession(run.id)) {
-                        throw conflict('Wait for the current turn to finish or stop it before compacting');
-                    }
-                }
-
-                this.dispatch(chat, run, item);
+                const command = this.nativeCompactCommand(run);
+                if (command === undefined) this.assertCompactResetReady(chat.id, run);
+                this.dispatchCompact(chat, run, item, command);
 
                 return { chatId, runId: run.id };
             }
@@ -493,11 +484,14 @@ export class ChatQueue {
             const settled = withQueue(chat, settleSteers(queue), paused);
             // One item per turn, in order. A compact item waits for an orchestrator that can compact (finished, its session over), and the messages
             // behind it go first meanwhile.
+            const compactCommand = !paused && queue.some(isCompact) ? this.nativeCompactCommand(current) : undefined;
             const next = paused
                 ? undefined
-                : queueOf(settled).find(item => !isCompact(item) || this.canCompact(current));
+                : queueOf(settled).find(item => !isCompact(item) || this.canCompact(current, compactCommand));
 
-            if (next) {
+            if (next && isCompact(next)) {
+                this.dispatchCompact(settled, current, next, compactCommand);
+            } else if (next) {
                 const steers = queue.filter(item => item.mode === 'steer');
                 // If the turn ended before it could take the steers, deliver them together in the next turn.
                 const batch = current.status !== 'cancelled' && steers[0]?.id === next.id ? steers : [next];
@@ -512,8 +506,8 @@ export class ChatQueue {
     }
 
     /**
-     * Gives the orchestrator a queued message as its next turn, as `chat.send` does for a chat at rest: the person's bubble, then the turn. A compact item's
-     * turn is the command alone, with no bubble. Sending a message from the queue is what lets a paused one flow again.
+     * Gives the orchestrator a queued message as its next turn, as `chat.send` does for a chat at rest: the person's bubble, then the turn.
+     * Sending a message from the queue is what lets a paused one flow again.
      */
     private dispatch(
         chat: Chat,
@@ -522,7 +516,7 @@ export class ChatQueue {
         batch = [item],
         stageTurn?: (runId: string) => void
     ): void {
-        const { store, runs, driver, agents } = this.deps;
+        const { store, runs, driver } = this.deps;
         const ids = new Set(batch.map(entry => entry.id));
 
         const updatedChat = saveChat(
@@ -533,22 +527,6 @@ export class ChatQueue {
                 undefined
             )
         );
-
-        if (isCompact(item)) {
-            const command = agents.compactCommand(run.engine);
-
-            if (command !== undefined) {
-                runs.resume(run.id, command);
-                driver.launch(run.id);
-                return;
-            }
-
-            const reset = resetSessionForCompact({ store, runs, agents }, run);
-            if (queueOf(updatedChat).length > 0) {
-                this.settle(reset);
-            }
-            return;
-        }
 
         const messages = batch.map(entry => appendItem(store, run.id, userItemOf(entry)));
 
@@ -579,15 +557,49 @@ export class ChatQueue {
      * Whether the orchestrator can take a compact turn or handoff reset now: it has an active session and has finished. One that waits for background work
      * has its session open, and compaction must happen outside it.
      */
-    private canCompact(run: Run): boolean {
+    private canCompact(run: Run, command: string | undefined): boolean {
         if (!run.sessionId || !isTerminalRunStatus(run.status) || sessionReconstructionPrefix(run.sessionId)) {
             return false;
         }
-        if (this.deps.agents.compactCommand(run.engine)) {
+        if (command !== undefined) {
             return true;
         }
 
         return canHandOff(run) && (!run.chatId || !hasPendingChatChange(this.deps.store, run.chatId));
+    }
+
+    private nativeCompactCommand(run: Run): string | undefined {
+        return isPromptCacheCold(this.deps, run, Date.now()) ? undefined : this.deps.agents.compactCommand(run.engine);
+    }
+
+    private assertCompactResetReady(chatId: string, run: Run): void {
+        const { store, driver } = this.deps;
+        assertNoPendingChatChange(store, chatId);
+        if (!canHandOff(run) || !driver.canHandOffSession(run.id)) {
+            throw conflict('Wait for the current turn to finish or stop it before compacting');
+        }
+    }
+
+    private dispatchCompact(chat: Chat, run: Run, item: QueuedMessage, command: string | undefined): void {
+        const remaining = queueOf(chat).filter(entry => entry.id !== item.id);
+        saveChat(this.deps.store, withQueue(chat, remaining, undefined));
+        const reset = this.startCompact(run, command);
+        if (reset && remaining.length > 0) this.settle(reset);
+    }
+
+    private startCompact(run: Run, command: string | undefined): Run | undefined {
+        const { store, runs, driver } = this.deps;
+        if (command !== undefined) {
+            runs.resume(run.id, command);
+            driver.launch(run.id);
+            return;
+        }
+
+        store.afterCommit(() => {
+            // The driver serializes the next launch with the closing flight. Shutdown can cancel the wait.
+            void driver.closeIdleSession(run.id)?.catch(() => undefined);
+        });
+        return resetSessionForCompact(this.deps, run);
     }
 
     /* -------------------------------- Steering -------------------------------- */
