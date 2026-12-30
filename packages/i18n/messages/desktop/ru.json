@@ -2911,7 +2911,7 @@
     "desktop_settings_attribution_desc": "Указывать Clowdy в коммитах и PR",
     "desktop_settings_worktree_default_checkout": "Ветка основного worktree",
     "desktop_settings_worktree_start_checkout_description": "Текущая ветка в папке Space",
-    "desktop_settings_worktree_start_base_description": "Ветка по умолчанию (обычно main) или базовая ветка папки",
+    "desktop_settings_worktree_start_base_description": "Ветка репозитория по умолчанию, обычно main",
     "desktop_settings_worktree_start_save_failed": "Не удалось сохранить настройку запуска Worktree",
     "desktop_settings_find_previous_match": "Предыдущее совпадение",
     "desktop_settings_find_next_match": "Следующее совпадение",

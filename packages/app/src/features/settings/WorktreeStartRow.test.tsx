@@ -34,7 +34,7 @@ it('defaults to checkout and persists the selected base policy in the daemon', a
         const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
         expect(options.map(option => option.textContent)).toEqual([
             'Main worktree branchCurrent branch in the space folder',
-            "Default branchRepository default (usually main) or folder's base branch",
+            'Default branchRepository default branch, usually main',
         ]);
         const base = options.find(option => option.textContent?.startsWith('Default branch'))!;
         await act(async () => base.click());

@@ -2831,7 +2831,7 @@
     "desktop_settings_attribution_desc": "Incluye un crédito a Clowdy en los commits y las PR",
     "desktop_settings_worktree_default_checkout": "Rama del worktree principal",
     "desktop_settings_worktree_start_checkout_description": "Rama actual en la carpeta del Space",
-    "desktop_settings_worktree_start_base_description": "Rama predeterminada (normalmente main) o rama base de la carpeta",
+    "desktop_settings_worktree_start_base_description": "Rama predeterminada del repositorio, normalmente main",
     "desktop_settings_worktree_start_save_failed": "No se pudo guardar el ajuste de inicio de Worktree",
     "desktop_settings_find_previous_match": "Coincidencia anterior",
     "desktop_settings_find_next_match": "Coincidencia siguiente",
