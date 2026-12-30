@@ -1,8 +1,9 @@
 import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
+import { SHARE_IMAGE_TOOL } from '@clowdy/protocol';
 
 import { browserNavigationUrl, isVisualAction } from './browserTool';
-import { isImageGenerateCommand } from './clowdyActivity';
+import { isImageGenerateCommand, isShareImageCommand } from './clowdyActivity';
 import { COMPACT_TOOL } from './compaction';
 import { isImageView } from './imageViews';
 import { isSubagentTool } from './subagents';
@@ -28,7 +29,8 @@ export type StreamBlock =
     | { kind: 'item'; item: StreamItem; answer?: true }
     | { kind: 'worked'; key: string; label: string; items: StreamItem[] }
     | ToolRun
-    | { kind: 'imageViews'; key: string; items: StreamItem[] };
+    | { kind: 'imageViews'; key: string; items: StreamItem[] }
+    | { kind: 'sharedImages'; key: string; items: StreamItem[] };
 
 /** "Worked for 25s", "Worked for 2m 5s", "Worked for 1h 10m". */
 export function workedForLabel(startedAt: number, endedAt: number): string {
@@ -157,9 +159,9 @@ const isAllowedApproval = (item: StreamItem) =>
     (item.body.decision === 'allow_once' || item.body.decision === 'allow_always');
 
 /**
- * Drops `clowdy image generate` shell rows that are already represented by an `image_generation` card in the same turn.
+ * Drops `clowdy image generate` and `clowdy chat share-image` shell rows that are already represented by a card or shared preview in the same turn.
  * The daemon writes the card while the command runs, so a command's card comes after it, and the later commands are matched first. A card of an agent's own image tool (no `count`) is no
- * command's. A failed shell command stays visible when no failed image card shows the failure.
+ * command's. A failed shell command stays visible when no failed card shows the failure.
  */
 function dropPairedImageCommands(turn: StreamItem[]): StreamItem[] {
     const cards = turn.flatMap(({ body }, index) =>
@@ -169,20 +171,34 @@ function dropPairedImageCommands(turn: StreamItem[]): StreamItem[] {
             ? [{ index, failed: body.state === 'error' || Boolean(body.imageError) }]
             : []
     );
-    if (cards.length === 0) return turn;
+    const shared = turn.flatMap(({ body }, index) =>
+        body.kind === 'tool' && body.name === SHARE_IMAGE_TOOL && Boolean(body.images?.[0]) ? [index] : []
+    );
+    if (cards.length === 0 && shared.length === 0) return turn;
 
     const paired = new Set<StreamItem>();
 
     for (const [index, item] of [...turn.entries()].reverse()) {
-        if (item.body.kind !== 'tool' || !isImageGenerateCommand(item.body.name, item.body.input)) continue;
+        if (item.body.kind !== 'tool') continue;
 
-        const failed = item.body.state === 'error';
-        const after = cards.filter(card => card.index > index);
-        const card = after.find(each => each.failed === failed) ?? (failed ? undefined : after[0]);
+        if (cards.length > 0 && isImageGenerateCommand(item.body.name, item.body.input)) {
+            const failed = item.body.state === 'error';
+            const after = cards.filter(card => card.index > index);
+            const card = after.find(each => each.failed === failed) ?? (failed ? undefined : after[0]);
 
-        if (card) {
-            cards.splice(cards.indexOf(card), 1);
-            paired.add(item);
+            if (card) {
+                cards.splice(cards.indexOf(card), 1);
+                paired.add(item);
+            }
+            continue;
+        }
+
+        if (shared.length > 0 && item.body.state !== 'error' && isShareImageCommand(item.body.name, item.body.input)) {
+            const match = shared.find(cardIndex => cardIndex > index);
+            if (match !== undefined) {
+                shared.splice(shared.indexOf(match), 1);
+                paired.add(item);
+            }
         }
     }
 
@@ -265,17 +281,26 @@ const isRunItem = (item: StreamItem, childCalls: ReadonlySet<string>) =>
 const isView = (block: StreamBlock) =>
     block.kind === 'item' && !block.answer && block.item.body.kind === 'tool' && isImageView(block.item.body);
 
+/** An image explicitly shared in the chat: consecutive ones sit side by side in one gallery (`SharedImages`). */
+const isSharedImage = (block: StreamBlock) =>
+    block.kind === 'item' &&
+    !block.answer &&
+    block.item.body.kind === 'tool' &&
+    block.item.body.name === SHARE_IMAGE_TOOL &&
+    Boolean(block.item.body.images?.[0]);
+
 /**
  * Puts tool calls that follow one another under one block, with the thoughts of the agent before, between and after them (thoughts that follow one another
  * are one thought first: `mergeThoughts`): a run of two or more calls, of any kind, becomes one `tools` block; a call alone stays as it is, since a line with
  * nothing more to say than the call is no gain, and so do thoughts that have fewer than two calls in their run. A look at an image is a call of the run, too;
  * looks at images and nothing else are the phase `ViewedImages` draws (one line for the looks that follow one another), in a run too short for a block or not.
+ * Consecutive shared images join one `sharedImages` gallery block.
  * Anything else (a message, a note, a card of a sub-agent) ends the run.
  */
 export function groupToolRuns(
     blocks: readonly ItemBlock[],
     childCalls?: ReadonlySet<string>
-): (ItemBlock | ToolRun | Extract<StreamBlock, { kind: 'imageViews' }>)[];
+): (ItemBlock | ToolRun | Extract<StreamBlock, { kind: 'imageViews' | 'sharedImages' }>)[];
 export function groupToolRuns(blocks: readonly StreamBlock[], childCalls?: ReadonlySet<string>): StreamBlock[];
 export function groupToolRuns(
     blocks: readonly StreamBlock[],
@@ -283,6 +308,17 @@ export function groupToolRuns(
 ): StreamBlock[] {
     const grouped: StreamBlock[] = [];
     let run: ItemBlock[] = [];
+    let shared: ItemBlock[] = [];
+
+    const flushShared = () => {
+        if (shared.length > 0)
+            grouped.push({
+                kind: 'sharedImages',
+                key: `shared-${shared[0].item.id}`,
+                items: shared.map(block => block.item),
+            });
+        shared = [];
+    };
 
     const flush = () => {
         const calls = run.filter(block => block.item.body.kind === 'tool');
@@ -319,6 +355,14 @@ export function groupToolRuns(
     };
 
     for (const block of mergeThoughts(blocks)) {
+        if (block.kind === 'item' && isSharedImage(block)) {
+            flush();
+            shared.push(block);
+            continue;
+        }
+
+        flushShared();
+
         if (block.kind === 'item' && (isView(block) || (!block.answer && isRunItem(block.item, childCalls)))) {
             run.push(block);
 
@@ -329,6 +373,7 @@ export function groupToolRuns(
         grouped.push(block);
     }
 
+    flushShared();
     flush();
 
     return grouped;

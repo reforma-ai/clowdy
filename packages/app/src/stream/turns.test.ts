@@ -1,3 +1,4 @@
+import { SHARE_IMAGE_TOOL } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
 import {
@@ -41,7 +42,7 @@ const shape = (blocks: StreamBlock[]) =>
     blocks.map(block => {
         if (block.kind === 'worked') return `worked(${block.items.length}): ${block.label}`;
 
-        return block.kind === 'tools' || block.kind === 'imageViews'
+        return block.kind === 'tools' || block.kind === 'imageViews' || block.kind === 'sharedImages'
             ? `${block.kind}(${block.items.length})`
             : block.item.body.kind;
     });
@@ -782,5 +783,68 @@ describe('clowdy image generate shell row suppression', () => {
     it('keeps clowdy image generate --help visible', () => {
         const help = streamBlocks([user(0), shell(1, 'clowdy image generate --help', 'done'), card(2, 'done')], true);
         expect(shape(help)).toEqual(['user', 'tool', 'tool']);
+    });
+});
+
+describe('shared image gallery grouping', () => {
+    const shell = (at: number, command: string, state: 'running' | 'done' | 'error' = 'done', error?: string) =>
+        item(
+            {
+                kind: 'tool',
+                name: 'Bash',
+                toolCallId: `sh-${at}`,
+                state,
+                input: { command },
+                ...(error && { error }),
+            },
+            at
+        );
+    const shared = (at: number, title: string) =>
+        item(
+            {
+                kind: 'tool',
+                name: SHARE_IMAGE_TOOL,
+                toolCallId: `share-${at}`,
+                state: 'done',
+                input: { title },
+                images: [{ id: `img-${at}`, mimeType: 'image/png', original: true }],
+            },
+            at
+        );
+
+    it('groups consecutive shared images into one gallery in both finished and live turns and drops paired share-image commands', () => {
+        const items = [
+            user(0),
+            tool(500),
+            shell(1000, 'clowdy chat share-image /tmp/a.png --title "Light"'),
+            shared(1100, 'Light'),
+            shell(1200, 'clowdy chat share-image /tmp/b.png --title "Dark"'),
+            shared(1300, 'Dark'),
+            said(2000, 'Done.'),
+        ];
+
+        expect(shape(streamBlocks(items, false))).toEqual([
+            'user',
+            'worked(1): Worked for 2s',
+            'sharedImages(2)',
+            'assistant',
+        ]);
+        expect(shape(streamBlocks(items.slice(0, -1), true))).toEqual(['user', 'tool', 'sharedImages(2)']);
+    });
+
+    it('keeps failed share-image commands and --help visible and splits galleries separated by text', () => {
+        const failed = streamBlocks(
+            [
+                user(0),
+                shell(1000, 'clowdy chat share-image /tmp/missing.png', 'error', 'Not found'),
+                shell(1100, 'clowdy chat share-image --help', 'done'),
+                shared(1200, 'First'),
+                said(1300, 'And after:'),
+                shared(1400, 'Second'),
+            ],
+            true
+        );
+
+        expect(shape(failed)).toEqual(['user', 'tools(2)', 'sharedImages(1)', 'assistant', 'sharedImages(1)']);
     });
 });

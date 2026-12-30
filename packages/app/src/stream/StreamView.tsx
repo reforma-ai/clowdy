@@ -28,6 +28,7 @@ import { ForkDivider, type ForkOrigin } from './ForkDivider';
 import { IdleNotice } from './IdleNotice';
 import { openQuestion } from './questionParts';
 import { SelectionReply } from './SelectionReply';
+import { SharedImages } from './SharedImages';
 import { ImageAttachmentsContext, NO_LINKS, type StreamLinks, StreamLinksContext } from './StreamLinks';
 import { StreamRow, type StreamRowContext, WorkedRow } from './StreamRow';
 import styles from './StreamView.module.css';
@@ -694,6 +695,13 @@ export const StreamView = observer(function StreamView({
                                                 return (
                                                     <Fragment key={block.key}>
                                                         <ViewedImages items={block.items} />
+                                                        {endsHistory(block) && divider}
+                                                    </Fragment>
+                                                );
+                                            case 'sharedImages':
+                                                return (
+                                                    <Fragment key={block.key}>
+                                                        <SharedImages items={block.items} />
                                                         {endsHistory(block) && divider}
                                                     </Fragment>
                                                 );

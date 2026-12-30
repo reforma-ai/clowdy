@@ -249,6 +249,7 @@
 
 .preview {
     display: block;
+    min-width: 0;
     max-width: min(100%, 320px);
     padding: 0;
     overflow: hidden;
@@ -265,8 +266,10 @@
 
 .preview img {
     display: block;
-    width: 100%;
-    max-height: 220px;
+    width: auto;
+    max-width: 100%;
+    height: auto;
+    max-height: var(--preview-max-height, 220px);
     object-fit: contain;
 }
 

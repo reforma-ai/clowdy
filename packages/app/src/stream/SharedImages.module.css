@@ -1,0 +1,11 @@
+.gallery {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--spacing-md);
+    padding-inline: var(--spacing-sm);
+}
+
+.gallery[data-multi] {
+    --preview-max-height: 200px;
+}
