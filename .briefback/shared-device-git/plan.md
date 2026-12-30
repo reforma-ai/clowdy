@@ -31,9 +31,20 @@
 - `GIT_CONFIG_PARAMETERS` turns signing off, not `GIT_CONFIG_COUNT`: Codex keeps variables named `KEY` from a shell command, and git then fails on every call.
 - A member's commits are unsigned also when the backend sent no profile.
 
+- The wrapper reads a list of the App's repositories beside it (`github-app-repositories`), so a native repository costs no call to the daemon. The daemon judges again.
+- Hooks: a fetch runs none, a push runs the repository's own after git has claimed the credential, as before. File monitor, lister of alternates and maintenance are off while the credential exists. Without that a fetch of a public repository gave the token to a program the repository configures (shown by the test with the settings removed).
+- `clowdy git pr-create` and `clowdy git carry` are not approved by themselves in a chat that asks, as `git push` is not.
+
+## Known limits
+
+- The credential is a file of the device's user for the length of one operation. A program of the same user that watches the folder of the daemon can read it, as it can read the owner's other keys. Isolation is out of scope.
+- The machine's own Git configuration (`~/.gitconfig`) is trusted, and an agent of the same user can change it.
+- `git ls-remote`, `git remote update` and `git clone` of an App repository stay with the real git.
+- An agent of a member that is running when their access is revoked goes on until its turn ends, as before. Unlinking the Space stops its push.
+
 ## Stage 1 – Buttons on a shared device (CLO-1150)
 
-- [ ] Complete
+- [x] Complete
   - [x] Operations open to members with the contract revision that brought them, both tunnel ends
   - [x] Destination guard for Sync and merge
   - [x] App: update message, no owner-only reads shown as errors
@@ -45,20 +56,22 @@
 
 Depends on stage 1 (the contract revision).
 
-- [ ] Complete
+- [x] Complete
   - [x] Profile from the backend with the request, kept on the device
   - [x] Commit button, agent and terminal
   - [x] Tests of the three ways
 
+**Commit:** `d1d8f604e`.
+
 ## Stage 3 – The agent's push, pull and fetch through the App (CLO-1152)
 
-- [ ] Complete
-  - [ ] Transport hardening
-  - [ ] `git carry` for the wrapper, sh and Windows
-  - [ ] `clowdy git pr-create`
-  - [ ] System skills, tool lists, CHANGELOG, README
-  - [ ] Hostile test for the token
+- [x] Complete
+  - [x] Transport hardening
+  - [x] `git carry` for the wrapper, sh and Windows
+  - [x] `clowdy git pr-create`
+  - [x] System skills, tool lists, CHANGELOG, README
+  - [x] Hostile test for the token
 
 ## Checks
 
-Focused daemon, protocol and app tests, typecheck and lint of touched packages. The coordinating chat owns the full gate and the review.
+New: `apps/daemon/test/{shared-device-git,member-commits,agent-git,git-carry}.test.ts`. Focused daemon, protocol and app tests, typecheck and lint of touched packages. The coordinating chat owns the full gate and the review.

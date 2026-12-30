@@ -27,8 +27,8 @@ const TOOL_NAME = /\b(?:(?:task|run|ask|report|thread|chat|workflow)_[a-z]+|git_
 /** A Clowdy shell command as a skill writes it, with the rest of its line or code span, where its options are. */
 const COMMAND =
     /\bclowdy (task|thread|chat|workflow|git|board|computer|lock|worktree|memory|image) ([a-z][a-z-]*)([^`\n]*)/g;
-/** Lock calls are used by the local with-lock wrapper and the post-commit sync by the git hook, not taught as agent commands. */
-const INTERNAL_COMMANDS = new Set(['lock acquire', 'lock release', 'git post-commit']);
+/** Lock calls are used by the local with-lock wrapper, and the post-commit sync and the carried push by the git wrapper, not taught as agent commands. */
+const INTERNAL_COMMANDS = new Set(['lock acquire', 'lock release', 'git post-commit', 'git carry']);
 
 /** The tool names a text mentions, once each, sorted. */
 function toolNamesIn(text: string): string[] {

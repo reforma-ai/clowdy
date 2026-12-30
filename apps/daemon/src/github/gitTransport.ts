@@ -113,7 +113,8 @@ function helperScript(credential: string, url: URL): string {
  * Git can use nothing but the operation's one-time credential: every credential helper and extra header is cleared at each level a URL-specific setting
  * could match (the generic key, the host, the repository's full address), redirects are not followed, TLS is verified, and only HTTPS is allowed. Hooks:
  * a read runs none (`core.hooksPath` is an empty folder), since a public repository is read without a credential, which would still be there for them; a
- * write runs the person's hooks as before, after git has claimed the credential.
+ * write runs the person's hooks as before, after git has claimed the credential. The other programs a repository can have git run in a fetch (the file
+ * monitor, the lister of alternates, the maintenance after it with its own hooks) are off for the same reason: an agent can write that configuration.
  */
 function configOf(
     route: GitHubRoute,
@@ -151,6 +152,10 @@ function configOf(
     set('credential.interactive', 'false');
     set('protocol.allow', 'never');
     set(`protocol.${server.protocol.slice(0, -1)}.allow`, 'always');
+    set('core.fsmonitor', 'false');
+    set('core.alternateRefsCommand', 'true');
+    set('maintenance.auto', 'false');
+    set('gc.auto', '0');
     if (kind === 'read') set('core.hooksPath', hooks);
 
     return pairs;
@@ -384,25 +389,27 @@ export class GitHubGitTransport implements GitNetwork {
      * Refuses a configuration the binding cannot hold against: an `insteadOf` or `pushInsteadOf` rule whose prefix is exactly the repository's address, which
      * ties with the transport's own rewrite, and git keeps the first of equal length. Shorter rules (`url.git@github.com:.insteadOf=https://github.com/`)
      * lose to the transport's and are left as they are.
+     *
+     * So is a certificate authority that the repository's own configuration brings, which an agent can write: with it whoever answers for github.com would be
+     * believed and sent the credential. The one of the machine's configuration stays, for a network that has its own.
      */
     async #unsupported(cwd: string, route: GitHubRoute, env: Env): Promise<void> {
-        if (this.#team) {
-            // The repository's own config (which an agent can write) may not steer the transport; the operator's global and system config may.
-            const settings = await this.#lines(
-                cwd,
-                [
-                    'config',
-                    '--show-scope',
-                    '--name-only',
-                    '--get-regexp',
-                    '^http\\.(.*\\.)?(sslcainfo|sslcapath|sslcert|sslkey|sslverify|proxy|curloptresolve|cookiefile)$',
-                ],
-                env,
-                true
+        // The repository's own config (which an agent can write) may not steer the transport; the operator's global and system config may.
+        const steering = this.#team
+            ? 'sslcainfo|sslcapath|sslcert|sslkey|sslverify|proxy|curloptresolve|cookiefile'
+            : 'sslcainfo|sslcapath';
+        const settings = await this.#lines(
+            cwd,
+            ['config', '--show-scope', '--name-only', '--get-regexp', `^http\\.(.*\\.)?(${steering})$`],
+            env,
+            true
+        );
+        if (settings.some(line => /^(local|worktree)\s/.test(line)))
+            throw conflict(
+                this.#team
+                    ? 'Repository Git transport settings are unavailable for team operations'
+                    : "This repository's Git configuration sets a certificate authority (http.sslCAInfo or http.sslCAPath), so Clowdy will not send its GitHub access there"
             );
-            if (settings.some(line => /^(local|worktree)\s/.test(line)))
-                throw conflict('Repository Git transport settings are unavailable for team operations');
-        }
         const rules = await this.#lines(
             cwd,
             ['config', '--get-regexp', '--', '^url\\..*\\.(insteadof|pushinsteadof)$'],

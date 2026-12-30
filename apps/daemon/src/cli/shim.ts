@@ -10,6 +10,7 @@ import {
     readFileSync,
     realpathSync,
     renameSync,
+    rmSync,
     statSync,
     writeFileSync,
 } from 'node:fs';
@@ -17,6 +18,7 @@ import { extname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 import { errorMessage } from '../errors';
+import { CARRY_NATIVE } from './git-carry';
 
 /**
  * The program the command runs. It sits beside the module that runs this line: `clowdy.ts` next to this file in the sources, `clowdy.js` next to
@@ -68,6 +70,26 @@ function writeIfChanged(file: string, content: string, mode?: number): void {
 
     if (mode !== undefined && (statSync(file).mode & 0o777) !== mode) {
         chmodSync(file, mode);
+    }
+}
+
+/** Beside the wrapper: the GitHub repositories the App is used for, `owner/name` a line. Not there when there are none, so a device without one pays nothing. */
+const APP_REPOSITORIES = 'github-app-repositories';
+
+/**
+ * Tells the wrapper which repositories its git cannot reach by itself. It only decides whom the wrapper asks: which way a repository goes, and what of a command is done, is
+ * judged by the daemon (`AgentGit`), whatever the file says.
+ */
+export function writeAppRepositories({ dir }: Pick<Shim, 'dir'>, repositories: readonly string[]): void {
+    const file = join(dir, APP_REPOSITORIES);
+
+    try {
+        if (repositories.length === 0) rmSync(file, { force: true });
+        else writeIfChanged(file, `${repositories.join('\n')}\n`);
+    } catch (error) {
+        console.warn(
+            `[clowdy] the git wrapper could not be told of the GitHub App's repositories: ${errorMessage(error)}`
+        );
     }
 }
 
@@ -154,8 +176,35 @@ export function installShim(
             'if [ -z "${CLOWDY_CLI_URL:-}" ] || [ -z "${CLOWDY_CLI_AUTH:-}" ]; then',
             '    exec "$real_git" "$@"',
             'fi',
+            `app_repos="$self_dir/${APP_REPOSITORIES}"`,
+            // The daemon runs it, or says that the real git should.
+            'carry() {',
+            '    cli=${CLOWDY_CLI:-}',
+            '    [ -n "$cli" ] && [ -x "$cli" ] || cli="$self_dir/clowdy"',
+            '    "$cli" git-carry "$@"',
+            '    carried=$?',
+            `    [ "$carried" -eq ${CARRY_NATIVE} ] || exit "$carried"`,
+            '}',
             'case "${1:-}" in',
-            '    status|diff|log|show|rev-parse|branch|symbolic-ref|ls-files|add|fetch|push|pull|checkout|switch|config|remote|merge-base|rev-list|for-each-ref|worktree|cat-file|stash|tag|describe|blame|grep|shortlog|ls-tree|ls-remote|check-ref-format|check-ignore|--version|--help|-v|-h)',
+            '    push|pull|fetch)',
+            // Asking costs a start of the CLI, so only for an origin that is in the list. The address is the one git would use.
+            '        if [ -s "$app_repos" ]; then',
+            '            url=$("$real_git" ls-remote --get-url origin 2>/dev/null | tr "[:upper:]" "[:lower:]")',
+            '            url=${url%/}',
+            '            url=${url%.git}',
+            '            case "$url" in',
+            '                *github.com*)',
+            '                    while IFS= read -r repo; do',
+            '                        case "$url" in',
+            '                            *[:/]"$repo") carry "$@"; break ;;',
+            '                        esac',
+            '                    done < "$app_repos"',
+            '                    ;;',
+            '            esac',
+            '        fi',
+            '        exec "$real_git" "$@"',
+            '        ;;',
+            '    status|diff|log|show|rev-parse|branch|symbolic-ref|ls-files|add|checkout|switch|config|remote|merge-base|rev-list|for-each-ref|worktree|cat-file|stash|tag|describe|blame|grep|shortlog|ls-tree|ls-remote|check-ref-format|check-ignore|--version|--help|-v|-h)',
             '        exec "$real_git" "$@"',
             '        ;;',
             'esac',
@@ -226,6 +275,9 @@ export function installShim(
             '        esac',
             '    fi',
             'done',
+            'case "$subcmd" in',
+            '    push|pull|fetch) if [ -s "$app_repos" ]; then carry "$@"; fi ;;',
+            'esac',
             '[ "$custom_git_dir" -eq 1 ] && [ "$has_work_tree" -eq 0 ] && skip_hook=1',
             'if [ "$subcmd" != "commit" ] || [ "$skip_hook" -eq 1 ]; then',
             '    exec "$real_git" "$@"',
@@ -257,6 +309,24 @@ export function installShim(
             '    echo git: command not found 1>&2',
             '    exit /b 127',
             ')',
+            'if not defined CLOWDY_CLI_URL goto run',
+            'if not defined CLOWDY_CLI_AUTH goto run',
+            'if not defined CLOWDY_CLI goto run',
+            `if not exist "%~dp0${APP_REPOSITORIES}" goto run`,
+            'set "CARRY="',
+            'set "FIRST=%~1"',
+            'for %%C in (push pull fetch) do if "%~1"=="%%C" set "CARRY=1"',
+            // After options: the word may be the third, the fourth (cmd.exe parts `-c key=value` at the sign) or later. The CLI reads the line and gives back what is not its own.
+            'if not "%FIRST:~0,1%"=="-" goto ask',
+            'for %%C in (push pull fetch) do (',
+            '    for %%A in ("%~2" "%~3" "%~4" "%~5" "%~6" "%~7") do if "%%~A"=="%%C" set "CARRY=1"',
+            ')',
+            ':ask',
+            'if not defined CARRY goto run',
+            'call "%CLOWDY_CLI%" git-carry %*',
+            'set "CARRY_EXIT=%ERRORLEVEL%"',
+            `if not "%CARRY_EXIT%"=="${CARRY_NATIVE}" exit /b %CARRY_EXIT%`,
+            ':run',
             '"%REAL_GIT%" %*',
             'set "GIT_EXIT=%ERRORLEVEL%"',
             'if not "%GIT_EXIT%"=="0" exit /b %GIT_EXIT%',

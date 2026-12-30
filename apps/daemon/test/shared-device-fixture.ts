@@ -5,7 +5,6 @@ import { LOCAL_OWNER_ACTOR, memberActor } from '../src/actor';
 import { executeCommandAsync } from '../src/commands';
 import { getProject } from '../src/db/projects';
 import { WriteEnvironment } from '../src/git/writeEnv';
-import { GitHubRepositoryModes } from '../src/github/repositoryModes';
 import { cleanup, confirmFixtureClient, fixture } from './backend-workspace-fixture';
 import { startGitHubGit } from './gitHubGitServer';
 import { FakeGitHub } from './githubFake';
@@ -47,10 +46,10 @@ function ownersGit(signing: boolean) {
  */
 export async function sharedDevice(
     mode: Mode,
-    { signing = false, ...options }: DaemonOptions & { signing?: boolean } = {}
+    { signing = false, open = false, ...options }: DaemonOptions & { signing?: boolean; open?: boolean } = {}
 ) {
     const github = new FakeGitHub();
-    const server = startGitHubGit();
+    const server = startGitHubGit({ open });
     cleanup.push(() => server.stop());
     const personal = ownersGit(signing);
     const f = await fixture({
@@ -82,7 +81,7 @@ export async function sharedDevice(
     git(path, 'branch', '-q', '--set-upstream-to=origin/main');
     if (mode === 'app') {
         git(path, 'remote', 'set-url', 'origin', 'https://github.com/acme/app.git');
-        new GitHubRepositoryModes(f.h.store.db).write('acme', 'app', 'app');
+        f.h.daemon.services.githubModes.write('acme', 'app', 'app');
     }
     const { project } = f.h.ok('project.add', { name: 'Shared', folders: [path] });
     const other = realpathSync(makeRepo(tempDir('other-repo'), 'other'));

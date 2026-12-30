@@ -24,7 +24,7 @@ import { HostedBrowserTargets } from './browser/hostedTargets';
 import { RemoteBrowserTurns } from './browser/remoteBrowserTurns';
 import { RoutedBrowserControllers } from './browser/routedControllers';
 import { HostedBrowserSetupService } from './browser/setup';
-import { installShimOrWarn } from './cli/shim';
+import { installShimOrWarn, writeAppRepositories } from './cli/shim';
 import { getChat } from './db/chats';
 import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
@@ -38,6 +38,7 @@ import { createEngines } from './engine';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
 import { FsService } from './fs/service';
+import { AgentGit } from './git/agentGit';
 import { GitBranchMerge } from './git/branchMerge';
 import { CiReader } from './git/ciRuns';
 import { GitClone } from './git/clone';
@@ -276,7 +277,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             options.githubApp ?? new GitHubAppAuth({ store: createAppTokenStore(join(config.dataDir, 'github-app')) });
         const githubApi = new GitHubApi({ tokens: githubApp, timeoutMs: 5_000 });
         // Native Git is the default; App transport requires an explicit repository preference.
-        const githubModes = new GitHubRepositoryModes(store.db);
+        const githubModes = new GitHubRepositoryModes(
+            store.db,
+            repositories => shim && writeAppRepositories(shim, repositories)
+        );
+        if (shim) writeAppRepositories(shim, githubModes.appRepositories());
         const gitNetwork = new GitHubGitTransport({
             modes: githubModes,
             tokens: githubApp,
@@ -290,6 +295,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             server: options.githubGitServer,
         });
         let gitRemote: GitRemote | undefined;
+        let agentGit: AgentGit | undefined;
+        let createPullRequests: CreatePullRequests | undefined;
         let ciRuns: CiRuns | undefined;
         let browserAdmission = options.browserAdmission;
         const sshAgents: SshAgents | undefined =
@@ -339,6 +346,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                                 : undefined),
                         gitNetwork,
                         gitRemote,
+                        agentGit,
+                        pullRequests: createPullRequests,
                         ciRuns,
                         mcp,
                         runs,
@@ -526,6 +535,12 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             }
         };
         gitRemote = new GitRemote({ store, environment: gitEnvironment, network: gitNetwork, gitLabHosts });
+        agentGit = new AgentGit({
+            network: gitNetwork,
+            modes: githubModes,
+            remote: gitRemote,
+            forget: place => pullRequests.forget(place),
+        });
         const gitPublish = new NativeGitPublish({
             store,
             pullRequests: nativePullRequests,
@@ -553,6 +568,27 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             store,
             () => services,
             options.archiveRetention === false ? undefined : options.archiveRetention
+        );
+        createPullRequests = new CreatePullRequests(
+            agents,
+            providers,
+            new PullRequestDescriptions({
+                target: id => agents.probeTarget(id),
+                providers: agents.providerDeclarations(),
+            }),
+            githubApp,
+            {
+                useApp,
+                native: new NativeCreatePullRequests(
+                    agents,
+                    providers,
+                    new PullRequestDescriptions({
+                        target: id => agents.probeTarget(id),
+                        providers: agents.providerDeclarations(),
+                    }),
+                    { hosts: gitLabHosts, glab }
+                ),
+            }
         );
         const services: Services = {
             browser,
@@ -594,27 +630,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             terminals,
             servers: new ServerService({ ...options.servers, store, terminals }),
             pullRequests,
-            createPullRequests: new CreatePullRequests(
-                agents,
-                providers,
-                new PullRequestDescriptions({
-                    target: id => agents.probeTarget(id),
-                    providers: agents.providerDeclarations(),
-                }),
-                githubApp,
-                {
-                    useApp,
-                    native: new NativeCreatePullRequests(
-                        agents,
-                        providers,
-                        new PullRequestDescriptions({
-                            target: id => agents.probeTarget(id),
-                            providers: agents.providerDeclarations(),
-                        }),
-                        { hosts: gitLabHosts, glab }
-                    ),
-                }
-            ),
+            createPullRequests,
+            agentGit,
+            githubModes,
             gitWrites: new GitWrites({ store, environment: gitEnvironment }),
             gitRemote,
             gitClone: new GitClone({

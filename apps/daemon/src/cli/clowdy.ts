@@ -18,9 +18,11 @@ import { readImageFile } from '../imageFiles';
 import { actionResultText } from './action-result';
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
+import { CARRY_NATIVE, parseGitInvocation } from './git-carry';
 import { parseGitCommitInvocation } from './git-wrapper';
 import { resolveTaskFilePaths, taskFilesText } from './task-files';
 
+import type { CarryResult } from '../git/agentGit';
 import type { CliTool } from './args';
 
 /** The exit codes, which the help names too. */
@@ -174,6 +176,12 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy memory write payments-freeze --description "The freeze ends 2027-02-01"   # updates the note of that name; fields left out stay',
     ],
     memory_delete: ['clowdy memory delete payments-freeze   # a note that is wrong or no longer useful'],
+    git_pr_create: [
+        'clowdy git pr-create --title "Fix the login redirect" --body-file - <<\'EOF\'',
+        '<what changed, how it was checked>',
+        'EOF',
+        'clowdy git pr-create --title "Try the new cache" --body-file pr.md --base next --draft',
+    ],
     worktree_name: [
         'clowdy worktree name fix-login-redirect   # once, before your first commit: the branch of your worktree is renamed where it stands',
     ],
@@ -396,6 +404,39 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         return EXIT.done;
     }
 
+    if (argv[0] === 'git-carry') {
+        const args = argv.slice(1);
+        const { GIT_DIR: gitDir, GIT_WORK_TREE: workTree } = io.env;
+        const cwd = process.cwd();
+        if (!parseGitInvocation(args, cwd, { gitDir, workTree })) return CARRY_NATIVE;
+        try {
+            const response = await io.fetch(`${base}/call`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    name: 'git_carry',
+                    arguments: { args, cwd, ...(gitDir && { gitDir }), ...(workTree && { workTree }) },
+                }),
+                timeout: false,
+            });
+            if (!response.ok) throw new Error(`HTTP ${response.status}`);
+            const answer = (await response.json()) as { isError: boolean; text: string };
+            // Said on one stream, as git says it.
+            if (answer.isError) {
+                await io.stderr(`fatal: ${answer.text}`);
+                return EXIT.refused;
+            }
+            const result = JSON.parse(answer.text) as CarryResult;
+            if (!result.carried) return CARRY_NATIVE;
+            await io.stderr(result.message);
+            return result.conflicts ? EXIT.refused : EXIT.done;
+        } catch (error) {
+            // The repository is in App mode as far as the wrapper knows, and there git has no credential to go on with.
+            await io.stderr(`fatal: ${unreachable(error)}`);
+            return EXIT.unreachable;
+        }
+    }
+
     if (group === 'with-lock') {
         if (isHelp(command)) {
             await io.stdout(
@@ -488,6 +529,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         input = parsed.arguments;
         restoreLinkCommas(input);
         if (tool.name === 'board_post') input.cwd = process.cwd();
+        if (tool.name === 'git_pr_create') input.cwd ??= process.cwd();
         resolveTaskFilePaths(tool.name, input, process.cwd());
 
         for (const [name, source] of Object.entries(parsed.files)) {

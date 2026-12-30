@@ -2,14 +2,25 @@ import { resolve } from 'node:path';
 import { mainFolder } from '@clowdy/protocol';
 import { z } from 'zod';
 
+import {
+    type ActorContext,
+    getChatOwner,
+    getRunOwner,
+    isWorkspaceVisible,
+    LOCAL_OWNER_ACTOR,
+    memberActor,
+} from '../actor';
+import { workerStoreFor } from '../backend/client';
 import { readGitAutoSync, readPullRequestAttribution } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { getRunWork } from '../db/runs';
-import { getWorkspace } from '../db/workspaces';
+import { getWorkspace, listWorkspacesOfProject } from '../db/workspaces';
+import { tryLinkChatPullRequest } from '../domain/chatPullRequests';
 import { gitAnswer } from '../domain/git';
 import { type Place, workingFolder } from '../domain/places';
 import { samePlace } from '../domain/workspaces';
-import { errorMessage } from '../errors';
+import { errorMessage, invalid, unavailable } from '../errors';
+import { checkoutAt, nativePullRequestHint } from '../git/agentGit';
 import { rebaseUnderWay, workingTreeRoot } from '../git/state';
 import { defineTool } from './tool-kit';
 
@@ -18,6 +29,39 @@ import type { ToolDefinition } from '../engine/types';
 import type { ToolDeps } from './tool-kit';
 
 const HEADS = 'refs/heads/';
+
+/** Whose the run is, as the routes know them: an agent may work where the person it works for may. */
+function actorOf(deps: ToolDeps, run: Run): ActorContext {
+    const owner = run.chatId ? getChatOwner(deps.store.db, run.chatId) : getRunOwner(deps.store.db, run.id);
+
+    return owner ? memberActor(owner.backendId, owner.userId, new Set([run.projectId])) : LOCAL_OWNER_ACTOR;
+}
+
+/**
+ * The place of a checkout for the network commands of a run: the ones of `resolveCommitPlace`, or another worktree of the same person's in the Space (one of their threads). A
+ * member's run has none once the Space is no longer linked to the backend that knows the member.
+ */
+function resolveNetworkPlace(deps: ToolDeps, run: Run, root: string): Place | undefined {
+    const actor = actorOf(deps, run);
+
+    if (
+        !actor.owner &&
+        workerStoreFor(deps.config.dataDir).linkOf(run.projectId)?.membership.backendId !== actor.backendId
+    )
+        return undefined;
+
+    const project = deps.runs.projectOf(run);
+    const known = listWorkspacesOfProject(deps.store.db, project.id).find(each => samePlace(each.path, root));
+
+    if (known) {
+        const folder = project.folders.find(({ id }) => id === known.folderId);
+        return folder && isWorkspaceVisible(deps.store.db, known.id, actor)
+            ? { folder, workspace: known, path: root }
+            : undefined;
+    }
+
+    return resolveCommitPlace(deps, run, root);
+}
 
 function resolveCommitPlace(deps: ToolDeps, run: Run, root: string): Place | undefined {
     const project = deps.runs.projectOf(run);
@@ -111,6 +155,66 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                 } catch (error) {
                     return { synced: false, branch, error: errorMessage(error) };
                 }
+            },
+            { cli: {} }
+        ),
+        defineTool(
+            'git_carry',
+            'Runs the git push, pull or fetch of your shell where the repository uses the Clowdy GitHub App. Your git calls it by itself: type plain git',
+            z.object({
+                args: z.array(z.string().max(4096)).max(200).describe('The arguments git was given'),
+                cwd: z.string().max(4096).describe('Working directory where git ran'),
+                gitDir: z.string().max(4096).optional(),
+                workTree: z.string().max(4096).optional(),
+            }),
+            request =>
+                deps.agentGit?.carry(request, root => resolveNetworkPlace(deps, run, root)) ?? { carried: false },
+            { cli: {} }
+        ),
+        defineTool(
+            'git_pr_create',
+            'Opens a pull request from the current branch where the repository uses the Clowdy GitHub App, which gh cannot use. Push first. Links it to this chat',
+            z.object({
+                title: z.string().min(1).max(256).describe('Title'),
+                body: z.string().max(60_000).describe('Description, in Markdown'),
+                base: z
+                    .string()
+                    .min(1)
+                    .max(250)
+                    .optional()
+                    .describe("Branch to merge into; the repository's default one"),
+                draft: z.boolean().optional().describe('Open it as a draft'),
+                cwd: z.string().optional().describe('Folder of the repository; the current one'),
+            }),
+            async ({ cwd, ...request }, signal) => {
+                if (!deps.pullRequests) throw unavailable('Pull requests are unavailable');
+                const project = deps.runs.projectOf(run);
+                const chat = run.chatId ? getChat(deps.store.db, run.chatId) : undefined;
+                const target = cwd?.trim()
+                    ? resolve(cwd.trim())
+                    : workingFolder(project, chat, getRunWork(deps.store.db, run.id).cwd);
+                const root = await checkoutAt(target);
+                if (!root) throw invalid(`${target} is not in a git repository`);
+                const place = resolveNetworkPlace(deps, run, root);
+                if (!place) throw invalid("This checkout is not the chat's own or a folder of its Space");
+                if (!(await deps.pullRequests.usesApp(place))) throw await nativePullRequestHint(root);
+
+                let attribution = false;
+                try {
+                    attribution = readPullRequestAttribution(deps.store.db);
+                } catch {
+                    // A stored value that is no choice adds nothing to the text.
+                }
+
+                const opened = await deps.pullRequests.open(place, { ...request, attribution }, signal);
+                if (run.chatId)
+                    tryLinkChatPullRequest(deps.store, {
+                        chatId: run.chatId,
+                        url: opened.url,
+                        branch: opened.branch,
+                        folderId: place.folder.id,
+                    });
+                return opened;
             },
             { cli: {} }
         ),

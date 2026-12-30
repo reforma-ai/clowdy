@@ -5,7 +5,7 @@ import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { failureMessage, GitHubApi, UNREADABLE } from '../github/api';
 import { PullRequestDescriptionError } from '../providers/prDescription';
 import { PULL_REQUEST_ATTRIBUTION } from '../runs/prompts';
-import { parseRemote } from './githubRemote';
+import { isGitHubComRemote, parseRemote } from './githubRemote';
 import { hostAccess } from './pullRequest';
 import { asObject, asString } from './pullRequestRollup';
 import { checkCreateRepository, checkRequestDestination, pullRequestBaseName } from './pullRequestTarget';
@@ -227,44 +227,129 @@ export class CreatePullRequests {
                 latestBase !== base.branch
             )
                 throw conflict('The branch or comparison base changed; refresh and try again');
-            const created = await withRepository(async call => {
-                let response: Awaited<ReturnType<GitHubCall>>;
-                try {
-                    response = await call('POST', `${path}/pulls`, {
-                        title: description.title,
-                        body: pullRequestBody(description.body, target.attribution),
-                        head: target.branch,
-                        base: base.branch,
-                    });
-                } catch (error) {
-                    signal.throwIfAborted();
-                    // A request that got no answer may have created it: the user is told to look before retrying.
-                    if (error instanceof CommandError)
-                        throw unavailable('GitHub did not confirm creation; refresh Changes before retrying');
-                    throw error;
-                }
-                if (response.status === 422)
-                    throw conflict('GitHub did not take the PR; refresh Changes and check the branches');
-                if (response.status !== 201)
-                    throw unavailable(
-                        response.rateLimited || response.status === 403 || response.status === 404
-                            ? failureMessage(response)
-                            : 'GitHub did not confirm creation; refresh Changes before retrying'
-                    );
-                return response.body;
+            const url = await this.#post(withRepository, path, signal, {
+                title: description.title,
+                body: pullRequestBody(description.body, target.attribution),
+                head: target.branch,
+                base: base.branch,
             });
-            const url = asString(asObject(created)?.html_url);
-            const link = url === undefined ? undefined : URL.parse(url);
-            if (
-                !url ||
-                !link ||
-                link.protocol !== 'https:' ||
-                link.host !== 'github.com' ||
-                link.username ||
-                link.password
-            )
-                throw unavailable('GitHub did not confirm the PR; refresh Changes before retrying');
             return { url };
+        } finally {
+            this.#running.delete(key);
+        }
+    }
+
+    /** Creates it and gives its page, which is GitHub's own address or none. */
+    async #post(
+        withRepository: <T>(run: (call: GitHubCall) => Promise<T>) => Promise<T>,
+        path: string,
+        signal: AbortSignal,
+        pull: { title: string; body: string; head: string; base: string; draft?: boolean }
+    ): Promise<string> {
+        const created = await withRepository(async call => {
+            let response: Awaited<ReturnType<GitHubCall>>;
+            try {
+                response = await call('POST', `${path}/pulls`, pull);
+            } catch (error) {
+                signal.throwIfAborted();
+                // A request that got no answer may have created it: the user is told to look before retrying.
+                if (error instanceof CommandError)
+                    throw unavailable('GitHub did not confirm creation; refresh Changes before retrying');
+                throw error;
+            }
+            if (response.status === 422)
+                throw conflict('GitHub did not take the PR; refresh Changes and check the branches');
+            if (response.status !== 201)
+                throw unavailable(
+                    response.rateLimited || response.status === 403 || response.status === 404
+                        ? failureMessage(response)
+                        : 'GitHub did not confirm creation; refresh Changes before retrying'
+                );
+            return response.body;
+        });
+        const url = asString(asObject(created)?.html_url);
+        const link = url === undefined ? undefined : URL.parse(url);
+        if (!url || !link || link.protocol !== 'https:' || link.host !== 'github.com' || link.username || link.password)
+            throw unavailable('GitHub did not confirm the PR; refresh Changes before retrying');
+        return url;
+    }
+
+    /** Whether the place's repository is reached through the App. */
+    usesApp(place: Place): Promise<boolean> {
+        return this.options.useApp?.(place) ?? Promise.resolve(true);
+    }
+
+    /**
+     * Opens a pull request that somebody already wrote (the agent, `clowdy git pr-create`), through the App alone: from the branch that is checked out, which GitHub has to
+     * have at the commit it is at here. Without a `base` it goes into the repository's default branch. One that is open for the branch already is refused with its address.
+     */
+    async open(
+        place: Place,
+        request: { title: string; body: string; base?: string; draft?: boolean; attribution?: boolean },
+        requestSignal: AbortSignal
+    ): Promise<{ url: string; branch: string; base: string }> {
+        const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
+        signal.throwIfAborted();
+        if (!request.title.trim()) throw invalid('Give the pull request a title');
+        if (request.base !== undefined) await checkRequestDestination(place.path, request.base);
+        const [address, branch, commit] = await Promise.all([
+            gitAnswer(place.path, ['remote', 'get-url', 'origin']),
+            gitAnswer(place.path, ['branch', '--show-current']),
+            gitAnswer(place.path, ['rev-parse', '--verify', 'HEAD']),
+        ]);
+        const repo = address && parseRemote(address);
+        if (!address || !repo || !isGitHubComRemote(address)) throw invalid('Add a GitHub.com origin remote');
+        if (!branch) throw invalid('HEAD is detached, switch to a branch to open a pull request');
+        const key = `${repo.host.toLowerCase()}\0${repo.owner.toLowerCase()}\0${repo.name.toLowerCase()}\0${branch}`;
+        if (this.#running.has(key)) throw conflict('A PR is already being created for this branch');
+        this.#running.add(key);
+        try {
+            const path = `/repos/${repo.owner}/${repo.name}`;
+            const withRepository = <T>(run: (call: GitHubCall) => Promise<T>): Promise<T> => {
+                signal.throwIfAborted();
+                return this.#api.repository(repo.owner, repo.name, run, signal);
+            };
+            const base = await withRepository(async call => {
+                const read = async (url: string, missing?: string) => {
+                    const response = await call('GET', url);
+                    signal.throwIfAborted();
+                    if (response.status === 404 && missing) throw conflict(missing);
+                    if (response.status < 200 || response.status >= 300) throw unavailable(failureMessage(response));
+                    return response.body;
+                };
+                const [ref, open] = await Promise.all([
+                    read(
+                        `${path}/git/ref/heads/${encodeURIComponent(branch)}`,
+                        `${branch} is not on GitHub yet. Run git push first`
+                    ),
+                    read(`${path}/pulls?state=open&head=${encodeURIComponent(`${repo.owner}:${branch}`)}&per_page=100`),
+                ]);
+                if (!Array.isArray(open)) throw unavailable(UNREADABLE);
+                if (open.length > 0) {
+                    const url = asString(asObject(open[0])?.html_url);
+                    throw conflict(`A pull request is already open for ${branch}${url ? `: ${url}` : ''}`);
+                }
+                if (asString(asObject(asObject(ref)?.object)?.sha) !== commit)
+                    throw conflict(`GitHub has another commit of ${branch} than this checkout. Run git push first`);
+                const name = request.base ?? asString(asObject(await read(path))?.default_branch);
+                if (!name) throw unavailable(UNREADABLE);
+                if (name === branch)
+                    throw invalid(`${branch} is the base itself. Work on another branch, or give another --base`);
+                if (request.base !== undefined)
+                    await read(
+                        `${path}/git/ref/heads/${encodeURIComponent(name)}`,
+                        `${name} is not a branch on GitHub`
+                    );
+                return name;
+            });
+            const url = await this.#post(withRepository, path, signal, {
+                title: request.title.trim(),
+                body: pullRequestBody(request.body, request.attribution),
+                head: branch,
+                base,
+                ...(request.draft && { draft: true }),
+            });
+            return { url, branch, base };
         } finally {
             this.#running.delete(key);
         }

@@ -948,6 +948,7 @@ describe('thread_spawn', () => {
         expect(names).toContain('ask_user');
         expect(names.filter(name => !(DELEGATION_TOOLS as string[]).includes(name))).toEqual([
             'git_post_commit',
+            'git_carry',
             'memory_list',
             'memory_read',
             'memory_write',
