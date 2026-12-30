@@ -130,7 +130,7 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Screenshots in chat** (awaiting integration): Open an image an agent shares from the conversation or its Outputs while the original file is available.
 
-**Widgets in chat** (awaiting integration): Agents can include cards, tables and charts in their answers. A control can switch a time range or recalculate a total inside the answer, and the widget is available when you reopen the chat. Turn it off with Widgets in answers in Settings > Chat.
+**Generative UI in chat** (awaiting integration): Agents can render interactive cards, tables, charts, live custom previews and inline local images right inside their answers. Use controls to switch a range or filter data on the spot, expand complex visual previews to a full view, and reopen everything from chat history. Turn it off with Widgets in answers in Settings → Chat.
 
 **Live work progress** (awaiting integration): When an agent reports a structured checklist, the Info panel shows every step above Tasks and Agents, the message box can show the same panel based on Settings → Chat, and chat rows plus the activity menu wrap their status dot in a progress pill with a step-list card on hover. Short requests without a checklist show the regular working indicator.
 

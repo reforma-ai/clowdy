@@ -1,25 +1,32 @@
 ---
 name: chat-widgets
-description: "Draw an interactive widget, card, table, chart, node graph or schematic directly in a Clowdy answer. Use when a visual breakdown, live comparison, calculator, filter or selectable diagram helps the reader."
+description: "Draw an interactive widget, card, table, chart, node graph, schematic or HTML UI mockup directly in a Clowdy answer. Use when a visual breakdown, live comparison, calculator, filter, selectable diagram or screen prototype helps the reader."
 ---
 
 # Chat widgets
 
-Write an ordinary Markdown answer and put each widget in a `clowdy-ui` fence on its own lines. The fence contains Dynamic Interface Language (DIL), rendered with OpenDIL 0.5.1 inside an isolated frame. Close it before continuing the answer. Use an ordinary `dil` fence for a code example the reader should see as source.
+Write an ordinary Markdown answer and put each visual block in an explicit fence on its own lines. Close the fence before continuing the answer. Use an ordinary `dil` or `html` fence when the reader should see source code.
 
-Use widgets where visual layout, charts, or local interaction helps the reader. Keep prose, clickable links, ordinary code blocks, Mermaid diagrams, and plain lists or tables in normal chat Markdown. Keep widgets narrow enough for a phone, label controls and axes, and use data from the conversation or your tools. Label invented values as examples. If a key conclusion matters on its own, state it in the surrounding Markdown.
+## Pick the right surface
 
-For simple cards, tables, line or bar charts, buttons, checkboxes, and `segmented-control`, the rules below are enough. Read [references/components.md](references/components.md) before writing a widget that needs `slider`, `input`, `radio-group`, `pressable`, `popover`, `carousel`, `badge`, `icon`, `CodeBlock`, `GenUI.copy`, `scatter` or `pie` charts, a selectable `NodeGraph`, custom `svg` schematics, or full layout and state rules.
+- **Ordinary chat Markdown**: prose, clickable links, static code blocks, Mermaid diagrams, plain lists or tables, and inline local images (`![alt](./docs/diagram.png)` or `![alt](/tmp/shot.png)` for PNG, JPEG, GIF, WebP or SVG inside the workspace or system temp; external `https://` images are blocked).
+- **`clowdy-ui` (DIL)**: structured data widgets that match Clowdy's native UI and stream live — metric tiles, tables with badges or controls, `line`/`bar`/`scatter`/`pie` charts, filters, calculators, `NodeGraph`, and simple `svg` schematics.
+- **`clowdy-preview` (HTML)**: free-form UI mockups, screen prototypes, activity heatmaps, or custom interactive visuals that DIL cannot express. Runs live inline inside an isolated frame with Tailwind v4, Clowdy theme colors, and an Expand button for wide views.
 
-- Group content with `<box gap={3}>`, `<row>` and `<grid columns={2}>`. A widget stands in the answer without a frame of its own by default. Add one (`<box border radius="lg" padding={3} gap={3}>`) when it helps to read several parts as one unit, such as a control with the chart and table it changes, or metric tiles side by side. A single chart or table needs no frame, and a frame inside a frame is too much.
-- Use `<title>` for the heading, `<text>` for values and `<caption>` for labels and notes. For a metric tile, put a `<caption>` over a `<text size="2xl" weight="medium">` in `<box background="surface-secondary" radius="lg" padding={3} gap={1}>`. Do not set `tabularNums`: Clowdy keeps figures proportional.
-- Use `<table>` with `<table-row>` and `<table-cell>` for structured details or cells with controls. Make the first row the column labels, in bold. Use short labels and as few columns as the task allows.
-- Use `<Chart>` with `content` containing `chartType`, `data`, `xKey` and `series` for a line or bar chart (plus `scatter` and `pie`, documented in the reference). Label series and put units in axis labels (`xLabel`, `yLabel`) or series labels where useful.
-- Clowdy styles every component to match the app. Leave colors out: charts and buttons are neutral by default. Use `success`, `warning` and `danger` only for a status, next to words that say it. Use one default `<button>` at most and `variant="outline"` for the others. A `<checkbox>` that is a setting takes `lineThrough={false}`.
-- Put each state or derived declaration on its own top-level `{@body ...}` line. Use a named control such as `<segmented-control>` to change the view and derive displayed data from that state. Actions stay inside the widget (`GenUI.copy` is the only host action). Use ordinary Markdown for links and the chat for follow-up actions.
-- Prefer stock layout and theme. Avoid raw HTML or JavaScript apps, external assets, `<Markdown>`, `<Mermaid>`, `<AsyncImage>`, and long documents made of many widgets.
+Read [references/components.md](references/components.md) before writing a `clowdy-ui` widget that needs controls or visuals beyond the basics below (`slider`, `input`, `radio-group`, `pressable`, `popover`, `carousel`, `badge`, `icon`, `CodeBlock`, `GenUI.copy`, `scatter`/`pie`, `NodeGraph`, or `svg`). Read [references/preview.md](references/preview.md) before writing a `clowdy-preview` HTML block.
 
-This example uses sample data to show the same metric for two periods. The control, total, chart and table share one selection. To frame it, give the outer box the props above.
+## Core rules
+
+- Keep widgets narrow enough for a phone, label controls and axes, and use data from the conversation or your tools. Label invented values as examples. State key conclusions in the surrounding Markdown.
+- In `clowdy-ui`, group content with `<box gap={3}>`, `<row>` and `<grid columns={2}>`. A widget stands without an outer frame by default; add `<box border radius="lg" padding={3} gap={3}>` when grouping a control with the chart or table it changes, or metric tiles side by side. Never nest a frame inside a frame.
+- Use `<title>` for headings, `<text>` for values and `<caption>` for labels and notes. Metric tile: `<caption>` over `<text size="2xl" weight="medium">` inside `<box background="surface-secondary" radius="lg" padding={3} gap={1}>`. Do not set `tabularNums`: Clowdy keeps figures proportional.
+- Use `<table>` with `<table-row>` and `<table-cell>` for structured details or cells with controls, with bold column labels in the first row.
+- Use `<Chart>` with `content` (`chartType`, `data`, `xKey`, `series`, optional `title`, `description`, `xLabel`, `yLabel`).
+- Clowdy styles every `clowdy-ui` component to match the app. Leave colors out by default (charts and buttons are neutral). Use `success`, `warning` and `danger` only for status beside words that explain it. Use at most one default `<button>` and `variant="outline"` for others. Setting checkboxes take `lineThrough={false}`.
+- Put each state or derived declaration on its own top-level `{@body ...}` line. Actions stay inside the widget (`GenUI.copy` is the only host action). Keep links in Markdown and follow-up actions in chat.
+- Avoid `<Markdown>`, `<Mermaid>`, `<AsyncImage>`, external assets, and long documents made of many widgets.
+
+This `clowdy-ui` example uses sample data to show one metric across two periods.
 
 ```clowdy-ui
 {@body const [period,setPeriod] = DIL.useState("week")}

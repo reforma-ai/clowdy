@@ -5,7 +5,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 ## 2026-12-30
 
 - See what your agents have done in Settings → Usage: tokens, cost at API prices, chats, messages, agent runs and worktrees as charts for 7 days, 30 days, 12 months or all time, with the models and Spaces behind them. The numbers add up all your devices. The server your devices are connected to, Clowdy Cloud or your own, keeps them for devices that are offline or removed: only dates, agents, models, counts and the IDs of its Spaces are sent, and a switch on the page stops it and deletes them. Work from before the 18 December 2026 build was not counted (awaiting integration).
-- Agents can draw cards, tables and charts in chat answers, with local controls such as a report period selector. Widgets appear as the answer streams and open again from chat history, and Settings > Chat can turn them off (awaiting integration, desktop needs a new installer).
+- Generative UI in chat: agents can draw interactive cards, tables, charts and custom live HTML previews right inside their answers (with an expand modal for wide mockups) and embed local workspace or temporary images directly in chat Markdown with Lightbox viewing. Visual option cards in `ask_user` also render live script-drawn previews immediately instead of showing blank cards until opened. Widgets appear as answers stream, reopen from chat history, and Settings → Chat can turn them off for your account (awaiting integration, desktop needs a new installer).
 
 ## 2026-12-29
 
