@@ -237,7 +237,9 @@
         height: auto !important;
         max-height: calc(100% - var(--drawer-handle-height) - env(safe-area-inset-top, 0px)) !important;
         margin: 0 !important;
+        padding-right: env(safe-area-inset-right, 0px) !important;
         padding-bottom: env(safe-area-inset-bottom, 0px) !important;
+        padding-left: env(safe-area-inset-left, 0px) !important;
         border-width: 1px 0 0 !important;
         border-radius: var(--drawer-radius) var(--drawer-radius) 0 0 !important;
         /* The handle is outside, so a window that clips its content must not clip here. */
@@ -274,7 +276,7 @@
 
     .root[data-modal-drawer] > .close {
         top: calc(var(--drawer-close-top) - 1px) !important;
-        right: var(--drawer-close-inset) !important;
+        right: calc(var(--drawer-close-inset) + env(safe-area-inset-right, 0px)) !important;
         /* Over a header the content keeps in place. */
         z-index: 2 !important;
     }

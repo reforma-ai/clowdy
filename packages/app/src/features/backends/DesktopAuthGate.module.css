@@ -6,6 +6,17 @@
     min-height: 100dvh;
 }
 
+@media (max-width: 959px), (max-height: 700px) {
+    .page {
+        /* Keep the last action clear of the corner server toggle when scrolled on short or single-column screens. */
+        padding-bottom: calc(
+            var(--auth-page-inset, var(--spacing-40)) +
+            var(--spacing-48) +
+            env(safe-area-inset-bottom, 0px)
+        );
+    }
+}
+
 :global(html.dark) .page {
     --auth-logo: url('../../../../../assets/icon-dark.svg');
     --auth-figure: var(--color-secondary-800);
@@ -25,8 +36,8 @@
 /* Over the pattern, which takes no pointer; in a window too narrow for it, over the page's own corner. */
 .server {
     position: fixed;
-    right: var(--spacing-20);
-    bottom: var(--spacing-20);
+    right: calc(var(--spacing-20) + env(safe-area-inset-right, 0px));
+    bottom: calc(var(--spacing-20) + env(safe-area-inset-bottom, 0px));
 }
 
 .serverForm {

@@ -20,16 +20,17 @@ body {
     }
 }
 
-/* Keep the native webview fixed while the shared shell owns keyboard clearance. */
+/* Keep overscroll contained while letting standalone pages like sign-in scroll on short screens. */
 html,
 body,
 #root {
     width: 100%;
-    height: 100%;
+    min-height: 100%;
     overscroll-behavior: none;
 }
 body {
     margin: 0;
-    overflow: hidden;
+    overflow-x: hidden;
+    overflow-y: auto;
     -webkit-tap-highlight-color: transparent;
 }

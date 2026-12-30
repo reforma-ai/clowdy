@@ -380,6 +380,18 @@ describe('iPad Shell chat drawer', () => {
         expect(container.querySelector('[contenteditable="true"]')).toBe(editor);
         expect(localStorage.getItem('clowdy:sidebar-width:agents')).toBe(saved);
     });
+
+    it('closes an open side panel when opening the drawer and closes the drawer when opening a side panel', async () => {
+        await act(async () => store.selectedProjectUi!.openSidePanelTab('info'));
+        expect(store.selectedProjectUi!.sidePanelOpen).toBe(true);
+        await press();
+        expect(toggle()?.getAttribute('aria-expanded')).toBe('true');
+        expect(store.selectedProjectUi!.sidePanelOpen).toBe(false);
+
+        await act(async () => store.selectedProjectUi!.openSidePanelTab('changes'));
+        expect(store.selectedProjectUi!.sidePanelOpen).toBe(true);
+        expect(toggle()?.getAttribute('aria-expanded')).toBe('false');
+    });
 });
 
 it('keeps the wide shell above the visual viewport keyboard and releases its frame on close', async () => {

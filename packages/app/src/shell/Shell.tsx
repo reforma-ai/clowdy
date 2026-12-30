@@ -36,6 +36,8 @@ export const Shell = observer(function Shell() {
     useVisualViewportFrame(frame);
     const narrow = useMediaQuery('(max-width: 959px)');
     const listOpen = narrow && root.ui.chatListOpen;
+    const prevListOpen = useRef(listOpen);
+    const prevPanelOpen = useRef(panel.open);
     const overlay = useMemo(
         () => ({ narrow, open: listOpen, close: () => root.ui.setChatListOpen(false) }),
         [narrow, listOpen, root]
@@ -44,6 +46,16 @@ export const Shell = observer(function Shell() {
     useEffect(() => {
         root.ui.setChatListOpen(false);
     }, [narrow, root]);
+    useEffect(() => {
+        const listOpened = !prevListOpen.current && listOpen;
+        const panelOpened = !prevPanelOpen.current && panel.open;
+        prevListOpen.current = listOpen;
+        prevPanelOpen.current = panel.open;
+        if (!narrow) return;
+        // On narrow tablet portrait, keep the overlay chat list and side panel mutually exclusive so the scrim always covers the full workspace.
+        if (listOpened && panel.open) root.selectedProjectUi?.closeSidePanel();
+        else if (panelOpened && listOpen) root.ui.setChatListOpen(false);
+    }, [narrow, listOpen, panel.open, root]);
     useEffect(() => {
         if (!listOpen) return;
         const escape = (event: KeyboardEvent) => {
@@ -71,7 +83,10 @@ export const Shell = observer(function Shell() {
                         showMascot={mascotInTitleBand}
                         chatsCollapsible={narrow}
                         chatsOpen={listOpen}
-                        onToggleChats={() => root.ui.setChatListOpen(!listOpen)}
+                        onToggleChats={() => {
+                            if (!listOpen) root.selectedProjectUi?.closeSidePanel();
+                            root.ui.setChatListOpen(!listOpen);
+                        }}
                     />
                 )}
                 <div className={styles.body} data-leading-rail={showLeadingRail || undefined}>
