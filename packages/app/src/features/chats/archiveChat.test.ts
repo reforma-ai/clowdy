@@ -411,6 +411,7 @@ describe('archiveChat with a managed worktree', () => {
         ui().openChat(chat.id);
 
         const promise = archiveChat(store, ui(), chat, true);
+        await settle();
         expect(openConfirmModal).toHaveBeenCalledTimes(1);
 
         const modalOptions = vi.mocked(openConfirmModal).mock.calls[0]![0];
@@ -420,7 +421,6 @@ describe('archiveChat with a managed worktree', () => {
             errorIn: 'dialog',
         });
 
-        await settle();
         // The fixture worktree has uncommitted changes and unmerged commits, so both switches start OFF.
         const inputs = [...dialog().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
         expect(inputs).toHaveLength(2);
@@ -497,8 +497,8 @@ describe('archiveChat with a managed worktree', () => {
         const command = vi.spyOn(store, 'command');
 
         const promise = archiveChat(store, ui(), chat, false);
-        const modalOptions = vi.mocked(openConfirmModal).mock.calls[0]![0];
         await settle();
+        const modalOptions = vi.mocked(openConfirmModal).mock.calls[0]![0];
 
         const toggle = dialog().querySelector<HTMLInputElement>('input[type="checkbox"]')!;
         await act(async () => toggle.click());
@@ -524,6 +524,7 @@ describe('archiveChat with a managed worktree', () => {
 
         const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
         const promise = archiveChat(store, ui(), chat, false);
+        await settle();
         const dialogMeta = vi.mocked(openConfirmModal).mock.calls[0]![1];
 
         dialogMeta?.onCancel?.({} as never);
@@ -541,6 +542,33 @@ describe('archiveChat with a managed worktree', () => {
 
         const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
         await expect(archiveChat(store, ui(), chat, false)).resolves.toBe(true);
+        await archived(chat.id, true);
+        expect(openConfirmModal).not.toHaveBeenCalled();
+    });
+
+    it('archives immediately without a modal when the daemon reports eligible false or legacy response', async () => {
+        store.dispose();
+        const data = withFixtureWorkspace(createFixtureData());
+        const transport = new FixtureTransport({ data });
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        vi.spyOn(transport, 'getChatWorkspaceRemoval').mockResolvedValueOnce({
+            removable: false,
+            eligible: false,
+            blockedReason: 'Git does not list it as a worktree of the folder',
+        });
+        await expect(archiveChat(store, ui(), chat, false)).resolves.toBe(true);
+        await archived(chat.id, true);
+        expect(openConfirmModal).not.toHaveBeenCalled();
+
+        await unarchiveChat(store, chat);
+        await archived(chat.id, false);
+        vi.spyOn(transport, 'getChatWorkspaceRemoval').mockResolvedValueOnce({ removable: false });
+        await expect(archiveChat(store, ui(), project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!, false)).resolves.toBe(
+            true
+        );
         await archived(chat.id, true);
         expect(openConfirmModal).not.toHaveBeenCalled();
     });

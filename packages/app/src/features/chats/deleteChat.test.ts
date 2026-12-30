@@ -131,8 +131,8 @@ describe('deleteChat', () => {
         vi.spyOn(transport, 'getChatWorkspaceRemoval').mockResolvedValue(safeAnswer());
 
         deleteChat(store, workspaceChat, false, 0);
-        expect(openConfirmModal).toHaveBeenCalledTimes(1);
         await show();
+        expect(openConfirmModal).toHaveBeenCalledTimes(1);
 
         expect(container.textContent).toContain(COMBINED_LABEL);
         expect(switchByLabel(COMBINED_LABEL)!.checked).toBe(true);
@@ -143,6 +143,15 @@ describe('deleteChat', () => {
             removeWorkspace: true,
             workspaceRemoval: { deleteBranch: true },
         });
+    });
+
+    it('deletes an unused chat at once without a dialog when the daemon reports eligible false', async () => {
+        const command = deletes();
+        vi.spyOn(transport, 'getChatWorkspaceRemoval').mockResolvedValue({ removable: false, eligible: false });
+
+        deleteChat(store, workspaceChat, false, 0);
+        await vi.waitFor(() => expect(command).toHaveBeenCalledWith({ type: 'chat.delete', chatId: workspaceChat.id }));
+        expect(openConfirmModal).not.toHaveBeenCalled();
     });
 
     it('opens the merge picker from the delete confirmation and keeps the chat and its worktree', async () => {

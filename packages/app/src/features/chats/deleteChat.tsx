@@ -4,15 +4,20 @@ import * as m from '@clowdy/i18n/messages';
 
 import { displayError } from '../../shared/i18nDaemon';
 import {
+    applyInitialRemoval,
     ChatWorktreeRemovalMessage,
     createRemovalChoice,
+    type InitialWorkspaceRemoval,
+    inspectChatWorkspaceRemoval,
     isLastActiveChatInManagedWorktree,
     refreshAfterChatWorkspaceRemoval,
 } from './chatWorkspaceRemoval';
 import { perform } from './commands';
 
-import type { Chat } from '@clowdy/protocol';
+import type { Chat, ChatId } from '@clowdy/protocol';
 import type { ProjectState, RootStore } from '../../stores';
+
+const pendingUnusedDeletes = new Set<ChatId>();
 
 export function deleteMessage(threadCount: number): string | undefined {
     if (threadCount === 0) return undefined;
@@ -20,25 +25,15 @@ export function deleteMessage(threadCount: number): string | undefined {
     return m.desktop_settings_chat_delete_threads({ count: threadCount });
 }
 
-/**
- * Deletes a chat. One that never ran anything and has no ready Clowdy worktree to clean up goes at once; one with a conversation, threads, or the last active
- * link to a ready Clowdy worktree asks first. The modal adapts to the daemon's inspection: one combined ON toggle when safe, two OFF toggles with warning Alerts
- * when obstacles exist, or a locked switch with a tooltip when blocked.
- */
-export function deleteChat(
+function openDeleteModal(
     root: RootStore,
     chat: Chat,
-    hasRuns: boolean,
-    threadCount = 0,
-    project?: ProjectState
+    threadCount: number,
+    project?: ProjectState,
+    initial?: InitialWorkspaceRemoval
 ): void {
-    if (!hasRuns && threadCount === 0 && !isLastActiveChatInManagedWorktree(root, chat, project)) {
-        void perform(root, { type: 'chat.delete', chatId: chat.id });
-
-        return;
-    }
-
     const choice = createRemovalChoice();
+    if (initial) applyInitialRemoval(choice, initial);
 
     openConfirmModal(
         {
@@ -50,6 +45,7 @@ export function deleteChat(
                     text={deleteMessage(threadCount)}
                     choice={choice}
                     project={project}
+                    initial={initial}
                 />
             ),
             confirmLabel: m.desktop_conversation_delete_chat(),
@@ -77,4 +73,44 @@ export function deleteChat(
         },
         { width: 440 }
     );
+}
+
+/**
+ * Deletes a chat. One that never ran anything and has no eligible Clowdy worktree to clean up goes at once; one with a conversation, threads, or the last active
+ * link to an eligible Clowdy worktree asks first. The modal adapts to the daemon's inspection: one combined ON toggle when safe, two OFF toggles with warning Alerts
+ * when obstacles exist, or a locked switch with a tooltip when blocked.
+ */
+export function deleteChat(
+    root: RootStore,
+    chat: Chat,
+    hasRuns: boolean,
+    threadCount = 0,
+    project?: ProjectState
+): void {
+    if (!hasRuns && threadCount === 0) {
+        if (!isLastActiveChatInManagedWorktree(root, chat, project)) {
+            void perform(root, { type: 'chat.delete', chatId: chat.id });
+            return;
+        }
+
+        if (pendingUnusedDeletes.has(chat.id)) return;
+        pendingUnusedDeletes.add(chat.id);
+
+        void inspectChatWorkspaceRemoval(root, chat)
+            .then(initial => {
+                const offerModal = initial.inspection.kind === 'error' || Boolean(initial.inspection.answer.eligible);
+                if (!offerModal) {
+                    void perform(root, { type: 'chat.delete', chatId: chat.id });
+                    return;
+                }
+                openDeleteModal(root, chat, threadCount, project, initial);
+            })
+            .finally(() => {
+                pendingUnusedDeletes.delete(chat.id);
+            });
+
+        return;
+    }
+
+    openDeleteModal(root, chat, threadCount, project);
 }

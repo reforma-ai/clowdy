@@ -78,6 +78,53 @@ type InspectionState =
     | { kind: 'error'; reason: string }
     | { kind: 'ready'; answer: ChatWorkspaceRemoval; legacy: boolean };
 
+export interface InitialWorkspaceRemoval {
+    inspection: Extract<InspectionState, { kind: 'ready' | 'error' }>;
+    autoSync: boolean;
+}
+
+/** Reads the daemon's worktree inspection and Source Control Sync preference together before opening a modal. */
+export async function inspectChatWorkspaceRemoval(
+    root: RootStore,
+    chat: Pick<Chat, 'id' | 'projectId'>
+): Promise<InitialWorkspaceRemoval> {
+    const transport = root.transportFor({ projectId: chat.projectId, chatId: chat.id });
+    const sync = gitAutoSyncOf(transport, root.sessionForTransport(transport));
+    const [autoSync, inspection] = await Promise.all([
+        sync.known().catch(() => false),
+        transport.getChatWorkspaceRemoval(chat.id).then(
+            raw => {
+                const legacy = raw.eligible === undefined;
+                const answer: ChatWorkspaceRemoval = legacy
+                    ? { ...raw, eligible: raw.removable, safe: raw.removable }
+                    : raw;
+                return { kind: 'ready' as const, answer, legacy };
+            },
+            error => {
+                const reason =
+                    error instanceof Error && error.message
+                        ? displayError({ code: 'unavailable', message: error.message })
+                        : errorMessage(error, m.desktop_settings_chat_worktree_check_failed());
+                return { kind: 'error' as const, reason };
+            }
+        ),
+    ]);
+
+    return { inspection, autoSync };
+}
+
+/** Seeds a removal choice from an already-completed inspection so Confirm is accurate even before the modal effect runs. */
+export function applyInitialRemoval(choice: ChatWorkspaceRemovalChoice, initial: InitialWorkspaceRemoval): void {
+    if (initial.inspection.kind !== 'ready') {
+        writeChoice(choice, undefined, false, false, false, initial.autoSync);
+        return;
+    }
+
+    const { answer, legacy } = initial.inspection;
+    const defaultOn = Boolean(answer.eligible && !answer.blockedReason && answer.safe);
+    writeChoice(choice, answer, legacy, defaultOn, defaultOn && Boolean(answer.branch), initial.autoSync);
+}
+
 function baseDisplayName(base: string): string {
     return base.startsWith('origin/') ? base.slice('origin/'.length) : base;
 }
@@ -182,6 +229,8 @@ export interface ChatWorktreeRemovalMessageProps {
     text?: string;
     choice: ChatWorkspaceRemovalChoice;
     project?: ProjectState;
+    /** Pre-fetched inspection from the caller (used by Archive and unused-chat Delete so the modal never opens empty). */
+    initial?: InitialWorkspaceRemoval;
 }
 
 const WorktreeMergeOffer = observer(function WorktreeMergeOffer({
@@ -242,20 +291,31 @@ const WorktreeMergeOffer = observer(function WorktreeMergeOffer({
  * - Obstacles (dirty, unmerged/unpushed, open PR, base branch, stranded HEAD): two switches, OFF by default, with dynamic warning Alerts.
  * - Blocked (or failed check): locked full-opacity Switch with handle lock icon and hover tooltip.
  */
-export function ChatWorktreeRemovalMessage({ root, chat, text, choice, project }: ChatWorktreeRemovalMessageProps) {
-    const asked = isLastActiveChatInManagedWorktree(root, chat, project);
+export function ChatWorktreeRemovalMessage({
+    root,
+    chat,
+    text,
+    choice,
+    project,
+    initial,
+}: ChatWorktreeRemovalMessageProps) {
+    const asked = initial !== undefined || isLastActiveChatInManagedWorktree(root, chat, project);
+    const initialAnswer = initial?.inspection.kind === 'ready' ? initial.inspection.answer : undefined;
+    const initialLegacy = initial?.inspection.kind === 'ready' ? initial.inspection.legacy : false;
+    const initialDefaultOn = Boolean(initialAnswer?.eligible && !initialAnswer.blockedReason && initialAnswer.safe);
+
     const [inspection, setInspection] = useState<InspectionState>(() =>
-        asked ? { kind: 'loading' } : { kind: 'idle' }
+        initial ? initial.inspection : asked ? { kind: 'loading' } : { kind: 'idle' }
     );
-    const [autoSync, setAutoSync] = useState(false);
-    const [removeWorktree, setRemoveWorktree] = useState(false);
-    const [deleteBranch, setDeleteBranch] = useState(false);
+    const [autoSync, setAutoSync] = useState(() => initial?.autoSync ?? false);
+    const [removeWorktree, setRemoveWorktree] = useState(initialDefaultOn);
+    const [deleteBranch, setDeleteBranch] = useState(() => initialDefaultOn && Boolean(initialAnswer?.branch));
     const latest = useRef({
-        answer: undefined as ChatWorkspaceRemoval | undefined,
-        legacy: false,
-        removeWorktree: false,
-        deleteBranch: false,
-        autoSync: false,
+        answer: initialAnswer,
+        legacy: initialLegacy,
+        removeWorktree: initialDefaultOn,
+        deleteBranch: initialDefaultOn && Boolean(initialAnswer?.branch),
+        autoSync: initial?.autoSync ?? false,
     });
 
     const syncFromLatest = () => {
@@ -279,6 +339,11 @@ export function ChatWorktreeRemovalMessage({ root, chat, text, choice, project }
     };
 
     useEffect(() => {
+        if (initial) {
+            syncFromLatest();
+            return undefined;
+        }
+
         if (!asked) {
             latest.current = {
                 answer: undefined,
@@ -354,7 +419,7 @@ export function ChatWorktreeRemovalMessage({ root, chat, text, choice, project }
         return () => {
             current = false;
         };
-    }, [root, chat.id, chat.projectId, asked, choice]);
+    }, [root, chat.id, chat.projectId, asked, choice, initial]);
 
     const lockedLabel = (branch?: string) =>
         branch ? m.desktop_settings_chat_delete_worktree() : m.desktop_settings_chat_delete_worktree_only();

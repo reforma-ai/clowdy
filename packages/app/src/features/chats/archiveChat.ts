@@ -9,7 +9,9 @@ import { displayError } from '../../shared/i18nDaemon';
 import { ancestorChats, ancestorRuns, chatOfRun, visibleChats } from '../agents/agentTree';
 import { recordUndo, showUndone } from '../tasks/taskUndo';
 import {
+    applyInitialRemoval,
     createRemovalChoice,
+    inspectChatWorkspaceRemoval,
     isLastActiveChatInManagedWorktree,
     refreshAfterChatWorkspaceRemoval,
     renderChatWorktreeRemovalMessage,
@@ -149,10 +151,21 @@ export async function archiveChat(
     const project = projectState ?? root.projectState(chat.projectId);
 
     if (chat.archivedAt === undefined && isLastActiveChatInManagedWorktree(root, chat, project)) {
+        const initial = await inspectChatWorkspaceRemoval(root, chat);
+        // Only prompt when the daemon actually has a worktree removal control to show (and supports rev 7 archive removal).
+        const offerModal =
+            initial.inspection.kind === 'error' ||
+            (!initial.inspection.legacy && Boolean(initial.inspection.answer.eligible));
+
+        if (!offerModal) {
+            return archiveChatDirect(root, ui, chat, isOpen, navigationVersion, { project });
+        }
+
         const threadCount = project
             ? project.threadsBelow(chat.id).filter(item => item.archivedAt === undefined).length
             : 0;
         const choice = createRemovalChoice();
+        applyInitialRemoval(choice, initial);
 
         return new Promise<boolean>(resolve => {
             let settled = false;
@@ -171,6 +184,7 @@ export async function archiveChat(
                         text: archiveMessage(threadCount),
                         choice,
                         project,
+                        initial,
                     }),
                     confirmLabel: m.desktop_settings_chat_archive_action(),
                     errorIn: 'dialog',
