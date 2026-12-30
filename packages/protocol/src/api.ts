@@ -271,6 +271,7 @@ export const ROUTES = {
     backendWorker: '/v1/backend-worker',
     backendWorkerSpaceFoldersDiscover: '/v1/backend-worker/space-folders/discover',
     backendWorkerSpaceFoldersAttach: '/v1/backend-worker/space-folders/attach',
+    backendWorkerSpaceFolderReset: '/v1/backend-worker/space-folders/reset',
     backendWorkerSpaceFoldersPlace: '/v1/backend-worker/space-folders/place',
     backendWorkerPair: '/v1/backend-worker/pair',
     backendWorkerMembership: (backendId: string) => `/v1/backend-worker/memberships/${encodeURIComponent(backendId)}`,

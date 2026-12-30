@@ -2,6 +2,7 @@ import {
     workerSpaceFolderAttachSchema,
     workerSpaceFolderDiscoverySchema,
     workerSpaceFolderPlaceSchema,
+    workerSpaceFolderResetSchema,
 } from '@clowdy/protocol';
 import { z } from 'zod';
 
@@ -101,6 +102,19 @@ export function backendWorkerRoutes(context: RouteContext): Route[] {
                 if (folders instanceof Response) return folders;
                 const result = await folders.attach(input, request.signal);
                 return Response.json(result, { headers: { 'cache-control': 'no-store' } });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/backend-worker\/space-folders\/reset$/,
+            handle: async request => {
+                requireOwner(request);
+                const input = await readJson(request, workerSpaceFolderResetSchema);
+                const folders = spaceFolders(request, input);
+                if (folders instanceof Response) return folders;
+                return Response.json(await folders.reset(input, request.signal), {
+                    headers: { 'cache-control': 'no-store' },
+                });
             },
         },
         {

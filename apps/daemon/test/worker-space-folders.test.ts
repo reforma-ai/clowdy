@@ -526,6 +526,70 @@ test('placing links the checkout that is on the disk and makes an empty folder f
     expect(await f.place()).toEqual(result);
 });
 
+test('reset pins the default instead of rediscovering the old checkout after restart', async () => {
+    const f = await placeFixture();
+    const projectId = (await f.place([f.cloud])).projectId!;
+    const project = () => requireProject(f.h.daemon.services.store, projectId);
+    const folder = project().folders[0]!;
+    const request = { ...input, spaceName: 'Cloud', folders: [{ ...f.cloud, previousPath: folder.path }] } as const;
+    const reset = (previousPath: string) =>
+        f.folders.reset({ ...request, folders: [{ ...request.folders[0], previousPath }] });
+
+    const path = join(f.spaceDirectory, 'repo');
+    expect(await reset(f.repo)).toEqual({ projectId, path });
+    await expect(reset(f.repo)).rejects.toMatchObject({ code: 'conflict' });
+    expect(await reset(path)).toEqual({ projectId, path });
+    f.restart();
+    expect(await f.place([f.cloud])).toEqual({ projectId, folders: [{ folderId: 'cloud', path }] });
+    expect(project().folders[0]).toMatchObject({ id: folder.id, path });
+    expect(readdirSync(path)).toEqual([]);
+    expect(folderSetupState(f.worker.folderLinks('backend', 'space')[0], path, false)).toEqual({
+        cloneUrl: source.url,
+    });
+    expect(git(f.repo, 'remote', 'get-url', 'origin').trim()).toBe('git@example.test:team/repo.git');
+});
+
+test.each([false, true])(
+    'reset reuses a compatible default checkout and skips unrelated files (%s)',
+    async compatible => {
+        const f = await placeFixture();
+        const projectId = (await f.place([f.cloud, f.notes])).projectId!;
+        const preferred = join(f.spaceDirectory, 'repo');
+        if (compatible) {
+            const repo = makeRepo(f.spaceDirectory, 'repo');
+            git(repo, 'remote', 'add', 'origin', source.url);
+        } else {
+            mkdirSync(preferred);
+            writeFileSync(join(preferred, 'keep.txt'), 'keep');
+        }
+        const reset = await f.folders.reset({
+            ...input,
+            spaceName: 'Cloud',
+            folders: [{ ...f.cloud, previousPath: f.repo }],
+        });
+
+        expect(reset).toEqual({ projectId, path: compatible ? preferred : join(f.spaceDirectory, 'repo-2') });
+        expect(existsSync(join(preferred, compatible ? '.git' : 'keep.txt'))).toBe(true);
+        expect(existsSync(join(f.repo, '.git'))).toBe(true);
+        expect(f.paths()).toContain(join(f.spaceDirectory, 'Notes'));
+    }
+);
+
+test('reset refuses while a clone is targeting the parent of the default location', async () => {
+    const f = await placeFixture();
+    await f.place([f.cloud]);
+    Object.defineProperty(f.h.daemon.services.gitClone, 'activePaths', { value: [f.spaceDirectory] });
+
+    await expect(
+        f.folders.reset({
+            ...input,
+            spaceName: 'Cloud',
+            folders: [{ ...f.cloud, previousPath: f.repo }],
+        })
+    ).rejects.toMatchObject({ code: 'conflict' });
+    expect(f.paths()).toEqual([f.repo]);
+});
+
 test('two Spaces can both place infra even when their names collide', async () => {
     const f = await placeFixture();
     const infra = { id: 'infra', name: 'infra', git: null };
@@ -942,6 +1006,22 @@ async function runFixture() {
     };
     return { ...f, managed, run, fakeRemote, hasManagedClone: () => existsSync(join(managed, 'folders')) };
 }
+
+test('a run clones into the reset location instead of using the former checkout', async () => {
+    const f = await runFixture();
+    await f.place([f.cloud]);
+    const { path } = await f.folders.reset({
+        ...input,
+        spaceName: 'Cloud',
+        folders: [{ ...f.cloud, previousPath: f.repo }],
+    });
+    f.fakeRemote();
+    await f.run([f.cloud]);
+
+    expect(f.paths()).toEqual([join(f.spaceDirectory, 'repo')]);
+    expect(existsSync(join(path, '.git'))).toBe(true);
+    expect(existsSync(join(f.repo, '.git'))).toBe(true);
+});
 
 test('a run from another device works in the checkout that is on the disk', async () => {
     const f = await runFixture();

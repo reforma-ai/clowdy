@@ -6,6 +6,7 @@ import {
     workerSpaceFolderAttachSchema,
     workerSpaceFolderDiscoverySchema,
     workerSpaceFolderPlaceSchema,
+    workerSpaceFolderResetSchema,
 } from './backendWorker';
 import { isNewChatDraftKey } from './browserAnnotations';
 import { BROWSER_TUNNEL_OPERATION, BROWSER_TUNNEL_PATH } from './browserTunnel';
@@ -539,6 +540,13 @@ const OPERATION_SPECS = [
         path: '/v1/backend-worker/space-folders/place',
         ownerOnly: true,
         bodySchema: workerSpaceFolderPlaceSchema,
+    }),
+    defineOp({
+        operation: 'space-folder-reset',
+        method: 'POST',
+        path: '/v1/backend-worker/space-folders/reset',
+        ownerOnly: true,
+        bodySchema: workerSpaceFolderResetSchema,
     }),
     defineOp({
         operation: 'path-resolve',
@@ -1590,7 +1598,8 @@ export function isBackendWorkspaceSpaceFolderOperation(operation: BackendWorkspa
     return (
         operation === 'space-folders-discover' ||
         operation === 'space-folders-attach' ||
-        operation === 'space-folders-place'
+        operation === 'space-folders-place' ||
+        operation === 'space-folder-reset'
     );
 }
 

@@ -10,7 +10,7 @@ import { repositoryName } from '../../git/clone';
 import { switchOrigin } from '../../git/origin';
 import { isRemoteGitUrl } from '../../workspace-provisioning/gitRemote';
 import { isEmptyFolder, realPath, removeUnusedFolder } from './folderSetup';
-import { spaceProjectsDirectory } from './spaceDirectory';
+import { registeredFolderRoots, spaceProjectsDirectory } from './spaceDirectory';
 import { materializeSpaceProject, withSpaceProvisionLock } from './spaceEnsure';
 
 import type {
@@ -22,6 +22,8 @@ import type {
     WorkerSpaceFolderPlace,
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
+    WorkerSpaceFolderResetRequest,
+    WorkerSpaceFolderResetResult,
 } from '@clowdy/protocol';
 import type { Services } from '../../commands';
 import type { SpaceFolderLink, WorkerStore } from './store';
@@ -266,13 +268,73 @@ export class WorkerSpaceFolders {
         );
     }
 
+    /** An explicit choice of the default path, so later discovery cannot substitute a different checkout. */
+    async reset(input: WorkerSpaceFolderResetRequest, signal?: AbortSignal): Promise<WorkerSpaceFolderResetResult> {
+        this.validate(input);
+        const {
+            backendId,
+            spaceId,
+            folders: [folder],
+        } = input;
+        const { machineId } = this.membership(backendId);
+        if (!folder.git) throw invalid('Only a repository can be reset to its default folder');
+        const git = folder.git;
+        return withSpaceProvisionLock(backendId, machineId, spaceId, async () => {
+            signal?.throwIfAborted();
+            this.membership(backendId, machineId);
+            const projectId = this.worker.projectOf(backendId, spaceId);
+            const project = projectId && getProject(this.services.store.db, projectId);
+            const from = canonicalMissingAware(folder.previousPath);
+            const links = this.worker.folderLinks(backendId, spaceId);
+            if (
+                !project ||
+                !project.folders.some(({ path }) => path === folder.previousPath) ||
+                (await this.match(input, links, project)).get(folder.id) !== from
+            )
+                throw conflict('The folder binding changed; reopen the Space folders and try again');
+            if (this.isCloning(from)) throw conflict('A repository is being cloned into this folder');
+
+            const parent = spaceProjectsDirectory(this.services, this.worker, input);
+            const name = folderNameFor(folder);
+            const currentName = basename(from);
+            const atDefault =
+                dirname(from) === parent &&
+                (currentName === name ||
+                    (currentName.startsWith(`${name}-`) && /^\d+$/.test(currentName.slice(name.length + 1))));
+            const identities = formerRepositories(git);
+            identities.add(repositoryIdentity(git.url)!);
+            const path = atDefault
+                ? from
+                : await this.freePath(
+                      parent,
+                      folder,
+                      new Set(registeredFolderRoots(this.services, this.worker)),
+                      async candidate => {
+                          const identity = (await repository(candidate))?.identity;
+                          return identity !== undefined && identities.has(identity);
+                      }
+                  );
+            const attached = await this.connect(
+                { ...input, folders: [{ ...folder, path, create: true }], reset: true },
+                machineId,
+                signal
+            );
+            return { ...attached, path: canonicalMissingAware(path) };
+        });
+    }
+
+    private isCloning(path: string): boolean {
+        return this.services.gitClone.activePaths.some(active => within(active, path) || within(path, active));
+    }
+
     /**
      * The folder a path chosen for a Space folder stands for. With `create` it may have no files yet: a missing or empty one is taken as it is, and one with other files gets a
      * folder of the repository in it, as a clone does.
      */
     private async destination(
         folder: WorkerSpaceFolderAttachRequest['folders'][number],
-        savedDirectory: string | undefined
+        savedDirectory: string | undefined,
+        exact = false
     ): Promise<string> {
         const wanted = folder.git && repositoryIdentity(folder.git.url);
         // A clone of a former address is of this folder as well: placing switches it.
@@ -289,8 +351,10 @@ export class WorkerSpaceFolders {
             if (!folder.create) throw invalid('Choose an existing absolute folder path');
             return makeFolder(folder.path);
         }
+        if (exact && path !== folder.path) throw conflict('The default path changed; try again');
         // Exact saved bindings may be non-Git directories. New Git bindings must match the cloud identity.
         if (savedDirectory === path || (await holds(path))) return path;
+        if (exact) throw conflict('The default path changed; try again');
 
         const inside = join(path, folderNameFor(folder));
         const existing = await directory(inside);
@@ -303,6 +367,7 @@ export class WorkerSpaceFolders {
     private async connect(
         input: Omit<WorkerSpaceFolderAttachRequest, 'folders'> & {
             folders: (WorkerSpaceFolderAttachRequest['folders'][number] & Partial<Pick<SpaceFolderLink, 'origin'>>)[];
+            reset?: true;
         },
         machineId: string,
         signal?: AbortSignal
@@ -325,7 +390,12 @@ export class WorkerSpaceFolders {
         const selected = [];
         for (const folder of input.folders) {
             const previous = saved.get(folder.id);
-            const path = await this.destination(folder, previous?.directory);
+            if (
+                input.reset &&
+                (this.isCloning(folder.path) || (folder.previousPath && this.isCloning(folder.previousPath)))
+            )
+                throw conflict('A repository is being cloned into this folder');
+            const path = await this.destination(folder, previous?.directory, input.reset);
             if (roots.has(path) || claimedByAnother(path, folder.id)) {
                 throw conflict('The selected path is already bound to another Space folder');
             }
@@ -388,7 +458,8 @@ export class WorkerSpaceFolders {
         for (const { folderId, rootPath, origin, gitUrl } of selected) {
             this.worker.mapFolder(input.backendId, input.spaceId, folderId, rootPath, { origin, gitUrl });
             const previous = saved.get(folderId);
-            if (previous?.origin === 'placed' && previous.root !== rootPath) removeUnusedFolder(previous.root);
+            if (!input.reset && previous?.origin === 'placed' && previous.root !== rootPath)
+                removeUnusedFolder(previous.root);
         }
         return { projectId: project.id };
     }
@@ -406,15 +477,15 @@ export class WorkerSpaceFolders {
         const { backendId, spaceId } = input;
         // First, so a clone of a former address counts as the folder's own below.
         const { switched, failed } = await this.switchOrigins(input, machineId, isPartial, signal);
-        const isCloning = (path: string) =>
-            this.services.gitClone.activePaths.some(active => within(active, path) || within(path, active));
         /** The folders that can still turn out to be on the disk: the ones with no place, and empty ones made for them before. */
         const open = (links: readonly SpaceFolderLink[]) =>
             input.folders.filter(folder => {
                 const link = links.find(item => item.folderId === folder.id);
                 return (
                     !link ||
-                    (link.origin === 'placed' && !isCloning(link.rootPath) && isEmptyFolder(link.rootPath) === true)
+                    (link.origin === 'placed' &&
+                        !this.isCloning(link.rootPath) &&
+                        isEmptyFolder(link.rootPath) === true)
                 );
             });
         const answers = walked.get(this.worker) ?? new Map<string, readonly string[]>();
@@ -509,8 +580,7 @@ export class WorkerSpaceFolders {
                             path: await this.freePath(
                                 (spaceDirectory ??= spaceProjectsDirectory(this.services, this.worker, input)),
                                 folder,
-                                taken,
-                                isCloning
+                                taken
                             ),
                             origin: 'placed' as const,
                             create: true as const,
@@ -714,16 +784,23 @@ export class WorkerSpaceFolders {
         spaceDirectory: string,
         folder: WorkerSpaceFolderPlaceRequest['folders'][number],
         taken: ReadonlySet<string>,
-        isCloning: (path: string) => boolean
+        acceptsCheckout?: (path: string) => Promise<boolean>
     ): Promise<string> {
         const name = folderNameFor(folder);
         for (let count = 1; ; count++) {
+            if (this.services.gitClone.activePaths.some(active => within(spaceDirectory, active)))
+                throw conflict('A repository is being cloned into the Space directory');
             const path = join(spaceDirectory, count === 1 ? name : `${name}-${count}`);
+            if (taken.has(path) || this.isCloning(path)) continue;
             const isFree = await lstat(path).then(
-                info => info.isDirectory() && isEmptyFolder(path) === true,
-                () => true
+                async info =>
+                    info.isDirectory() && (isEmptyFolder(path) === true || (await acceptsCheckout?.(path)) === true),
+                error => {
+                    if (error.code === 'ENOENT') return true;
+                    throw invalid(`Couldn't read ${path}`);
+                }
             );
-            if (isFree && !taken.has(path) && !isCloning(path)) return path;
+            if (isFree && !this.isCloning(path)) return path;
         }
     }
 }

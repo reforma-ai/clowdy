@@ -112,6 +112,19 @@ export interface WorkerSpaceFolderAttachResult {
     projectId: string;
 }
 
+export const workerSpaceFolderResetSchema = z.strictObject({
+    ...spaceFolderScope,
+    spaceName: z.string().trim().min(1).max(200),
+    folders: z.tuple([movedSpaceFolder.extend({ previousPath: z.string().min(1).max(4096) })]),
+});
+
+/** Pins one attached folder to this device's default. The previous checkout stays on disk. */
+export type WorkerSpaceFolderResetRequest = z.infer<typeof workerSpaceFolderResetSchema>;
+
+export interface WorkerSpaceFolderResetResult extends WorkerSpaceFolderAttachResult {
+    path: string;
+}
+
 export const workerSpaceFolderPlaceSchema = z.strictObject({
     ...spaceFolderScope,
     spaceName: z.string().trim().min(1).max(200),
