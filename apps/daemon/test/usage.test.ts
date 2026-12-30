@@ -36,12 +36,10 @@ async function start(...args: Parameters<typeof startHarness>): Promise<Harness>
 }
 
 const NOW = Date.parse('2026-12-30T12:00:00Z');
-const NEW_YORK = 'America/New_York';
 
-const ALL = { timeZone: 'UTC' };
 const at = (text: string) => Date.parse(text);
 
-test('sums by day, model and Space, and keeps what was removed since', async () => {
+test('counts by day, model and Space, and keeps what was removed since', async () => {
     const h = await start();
     const { db } = h.store;
     const project = h.openRepo();
@@ -61,60 +59,26 @@ test('sums by day, model and Space, and keeps what was removed since', async () 
     recordUsage(db, { projectId: project.id, at: noon, chats: 1, messages: 1, worktrees: 1, runs: 1 });
     recordUsage(db, { projectId: 'prj_gone', at: noon, chats: 1, threads: 1 });
 
-    const usage = usageStatistics(db, ALL, NOW);
-
-    expect(usage.days).toMatchObject([
-        { date: '2026-12-28', inputTokens: 100, cacheReadTokens: 90, costUsd: 0.5, chats: 0 },
-        {
-            date: '2026-12-29',
-            inputTokens: 207,
-            outputTokens: 10,
-            chats: 2,
-            threads: 1,
-            messages: 1,
-            runs: 1,
-            worktrees: 1,
-        },
-    ]);
-    expect(usage.months).toEqual([]);
-    expect(usage.models).toHaveLength(2);
-    expect(usage.models).toContainEqual({
-        engine: 'claude',
-        model: 'opus',
-        inputTokens: 300,
-        cacheInputTokens: 100,
-        cacheReadTokens: 90,
-        outputTokens: 10,
-        costUsd: 1.5,
+    expect(usageStatistics(db)).toEqual({
+        sourceId: expect.any(String),
+        startedAt: expect.any(Number),
+        counts: expect.arrayContaining([
+            {
+                ...spent,
+                period: '2026-12-28',
+                inputTokens: 100,
+                cacheInputTokens: 100,
+                cacheReadTokens: 90,
+                costUsd: 0.5,
+            },
+            { ...spent, period: '2026-12-29', inputTokens: 200, outputTokens: 10, costUsd: 1 },
+            { projectId: project.id, period: '2026-12-29', engine: 'codex', inputTokens: 7 },
+            { projectId: project.id, period: '2026-12-29', chats: 1, messages: 1, worktrees: 1, runs: 1 },
+            { projectId: 'prj_gone', period: '2026-12-29', chats: 1, threads: 1 },
+        ]),
+        spaceNames: { [project.id]: 'repo' },
     });
-    expect(usage.models).toContainEqual(expect.objectContaining({ engine: 'codex', inputTokens: 7, costUsd: 0 }));
-    expect(usage.spaces.find(({ projectId }) => projectId === project.id)).toMatchObject({
-        name: 'repo',
-        inputTokens: 307,
-        chats: 1,
-    });
-    const gone = usage.spaces.find(({ projectId }) => projectId === 'prj_gone')!;
-    expect(gone).toMatchObject({ chats: 1, threads: 1 });
-    expect(gone.name).toBeUndefined();
-});
-
-test('counts the last days of the reader, and a day the reader has not reached as today', async () => {
-    const h = await start();
-    const send = (time: string) => recordUsage(h.store.db, { projectId: 'prj', at: at(time), messages: 1 });
-    send('2026-12-28T12:00:00Z');
-    send('2026-12-29T12:00:00Z');
-    send('2026-12-30T02:00:00Z');
-
-    // 21:00 on the 29th in New York, while the device is in the 30th.
-    const now = at('2026-12-30T02:00:00Z');
-    const days = (count: number, timeZone: string) =>
-        usageStatistics(h.store.db, { days: count, timeZone }, now).days.map(({ date, messages }) => [date, messages]);
-
-    expect(days(2, 'UTC')).toEqual([
-        ['2026-12-29', 1],
-        ['2026-12-30', 1],
-    ]);
-    expect(days(1, NEW_YORK)).toEqual([['2026-12-29', 2]]);
+    expect(usageStatistics(db).counts).toHaveLength(5);
 });
 
 test('keeps three full months by day and folds the older ones, late counts included', async () => {
@@ -134,10 +98,6 @@ test('keeps three full months by day and folds the older ones, late counts inclu
         ['2026-09-01', 1, 0.5],
         ['2026-12-30', 1, 0.5],
     ]);
-    const year = usageStatistics(db, { days: 333, timeZone: 'UTC' }, NOW);
-    expect(year.months.map(({ month }) => month)).toEqual(['2026-08']);
-    expect(year.days.map(({ date }) => date)).toEqual(['2026-09-01', '2026-12-30']);
-    expect(year.spaces).toMatchObject([{ messages: 5 }]);
 });
 
 test('counts real work once and keeps it after the chat is deleted and the daemon restarted', async () => {
@@ -221,36 +181,28 @@ test('an upgrade folds the journal of events and drops it', () => {
 
     const db = openDatabase(path, MIGRATIONS);
     try {
-        const usage = usageStatistics(db, ALL, NOW);
-        expect(usage).toMatchObject({ sourceId: expect.stringMatching(/^[0-9a-f]{32}$/), startedAt: noon });
-        expect(usage.days).toEqual([
-            {
-                date: '2026-12-29',
-                inputTokens: 15,
-                cacheInputTokens: 0,
-                cacheReadTokens: 0,
-                outputTokens: 2,
-                costUsd: 0.25,
-                chats: 2,
-                threads: 1,
-                messages: 1,
-                runs: 1,
-                worktrees: 1,
-            },
+        const { counts, ...source } = usageStatistics(db);
+        expect(source).toMatchObject({ sourceId: expect.stringMatching(/^[0-9a-f]{32}$/), startedAt: noon });
+        const spent = { period: '2026-12-29', projectId: 'prj' };
+        expect(counts).toEqual([
+            { ...spent, chats: 2, threads: 1, messages: 1, runs: 1, worktrees: 1 },
+            { ...spent, engine: 'claude', model: 'opus', inputTokens: 15, outputTokens: 2, costUsd: 0.25 },
         ]);
-        expect(usage.models).toMatchObject([{ engine: 'claude', model: 'opus', inputTokens: 15 }]);
         expect(db.query("SELECT name FROM sqlite_schema WHERE name LIKE 'activity_%'").all()).toEqual([]);
     } finally {
         db.close();
     }
 });
 
-test('answers over HTTP and refuses a period or a time zone it does not know', async () => {
+test('answers over HTTP', async () => {
     const h = await start();
-    const ok = await h.fetch('/v1/usage?days=7&timeZone=America%2FNew_York');
+    const response = await h.fetch('/v1/usage/counts');
 
-    expect(ok.status).toBe(200);
-    expect((await ok.json()) as UsageStatistics).toMatchObject({ startedAt: expect.any(Number), days: [], models: [] });
-    for (const query of ['days=0&timeZone=UTC', 'days=x&timeZone=UTC', 'days=7', 'timeZone=Mars%2FBase'])
-        expect((await h.fetch(`/v1/usage?${query}`)).status, query).toBe(400);
+    expect(response.status).toBe(200);
+    expect((await response.json()) as UsageStatistics).toEqual({
+        sourceId: expect.any(String),
+        startedAt: expect.any(Number),
+        counts: [],
+        spaceNames: {},
+    });
 });

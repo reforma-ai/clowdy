@@ -29,6 +29,7 @@
     border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
     touch-action: pan-y;
+    cursor: pointer;
 }
 
 .plot:focus-visible {
@@ -67,6 +68,11 @@
     min-height: 2px;
     border-radius: var(--radius-xs) var(--radius-xs) 0 0;
     background-color: var(--color-contrast);
+    transition: opacity var(--transition-duration-fast);
+}
+
+.bars[data-picked] .band:not([data-picked]) .bar {
+    opacity: 0.25;
 }
 
 .bar[data-empty] {

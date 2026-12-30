@@ -1,11 +1,11 @@
 import { useEffect, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { useProjectState, useRootStore } from '../../stores';
+import { useRootStore } from '../../stores';
 import { rootChatIdOf } from '../changes/chatPullRequests';
 import { rememberCiRuns, rememberedCiRuns } from './ciRunMemory';
 
-import type { ChatCiRun, ChatId } from '@clowdy/protocol';
+import type { ChatCiRun, ChatId, ProjectId } from '@clowdy/protocol';
 
 const NONE: readonly ChatCiRun[] = [];
 
@@ -13,13 +13,13 @@ const NONE: readonly ChatCiRun[] = [];
  * The CI the chat follows, read again when the daemon says it changed and when the device of the chat is back. A failed read keeps the last one, and a device whose daemon does not follow CI
  * has none.
  */
-export function useCiRuns(chatId: ChatId): readonly ChatCiRun[] {
+export function useCiRuns(projectId: ProjectId, chatId: ChatId | undefined): readonly ChatCiRun[] {
     const transport = usePlaceTransport();
     const root = useRootStore();
-    const project = useProjectState();
+    const project = root.projectState(projectId);
     const rootId = rootChatIdOf(project, chatId) ?? chatId;
-    const revision = project.chatCiRevision(rootId);
-    const daemonId = root.resolveDaemonId({ projectId: project.id, chatId: rootId });
+    const revision = rootId ? (project?.chatCiRevision(rootId) ?? 0) : 0;
+    const daemonId = root.resolveDaemonId({ projectId, chatId: rootId });
     // The feed may go on after a drop without a new snapshot, so a read that failed meanwhile is asked again here.
     const connected =
         root.daemons.entryOf(daemonId)?.status === 'connected' &&
@@ -27,9 +27,11 @@ export function useCiRuns(chatId: ChatId): readonly ChatCiRun[] {
     const [read, setRead] = useState<{ transport: typeof transport; chatId: ChatId; runs: readonly ChatCiRun[] }>();
 
     useEffect(() => {
+        if (!chatId) return;
+
         let active = true;
 
-        transport.getChatCi(project.id, chatId).then(
+        transport.getChatCi(projectId, chatId).then(
             ({ runs }) => {
                 if (!active) return;
                 rememberCiRuns(transport, chatId, runs);
@@ -41,7 +43,9 @@ export function useCiRuns(chatId: ChatId): readonly ChatCiRun[] {
         return () => {
             active = false;
         };
-    }, [transport, project.id, chatId, revision, connected]);
+    }, [transport, projectId, chatId, revision, connected]);
+
+    if (!chatId) return NONE;
 
     return read?.transport === transport && read.chatId === chatId
         ? read.runs

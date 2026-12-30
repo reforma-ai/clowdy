@@ -15,6 +15,7 @@ import { LinkButton } from '../../shared/LinkButton';
 import { useUpdateStatus } from '../../shared/useUpdateStatus';
 import { useRootStore } from '../../stores';
 import { devicePreferences, switchAppChannel } from '../../stores/devicePreferences';
+import { MobileAppUpdateRow, useMobileAppUpdates } from './MobileAppUpdates';
 
 import type { ReleaseChannel } from '@clowdy/protocol';
 import type { UpdateStatus } from '../../bridge/bridge';
@@ -78,6 +79,8 @@ const UpdatesSection = observer(function UpdatesSection() {
     const reading = useDaemonReading(transport);
     const checkForUpdates = window.desktop?.checkForUpdates;
     const [checking, setChecking] = useState(false);
+    const mobile = useMobileAppUpdates();
+    const installedVersion = update ? appText(update) : mobile?.installedVersion;
 
     /** The account hears of it first: the app answers once it has also looked for an update, which may take long or fail offline. */
     function chooseChannel(channel: ReleaseChannel) {
@@ -105,15 +108,17 @@ const UpdatesSection = observer(function UpdatesSection() {
             searchId="about.updates"
             title={m.desktop_settings_copy_updates()}
             action={
-                checkForUpdates && (
+                (checkForUpdates || mobile) && (
                     <Button
                         size="sm"
-                        isPending={checking}
-                        isDisabled={!update?.canCheck}
+                        isPending={checking || mobile?.check.status === 'checking'}
+                        isDisabled={mobile ? mobile.installing : !update?.canCheck}
                         disabledReason={
-                            update?.canCheck === false ? m.desktop_settings_about_updates_unavailable() : undefined
+                            !mobile && update?.canCheck === false
+                                ? m.desktop_settings_about_updates_unavailable()
+                                : undefined
                         }
-                        onPress={() => void check()}
+                        onPress={mobile?.recheck ?? (() => void check())}
                     >
                         {m.main_check_for_updates()}
                     </Button>
@@ -147,13 +152,13 @@ const UpdatesSection = observer(function UpdatesSection() {
                         </Select>
                     </SettingsLayout.Row>
                 )}
-                {update && (
+                {installedVersion && (
                     <SettingsLayout.Row
                         title={m.desktop_settings_extra_clowdy_app()}
                         description={m.desktop_settings_extra_the_installed_app_and_its_interface()}
                     >
                         <Text variant="sm" color="secondary">
-                            {appText(update)}
+                            {installedVersion}
                         </Text>
                     </SettingsLayout.Row>
                 )}
@@ -165,6 +170,7 @@ const UpdatesSection = observer(function UpdatesSection() {
                         {readingText(reading)}
                     </Text>
                 </SettingsLayout.Row>
+                {mobile && <MobileAppUpdateRow updates={mobile} />}
                 {update?.ready != null && (
                     <SettingsLayout.Row
                         title={m.desktop_settings_copy_update_ready()}

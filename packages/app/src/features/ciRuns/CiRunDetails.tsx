@@ -5,19 +5,8 @@ import { Shimmer } from '@clowdy/components/Shimmer';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import {
-    ChevronDown,
-    Circle,
-    CircleCheck,
-    CircleMinus,
-    CircleWarning,
-    CommitPush,
-    Merge,
-    MergeInto,
-    Workflow,
-} from '@clowdy/icons/14';
+import { ChevronDown, Circle, CircleCheck, CircleMinus, CircleWarning } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { isCiFinished } from '@clowdy/protocol';
 import { Fragment, useState } from 'react';
 
 import { formatDuration } from '../../shared';
@@ -76,14 +65,6 @@ export function CiStateIcon({ state, decorative }: { state: CiState; decorative?
     return <Icon className={styles.stateIcon} data-state={state} />;
 }
 
-/** The mark of the whole: how it ended, and until then what started it, since the jobs below have the spinners. */
-export function CiRunIcon({ run, isPullRequest }: { run: CiRun; isPullRequest: boolean }) {
-    if (isCiFinished(run.state)) return <CiStateIcon state={run.state} />;
-    const Icon = run.afterMerge ? Merge : run.afterPush ? CommitPush : isPullRequest ? MergeInto : Workflow;
-
-    return <Icon className={styles.stateIcon} aria-hidden="true" />;
-}
-
 /** The words of a header, which shimmer while the CI runs. */
 export function CiRunTitle({ run, children }: { run: CiRun | undefined; children: string }) {
     return run?.state === 'running' ? (
@@ -95,8 +76,8 @@ export function CiRunTitle({ run, children }: { run: CiRun | undefined; children
     );
 }
 
-/** One bar for each job, in the order of the rows. */
-export function JobBars({ jobs, className }: { jobs: readonly CiJob[]; className?: string }) {
+/** One bar for each job, in the order given. */
+export function JobBars({ jobs, className }: { jobs: readonly Pick<CiJob, 'id' | 'state'>[]; className?: string }) {
     return (
         <span className={cn(styles.bars, className)} aria-hidden>
             {jobs.map(job => (
@@ -169,13 +150,13 @@ export function causeOf({ afterMerge, mergedInto, afterPush }: CiRun): string | 
 /** The same words in their colour. */
 export function CiRunSummary({
     run,
-    besideMark,
+    timeOnly,
     statusOnly,
     className,
 }: {
     run: CiRun;
-    /** Its mark stands in the same line: the time alone says how one that passed went. */
-    besideMark?: boolean;
+    /** The bars of the jobs stand under it: the time alone says how one that passed went. */
+    timeOnly?: boolean;
     statusOnly?: boolean;
     className?: string;
 }) {
@@ -189,7 +170,7 @@ export function CiRunSummary({
 
     return (
         <Text variant="xs" color={color} className={className}>
-            {besideMark && took !== undefined ? (
+            {timeOnly && took !== undefined ? (
                 <>
                     <span aria-hidden>{took}</span>
                     <span className={styles.stateWord}>{words}</span>

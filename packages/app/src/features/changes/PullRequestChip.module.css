@@ -3,13 +3,16 @@
 .row {
     /* A consistent height for the two-line rows. */
     --clowdy-listbox-item-height: var(--spacing-48);
+    /* The title and the line under it. The logo and the button at the end stand on their middle, whatever follows. */
+    --pull-request-copy-height: calc(var(--leading-sm) + var(--spacing-xxs) + var(--leading-xs));
     min-width: 0;
     border: 1px solid var(--color-surface-border);
     padding-block: var(--spacing-md);
 }
 
-.passed {
-    color: var(--color-success-text);
+.logo {
+    flex-shrink: 0;
+    margin-top: calc((var(--pull-request-copy-height) - var(--spacing-14)) / 2);
 }
 
 .copy {
@@ -17,6 +20,8 @@
     flex-direction: column;
     gap: var(--spacing-xxs);
     min-width: 0;
+    /* The bars reach past it. */
+    overflow: visible;
 }
 
 .metadata {
@@ -24,6 +29,7 @@
     align-items: center;
     gap: var(--spacing-6);
     min-width: 0;
+    overflow: hidden;
 }
 
 .source,
@@ -46,59 +52,48 @@
     flex-shrink: 0;
 }
 
-.end,
-.checkCounts,
-.checkCount {
-    display: inline-flex;
-    align-items: center;
-    flex-shrink: 0;
-}
-
-.end {
-    gap: var(--spacing-4);
-}
-
-/* Its plate shows on hover and reaches into the inset of the row, so the counts keep to the grid of the row. */
+/* Its plate shows on hover and reaches past the bars, which keep to the column of the words. */
 .checks {
-    margin-inline: calc(-1 * var(--spacing-xs));
-    padding-inline: var(--spacing-xs);
+    align-self: stretch;
+    margin: 0 calc(-1 * var(--spacing-xs)) calc(-1 * var(--spacing-2));
+}
+
+/* The button at the end stands by the words above: the bars go on under it to the inset of the row. */
+.copy[data-beside-control] .checks {
+    margin-inline-end: calc(-1 * (var(--spacing-10) + var(--spacing-24) + var(--spacing-xs)));
+}
+
+.checksButton {
+    flex: 1;
+    height: var(--spacing-16);
+    min-width: 0;
+    /* The button has a border of 1px. */
+    padding-inline: calc(var(--spacing-xs) - 1px);
+    border-radius: calc(var(--radius-sm) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+/* The bars are thin, so a press counts from the words above to the edge of the row. */
+.checksButton::after {
+    content: '';
+    position: absolute;
+    inset: calc(-1 * var(--spacing-2)) 0 calc(-1 * var(--spacing-6));
+}
+
+.checksContent,
+.bars {
+    flex: 1;
+    min-width: 0;
 }
 
 .controls {
-    display: inline-flex;
-    align-items: center;
+    height: var(--pull-request-copy-height);
 }
 
 @media (hover: hover) {
     .row:not(:hover, :has(:focus-visible)) .controls {
         opacity: 0;
         pointer-events: none;
-    }
-}
-
-.checkCounts {
-    gap: var(--spacing-6);
-    margin-inline-start: auto;
-}
-
-.checkCount {
-    gap: var(--spacing-2);
-    font-size: var(--text-xs);
-}
-
-.running {
-    width: var(--spacing-14);
-    height: var(--spacing-14);
-    color: var(--color-accent);
-}
-
-.failed {
-    color: var(--color-danger-text);
-}
-
-@container (max-width: 12rem) {
-    .checkCounts {
-        gap: var(--spacing-4);
     }
 }
 

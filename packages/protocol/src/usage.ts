@@ -1,6 +1,3 @@
-/** The longest period `GET /v1/usage` takes in `days`. Without it the answer covers everything collected. */
-export const MAX_USAGE_DAYS = 3_660;
-
 /** What was counted. A chat, a run or a worktree that was deleted since still counts. */
 export interface UsageTotals {
     /** Tokens sent to models, those read from the prompt cache included. */
@@ -23,64 +20,32 @@ export interface UsageTotals {
     worktrees: number;
 }
 
-export interface UsageDay extends UsageTotals {
-    /** The calendar day on the device that counted, `2026-12-30`. A day that has not begun for the reader counts as their today. */
-    date: string;
-}
-
-/** A month whose days are no longer kept apart. */
-export interface UsageMonth extends UsageTotals {
-    /** `2026-08` */
-    month: string;
-}
-
-export interface UsageModel
-    extends Pick<UsageTotals, 'inputTokens' | 'cacheInputTokens' | 'cacheReadTokens' | 'outputTokens' | 'costUsd'> {
+/**
+ * What was counted for one agent and model. `period` is the calendar day on the device that counted, `2026-12-30`, or the month, `2026-08`, once its days are no longer
+ * kept apart: the current month and the three before it are kept by day. A count of zero is left out.
+ */
+export interface UsageCount extends Partial<UsageTotals> {
+    period: string;
     engine?: string;
     /** The model's ID as the agent reported it. */
     model?: string;
 }
 
-export interface UsageSpace extends UsageTotals {
-    projectId: string;
-    /** Absent once the Space was removed from the device. */
-    name?: string;
-}
-
-/** The totals of one device over a period. Days, months, models and Spaces without activity are left out. */
-export interface UsageSums<Space> {
+/** Everything one device counted. The reader adds it up for the days it shows. */
+export interface UsageJournal<Count extends UsageCount> {
     /** The random name of the device's totals. It is the same in the cloud's copy of them, so a reader can tell that both are one. */
     sourceId: string;
     /** When this device began to collect. Nothing before it is known. */
     startedAt: number;
-    /** The current month and the three before it. */
-    days: UsageDay[];
-    /** Everything older. A month is in the answer when the period covers its first day. */
-    months: UsageMonth[];
-    models: UsageModel[];
-    spaces: Space[];
+    counts: Count[];
+    /** The names of the Spaces in `counts` by their ID. One that was removed, or that the reader cannot reach, has none. */
+    spaceNames: Record<string, string>;
 }
 
-/** `GET /v1/usage` of a daemon. */
-export type UsageStatistics = UsageSums<UsageSpace>;
+/** `GET /v1/usage/counts` of a daemon. */
+export type UsageStatistics = UsageJournal<UsageCount & { projectId: string }>;
 
-export interface UsageQuery {
-    /** The last so many calendar days, today included. */
-    days?: number;
-    /** The IANA time zone of the reader, which says what day today is. */
-    timeZone: string;
-}
-
-/** Whether the text can be an IANA time zone. Whether this computer knows it is for `Intl` to say. */
-export const isTimeZoneText = (value: string): boolean => /^[A-Za-z0-9_+/-]{1,64}$/.test(value);
-
-export function parseUsageDays(value: string): number | undefined {
-    if (!/^[1-9]\d{0,3}$/.test(value)) return undefined;
-    const days = Number(value);
-    return days <= MAX_USAGE_DAYS ? days : undefined;
-}
-
-/** The totals of a period (`2026-12-30` or `2026-08`) for one Space, agent and model, as a device sends them to the backends it is paired with. A count of zero is left out. */
+/** The totals of a period for one Space, agent and model, as a device sends them to the backends it is paired with. A count of zero is left out. */
 export interface UsageRecord extends Partial<UsageTotals> {
     /** A Space of the backend that gets the record. A Space of the device alone is not named. */
     spaceId?: string;
@@ -117,23 +82,16 @@ export interface AccountUsageSource {
 /** The most periods and records one request takes. */
 export const USAGE_SYNC_LIMITS = { periods: 62, records: 500 };
 
-export interface AccountUsageSpace extends UsageTotals {
-    /** Absent for the Spaces that only their device knows. */
-    spaceId?: string;
-    /** Absent when the person cannot reach the Space any more. */
-    name?: string;
-}
-
 /** The usage of every device of an account that sent it. */
 export interface AccountUsage {
     /** The person's choice. While it is off, the backend keeps nothing. */
     sync: boolean;
-    sources: (UsageSums<AccountUsageSpace> & { machineId: string })[];
+    sources: (UsageJournal<UsageRecord & UsageCount> & { machineId: string })[];
 }
 
 export interface BackendUsageRoutes {
     /** Clients only: their own usage. */
-    'GET /v1/usage': { response: AccountUsage };
+    'GET /v1/usage/counts': { response: AccountUsage };
     /** Clients only. Switching it off deletes what the backend has. */
     'PATCH /v1/usage': { body: { sync: boolean }; response: { sync: boolean } };
     /** Machines only, for the account that owns them. */

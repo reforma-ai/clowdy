@@ -42,10 +42,12 @@ interface BranchCurrentState {
 
 /**
  * Keep live PRs, or the newest merged PR when none are live and the branch has not moved past it (`movedPast`): once it has commits of its own since, that PR is history and
- * the branch is not shown as merged. Legacy manual archive marks do not affect the grouping.
+ * the branch is not shown as merged. A PR whose CI the chat follows (`isFollowed`) stays below them until the chat lets it go. Legacy manual archive marks do not affect the
+ * grouping.
  */
 export function partitionPullRequests<T extends Pick<GitPullRequestSummary, 'number' | 'state' | 'movedPast'>>(
-    rows: readonly T[]
+    rows: readonly T[],
+    isFollowed: (row: T) => boolean = () => false
 ) {
     const sorted = [...rows].sort((a, b) => b.number - a.number);
     const visible = sorted.filter(pr => pr.state === 'open' || pr.state === 'draft');
@@ -53,6 +55,7 @@ export function partitionPullRequests<T extends Pick<GitPullRequestSummary, 'num
         const latest = sorted.find(pr => pr.state === 'merged');
         if (latest && !latest.movedPast) visible.push(latest);
     }
+    visible.push(...sorted.filter(pr => !visible.includes(pr) && isFollowed(pr)));
     const active = new Set(visible);
     return { visible, archived: sorted.filter(pr => !active.has(pr)).slice(0, BRANCH_PR_ARCHIVE_LIMIT) };
 }

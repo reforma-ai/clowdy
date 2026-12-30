@@ -1,4 +1,4 @@
-import { backendSettingsSchema, isTimeZoneText, PREFERENCE_NAME, parseUsageDays } from '@clowdy/protocol';
+import { backendSettingsSchema, PREFERENCE_NAME } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { BackendError } from '../../errors';
@@ -238,18 +238,7 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             /^\/v1\/preferences$/,
             ({ tx, actor, body }) => changePreferences(tx, store.backendId, actor, parseJson(body, preferencesSchema)),
         ],
-        [
-            'GET',
-            /^\/v1\/usage$/,
-            ({ tx, actor, query }) => {
-                const text = query.get('days');
-                const days = text === null ? undefined : parseUsageDays(text);
-                const timeZone = query.get('timeZone') ?? '';
-                if ((text !== null && days === undefined) || !isTimeZoneText(timeZone))
-                    throw new BackendError('invalid', 'The period or the time zone is not valid');
-                return readAccountUsage(tx, store, actor, { days, timeZone });
-            },
-        ],
+        ['GET', /^\/v1\/usage\/counts$/, ({ tx, actor }) => readAccountUsage(tx, store, actor)],
         [
             'PATCH',
             /^\/v1\/usage$/,

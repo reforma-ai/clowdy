@@ -9,6 +9,16 @@ export { writeClipboardText } from '@clowdy/lib/clipboard';
 export { openExternalUrl } from '@clowdy/lib/externalLink';
 export { triggerHaptic } from '@clowdy/lib/haptics';
 
+export interface MobileAppUpdate {
+    version: string;
+    install(): Promise<'installer' | 'permission'>;
+}
+
+export interface MobileAppUpdates {
+    getVersion(): Promise<string | null>;
+    check(): Promise<MobileAppUpdate | null>;
+}
+
 /** What a native mobile shell does instead of the browser. Each one is optional, and the desktop and web apps register none. */
 export interface MobilePlatformHooks {
     openExternalUrl?: (url: string) => Promise<void> | void;
@@ -20,6 +30,7 @@ export interface MobilePlatformHooks {
     triggerHaptic?: (style: HapticStyle) => void;
     /** Where the shell serves the page of `@clowdy/protocol/previewFrame`. */
     previewFramePath?: string;
+    appUpdates?: MobileAppUpdates;
 }
 
 let hooks: MobilePlatformHooks = {};
