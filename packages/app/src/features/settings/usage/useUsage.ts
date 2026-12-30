@@ -4,7 +4,7 @@ import { CLOUD_BACKEND_CONNECTION_ID } from '../../../bridge/backends';
 import { isUnknownRequest } from '../../../daemon/transport';
 import { useRootStore } from '../../../stores';
 import { isConnected } from '../../backends/backendsView';
-import { connectedTransport, deviceChoices, deviceFailure, machineIdOn, openDevice } from '../../backends/useDevice';
+import { connectedTransport, deviceChoices, deviceFailure, openDevice } from '../../backends/useDevice';
 import { daysOf } from './usageView';
 
 import type { AccountUsage, UsageStatistics } from '@clowdy/protocol';
@@ -141,8 +141,8 @@ export function useUsage(period: UsagePeriod) {
         .filter(({ sourceId }) => !answered.has(sourceId))
         .map((source): CloudUsage => ({ ...source, name: machines?.find(({ id }) => id === source.machineId)?.name }));
     const inCloud = new Set(cloud.map(({ machineId }) => machineId));
-    const isCovered = ({ daemonId }: DeviceChoice) =>
-        inCloud.has(machineIdOn(CLOUD_BACKEND_CONNECTION_ID, daemonId) ?? '');
+    const isCovered = ({ connectionId, machineId }: DeviceChoice) =>
+        connectionId === CLOUD_BACKEND_CONNECTION_ID && machineId !== undefined && inCloud.has(machineId);
 
     return {
         /** The period the answers are of. */

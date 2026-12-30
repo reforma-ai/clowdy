@@ -12,6 +12,8 @@ export interface DeviceChoice {
     name: string;
     /** The account it is reached through; none for this computer. */
     connectionId?: string;
+    /** Which machine of that account it is. */
+    machineId?: string;
     /** The user chose it, and it cannot be reached now: it stays the choice, so that no other device takes its place. */
     isUnavailable?: boolean;
 }
@@ -36,10 +38,11 @@ export function deviceChoices(
     const available = root
         .availableCreateMachines({ ownerOnly: true, backendId, ...(chosenId && { preferredDaemonId: chosenId }) })
         .filter(device => device.isLocal || !backendId || device.backendId === backendId);
-    const devices: DeviceChoice[] = available.map(({ daemonId, name, connectionId }) => ({
+    const devices: DeviceChoice[] = available.map(({ daemonId, name, connectionId, machineId }) => ({
         daemonId,
         name,
         connectionId,
+        machineId,
     }));
     if (!chosenId || devices.some(device => device.daemonId === chosenId)) return { devices, chosenId };
 
@@ -72,12 +75,6 @@ export function connectedTransport(root: RootStore, daemonId: string | undefined
     return peer?.phase === 'ready' && root.daemons.entryOf(daemonId)?.status === 'connected'
         ? peer.gatedTransport
         : undefined;
-}
-
-/** The machine a device is on that account; none for a device reached another way. */
-export function machineIdOn(connectionId: string, daemonId: string): string | undefined {
-    const route = parseEnrolledDaemonId(daemonId);
-    return route?.connectionId === connectionId ? route.machineId : undefined;
 }
 
 /** Connects to a device that is not connected. Settles when that is over, rejecting for one that nothing leads to. */
