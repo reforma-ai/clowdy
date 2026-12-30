@@ -83,6 +83,7 @@ import { ShellPatch, ShellResultPreview } from './ShellOutput';
 import { StreamLinksContext } from './StreamLinks';
 import { type ShellActivity, shellActivity, shellActivityLabel } from './shellActivity';
 import { shellResult } from './shellResult';
+import { isSubagentTool, subagentLabel, subagentName, subagentTitle } from './subagents';
 import styles from './ToolCard.module.css';
 import {
     commandOf,
@@ -329,6 +330,15 @@ export function toolHeaderLabel(
     cwd?: string,
     resolved?: { clowdy?: ClowdyCommand; shell?: ShellActivity; view?: ToolView }
 ): { verb: string; target?: string; expandable: boolean } {
+    if (isSubagentTool(call.name)) {
+        const description = firstString(call.input, ['description']);
+        const label = subagentLabel(subagentName(call.input));
+        return {
+            verb: description ?? subagentTitle(label, call.state === 'running'),
+            expandable: false,
+        };
+    }
+
     const view = resolved?.view ?? describeTool(call.name, call.input, call.output, call);
     const clowdy = resolved && 'clowdy' in resolved ? resolved.clowdy : clowdyCommand(call.name, call.input);
     const shell =

@@ -20,7 +20,7 @@ import {
     Version,
     WorktreeFolder,
 } from '@clowdy/icons/14';
-import { AiProviders, Keyboard, Microphone, Notifications } from '@clowdy/icons/16';
+import { AiProviders, Chart, Keyboard, Microphone, Notifications } from '@clowdy/icons/16';
 import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -57,6 +57,7 @@ import { ShortcutsPage } from './ShortcutsPage';
 import { SourceControlPage } from './SourceControlPage';
 import { buildDynamicSettingsEntries, searchSettings } from './settingsSearchIndex';
 import { SkillsSection } from './skills';
+import { UsagePage } from './usage/UsagePage';
 import { WorktreesPage } from './WorktreesPage';
 
 import type { ProjectId } from '@clowdy/protocol';
@@ -280,6 +281,15 @@ const PAGES: readonly PageView[] = [
         render: () => <SecurityPage />,
     },
     {
+        id: 'usage',
+        get label() {
+            return m.desktop_usage();
+        },
+        group: 'Clowdy',
+        icon: <Chart size={14} />,
+        render: ({ headerTarget }) => <UsagePage headerTarget={headerTarget} />,
+    },
+    {
         id: 'about',
         get label() {
             return m.desktop_about();
@@ -460,7 +470,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
             {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it. */}
             <SettingsLayout.Content
                 headerRight={
-                    page.id === 'worktrees' ? (
+                    page.id === 'worktrees' || page.id === 'usage' ? (
                         <div key={page.id} ref={setHeaderTarget} />
                     ) : (
                         headerAction(

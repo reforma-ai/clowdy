@@ -137,7 +137,7 @@ interface Adopted {
 }
 
 /**
- * The connection to one remote environment (`.briefback/clo-280-remote-linux/plan.md`, decisions 1 to 6): trust the host's
+ * The connection to one remote environment (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/clo-280-remote-linux/plan.md, decisions 1 to 6): trust the host's
  * key, read its `daemon.json` over SSH, carry the daemon's port to a loopback port here, check what answers, and keep it
  * so. The token is held here and nowhere else; it goes to the window through `address()`.
  *

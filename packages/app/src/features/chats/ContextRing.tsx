@@ -7,7 +7,7 @@ import { useEffect, useRef, useState } from 'react';
 import { useAgents } from '../../stores';
 import styles from './ContextRing.module.css';
 import { compactState } from './compactState';
-import { type ContextFill, cacheReadout, contextFill } from './contextUsage';
+import { type ContextFill, cacheReadout, contextFill, MIN_SUMMARIZE_TOKENS } from './contextUsage';
 import { useCompact } from './useCompact';
 
 import type { AgentInfo, Chat, Run } from '@clowdy/protocol';
@@ -24,7 +24,7 @@ export interface ContextRingProps {
 export function ContextRing({ chat, run }: ContextRingProps) {
     const { agents } = useAgents();
 
-    if (!chat || !run?.context) return null;
+    if (!chat || !run?.context || run.context.used < MIN_SUMMARIZE_TOKENS) return null;
 
     return <ContextRingReadout key={chat.id} chat={chat} run={run} fill={contextFill(run.context)} agents={agents} />;
 }
@@ -107,8 +107,8 @@ function ContextRingReadout({
                 onOpenChange={value => {
                     if (!value) close();
                 }}
-                placement="bottom"
-                offset={4}
+                placement="top"
+                offset={6}
                 shouldCloseOnInteractOutside={element => !trigger.current?.contains(element)}
                 spacing="md"
                 className={styles.contextPopover}
@@ -163,33 +163,14 @@ function ContextRingReadout({
     );
 }
 
-/** The ring's side in px: it sits in a button of the model picker's size, so it can be a little larger than a glyph. */
-const RING_SIZE = 14;
-
-/** The percent full as an arc from the top, clockwise, over a track. The path is 100 long, so the dash is the percent. */
+/** The percent full as a compact horizontal capsule over a muted pill track. */
 export function Ring({ fill }: { fill: ContextFill }) {
     return (
-        <svg
-            className={styles.ring}
-            data-tone={fill.tone}
-            viewBox="0 0 18 18"
-            width={RING_SIZE}
-            height={RING_SIZE}
-            aria-hidden="true"
-        >
-            <circle className={styles.track} cx="9" cy="9" r="8" />
+        <span className={styles.pill} data-tone={fill.tone} aria-hidden="true">
             <Show when={fill.percent > 0}>
-                <circle
-                    className={styles.arc}
-                    cx="9"
-                    cy="9"
-                    r="8"
-                    pathLength={100}
-                    strokeDasharray={`${fill.percent} ${100 - fill.percent}`}
-                    transform="rotate(-90 9 9)"
-                />
+                <span className={styles.pillFill} data-context-fill="" style={{ width: `${fill.percent}%` }} />
             </Show>
-        </svg>
+        </span>
     );
 }
 

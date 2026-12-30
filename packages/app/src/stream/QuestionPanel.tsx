@@ -319,7 +319,13 @@ function QuestionOptionsCard({
 
     const card = (
         <Show when={visibleOptions.length > 0 || showOwn}>
-            <div className={styles.card} role="group" aria-label={title} onKeyDownCapture={handleKeyDown}>
+            <div
+                className={styles.card}
+                role="group"
+                aria-label={title}
+                tabIndex={answered ? undefined : -1}
+                onKeyDownCapture={handleKeyDown}
+            >
                 <Show when={visibleOptions.length > 0}>
                     <GridList
                         className={cn(styles.optionList, asCards && styles.optionCards)}
@@ -543,6 +549,7 @@ export function QuestionPanel({
     const questionRefs = useRef<(HTMLDivElement | null)[]>([]);
     const programmaticUntil = useRef(0);
     const highlightTimer = useRef<number | null>(null);
+    const pendingFocusCleanup = useRef<(() => void) | null>(null);
     const fieldRefs = useRef<Record<string, HTMLTextAreaElement | null>>({});
 
     const selection = useMemo(() => preferredSelection(questions, selectedByQuestion), [questions, selectedByQuestion]);
@@ -618,6 +625,7 @@ export function QuestionPanel({
     useEffect(() => {
         return () => {
             if (highlightTimer.current !== null) clearTimeout(highlightTimer.current);
+            pendingFocusCleanup.current?.();
         };
     }, []);
 
@@ -655,6 +663,7 @@ export function QuestionPanel({
     }, [questions.length]);
 
     const jumpToQuestion = (index: number) => {
+        pendingFocusCleanup.current?.();
         const clamped = Math.max(0, Math.min(questions.length - 1, index));
         programmaticUntil.current = Date.now() + 900;
         if (highlightTimer.current !== null) clearTimeout(highlightTimer.current);
@@ -795,16 +804,58 @@ export function QuestionPanel({
         const answers = readAnswers();
         const firstMissing = questions.find(q => !answers[q.id]);
         if (firstMissing) {
-            setSendRefused(true);
+            pendingFocusCleanup.current?.();
             const missingIndex = questions.indexOf(firstMissing);
-            setActiveIndex(missingIndex);
             programmaticUntil.current = Date.now() + 900;
+            // Draw the invalid state and footer controls before scrolling so the block's final height is measured and
+            // React's commit does not cancel the smooth scroll.
+            flushSync(() => {
+                setSendRefused(true);
+                setActiveIndex(missingIndex);
+            });
             const block = questionRefs.current[missingIndex];
-            scrollQuestionIntoContainer(flowRef.current, block, 'center');
             const target =
                 block?.querySelector<HTMLElement>('[role="row"]') ??
                 block?.querySelector<HTMLElement>('[contenteditable="true"], textarea');
-            target?.focus({ preventScroll: true });
+            const holder = block?.querySelector<HTMLElement>('[role="group"]') ?? block;
+            // Move focus out of the previous field before starting the smooth scroll, without focusing a GridList row
+            // yet: React Aria scrolls focused rows into view on keyboard modality (synchronously and on the next
+            // animation frame), which cancels an in-progress smooth scroll.
+            holder?.focus({ preventScroll: true });
+            const scrolling = scrollQuestionIntoContainer(flowRef.current, block, 'center');
+            const scroller = findScrollContainer(flowRef.current);
+            if (!scrolling || !scroller) {
+                target?.focus({ preventScroll: true });
+                return;
+            }
+            if (!target) return;
+            let settled = false;
+            const cleanup = () => {
+                if (settled) return;
+                settled = true;
+                scroller.removeEventListener('scrollend', finish);
+                scroller.removeEventListener('wheel', cleanup);
+                scroller.removeEventListener('pointerdown', cleanup);
+                scroller.removeEventListener('touchstart', cleanup);
+                window.clearTimeout(timer);
+                pendingFocusCleanup.current = null;
+            };
+            const finish = () => {
+                cleanup();
+                if (
+                    document.activeElement === holder &&
+                    target.isConnected &&
+                    isElementVisibleInScroller(scroller, target)
+                ) {
+                    target.focus({ preventScroll: true });
+                }
+            };
+            const timer = window.setTimeout(finish, 700);
+            scroller.addEventListener('scrollend', finish, { once: true });
+            scroller.addEventListener('wheel', cleanup, { passive: true, once: true });
+            scroller.addEventListener('pointerdown', cleanup, { passive: true, once: true });
+            scroller.addEventListener('touchstart', cleanup, { passive: true, once: true });
+            pendingFocusCleanup.current = cleanup;
             return;
         }
 
@@ -883,7 +934,7 @@ export function QuestionPanel({
                             data-invalid={isOpen ? '' : undefined}
                             data-highlighted={highlightedIndex === index ? '' : undefined}
                             onFocusCapture={() => {
-                                programmaticUntil.current = Date.now() + 150;
+                                programmaticUntil.current = Math.max(programmaticUntil.current, Date.now() + 150);
                                 setActiveIndex(index);
                             }}
                         >
@@ -956,7 +1007,7 @@ export function QuestionPanel({
                 )}
             </Show>
 
-            <div className={styles.footer}>
+            <div className={styles.footer} data-question-footer="">
                 <Show when={questions.length > 1 || activeAutoAnswerAt !== undefined}>
                     <div className={styles.footerNav}>
                         <Show when={questions.length > 1}>
@@ -1106,57 +1157,92 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
     );
 }
 
-/** The options of a cancelled question remain visible without selection controls. */
-export function CancelledQuestionOptions({ question, itemId }: { question: QuestionBody; itemId?: string }) {
+function CancelledQuestionCard({ question }: { question: NormalizedQuestion }) {
+    const previewed = useMemo(
+        () => question.options.filter((option): option is PreviewedOption => !!option.preview),
+        [question.options]
+    );
+    const asCards = previewed.length > 0;
+    const [openPreviewId, setOpenPreviewId] = useState<string>();
+
+    if (question.options.length === 0) return null;
+
+    return (
+        <>
+            <div className={styles.card}>
+                <div
+                    className={cn(styles.cancelledList, asCards && styles.cancelledCards)}
+                    style={asCards ? cardColumns(question.options.length) : undefined}
+                >
+                    {question.options.map((option, optIndex) => (
+                        <div className={styles.cancelledOption} key={option.id} data-option-id={option.id}>
+                            {asCards && option.preview && (
+                                <div className={styles.optionPreview}>
+                                    <OptionPreview
+                                        option={option as PreviewedOption}
+                                        onOpen={() => setOpenPreviewId(option.id)}
+                                    />
+                                </div>
+                            )}
+                            <Text variant="sm" className={styles.optionIcon} aria-hidden>
+                                <AskOptionMarker number={optIndex + 1} multiSelect={question.multiSelect} />
+                            </Text>
+                            <div className={styles.optionLabel}>
+                                <span>
+                                    {option.recommended ? <WithRecommendedMark label={option.label} /> : option.label}
+                                </span>
+                                {option.description && (
+                                    <Text variant="sm" color="secondary" className={styles.optionDescription}>
+                                        {option.description}
+                                    </Text>
+                                )}
+                            </div>
+                        </div>
+                    ))}
+                </div>
+            </div>
+            {previewed.length > 0 && (
+                <OptionPreviewDialog options={previewed} openId={openPreviewId} onOpenChange={setOpenPreviewId} />
+            )}
+        </>
+    );
+}
+
+/** The options of a closed or cancelled question remain visible without selection controls. */
+export function CancelledQuestionOptions({
+    question,
+    itemId,
+    note = m.desktop_question_cancelled(),
+}: {
+    question: QuestionBody;
+    itemId?: string;
+    note?: string;
+}) {
     const questions = useMemo(() => normalizeQuestions(question), [question]);
 
     return (
-        <div className={styles.flow}>
-            <For each={questions}>
-                {(q, index) => {
-                    const copy = askQuestionCopy(q.prompt, false);
+        <div className={styles.cancelled}>
+            <div className={styles.flow}>
+                <For each={questions}>
+                    {(q, index) => {
+                        const copy = askQuestionCopy(q.prompt, false);
 
-                    return (
-                        <div key={q.id} className={styles.question}>
-                            <QuestionProse
-                                title={copy.title}
-                                description={q.description}
-                                itemId={index === 0 ? itemId : undefined}
-                                label={questionBadgeLabel(q, index, questions.length)}
-                            />
-                            <div className={styles.card}>
-                                {q.options.map((option, optIndex) => (
-                                    <div className={styles.cancelledOption} key={option.id}>
-                                        <Text variant="sm" className={styles.optionIcon} aria-hidden>
-                                            <AskOptionMarker number={optIndex + 1} multiSelect={q.multiSelect} />
-                                        </Text>
-                                        <div className={styles.optionLabel}>
-                                            <span>
-                                                {option.recommended ? (
-                                                    <WithRecommendedMark label={option.label} />
-                                                ) : (
-                                                    option.label
-                                                )}
-                                            </span>
-                                            {option.description && (
-                                                <Text
-                                                    variant="sm"
-                                                    color="secondary"
-                                                    className={styles.optionDescription}
-                                                >
-                                                    {option.description}
-                                                </Text>
-                                            )}
-                                        </div>
-                                    </div>
-                                ))}
+                        return (
+                            <div key={q.id} className={styles.question}>
+                                <QuestionProse
+                                    title={copy.title}
+                                    description={q.description}
+                                    itemId={index === 0 ? itemId : undefined}
+                                    label={questionBadgeLabel(q, index, questions.length)}
+                                />
+                                <CancelledQuestionCard question={q} />
                             </div>
-                        </div>
-                    );
-                }}
-            </For>
+                        );
+                    }}
+                </For>
+            </div>
             <Text variant="sm" color="secondary" className={styles.prose}>
-                {m.desktop_question_cancelled()}
+                {note}
             </Text>
         </div>
     );
@@ -1175,32 +1261,43 @@ function findScrollContainer(element: HTMLElement | null): HTMLElement | null {
     return null;
 }
 
+function isElementVisibleInScroller(scroller: HTMLElement, element: HTMLElement): boolean {
+    const scrollRect = scroller.getBoundingClientRect();
+    if (scrollRect.height <= 0) return true;
+    const elementRect = element.getBoundingClientRect();
+    return elementRect.top >= scrollRect.top && elementRect.bottom <= scrollRect.bottom;
+}
+
 function scrollQuestionIntoContainer(
     flow: HTMLElement | null,
     target: HTMLElement | undefined | null,
     align: 'start' | 'center'
-) {
-    if (!target) return;
+): boolean {
+    if (!target) return false;
     const scroller = findScrollContainer(flow);
     if (scroller && scroller.clientHeight > 0) {
         const scrollRect = scroller.getBoundingClientRect();
         const targetRect = target.getBoundingClientRect();
         const topClearance = Number.parseFloat(getComputedStyle(scroller).fontSize) * 1.5 || 24;
+        const footerHeight = flow?.querySelector<HTMLElement>('[data-question-footer]')?.offsetHeight ?? 0;
+        const visibleHeight = Math.max(0, scroller.clientHeight - footerHeight);
         const desiredTop =
             align === 'start'
                 ? scroller.scrollTop + targetRect.top - scrollRect.top - topClearance
                 : scroller.scrollTop +
                   targetRect.top -
                   scrollRect.top -
-                  Math.max(topClearance, (scroller.clientHeight - targetRect.height) / 2);
+                  Math.max(topClearance, (visibleHeight - targetRect.height) / 2);
         const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
         const nextTop = Math.max(0, Math.min(desiredTop, maxTop));
+        const needsScroll = Math.abs(nextTop - scroller.scrollTop) > 1;
         if (typeof scroller.scrollTo === 'function') {
             scroller.scrollTo({ top: nextTop, behavior: 'smooth' });
-        } else {
-            scroller.scrollTop = nextTop;
+            return needsScroll && Math.abs(nextTop - scroller.scrollTop) > 1;
         }
-        return;
+        scroller.scrollTop = nextTop;
+        return false;
     }
     target.scrollIntoView?.({ behavior: 'smooth', block: align });
+    return false;
 }

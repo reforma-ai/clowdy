@@ -133,6 +133,21 @@
         corner-shape: superellipse(var(--squircle-value));
     }
 
+    /* A path outside the checkout: inline code that opens the menu of the path. */
+    [data-streamdown='inline-code'][role='button'] {
+        cursor: pointer;
+        outline: none;
+        transition: background-color var(--transition-duration-fast) ease-out;
+    }
+
+    [data-streamdown='inline-code'][role='button']:hover {
+        background-color: var(--color-secondary-muted);
+    }
+
+    [data-streamdown='inline-code'][role='button']:focus-visible {
+        @ruleset focus-ring;
+    }
+
     [data-streamdown='inline-code-chip'] {
         display: inline;
         vertical-align: baseline;
@@ -281,7 +296,7 @@
      * The button floats over the corner: it must not narrow the scroll area or move its scrollbars. It lies over the code,
      * so its fill is the ghost button's translucent tint laid on the block's own background, and the code does not show through.
      */
-    [data-streamdown='code-block'] > [data-code-copy] {
+    [data-streamdown='code-block'] > :is([data-code-copy], [data-code-run]) {
         --code-copy-fill: var(--color-secondary-muted-light);
         --clowdy-button-bg: var(--color-background);
         --clowdy-button-bg--hover: var(--color-background);
@@ -293,9 +308,28 @@
         background-image: linear-gradient(var(--code-copy-fill), var(--code-copy-fill));
     }
 
-    [data-streamdown='code-block'] > [data-code-copy][data-hovered='true'],
-    [data-streamdown='code-block'] > [data-code-copy][data-pressed='true'] {
+    [data-streamdown='code-block']
+        > :is([data-code-copy], [data-code-run]):is([data-hovered='true'], [data-pressed='true']) {
         --code-copy-fill: var(--color-secondary-muted);
+    }
+
+    /*
+     * A command that can be run: Run stands before Copy, both stay on show, and the command wraps clear of them, so all of it is seen before the click.
+     * Nothing lies under the buttons, so they have no fill at rest.
+     */
+    [data-streamdown='code-block'] > [data-code-run] {
+        inset-inline-end: calc(var(--spacing-24) + var(--spacing-xs) * 2);
+    }
+
+    [data-streamdown='code-block']:has(> [data-code-run])
+        > :is([data-code-copy], [data-code-run]):not([data-hovered='true'], [data-pressed='true']) {
+        --code-copy-fill: transparent;
+    }
+
+    [data-streamdown='code-block']:has(> [data-code-run]) .line {
+        padding-inline-end: calc(var(--spacing-24) * 2 + var(--spacing-xs) * 3 + var(--spacing-sm));
+        white-space: pre-wrap;
+        overflow-wrap: anywhere;
     }
 
     [data-streamdown='inline-code']:has([data-sd-animate]),
@@ -309,7 +343,7 @@
     }
 
     @media (hover: hover) {
-        [data-streamdown='code-block']:not(:hover, :has(:focus-visible)) > [data-code-copy] {
+        [data-streamdown='code-block']:not(:hover, :has(:focus-visible), :has(> [data-code-run])) > [data-code-copy] {
             opacity: 0;
             pointer-events: none;
         }

@@ -3,6 +3,7 @@ import * as m from '@clowdy/i18n/messages';
 import {
     chatIdFromReadTargetKey,
     MAX_CHAT_READ_ENTRIES,
+    mainFolder,
     NO_PROJECT_ICON,
     placeInOrder,
     resolveSpaceAutopilotProfiles,
@@ -22,6 +23,7 @@ import {
     TransportError,
 } from '../daemon/transport';
 import { chatOfRun, resolveSelection, visibleChats } from '../features/agents/agentTree';
+import { samePath } from '../features/agents/workspaceChoice';
 import { worktreeNameScope } from '../features/agents/worktreeCards';
 import { discardSpace, prepareRemoteSpace, prepareSpaceForMachine } from '../features/backends/backendActions';
 import { onProvisionalRenamed, watchOutboxes } from '../features/backends/backendOutbox';
@@ -46,6 +48,7 @@ import { followSpaceNames } from '../features/backends/spaceNames';
 import { goneFolderIds, portableGitUrl, syncLocalSpaceFolders } from '../features/backends/spaceSync';
 import { BackendTaskSource, isTaskCommand } from '../features/backends/taskSource';
 import { gitAutoSyncOf } from '../features/changes/gitAutoSync';
+import { gitSmartModeOf } from '../features/changes/gitSmartMode';
 import { currentPullRequestAttribution } from '../features/changes/sourceControlPreferences';
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { readAutopilotProfiles } from '../features/chats/chatModeMemory';
@@ -59,6 +62,7 @@ import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
 import { panelOrder } from '../features/sidePanel/panelOrder';
 import { hasFolderFiles } from '../features/spaceFolders/folderPresence';
+import { worktreeCache } from '../features/worktrees/worktreeCache';
 import { homeFolder } from '../shared/homeFolder';
 import { displayError } from '../shared/i18nDaemon';
 import { ActivityStore } from './ActivityStore';
@@ -68,6 +72,7 @@ import { devicePreferences } from './devicePreferences';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
 import { HiddenFoldersStore, toKeyList } from './hiddenFolders';
+import { LastChatPlacesStore, lastChatWorkspaceOf } from './lastChatPlaces';
 import { LastDevicesStore } from './lastDevices';
 import { ModelsStore } from './ModelsStore';
 import { NavHistory } from './NavHistory';
@@ -109,8 +114,10 @@ import type {
     ChatId,
     ChatReadState,
     ChatReadUpdate,
+    ChatWorkspaceChoice,
     ClowdyEvent,
     CommandResult,
+    FolderId,
     Project,
     ProjectId,
     ProjectSnapshot,
@@ -122,6 +129,7 @@ import type {
     WorkerSpaceFolderAttachRequest,
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
+    WorkerSpaceFolderResetRequest,
     WorkspaceId,
     WorktreeNamesDocument,
     WorktreeStart,
@@ -479,6 +487,7 @@ export class RootStore {
     /** The Spaces hidden on this device (`#spaceKeysOf`). */
     readonly #hiddenSpaces = observable.set<string>();
     readonly #hiddenFolders: HiddenFoldersStore;
+    readonly #lastChatPlaces: LastChatPlacesStore;
     readonly #lastDevices: LastDevicesStore;
     readonly #spaceOrder: DeviceOrder;
     #spaceOrderWrite = 0;
@@ -850,6 +859,114 @@ export class RootStore {
             toKeyList(folderKeys),
             hidden
         );
+    }
+
+    /** Notes the device, folder, and worktree choice the user created a chat with in the Space (`lastSpaceChatPlace`). */
+    rememberSpaceChatPlace(
+        projectId: ProjectId,
+        daemonId: string,
+        folderId: FolderId | null,
+        workspace: ChatWorkspaceChoice | null | undefined
+    ): void {
+        if (daemonId === UNRESOLVED_DAEMON_ID) return;
+        this.#lastChatPlaces.remember(
+            this.#spaceKeysOf(projectId),
+            this.#deviceKeysOf(daemonId),
+            folderId,
+            lastChatWorkspaceOf(workspace)
+        );
+    }
+
+    /**
+     * The device, folder, and worktree choice the user last created a chat with in the Space.
+     * Drops a missing folder or deleted worktree back to folder checkout, and falls back to the
+     * active device when the remembered device is offline or removed while keeping `new` vs checkout.
+     */
+    lastSpaceChatPlace(projectId: ProjectId):
+        | {
+              binding: DaemonProjectBinding | undefined;
+              daemonId: string | undefined;
+              folderId: FolderId | null;
+              workspace: ChatWorkspaceChoice | null;
+          }
+        | undefined {
+        const entry = this.#lastChatPlaces.get(this.#spaceKeysOf(projectId));
+        if (!entry) return undefined;
+
+        const binding = this.projectBindings(projectId).find(
+            ({ daemonId, status, state }) =>
+                status === 'connected' &&
+                state !== undefined &&
+                !this.isRemovedDevice(daemonId) &&
+                this.#lastChatPlaces.matchesDevice(entry, this.#deviceKeysOf(daemonId))
+        );
+        if (!binding) {
+            return {
+                binding: undefined,
+                daemonId: undefined,
+                folderId: null,
+                workspace: entry.workspace.mode === 'new' ? { mode: 'new' } : null,
+            };
+        }
+
+        const { folders } = binding.project;
+        if (folders.length === 0) {
+            return {
+                binding,
+                daemonId: binding.daemonId,
+                folderId: null,
+                workspace: entry.workspace.mode === 'new' ? { mode: 'new' } : null,
+            };
+        }
+
+        const main = mainFolder(binding.project).id;
+        const folderExists = entry.folderId === null || folders.some(folder => folder.id === entry.folderId);
+        if (!folderExists) {
+            return {
+                binding,
+                daemonId: binding.daemonId,
+                folderId: null,
+                workspace: entry.workspace.mode === 'new' ? { mode: 'new' } : null,
+            };
+        }
+
+        const resolvedFolderId = entry.folderId ?? main;
+        const draftFolderId = resolvedFolderId === main ? null : resolvedFolderId;
+        if (entry.workspace.mode === 'new') {
+            return { binding, daemonId: binding.daemonId, folderId: draftFolderId, workspace: { mode: 'new' } };
+        }
+        if (entry.workspace.mode === 'main') {
+            return { binding, daemonId: binding.daemonId, folderId: draftFolderId, workspace: null };
+        }
+
+        const { path } = entry.workspace;
+        const cache = worktreeCache(binding.transport);
+        const repo = cache.repositories.entry(JSON.stringify([binding.project.id, resolvedFolderId])).value;
+        if (repo.status === 'ready') {
+            const exists = repo.git.isRepository && repo.git.worktrees.some(wt => !wt.main && samePath(wt.path, path));
+            return {
+                binding,
+                daemonId: binding.daemonId,
+                folderId: draftFolderId,
+                workspace: exists ? { mode: 'existing', path } : null,
+            };
+        }
+        const projectFolders = cache.projects.entry(binding.project.id).value.folders;
+        if (projectFolders !== undefined) {
+            const group = projectFolders.find(item => item.folderId === resolvedFolderId);
+            if (
+                group &&
+                (!group.isRepository || !group.worktrees.some(wt => !wt.main && !wt.missing && samePath(wt.path, path)))
+            ) {
+                return { binding, daemonId: binding.daemonId, folderId: draftFolderId, workspace: null };
+            }
+        }
+        return {
+            binding,
+            daemonId: binding.daemonId,
+            folderId: draftFolderId,
+            workspace: { mode: 'existing', path },
+        };
     }
 
     /** Notes the device the user picked or started a chat on in the Space (`lastSpaceDevice`). */
@@ -1746,6 +1863,7 @@ export class RootStore {
         this.#storage = storage;
         this.#readHiddenSpaces();
         this.#hiddenFolders = new HiddenFoldersStore(storage);
+        this.#lastChatPlaces = new LastChatPlacesStore(storage);
         this.#lastDevices = new LastDevicesStore(storage);
         this.#spaceOrder = new DeviceOrder(storage, SPACE_ORDER_KEY);
         this.#notify = notify;
@@ -2580,17 +2698,26 @@ export class RootStore {
         for (const peer of peers ?? this.enrolled.values()) {
             const link = this.#linkOfSession(peer, projectId);
             if (!link) continue;
-            const local = this.projects.find(candidate => {
-                const own = this.#ownLink(candidate.id);
-                return own?.backendId === link.backendId && own?.spaceId === link.spaceId;
-            });
-            if (local) return local.id;
-            const shared = this.allSharedSpaces.find(
-                choice => choice.connection.backendId === link.backendId && choice.space.id === link.spaceId
-            );
-            if (shared) return keyOf(shared);
+            const id = this.uiProjectIdOfSpace(link);
+            if (id) return id;
         }
         return projectId;
+    }
+
+    /** What the sidebar shows for a Space of an account: the project of this computer that is linked to it, or the Space itself. */
+    uiProjectIdOfSpace({
+        backendId,
+        spaceId,
+    }: Pick<WorkerBackendLink, 'backendId' | 'spaceId'>): ProjectId | undefined {
+        const local = this.projects.find(candidate => {
+            const own = this.#ownLink(candidate.id);
+            return own?.backendId === backendId && own?.spaceId === spaceId;
+        });
+        if (local) return local.id;
+        const shared = this.allSharedSpaces.find(
+            choice => choice.connection.backendId === backendId && choice.space.id === spaceId
+        );
+        return shared && keyOf(shared);
     }
 
     /** The `ProjectUi` owning a sidebar Space or project ID. */
@@ -3715,6 +3842,15 @@ export class RootStore {
     /** An attachment consumes cloud identities; its local projection must not be published as a new catalog. */
     async attachSpaceFolders(input: WorkerSpaceFolderAttachRequest, daemonId: string): Promise<void> {
         await this.#changeSpaceFolders(input, daemonId, transport => transport.attachSpaceFolders(input));
+    }
+
+    async resetSpaceFolder(input: WorkerSpaceFolderResetRequest, daemonId: string): Promise<string> {
+        const { path } = await this.#changeSpaceFolders(input, daemonId, transport => {
+            if (!transport.resetSpaceFolder || transport.capabilities?.spaceFolderReset === false)
+                throw new Error(m.desktop_space_folders_update_device({ device: this.daemonLabel(daemonId) }));
+            return transport.resetSpaceFolder(input);
+        });
+        return path;
     }
 
     /** Gives every folder of the Space a place on the device. The window and the Space that opens behind it ask for the same thing at once: one search answers both. */
@@ -5104,6 +5240,7 @@ export class RootStore {
                     homeFolder.setFor(session.transport, snapshot.home);
                     homeFolder.setFor(session.gatedTransport, snapshot.home);
                     void gitAutoSyncOf(session.gatedTransport, session).read();
+                    void gitSmartModeOf(session.gatedTransport, session).read();
                     for (const chat of snapshot.activity?.chats ?? []) this.#chatDaemons.add(chat.id, session.daemonId);
                     for (const run of snapshot.activity?.runs ?? []) this.#runDaemons.add(run.id, session.daemonId);
                     for (const state of session.states.values()) this.#indexSessionState(session, state);

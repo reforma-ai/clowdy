@@ -413,7 +413,12 @@ describe('daemon actor isolation (Stage B1)', () => {
 
         // Owner-only endpoints refuse non-owners with unauthorized.
         expect(await call('GET', '/v1/power', bob)).toMatchObject({ code: 'unauthorized' });
-        for (const path of ['/v1/archive-retention', '/v1/archive-retention/preview?value=30', '/v1/database'])
+        for (const path of [
+            '/v1/archive-retention',
+            '/v1/archive-retention/preview?value=30',
+            '/v1/database',
+            '/v1/usage/counts',
+        ])
             expect(await call('GET', path, bob), path).toMatchObject({ code: 'unauthorized' });
         expect(await call('POST', '/v1/database/compact', bob, {})).toMatchObject({ code: 'unauthorized' });
         expect(await call('GET', '/v1/backend-worker', bob)).toMatchObject({ code: 'unauthorized' });

@@ -26,5 +26,5 @@ export default defineConfig({
             },
         }),
     ],
-    test: { include: ['src/**/*.test.{ts,tsx}'], environment: 'happy-dom', testTimeout: 30_000 },
+    test: { include: ['src/**/*.test.{ts,tsx}', 'scripts/*.test.ts'], environment: 'happy-dom', testTimeout: 30_000 },
 });

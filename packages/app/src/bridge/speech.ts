@@ -1,5 +1,5 @@
 /**
- * Voice dictation on this computer (`.briefback/voice-dictation/plan.md`). The page records the microphone and hands the
+ * Voice dictation on this computer. The page records the microphone and hands the
  * finished clip to main as 16 kHz mono samples; main runs the speech model in a utility process of its own and answers
  * with the text. Audio never leaves the computer: no daemon, no agent and no network take part, a remote environment
  * included. The model is downloaded once, when the person asks for it, into the app's data folder.

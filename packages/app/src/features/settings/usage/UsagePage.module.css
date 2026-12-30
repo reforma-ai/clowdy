@@ -1,0 +1,150 @@
+@reference '@clowdy/styles/rulesets';
+
+.reading {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-24);
+}
+
+.period {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xxs);
+}
+
+.hidden {
+    @ruleset visually-hidden;
+}
+
+/* As wide as the longest usual label, so the arrows stay under the pointer from one period to the next. */
+.periodTrigger {
+    min-width: 9.5rem;
+}
+
+.overview {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+}
+
+.tiles {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--spacing-md);
+}
+
+.tile {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+    padding: var(--spacing-lg) var(--spacing-xl);
+    border: 1px solid transparent;
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    text-align: start;
+    cursor: pointer;
+    outline: none;
+    transition:
+        background-color var(--transition-duration-fast),
+        border-color var(--transition-duration-fast);
+}
+
+.tile[data-hovered] {
+    background-color: var(--color-secondary-muted);
+}
+
+.tile[data-selected] {
+    border-color: var(--color-contrast);
+    background-color: var(--color-surface-float);
+}
+
+.tile[data-focus-visible] {
+    @ruleset focus-ring;
+}
+
+.chartCard {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xl);
+}
+
+.chartHead {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.chartTitle {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+    min-width: 0;
+}
+
+.ranking {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.rank {
+    display: grid;
+    grid-template-columns: var(--spacing-16) minmax(0, 11rem) minmax(0, 1fr) 3.5rem;
+    align-items: center;
+    gap: var(--spacing-md);
+}
+
+.rankIcon {
+    display: inline-flex;
+    justify-content: center;
+}
+
+.rankTrack {
+    display: flex;
+    height: var(--spacing-8);
+}
+
+.rankBar {
+    min-width: 2px;
+    border-radius: 0 var(--radius-xs) var(--radius-xs) 0;
+    background-color: var(--color-contrast);
+}
+
+.rankValue {
+    text-align: end;
+    white-space: nowrap;
+}
+
+.notes {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-xxs);
+}
+
+@media (max-width: 767px) {
+    .tiles {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .ranking {
+        gap: var(--spacing-lg);
+    }
+
+    /* The bar goes under the name, which has the room of the row. */
+    .rank {
+        grid-template-columns: var(--spacing-16) minmax(0, 1fr) auto;
+        row-gap: var(--spacing-xxs);
+    }
+
+    .rankTrack {
+        grid-row: 2;
+        grid-column: 2 / -1;
+    }
+}

@@ -31,6 +31,7 @@ import { copySetupFiles, setupShell } from '../src/domain/workspaceSetup';
 import {
     beginChatChange,
     chatKey,
+    ensureWorktree,
     IDLE_WORKSPACE_MS,
     needsPreparing,
     ownsWorktree,
@@ -41,6 +42,7 @@ import {
     WORKSPACE_TOOL,
     workspaceLayout,
 } from '../src/domain/workspaces';
+import { SSH_ACCEPT_NEW_COMMAND } from '../src/git/cloneEngine';
 import { baseOf } from '../src/git/state';
 import { newId } from '../src/ids';
 import { toolsFor } from '../src/runs/tools';
@@ -62,6 +64,7 @@ import {
 
 import type { Chat, Project, Run, StreamItem } from '@clowdy/protocol';
 import type { Timings } from '../src/config';
+import type { GitNetwork } from '../src/github/gitTransport';
 import type { Harness, Script } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -883,13 +886,7 @@ describe('workspace.open', () => {
             ).workspace
         ).toEqual(workspace);
         expect(listWorkspacesOfProject(h.store.db, project.id)).toHaveLength(1);
-        expect(
-            h.store.db
-                .query(
-                    "SELECT folder_id, workspace_ready FROM activity_events WHERE kind = 'workspace.ready' AND workspace_id = ?"
-                )
-                .all(workspace!.id)
-        ).toEqual([{ folder_id: folder.id, workspace_ready: 1 }]);
+        expect(h.store.db.query('SELECT SUM(worktrees) AS n FROM usage_totals').get()).toEqual({ n: 1 });
 
         // The file system reads the worktree through the row before any chat works there.
         const listed = (await (
@@ -989,11 +986,7 @@ describe('workspace.open', () => {
         });
         expect(open(h, 'prj_unknown', stray)).toMatchObject({ ok: false, error: { code: 'not_found' } });
         expect(h.store.db.query('SELECT COUNT(*) AS n FROM workspaces').get()).toEqual({ n: 0 });
-        expect(
-            h.store.db.query("SELECT COUNT(*) AS n FROM activity_events WHERE kind = 'workspace.ready'").get()
-        ).toEqual({
-            n: 0,
-        });
+        expect(h.store.db.query('SELECT TOTAL(worktrees) AS n FROM usage_totals').get()).toEqual({ n: 0 });
     });
 
     test('refuses a folder of another project and a folder that is no repository', async () => {
@@ -1199,6 +1192,208 @@ describe('Prepare workspace', () => {
 
         await send(dev, 'Start on dev');
         expect(git(dev.workspace!.path, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'origin/dev'));
+    });
+
+    describe('from a local base', () => {
+        /** The clone on `main`, which somebody has moved on origin since. */
+        async function behind(script?: Script) {
+            const context = await setup({ origin: true, ...(script && { script }) });
+            const { seed } = context.remote!;
+
+            context.h.ok('settings.setWorktreeStart', { value: 'checkout' });
+            const old = git(context.repo, 'rev-parse', 'main');
+            git(seed, 'commit', '--allow-empty', '-q', '-m', 'News');
+            git(seed, 'push', '-q', 'origin', 'main');
+
+            return { ...context, old, fresh: git(seed, 'rev-parse', 'HEAD') };
+        }
+
+        const headOf = (path: string) => git(path, 'rev-parse', 'HEAD');
+
+        test('starts from what origin has and brings the clean main checkout up too', async () => {
+            const { repo, store, make, send, stepOf, fresh } = await behind();
+            const chat = await make({ mode: 'new' });
+
+            expect(getWorkspace(store.db, chat.workspace!.id)?.base).toBe('main');
+            await send(chat, 'Start');
+
+            expect(headOf(chat.workspace!.path)).toBe(fresh);
+            expect(headOf(repo)).toBe(fresh);
+            expect(git(repo, 'branch', '--show-current')).toBe('main');
+            expect(git(repo, 'status', '--porcelain')).toBe('');
+            expect(stepOf(chat)[0].output).toContain('Updated the local main to origin/main');
+        });
+
+        test('is moved without a checkout when it is checked out nowhere', async () => {
+            const { repo, make, send, fresh } = await behind();
+
+            git(repo, 'switch', '-q', '-c', 'other');
+            const chat = await make({ mode: 'new', base: 'main' });
+            await send(chat, 'Start');
+
+            expect(headOf(chat.workspace!.path)).toBe(fresh);
+            expect(git(repo, 'rev-parse', 'main')).toBe(fresh);
+            expect(git(repo, 'branch', '--show-current')).toBe('other');
+        });
+
+        test('is not moved to the branch it was made from when that is what it tracks', async () => {
+            const { repo, make, send, old, fresh } = await behind();
+
+            git(repo, 'branch', '-q', '--track', 'feat', 'origin/main');
+            git(repo, 'fetch', '-q', 'origin');
+            expect(git(repo, 'config', 'branch.feat.merge')).toBe('refs/heads/main');
+            expect(git(repo, 'rev-parse', 'origin/main')).toBe(fresh);
+
+            const chat = await make({ mode: 'new', base: 'feat' });
+            await send(chat, 'Start');
+
+            expect(headOf(chat.workspace!.path)).toBe(old);
+            expect(git(repo, 'rev-parse', 'feat')).toBe(old);
+        });
+
+        test.each([undefined, 'ssh -i mine'])('fetches without asking anything (core.sshCommand: %s)', async own => {
+            const { repo, root, fresh } = await behind();
+            const seen: Record<string, string>[] = [];
+            const network: GitNetwork = {
+                run: (_target, _kind, env, run) => {
+                    seen.push(env);
+                    return run([], env, 'origin');
+                },
+            };
+
+            if (own) git(repo, 'config', 'core.sshCommand', own);
+            const path = join(root, 'quiet');
+            await ensureWorktree({
+                folder: repo,
+                path,
+                branch: 'quiet',
+                base: 'main',
+                managed: true,
+                log: () => undefined,
+                network,
+            });
+
+            expect(headOf(path)).toBe(fresh);
+            expect(seen).toHaveLength(1);
+            expect(seen[0]).toMatchObject({ GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never' });
+            // `GIT_SSH_COMMAND` would win over the person's own `core.sshCommand`.
+            const inherited = process.env.GIT_SSH_COMMAND;
+            expect(seen[0].GIT_SSH_COMMAND).toBe((own ? inherited : (inherited ?? SSH_ACCEPT_NEW_COMMAND)) as string);
+        });
+
+        test('starts from what origin has and leaves a main checkout with changes alone', async () => {
+            const { repo, make, send, old, fresh } = await behind();
+
+            writeFileSync(join(repo, 'draft.txt'), 'draft\n');
+            const chat = await make({ mode: 'new' });
+            await send(chat, 'Start');
+
+            expect(headOf(chat.workspace!.path)).toBe(fresh);
+            expect(headOf(repo)).toBe(old);
+            expect(git(repo, 'status', '--porcelain')).toBe('?? draft.txt');
+        });
+
+        test('leaves the main checkout alone while a chat of another project works in it', async () => {
+            const gate = latch();
+            let repoPath: string | undefined;
+            const { h, repo, make, send, chatOf, runOf, old, fresh } = await behind(async function* (turn) {
+                if (turn.options.cwd === repoPath) await gate.wait(turn.signal);
+                yield { type: 'session', sessionId: `s${turn.number}` };
+                yield { type: 'done', result: 'Done' };
+            });
+            repoPath = repo;
+            const other = h.ok('project.add', { name: 'Same folder', folders: [repo] }) as { project: Project };
+            const { chat: busy } = (await h.okAsync('chat.create', { projectId: other.project.id })) as { chat: Chat };
+
+            h.ok('chat.send', { chatId: busy.id, text: 'Hold' });
+            await waitFor(
+                () => chatOf(busy.id).orchestratorRunId !== undefined && runOf(busy.id).status === 'running',
+                'the other chat to work'
+            );
+
+            const chat = await make({ mode: 'new' });
+            await send(chat, 'Start');
+
+            expect(headOf(chat.workspace!.path)).toBe(fresh);
+            expect(headOf(repo)).toBe(old);
+            gate.release();
+        });
+
+        test.each([false, true])('keeps commits that were never pushed (diverged: %s)', async diverged => {
+            const { repo, make, send } = await behind();
+
+            if (!diverged) git(repo, 'pull', '-q', '--ff-only');
+            git(repo, 'commit', '--allow-empty', '-q', '-m', 'Mine');
+            const mine = headOf(repo);
+            const chat = await make({ mode: 'new' });
+            await send(chat, 'Start');
+
+            expect(headOf(chat.workspace!.path)).toBe(mine);
+            expect(headOf(repo)).toBe(mine);
+        });
+
+        test("starts from what origin has and leaves another member's checkout of the base alone", async () => {
+            const { repo, root, store, project, folder, make, send, old, fresh } = await behind();
+            const theirs = join(root, 'theirs');
+
+            git(repo, 'switch', '-q', '-c', 'other');
+            git(repo, 'worktree', 'add', '-q', theirs, 'main');
+            insertWorkspace(store.db, {
+                id: newId('wks'),
+                projectId: project.id,
+                folderId: folder.id,
+                path: realpathSync(theirs),
+                branch: 'main',
+                managed: false,
+                ready: true,
+                createdAt: Date.now(),
+                ownerBackendId: 'backend',
+                ownerUserId: 'member',
+            });
+            const chat = await make({ mode: 'new', base: 'main' });
+            await send(chat, 'Start');
+
+            expect(headOf(chat.workspace!.path)).toBe(fresh);
+            expect(headOf(theirs)).toBe(old);
+        });
+
+        test('uses the local branch when origin cannot be reached', async () => {
+            const { root, repo, make, send, stepOf, old } = await behind();
+
+            git(repo, 'remote', 'set-url', 'origin', join(root, 'not-there.git'));
+            const chat = await make({ mode: 'new' });
+            await send(chat, 'Start');
+
+            expect(headOf(chat.workspace!.path)).toBe(old);
+            expect(stepOf(chat)[0].output).toContain('Could not fetch origin/main, using the local main');
+        });
+
+        test('gives chats that start together the same fresh commit', async () => {
+            const { make, send, fresh } = await behind();
+            const chats = await Promise.all([1, 2, 3, 4].map(() => make({ mode: 'new' })));
+
+            await Promise.all(chats.map(chat => send(chat, 'Start')));
+
+            expect(chats.map(chat => headOf(chat.workspace!.path))).toEqual(chats.map(() => fresh));
+        });
+
+        test.each(['checkout', 'base'] as const)(
+            'a standalone worktree starts from what origin has too (start from: %s)',
+            async value => {
+                const { h, repo, project, folder, old, fresh } = await behind();
+
+                h.ok('settings.setWorktreeStart', { value });
+                const created = (await h.okAsync('workspace.create', {
+                    projectId: project.id,
+                    folderId: folder.id,
+                    branchName: 'standalone',
+                })) as { path: string };
+
+                expect(headOf(created.path)).toBe(fresh);
+                // Only a local base is brought up; `origin/main` is a base of its own.
+                expect(headOf(repo)).toBe(value === 'checkout' ? fresh : old);
+            }
+        );
     });
 
     test('says in the log that it used the last fetched ref when the fetch fails, and goes on', async () => {

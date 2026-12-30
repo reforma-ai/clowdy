@@ -21,6 +21,7 @@ import {
     useState,
 } from 'react';
 
+import { ChatDiagramStyleContext, diagramStylePreference } from '../features/chats/diagramStylePreference';
 import { useOptionalProjectState } from '../stores/hooks';
 import { RevokeBlobUrlContext } from './blobUrlRetention';
 import { COMPACT_TOOL } from './compaction';
@@ -446,6 +447,7 @@ export const StreamView = observer(function StreamView({
         childCallsRef.current = nextChildCalls;
     const childCalls = childCallsRef.current;
     const marks = useMemo(() => turnMarks(items), [items]);
+    const turnIds = useMemo(() => new Set(marks.map(mark => mark.id)), [marks]);
     const blocks = useMemo(() => streamBlocks(items, active, childCalls), [items, active, childCalls]);
     const trackPromptJump = onCanJumpToLastPromptChange !== undefined;
 
@@ -620,7 +622,7 @@ export const StreamView = observer(function StreamView({
         forkPoint !== undefined &&
         (block.kind === 'item' ? block.item.id === forkPoint : block.items.some(item => item.id === forkPoint));
 
-    return (
+    const content = (
         <StreamLinksContext value={links}>
             <ImageAttachmentsContext value={imageAttachments}>
                 <RevokeBlobUrlContext value={revokeBlobUrl}>
@@ -676,6 +678,11 @@ export const StreamView = observer(function StreamView({
                                                             block={block}
                                                             context={rowContext}
                                                             reveal={block.items.some(item => item.id === revealMessage)}
+                                                            turn={
+                                                                block.items[0] && turnIds.has(block.items[0].id)
+                                                                    ? block.items[0].id
+                                                                    : undefined
+                                                            }
                                                         />
                                                         {endsHistory(block) && divider}
                                                     </Fragment>
@@ -687,6 +694,13 @@ export const StreamView = observer(function StreamView({
                                                             items={block.items}
                                                             live={block === liveToolGroup}
                                                             showWorkingPlaceholder={showWorkingPlaceholder}
+                                                            active={active}
+                                                            childCalls={childCalls}
+                                                            turn={
+                                                                block.items[0] && turnIds.has(block.items[0].id)
+                                                                    ? block.items[0].id
+                                                                    : undefined
+                                                            }
                                                         />
                                                         {endsHistory(block) && divider}
                                                     </Fragment>
@@ -777,6 +791,7 @@ export const StreamView = observer(function StreamView({
             </ImageAttachmentsContext>
         </StreamLinksContext>
     );
+    return <ChatDiagramStyleContext value={diagramStylePreference.style}>{content}</ChatDiagramStyleContext>;
 });
 
 function WaitingNotice({ message, until }: { message: string; until?: number }) {

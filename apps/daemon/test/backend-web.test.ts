@@ -113,6 +113,7 @@ test('only the files of a build are pages; everything else meets the API guards 
         '/assets/../index.html.bak',
         '/assets/missing.js',
         '/favicon.ico',
+        '/opendil/missing',
         '/v1/unknown',
     ])
         expect((await get(path)).status).toBe(426);
@@ -149,4 +150,25 @@ test('the page a mockup runs in has a policy of its own, with scripts and no ori
     expect(policy).toContain("default-src 'none'");
     expect(policy).toContain("frame-ancestors 'self'");
     expect(policy).toEndWith('sandbox allow-scripts allow-forms');
+});
+
+test('OpenDIL can load its script from an opaque sandbox without relaxing other pages', async () => {
+    const folder = pages();
+    mkdirSync(join(folder, 'opendil'));
+    writeFileSync(join(folder, 'opendil/frame.html'), 'frame');
+    writeFileSync(join(folder, 'opendil/frame.js'), 'runtime');
+    writeFileSync(join(folder, 'opendil/other.html'), 'other');
+    const { get } = await backend(loadBackendWeb(folder));
+
+    const frame = await get('/opendil/frame.html');
+    const script = await get('/opendil/frame.js');
+    const other = await get('/opendil/other.html');
+
+    expect(frame.headers.get('content-security-policy')).toBe("sandbox allow-scripts; frame-ancestors 'self'");
+    expect(await frame.text()).toBe('frame');
+    expect(script.headers.get('content-security-policy')).toBeNull();
+    expect(script.headers.get('cross-origin-resource-policy')).toBe('cross-origin');
+    expect(await script.text()).toBe('runtime');
+    expect(other.headers.get('cross-origin-resource-policy')).toBe('same-origin');
+    expect(other.headers.get('content-security-policy')).toContain("frame-ancestors 'none'");
 });

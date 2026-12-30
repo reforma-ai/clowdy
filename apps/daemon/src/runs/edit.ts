@@ -1,7 +1,6 @@
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor } from '../actor';
-import { recordActivity } from '../db/activity';
 import { getChatLastRun, setChatLastRun, setForkPoint } from '../db/chats';
 import { canReusePendingSession, firstUserItem, itemBefore, listItems, nextSeq } from '../db/items';
 import { firstWords, isFirstWords, requireChat, saveChat } from '../domain/chats';
@@ -249,14 +248,6 @@ export async function prepareEdit(
                     title: body.kind === 'user' ? firstWords(body) : source.title,
                 });
             }
-
-            recordActivity(store.db, {
-                kind: 'chat.message.edited',
-                at: Date.now(),
-                projectId: source.projectId,
-                chatId: sent.chatId,
-                runId: sent.runId,
-            });
 
             return { chatId: sent.chatId, runId: sent.runId };
         } finally {

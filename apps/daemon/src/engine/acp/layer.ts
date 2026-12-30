@@ -23,7 +23,7 @@ export const BACKGROUND_HANDOFF_MS = 2000;
 /**
  * How long it waits when a report of completed background work may start after a turn. Claude's adapter says
  * `running` for that turn only when the model's first output arrives, which took 0.75 to 1.7 s in thirteen samples and more than 2 s in one, whose
- * report a two-second guard lost (`.briefback/background-work/research/acp-background-probe.md`, "Real check through the daemon"). No marker comes
+ * report a two-second guard lost (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/background-work/research/acp-background-probe.md, "Real check through the daemon"). No marker comes
  * before that output, so this is a bound on a slow model call, not a measure of one; a session whose agent never reports ends after it.
  */
 export const BACKGROUND_REPORT_MS = 20_000;

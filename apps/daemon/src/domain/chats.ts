@@ -370,11 +370,17 @@ export function stoppedSubtree(store: Store, chat: Chat): Chat[] {
  * (`chat.deleted`, the deepest first), so a client drops them all. The workflow runs the chat started go with it (their rows are keyed to it). The files' folders
  * go once the transaction commits. Returns the ids of every run removed.
  *
- * A chat's worktree row goes with the last chat that points at it. A standalone worktree keeps its row and setup state.
+ * A chat's worktree row goes with the last chat that points at it. A standalone worktree keeps its row and setup state, unless it is `removedWorkspaceId`, the one that was
+ * just removed from the disk.
  * The worktree on the disk and its branch are not touched here
  * (a delete that removes them does it first: `removeChatWorkspace`), and a worktree that stays is listed by git as any other.
  */
-export function deleteChat(store: Store, chatId: string, attachments: AttachmentsService): string[] {
+export function deleteChat(
+    store: Store,
+    chatId: string,
+    attachments: AttachmentsService,
+    removedWorkspaceId?: string
+): string[] {
     return store.tx(() => {
         const chats = stoppedSubtree(store, requireChat(store, chatId));
         store.assertIdleSessionsStopped({ chatIds: new Set(chats.map(chat => chat.id)) });
@@ -407,7 +413,9 @@ export function deleteChat(store: Store, chatId: string, attachments: Attachment
         for (const workspaceId of workspaceIds) {
             const workspace = getWorkspace(store.db, workspaceId);
 
-            if (workspace && !isStandaloneWorktree(workspace) && chatsOfWorkspace(store.db, workspaceId).length === 0) {
+            const kept = workspace && isStandaloneWorktree(workspace) && workspaceId !== removedWorkspaceId;
+
+            if (workspace && !kept && chatsOfWorkspace(store.db, workspaceId).length === 0) {
                 deleteWorkspace(store.db, workspaceId);
             }
         }

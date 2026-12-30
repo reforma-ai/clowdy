@@ -192,6 +192,7 @@ function fixtureSkills(projectId: ProjectId): FixtureSkill[] {
             'clowdy:orchestrate',
             'Entry skill of every chat: classify the message, plan a task graph, do the work yourself or with your own sub-agents, verify the result with commands, and report briefly.'
         ),
+        skill('system', 'clowdy:chat-widgets', 'Draw a card, table, chart or simple interactive widget in an answer.'),
         skill('system', 'clowdy:thread', 'Work on an assignment from a parent chat and report the result.'),
         skill(
             'user',

@@ -1,0 +1,529 @@
+/*
+ * Clowdy's look for chat widgets. OpenDIL draws a widget in a frame of its own, where the app's styles do not reach, so
+ * `scripts/opendil-runtime.ts` puts this file and the Onest font into the frame's page. `WidgetBlock` reads the names of
+ * the tokens used here and sends their values, so a rule may use any token of the app.
+ *
+ * A widget is content, so its marks and controls are neutral (contrast and secondary). Terracotta stays the voice of the
+ * app: here it is only the focus.
+ *
+ * OpenDIL writes sizes, radii and some colors as inline styles, which only `!important` overrides.
+ */
+
+.dil-scope {
+    --squircle-lg: calc(var(--radius-lg) * var(--squircle-radius-factor));
+    --squircle-md: calc(var(--radius-md) * var(--squircle-radius-factor));
+    --squircle-sm: calc(var(--radius-sm) * var(--squircle-radius-factor));
+
+    -webkit-font-smoothing: antialiased;
+}
+
+/* Figures stay proportional in every widget. */
+.dil-scope * {
+    font-variant-numeric: normal !important;
+}
+
+/* Text. Prose has the line height of the chat around it (20px), controls that of the app's own (18px). */
+.dil-scope .text-sm {
+    font-size: var(--text-md);
+    line-height: var(--leading-md);
+}
+
+.dil-scope .text-xs {
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+}
+
+.dil-scope .font-semibold {
+    font-weight: 500;
+}
+
+.dil-scope [data-d-component='title'] {
+    font-size: var(--text-lg) !important;
+    font-weight: 500 !important;
+    line-height: var(--leading-lg) !important;
+}
+
+.dil-scope [data-d-component='caption'] {
+    font-size: var(--text-sm) !important;
+    line-height: var(--leading-sm) !important;
+}
+
+.dil-scope [data-d-component='text'] {
+    line-height: var(--leading-lg);
+}
+
+/* The sizes of the format (12, 14, 16, 18, 24 and 30px) on the app's scale. */
+.dil-scope [data-d-component][style*='font-size: 0.75rem'] {
+    font-size: var(--text-sm) !important;
+    line-height: var(--leading-sm) !important;
+}
+
+.dil-scope [data-d-component][style*='font-size: 0.875rem'] {
+    font-size: var(--text-md) !important;
+    line-height: var(--leading-lg) !important;
+}
+
+.dil-scope [data-d-component][style*='font-size: 1rem'] {
+    font-size: var(--text-lg) !important;
+    line-height: var(--leading-lg) !important;
+}
+
+.dil-scope [data-d-component]:not([data-d-component='title'])[style*='font-size: 1.125rem'] {
+    font-size: var(--text-xl) !important;
+    line-height: var(--leading-xl) !important;
+}
+
+.dil-scope [data-d-component]:is([style*='font-size: 1.5rem'], [style*='font-size: 1.875rem']) {
+    font-size: calc(var(--text-sm) * 2) !important;
+    line-height: calc(var(--leading-md) + var(--spacing-md) + var(--spacing-xxs)) !important;
+}
+
+/* Boxes. The named radii of the format, as squircles on the app's scale. */
+.dil-scope .dil-layout {
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.dil-scope .dil-layout[style*='border-radius: 4px'] {
+    border-radius: var(--squircle-sm) !important;
+}
+
+.dil-scope .dil-layout[style*='border-radius: 6px'] {
+    border-radius: var(--squircle-md) !important;
+}
+
+.dil-scope .dil-layout:is([style*='border-radius: 8px'], [style*='border-radius: 12px']) {
+    border-radius: var(--squircle-lg) !important;
+}
+
+.dil-scope .dil-layout[style*='border-radius: 16px'] {
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor)) !important;
+}
+
+.dil-scope .dil-layout[style*='border-radius: 9999px'] {
+    corner-shape: round;
+}
+
+/* Buttons and pressable plates */
+.dil-scope :is([data-slot='button'], [data-slot='popover-trigger']):not(.dil-legend-item) {
+    gap: var(--spacing-sm);
+    height: var(--spacing-36);
+    padding: var(--spacing-sm) var(--spacing-14);
+    border: 1px solid transparent;
+    border-radius: var(--squircle-lg);
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-contrast);
+    box-shadow: none;
+    color: var(--color-contrast-content);
+    font-size: var(--text-md);
+    font-weight: 400;
+    line-height: var(--leading-md);
+    transition: 150ms ease-out;
+    transition-property: background-color, border-color, color, opacity;
+}
+
+/* A button in a column keeps its own width, unless the widget asks for a block one. */
+.dil-scope :is([data-slot='button'], [data-slot='popover-trigger']):not(.dil-legend-item, .w-full) {
+    width: fit-content;
+}
+
+.dil-scope :is([data-slot='button'], [data-slot='popover-trigger']):not(.dil-legend-item):hover {
+    background-color: var(--color-contrast-light);
+}
+
+.dil-scope :is([data-slot='button'], [data-slot='popover-trigger'])[data-variant='outline'] {
+    border-color: var(--color-secondary-border);
+    background-color: transparent;
+    color: var(--color-text);
+}
+
+.dil-scope :is([data-slot='button'], [data-slot='popover-trigger'])[data-variant='outline']:hover {
+    border-color: var(--color-secondary-border-hover);
+    background-color: transparent;
+}
+
+.dil-scope :is([data-slot='button'], [data-slot='popover-trigger'])[data-variant='ghost']:not(.dil-legend-item) {
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-secondary-muted-content);
+}
+
+.dil-scope :is([data-slot='button'], [data-slot='popover-trigger'])[data-variant='ghost']:not(.dil-legend-item):hover {
+    background-color: var(--color-secondary-muted);
+}
+
+.dil-scope :is([data-slot='button'], [data-slot='popover-trigger'])[data-size='sm']:not(.dil-legend-item) {
+    height: var(--spacing-30);
+    padding: var(--spacing-xs) var(--spacing-10);
+    border-radius: var(--squircle-md);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+}
+
+.dil-scope :is([data-slot='button'], [data-slot='popover-trigger'])[data-size='xs']:not(.dil-legend-item) {
+    height: var(--spacing-24);
+    padding: var(--spacing-xxs) var(--spacing-md);
+    border-radius: var(--squircle-sm);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+}
+
+.dil-scope :is(button, input, [role='slider']):disabled {
+    opacity: var(--opacity-disabled);
+}
+
+.dil-scope button.dil-layout:hover {
+    background-color: var(--color-secondary-muted-light);
+}
+
+.dil-scope :is([data-slot='carousel-previous'], [data-slot='carousel-next']) {
+    width: var(--spacing-30);
+    height: var(--spacing-30);
+    border: 1px solid var(--color-secondary-border);
+    background-color: var(--color-surface);
+    box-shadow: none;
+    color: var(--color-text);
+}
+
+/* At an end the arrow would only cover the words of the slide. */
+.dil-scope :is([data-slot='carousel-previous'], [data-slot='carousel-next']):disabled {
+    visibility: hidden;
+}
+
+/* The one focus ring of the app. A text field shows focus with its border. */
+.dil-scope :is(button, [role='slider'], .dil-plot, .dil-markdown-table):focus-visible {
+    border-color: transparent;
+    outline: var(--spacing-xs) solid var(--color-focus-ring) !important;
+    outline-offset: 0;
+    box-shadow: none;
+}
+
+/* Segmented control: the filled `md` ToggleButtonGroup */
+.dil-scope .dil-toggle-group {
+    gap: var(--spacing-sm);
+    height: var(--spacing-36);
+    padding: var(--spacing-xs);
+    border-radius: var(--squircle-lg);
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary);
+}
+
+.dil-scope .dil-toggle-group:has(> :nth-child(5)) {
+    height: auto;
+}
+
+.dil-scope .dil-toggle-group-item {
+    height: var(--spacing-28);
+    min-width: var(--spacing-28);
+    padding: var(--spacing-sm) var(--spacing-14);
+    border-radius: var(--squircle-md);
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: transparent;
+    box-shadow: none;
+    color: var(--color-secondary-muted-text);
+    font-size: var(--text-md);
+    font-weight: 400;
+    line-height: var(--leading-md);
+}
+
+.dil-scope .dil-toggle-group-item[data-state='on'] {
+    background-color: var(--color-surface);
+    box-shadow: 0 var(--spacing-4) var(--spacing-6) 0 var(--color-dark-a8);
+    color: var(--color-text);
+}
+
+.dil-scope[data-theme='dark'] .dil-toggle-group-item[data-state='on'] {
+    box-shadow: none;
+}
+
+.dil-scope .dil-toggle-group-item[data-state='off']:hover {
+    background-color: var(--color-secondary-muted-light);
+}
+
+/* Badge: the pill Chip */
+.dil-scope [data-slot='badge'] {
+    gap: var(--spacing-xs);
+    height: var(--spacing-20);
+    padding: 0 var(--spacing-md);
+    border: 0;
+    background-color: var(--color-secondary-muted-light);
+    color: var(--color-secondary-muted-content);
+    font-size: var(--text-xs);
+    line-height: var(--leading-xs);
+}
+
+.dil-scope [data-slot='badge']:has(> svg:first-child) {
+    padding-inline-start: var(--spacing-xs);
+}
+
+/* Fields */
+.dil-scope [data-slot='input'] {
+    height: var(--spacing-36);
+    padding: var(--spacing-sm) var(--spacing-10);
+    border: 1px solid transparent;
+    border-radius: var(--squircle-lg);
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary);
+    box-shadow: none;
+    color: var(--color-secondary-content);
+    font-size: var(--text-md);
+    line-height: var(--leading-md);
+}
+
+.dil-scope [data-slot='input']::placeholder {
+    color: currentColor;
+    opacity: var(--opacity-placeholder);
+}
+
+.dil-scope [data-slot='input']:hover {
+    border-color: var(--color-secondary-muted-border);
+}
+
+.dil-scope [data-slot='input']:focus {
+    border-color: var(--color-primary);
+    box-shadow: none;
+}
+
+/* Safari on iOS zooms into a field with smaller text. */
+@supports (-webkit-touch-callout: none) {
+    .dil-scope [data-slot='input'] {
+        font-size: max(1rem, var(--text-md));
+    }
+}
+
+.dil-scope label:has(> :is([data-slot='checkbox'], [data-slot='radio-group-item'])) {
+    gap: var(--spacing-md);
+    width: fit-content;
+    min-height: 0;
+}
+
+.dil-scope :is([data-slot='checkbox'], [data-slot='radio-group-item']) {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: var(--spacing-18);
+    height: var(--spacing-18);
+    border-color: var(--color-secondary-muted-border);
+    background-color: var(--color-secondary-muted-light);
+    box-shadow: none;
+}
+
+.dil-scope [data-slot='checkbox'] {
+    border-radius: var(--squircle-sm);
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.dil-scope :is([data-slot='checkbox'], [data-slot='radio-group-item']):hover {
+    border-color: var(--color-secondary-muted-border-hover);
+}
+
+.dil-scope :is([data-slot='checkbox'], [data-slot='radio-group-item'])[data-state='checked'] {
+    border-color: var(--color-contrast);
+    background-color: var(--color-contrast);
+    color: var(--color-contrast-content);
+}
+
+.dil-scope [data-slot='radio-group-indicator'] svg {
+    width: var(--spacing-sm);
+    height: var(--spacing-sm);
+    fill: var(--color-contrast-content);
+    stroke: none;
+}
+
+.dil-scope [data-slot='slider'][data-orientation='horizontal'] {
+    min-height: var(--spacing-24);
+}
+
+.dil-scope [data-slot='slider-track'] {
+    background-color: var(--color-secondary-border);
+}
+
+.dil-scope [data-slot='slider-track'][data-orientation='horizontal'] {
+    height: var(--spacing-xs);
+}
+
+.dil-scope [data-slot='slider-track'][data-orientation='vertical'] {
+    width: var(--spacing-xs);
+}
+
+.dil-scope [data-slot='slider-range'] {
+    background-color: var(--color-contrast);
+}
+
+.dil-scope [data-slot='slider-thumb'] {
+    box-sizing: border-box;
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+    border: 1px solid var(--color-secondary-border-hover);
+    background-color: var(--color-surface-float);
+    box-shadow: var(--shadow-xs);
+    cursor: grab;
+}
+
+.dil-scope [data-slot='slider-thumb']:hover {
+    border-color: var(--color-contrast);
+    box-shadow: var(--shadow-xs);
+}
+
+.dil-scope [data-slot='slider-thumb']:active {
+    cursor: grabbing;
+}
+
+/* Tables: the chat's Markdown table. Inside a card the card is the frame, and the text stands on the card's own edges. */
+.dil-scope :is([data-slot='table-container'], .dil-markdown-table) {
+    border: 1px solid var(--color-secondary-muted);
+    border-radius: var(--squircle-md);
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.dil-scope :is([data-slot='table'], .dil-markdown-table > table) {
+    border-collapse: collapse;
+    font-size: var(--text-md);
+    line-height: var(--leading-lg);
+}
+
+.dil-scope .dil-document tr:is([data-slot='table-row'], .dil-markdown-table tr) {
+    border-bottom: 1px solid var(--color-secondary-muted);
+    background-color: transparent;
+}
+
+.dil-scope .dil-document :is(tbody > tr:last-child, tbody > :last-child > tr:last-child) {
+    border-bottom: 0;
+}
+
+.dil-scope .dil-document :is([data-slot='table-cell'], .dil-markdown-table :is(th, td)) {
+    padding: var(--spacing-sm) var(--spacing-md);
+    border-bottom: 0;
+    vertical-align: top;
+    white-space: normal;
+}
+
+.dil-scope .dil-document :is(thead tr, tbody > tr:first-child:has(> td strong)) {
+    background-color: var(--color-background);
+}
+
+.dil-scope .dil-layout[style*='px solid'] :is([data-slot='table-container'], .dil-markdown-table) {
+    border: 0;
+    border-radius: 0;
+}
+
+.dil-scope .dil-document .dil-layout[style*='px solid'] :is(thead tr, tbody > tr:first-child:has(> td strong)) {
+    background-color: transparent;
+}
+
+.dil-scope .dil-document .dil-layout[style*='px solid'] :is(th, td):first-child {
+    padding-inline-start: 0;
+}
+
+.dil-scope .dil-document .dil-layout[style*='px solid'] :is(th, td):last-child {
+    padding-inline-end: 0;
+}
+
+/* The last row leaves the room under it to the card. */
+.dil-scope .dil-document .dil-layout[style*='px solid'] tbody > tr:last-child > td {
+    padding-block-end: 0;
+}
+
+.dil-scope .dil-markdown th {
+    font-weight: 600;
+}
+
+/* Charts */
+.dil-scope [data-slot='chart'],
+.dil-scope .dil-legend-item {
+    font-size: var(--text-xs);
+    line-height: var(--leading-xs);
+}
+
+.dil-scope .dil-chart-legend {
+    gap: var(--spacing-xs);
+    min-height: 0;
+}
+
+.dil-scope .dil-legend-item {
+    gap: var(--spacing-xs);
+    height: auto;
+    padding: var(--spacing-xxs) var(--spacing-xs);
+    border-radius: var(--squircle-sm);
+    corner-shape: superellipse(var(--squircle-value));
+    color: var(--color-secondary-muted-text);
+}
+
+.dil-scope .dil-legend-swatch {
+    width: var(--spacing-md);
+    height: var(--spacing-md);
+    border-radius: var(--spacing-xxs);
+}
+
+/* Floats: the app's popover, also for the values of a chart */
+.dil-scope :is([data-slot='popover-content'], .dil-snap-tooltip > div) {
+    border: 1px solid var(--color-surface-border);
+    border-radius: var(--squircle-lg);
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-surface-float);
+    box-shadow: var(--shadow-float);
+    color: var(--color-text);
+}
+
+.dil-scope [data-slot='popover-content'] {
+    padding: var(--spacing-lg);
+}
+
+.dil-scope .dil-snap-tooltip .font-mono {
+    font-family: inherit;
+}
+
+.dil-scope .dil-tooltip {
+    padding: var(--spacing-md) var(--spacing-lg);
+    border-radius: var(--squircle-lg);
+    corner-shape: superellipse(var(--squircle-value));
+    background: var(--color-tooltip);
+    box-shadow: none;
+    color: var(--color-tooltip-foreground);
+    font-size: var(--text-sm);
+    line-height: var(--leading-sm);
+}
+
+/* Markdown inside a widget */
+.dil-scope .dil-markdown :is(h1, h2, h3, h4) {
+    margin: 0;
+    font-size: var(--text-lg);
+    font-weight: 600;
+    line-height: var(--leading-lg);
+}
+
+.dil-scope .dil-markdown li {
+    margin-block: var(--spacing-xs);
+}
+
+.dil-scope .dil-markdown :not(pre) > code {
+    padding: var(--spacing-xxs) var(--spacing-sm);
+    border-radius: var(--squircle-sm);
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    font-size: var(--text-xs);
+}
+
+.dil-scope .dil-code-block {
+    border-radius: var(--squircle-lg);
+    corner-shape: superellipse(var(--squircle-value));
+}
+
+.dil-scope .dil-code-block > div:first-child {
+    padding: var(--spacing-xs) var(--spacing-xs) var(--spacing-xs) var(--spacing-lg);
+}
+
+.dil-scope .dil-code-block > div:first-child button[data-slot='button'][data-variant='ghost'] {
+    width: var(--spacing-24);
+    height: var(--spacing-24);
+    padding: 0;
+    border-radius: var(--squircle-sm);
+    background-color: transparent;
+}
+
+.dil-scope .dil-code-block > div:first-child button[data-slot='button'][data-variant='ghost']:hover {
+    background-color: var(--color-secondary-muted-light);
+}
+
+.dil-scope .dil-code-block > div:first-child svg {
+    width: var(--spacing-14);
+    height: var(--spacing-14);
+}

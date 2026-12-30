@@ -2,7 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { DIFFERENT_REPOSITORY, folderNames } from '@clowdy/protocol';
 import { makeAutoObservable, observableRef, runInAction, when } from 'mobx';
 
-import { TransportError } from '../../daemon/transport';
+import { isUnknownRequest, TransportError } from '../../daemon/transport';
 import { type CloneFailure, reasonOf } from '../../shell/cloneJob';
 import { pairThisComputer } from '../backends/backendActions';
 import { isConnected } from '../backends/backendsView';
@@ -260,14 +260,16 @@ export class SpaceFolderSetup {
         id: string,
         path: string,
         { previousPath, create }: { previousPath?: string; create: boolean }
-    ): Promise<void> {
+    ): Promise<boolean> {
         const row = this.rows.find(item => item.folder.id === id);
-        if (this.busy || !this.isCurrent() || !row || !path.trim()) return;
+        if (this.busy || !this.isCurrent() || !row || !path.trim()) return false;
         this.busy = true;
         ++this.read;
         this.update(id, { failure: undefined });
+        let attached = false;
         try {
             await this.attach(row.folder, path.trim(), { previousPath, create });
+            attached = true;
         } catch (error) {
             if (this.isCurrent()) runInAction(() => this.update(id, { failure: reasonOf(error) }));
         } finally {
@@ -276,6 +278,7 @@ export class SpaceFolderSetup {
             });
         }
         await this.load();
+        return attached;
     }
 
     private attach(
@@ -301,6 +304,37 @@ export class SpaceFolderSetup {
             },
             this.daemonId
         );
+    }
+
+    /** Pins the folder to the default on this device without moving any files. */
+    async resetPath(id: string, previousPath: string): Promise<string> {
+        const folder = this.rows.find(item => item.folder.id === id)?.folder;
+        if (this.busy || !this.isCurrent() || !folder?.git) throw new Error(m.desktop_settings_space_folders_reopen());
+        this.busy = true;
+        ++this.read;
+        this.update(id, { failure: undefined });
+        try {
+            return await this.root.resetSpaceFolder(
+                {
+                    backendId: this.backendId,
+                    spaceId: this.spaceId,
+                    spaceName: this.spaceName,
+                    folders: [{ id, name: folder.name, git: folder.git, previousPath }],
+                },
+                this.daemonId
+            );
+        } catch (error) {
+            if (isUnknownRequest(error) || (error instanceof TransportError && error.status === 404))
+                throw new Error(
+                    m.desktop_space_folders_update_device({ device: this.root.daemonLabel(this.daemonId) })
+                );
+            throw error;
+        } finally {
+            runInAction(() => {
+                this.busy = false;
+            });
+            await this.load();
+        }
     }
 
     /**

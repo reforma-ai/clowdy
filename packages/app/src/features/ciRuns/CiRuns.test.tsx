@@ -19,7 +19,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { openEffects } from '../openWith';
-import { CiRunCard } from './CiRunCard';
+import { CiRunRow } from './CiRunRow';
 import { CiRuns } from './CiRuns';
 import { durationOf, failureDetails, orderedJobs } from './ciRun';
 import { collapseCardViews } from './ciRunMemory';
@@ -266,7 +266,7 @@ describe('CiRuns', () => {
     it('keeps an explicitly opened card open when the run passes, and collapses when closed', async () => {
         const [ci] = fixtureCiRuns(Date.now());
         const show = (id: string, state: CiState) =>
-            act(async () => reactRoot.render(<CiRunCard run={{ ...ci!, id, state }} />));
+            act(async () => reactRoot.render(<CiRunRow run={{ ...ci!, id, state }} />));
         const jobs = () => container.querySelector('[role="grid"]');
 
         await show('kept-closed', 'running');

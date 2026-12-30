@@ -334,6 +334,34 @@ describe('GET /v1/git/clone-target', () => {
     });
 });
 
+test('a Space clone preview keeps its own parent when the name is occupied or the Space is renamed', async () => {
+    const h = await start();
+    mkdirSync(join(h.config.projectsDir, 'work'), { recursive: true });
+    const projects = realpathSync(h.config.projectsDir);
+    const preview = async (spaceId: string, spaceName: string) => {
+        const query = new URLSearchParams({ url: 'file:///srv/git/infra.git', spaceId, spaceName });
+        const response = await h.fetch(`/v1/git/space-clone-target?${query}`);
+        expect(response.status).toBe(200);
+        return (await response.json()) as GitCloneTarget;
+    };
+
+    const work = join(projects, 'work-2');
+    const personal = join(projects, 'personal');
+    expect(await preview('work-space', 'Work')).toEqual({ folder: work, path: join(work, 'infra') });
+    expect(await preview('personal-space', 'Personal')).toEqual({ folder: personal, path: join(personal, 'infra') });
+    expect(await preview('work-space', 'Renamed')).toEqual({ folder: work, path: join(work, 'infra') });
+    expect(readdirSync(projects)).toEqual(['work']);
+
+    const assigned = join(work, 'infra');
+    mkdirSync(assigned, { recursive: true });
+    h.ok('project.add', { name: 'Existing', folders: [assigned] });
+    expect(await preview('work-space', 'Work')).toMatchObject({ path: assigned, blocked: expect.any(String) });
+
+    mkdirSync(join(work, '.git'), { recursive: true });
+    const replacement = join(projects, 'work-3');
+    expect(await preview('work-space', 'Work')).toEqual({ folder: replacement, path: join(replacement, 'infra') });
+});
+
 describe('POST /v1/git/clone', () => {
     test('clones a repository by path and by file:// URL into a missing folder, an empty one and a folder with files, and says the real path', async () => {
         const h = await start();

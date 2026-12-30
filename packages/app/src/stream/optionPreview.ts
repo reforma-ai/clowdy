@@ -95,8 +95,10 @@ export function lowestEdge(element: Element): number {
 
 /** What a live mockup tells the window around it. The mockup's own script can say the same, so neither is trusted with more than it does. */
 export interface LiveMessage {
-    /** Grows with the content; it never shrinks, so the dialog does not jump. */
+    /** Grows with the content; it never shrinks, so the dialog or message does not jump. */
     previewHeight?: number;
+    /** Natural horizontal width of the content, so a scaled thumbnail fits it without cross-origin reads. */
+    previewWidth?: number;
     previewKey?: string;
 }
 
@@ -107,10 +109,18 @@ export const DIALOG_KEYS = ['Escape', 'ArrowLeft', 'ArrowRight'];
 const REPORTER = `<script>(() => {
 const lowestEdge = ${lowestEdge};
 let height = 0;
+let width = -1;
 const measure = () => {
-    const next = Math.ceil(lowestEdge(document.body));
-    if (next > height) parent.postMessage({ previewHeight: (height = next) }, '*');
+    const nextHeight = Math.ceil(lowestEdge(document.body));
+    const root = document.documentElement;
+    const nextWidth = root.scrollWidth > root.clientWidth ? Math.ceil(root.scrollWidth) : 0;
+    if (nextHeight > height || nextWidth !== width) {
+        height = Math.max(height, nextHeight);
+        width = nextWidth;
+        parent.postMessage({ previewHeight: height, previewWidth: width }, '*');
+    }
 };
+addEventListener('DOMContentLoaded', () => requestAnimationFrame(measure));
 addEventListener('load', () => {
     measure();
     new ResizeObserver(measure).observe(document.body);
@@ -144,7 +154,7 @@ export function htmlPreviewPage(html: string, { colors, dark, css = '', viewport
             : `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; img-src data:">`,
         `<style>${rules}</style>`,
         `<style>:root{color-scheme:${dark ? 'dark' : 'light'};${variables}}`,
-        '*{box-sizing:border-box}',
+        '*{box-sizing:border-box;font-variant-numeric:normal}',
         // The place of an icon that could not be had keeps its room.
         '[data-lucide]:empty{display:inline-block;width:24px;height:24px;border-radius:6px;background:var(--fill)}',
         'body{display:flow-root;margin:0;color:var(--text);font:14px/1.4 system-ui,sans-serif}</style></head>',

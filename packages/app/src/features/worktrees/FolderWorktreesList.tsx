@@ -7,11 +7,13 @@ import * as m from '@clowdy/i18n/messages';
 import { ArrowLeft, AttentionCircle, Broom } from '@clowdy/icons/14';
 import { mainFolder } from '@clowdy/protocol';
 import { reaction, runInAction } from 'mobx';
-import { use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { observer } from 'mobx-react-lite';
+import { use, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
+import { worktreeKey } from '../agents/worktreeCards';
 import { openChat } from '../chats/archiveChat';
 import { refreshFolderGit } from '../openWith';
 import { openFolderSettings } from '../settings/projects/FolderWorkspaceDialog';
@@ -22,11 +24,11 @@ import { openRemoveWorktree } from './RemoveWorktreeDialog';
 import { type ProjectWorktrees, useProjectWorktrees } from './useProjectWorktrees';
 import { WorktreeGroup, type WorktreeRowActions } from './WorktreeRow';
 import { WorktreesSkeleton } from './WorktreesSkeleton';
-import { repositoryGroups } from './worktreeView';
+import { orderWorktreeRows, repositoryGroups } from './worktreeView';
 
 import type { FolderId, FolderWorktrees, Project, WorktreeInfo } from '@clowdy/protocol';
 
-export function FolderWorktreesList({
+export const FolderWorktreesList = observer(function FolderWorktreesList({
     project,
     daemonId: resolvedDaemonId,
     targetFolderId,
@@ -92,7 +94,28 @@ export function FolderWorktreesList({
         if (tidy && !cleanupRead && read.folders && read.snapshot && !read.failed && !read.refreshing)
             setCleanupRead(read);
     }, [tidy, cleanupRead, read]);
-    const groups = useMemo(() => folders && repositoryGroups(folders, project.folders), [folders, project.folders]);
+    const worktreeOrder = root.projectUi(projectId).worktreeOrder;
+    const projectState = root.projectState(projectId);
+    const aliasesByWorkspaceId = new Map<string, string[]>();
+    if (projectState?.status === 'ready') {
+        for (const chat of projectState.chats.values()) {
+            const workspace = chat.workspace;
+            if (!workspace) continue;
+            const key = worktreeKey(workspace.folderId, workspace.path);
+            const list = aliasesByWorkspaceId.get(workspace.id);
+            if (list) list.push(key);
+            else aliasesByWorkspaceId.set(workspace.id, [key]);
+        }
+    }
+    const groups =
+        folders &&
+        repositoryGroups(folders, project.folders).map(({ group, folder }) => ({
+            folder,
+            group: {
+                ...group,
+                worktrees: orderWorktreeRows(group.folderId, group.worktrees, worktreeOrder, aliasesByWorkspaceId),
+            },
+        }));
 
     const defaults =
         groups && snapshot
@@ -237,7 +260,6 @@ export function FolderWorktreesList({
                                                   projectId,
                                                   folderId: folder.id,
                                                   name: group.name,
-                                                  section: 'worktree',
                                               })
                                 }
                                 selection={
@@ -306,4 +328,4 @@ export function FolderWorktreesList({
                 )}
         </PlaceTransportProvider>
     );
-}
+});

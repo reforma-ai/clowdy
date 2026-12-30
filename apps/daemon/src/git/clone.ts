@@ -250,9 +250,9 @@ export class GitClone {
      * `GET /v1/git/clone-target`: where a clone of `address` would go. A folder the person chose is the repository itself when it is not there or is empty (what "clone into this folder" means), and
      * holds it in `<folder>/<name>` when it has anything in it. The projects folder (no `folder`) is never the repository: it is where repositories go, so it is always `<projects>/<name>`.
      */
-    target(address: string, folder?: string): GitCloneTarget {
+    target(address: string, folder?: string, defaultParent = this.#projectsDir): GitCloneTarget {
         const chosen = folder !== undefined && folder.trim() !== '';
-        const given = chosen ? folder : this.#projectsDir;
+        const given = chosen ? folder : defaultParent;
 
         if (!isAbsolute(given) || CONTROL.test(given)) throw invalid('The folder must be an absolute path');
 

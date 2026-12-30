@@ -81,6 +81,7 @@ const REQUIRED_QUERY_BY_PATH = new Map<string, string>([
     ['/v1/projects/prj_1/fs/watch-socket', 'folderId=fld_1'],
     ['/v1/projects/prj_1/fs/find', 'folderId=fld_1&query=app'],
     ['/v1/projects/prj_1/path/resolve', 'folderId=fld_1&path=src/app.ts'],
+    ['/v1/projects/prj_1/path/image', 'folderId=fld_1&path=docs/a.png'],
     ['/v1/projects/prj_1/folder-removal', 'folderId=fld_1'],
     ['/v1/projects/prj_1/annotation-draft-state', 'draftId=cht_1'],
     ['/v1/projects/prj_1/annotation-drafts', `draftId=${encodeURIComponent(`@new-chat:prj_1:${DRAFT_UUID}`)}`],
@@ -103,12 +104,14 @@ const REQUIRED_QUERY_BY_PATH = new Map<string, string>([
     ['/v1/projects/prj_1/chats/cht_1/outputs', 'id=cho_1'],
     ['/v1/projects/prj_1/git/github-access', 'folderId=fld_1'],
     ['/v1/git/gitlab/account', 'host=gitlab.com'],
+    ['/v1/git/space-clone-target', 'spaceId=spc_1&spaceName=Space'],
     ['/v1/gitlab/hosts', 'host=gitlab.example.com'],
     ['/v1/servers', 'projectId=prj_1&folderId=fld_1'],
     ['/v1/terminals', 'projectId=prj_1'],
     ['/v1/projects/prj_1/worktree-removal-options', 'folderId=fld_1&workspaceId=wsp_1'],
     ['/v1/skills/briefback/update', 'fingerprint=abc123'],
     ['/v1/archive-retention/preview', 'value=7'],
+    ['/v1/git/space-clone-target', 'spaceId=spc_1&spaceName=Site'],
 ]);
 
 function queryFor(method: BackendWorkspaceMethod, path: string): string {

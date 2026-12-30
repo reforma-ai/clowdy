@@ -133,6 +133,8 @@
  * that is gone from the disk or not made yet and for a git that does not answer in time; the fourth and the viewed routes answer the same.
  */
 
+import { z } from 'zod';
+
 import type { GitHubAccessDetails } from './github';
 
 /**
@@ -483,6 +485,8 @@ export interface GitChecks {
     failing: number;
     pending: number;
     skipped: number;
+    /** How many of the pending ones have not started. Absent for none, and from a daemon that does not tell them apart. */
+    waiting?: number;
     /** GitHub has more than `MAX_GIT_CHECKS` checks. The counts cover the first page and `state` also reflects GitHub’s total. */
     truncated?: true;
 }
@@ -734,10 +738,16 @@ export type GitSyncEvent =
     | { type: 'result'; result: GitSyncResult }
     | { type: 'error'; status: number; message: string; hint?: string };
 
+export interface GitCloneSpace {
+    /** Absent for a Space that only exists on the device. */
+    backendId?: string;
+    spaceId: string;
+    spaceName: string;
+}
+
 /**
- * What `GET /v1/git/clone-target?url=&folder=` says of where a clone would go, so the window can show the whole path before anything is cloned. `folder` is the one the
- * person chose (absent: the daemon's projects folder, where a folderless project goes). The target is `folder` itself when that is missing or an empty folder, which is
- * what the person means by "clone into this folder", and `folder/<repository>` when it holds anything: the name is the last part of `url` without `.git`.
+ * A clone preview gives the absolute target before anything is cloned. A chosen folder is the target when missing or empty.
+ * Otherwise the target is a child named for the repository, under the chosen folder or the default parent.
  */
 export interface GitCloneTarget {
     /** The folder the person chose, or the projects folder when none was: where the clone goes, in the person's words. */
@@ -1193,3 +1203,32 @@ export type GitStashResult =
     | { diff: string; files: string[] }
     | { done: true }
     | { sides: GitFileSides };
+
+/** Supported background auto-update intervals when Smart mode is enabled. */
+export const GIT_AUTO_UPDATE_INTERVALS = ['off', '15m', '30m', '1h', '4h', '24h'] as const;
+export type GitAutoUpdateInterval = (typeof GIT_AUTO_UPDATE_INTERVALS)[number];
+export const DEFAULT_GIT_AUTO_UPDATE_INTERVAL: GitAutoUpdateInterval = '1h';
+export const gitAutoUpdateIntervalSchema = z.enum(GIT_AUTO_UPDATE_INTERVALS);
+
+/** What `GET` and `POST /v1/git-smart-mode` answer: whether Smart mode is enabled and how often background auto-updates run. */
+export interface GitSmartModeSettings {
+    enabled: boolean;
+    autoUpdateInterval: GitAutoUpdateInterval;
+}
+
+/** The body of `POST /v1/git-smart-mode`: updates `enabled`, `autoUpdateInterval`, or both (`migrate: true` writes only unset keys). */
+export interface GitSmartModeUpdate {
+    enabled?: boolean;
+    autoUpdateInterval?: GitAutoUpdateInterval;
+    migrate?: boolean;
+}
+
+export const gitSmartModeUpdateSchema = z
+    .strictObject({
+        enabled: z.boolean().optional(),
+        autoUpdateInterval: gitAutoUpdateIntervalSchema.optional(),
+        migrate: z.boolean().optional(),
+    })
+    .refine(value => value.enabled !== undefined || value.autoUpdateInterval !== undefined, {
+        message: 'At least one of enabled or autoUpdateInterval is required',
+    });

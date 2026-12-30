@@ -259,14 +259,12 @@ export function syncButton(
         return { kind: 'running', label, reason: 'An action is running' };
     }
 
-    if ((status.merging?.conflicts ?? 0) > 0)
+    const conflicts = status.merging?.conflicts ?? 0;
+    if (conflicts > 0)
         return {
             kind: status.origin ? 'blocked' : 'no_origin',
             get label() {
-                return m.desktop_workspace_resolve_conflicts_text();
-            },
-            get line() {
-                return m.desktop_workspace_resolve_conflicts_line();
+                return m.desktop_workspace_resolve_conflicts_text({ count: conflicts });
             },
             tone: 'danger',
             action: 'resolve_conflicts',

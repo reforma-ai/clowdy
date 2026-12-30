@@ -650,22 +650,22 @@ describe('Claude idle sessions', () => {
         await waitFor(() => claude.closed > 0, 'idle session closed');
     });
 
-    test('deletion waits for the retained session to close', async () => {
+    async function chatWithDelayedClose() {
         const releaseClose = latch();
+        const closing = latch();
         const { h, claude, project } = await setup(async function* (turn) {
             yield session(turn);
             yield { type: 'done', result: 'answer' };
             await turn.hold(latch());
         });
         const original = claude.start.bind(claude);
-        let closing = false;
         claude.start = options => {
             const current = original(options);
             const close = current.close.bind(current);
             return Object.assign(current, {
                 retainIdle: () => true,
                 close: async () => {
-                    closing = true;
+                    closing.release();
                     await releaseClose.wait();
                     await close();
                 },
@@ -673,14 +673,41 @@ describe('Claude idle sessions', () => {
         };
         const { chat, runId } = await start(h, project.id);
         await turnEnded(h, claude, runId, 1);
-        expect(failure(h.send('chat.delete', { chatId: chat.id })).code).toBe('conflict');
-        expect(getChat(h.store.db, chat.id)).toBeDefined();
-        await waitFor(() => closing, 'idle session closing');
-        expect(failure(h.send('chat.delete', { chatId: chat.id })).code).toBe('conflict');
-        releaseClose.release();
-        await waitFor(() => claude.closedAt.length > 0, 'idle session closed');
-        await waitFor(() => h.send('chat.delete', { chatId: chat.id }).ok, 'chat deleted');
+        return { h, claude, chat, runId, closing, releaseClose };
+    }
+
+    test('a single HTTP delete waits for the retained session to close', async () => {
+        const { h, chat, closing, releaseClose } = await chatWithDelayedClose();
+        const deletion = h.fetch('/v1/commands', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ requestId: 'delete-idle-chat', type: 'chat.delete', chatId: chat.id }),
+        });
+        try {
+            await closing.wait(AbortSignal.timeout(4000));
+            expect(getChat(h.store.db, chat.id)).toBeDefined();
+        } finally {
+            releaseClose.release();
+        }
+        const response = await deletion;
+        expect(response.status).toBe(200);
+        expect(await response.json()).toMatchObject({ ok: true, data: { chatId: chat.id } });
         expect(getChat(h.store.db, chat.id)).toBeUndefined();
+    });
+
+    test('a new turn accepted while the retained session closes keeps the chat', async () => {
+        const { h, claude, chat, runId, closing, releaseClose } = await chatWithDelayedClose();
+        const deletion = h.sendAsync('chat.delete', { chatId: chat.id });
+        try {
+            await closing.wait(AbortSignal.timeout(4000));
+            h.ok('chat.send', { chatId: chat.id, text: 'continue' });
+        } finally {
+            releaseClose.release();
+        }
+
+        expect(await deletion).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        await turnEnded(h, claude, runId, 2);
+        expect(getChat(h.store.db, chat.id)).toBeDefined();
     });
 
     test('an unconfirmed close holds the next message without starting a second session', async () => {
@@ -729,9 +756,10 @@ describe('Claude idle sessions', () => {
         };
         const { chat, runId } = await start(h, project.id);
         await turnEnded(h, claude, runId, 1);
-        expect(failure(h.send('chat.delete', { chatId: chat.id })).code).toBe('conflict');
-        await waitFor(() => claude.closed > 0, 'failed close');
-        expect(failure(h.send('chat.delete', { chatId: chat.id })).code).toBe('conflict');
+        const result = await h.sendAsync('chat.delete', { chatId: chat.id });
+        expect(result).toMatchObject({ ok: false, error: { code: 'conflict' } });
+        expect(claude.closed).toBe(1);
+        expect(getChat(h.store.db, chat.id)).toBeDefined();
         expect(getRun(h.store.db, runId)).toBeDefined();
     });
 
@@ -752,7 +780,7 @@ describe('Claude idle sessions', () => {
         expect(getChat(h.store.db, chat.id)).toBeUndefined();
     });
 
-    test('worktree removal waits for the retained session to close', async () => {
+    test('a single delete can remove the worktree of a chat with a retained session', async () => {
         const { h, claude, project } = await setup(async function* (turn) {
             yield session(turn);
             yield { type: 'done', result: 'answer' };
@@ -769,12 +797,9 @@ describe('Claude idle sessions', () => {
         await turnEnded(h, claude, runId, 1);
         const path = chat.workspace!.path;
         expect(existsSync(path)).toBe(true);
-        const first = await h.sendAsync('chat.delete', { chatId: chat.id, removeWorkspace: true });
-        expect(first.ok ? undefined : first.error.code).toBe('conflict');
-        expect(existsSync(path)).toBe(true);
-        await waitFor(() => claude.closedAt.length > 0, 'idle session closed');
         const result = await h.sendAsync('chat.delete', { chatId: chat.id, removeWorkspace: true });
         expect(result.ok).toBe(true);
+        expect(getChat(h.store.db, chat.id)).toBeUndefined();
         expect(existsSync(path)).toBe(false);
     });
 
@@ -1001,6 +1026,39 @@ describe('the context migration', () => {
 });
 
 describe('chat.compact', () => {
+    test('closes the expired provider session and carries the transcript into the next message', async () => {
+        const { h, claude, project } = await setup(async function* (turn) {
+            yield session(turn);
+            yield context(250_000, 1_000_000);
+            yield { type: 'done', result: 'answer' };
+            if (turn.number === 1) await turn.hold(latch());
+        });
+        const original = claude.start.bind(claude);
+        claude.start = options => Object.assign(original(options), { retainIdle: () => claude.turns.length === 1 });
+        const { chat, runId } = await start(h, project.id);
+        await turnEnded(h, claude, runId, 1);
+        expect(claude.closed).toBe(0);
+
+        const realNow = Date.now.bind(Date);
+        const clock = spyOn(Date, 'now').mockImplementation(() => realNow() + 61 * 60_000);
+        try {
+            expect(h.ok('chat.compact', { chatId: chat.id })).toEqual({ chatId: chat.id, runId });
+            await waitFor(() => claude.closed === 1, 'the idle provider session to close');
+            expect(claude.turns).toHaveLength(1);
+            expect(h.run(runId).context).toBeUndefined();
+            expect(h.run(runId).sessionId).toBeUndefined();
+            expect(storedStream(h, runId).at(-1)).toMatchObject({ kind: 'session-handoff', reason: 'compact' });
+
+            h.ok('chat.send', { chatId: chat.id, text: 'continue from the transcript' });
+            await turnEnded(h, claude, runId, 2);
+            expect(claude.turns[1]?.resumeSessionId).toBeUndefined();
+            expect(claude.turns[1]?.prompt).toContain('clowdy chat read');
+            expect(claude.turns[1]?.prompt).toContain('continue from the transcript');
+        } finally {
+            clock.mockRestore();
+        }
+    });
+
     test("starts a turn of the orchestrator on the agent's own compact command, without a message of the person or a note, and the chat keeps its place", async () => {
         const { h, claude, project } = await setup(async function* (turn) {
             yield session(turn);
@@ -1412,6 +1470,37 @@ describe('chat.compact', () => {
             expect(chatOf(h, chat.id).queue).toEqual([item]);
             release(1);
             await waitFor(() => claude.turns[1]?.prompt === '/compact', 'the compact turn');
+        });
+
+        test('Send now checks cache expiry when dispatching a held compact item', async () => {
+            const { h, claude, chat, runId, release } = await busy();
+            h.ok('chat.compact', { chatId: chat.id });
+            h.ok('chat.send', { chatId: chat.id, text: 'after the held summary', mode: 'queue' });
+            h.ok('run.cancel', { runId });
+            await waitFor(
+                () => h.run(runId).status === 'cancelled' && claude.closed === 1,
+                'the stopped turn to close'
+            );
+
+            const [item] = chatOf(h, chat.id).queue ?? [];
+            const realNow = Date.now.bind(Date);
+            const clock = spyOn(Date, 'now').mockImplementation(() => realNow() + 61 * 60_000);
+            try {
+                expect(h.ok('chat.sendQueued', { chatId: chat.id, itemId: item.id })).toEqual({
+                    chatId: chat.id,
+                    runId,
+                });
+                await waitFor(() => claude.turns.length === 2, 'the queued message in the fresh session');
+                expect(claude.turns[1]?.resumeSessionId).toBeUndefined();
+                expect(claude.turns[1]?.prompt).toContain('after the held summary');
+                expect(storedStream(h, runId)).toContainEqual(
+                    expect.objectContaining({ kind: 'session-handoff', reason: 'compact' })
+                );
+                release(2);
+                await turnEnded(h, claude, runId, 2);
+            } finally {
+                clock.mockRestore();
+            }
         });
 
         test('after a Stop it waits in the held queue: Send now runs it as a compact turn, and so does Compact, which takes the item along', async () => {

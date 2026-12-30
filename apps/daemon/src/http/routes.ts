@@ -14,6 +14,7 @@ import {
     deviceBrowserTabsSchema,
     GIT_BRANCH_MERGE_STRATEGIES,
     GITHUB_TOOL_IDS,
+    gitSmartModeUpdateSchema,
     hostedBrowserRequestSchema,
     hostedBrowserTargetReplySchema,
     hostedBrowserTargetRequestSchema,
@@ -58,16 +59,20 @@ import {
 import { contentDisposition, servedMediaType } from '../attachments/names';
 import { workerStoreFor } from '../backend/client';
 import { folderLinksOf, folderSetupState, realPath } from '../backend/worker/folderSetup';
+import { spaceCloneTarget } from '../backend/worker/spaceDirectory';
 import { WorkerStore } from '../backend/worker/store';
 import { executeCommandAsync, waitsForAgent } from '../commands';
 import {
     readBrowserEnabled,
     readBrowserSettings,
     readGitAutoSync,
+    readGitSmartModeSettings,
     readPullRequestAttribution,
     readThreadLimits,
     writeBrowserSettings,
     writeGitAutoSync,
+    writeGitAutoUpdateInterval,
+    writeGitSmartMode,
     writePullRequestAttribution,
 } from '../db/appSettings';
 import {
@@ -82,6 +87,7 @@ import {
 import { getProject } from '../db/projects';
 import { childResults, getRun } from '../db/runs';
 import { getToolImage, getToolImageSource } from '../db/toolImages';
+import { usageStatistics } from '../db/usage';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
@@ -180,6 +186,7 @@ export interface RouteContext {
 const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/power$/,
     /^\/v1\/database(?:\/compact)?$/,
+    /^\/v1\/usage\/counts$/,
     /^\/v1\/browser-settings$/,
     /^\/v1\/browser-preview\/setup$/,
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
@@ -199,7 +206,11 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
 ];
 
 /** Settings of the device that others read, to do as it is set, and only its owner changes. */
-const OWNER_ONLY_CHANGES: readonly RegExp[] = [/^\/v1\/git-auto-sync$/, /^\/v1\/pull-request-attribution$/];
+const OWNER_ONLY_CHANGES: readonly RegExp[] = [
+    /^\/v1\/git-auto-sync$/,
+    /^\/v1\/git-smart-mode$/,
+    /^\/v1\/pull-request-attribution$/,
+];
 
 const PROJECT_ROUTE = /^\/v1\/projects\/([^/]+)(?:\/|$)/;
 
@@ -589,6 +600,11 @@ export function createRoutes(context: RouteContext): Route[] {
             },
         },
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/usage\/counts$/,
+            handle: () => json(usageStatistics(store.db)),
+        },
         // The size is read from file sizes and page counts, never by a scan. A compaction answers only once it is over: the daemon does nothing else while it runs.
         {
             method: 'GET',
@@ -863,6 +879,26 @@ export function createRoutes(context: RouteContext): Route[] {
                     z.object({ enabled: z.boolean(), migrate: z.boolean().optional() })
                 );
                 return json({ enabled: writeGitAutoSync(store.db, enabled, migrate) });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git-smart-mode$/,
+            handle: () => json(readGitSmartModeSettings(store.db)),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/git-smart-mode$/,
+            handle: async request => {
+                const { enabled, autoUpdateInterval, migrate } = await readJson(request, gitSmartModeUpdateSchema);
+                const settings = store.db.transaction(() => {
+                    if (enabled !== undefined) writeGitSmartMode(store.db, enabled, migrate);
+                    if (autoUpdateInterval !== undefined)
+                        writeGitAutoUpdateInterval(store.db, autoUpdateInterval, migrate);
+                    return readGitSmartModeSettings(store.db);
+                })();
+                services.onGitSmartModeChanged?.();
+                return json(settings);
             },
         },
         {
@@ -1178,8 +1214,9 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/chats\/([^/]+)\/workspace$/,
             handle: async (request, _url, [id]) => {
-                requireChat(store, id, actorOf(request));
-                return json(await workspaceRemoval(store, id));
+                const actor = actorOf(request);
+                requireChat(store, id, actor);
+                return json(await workspaceRemoval(store, id, { ...services, actor }));
             },
         },
         {
@@ -1897,6 +1934,29 @@ export function createRoutes(context: RouteContext): Route[] {
                         url.searchParams.get('folder') ?? undefined
                     )
                 ),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git\/space-clone-target$/,
+            handle: (request, url) => {
+                requireOwner(request);
+                const { searchParams } = url;
+                const spaceId = searchParams.get('spaceId');
+                const spaceName = searchParams.get('spaceName');
+                const backendId = searchParams.get('backendId') ?? undefined;
+                if (
+                    !spaceId ||
+                    spaceId.length > 200 ||
+                    !spaceName ||
+                    spaceName.length > 200 ||
+                    (backendId && backendId.length > 200)
+                )
+                    throw invalid('Choose a Space for this repository');
+                const worker = workerStoreFor(services.config.dataDir);
+                return json(
+                    spaceCloneTarget(services, worker, searchParams.get('url') ?? '', { backendId, spaceId, spaceName })
+                );
+            },
         },
         {
             method: 'GET',

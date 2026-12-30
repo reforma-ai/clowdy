@@ -49,7 +49,7 @@ function configuredDisabled(env: Readonly<Record<string, string>>, platform: Nod
 
 /**
  * Kimi Code (Moonshot, `@moonshot-ai/kimi-code` 2.x, the program `kimi`). Not the archived Python Kimi CLI 1.x, which is also called `kimi`. Probed unsigned on 2.8.1
- * on 2026-12-02 (`.briefback/chinese-agents/research/kimi-code.md`, and what this file's author added to it): `kimi acp` speaks ACP 1, `initialize` offers one sign-in
+ * on 2026-12-02 (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/chinese-agents/research/kimi-code.md, and what this file's author added to it): `kimi acp` speaks ACP 1, `initialize` offers one sign-in
  * (`login`, a terminal one), and `session/new` ends with `-32000` "Authentication required" until `kimi login` has run, which the engine reports as "Kimi Code is not
  * signed in. Run `kimi login`". Nothing here was run signed in: no account existed.
  */

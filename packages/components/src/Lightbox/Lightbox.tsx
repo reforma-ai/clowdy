@@ -24,6 +24,8 @@ import { Text } from '../Text';
 import styles from './Lightbox.module.css';
 import { usePullToClose } from './usePullToClose';
 
+import type { MouseEvent } from 'react';
+
 export type LightboxOpen = () => void;
 
 export type LightboxImage = {
@@ -68,14 +70,18 @@ const imageKey = (image: Pick<LightboxImage, 'id' | 'src'>) => image.id ?? image
 /** Left and up go back, right and down go forward. */
 const STEP_BY_KEY: Record<string, -1 | 1> = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
 
-/** Taller than this (height over width) and an image fills the width and scrolls, so a page preview stays readable. */
-const LONG_IMAGE_RATIO = 1.8;
-const LONG_IMAGE_SCROLL_STEP = 80;
+/**
+ * Taller than this (height over width) and an image fitted to the screen is an unreadable strip, so it fits the width and scrolls: a capture of a whole page.
+ * No screen of a device is this tall, so a capture of one is shown whole.
+ */
+const LONG_IMAGE_RATIO = 3;
+const SCROLL_STEP = 80;
 
 /**
  * Image preview over a frosted backdrop via Clowdy modal overlay (`Dialog` + `reactHost`, portaled to `body`).
  * With a `gallery` it lists thumbnails beside the image and steps between images by click and arrow keys.
- * A very tall image scrolls with the overlay; up and down then scroll it instead of stepping.
+ * An image is shown whole, except a very tall one, which fits the width and scrolls with the overlay. A click shows one that is
+ * scaled down at its own size, and the next click fits it again. While there is somewhere to scroll, up and down scroll instead of stepping.
  * On a phone it fills the screen with the image in the middle, and a pull down with a finger closes it.
  */
 export const Lightbox = observer(function Lightbox({
@@ -147,11 +153,7 @@ export const Lightbox = observer(function Lightbox({
 
     useLayoutEffect(() => {
         if (isOpen) {
-            const overlay = viewerRef.current?.closest<HTMLElement>('[data-modal-overlay]');
-
-            if (overlay) {
-                overlay.scrollTop = 0;
-            }
+            overlayOf(viewerRef.current)?.scrollTo({ top: 0, left: 0 });
         }
     }, [isOpen, currentKey]);
 
@@ -167,9 +169,15 @@ export const Lightbox = observer(function Lightbox({
                 return;
             }
 
-            const scroller = event.key === 'ArrowUp' || event.key === 'ArrowDown' ? longImage(viewerRef.current) : null;
+            const isVertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
+            const overlay = overlayOf(viewerRef.current);
+            const scrolls =
+                !!overlay &&
+                (isVertical
+                    ? overlay.scrollHeight > overlay.clientHeight
+                    : images.length < 2 && overlay.scrollWidth > overlay.clientWidth);
 
-            if (!scroller && images.length < 2) {
+            if (!scrolls && images.length < 2) {
                 return;
             }
 
@@ -177,8 +185,8 @@ export const Lightbox = observer(function Lightbox({
             event.preventDefault();
             event.stopPropagation();
 
-            if (scroller) {
-                scroller.scrollBy({ top: by * LONG_IMAGE_SCROLL_STEP });
+            if (scrolls) {
+                overlay.scrollBy({ [isVertical ? 'top' : 'left']: by * SCROLL_STEP });
             } else {
                 // Past either end it wraps.
                 show(imageKey(images[(index + by + images.length) % images.length]!));
@@ -352,9 +360,9 @@ export function LightboxHost({
     );
 }
 
-/** The overlay scrolls vertically when the selected image is long. */
-function longImage(viewer: HTMLElement | null): HTMLElement | null {
-    return viewer?.querySelector('[data-long]') ? viewer.closest<HTMLElement>('[data-modal-overlay]') : null;
+/** The overlay is what scrolls when the image is larger than the screen. */
+function overlayOf(element: HTMLElement | null): HTMLElement | null {
+    return element?.closest<HTMLElement>('[data-modal-overlay]') ?? null;
 }
 
 /**
@@ -374,6 +382,11 @@ const LightboxStage = observer(function LightboxStage({
     const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
     const [isSmall, setIsSmall] = useState(false);
     const [isLong, setIsLong] = useState(false);
+    const [canZoom, setCanZoom] = useState(false);
+    const [isZoomed, setIsZoomed] = useState(false);
+    const imageRef = useRef<HTMLImageElement>(null);
+    /** The point of the image that was pressed, as shares of its size, and where on the screen it was. */
+    const anchorRef = useRef<{ x: number; y: number; clientX: number; clientY: number }>(null);
     const settle = useCallback((image: HTMLImageElement) => {
         setIsSmall(image.naturalWidth < 320 && image.naturalHeight < 320);
         setIsLong(image.naturalHeight > image.naturalWidth * LONG_IMAGE_RATIO);
@@ -381,12 +394,68 @@ const LightboxStage = observer(function LightboxStage({
     }, []);
     const settleCached = useCallback(
         (image: HTMLImageElement | null) => {
+            imageRef.current = image;
+
             if (image?.complete && image.naturalWidth > 0) {
                 settle(image);
             }
         },
         [settle]
     );
+
+    // Only an image that is scaled down has another size to show. The window can change its size while it is open.
+    useLayoutEffect(() => {
+        const image = imageRef.current;
+
+        if (!image || status !== 'loaded' || isSmall || isZoomed) {
+            return;
+        }
+
+        const measure = () => setCanZoom(image.naturalWidth > image.clientWidth + 1);
+
+        measure();
+
+        const observer = new ResizeObserver(measure);
+
+        observer.observe(image);
+
+        return () => observer.disconnect();
+    }, [status, isSmall, isZoomed]);
+
+    // Once the image has its other size, what was under the pointer stays under it.
+    useLayoutEffect(() => {
+        const anchor = anchorRef.current;
+        const image = imageRef.current;
+
+        anchorRef.current = null;
+
+        if (!anchor || !image) {
+            return;
+        }
+
+        const { left, top, width, height } = image.getBoundingClientRect();
+
+        overlayOf(image)?.scrollBy({
+            left: left + anchor.x * width - anchor.clientX,
+            top: top + anchor.y * height - anchor.clientY,
+        });
+    }, [isZoomed]);
+
+    const toggleZoom = (event: MouseEvent) => {
+        const image = imageRef.current;
+
+        if (!canZoom || !image) {
+            return;
+        }
+
+        const { left, top, width, height } = image.getBoundingClientRect();
+        // A press from the keyboard has no point: the middle of the image is it.
+        const clientX = event.detail === 0 ? left + width / 2 : event.clientX;
+        const clientY = event.detail === 0 ? top + height / 2 : event.clientY;
+
+        anchorRef.current = { x: (clientX - left) / width, y: (clientY - top) / height, clientX, clientY };
+        setIsZoomed(!isZoomed);
+    };
 
     const effectiveStatus = error ? 'error' : !src ? 'loading' : status;
 
@@ -399,17 +468,29 @@ const LightboxStage = observer(function LightboxStage({
             data-status={effectiveStatus}
             data-small-image={isSmall || undefined}
             data-long={isLong || undefined}
+            data-zoomed={isZoomed || undefined}
         >
             {src && !error && (
-                <img
-                    draggable={false}
-                    ref={settleCached}
-                    className={styles.image}
-                    src={src}
-                    alt={alt}
-                    onLoad={event => settle(event.currentTarget)}
-                    onError={() => setStatus('error')}
-                />
+                // Not `disabled` when there is nothing to zoom: the pull down that closes starts on it.
+                <button
+                    type="button"
+                    className={styles.zoom}
+                    data-slot="lightbox-zoom"
+                    tabIndex={canZoom ? undefined : -1}
+                    aria-disabled={!canZoom || undefined}
+                    aria-description={canZoom ? (isZoomed ? m.common_zoom_out() : m.common_zoom_in()) : undefined}
+                    onClick={toggleZoom}
+                >
+                    <img
+                        draggable={false}
+                        ref={settleCached}
+                        className={styles.image}
+                        src={src}
+                        alt={alt}
+                        onLoad={event => settle(event.currentTarget)}
+                        onError={() => setStatus('error')}
+                    />
+                </button>
             )}
             <Show when={effectiveStatus === 'loading'}>
                 <Spinner size="lg" className={styles.status} />

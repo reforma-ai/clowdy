@@ -73,6 +73,27 @@ afterEach(async () => {
 });
 
 describe('the confirmation dialog', () => {
+    it('ignores confirmation while the dialog is closing', async () => {
+        const onConfirm = vi.fn();
+        const modal = openConfirmModal({
+            title: 'Discard changes?',
+            message: 'Discard all changes?',
+            confirmLabel: 'Discard changes',
+            onConfirm,
+        });
+        await settle();
+
+        const confirm = buttonOf('Discard changes');
+        await act(async () => {
+            const closed = modal.close();
+            expect(confirm.isConnected).toBe(true);
+            confirm.click();
+            await closed;
+        });
+
+        expect(onConfirm).not.toHaveBeenCalled();
+    });
+
     it('offers a secondary action at the start of the row, which runs and closes the dialog without confirming', async () => {
         const onConfirm = vi.fn();
         const onPress = vi.fn();

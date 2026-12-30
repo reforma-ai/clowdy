@@ -60,6 +60,13 @@
         --spinner-color: var(--color-primary);
     }
 
+    .lock {
+        width: calc(var(--clowdy-switch-handle-size) * 0.68);
+        height: calc(var(--clowdy-switch-handle-size) * 0.68);
+        color: var(--color-secondary-700);
+        flex-shrink: 0;
+    }
+
     .root[data-selected='true'] .handle {
         transform: translateX(
             calc(
@@ -138,8 +145,11 @@
 
     .root[data-disabled='true'] {
         pointer-events: none;
-        opacity: var(--opacity-disabled);
         cursor: not-allowed;
+    }
+
+    .root[data-disabled='true']:not([data-locked='true']) {
+        opacity: var(--opacity-disabled);
     }
 
     .unavailable {

@@ -100,7 +100,7 @@ export const prepareChatMove = (async (services, command) => {
     const beforeMoving = [before.chat, ...samePlaceDescendants(store, before.project, before.chat)];
     await Promise.all(
         beforeMoving.flatMap(member =>
-            member.orchestratorRunId ? [driver.closeIdleSessionForMove(member.orchestratorRunId)] : []
+            member.orchestratorRunId ? [driver.closeIdleSession(member.orchestratorRunId)] : []
         )
     );
 
@@ -151,7 +151,13 @@ export const prepareChatMoveToNewWorktree: AsyncHandlers['chat.moveToNewWorktree
         store,
         config,
         project,
-        { folderId: folder.id, branchName: command.branchName, branchPrefix: command.branchPrefix, sourcePath },
+        {
+            folderId: folder.id,
+            branchName: command.branchName,
+            branchPrefix: command.branchPrefix,
+            sourcePath,
+            network: services.gitRemote.network,
+        },
         getChatOwner(store.db, chat.id)
     );
 

@@ -31,7 +31,7 @@ Running one coding agent is easy. Running a whole team across several projects w
 
 And it all feels effortless: the tools you use dozens of times a day are right beside the conversation, not scattered across apps and terminal windows.
 
-The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting native platform integration and device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. It is not available in the app stores yet. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`.
+The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), changes to the mobile app and its shared packages on `main` publish Android APKs to the mobile GitHub prerelease and upload iPhone and iPad builds to TestFlight. An optional Nightly app builds from `next` and can be installed alongside Stable. The GitHub APK checks its own channel for updates in Settings.
 
 ## Installation
 
@@ -77,6 +77,8 @@ Give one agent a goal and let it assemble a cross-provider team. Imagine Codex i
 Keep shared skills in Clowdy and add project-specific skills where you need them. Use the same Briefback workflow with the agents you run in that Space. Built-in skills cover how agents plan, delegate, review and verify work.
 
 Add MCP servers in Settings globally or for a single Space, or keep a project's server definitions in `.clowdy/.mcp.json` alongside its code. Clowdy passes enabled servers to supported agent sessions and can handle OAuth sign-in for compatible remote HTTP servers. If you're developing an MCP server, keep it in the Space where you test it without editing each provider's configuration.
+
+Organization administrators can [share an MCP server](./docs/shared-mcp-servers.md) with selected members, for one Space or the whole Organization.
 
 You can also ask an agent to add an MCP server from its URL or command. Confirm the registration in chat, complete any required sign-in in Settings → MCPs, then reconnect or start a supported agent session to load the tools.
 
@@ -128,6 +130,8 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Screenshots in chat** (awaiting integration): Open an image an agent shares from the conversation or its Outputs while the original file is available.
 
+**Generative UI in chat** (awaiting integration): Agents can render interactive cards, tables, charts, live custom previews and inline local images right inside their answers. Use controls to switch a range or filter data on the spot, expand complex visual previews to a full view, and reopen everything from chat history. Turn it off with Widgets in answers in Settings → Chat.
+
 **Live work progress** (awaiting integration): When an agent reports a structured checklist, the Info panel shows every step above Tasks and Agents, the message box can show the same panel based on Settings → Chat, and chat rows plus the activity menu wrap their status dot in a progress pill with a step-list card on hover. Short requests without a checklist show the regular working indicator.
 
 ![Demo of answering an interactive agent question and enabling Autopilot](./assets/readme-autopilot.gif)
@@ -137,7 +141,7 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 A monorepo, frontend and backend in separate repositories, or a dozen unrelated projects: organize them the way you actually work.
 
 - **Spaces:** Group related conversations, tasks, documents and repositories. Switch projects without interrupting agents already at work.
-- **Folders:** Add, clone, remove or reorder folders together in the space's folder editor. Manage each repository's branches and worktrees independently. When a repository moves, an Organization administrator changes its address once and everyone's clones follow (awaiting integration).
+- **Folders:** Add, clone, remove or reorder folders together in the Space's folder editor. Manage each repository's branches and worktrees independently. On each device, new default paths are grouped by Space (awaiting integration). When a repository moves, an Organization administrator changes its address once and everyone's clones follow (awaiting integration).
 - **Delete or hide a Space (awaiting integration):** Deleting erases a Space with its tasks, attachments, notes and settings for everyone, after you type its name. Chats and files stay on each device. Hiding only takes a Space out of the sidebar and menus of one device.
 - **Shared Spaces on a new device (awaiting integration):** Open the Space and start working. Clowdy links the folders it finds on this computer and prepares a place for each of the others, which stay grey in the sidebar until they have files, or in one row when you have the Space on another device. In **Edit folders** you choose this computer or an enrolled device, locate a folder that is somewhere else, and clone the missing repositories in the background. New users can learn how Spaces work and create their first one from Personal.
 - **Commands and links:** Keep commands, preview servers, and links for a repository. Add scripts from `package.json` in Info and configure commands to ask for arguments before starting.
@@ -167,7 +171,7 @@ Clowdy records every call and shows workflow activity in chat. If the daemon res
 
 The shared task board makes the task-driven process visible and editable for both you and your agents.
 
-Follow a Kanban board or filtered list, assign work to people, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`.
+Follow a Kanban board or filtered list, assign work to people, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`. [Work on a task with an agent](./docs/tasks.md).
 
 The Docs view keeps research, plans and specifications beside the work. Clowdy integrates with Briefback and recognizes Spec Kit, OpenSpec and Kiro documents.
 
@@ -181,7 +185,7 @@ Make Clowdy yours: customize the Space switcher, side rails, panel sizes, theme,
 
 **Interface language (preview).** Choose English, Español or Русский in Desktop Settings → Appearance or in your Web profile. You can also follow your device’s language. Your signed-in Web profile can save a language for future account emails.
 
-**Know when your attention is needed.** See which agents are working and which chats have new replies or are waiting for you. Jump straight to the chat from the app or from the native macOS activity indicator, with menu bar, notch and Dynamic Island placements on supported Macs. Choose in-app or system notifications. Monitor subscription reset times, context usage and prompt cache hit rates where supported. Clowdy also bundles RTK to reduce unnecessary terminal output in agent context.
+**Know when your attention is needed.** See which agents are working and which chats have new replies or are waiting for you. Jump straight to the chat from the app or from the native macOS activity indicator, with menu bar, notch and Dynamic Island placements on supported Macs. Choose in-app or system notifications. Monitor subscription reset times, context usage and prompt cache hit rates where supported. Settings → Usage charts the tokens, API-price cost, chats, messages, agent runs and worktrees of your devices over the last year (awaiting integration). The server your devices are connected to, Clowdy Cloud or your own, keeps these totals for your account, so devices that are offline still count. It gets dates, agents, models, counts and the IDs of its Spaces, never texts, titles or paths, and you can switch it off on the same page. Clowdy also bundles RTK to reduce unnecessary terminal output in agent context.
 
 ![Demo of the Space switcher, opening a worktree file beside the conversation and returning to the chat layout](./assets/readme-workspace-layout.gif)
 
@@ -191,6 +195,7 @@ Clowdy brings the developer tools and the conversation together:
 
 - **Context-rich prompts:** Mention files, documents, tasks and chats; quote terminal output, selected code or messages; attach images, Git diffs and browser context. Recall and edit earlier prompts with the arrow keys.
 - **Quick Search:** Jump to tasks, chats, documents, files or matching lines of code. Find tasks on the current Space's board by key, title or description. Browse and edit files and run terminals in the chat's worktree.
+- **Runnable commands:** When an agent suggests a command for you to run, press play on it. It runs in a terminal in the chat's worktree, which stays open for the next one (awaiting integration).
 - **Syntax highlighting:** Edit files and review diffs with support for Bash, YAML, SCSS, Python, Go, Rust, SQL and dozens of other languages.
 - **Ask:** Open a separate side conversation or ask about selected text. Dock it or let it float without interrupting your main chat.
 - **Browser and computer use (alpha):** Browse alongside the agent, watch the floating live preview, test responsive layouts and annotate elements or regions with screenshots. New tabs show project shortcuts and recent pages from the current session, with matches in the address bar as you type (awaiting integration). Background use of tabs the agent already controls while you switch Spaces is awaiting integration. Agents using Clowdy tools can also interact with supported local macOS apps, subject to permissions and platform limits. Manage app approvals in Computer Use settings.

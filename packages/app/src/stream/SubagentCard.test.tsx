@@ -168,11 +168,18 @@ describe("the card of an agent's own sub-agent", () => {
             button.textContent?.startsWith('Worked')
         )!;
         await act(async () => worked.click());
+        const groupButton = () =>
+            [...container.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')].find(
+                button => !button.textContent?.startsWith('Worked')
+            )!;
+        expect(groupButton().textContent).toContain('Used 2 tools');
         expect(cards()).toHaveLength(0);
 
         await act(async () => {
             runInAction(() => project.runs.set(child.id, child));
         });
+        expect(groupButton().textContent).toContain('Used 1 tool, ran 1 subagent');
+        await act(async () => groupButton().click());
         expect(cards()).toHaveLength(1);
         expect(card().getAttribute('data-outcome')).toBe('finished');
         // The snapshot said only that there is a report: the card read it.
@@ -523,9 +530,48 @@ describe("the card of an agent's own sub-agent", () => {
         await expand();
         expect(text()).toContain('Subagent failed');
     });
+
+    it('previews a running linked child run by its summary in WorkingLine when folded into a live ToolGroup', async () => {
+        const linkedCall: ToolBody = {
+            ...fixtureCall('tc-agent-2'),
+            name: 'Task: custom tool',
+            input: { prompt: 'Check price' },
+            state: 'running',
+        };
+        const items: StreamItem[] = [
+            {
+                id: 'i-read',
+                runId: 'r-orch-1',
+                seq: 1,
+                at: 1,
+                body: {
+                    kind: 'tool',
+                    toolCallId: 'tc-read',
+                    name: 'Read',
+                    input: { file_path: 'a.ts' },
+                    state: 'done',
+                },
+            },
+            { id: 'i-sub', runId: 'r-orch-1', seq: 2, at: 2, body: linkedCall },
+        ];
+
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <StreamView items={items} active working />
+                </RootStoreProvider>
+            )
+        );
+
+        expect(container.querySelector('[role="status"]')?.textContent).toBe('Find where the price is computed');
+    });
 });
 
 const threadNotices = () => [...container.querySelectorAll<HTMLElement>('[data-slot="thread-notice"]')];
+const phaseTrigger = () => container.querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+const expandPhase = async () => {
+    await act(async () => phaseTrigger().click());
+};
 
 describe('the card family', () => {
     const notices: ThreadNotice[] = [
@@ -544,8 +590,14 @@ describe('the card family', () => {
         fixtureCall('tc-agent-2'),
     ];
 
-    it('draws a sub-agent and a thread that stopped with the same compact row and outcome labels', async () => {
+    it('folds sub-agents and stopped threads into one phase and renders them with the same compact row when expanded', async () => {
         await draw(mixed());
+
+        expect(phaseTrigger().textContent).toContain('3 threads finished, ran 4 subagents');
+        expect(threadNotices()).toHaveLength(0);
+        expect(cards()).toHaveLength(0);
+
+        await expandPhase();
 
         expect(threadNotices().map(found => text(found))).toEqual([
             'Write the refund testsFinished',
@@ -577,6 +629,7 @@ describe('the card family', () => {
         const onOpenChat = vi.fn();
 
         await draw(mixed(), true, { onOpenChat, hasChat: () => true });
+        await expandPhase();
 
         await act(async () => opener(threadNotices()[1])!.click());
 
@@ -589,6 +642,7 @@ describe('the card family', () => {
 
     it('has no title button on a thread the project no longer has', async () => {
         await draw(mixed(), true, { onOpenChat: vi.fn(), hasChat: chatId => chatId !== 'c-6b' });
+        await expandPhase();
 
         expect(opener(threadNotices()[0])).toBeNull();
         expect(opener(threadNotices()[1])).not.toBeNull();
@@ -600,6 +654,7 @@ describe('the card family', () => {
 
         runInAction(() => runs.set('r-na-01', { ...runs.get('r-na-01')!, result: long }));
         await draw([notice, fixtureCall('tc-agent-1')]);
+        await expandPhase();
 
         const subagent = cards()[0];
         const refunds = threadNotices()[0];

@@ -562,6 +562,158 @@ describe('QuestionPanel', () => {
             }
         });
 
+        it('flushes invalid state before smooth scrolling to the first missing question and defers row focus until scrollend', async () => {
+            const scroller = document.createElement('div');
+            scroller.style.overflowY = 'auto';
+            container.append(scroller);
+            Object.defineProperties(scroller, {
+                clientHeight: { value: 600, configurable: true },
+                scrollHeight: { value: 1800, configurable: true },
+            });
+            scroller.scrollTop = 0;
+
+            let invalidAtScroll = false;
+            const scrollTo = vi.fn();
+            scroller.scrollTo = scrollTo;
+
+            const innerRoot = createRoot(scroller);
+            const multiQuestion: Question = {
+                kind: 'question',
+                questionId: 'q-missing-scroll',
+                title: 'First?',
+                options: [],
+                questions: [
+                    { id: 'q1', prompt: 'Question one?', options: [{ id: 'a', label: 'A' }] },
+                    { id: 'q2', prompt: 'Question two?', options: [{ id: 'b', label: 'B' }] },
+                ],
+            };
+
+            try {
+                await act(async () =>
+                    innerRoot.render(<QuestionPanel question={multiQuestion} onAnswerQuestions={vi.fn()} />)
+                );
+
+                const blocks = [...scroller.querySelectorAll<HTMLElement>('[class*="question"]')];
+                const q1Field = blocks[0]!.querySelector<HTMLTextAreaElement>('textarea')!;
+                const q2Card = blocks[1]!.querySelector<HTMLElement>('[role="group"]')!;
+                const q2Row = blocks[1]!.querySelector<HTMLElement>('[role="row"]')!;
+
+                vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+                    top: 50,
+                    bottom: 650,
+                    height: 600,
+                } as DOMRect);
+                vi.spyOn(blocks[1]!, 'getBoundingClientRect').mockImplementation(
+                    () =>
+                        ({
+                            top: 620 - scroller.scrollTop,
+                            height: 240,
+                        }) as DOMRect
+                );
+                vi.spyOn(q2Row, 'getBoundingClientRect').mockImplementation(
+                    () =>
+                        ({
+                            top: 700 - scroller.scrollTop,
+                            bottom: 740 - scroller.scrollTop,
+                        }) as DOMRect
+                );
+
+                scrollTo.mockImplementation(() => {
+                    invalidAtScroll = blocks[1]!.hasAttribute('data-invalid');
+                });
+
+                await act(async () => q1Field.focus());
+                await act(async () => {
+                    Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')?.set?.call(
+                        q1Field,
+                        'My answer'
+                    );
+                    q1Field.dispatchEvent(new Event('input', { bubbles: true }));
+                });
+                await act(async () => {
+                    q1Field.dispatchEvent(
+                        new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true })
+                    );
+                });
+
+                // Invalid state is flushed before scrollTo so the final block height is measured and React does not cancel the scroll.
+                expect(invalidAtScroll).toBe(true);
+                // 0 + (620 - 50) - (600 - 240) / 2 = 390
+                expect(scrollTo).toHaveBeenCalledWith({ top: 390, behavior: 'smooth' });
+                // Focus leaves Q1 onto Q2's card immediately, holding off GridList row focus until the smooth scroll lands.
+                expect(document.activeElement).toBe(q2Card);
+
+                scroller.scrollTop = 390;
+                await act(async () => {
+                    scroller.dispatchEvent(new Event('scrollend'));
+                });
+                expect(document.activeElement).toBe(q2Row);
+            } finally {
+                act(() => innerRoot.unmount());
+                vi.restoreAllMocks();
+                dropQuestionDraft('q-missing-scroll');
+            }
+        });
+
+        it('cancels deferred row focus when the user scrolls manually before scrollend', async () => {
+            const scroller = document.createElement('div');
+            scroller.style.overflowY = 'auto';
+            container.append(scroller);
+            Object.defineProperties(scroller, {
+                clientHeight: { value: 600, configurable: true },
+                scrollHeight: { value: 1800, configurable: true },
+            });
+            scroller.scrollTop = 0;
+            scroller.scrollTo = vi.fn();
+
+            const innerRoot = createRoot(scroller);
+            const multiQuestion: Question = {
+                kind: 'question',
+                questionId: 'q-missing-cancel',
+                title: 'First?',
+                options: [],
+                questions: [
+                    { id: 'q1', prompt: 'Question one?', options: [{ id: 'a', label: 'A' }] },
+                    { id: 'q2', prompt: 'Question two?', options: [{ id: 'b', label: 'B' }] },
+                ],
+            };
+
+            try {
+                await act(async () =>
+                    innerRoot.render(<QuestionPanel question={multiQuestion} onAnswerQuestions={vi.fn()} />)
+                );
+
+                const blocks = [...scroller.querySelectorAll<HTMLElement>('[class*="question"]')];
+                const q1Row = blocks[0]!.querySelector<HTMLElement>('[role="row"]')!;
+                const q2Card = blocks[1]!.querySelector<HTMLElement>('[role="group"]')!;
+
+                vi.spyOn(scroller, 'getBoundingClientRect').mockReturnValue({
+                    top: 50,
+                    bottom: 650,
+                    height: 600,
+                } as DOMRect);
+                vi.spyOn(blocks[1]!, 'getBoundingClientRect').mockReturnValue({
+                    top: 620,
+                    height: 240,
+                } as DOMRect);
+
+                await act(async () => q1Row.click());
+                await act(async () => scroller.querySelector<HTMLButtonElement>('button[aria-label="Next"]')?.click());
+
+                expect(document.activeElement).toBe(q2Card);
+
+                await act(async () => {
+                    scroller.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 40 }));
+                    scroller.dispatchEvent(new Event('scrollend'));
+                });
+                expect(document.activeElement).toBe(q2Card);
+            } finally {
+                act(() => innerRoot.unmount());
+                vi.restoreAllMocks();
+                dropQuestionDraft('q-missing-cancel');
+            }
+        });
+
         it('keeps recommended options marked (not preselected) in multi-select and combines choices with custom words', async () => {
             const onAnswer = vi.fn();
             const multiSelect: Question = {

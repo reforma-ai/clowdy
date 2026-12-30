@@ -92,17 +92,27 @@ function notFound(error: unknown): boolean {
     return /release not found|no assets match|HTTP 404/i.test(String((error as { stderr?: unknown }).stderr ?? error));
 }
 
-/** The names of a release's assets, or undefined when there is no release with that tag. */
-export async function releaseAssets(tag: string): Promise<string[] | undefined> {
+interface ReleaseAsset {
+    name: string;
+    size: number;
+    state: string;
+}
+
+/** The release's assets, including incomplete uploads, or undefined when there is no release with that tag. */
+export async function releaseAssetDetails(tag: string): Promise<ReleaseAsset[] | undefined> {
     try {
-        return (
-            JSON.parse(await gh(['release', 'view', tag, '--json', 'assets'])) as { assets: Array<{ name: string }> }
-        ).assets.map(asset => asset.name);
+        return (JSON.parse(await gh(['release', 'view', tag, '--json', 'assets'])) as { assets: ReleaseAsset[] })
+            .assets;
     } catch (error) {
         if (notFound(error)) return undefined;
 
         throw error;
     }
+}
+
+/** The names of a release's assets, or undefined when there is no release with that tag. */
+export async function releaseAssets(tag: string): Promise<string[] | undefined> {
+    return (await releaseAssetDetails(tag))?.map(asset => asset.name);
 }
 
 /** Creates a prerelease, which never becomes Latest (what the shell updater follows). */

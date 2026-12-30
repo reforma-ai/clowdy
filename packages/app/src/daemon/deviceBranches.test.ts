@@ -19,7 +19,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'daemon/config.ts': [5, 'The transport of a window with no daemon says which kind it stands for.'],
     'daemon/fixtureTransport.ts': [1, "Fixtures stand for this computer's daemon."],
     'daemon/httpTransport.ts': [
-        25,
+        26,
         'Holds the kind of its connection, and asks to update another device that refuses a new request.',
     ],
     'daemon/registry.ts': [
@@ -60,6 +60,7 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'features/browser/HostedBrowserPage.tsx': [1, 'localhost of another device needs a tunnel.'],
     'features/browser/deviceBrowser.ts': [2, 'Pages of another device open on its network, never in the local tabs.'],
     'features/changes/gitAutoSync.ts': [2, 'A choice an older version kept in this window belongs to this computer.'],
+    'features/changes/gitSmartMode.ts': [2, 'A choice an older version kept in this window belongs to this computer.'],
     'features/changes/sourceControlPreferences.ts': [
         3,
         'A choice an older version kept in this window belongs to this computer.',

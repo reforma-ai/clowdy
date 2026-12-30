@@ -1,3 +1,5 @@
+import { homedir, tmpdir } from 'node:os';
+import { basename, resolve, sep } from 'node:path';
 import { FS_VERSION_HEADER, MAX_FS_FILE_BYTES } from '@clowdy/protocol';
 import { z } from 'zod';
 
@@ -5,9 +7,10 @@ import { assertProjectAccess, requestActor } from '../actor';
 import { withGitReadSignal } from '../domain/git';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
-import { invalid } from '../errors';
+import { invalid, notFound } from '../errors';
 import { resolveWrittenPath } from '../fs/resolve-path';
 import { MAX_BATCH } from '../fs/service';
+import { readSafeImage } from '../imageFiles';
 import { declaredLength, readJson } from './body';
 import { json } from './responses';
 
@@ -86,6 +89,43 @@ export function fsRoutes(context: RouteContext): FsRoute[] {
                 return Response.json(await resolveWrittenPath(place.path, written, { confineToRoot }), {
                     headers: { 'cache-control': 'no-store' },
                 });
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/projects\/([^/]+)\/path\/image$/,
+            handle: async (request, url, [id]) => {
+                const { folderId, workspaceId } = target(url);
+                const written = url.searchParams.get('path');
+
+                if (!written || written.length > 4096 || written.includes('\0') || /^[/\\]{2}/.test(written))
+                    throw invalid('The path is invalid');
+
+                const { place } = placed(request, id, folderId, workspaceId);
+                const actor = requestActor(context, request);
+                const homePath =
+                    written === '~' || written.startsWith('~/') || (sep === '\\' && written.startsWith('~\\'));
+                const candidate = homePath ? resolve(homedir(), written.slice(2)) : resolve(place.path, written);
+                if (/^[/\\]{2}/.test(candidate)) throw invalid('The path is invalid');
+                const roots = actor.owner
+                    ? [place.path, tmpdir(), ...(process.platform !== 'win32' ? ['/tmp'] : [])]
+                    : [place.path];
+
+                for (const root of roots) {
+                    const image = await readSafeImage(candidate, root);
+                    if (image) {
+                        return new Response(new Blob([Uint8Array.from(image.data)]), {
+                            headers: {
+                                'content-type': image.mimeType,
+                                'x-content-type-options': 'nosniff',
+                                'content-security-policy': "default-src 'none'; sandbox",
+                                'cache-control': 'no-store',
+                            },
+                        });
+                    }
+                }
+
+                throw notFound('Image', basename(written) || written);
             },
         },
         {

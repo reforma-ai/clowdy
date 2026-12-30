@@ -5,6 +5,14 @@ import { BackendError } from '../../errors';
 import { changePreferences, readPreferences } from '../../preferences';
 import { OWN_ORGANIZATION_LIMIT } from '../../publicAccounts';
 import {
+    readAccountUsage,
+    readUsageSource,
+    setUsageSync,
+    usagePeriodsSchema,
+    usageSyncSchema,
+    writeUsageSource,
+} from '../../usage';
+import {
     createMcpServerSchema,
     createOrganizationSchema,
     emptyBodySchema,
@@ -229,6 +237,23 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             'PATCH',
             /^\/v1\/preferences$/,
             ({ tx, actor, body }) => changePreferences(tx, store.backendId, actor, parseJson(body, preferencesSchema)),
+        ],
+        ['GET', /^\/v1\/usage\/counts$/, ({ tx, actor }) => readAccountUsage(tx, store, actor)],
+        [
+            'PATCH',
+            /^\/v1\/usage$/,
+            ({ tx, actor, body }) => setUsageSync(tx, store, actor, parseJson(body, usageSyncSchema).sync),
+        ],
+        [
+            'GET',
+            /^\/v1\/usage\/sources\/([0-9a-f]{32})$/,
+            ({ tx, actor, params: [source] }) => readUsageSource(tx, store, actor, source!),
+        ],
+        [
+            'PUT',
+            /^\/v1\/usage\/sources\/([0-9a-f]{32})$/,
+            ({ tx, actor, params: [source], body }) =>
+                writeUsageSource(tx, store, actor, source!, parseJson(body, usagePeriodsSchema)),
         ],
         ['GET', /^\/v1\/settings\/user$/, ({ tx, actor }) => settings.get(tx, actor, 'user')],
         [

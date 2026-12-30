@@ -139,7 +139,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
     const [failure, setFailure] = useState<string | undefined>();
 
     const handleConfirm = async () => {
-        if (isPending || isConfirmDisabled) {
+        if (modal.isClosing || isPending || isConfirmDisabled) {
             return;
         }
 

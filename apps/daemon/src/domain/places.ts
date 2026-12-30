@@ -1,9 +1,9 @@
 import { statSync } from 'node:fs';
 import { mainFolder } from '@clowdy/protocol';
 
-import { type ActorContext, canAccessProject, isWorkspaceVisible } from '../actor';
+import { type ActorContext, canAccessProject, getWorkspaceOwner, isWorkspaceVisible, sameChatOwner } from '../actor';
 import { getChat } from '../db/chats';
-import { getProject } from '../db/projects';
+import { getProject, listProjects } from '../db/projects';
 import { getRunWork, listActiveRuns } from '../db/runs';
 import { getWorkspace, listWorkspacesOfProject } from '../db/workspaces';
 import { invalid, notFound, unavailable } from '../errors';
@@ -11,6 +11,7 @@ import { isBelow } from '../fs/paths';
 import { samePlace } from './workspaces';
 
 import type { Chat, FolderId, Project, ProjectFolder, WorkspaceId } from '@clowdy/protocol';
+import type { ChatOwner } from '../actor';
 import type { WorkspaceRecord } from '../db/workspaces';
 import type { Store } from '../store';
 
@@ -101,6 +102,21 @@ export function mayUseCheckout(store: Store, project: Project, path: string, act
     return actor.owner || project.folders.some(folder => samePlace(folder.path, path));
 }
 
+/**
+ * Whether work done for `owner` (nobody for the machine's owner) may fast-forward the checkout at `path`, which holds a branch the work starts from or updates from. The rule is that
+ * of `mayUseCheckout`, for callers that have the owner of a chat instead of an actor: `folder` is the project's own checkout, and a worktree is moved only for whoever it belongs to.
+ */
+export function mayAdvanceCheckout(store: Store, folder: string, path: string, owner: ChatOwner | undefined): boolean {
+    const workspaces = listProjects(store.db)
+        .flatMap(project => listWorkspacesOfProject(store.db, project.id))
+        .filter(each => samePlace(each.path, path));
+
+    if (workspaces.length > 0)
+        return workspaces.every(each => sameChatOwner(getWorkspaceOwner(store.db, each.id), owner));
+
+    return owner === undefined || samePlace(folder, path);
+}
+
 /** The place of a workspace alone, for the routes that are not given its folder (the documents and the file names): the folder is the workspace's own. */
 export function resolveWorkspacePlace(
     store: Store,
@@ -170,6 +186,28 @@ export function chatsWorkingIn(store: Store, project: Project, path: string): nu
 
     for (const run of listActiveRuns(store.db)) {
         if (run.projectId !== project.id || run.role !== 'orchestrator') continue;
+
+        const chat = run.chatId === undefined ? undefined : getChat(store.db, run.chatId);
+
+        if (samePlace(workingFolder(project, chat, getRunWork(store.db, run.id).cwd), path))
+            working.add(chat?.id ?? run.id);
+    }
+
+    return working.size;
+}
+
+/**
+ * How many chats of any project have a run that is not over working in `path` (`chatsWorkingIn`): two projects may hold one folder, and files are not moved under either's agent.
+ */
+export function anyChatsWorkingIn(store: Store, path: string): number {
+    const working = new Set<string>();
+
+    for (const run of listActiveRuns(store.db)) {
+        if (run.role !== 'orchestrator') continue;
+
+        const project = getProject(store.db, run.projectId);
+
+        if (!project) continue;
 
         const chat = run.chatId === undefined ? undefined : getChat(store.db, run.chatId);
 

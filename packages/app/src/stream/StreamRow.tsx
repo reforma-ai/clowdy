@@ -249,17 +249,20 @@ export function WorkedRow({
     block,
     context,
     reveal,
+    turn,
 }: {
     block: Extract<StreamBlock, { kind: 'worked' }>;
     context: StreamRowContext;
     reveal?: boolean;
+    turn?: string;
 }) {
     const [open, setOpen] = useState(reveal === true);
     useEffect(() => {
         if (reveal) setOpen(true);
     }, [reveal]);
+
     return (
-        <Worked label={block.label} open={open} onOpenChange={setOpen}>
+        <Worked label={block.label} open={open} onOpenChange={setOpen} turn={turn}>
             {groupToolRuns(
                 block.items.map((item): ItemBlock => ({ kind: 'item', item })),
                 context.childCalls
@@ -269,7 +272,12 @@ export function WorkedRow({
                 ) : part.kind === 'sharedImages' ? (
                     <SharedImages key={part.key} items={part.items} />
                 ) : part.kind === 'tools' ? (
-                    <ToolGroup key={part.key} items={part.items} />
+                    <ToolGroup
+                        key={part.key}
+                        items={part.items}
+                        active={context.active}
+                        childCalls={context.childCalls}
+                    />
                 ) : (
                     <Fragment key={part.item.id}>
                         <StreamRow item={part.item} context={context} />

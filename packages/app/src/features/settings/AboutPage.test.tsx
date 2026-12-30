@@ -6,12 +6,14 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { devicePreferences } from '../../stores/devicePreferences';
 import { AboutPage } from './AboutPage';
 import { nameOf } from './accessibleName';
 
 import type { DesktopBridge, UpdateStatus } from '../../bridge/bridge';
+import type { MobileAppUpdates } from '../../platform/mobileHooks';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -19,6 +21,7 @@ let container: HTMLDivElement;
 let reactRoot: Root;
 let transport: FixtureTransport;
 let store: RootStore;
+let stopMobileUpdates: (() => void) | undefined;
 
 const draw = () =>
     act(async () => {
@@ -78,6 +81,10 @@ function fakeDesktop(status: UpdateStatus) {
     };
 }
 
+function fakeMobileUpdates(updates: MobileAppUpdates) {
+    stopMobileUpdates = registerMobilePlatformHooks({ appUpdates: updates });
+}
+
 beforeEach(() => {
     container = document.createElement('div');
     document.body.append(container);
@@ -88,6 +95,8 @@ beforeEach(() => {
 
 afterEach(() => {
     act(() => reactRoot.unmount());
+    stopMobileUpdates?.();
+    stopMobileUpdates = undefined;
     store.dispose();
     container.remove();
     vi.restoreAllMocks();
@@ -202,6 +211,54 @@ describe('AboutPage', () => {
 
         await act(async () => pending.resolve());
         expect(button(check)?.hasAttribute('data-pending')).toBe(false);
+    });
+
+    it('hides mobile update actions when the installed build does not support them', async () => {
+        const check = vi.fn(async () => null);
+        fakeMobileUpdates({ getVersion: async () => null, check });
+
+        await draw();
+
+        expect(button(m.main_check_for_updates())).toBeUndefined();
+        expect(check).not.toHaveBeenCalled();
+    });
+
+    it('allows a new check after an initial mobile update check fails', async () => {
+        const firstCheck = Promise.withResolvers<null>();
+        const check = vi.fn(async () => null).mockReturnValueOnce(firstCheck.promise);
+        fakeMobileUpdates({ getVersion: async () => '0.1.7', check });
+
+        await draw();
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_checking());
+        expect(button(m.main_check_for_updates())?.hasAttribute('data-pending')).toBe(true);
+        await act(async () => firstCheck.reject(new Error('offline')));
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_check_failed());
+
+        await press(m.main_check_for_updates());
+
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_current());
+    });
+
+    it('offers a newer mobile release and lets the user retry after granting Android install permission', async () => {
+        const firstInstall = Promise.withResolvers<'permission'>();
+        const install = vi.fn<() => Promise<'installer' | 'permission'>>(async () => 'installer');
+        install.mockReturnValueOnce(firstInstall.promise);
+        fakeMobileUpdates({ getVersion: async () => '0.1.7', check: async () => ({ version: '0.1.8', install }) });
+
+        await draw();
+        expect(updates().textContent).toContain('0.1.7');
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_available({ version: '0.1.8' }));
+
+        const update = m.desktop_settings_mobile_update_install();
+        await press(update);
+        expect(button(update)?.hasAttribute('data-pending')).toBe(true);
+        expect(button(m.main_check_for_updates())?.disabled).toBe(true);
+        await act(async () => firstInstall.resolve('permission'));
+        expect(updates().textContent).toContain(m.desktop_settings_mobile_update_permission());
+        await press(update);
+
+        expect(install).toHaveBeenCalledTimes(2);
+        expect(updates().textContent).not.toContain(m.desktop_settings_mobile_update_permission());
     });
 
     it('offers a restart once an update is installed, and restarts on it', async () => {

@@ -13,6 +13,7 @@ import { SpaceSettingsPolicies } from './backend/worker/settings';
 import { WorkerSpaceEnsurer } from './backend/worker/spaceEnsure';
 import { WorkerSpaceFolders } from './backend/worker/spaceFolders';
 import { createWorkerTunnelHandler } from './backend/worker/tunnel';
+import { UsageSync } from './backend/worker/usageSync';
 import { BackendWorker, machinePlatform } from './backend/worker/worker';
 import { BrowserBroker } from './browser/broker';
 import { DesktopTabs, type DesktopTabsOptions } from './browser/desktop-tabs';
@@ -30,6 +31,7 @@ import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
 import { readMemberProfile } from './db/memberProfiles';
 import { getPersonalProject, listProjects } from './db/projects';
+import { foldUsage } from './db/usage';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
 import { ensurePersonalProject } from './domain/projects';
 import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
@@ -77,6 +79,7 @@ import { GitLabSetupService } from './gitlab/setup';
 import { startServer } from './http/server';
 import { acquireLock, writeDaemonInfo } from './instance';
 import { EventLogPruner } from './maintenance/eventLog';
+import { WorktreeAutoUpdate, type WorktreeAutoUpdateOptions } from './maintenance/worktreeAutoUpdate';
 import { WorktreeCleanup, type WorktreeCleanupOptions } from './maintenance/worktreeCleanup';
 import { McpService } from './mcp/service';
 import { PowerService, type SleepBlocker } from './power';
@@ -128,6 +131,7 @@ declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
 
 /** What `/v1/health` reports: the bundle's version, or the package's when the daemon runs from its sources. The app compares it with the bundle it runs. */
 const VERSION = typeof __CLOWDY_BUNDLE_VERSION__ === 'string' ? __CLOWDY_BUNDLE_VERSION__ : pkg.version;
+const USAGE_FOLD_INTERVAL_MS = 6 * 60 * 60_000;
 
 export interface Daemon {
     info: DaemonInfo;
@@ -193,6 +197,7 @@ export interface DaemonOptions {
     /** The timings of the sweep that deletes old archived chats; tests give it a clock of their own, or `false` to leave it unstarted. */
     archiveRetention?: ArchiveRetentionOptions | false;
     worktreeCleanup?: WorktreeCleanupOptions | false;
+    worktreeAutoUpdate?: WorktreeAutoUpdateOptions | false;
     /** Reads CI in place of GitHub and GitLab; `false` leaves it unread and the timer that follows it off. */
     ciRuns?: CiSource | false;
     /** Replaces or disables background PR triage polling (tests pass a fake provider or `false`). */
@@ -590,6 +595,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 ),
             }
         );
+        let worktreeAutoUpdate: WorktreeAutoUpdate | undefined;
         const services: Services = {
             browser,
             desktopTabs,
@@ -672,6 +678,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             glab,
             gitLabHosts,
             commitMessages: new CommitMessages({ store, agents, providers, generation: textGeneration }),
+            onGitSmartModeChanged: () => worktreeAutoUpdate?.reconfigure(),
         };
 
         // Expire legacy recovery copies in the background; new discards never create them.
@@ -685,8 +692,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let info: DaemonInfo;
         let unsubscribePower: (() => void) | undefined;
         let unsubscribeLinks: (() => void) | undefined;
+        let usageSync: UsageSync | undefined;
+        let usageFolding: ReturnType<typeof setInterval> | undefined;
         let stopping: Promise<void> | undefined;
         const worktreeCleanup = new WorktreeCleanup(services, options.worktreeCleanup || undefined);
+        worktreeAutoUpdate = new WorktreeAutoUpdate(services, options.worktreeAutoUpdate || undefined);
 
         const stop = () =>
             (stopping ??= (async () => {
@@ -715,10 +725,13 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 unsubscribePower?.();
                 power.stop();
                 // Before the store closes: a sweep in the middle of its deletes ends at the next tree.
+                await worktreeAutoUpdate.stop();
                 await worktreeCleanup.stop();
                 await archiveRetention.stop();
                 // The same for the event log's: a sweep in progress ends between two chunks.
                 await eventLog.stop();
+                clearInterval(usageFolding);
+                usageSync?.stop();
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
                 await services.gitClone.stop();
@@ -806,10 +819,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         power.start();
         if (options.archiveRetention !== false) archiveRetention.start();
         if (options.worktreeCleanup !== false) worktreeCleanup.start();
+        if (options.worktreeAutoUpdate !== false) worktreeAutoUpdate.start();
         if (options.prTriage !== false) prTriage.start();
         if (options.ciRuns !== false) ciRuns.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
         eventLog.start();
+        foldUsage(store.db);
+        usageFolding = setInterval(() => foldUsage(store.db), USAGE_FOLD_INTERVAL_MS);
+        usageFolding.unref();
         deleteRemovedTrees(store);
         // The machine role: one outgoing connection to each backend this machine is paired with.
         if (machinePlatform()) {
@@ -834,7 +851,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 hostedBrowserTargets: hostedBrowserTargets !== undefined,
                 remoteBrowserControl: routedControllers !== undefined,
                 sshAgentRelay: sshAgents !== undefined,
-                onConnected: backendId => chatActivityRef?.syncBackend(backendId),
+                onConnected: backendId => {
+                    chatActivityRef?.syncBackend(backendId);
+                    void usageSync?.sync();
+                },
                 ops: defaultWorkerOps,
                 workspaceFetch: createWorkerTunnelHandler(
                     services,
@@ -869,6 +889,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             backendWorker = worker;
             archiveRetention.usePolicies(spacePolicies.policies);
             spacePolicies.start();
+            usageSync = new UsageSync(services.store, workerStore);
+            usageSync.start();
             chatActivity.start();
             worker.start();
         }

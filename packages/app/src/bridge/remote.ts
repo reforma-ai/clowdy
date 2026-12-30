@@ -1,6 +1,6 @@
 /**
  * The contract between the main process, the preload bridge and the renderer for remote environments: a Clowdy daemon that
- * runs on a Linux host the person controls, reached through an SSH local forward (`.briefback/clo-280-remote-linux/plan.md`).
+ * runs on a Linux host the person controls, reached through an SSH local forward (https://github.com/reforma-ai/clowdy/blob/0e8f73f3e3e83fa2350877ed2c6befd8bdc07722/.briefback/clo-280-remote-linux/plan.md).
  * Types only, plus the pure checks both sides share.
  */
 

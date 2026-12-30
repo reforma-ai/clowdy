@@ -1,6 +1,6 @@
 import { TransportError } from './transport';
 
-import type { GitCloneRequest, GitCloneTarget } from '@clowdy/protocol';
+import type { GitCloneRequest, GitCloneSpace, GitCloneTarget } from '@clowdy/protocol';
 import type { GitCloneProgress } from './transport';
 
 /**
@@ -104,14 +104,15 @@ export function cloneName(url: string): string | undefined {
 export class FixtureGitClone {
     readonly #script: FixtureCloneScript | undefined;
     readonly #disk = new Map<string, 'dir' | 'file'>(Object.entries(FIXTURE_DISK));
+    readonly #spaces = new Map<string, string>();
 
     constructor(script?: FixtureCloneScript) {
         this.#script = script;
     }
 
-    target(url: string, folder?: string): GitCloneTarget {
+    target(url: string, folder?: string, space?: GitCloneSpace): GitCloneTarget {
         const chosen = folder !== undefined && folder.trim() !== '';
-        const where = trimmed(chosen ? folder.trim() : FIXTURE_PROJECTS_FOLDER);
+        const where = trimmed(chosen ? folder.trim() : space ? this.#spaceParent(space) : FIXTURE_PROJECTS_FOLDER);
         const name = cloneName(url);
 
         if (this.#disk.get(where) === 'file')
@@ -124,6 +125,23 @@ export class FixtureGitClone {
         const blocked = this.#blocked(path);
 
         return { folder: where, path, ...(blocked && { blocked }) };
+    }
+
+    #spaceParent({ backendId, spaceId, spaceName }: GitCloneSpace): string {
+        const key = JSON.stringify([backendId, spaceId]);
+        const saved = this.#spaces.get(key);
+        if (saved) return saved;
+        const slug =
+            spaceName
+                .toLowerCase()
+                .replace(/[^a-z0-9]+/g, '-')
+                .replace(/^-|-$/g, '') || 'space';
+        const used = new Set(this.#spaces.values());
+        const base = `${FIXTURE_PROJECTS_FOLDER}/${slug}`;
+        let path = base;
+        for (let suffix = 2; used.has(path) || this.#disk.has(path); suffix++) path = `${base}-${suffix}`;
+        this.#spaces.set(key, path);
+        return path;
     }
 
     async clone(

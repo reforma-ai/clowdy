@@ -1,0 +1,10 @@
+.selectPopover {
+    min-width: max(var(--trigger-width, 0px), 17rem);
+    width: max-content;
+    max-width: min(calc(100vw - var(--spacing-16)), 23rem);
+}
+
+.optionDescription {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}

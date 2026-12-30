@@ -3,7 +3,12 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider, useProjectState } from '../../stores';
 import { MentionChip } from './MentionChip';
@@ -23,6 +28,45 @@ describe('useStreamLinks', () => {
     afterEach(() => {
         captured = undefined;
         vi.restoreAllMocks();
+    });
+
+    it('runs a command in the worktree of the chat it stands in, whichever chat is open, and not where there is no Terminal tab', async () => {
+        const store = new RootStore(new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) }));
+        await store.load();
+        store.selectProject(FIXTURE_PROJECT_ID);
+        const state = store.projectState(FIXTURE_PROJECT_ID)!;
+        await state.load();
+        store.projectUi(FIXTURE_PROJECT_ID).openChat('c-1');
+        const root = createRoot(document.createElement('div'));
+        const draw = () =>
+            act(async () =>
+                root.render(
+                    <RootStoreProvider value={store}>
+                        <ProjectProvider value={state}>
+                            <Probe chatId={FIXTURE_WORKSPACE_CHAT_ID} />
+                        </ProjectProvider>
+                    </RootStoreProvider>
+                )
+            );
+
+        try {
+            await draw();
+            await act(async () => void (await captured!.onRunCommand!('git status')));
+
+            const { workspace } = state.chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+
+            expect(await store.transport.listTerminals(FIXTURE_PROJECT_ID)).toMatchObject([
+                { workspaceId: workspace!.id, cwd: workspace!.path },
+            ]);
+
+            vi.spyOn(store.ui, 'hasPanelTab').mockReturnValue(false);
+            await act(async () => root.render(null));
+            await draw();
+            expect(captured!.onRunCommand).toBeUndefined();
+        } finally {
+            await act(async () => root.unmount());
+            store.dispose();
+        }
     });
 
     it('keeps attachment and image loader functions stable when chat metadata updates', async () => {

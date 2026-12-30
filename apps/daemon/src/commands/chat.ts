@@ -1,15 +1,17 @@
+import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
-import { workerStoreFor } from '../backend/client';
+import { backendLinkOf, workerStoreFor } from '../backend/client';
 import { assertTaskCanStart, readTaskForChat, sameTaskSource, taskCacheScope } from '../backend/taskStart';
 import { cachedSpaceBranchPrefix, spaceBranchPrefix } from '../backend/worker/settings';
-import { recordActivity } from '../db/activity';
 import { readBranchPrefix } from '../db/appSettings';
 import { getChat, listChatDescendants, listChats, runsOfChat } from '../db/chats';
 import { getRun, listActiveRuns, setRunWork } from '../db/runs';
+import { recordUsage } from '../db/usage';
 import { listWorkflowRuns } from '../db/workflowRuns';
+import { chatsOfWorkspace } from '../db/workspaces';
 import {
     chatFolder,
     createChat,
@@ -23,29 +25,28 @@ import {
     setChatModel,
     titleFrom,
 } from '../domain/chats';
+import { gitRead } from '../domain/git';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { removeChatWorkspace } from '../domain/workspaceRemoval';
-import {
-    assertChatAvailable,
-    assertManagedWorkspacePath,
-    assertNoPendingChatChange,
-    placeOf,
-    readRepository,
-} from '../domain/workspaces';
-import { conflict, invalid, notFound, unavailable } from '../errors';
+import { assertChatAvailable, assertManagedWorkspacePath, placeOf, readRepository } from '../domain/workspaces';
+import { conflict, errorMessage, invalid, notFound, unauthorized, unavailable } from '../errors';
 import { prepareEdit } from '../runs/edit';
 import { prepareFork } from '../runs/fork';
-import { canHandOff, requireEnabled, sendMessage } from '../runs/messages';
+import { requireEnabled, sendMessage } from '../runs/messages';
 import { boundNote } from '../runs/prompts';
 import { isAtRest } from '../runs/queue';
 import { PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
 
 import type { Chat, ChatWorkspaceChoice, ChatWorktreeChoice } from '@clowdy/protocol';
 import type { CachedTask, WorkerStore } from '../backend/worker/store';
+import type { RemovedChatWorkspace } from '../domain/workspaceRemoval';
 import type { RepositoryFacts } from '../domain/workspaces';
 import type { Store } from '../store';
 import type { AsyncHandlers, CommandOf, Handlers, Services } from './context';
+
+/** `origin` is asked over the network. */
+const LS_REMOTE_TIMEOUT_MS = 20_000;
 
 type ChatCommand =
     | 'chat.create'
@@ -320,7 +321,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
      * fresh `session-handoff` when it does not. An orchestrator that works or waits for background work gets it once finished through the chat's queue
      * (`ChatQueue.compact`). Like `chat.setModel` it is not activity, so the chat's `updatedAt` stays.
      */
-    'chat.compact': ({ store, runs, agents, driver, queue }, command) => {
+    'chat.compact': ({ store, runs, agents, queue }, command) => {
         const chat = requireChat(store, command.chatId);
         const run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
 
@@ -332,18 +333,8 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             throw invalid('This chat has no conversation to compact yet');
         }
 
-        const message = agents.compactCommand(run.engine);
-
         requireEnabled(agents, run.engine);
-
-        if (message === undefined && isTerminalRunStatus(run.status)) {
-            assertNoPendingChatChange(store, chat.id);
-            if (!canHandOff(run) || !driver.canHandOffSession(run.id)) {
-                throw conflict('Wait for the current turn to finish or stop it before compacting');
-            }
-        }
-
-        queue.compact(chat, run, message);
+        queue.compact(chat, run);
 
         return { chatId: chat.id, runId: run.id };
     },
@@ -385,7 +376,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             backendTaskNotes: backendTaskNotes(services, command.chatId),
         });
 
-        recordActivity(services.store.db, { kind: 'chat.message', at: Date.now(), projectId, chatId, runId });
+        recordUsage(services.store.db, { projectId, at: Date.now(), messages: 1 });
 
         return { chatId, runId };
     },
@@ -414,11 +405,13 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
 };
 
 /**
- * `chat.fork` and `chat.edit` ask the agent to copy its session first, so they are the chat commands that wait: see `prepareFork` and `prepareEdit`. `chat.delete` waits
- * only with `removeWorkspace`, for git to remove the worktree and its branch (`removeChatWorkspace`, which refuses with a `conflict` that says why when it must): the
- * chat is deleted after it, in the transaction, and nothing is deleted when the removal fails.
+ * `chat.fork` and `chat.edit` ask the agent to copy its session first: see `prepareFork` and `prepareEdit`. `chat.delete` waits for retained agent sessions
+ * to close. With `removeWorkspace` it and `chat.setArchived` also wait for git to remove the worktree and its branch before the chat goes (`removeWithChat`).
  */
-export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' | 'chat.edit' | 'chat.delete'> = {
+export const chatAsyncHandlers: Pick<
+    AsyncHandlers,
+    'chat.create' | 'chat.fork' | 'chat.edit' | 'chat.setArchived' | 'chat.delete'
+> = {
     /**
      * A task can require a backend read. A `workspace` waits for git after the task, agent, folder and project have been checked.
      *
@@ -506,16 +499,180 @@ export const chatAsyncHandlers: Pick<AsyncHandlers, 'chat.create' | 'chat.fork' 
             handoffDoc: command.handoffDoc,
         }),
 
+    'chat.setArchived': async (services, command) => {
+        assertRemovalAsked(command);
+        if (!command.archived) throw invalid('A chat that is brought back keeps its worktree');
+
+        return removeWithChat(services, command, 'archived', () => ({
+            chat: setChatArchived(services.store, command.chatId, true),
+        }));
+    },
+
     'chat.delete': async (services, command) => {
-        const { store, config, attachments } = services;
+        assertRemovalAsked(command);
 
-        cancelWorkflowsOfTree(services, command.chatId, 'The chat that started the workflow was deleted');
-        await removeChatWorkspace(store, config, command.chatId);
+        if (!command.removeWorkspace) {
+            const closing = closeIdleSessions(services, workflowTree(services.store, command.chatId));
+            if (closing) await closing;
 
-        return () => {
-            deleteChat(store, command.chatId, attachments);
+            return () => chatHandlers['chat.delete'](services, command);
+        }
+
+        return removeWithChat(services, command, 'deleted', workspaceId => {
+            deleteChat(services.store, command.chatId, services.attachments, workspaceId);
 
             return { chatId: command.chatId };
-        };
+        });
     },
 };
+
+type RemovalCommand = CommandOf<'chat.delete'> | CommandOf<'chat.setArchived'>;
+
+/** The choices alone do not remove anything: a client that forgot to ask is told, instead of a worktree that goes or stays unexpectedly. */
+function assertRemovalAsked(command: RemovalCommand): void {
+    if (command.workspaceRemoval !== undefined && command.removeWorkspace !== true) {
+        throw invalid('The choices of a worktree removal need removeWorkspace');
+    }
+}
+
+/**
+ * Refuses a tree at work, and closes the agent sessions it keeps open: those of the chats in `linked` too, which are at rest. Nothing when there is none to wait for, so a removal
+ * then takes its place on the line of the worktree before a turn can start.
+ */
+function closeIdleSessions(
+    services: Services,
+    plan: WorkflowTree,
+    linked: readonly string[] = []
+): Promise<unknown> | undefined {
+    refuseBusyTree(services, plan);
+
+    const chatIds = new Set([...plan.tree.map(chat => chat.id), ...linked]);
+    const closing = [...chatIds]
+        .flatMap(id => runsOfChat(services.store.db, id))
+        .map(run => services.driver.closeIdleSession(run.id))
+        .filter(each => each !== undefined);
+
+    return closing.length > 0 ? Promise.all(closing) : undefined;
+}
+
+/**
+ * Deletes or archives a chat together with its worktree: git first, then the chat (`settleChat`), and the branch on `origin` last, once the chat is settled for good. So a network
+ * or a sign-in that fails costs nothing but a `warning` in the answer.
+ */
+async function removeWithChat(
+    services: Services,
+    command: RemovalCommand,
+    done: 'archived' | 'deleted',
+    settleChat: (workspaceId: string) => Record<string, unknown>
+): Promise<() => unknown> {
+    const { store, config } = services;
+    const chat = requireChat(store, command.chatId);
+    // An archived chat of the same worktree may still hold a session open in it.
+    const archived = (chat.workspace ? chatsOfWorkspace(store.db, chat.workspace.id) : []).filter(
+        id => getChat(store.db, id)?.archivedAt !== undefined
+    );
+
+    const closing = closeIdleSessions(services, workflowTree(store, chat.id), archived);
+    if (closing) await closing;
+    cancelWorkflowsOfTree(services, chat.id, `The chat that started the workflow was ${done}`);
+
+    const { workspaceId, origin } = await removeChatWorkspace(
+        store,
+        config,
+        chat.id,
+        services,
+        command.workspaceRemoval
+    );
+
+    if (!origin) return () => settleChat(workspaceId);
+
+    const settled = store.tx(() => settleChat(workspaceId));
+    const warning = await deleteOriginBranch(services, chat.projectId, origin);
+
+    return () => ({ ...settled, ...(warning !== undefined && { warning }) });
+}
+
+/**
+ * Deletes the branch of a removed worktree on `origin`, with the permission `workspace.remove` asks for: Team GitHub in a linked space when it is granted, else the machine
+ * owner's own access. Never throws: what went wrong is the warning. A branch that `origin` no longer has (the forge deleted it with the merge) is what was asked for.
+ */
+async function deleteOriginBranch(
+    services: Services,
+    projectId: string,
+    { folder, branch, pin }: NonNullable<RemovedChatWorkspace['origin']>
+): Promise<string | undefined> {
+    const { store, config, gitSwitch, deleteLinkedOrigin, actor = LOCAL_OWNER_ACTOR } = services;
+    const cwd = folder.path;
+    const forget = () =>
+        gitRead(cwd, ['update-ref', '-d', `refs/remotes/origin/${branch}`, ...(pin ? [pin.commit] : [])]);
+
+    try {
+        if (!pin) throw conflict('Its address or its last fetched commit could not be confirmed');
+
+        const project = requireProject(store, projectId);
+        const linked = backendLinkOf(config.dataDir, projectId) !== undefined;
+        const beforeEffect = () => undefined;
+
+        if (linked && deleteLinkedOrigin) {
+            const status = await deleteLinkedOrigin({
+                actor,
+                project,
+                folderId: folder.id,
+                record: {
+                    operationId: `chat-worktree:${randomUUID()}`,
+                    journalId: randomUUID(),
+                    fingerprint: createHash('sha256')
+                        .update(JSON.stringify([projectId, folder.id, pin]))
+                        .digest('hex'),
+                    path: cwd,
+                },
+                origin: pin,
+                beforeEffect,
+            });
+
+            if (status === 'deleted') {
+                await forget();
+
+                return undefined;
+            }
+        }
+
+        if (!actor.owner) {
+            throw unauthorized(
+                linked
+                    ? 'Team GitHub permission is required to delete remote branches on a shared machine'
+                    : 'Only the machine owner can delete remote branches'
+            );
+        }
+
+        await gitSwitch.deleteConfirmedOriginBranch(project, { folder, path: cwd }, pin, beforeEffect);
+
+        return undefined;
+    } catch (error) {
+        if (await isGoneOnOrigin(services, cwd, branch)) {
+            await forget();
+
+            return undefined;
+        }
+
+        // One sentence: advice such as "Preview the removal again" has nothing left to act on.
+        const [reason = ''] = errorMessage(error).split(/\.(?:\s|$)/);
+
+        return `Couldn't delete ${branch} on origin: ${reason}`;
+    }
+}
+
+/** Whether `origin` answers that it has no such branch. One that does not answer is a no. */
+async function isGoneOnOrigin({ gitSwitch }: Services, cwd: string, branch: string): Promise<boolean> {
+    try {
+        const env = await gitSwitch.environment.of(cwd);
+        const listed = await gitRead(cwd, ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`], {
+            env,
+            timeoutMs: LS_REMOTE_TIMEOUT_MS,
+        });
+
+        return listed.ok && listed.stdout.trim() === '';
+    } catch {
+        return false;
+    }
+}

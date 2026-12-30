@@ -50,6 +50,10 @@
     transition: border-color var(--transition-duration-fast);
 }
 
+.card:focus {
+    outline: none;
+}
+
 /* A question the Send press found unanswered. */
 .question[data-invalid] .card {
     border-color: var(--color-danger-border);
@@ -80,9 +84,24 @@
     }
 }
 
-.optionList {
+.optionList,
+.cancelledList {
     width: 100%;
     min-width: 0;
+}
+
+.cancelled {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-md);
+    width: 100%;
+    min-width: 0;
+}
+
+.cancelledList {
+    display: flex;
+    flex-direction: column;
+    gap: var(--clowdy-listbox-gap, var(--spacing-xxs));
 }
 
 :is(.optionItem, .cancelledOption) {
@@ -130,7 +149,8 @@
 }
 
 /* The label's text can be selected: its click picks the row, so the row's own press stays off it. */
-.optionItem .optionLabel {
+.optionItem .optionLabel,
+.cancelledOption .optionLabel {
     user-select: text;
     font-weight: 500;
 }
@@ -157,7 +177,8 @@
 }
 
 /* Options with previews are cards side by side: the picture over the number and the words. A row's cards share its two tracks, so pictures and labels line up. */
-.optionList.optionCards {
+.optionList.optionCards,
+.cancelledList.cancelledCards {
     --option-gap: var(--spacing-xs);
 
     display: grid;
@@ -169,6 +190,28 @@
             )
         );
     gap: var(--option-gap);
+}
+
+.cancelledCards .cancelledOption {
+    display: grid;
+    grid-row: span 2;
+    grid-template-rows: subgrid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: var(--spacing-sm) var(--spacing-md);
+}
+
+.cancelledCards .optionPreview {
+    display: grid;
+    grid-column: 1 / -1;
+    grid-row: 1;
+    align-self: stretch;
+    align-items: stretch;
+    min-width: 0;
+    margin: 0;
+}
+
+.cancelledCards :is(.optionIcon, .optionLabel) {
+    grid-row: 2;
 }
 
 .optionCards .optionItem {

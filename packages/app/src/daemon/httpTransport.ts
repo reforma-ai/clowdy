@@ -75,6 +75,7 @@ import type {
     GitChanges,
     GitCloneEvent,
     GitCloneRequest,
+    GitCloneSpace,
     GitCloneTarget,
     GitCommitResult,
     GitDiscardRequest,
@@ -103,6 +104,8 @@ import type {
     GitRemoteRequest,
     GitRemoteResult,
     GitScope,
+    GitSmartModeSettings,
+    GitSmartModeUpdate,
     GitStashRequest,
     GitStashResult,
     GitStatus,
@@ -147,6 +150,7 @@ import type {
     TerminalCreate,
     TerminalId,
     TerminalInfo,
+    UsageStatistics,
     WorkerBackendLink,
     WorkerBackendLinkRequest,
     WorkerBackendPairRequest,
@@ -159,6 +163,8 @@ import type {
     WorkerSpaceFolderDiscoveryResult,
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
+    WorkerSpaceFolderResetRequest,
+    WorkerSpaceFolderResetResult,
     WorkspaceId,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
@@ -427,6 +433,7 @@ const ENDPOINTS = {
     getBriefbackStatus: { method: 'GET', path: ROUTES.briefback, shared: true },
     getPowerSettings: { method: 'GET', path: ROUTES.power },
     getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
+    getGitSmartMode: { method: 'GET', path: ROUTES.gitSmartMode },
     getPullRequestAttribution: { method: 'GET', path: ROUTES.pullRequestAttribution },
     getServerReleaseChannel: { method: 'GET', path: ROUTES.serverReleaseChannel },
     getArchiveRetention: { method: 'GET', path: ROUTES.archiveRetention },
@@ -504,6 +511,8 @@ export class HttpTransport implements Transport {
                 ...this.#channel,
                 capabilities: {
                     ...this.#channel.capabilities,
+                    spaceCloneTarget: workspaceOperations.includes('git-space-clone-target'),
+                    spaceFolderReset: workspaceOperations.includes('space-folder-reset'),
                     deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                         operation => workspaceOperations.includes(operation)
                     ),
@@ -909,6 +918,8 @@ export class HttpTransport implements Transport {
             ...this.#channel,
             capabilities: {
                 ...this.#channel.capabilities,
+                spaceCloneTarget: workspaceOperations?.includes('git-space-clone-target'),
+                spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
                 deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                     operation => workspaceOperations?.includes(operation)
                 ),
@@ -1215,7 +1226,26 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.projectGitRemote(projectId, 'fetch'), { ...place } satisfies GitRemoteRequest);
     }
 
-    getGitCloneTarget(url: string, folder?: string, signal?: AbortSignal): Promise<GitCloneTarget> {
+    async getGitCloneTarget(
+        url: string,
+        folder?: string,
+        signal?: AbortSignal,
+        space?: GitCloneSpace
+    ): Promise<GitCloneTarget> {
+        if (!folder && space && this.capabilities.spaceCloneTarget !== false) {
+            const { backendId, spaceId } = space;
+            const spaceName =
+                space.spaceName
+                    .replace(/\p{Cc}/gu, ' ')
+                    .trim()
+                    .slice(0, 200) || 'Space';
+            const query = new URLSearchParams({ url, spaceId, spaceName, ...(backendId ? { backendId } : {}) });
+            try {
+                return await this.#read(`${ROUTES.gitSpaceCloneTarget}?${query}`, signal);
+            } catch (error) {
+                if (!isUnknownRequest(error) && !(error instanceof TransportError && error.status === 404)) throw error;
+            }
+        }
         const query = new URLSearchParams({ url, ...(folder !== undefined && { folder }) });
 
         return this.#read(`${ROUTES.gitCloneTarget}?${query}`, signal);
@@ -1626,6 +1656,15 @@ export class HttpTransport implements Transport {
         );
     }
 
+    async getImageAtPath(projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal): Promise<Blob> {
+        const route = `/v1/projects/${encodeURIComponent(projectId)}/path/image?${placeQuery(place, { path })}`;
+        const response = await this.#fetch(this.#base + route, { headers: this.#headers, ...(signal && { signal }) });
+
+        if (!response.ok) throw await refusal(this.#body(response), route, this.isLocal);
+
+        return await this.#body(response).blob();
+    }
+
     fileSystem(projectId: ProjectId, folderId: FolderId, workspaceId?: WorkspaceId): ProjectFileSystem {
         const files = new HttpFileSystem({
             rpc: (method, path, body, signal) =>
@@ -1946,6 +1985,12 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.gitAutoSync, { enabled, migrate });
     }
 
+    getGitSmartMode: Transport['getGitSmartMode'] = this.#endpoint('getGitSmartMode');
+
+    setGitSmartMode(update: GitSmartModeUpdate): Promise<GitSmartModeSettings> {
+        return this.#write(ROUTES.gitSmartMode, update);
+    }
+
     getPullRequestAttribution: Transport['getPullRequestAttribution'] = this.#endpoint('getPullRequestAttribution');
 
     setPullRequestAttribution(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
@@ -1977,6 +2022,10 @@ export class HttpTransport implements Transport {
 
     attachSpaceFolders(request: WorkerSpaceFolderAttachRequest): Promise<WorkerSpaceFolderAttachResult> {
         return this.#write(ROUTES.backendWorkerSpaceFoldersAttach, request);
+    }
+
+    resetSpaceFolder(request: WorkerSpaceFolderResetRequest): Promise<WorkerSpaceFolderResetResult> {
+        return this.#write(ROUTES.backendWorkerSpaceFolderReset, request);
     }
 
     placeSpaceFolders(request: WorkerSpaceFolderPlaceRequest): Promise<WorkerSpaceFolderPlaceResult> {
@@ -2063,6 +2112,10 @@ export class HttpTransport implements Transport {
 
     async saveProjectWorktreeNames(projectId: ProjectId, update: WorktreeNamesUpdate): Promise<WorktreeNamesDocument> {
         return this.#rpc('PUT', ROUTES.projectWorktreeNames(projectId), { body: update });
+    }
+
+    getUsage(): Promise<UsageStatistics> {
+        return this.#get(ROUTES.usageCounts);
     }
 
     getDatabaseInfo: Transport['getDatabaseInfo'] = this.#endpoint('getDatabaseInfo');

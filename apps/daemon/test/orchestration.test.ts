@@ -276,6 +276,7 @@ describe('the prompts of a run', () => {
         expect(chat).toContain(':::recap');
         expect(chat).toContain('skip for normal answers, proposals, and task reports');
         expect(chat).toContain('never put the body or lists inside it');
+        expect(chat).toContain('```bash run');
         expect(chat).toContain('send follow-ups to that agent');
         expect(chat).not.toContain('clowdy thread tell');
         expect(chat.length).toBeLessThan(4700);
@@ -288,6 +289,7 @@ describe('the prompts of a run', () => {
         expect(thread).toContain('`clowdy thread --help`');
         expect(thread).toContain('`clowdy chat output-add ');
         expect(thread).not.toContain(':::recap');
+        expect(thread).not.toContain('```bash run');
         expect(thread.indexOf('cht_parent')).toBeLessThan(thread.indexOf('Car Rental'));
         expect(thread.length).toBeLessThan(3950);
 

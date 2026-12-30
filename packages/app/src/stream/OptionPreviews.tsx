@@ -19,7 +19,6 @@ import {
     DIALOG_KEYS,
     hasClasses,
     htmlPreviewPage,
-    lowestEdge,
     PREVIEW_COLORS,
     THUMBNAIL_VIEWPORT,
 } from './optionPreview';
@@ -31,6 +30,9 @@ export type PreviewedOption = NormalizedOption & { preview: string };
 
 /** The width an HTML preview is laid out at before it is made smaller to fit its card; `ask_user` names it for the agent. */
 const HTML_WIDTH = 480;
+/** Hard upper bounds for thumbnail frames so viewport-relative elements cannot grow without limit. */
+const MAX_THUMBNAIL_HEIGHT = 1200;
+const MAX_THUMBNAIL_WIDTH = 1200;
 /** The same for Markdown, whose text would be too small from there. A drawing is as wide as its lines. */
 const TEXT_WIDTH = 360;
 /** How much of the window's height the large view takes at most. */
@@ -41,9 +43,22 @@ export function OptionPreview({ option, onOpen }: { option: PreviewedOption; onO
     const { label, preview } = option;
     const view = useRef<HTMLDivElement>(null);
     const stage = useRef<HTMLDivElement>(null);
+    const metrics = useRef<{ width?: number; height?: number }>({});
     const fit = useCallback(() => {
-        if (view.current && stage.current) fitThumbnail(view.current, stage.current);
+        if (view.current && stage.current) fitThumbnail(view.current, stage.current, metrics.current);
     }, []);
+    const onMeasure = useCallback(
+        (next: { width: number; height: number }) => {
+            metrics.current = next;
+            fit();
+        },
+        [fit]
+    );
+
+    useEffect(() => {
+        metrics.current = {};
+        fit();
+    }, [preview, fit]);
 
     useFitToWidth(view, fit);
 
@@ -51,7 +66,12 @@ export function OptionPreview({ option, onOpen }: { option: PreviewedOption; onO
         <div className={styles.plate} data-slot="option-preview">
             <div ref={view} className={styles.view}>
                 <div ref={stage} className={styles.stage} inert>
-                    <PreviewContent label={label} preview={preview} viewport={THUMBNAIL_VIEWPORT} onLoad={fit} />
+                    <PreviewContent
+                        label={label}
+                        preview={preview}
+                        viewport={THUMBNAIL_VIEWPORT}
+                        onMeasure={onMeasure}
+                    />
                 </div>
             </div>
             {isHtmlPreview(preview) ? (
@@ -91,12 +111,15 @@ export function OptionPreviewDialog({
     openId,
     onOpenChange,
     onChoose,
+    forceHtml = false,
 }: {
     options: readonly PreviewedOption[];
     openId?: string;
     onOpenChange: (id: string | undefined) => void;
     /** Absent when the question is over. */
     onChoose?: (id: string) => void;
+    /** Always render the preview as HTML even when its fragment starts with plain text. */
+    forceHtml?: boolean;
 }) {
     const index = options.findIndex(option => option.id === openId);
     const isOpen = index >= 0;
@@ -132,6 +155,7 @@ export function OptionPreviewDialog({
     }, [isOpen]);
 
     if (!option) return null;
+    const hasMultipleOptions = options.length > 1;
 
     return (
         <Dialog
@@ -150,63 +174,65 @@ export function OptionPreviewDialog({
                 title={option.label}
                 description={option.description}
                 actions={
-                    <>
-                        {options.length > 1 && (
-                            <div className={styles.steps}>
+                    (hasMultipleOptions || onChoose) && (
+                        <>
+                            {hasMultipleOptions && (
+                                <div className={styles.steps}>
+                                    <Button
+                                        size="sm"
+                                        iconOnly
+                                        aria-label={m.desktop_conversation_previous_option()}
+                                        tooltip={m.desktop_conversation_previous_option()}
+                                        onPress={() => step(-1)}
+                                    >
+                                        <ChevronLeft />
+                                    </Button>
+                                    <Button
+                                        size="sm"
+                                        iconOnly
+                                        aria-label={m.desktop_conversation_next_option()}
+                                        tooltip={m.desktop_conversation_next_option()}
+                                        onPress={() => step(1)}
+                                    >
+                                        <ChevronRight />
+                                    </Button>
+                                    <Text variant="sm" className={styles.position} color="secondary" aria-live="polite">
+                                        {m.desktop_conversation_option_number_of_total({
+                                            number: options.indexOf(option) + 1,
+                                            total: options.length,
+                                        })}
+                                    </Text>
+                                </div>
+                            )}
+                            {onChoose && (
                                 <Button
                                     size="sm"
-                                    iconOnly
-                                    aria-label={m.desktop_conversation_previous_option()}
-                                    tooltip={m.desktop_conversation_previous_option()}
-                                    onPress={() => step(-1)}
+                                    color="primary"
+                                    onPress={() => {
+                                        onChoose(option.id);
+                                        onOpenChange(undefined);
+                                    }}
                                 >
-                                    <ChevronLeft />
+                                    {m.desktop_conversation_choose_this_option()}
                                 </Button>
-                                <Button
-                                    size="sm"
-                                    iconOnly
-                                    aria-label={m.desktop_conversation_next_option()}
-                                    tooltip={m.desktop_conversation_next_option()}
-                                    onPress={() => step(1)}
-                                >
-                                    <ChevronRight />
-                                </Button>
-                                <Text variant="sm" className={styles.position} color="secondary" aria-live="polite">
-                                    {m.desktop_conversation_option_number_of_total({
-                                        number: options.indexOf(option) + 1,
-                                        total: options.length,
-                                    })}
-                                </Text>
-                            </div>
-                        )}
-                        {onChoose && (
-                            <Button
-                                size="sm"
-                                color="primary"
-                                onPress={() => {
-                                    onChoose(option.id);
-                                    onOpenChange(undefined);
-                                }}
-                            >
-                                {m.desktop_conversation_choose_this_option()}
-                            </Button>
-                        )}
-                    </>
+                            )}
+                        </>
+                    )
                 }
             >
                 <div tabIndex={-1} className={styles.mockup} data-slot="option-preview-large">
-                    <LargePreview key={option.id} option={option} />
+                    <LargePreview key={option.id} option={option} forceHtml={forceHtml} />
                 </div>
             </DialogLayout>
         </Dialog>
     );
 }
 
-function LargePreview({ option }: { option: PreviewedOption }) {
+function LargePreview({ option, forceHtml = false }: { option: PreviewedOption; forceHtml?: boolean }) {
     const [viewport] = useState(() => Math.round(window.innerHeight * LARGE_SHARE));
 
-    if (isHtmlPreview(option.preview))
-        return <LiveMockup label={option.label} preview={option.preview} viewport={viewport} />;
+    if (forceHtml || isHtmlPreview(option.preview))
+        return <LiveMockup label={option.label} preview={option.preview} viewport={viewport} dialogKeys />;
 
     return (
         <div className={styles.large} style={{ maxHeight: viewport }}>
@@ -219,11 +245,29 @@ function LargePreview({ option }: { option: PreviewedOption }) {
  * An agent's HTML with its scripts, cut off from the app: the frame has an origin of its own and no network (`@clowdy/protocol/previewFrame`). This window cannot look into it,
  * so the page says how tall it is.
  */
-function LiveMockup({ label, preview, viewport }: { label: string; preview: string; viewport: number }) {
+export function LiveMockup({
+    label,
+    preview,
+    viewport,
+    initialHeight,
+    dialogKeys = false,
+    className,
+}: {
+    label: string;
+    preview: string;
+    viewport: number;
+    initialHeight?: number;
+    dialogKeys?: boolean;
+    className?: string;
+}) {
     const frame = useRef<HTMLIFrameElement>(null);
     const [height, setHeight] = useState<number>();
     const page = usePreviewPage(preview, viewport, true);
     const sent = useRef<string>(undefined);
+
+    useEffect(() => {
+        setHeight(undefined);
+    }, [page]);
 
     useEffect(() => {
         const onMessage = (event: MessageEvent<LiveMessage | null>) => {
@@ -232,7 +276,7 @@ function LiveMockup({ label, preview, viewport }: { label: string; preview: stri
             const { previewHeight, previewKey } = event.data ?? {};
             if (typeof previewHeight === 'number') setHeight(Math.min(Math.max(previewHeight, 0), viewport));
             // The frame is inside the dialog, which listens for its keys there.
-            if (previewKey && DIALOG_KEYS.includes(previewKey)) {
+            if (dialogKeys && previewKey && DIALOG_KEYS.includes(previewKey)) {
                 // An arrow takes this frame away, and the focus must not go with it.
                 element.closest<HTMLElement>('[data-slot="option-preview-large"]')?.focus({ preventScroll: true });
                 element.dispatchEvent(
@@ -242,7 +286,7 @@ function LiveMockup({ label, preview, viewport }: { label: string; preview: stri
         };
         window.addEventListener('message', onMessage);
         return () => window.removeEventListener('message', onMessage);
-    }, [viewport]);
+    }, [viewport, dialogKeys]);
 
     if (page === undefined) return null;
 
@@ -251,9 +295,9 @@ function LiveMockup({ label, preview, viewport }: { label: string; preview: stri
             // The page takes a mockup once: another theme needs a new one.
             key={page}
             ref={frame}
-            className={styles.live}
+            className={cn(styles.live, className)}
             data-ready={height !== undefined || undefined}
-            style={{ height: height ?? viewport }}
+            style={{ height: height ?? initialHeight ?? viewport }}
             title={m.desktop_conversation_option_preview({ label })}
             sandbox={PREVIEW_FRAME_SANDBOX}
             src={getPreviewFramePath()}
@@ -272,13 +316,13 @@ interface ContentProps {
     preview: string;
     /** What `100vh` means in an HTML preview. */
     viewport: number;
-    /** An HTML preview is laid out and can be measured. */
-    onLoad: () => void;
+    /** An HTML preview reported its rendered size so the thumbnail can scale to fit. */
+    onMeasure: (size: { width: number; height: number }) => void;
 }
 
-function PreviewContent({ label, preview, viewport, onLoad }: ContentProps) {
+function PreviewContent({ label, preview, viewport, onMeasure }: ContentProps) {
     if (isHtmlPreview(preview))
-        return <HtmlPicture label={label} preview={preview} viewport={viewport} onLoad={onLoad} />;
+        return <HtmlPicture label={label} preview={preview} viewport={viewport} onMeasure={onMeasure} />;
 
     return <TextPreview preview={preview} />;
 }
@@ -291,21 +335,59 @@ function TextPreview({ preview }: { preview: string }) {
 }
 
 /**
- * An agent's HTML as it looks before anything is pressed, in a frame of its own: no scripts (`sandbox`) and nothing from the network (the page's own policy).
- * `allow-same-origin` only lets this window measure the content; without `allow-scripts` the content cannot use it.
+ * An agent's HTML thumbnail inside the same sandboxed live frame (`@clowdy/protocol/previewFrame`), so script-drawn
+ * charts and heatmaps appear immediately while staying isolated and non-interactive under `[inert]`.
  */
-function HtmlPicture({ label, preview, viewport, onLoad }: ContentProps) {
-    const page = usePreviewPage(preview, viewport);
+function HtmlPicture({ label, preview, viewport, onMeasure }: ContentProps) {
+    const frame = useRef<HTMLIFrameElement>(null);
+    const [ready, setReady] = useState(false);
+    const page = usePreviewPage(preview, viewport, true);
+    const sent = useRef<string>(undefined);
+    const onMeasureRef = useRef(onMeasure);
+    onMeasureRef.current = onMeasure;
+
+    useEffect(() => {
+        setReady(false);
+    }, [page]);
+
+    useEffect(() => {
+        const onMessage = (event: MessageEvent<LiveMessage | null>) => {
+            const element = frame.current;
+            if (!element || event.source !== element.contentWindow) return;
+            const { previewHeight, previewWidth } = event.data ?? {};
+            if (typeof previewHeight !== 'number' && typeof previewWidth !== 'number') return;
+            setReady(true);
+            onMeasureRef.current({
+                width:
+                    typeof previewWidth === 'number' && previewWidth > 0
+                        ? Math.min(previewWidth, MAX_THUMBNAIL_WIDTH)
+                        : 0,
+                height:
+                    typeof previewHeight === 'number'
+                        ? Math.min(Math.max(previewHeight, 0), MAX_THUMBNAIL_HEIGHT)
+                        : viewport,
+            });
+        };
+        window.addEventListener('message', onMessage);
+        return () => window.removeEventListener('message', onMessage);
+    }, [viewport]);
 
     if (page === undefined) return null;
 
     return (
         <iframe
+            key={page}
+            ref={frame}
             className={styles.frame}
+            data-ready={ready || undefined}
             title={m.desktop_conversation_option_preview({ label })}
-            sandbox="allow-same-origin"
-            srcDoc={page}
-            onLoad={onLoad}
+            sandbox={PREVIEW_FRAME_SANDBOX}
+            src={getPreviewFramePath()}
+            onLoad={event => {
+                if (sent.current === page) return;
+                sent.current = page;
+                event.currentTarget.contentWindow?.postMessage(page, '*');
+            }}
         />
     );
 }
@@ -369,22 +451,25 @@ function useFitToWidth(view: RefObject<HTMLElement | null>, fit: () => void) {
 }
 
 /** Lays the preview out at its own width, wider when it needs more, and makes it as small as the card is. */
-function fitThumbnail(view: HTMLElement, stage: HTMLElement) {
+function fitThumbnail(view: HTMLElement, stage: HTMLElement, measured?: { width?: number; height?: number }) {
     const room = view.clientWidth;
     const frame = stage.querySelector('iframe');
-    const body = frame?.contentDocument?.body;
-    if (room === 0 || (frame && !body)) return;
+    if (room === 0) return;
 
     const drawing = stage.firstElementChild?.tagName === 'PRE';
-    let width = Math.max(room, frame ? HTML_WIDTH : drawing ? 0 : TEXT_WIDTH);
+    let width = Math.max(room, frame ? Math.max(HTML_WIDTH, measured?.width ?? 0) : drawing ? 0 : TEXT_WIDTH);
     stage.style.width = `${width}px`;
-    if (frame) frame.style.height = `${THUMBNAIL_VIEWPORT}px`;
-    width = Math.max(width, body ? body.ownerDocument.documentElement.scrollWidth : stage.scrollWidth);
-    stage.style.width = `${width}px`;
-    if (frame && body) frame.style.height = `${Math.ceil(lowestEdge(body))}px`;
+    if (frame) {
+        const frameHeight = measured?.height ?? THUMBNAIL_VIEWPORT;
+        frame.style.height = `${frameHeight}px`;
+    } else {
+        width = Math.max(width, stage.scrollWidth);
+        stage.style.width = `${width}px`;
+    }
 
     const scale = room / width;
-    const height = Math.ceil(stage.offsetHeight * scale);
+    const contentHeight = frame ? (measured?.height ?? THUMBNAIL_VIEWPORT) : stage.offsetHeight;
+    const height = Math.ceil(contentHeight * scale);
     stage.style.transform = `scale(${scale})`;
     view.style.setProperty('--preview-height', `${height}px`);
     view.toggleAttribute('data-cut', height > view.clientHeight);

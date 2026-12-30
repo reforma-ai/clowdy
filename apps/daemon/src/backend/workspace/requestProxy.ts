@@ -41,7 +41,11 @@ import {
     requestWindow,
 } from './wire';
 
-import type { WorkerSpaceFolderAttachRequest, WorkerSpaceFolderPlaceRequest } from '@clowdy/protocol';
+import type {
+    WorkerSpaceFolderAttachRequest,
+    WorkerSpaceFolderPlaceRequest,
+    WorkerSpaceFolderResetRequest,
+} from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { BackendMachines } from '../machines';
 import type { LiveRequestAuthority } from './executionGrants';
@@ -52,10 +56,17 @@ const MAX_STREAM_LIFETIME_MS = 12 * 60 * 60 * 1000;
 const NO_BODY = new Set([204, 205, 304]);
 
 /** The operations with the folders of a Space, whose repositories may have former addresses. */
-const FOLDER_OPERATIONS: ReadonlySet<string> = new Set(['space-folders-place', 'space-folders-attach']);
+const FOLDER_OPERATIONS: ReadonlySet<string> = new Set([
+    'space-folders-place',
+    'space-folders-attach',
+    'space-folder-reset',
+]);
 
 function folderBodyForPeer(peer: TunnelPeer, canonical: string): string {
-    const body = JSON.parse(canonical) as WorkerSpaceFolderPlaceRequest | WorkerSpaceFolderAttachRequest;
+    const body = JSON.parse(canonical) as
+        | WorkerSpaceFolderPlaceRequest
+        | WorkerSpaceFolderAttachRequest
+        | WorkerSpaceFolderResetRequest;
     return JSON.stringify({ ...body, folders: foldersForPeer(peer, body.folders) });
 }
 

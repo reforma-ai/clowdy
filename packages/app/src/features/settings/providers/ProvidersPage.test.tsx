@@ -853,7 +853,7 @@ describe('the switch of a provider', () => {
         await start();
 
         const command = vi.spyOn(store.transport, 'command');
-        const trigger = () => named<HTMLElement>(card(name), 'button', 'Context limit')!;
+        const trigger = () => named<HTMLElement>(card(name), 'button', 'Auto-compact at')!;
         const pick = async (label: string, value: ContextLimit) => {
             await press(trigger());
             await press(
@@ -873,7 +873,7 @@ describe('the switch of a provider', () => {
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id, contextLimit: 450_000 });
         await pick(auto, 'auto');
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id, contextLimit: 'auto' });
-        expect(named(card('Cursor'), 'button', 'Context limit')).toBeNull();
+        expect(named(card('Cursor'), 'button', 'Auto-compact at')).toBeNull();
     });
 
     it('leaves shared delegation and suggestion controls to global settings', async () => {

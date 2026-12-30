@@ -340,7 +340,15 @@ export function testAgents(config: Config): AgentRegistry {
 export async function startHarness(overrides: Partial<Config> = {}, options: DaemonOptions = {}): Promise<Harness> {
     const config = testConfig(overrides);
 
-    return new Harness(await startDaemon(config, { agents: testAgents(config), ciRuns: false, ...options }), config);
+    return new Harness(
+        await startDaemon(config, {
+            agents: testAgents(config),
+            ciRuns: false,
+            worktreeAutoUpdate: false,
+            ...options,
+        }),
+        config
+    );
 }
 
 /** Restarts a daemon on the data directory of an earlier harness. */
@@ -351,7 +359,15 @@ export async function restartHarness(
 ): Promise<Harness> {
     const config = { ...previous.config, ...overrides };
 
-    return new Harness(await startDaemon(config, { agents: testAgents(config), ciRuns: false, ...options }), config);
+    return new Harness(
+        await startDaemon(config, {
+            agents: testAgents(config),
+            ciRuns: false,
+            worktreeAutoUpdate: false,
+            ...options,
+        }),
+        config
+    );
 }
 
 export async function waitFor<T>(

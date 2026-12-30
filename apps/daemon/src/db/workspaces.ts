@@ -1,4 +1,4 @@
-import { recordActivity } from './activity';
+import { recordUsage } from './usage';
 import { deleteViewedOfWorkspace } from './viewed';
 
 import type { Database } from 'bun:sqlite';
@@ -147,18 +147,6 @@ export function chatsOfWorkspace(db: Database, workspaceId: string): string[] {
     ).map(row => row.id);
 }
 
-function recordWorkspaceReady(db: Database, workspace: WorkspaceRecord, at: number): void {
-    recordActivity(db, {
-        at,
-        kind: 'workspace.ready',
-        projectId: workspace.projectId,
-        folderId: workspace.folderId,
-        workspaceId: workspace.id,
-        ownerBackendId: workspace.ownerBackendId,
-        ownerUserId: workspace.ownerUserId,
-    });
-}
-
 export function insertWorkspace(db: Database, record: WorkspaceRecord): void {
     db.query(`
         INSERT INTO workspaces (id, project_id, folder_id, path, branch, base, comparison_base, managed, ready, created_at, owner_backend_id, owner_user_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
@@ -177,7 +165,7 @@ export function insertWorkspace(db: Database, record: WorkspaceRecord): void {
         record.ownerUserId ?? null
     );
 
-    if (record.ready) recordWorkspaceReady(db, record, record.createdAt);
+    if (record.ready) recordUsage(db, { projectId: record.projectId, at: record.createdAt, worktrees: 1 });
 }
 
 /** What a worktree's row may change once it exists: whether it is ready, and its branch (the one the chat was given, once the worktree is known to be on another). */
@@ -200,7 +188,7 @@ export function updateWorkspace(db: Database, id: string, change: WorkspaceChang
         id
     );
 
-    if (!current.ready && next.ready) recordWorkspaceReady(db, next, Date.now());
+    if (!current.ready && next.ready) recordUsage(db, { projectId: next.projectId, at: Date.now(), worktrees: 1 });
 
     return next;
 }

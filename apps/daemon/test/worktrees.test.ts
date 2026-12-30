@@ -286,7 +286,7 @@ test('keeps the checkout after a setup failure and retries setup in that same wo
     expect(git(repo, 'branch', '--show-current')).toBe('main');
     rmSync(join(path, 'ready.txt'));
     const removal = await h.fetch(`/v1/chats/${chat.id}/workspace`);
-    expect(await removal.json()).toMatchObject({ removable: false, path });
+    expect(await removal.json()).toMatchObject({ removable: true, eligible: true, path });
 });
 
 test.skipIf(process.platform === 'win32')(
@@ -929,6 +929,32 @@ describe('GET /v1/projects/:id/worktrees', () => {
             ...kind([made.path, withChat]),
             ...kind([first, last]),
             real(gone.path),
+        ]);
+    });
+
+    test('lists worktrees with active chats ahead of unused Clowdy-made and archived-chat worktrees', async () => {
+        const { rows, start, found, repo, h } = await setup();
+        const external = found('external-unused');
+        const archivedChat = await start();
+        const archivedWorktree = archivedChat.workspace!;
+        const activeChat = await start();
+        const activeWorktree = activeChat.workspace!;
+        const externalWithActiveChat = found('external-active');
+
+        h.ok('chat.setArchived', { chatId: archivedChat.id, archived: true });
+        await start({ mode: 'existing', path: externalWithActiveChat });
+
+        const listed = git(repo, 'worktree', 'list', '--porcelain')
+            .split('\n')
+            .filter(line => line.startsWith('worktree '))
+            .map(line => real(line.slice('worktree '.length)));
+        const kind = (paths: string[]) => listed.filter(path => paths.map(real).includes(path));
+
+        expect((await rows()).map(row => row.path)).toEqual([
+            listed[0],
+            ...kind([activeWorktree.path, externalWithActiveChat]),
+            real(archivedWorktree.path),
+            real(external),
         ]);
     });
 

@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import type { MouseEvent, RefObject } from 'react';
 import type { PopoverProps } from './Popover';
@@ -75,6 +75,8 @@ function createVirtualTrigger(x: number, y: number, document: Document): Element
 export function useContextMenu(): UseContextMenuResult {
     const triggerRef = useRef<Element>(null);
     const [isOpen, setIsOpen] = useState(false);
+
+    useEffect(() => () => triggerRef.current?.remove(), []);
 
     const openAt = useCallback((clientX: number, clientY: number, ownerDocument: Document = document) => {
         // Remove previous virtual trigger if any

@@ -41,6 +41,7 @@ import type {
     GitChanges,
     GitCloneEvent,
     GitCloneRequest,
+    GitCloneSpace,
     GitCloneTarget,
     GitCommitResult,
     GitDiscardResult,
@@ -66,6 +67,8 @@ import type {
     GitPushRequest,
     GitRemoteResult,
     GitScope,
+    GitSmartModeSettings,
+    GitSmartModeUpdate,
     GitStashResult,
     GitStatus,
     GitSwitchRequest,
@@ -107,6 +110,7 @@ import type {
     TerminalCreate,
     TerminalId,
     TerminalInfo,
+    UsageStatistics,
     WorkerBackendLink,
     WorkerBackendLinkRequest,
     WorkerBackendPairRequest,
@@ -120,6 +124,8 @@ import type {
     WorkerSpaceFolderDiscoveryResult,
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
+    WorkerSpaceFolderResetRequest,
+    WorkerSpaceFolderResetResult,
     WorkspaceId,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
@@ -447,7 +453,12 @@ export interface Transport {
      * Where a clone of `url` would go (`GET git/clone-target`): the `folder` the person chose, or the daemon's projects folder when none, and the folder the repository would be cloned into,
      * absent while `url` names no repository. Asked as the address and the folder change, so `signal` drops an answer that is no longer wanted. Rejects with a `TransportError` when the daemon cannot say.
      */
-    getGitCloneTarget: (url: string, folder?: string, signal?: AbortSignal) => Promise<GitCloneTarget>;
+    getGitCloneTarget: (
+        url: string,
+        folder?: string,
+        signal?: AbortSignal,
+        space?: GitCloneSpace
+    ) => Promise<GitCloneTarget>;
     /** Lists subdirectories of a folder on this daemon (defaults to home directory); owner-only. */
     listDirectories?: (path?: string, signal?: AbortSignal) => Promise<DirectoryListing>;
     /**
@@ -679,6 +690,8 @@ export interface Transport {
         workspaceId?: WorkspaceId
     ) => Promise<ProjectFileMatch[]>;
     resolvePath: (projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal) => Promise<ResolvedPath>;
+    /** Reads an image file inside the workspace (or the owner's system temp folder) for Markdown preview. */
+    getImageAtPath: (projectId: ProjectId, place: PlaceRef, path: string, signal?: AbortSignal) => Promise<Blob>;
     /**
      * One folder of the project as a file system, for the file manager to browse and edit; the daemon checks every path against the folder. Nothing is asked until the file system is used.
      * With a `workspaceId` (a worktree of that folder, made) it is the worktree's files, not the folder's own checkout's.
@@ -807,6 +820,8 @@ export interface Transport {
     setSleepMode: (sleepMode: SleepMode) => Promise<PowerSettings>;
     getGitAutoSync: () => Promise<{ enabled: boolean }>;
     setGitAutoSync: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
+    getGitSmartMode: () => Promise<GitSmartModeSettings>;
+    setGitSmartMode: (update: GitSmartModeUpdate) => Promise<GitSmartModeSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     /** The release channel a managed Linux server updates from; `null` on a device that does not update itself that way. */
@@ -824,6 +839,7 @@ export interface Transport {
         signal?: AbortSignal
     ) => Promise<WorkerSpaceFolderDiscoveryResult>;
     attachSpaceFolders: (request: WorkerSpaceFolderAttachRequest) => Promise<WorkerSpaceFolderAttachResult>;
+    resetSpaceFolder?: (request: WorkerSpaceFolderResetRequest) => Promise<WorkerSpaceFolderResetResult>;
     /** Gives every folder of the Space a place there: the checkout it finds, else an empty folder. Looking for them takes seconds. */
     placeSpaceFolders: (request: WorkerSpaceFolderPlaceRequest) => Promise<WorkerSpaceFolderPlaceResult>;
     getBackendWorker: () => Promise<WorkerBackendState>;
@@ -843,6 +859,8 @@ export interface Transport {
     leaveBackendWorker: (backendId: string) => Promise<void>;
     /** Makes a local project work on a backend Space: its tasks live there. */
     linkProjectToBackend: (projectId: string, request: WorkerBackendLinkRequest) => Promise<WorkerBackendLink>;
+    /** What the device's activity journal counted, by calendar day, model and Space. */
+    getUsage: () => Promise<UsageStatistics>;
     /** The size of the daemon's database (file, WAL, free pages) and what a compaction needs. Read from file sizes and page counts, never by a scan. */
     getDatabaseInfo: () => Promise<DatabaseInfo>;
     /** Rewrites the daemon's database once. The daemon answers nothing while it runs and replies when it is over; refused (`TransportError` 409) while agents are at work or the disk is too full. */

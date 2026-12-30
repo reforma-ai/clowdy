@@ -82,4 +82,29 @@ describe('turnMarks', () => {
 
         expect(marks).toEqual([{ id: 'u1', title: 'Now', reply: '' }]);
     });
+
+    it('keeps a mid-turn thread notice inside the open turn and starts a new mark after an answer', () => {
+        const notice = (id: string, title: string) =>
+            item(id, {
+                kind: 'user',
+                text: '',
+                from: { kind: 'threadNotice', threads: [{ chatId: 'c-1', title, outcome: 'finished' }] },
+            });
+
+        expect(turnMarks([user('u1', 'Run it'), notice('n1', 'Helper'), assistant('a1', 'Done.')])).toEqual([
+            { id: 'u1', title: 'Run it', reply: 'Done.' },
+        ]);
+
+        expect(
+            turnMarks([
+                user('u1', 'Start helper'),
+                assistant('a1', 'Started.'),
+                notice('n2', 'Helper'),
+                assistant('a2', 'All set.'),
+            ])
+        ).toEqual([
+            { id: 'u1', title: 'Start helper', reply: 'Started.' },
+            { id: 'n2', title: 'Helper finished', reply: 'All set.' },
+        ]);
+    });
 });

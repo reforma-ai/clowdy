@@ -80,6 +80,10 @@ const CHAT_MENTIONS =
 const OUTPUTS =
     'Outputs: before ending a turn, add each file, folder or link you made that the user may want to open again (plan, research, report, design, export, deployed page) with `clowdy chat output-add <path-or-url>`. When you already produced screenshots or images as part of your work (for example during a visual check) and showing them helps the user, you may share them with `clowdy chat share-image <path> --title <short title>` (leave the original in place so the preview can open it); never capture screenshots just to share them. Skip source edits, working notes, other temporary files and what a task linked to this chat already holds; `clowdy chat output-remove` drops an obsolete one.';
 
+/** How an agent marks a command the user can run with a click (`isRunnableFence` in the app reads the mark). Which commands get it is the agent's call; the entry skill says more. */
+const RUNNABLE_COMMANDS =
+    'Runnable commands: fence a command the user can run as it stands with ```bash run to give it a play button (runs in the chat’s terminal).';
+
 export function planChecklistPrompt(planChannel: 'cli' | 'mcp' = 'mcp', isThread = false): string {
     const tool = planChannel === 'cli' ? '`clowdy plan update` (`clowdy plan update --help`)' : '`plan_update`';
     const lead = isThread
@@ -518,6 +522,7 @@ export function systemPrompt(
         !chat?.worker && planChecklistPrompt(planChannel, Boolean(chat?.parent)),
         chat && !chat.worker && CHAT_MENTIONS,
         chat && !chat.worker && OUTPUTS,
+        chat && !chat.worker && !chat.parent && RUNNABLE_COMMANDS,
         chat && !chat.worker && threadsPrompt(nativeSubagents),
     ]
         .filter(Boolean)

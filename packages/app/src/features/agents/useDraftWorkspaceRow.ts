@@ -17,7 +17,8 @@ import type { ChatWorkspace, ChatWorkspaceChoice, FolderId, ProjectId } from '@c
 export function useDraftWorkspaceRow(
     projectId: ProjectId,
     folderId: FolderId,
-    choice: ChatWorkspaceChoice | undefined
+    choice: ChatWorkspaceChoice | undefined,
+    onMissing?: (path: string) => void
 ): void {
     const root = useOptionalRootStore();
     const transport = usePlaceTransport({ projectId });
@@ -31,6 +32,8 @@ export function useDraftWorkspaceRow(
     const shared = row !== null && [...chats.values()].some(chat => chat.workspace?.id === row.id);
     // Whether a chat has worked in the row since it was answered: a row nobody has used yet has no chat and is not gone for it.
     const hadChat = useRef(false);
+    const onMissingRef = useRef(onMissing);
+    onMissingRef.current = onMissing;
 
     useEffect(() => {
         if (row === null) {
@@ -58,9 +61,15 @@ export function useDraftWorkspaceRow(
         void transport
             .command({ type: 'workspace.open', projectId, folderId, path })
             .then(result => {
-                const { workspace } = (result.ok ? result.data : {}) as { workspace?: ChatWorkspace };
-
-                if (!stale && workspace) {
+                if (stale) return;
+                if (!result.ok) {
+                    if (result.error.code === 'invalid' || result.error.code === 'not_found') {
+                        onMissingRef.current?.(path);
+                    }
+                    return;
+                }
+                const { workspace } = (result.data ?? {}) as { workspace?: ChatWorkspace };
+                if (workspace) {
                     if (root) {
                         root.rememberWorkspaceDaemon(workspace.id, root.resolveDaemonId({ projectId }));
                     }

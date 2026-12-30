@@ -6,6 +6,7 @@ import {
     workerSpaceFolderAttachSchema,
     workerSpaceFolderDiscoverySchema,
     workerSpaceFolderPlaceSchema,
+    workerSpaceFolderResetSchema,
 } from './backendWorker';
 import { isNewChatDraftKey } from './browserAnnotations';
 import { BROWSER_TUNNEL_OPERATION, BROWSER_TUNNEL_PATH } from './browserTunnel';
@@ -21,7 +22,13 @@ import {
 import { type CommandType, commandSchema } from './commands';
 import { deviceBrowserTabRequestSchema } from './desktopTabs';
 import { MAX_FS_QUERY_LENGTH } from './fs';
-import { MAX_GIT_COMMIT_PATHS, MAX_GIT_DISCARD_PATHS, MAX_GIT_MESSAGE_CHARS, parseGitScope } from './git';
+import {
+    gitSmartModeUpdateSchema,
+    MAX_GIT_COMMIT_PATHS,
+    MAX_GIT_DISCARD_PATHS,
+    MAX_GIT_MESSAGE_CHARS,
+    parseGitScope,
+} from './git';
 import { GITHUB_TOOL_IDS } from './github';
 import {
     hostedBrowserRequestSchema,
@@ -76,7 +83,7 @@ const placePath = (value: string) =>
 // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses
 const text = (max: number) => (value: string) => value.length <= max && !/[\u0000-\u001f\u007f]/.test(value);
 function absolutePath(value: string): boolean {
-    if (value.length > 4096 || !text(4096)(value)) return false;
+    if (value.length > 4096 || !text(4096)(value) || /^[/\\]{2}/.test(value)) return false;
     const rest = /^[A-Za-z]:[\\/]/.test(value) ? value.slice(3) : value.startsWith('/') ? value.slice(1) : null;
     return rest !== null && rest.split(/[\\/]/).every(segment => segment !== '.' && segment !== '..');
 }
@@ -241,9 +248,13 @@ export function workspaceCommandRevision(command: {
     type?: unknown;
     backend?: unknown;
     removeWorkspace?: unknown;
+    workspaceRemoval?: unknown;
 }): number {
     if (command.type === 'project.add' && command.backend !== undefined) return 2;
+    if (command.type === 'chat.delete' && command.workspaceRemoval !== undefined) return 7;
     if (command.type === 'chat.delete' && command.removeWorkspace) return 2;
+    if (command.type === 'chat.setArchived' && (command.removeWorkspace || command.workspaceRemoval !== undefined))
+        return 7;
     if (typeof command.type !== 'string' || !Object.hasOwn(BACKEND_WORKSPACE_COMMAND_POLICY, command.type)) return 0;
     const policy: WorkspaceCommandPolicy = BACKEND_WORKSPACE_COMMAND_POLICY[command.type as CommandType];
     return policy.access === 'local-only' ? 0 : (policy.since ?? 0);
@@ -541,10 +552,24 @@ const OPERATION_SPECS = [
         bodySchema: workerSpaceFolderPlaceSchema,
     }),
     defineOp({
+        operation: 'space-folder-reset',
+        method: 'POST',
+        path: '/v1/backend-worker/space-folders/reset',
+        ownerOnly: true,
+        bodySchema: workerSpaceFolderResetSchema,
+    }),
+    defineOp({
         operation: 'path-resolve',
         method: 'GET',
         path: `${P}/path/resolve`,
         query: { ...at, path: placePath },
+        required: ['folderId', 'path'],
+    }),
+    defineOp({
+        operation: 'path-image',
+        method: 'GET',
+        path: `${P}/path/image`,
+        query: { ...at, path: value => placePath(value) || absolutePath(value) },
         required: ['folderId', 'path'],
     }),
 
@@ -1029,6 +1054,14 @@ const OPERATION_SPECS = [
         ownerOnly: true,
     }),
     defineOp({
+        operation: 'git-space-clone-target',
+        method: 'GET',
+        path: '/v1/git/space-clone-target',
+        query: { url: text(2048), spaceId: id, backendId: id, spaceName: text(200) },
+        required: ['spaceId', 'spaceName'],
+        ownerOnly: true,
+    }),
+    defineOp({
         operation: 'git-clone',
         method: 'POST',
         transport: 'sse',
@@ -1285,6 +1318,7 @@ const OPERATION_SPECS = [
         required: ['value'],
         ownerOnly: true,
     }),
+    defineOp({ operation: 'usage-get', method: 'GET', path: '/v1/usage/counts', ownerOnly: true }),
     defineOp({ operation: 'database-get', method: 'GET', path: '/v1/database', ownerOnly: true }),
     defineOp({
         operation: 'database-compact',
@@ -1301,6 +1335,14 @@ const OPERATION_SPECS = [
         path: '/v1/git-auto-sync',
         ownerOnly: true,
         bodySchema: z.strictObject({ enabled: z.boolean(), migrate: z.boolean().optional() }),
+    }),
+    defineOp({ operation: 'git-smart-mode-get', method: 'GET', path: '/v1/git-smart-mode', memberSince: 6 }),
+    defineOp({
+        operation: 'git-smart-mode-set',
+        method: 'POST',
+        path: '/v1/git-smart-mode',
+        ownerOnly: true,
+        bodySchema: gitSmartModeUpdateSchema,
     }),
     defineOp({
         operation: 'server-update-get',
@@ -1582,7 +1624,8 @@ export function isBackendWorkspaceSpaceFolderOperation(operation: BackendWorkspa
     return (
         operation === 'space-folders-discover' ||
         operation === 'space-folders-attach' ||
-        operation === 'space-folders-place'
+        operation === 'space-folders-place' ||
+        operation === 'space-folder-reset'
     );
 }
 

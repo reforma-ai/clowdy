@@ -18,6 +18,13 @@ const rehypeSanitize = [
         attributes: {
             ...sanitize[1].attributes,
             code: [...(sanitize[1].attributes?.code ?? []), 'dataFileLink', 'dataLines', 'dataChatLink'],
+            span: [
+                ...(sanitize[1].attributes?.span ?? []),
+                'dataImagePath',
+                'dataImageAlt',
+                'dataImageWidth',
+                'dataImageHeight',
+            ],
         },
         protocols: {
             ...sanitize[1].protocols,

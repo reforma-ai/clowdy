@@ -2453,15 +2453,13 @@ describe('jumping to the latest user prompt', () => {
 
         const scroll = container.querySelector<HTMLElement>(`.${styles.scroll}`)!;
         const secondPrompt = container.querySelector<HTMLElement>('[data-turn="i-2"]')!;
-        const threadNotice = container.querySelector<HTMLElement>('[data-turn="i-3"]')!;
+        expect(container.querySelector<HTMLElement>('[data-turn="i-3"]')).toBeNull();
 
         let promptTop = 40;
-        let noticeTop = 200;
         scroll.getBoundingClientRect = () => box(100, 500);
         secondPrompt.getBoundingClientRect = () => box(promptTop, 40);
-        threadNotice.getBoundingClientRect = () => box(noticeTop, 40);
 
-        // Prompt is above the top edge (40 < 100): jump becomes available even if threadNotice is visible.
+        // Prompt is above the top edge (40 < 100): jump becomes available even though threadNotice followed it.
         await act(async () => void scroll.dispatchEvent(new Event('scroll')));
         expect(canJump).toHaveBeenLastCalledWith(true);
 
@@ -2473,7 +2471,6 @@ describe('jumping to the latest user prompt', () => {
 
         // Once the prompt is visible on screen (116 >= 100), jump hides again.
         promptTop = 116;
-        noticeTop = 276;
         await act(async () => void scroll.dispatchEvent(new Event('scroll')));
         expect(canJump).toHaveBeenLastCalledWith(false);
     });

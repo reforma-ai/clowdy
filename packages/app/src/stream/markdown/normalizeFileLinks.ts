@@ -31,6 +31,32 @@ const ABSOLUTE_PATH = /^(?:\/(?![/\\]|$)|[a-z]:[/\\])/i;
 const NON_RELATIVE_PREFIX = /^(?:[/\\]|[a-z][a-z\d+.-]*:)/i;
 const CHAT_SCHEME = /^(?:chat|conversation):/i;
 const CHAT_URL = /^(?:chat|conversation):(?:\/{0,3})([^/?#\s]+)(?:[/?#].*)?$/i;
+const LOCAL_IMAGE_EXT = /\.(?:png|jpe?g|gif|webp|svg)$/i;
+const UNC_OR_DEVICE_PATH = /^[/\\]{2}/;
+
+/** Extracts a local workspace or temp image path from an `<img>` `src` (relative, absolute, or `file:`), leaving web/data/blob/UNC URLs untouched. */
+function parseLocalImagePath(src: string): string | undefined {
+    const trimmed = src.trim();
+    if (!trimmed || /^(?:data:|blob:|https?:|\/\/|#)/i.test(trimmed)) return undefined;
+
+    if (/^file:/i.test(trimmed)) {
+        const parsed = parseFileUrl(trimmed);
+        return parsed && !UNC_OR_DEVICE_PATH.test(parsed.path) && LOCAL_IMAGE_EXT.test(parsed.path)
+            ? parsed.path
+            : undefined;
+    }
+
+    const clean = trimmed.split(/[?#]/, 1)[0] ?? '';
+    if (!clean || /[\0\r\n]/.test(clean)) return undefined;
+    const decoded = decodePath(clean);
+    if (!decoded || /[\0\r\n]/.test(decoded) || UNC_OR_DEVICE_PATH.test(decoded) || !LOCAL_IMAGE_EXT.test(decoded))
+        return undefined;
+
+    if (ABSOLUTE_PATH.test(decoded)) return decoded;
+    if (decoded === '~' || decoded.startsWith('~/')) return decoded;
+    if (NON_RELATIVE_PREFIX.test(decoded.trimStart())) return undefined;
+    return decoded;
+}
 
 function parseChatUrl(href: string): string | undefined {
     const match = CHAT_URL.exec(href);
@@ -138,6 +164,35 @@ function normalizeChildren(parent: HastParent): void {
 
                 if (isFileUrl) {
                     next.push(...element.children);
+                    continue;
+                }
+            }
+        }
+
+        if (child.type === 'element' && (child as HastElement).tagName === 'img') {
+            const element = child as HastElement;
+            const src = element.properties?.src;
+            if (typeof src === 'string') {
+                const localPath = parseLocalImagePath(src);
+                if (localPath) {
+                    const alt = element.properties?.alt;
+                    const width = element.properties?.width;
+                    const height = element.properties?.height;
+                    next.push({
+                        type: 'element',
+                        tagName: 'span',
+                        properties: {
+                            dataImagePath: localPath,
+                            ...(typeof alt === 'string' && alt !== '' && { dataImageAlt: alt }),
+                            ...((typeof width === 'string' || typeof width === 'number') && {
+                                dataImageWidth: String(width),
+                            }),
+                            ...((typeof height === 'string' || typeof height === 'number') && {
+                                dataImageHeight: String(height),
+                            }),
+                        },
+                        children: [],
+                    });
                     continue;
                 }
             }

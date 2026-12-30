@@ -48,16 +48,19 @@ export interface WorkedProps {
     onOpenChange?: (open: boolean) => void;
     /** What is inside is set on a plate, a rounded tile a shade under the page (`ToolGroup`): it is a part of the work above, not a turn of its own. */
     ruled?: boolean;
+    /** Turn marker id when this folded block opens a turn (such as a folded thread notice), so `TurnRail` can scroll to it. */
+    turn?: string;
 }
 
 /** The work of a finished turn behind one line; the answer it led to stays outside. A run of tool calls is folded the same way (`ToolGroup`). */
-export function Worked({ label, icon, children, open, onOpenChange, ruled, trailing }: WorkedProps) {
+export function Worked({ label, icon, children, open, onOpenChange, ruled, trailing, turn }: WorkedProps) {
     return (
         <Collapsible
             className={cn(styles.worked, ruled && styles.activity)}
             defaultOpen={false}
             open={open}
             onOpenChange={onOpenChange}
+            data-turn={turn}
         >
             {trailing ? (
                 <div className={styles.heading}>

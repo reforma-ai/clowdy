@@ -12,6 +12,8 @@ export interface DeviceChoice {
     name: string;
     /** The account it is reached through; none for this computer. */
     connectionId?: string;
+    /** Which machine of that account it is. */
+    machineId?: string;
     /** The user chose it, and it cannot be reached now: it stays the choice, so that no other device takes its place. */
     isUnavailable?: boolean;
 }
@@ -36,10 +38,11 @@ export function deviceChoices(
     const available = root
         .availableCreateMachines({ ownerOnly: true, backendId, ...(chosenId && { preferredDaemonId: chosenId }) })
         .filter(device => device.isLocal || !backendId || device.backendId === backendId);
-    const devices: DeviceChoice[] = available.map(({ daemonId, name, connectionId }) => ({
+    const devices: DeviceChoice[] = available.map(({ daemonId, name, connectionId, machineId }) => ({
         daemonId,
         name,
         connectionId,
+        machineId,
     }));
     if (!chosenId || devices.some(device => device.daemonId === chosenId)) return { devices, chosenId };
 
@@ -74,8 +77,16 @@ export function connectedTransport(root: RootStore, daemonId: string | undefined
         : undefined;
 }
 
+/** Connects to a device that is not connected. Settles when that is over, rejecting for one that nothing leads to. */
+export async function openDevice(root: RootStore, daemonId: string): Promise<void> {
+    const route = parseEnrolledDaemonId(daemonId);
+    if (!route) throw new Error(m.desktop_settings_device_unavailable());
+    const backendId = root.backends?.connectionOf(route.connectionId)?.backendId;
+    await root.openEnrolledDaemon({ ...route, ...(backendId && { backendId }) });
+}
+
 /** What the window knows of a device that is not connected and is not being opened. */
-function failureOf(root: RootStore, daemonId: string): string | undefined {
+export function deviceFailure(root: RootStore, daemonId: string): string | undefined {
     const route = parseEnrolledDaemonId(daemonId);
     if (!route) return m.desktop_settings_device_unavailable();
     const machine = root.backends?.directories
@@ -112,15 +123,13 @@ export function useDevice(root: RootStore, daemonId: string | undefined): Device
     const isPaused = root.remoteDevicesPaused;
 
     useEffect(() => {
-        const target = daemonId ? parseEnrolledDaemonId(daemonId) : undefined;
-        if (!daemonId || !target || isReady) return;
+        if (!daemonId || !route || isReady) return;
         let active = true;
         const settle = (error?: string) => {
             if (active) setAttempt({ daemonId, isOver: true, error });
         };
         setAttempt({ daemonId, isOver: false });
-        const backendId = root.backends?.connectionOf(target.connectionId)?.backendId;
-        void root.openEnrolledDaemon({ ...target, ...(backendId && { backendId }) }).then(
+        void openDevice(root, daemonId).then(
             () => settle(),
             (error: unknown) => settle(displayError(error))
         );
@@ -132,6 +141,6 @@ export function useDevice(root: RootStore, daemonId: string | undefined): Device
     if (!daemonId) return { status: 'none', retry };
     if (transport) return { status: 'ready', transport, retry };
     const current = attempt?.daemonId === daemonId ? attempt : undefined;
-    const error = !route || current?.isOver ? (failureOf(root, daemonId) ?? current?.error) : undefined;
+    const error = !route || current?.isOver ? (deviceFailure(root, daemonId) ?? current?.error) : undefined;
     return error === undefined ? { status: 'connecting', retry } : { status: 'failed', error, retry };
 }

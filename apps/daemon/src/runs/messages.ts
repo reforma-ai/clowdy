@@ -107,8 +107,8 @@ export const canHandOff = (run: Run): boolean =>
     isTerminalRunStatus(run.status) && run.statusReason !== STOPPED_TO_SEND_REASON;
 
 /**
- * Resets a provider session that has no native `/compact` command into a fresh session with a `session-handoff`
- * boundary so the next user message receives a compact reference to the earlier conversation.
+ * Resets a provider session for compaction. The next message opens a fresh session and receives a compact reference
+ * to the earlier conversation.
  */
 export function resetSessionForCompact(deps: Pick<MessageDeps, 'store' | 'runs' | 'agents'>, run: Run): Run {
     const { store, runs, agents } = deps;
@@ -181,27 +181,32 @@ export function prepareResumeTurn(
 
 const DEFAULT_CONTEXT_IDLE_MS = 30 * 60_000;
 
+/** Whether the last turn's prompt cache has expired, allowing for a more recent idle compaction. */
+export function isPromptCacheCold({ store, agents }: Pick<MessageDeps, 'store' | 'agents'>, run: Run, now: number) {
+    const idleLimit = agents.promptCacheTtl(run.engine) ?? DEFAULT_CONTEXT_IDLE_MS;
+    const cutoff = now - idleLimit;
+
+    // Only a completed idle compaction is evidence of a newer warm cache.
+    return (
+        run.finishedAt !== undefined &&
+        run.finishedAt <= cutoff &&
+        !hasCompletedToolAfter(store.db, run.id, COMPACT_TOOL, cutoff)
+    );
+}
+
 /** A cold, large native session can be replaced without waiting for the provider to summarize it. */
 function shouldRefreshContext(deps: MessageDeps, run: Run, threshold: number, now: number): boolean {
-    const { store, agents, driver } = deps;
-    const idleLimit = agents.promptCacheTtl(run.engine) ?? DEFAULT_CONTEXT_IDLE_MS;
-    if (
-        run.finishedAt === undefined ||
-        now - run.finishedAt < idleLimit ||
-        !run.context ||
-        run.context.used <= threshold ||
-        !run.sessionId ||
-        sessionReconstructionPrefix(run.sessionId) ||
-        !canHandOff(run) ||
-        !driver.canHandOffSession(run.id) ||
-        (run.chatId && hasPendingChatChange(store, run.chatId))
-    ) {
-        return false;
-    }
-
-    // Claude can compact its idle session after the last user turn. Only a completed compaction
-    // is evidence of a newer warm cache: sending ends any idle compaction still in progress.
-    return !hasCompletedToolAfter(store.db, run.id, COMPACT_TOOL, now - idleLimit);
+    const { store, driver } = deps;
+    return (
+        run.context !== undefined &&
+        run.context.used > threshold &&
+        !!run.sessionId &&
+        !sessionReconstructionPrefix(run.sessionId) &&
+        canHandOff(run) &&
+        driver.canHandOffSession(run.id) &&
+        (!run.chatId || !hasPendingChatChange(store, run.chatId)) &&
+        isPromptCacheCold(deps, run, now)
+    );
 }
 
 /**

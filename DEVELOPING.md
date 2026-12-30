@@ -4,7 +4,8 @@ See the [README](./README.md) for an overview of the product and the source setu
 
 ## Architecture
 
-- **Daemon** (`apps/daemon`, Bun + SQLite) owns spaces, chats, tasks, agent runs and documents. It runs independently of the desktop app and serves an HTTP + SSE API on loopback (`packages/protocol`).
+- **Daemon** (`apps/daemon`, Bun + SQLite) owns local workspaces, chats, agent runs, and file access. It runs independently of the desktop app and serves an HTTP + SSE API on loopback (`packages/protocol`).
+- **Collaboration backend** (`apps/daemon/src/backend`) owns shared Spaces, accounts, and tasks. See the [domain maps](docs/architecture/index.md) and [server guide](./apps/daemon/server/README.md).
 - **Desktop app** (`apps/desktop`, Electron + React + Vite) starts or attaches to the daemon on launch.
 - **Engine** (`apps/daemon/src/engine`) connects to installed agents over ACP, using adapters for Claude Code and Codex and native ACP where supported.
 - **System skills** (`packages/system-skills`) teach agents the delivery loop, scaffolding, thread coordination and the Autopilot on and off modes.

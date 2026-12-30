@@ -213,7 +213,7 @@ The existing Linux installation over SSH and desktop SSH tunnel remain supported
 
 Legacy Direct connections, incoming-access controls and Direct server commands have been retired. Existing saved connection records, credentials and stored settings remain on disk and are not converted to SSH or deleted. They no longer open a listener or connect. Choose this computer, enroll the machine with a backend, or configure SSH explicitly.
 
-Shared chats do not provide remote files, terminals, Changes, browser or provider management. See `.briefback/unified-machine-connections/stage4-evidence.md` for the remaining scoped-operation gaps.
+An enrolled device can provide workspace access to approved clients when remote access and membership permit it. See the [device transport map](../../../docs/architecture/device-transport.md) for the authorization and capability boundaries.
 
 ## Web pages
 
@@ -284,13 +284,12 @@ Legacy and CLI-issued member credentials retain their existing lifetime until
 revoked. The web page can revoke individual sessions or credentials, or all account
 access. Machine enrollment remains separate. Local solo startup needs no sign-in.
 
-Stage 2 was checked in Chrome 158 on disposable loopback backends, including two
-backends on the same host, setup/recovery, typed desktop consent and revocation.
-The earlier static-page package/TLS checks above do not establish authenticated TLS
-or packaged schema-11 upgrade coverage. See
-[the authentication contract](../../../.briefback/team-administration/auth-contract.md)
-and [browser lifecycle evidence](../../../.briefback/team-administration/browser-lifecycle-checks.md)
-for current checks and remaining gaps.
+The browser keeps its session proof in origin storage and sends it together
+with the session cookie. Desktop sign-in uses a separate, short-lived
+authorization. The browser confirms the code and the desktop polls for the
+credential. See the [auth boundary](../src/backend/authHttp.ts),
+[session routes](../src/backend/auth/sessionRoutes.ts), and
+[auth tests](../test/backend-auth.test.ts) for the current contract.
 
 ## Public account registration
 

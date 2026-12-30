@@ -28,6 +28,15 @@ const html = (text: string, links: StreamLinks = {}, props: { streaming?: boolea
         </RootStoreProvider>
     );
 
+const reply = (text: string, streaming = false) =>
+    renderToStaticMarkup(
+        <RootStoreProvider value={store}>
+            <StreamLinksContext value={{}}>
+                <AssistantMessage text={text} at={0} streaming={streaming} />
+            </StreamLinksContext>
+        </RootStoreProvider>
+    );
+
 describe('Markdown', () => {
     it('draws numbered items that continue the numbering under a heading line as a list', () => {
         const out = html('**First**\n1. One\n2. Two\n\n**Second**\n3. Three\n4. Four');
@@ -36,16 +45,48 @@ describe('Markdown', () => {
         expect(out).not.toMatch(/Second[^<]*<\/strong>[^<]*3\./);
     });
 
-    describe('agent recaps', () => {
-        const reply = (text: string, streaming = false) =>
-            renderToStaticMarkup(
-                <RootStoreProvider value={store}>
-                    <StreamLinksContext value={{}}>
-                        <AssistantMessage text={text} at={0} streaming={streaming} />
-                    </StreamLinksContext>
-                </RootStoreProvider>
-            );
+    describe('assistant widgets', () => {
+        const widget = '<title>Workspace totals</title>';
 
+        it('opens a widget in a marked fence while the answer streams', () => {
+            const out = reply(`Overview\n\n\`\`\`clowdy-ui\n${widget}`, true);
+
+            expect(out).toMatch(/Overview.*data-streamdown="widget"/s);
+            expect(out).not.toContain(widget);
+        });
+
+        it('keeps a DIL code sample in an assistant answer as source', () => {
+            const out = reply(`\`\`\`dil\n${widget}\n\`\`\``);
+
+            expect(out).toContain('data-streamdown="code-block"');
+            expect(out).not.toContain('data-streamdown="widget"');
+        });
+
+        it('keeps widget fences in user messages as source', () => {
+            const out = html(`\`\`\`clowdy-ui\n${widget}\n\`\`\``, {}, { fromPerson: true });
+
+            expect(out).toContain('data-streamdown="code-block"');
+            expect(out).not.toContain('data-streamdown="widget"');
+        });
+
+        it('opens a live HTML preview in a clowdy-preview fence for assistant answers only', () => {
+            const mockup = '<div><h1>Mockup</h1></div>';
+            const out = reply(`Look\n\n\`\`\`clowdy-preview\n${mockup}\n\`\`\``);
+
+            expect(out).toMatch(/Look.*data-streamdown="preview"/s);
+            expect(out).not.toContain('data-streamdown="code-block"');
+
+            const userOut = html(`\`\`\`clowdy-preview\n${mockup}\n\`\`\``, {}, { fromPerson: true });
+            expect(userOut).toContain('data-streamdown="code-block"');
+            expect(userOut).not.toContain('data-streamdown="preview"');
+
+            const htmlSample = reply(`\`\`\`html\n${mockup}\n\`\`\``);
+            expect(htmlSample).toContain('data-streamdown="code-block"');
+            expect(htmlSample).not.toContain('data-streamdown="preview"');
+        });
+    });
+
+    describe('agent recaps', () => {
         it('renders a trailing prose recap inside a card with clickable Markdown links', () => {
             const out = reply('Setup is complete.\n\n:::recap\nSee the [guide](https://example.com).\n:::');
 
@@ -228,6 +269,22 @@ describe('Markdown', () => {
         expect(out).not.toContain('javascript:');
     });
 
+    it('preserves local workspace, temp, and file:// image paths for the image loader without enabling https or UNC images', () => {
+        const imagePathBlob = async () => new Blob(['png'], { type: 'image/png' });
+        const out = html(
+            '![Rel](./docs/arch.png) ![Abs](/tmp/shot.png) ![File](file:///tmp/flow.svg) ![Win](C:\\Users\\me\\shot.png) ![Unc](file://attacker/share/x.png) ![Web](https://evil.example/p.png)',
+            { imagePathBlob }
+        );
+
+        expect(out).toContain('data-image-path="./docs/arch.png"');
+        expect(out).toContain('data-image-path="/tmp/shot.png"');
+        expect(out).toContain('data-image-path="/tmp/flow.svg"');
+        expect(out).toContain('data-image-path="C:\\Users\\me\\shot.png"');
+        expect(out).not.toContain('data-image-path="//attacker/share/x.png"');
+        expect(out).not.toContain('data-image-path="https://evil.example/p.png"');
+        expect(out).not.toContain('[blocked]');
+    });
+
     it('keeps the formatting HTML of an agent as elements', () => {
         const out = html('Use <b>bold</b> and <script>alert(1)</script>');
 
@@ -241,6 +298,49 @@ describe('Markdown', () => {
         expect(out).toContain('data-streamdown="code-block"');
         expect(out).not.toContain('data-streamdown="code-block-header"');
         expect(out).toContain('aria-label="Copy code"');
+    });
+
+    describe('runnable commands', () => {
+        const RUN = 'aria-label="Run in terminal"';
+        const onRunCommand = async () => undefined;
+        const reply = (text: string, links: StreamLinks = {}, streaming = false) =>
+            renderToStaticMarkup(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={{ onRunCommand, ...links }}>
+                        <AssistantMessage text={text} at={0} streaming={streaming} />
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            );
+
+        it('gives a command the agent marked a button that runs it, and no other block', () => {
+            expect(reply('```bash run\ngh auth login\n```')).toContain(RUN);
+            expect(reply('```bash\ngh auth login\n```')).not.toContain(RUN);
+            expect(reply('```js run\nalert(1)\n```')).not.toContain(RUN);
+            expect(reply('```bash run\n```')).not.toContain(RUN);
+        });
+
+        it('waits for the whole command while the message is still arriving', () => {
+            expect(reply('```bash run\nrm -rf ./', {}, true)).not.toContain(RUN);
+            expect(reply('```bash run\nrm -rf ./dist\n```\n\nThen', {}, true)).toContain(RUN);
+        });
+
+        it('does not run half a command of an answer that was stopped, in a list as well', () => {
+            const whole = '```bash run\nls\n```\n\n';
+
+            expect(reply('```bash run\nrm -rf ./')).not.toContain(RUN);
+            expect(reply('1. Clean:\n\n    ```bash run\n    rm -rf ./')).not.toContain(RUN);
+            expect(reply(`${whole}\`\`\`bash run\nrm -rf ./`).split(RUN)).toHaveLength(2);
+            expect(reply('1. Clean:\n\n    ```bash run\n    rm -rf ./dist\n    ```')).toContain(RUN);
+        });
+
+        it('offers it only in what an agent wrote in the chat, on a device it can be run on', () => {
+            const text = '```bash run\ngh auth login\n```';
+
+            expect(html(text, { onRunCommand })).not.toContain(RUN);
+            expect(html(text, { onRunCommand }, { fromPerson: true })).not.toContain(RUN);
+            expect(reply(text, { onRunCommand: undefined })).not.toContain(RUN);
+            expect(reply(text, { machineContentUnavailable: true })).not.toContain(RUN);
+        });
     });
 
     it('keeps Mermaid source available before a diagram can render', () => {

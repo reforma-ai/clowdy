@@ -442,7 +442,7 @@ describe('checksOf', () => {
             context('required', 'EXPECTED'),
         ]);
 
-        expect(checks).toMatchObject({ state: 'failing', passing: 3, failing: 4, pending: 4, skipped: 1 });
+        expect(checks).toMatchObject({ state: 'failing', passing: 3, failing: 4, pending: 4, waiting: 3, skipped: 1 });
         expect(checks.truncated).toBeUndefined();
     });
 

@@ -1,7 +1,13 @@
-import { branchPrefixProblem, DEFAULT_ARCHIVE_RETENTION, DEFAULT_BRANCH_PREFIX } from '@clowdy/protocol';
+import {
+    branchPrefixProblem,
+    DEFAULT_ARCHIVE_RETENTION,
+    DEFAULT_BRANCH_PREFIX,
+    DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
+} from '@clowdy/protocol';
 import { compareStructural, makeAutoObservable, reaction, runInAction, toJS } from 'mobx';
 
 import { gitAutoSyncOf } from '../features/changes/gitAutoSync';
+import { gitSmartModeOf } from '../features/changes/gitSmartMode';
 import {
     currentPullRequestAttribution,
     savePullRequestAttribution,
@@ -16,6 +22,7 @@ import type {
     AutopilotLevel,
     AutopilotLevelProfiles,
     DelegationSettings,
+    GitAutoUpdateInterval,
     ReleaseChannel,
     WorktreeStart,
 } from '@clowdy/protocol';
@@ -23,6 +30,9 @@ import type { DesktopBridge } from '../bridge/bridge';
 import type { CommandInput } from '../daemon/transport';
 import type { DaemonSession } from './DaemonSession';
 import type { RootStore } from './RootStore';
+
+/** The system skill that teaches agents to draw widgets in their answers. */
+export const WIDGETS_SKILL = 'clowdy:chat-widgets';
 
 type Profiles = Partial<AutopilotLevelProfiles>;
 
@@ -34,7 +44,10 @@ export interface DevicePreferenceValues {
     branchPrefix: string;
     pullRequestAttribution: boolean;
     gitAutoSync: boolean;
+    gitSmartMode: boolean;
+    gitAutoUpdateInterval: GitAutoUpdateInterval;
     archiveRetention: ArchiveRetention;
+    chatWidgets: boolean;
     releaseChannel: ReleaseChannel;
 }
 type Name = keyof DevicePreferenceValues;
@@ -157,6 +170,36 @@ const PREFERENCES: { [K in Name]: DevicePreference<DevicePreferenceValues[K]> } 
         },
         write: (_root, session, enabled) => gitAutoSyncOf(session.gatedTransport, session).save(enabled),
     },
+    gitSmartMode: {
+        key: 'clowdy:devices-git-smart-mode',
+        unset: true,
+        read: async (_root, session) => {
+            const smartMode = gitSmartModeOf(session.gatedTransport, session);
+            await smartMode.known();
+            return smartMode.unsupported ? undefined : smartMode.enabled;
+        },
+        write: async (_root, session, enabled) => {
+            const smartMode = gitSmartModeOf(session.gatedTransport, session);
+            await smartMode.known();
+            if (smartMode.unsupported) return;
+            await smartMode.saveEnabled(enabled);
+        },
+    },
+    gitAutoUpdateInterval: {
+        key: 'clowdy:devices-git-auto-update-interval',
+        unset: DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
+        read: async (_root, session) => {
+            const smartMode = gitSmartModeOf(session.gatedTransport, session);
+            await smartMode.known();
+            return smartMode.unsupported ? undefined : smartMode.autoUpdateInterval;
+        },
+        write: async (_root, session, autoUpdateInterval) => {
+            const smartMode = gitSmartModeOf(session.gatedTransport, session);
+            await smartMode.known();
+            if (smartMode.unsupported) return;
+            await smartMode.saveAutoUpdateInterval(autoUpdateInterval);
+        },
+    },
     archiveRetention: {
         key: 'clowdy:devices-archive-retention',
         unset: DEFAULT_ARCHIVE_RETENTION,
@@ -165,6 +208,15 @@ const PREFERENCES: { [K in Name]: DevicePreference<DevicePreferenceValues[K]> } 
             return unreadable ? undefined : value;
         },
         write: (_root, session, value) => session.gatedTransport.setArchiveRetention(value),
+    },
+    chatWidgets: {
+        key: 'clowdy:devices-chat-widgets',
+        unset: true,
+        read: async (_root, session) =>
+            (await session.gatedTransport.getSkills()).entries.find(({ name }) => name === WIDGETS_SKILL)?.enabled,
+        // A device with an older Clowdy has no such skill and refuses.
+        write: (root, session, enabled) =>
+            command(root, session, { type: 'skills.setEnabled', name: WIDGETS_SKILL, enabled }),
     },
     releaseChannel: {
         key: 'clowdy:devices-release-channel',
@@ -271,6 +323,25 @@ export class DevicePreferences {
         if (session) this.#took(session, name, choice);
         this.values = { ...this.values, [name]: choice };
         writeStored(browserStorage(), key, choice);
+    }
+
+    /**
+     * Makes a choice that is asked for without a device. The account brings it to every device; without one, the connected devices take it here, and it throws when
+     * none of them does.
+     */
+    async chooseForAll<K extends Name>(root: RootStore, name: K, value: DevicePreferenceValues[K]): Promise<void> {
+        if (!this.isShared) {
+            const sessions = root.ownSessions;
+            const results = await Promise.allSettled(
+                sessions.map(async session => {
+                    await PREFERENCES[name].write(root, session, value);
+                    this.#took(session, name, value);
+                })
+            );
+            const failed = results.find(result => result.status === 'rejected');
+            if (failed && results.every(result => result.status === 'rejected')) throw failed.reason;
+        }
+        this.choose(name, value);
     }
 
     /** A choice the account does not have stays where it was made, or an app that has the account's would undo it on the other devices. */

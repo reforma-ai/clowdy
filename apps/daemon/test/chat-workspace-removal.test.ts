@@ -1,7 +1,17 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    readFileSync,
+    realpathSync,
+    renameSync,
+    rmSync,
+    writeFileSync,
+} from 'node:fs';
 import { join } from 'node:path';
 
+import { executeCommandAsync } from '../src/commands';
 import { getChat } from '../src/db/chats';
 import { chatsOfWorkspace, listWorkspacesOfProject } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
@@ -20,7 +30,8 @@ import {
     waitFor,
 } from './helpers';
 
-import type { Chat, ChatWorkspaceRemoval, CommandResult, Project, Run } from '@clowdy/protocol';
+import type { Chat, ChatWorkspaceRemoval, CommandResult, GitPullRequest, Project, Run } from '@clowdy/protocol';
+import type { ActorContext } from '../src/actor';
 import type { Harness, Script } from './helpers';
 
 afterAll(cleanTempDirs);
@@ -150,6 +161,18 @@ describe('what GET /v1/chats/:id/workspace says', () => {
             removable: true,
             path: chat.workspace!.path,
             branch: chat.workspace!.branch,
+            branchCommit: expect.any(String),
+            eligible: true,
+            safe: true,
+            changes: 0,
+            submodules: false,
+            missing: false,
+            base: 'main',
+            branchIntegrated: true,
+            isBaseBranch: false,
+            stranded: false,
+            hasOriginBranch: false,
+            unpushed: false,
         });
     });
 
@@ -270,7 +293,7 @@ describe('what GET /v1/chats/:id/workspace says', () => {
         expect((await removal(chat)).removable).toBe(false);
     });
 
-    test('says no for another chat even if archived, but not for threads below the chat', async () => {
+    test('says no for another active chat, but not for an archived one or for threads below the chat', async () => {
         const { h, store, project, make, start, removal } = await setup();
         const chat = await start();
         const { path } = chat.workspace!;
@@ -297,9 +320,11 @@ describe('what GET /v1/chats/:id/workspace says', () => {
         expect((await removal(chat)).removable).toBe(false);
         expect((await removal(other)).removable).toBe(false);
 
-        // An archived chat still needs its workspace when restored.
+        expect(await removal(chat)).toMatchObject({ eligible: false, blockedReason: expect.any(String) });
+
+        // One that is brought back makes its worktree again.
         h.ok('chat.setArchived', { chatId: other.id, archived: true });
-        expect((await removal(chat)).removable).toBe(false);
+        expect(await removal(chat)).toMatchObject({ removable: true, eligible: true });
         expect(existsSync(path)).toBe(true);
     });
 
@@ -736,7 +761,7 @@ describe('chat.delete with removeWorkspace', () => {
         expect(existsSync(path)).toBe(true);
     });
 
-    test('is a command for the async path only when it asks for the removal, and a repeat of one that was answered gives the same answer', async () => {
+    test('requires the async path for worktree removal and returns the same answer to a repeated request', async () => {
         const { h, start } = await setup();
         const chat = await start();
         const asked = {
@@ -753,7 +778,6 @@ describe('chat.delete with removeWorkspace', () => {
             error: { code: 'internal', message: expect.stringContaining('executeCommandAsync') },
         });
 
-        const { executeCommandAsync } = await import('../src/commands');
         const first = await executeCommandAsync(h.daemon.services, asked);
         const again = await executeCommandAsync(h.daemon.services, asked);
 
@@ -779,5 +803,427 @@ describe('chat.delete with removeWorkspace', () => {
         expect(await response.json()).toMatchObject({ ok: true, data: { chatId: chat.id } });
         expect(existsSync(chat.workspace!.path)).toBe(false);
         expect(exists(chat.id)).toBe(false);
+    });
+});
+
+/** Commits a file in the worktree, which its base does not have. */
+function commitWork(path: string, file = 'done.txt'): string {
+    writeFileSync(join(path, file), `${file}\n`);
+    git(path, 'add', file);
+    git(path, 'commit', '-q', '-m', `Add ${file}`);
+
+    return git(path, 'rev-parse', 'HEAD');
+}
+
+/** The forge answers `read` with a pull request of the branch. */
+function withPullRequest(h: Harness, read: () => Promise<Partial<GitPullRequest>>): void {
+    Object.assign(h.daemon.services, {
+        pullRequests: {
+            ...h.daemon.services.pullRequests,
+            read: async () => ({
+                isRepository: true,
+                access: 'ready',
+                pullRequest: { number: 7, title: 'Work', url: 'https://github.com/o/r/pull/7', ...(await read()) },
+            }),
+        },
+    });
+}
+
+describe('what counts as merged', () => {
+    test('a squash merge, and a cherry-pick with the base moved on', async () => {
+        const { repo, start, removal, remove } = await setup();
+        const squashed = await start();
+        const picked = await start();
+
+        commitWork(squashed.workspace!.path, 'one.txt');
+        commitWork(squashed.workspace!.path, 'two.txt');
+        const commit = commitWork(picked.workspace!.path, 'picked.txt');
+
+        expect(await removal(squashed)).toMatchObject({ removable: false, branchIntegrated: false, unpushed: true });
+
+        git(repo, 'merge', '-q', '--squash', squashed.workspace!.branch!);
+        git(repo, 'commit', '-q', '-m', 'Squashed');
+        expect(await removal(squashed)).toMatchObject({ removable: true, branchIntegrated: true, unpushed: false });
+        expect((await remove(squashed)).ok).toBe(true);
+
+        expect((await removal(picked)).safe).toBe(false);
+        git(repo, 'cherry-pick', commit);
+        expect(await removal(picked)).toMatchObject({ removable: true, safe: true });
+        expect((await remove(picked)).ok).toBe(true);
+        expect(existsSync(picked.workspace!.path)).toBe(false);
+    });
+
+    test('a merged pull request at the commit of the branch, and not one the branch has gone past', async () => {
+        const { h, start, removal, remove } = await setup();
+        const chat = await start();
+        const { path, branch } = chat.workspace!;
+        const headCommit = commitWork(path);
+
+        withPullRequest(h, async () => ({ state: 'merged', head: branch!, headCommit }));
+        expect(await removal(chat)).toMatchObject({ safe: true, pullRequest: { number: 7, state: 'merged' } });
+
+        commitWork(path, 'later.txt');
+        expect(await removal(chat)).toMatchObject({ safe: false, branchIntegrated: false });
+        git(path, 'reset', '-q', '--hard', headCommit);
+        expect((await remove(chat)).ok).toBe(true);
+    });
+
+    test('an open pull request is no safe removal, and a forge that fails or hangs says nothing', async () => {
+        const { h, start, removal, remove, refusal } = await setup();
+        const chat = await start();
+        const { branch } = chat.workspace!;
+
+        withPullRequest(h, async () => ({ state: 'draft', head: branch! }));
+        expect(await removal(chat)).toMatchObject({
+            removable: false,
+            safe: false,
+            eligible: true,
+            pullRequest: { number: 7, title: 'Work', url: 'https://github.com/o/r/pull/7', state: 'draft' },
+        });
+        expect(refusal(await remove(chat))?.message).toBe(`The branch ${branch} has an open pull request`);
+
+        withPullRequest(h, async () => ({ state: 'open', head: 'another' }));
+        expect((await removal(chat)).safe).toBe(true);
+        withPullRequest(h, () => Promise.reject(new Error('offline')));
+        expect((await removal(chat)).safe).toBe(true);
+        withPullRequest(h, () => new Promise(() => undefined));
+        expect((await removal(chat)).safe).toBe(true);
+    });
+});
+
+describe('worktrees and chats that share them', () => {
+    test('a worktree made on its own goes with its last chat and takes its row, and a plain delete keeps both', async () => {
+        const { h, repo, store, project, make, removal, remove } = await setup();
+        const created = (await h.okAsync('workspace.create', {
+            projectId: project.id,
+            folderId: project.folders[0]!.id,
+            branchName: 'own',
+        })) as { path: string; branch: string };
+        const first = await make({ mode: 'existing', path: created.path });
+
+        expect(await removal(first)).toMatchObject({ removable: true, eligible: true, branch: created.branch });
+        expect((await remove(first, false)).ok).toBe(true);
+        expect(existsSync(created.path)).toBe(true);
+        expect(listWorkspacesOfProject(store.db, project.id)).toHaveLength(1);
+
+        expect((await remove(await make({ mode: 'existing', path: created.path }))).ok).toBe(true);
+        expect(existsSync(created.path)).toBe(false);
+        expect(git(repo, 'branch', '--list', created.branch)).toBe('');
+        expect(listWorkspacesOfProject(store.db, project.id)).toEqual([]);
+    });
+
+    test('an archived chat of the worktree stays, is told that it is gone, and makes it again when it goes on', async () => {
+        const { h, store, make, start, send, remove, exists, chatOf } = await setup();
+        const chat = await start();
+        const { id, path } = chat.workspace!;
+        const archived = await make({ mode: 'existing', path });
+
+        h.ok('chat.setArchived', { chatId: archived.id, archived: true });
+        expect((await remove(chat)).ok).toBe(true);
+        expect(exists(chat.id)).toBe(false);
+        expect(existsSync(path)).toBe(false);
+        expect(chatsOfWorkspace(store.db, id)).toEqual([archived.id]);
+        expect(chatOf(archived.id).workspace).toMatchObject({ id, ready: false });
+
+        h.ok('chat.setArchived', { chatId: archived.id, archived: false });
+        await send(archived, 'Go on');
+        expect(existsSync(path)).toBe(true);
+        expect(chatOf(archived.id).workspace?.ready).toBe(true);
+    });
+
+    test('a busy terminal in the worktree blocks it, while an idle shell does not', async () => {
+        const { h, project, start, removal, remove, refusal } = await setup();
+        const chat = await start();
+
+        const baseTerminal = {
+            id: 'trm_1',
+            projectId: project.id,
+            folderId: project.folders[0]!.id,
+            cwd: chat.workspace!.path,
+            shell: 'sh',
+            cols: 80,
+            rows: 24,
+            state: 'running' as const,
+            createdAt: 0,
+        };
+
+        h.daemon.services.terminals.list = () => [baseTerminal];
+        expect(await removal(chat)).toMatchObject({
+            removable: true,
+            eligible: true,
+            safe: true,
+        });
+
+        h.daemon.services.terminals.list = () => [{ ...baseTerminal, busy: true }];
+        expect(await removal(chat)).toMatchObject({
+            removable: false,
+            eligible: true,
+            blockedReason: 'A terminal is running in this worktree',
+        });
+        expect(refusal(await remove(chat))?.message).toBe('A terminal is running in this worktree');
+    });
+});
+
+describe('workspaceRemoval, what the person chose to remove', () => {
+    const chosen = (h: Harness, chat: Chat, workspaceRemoval: Record<string, boolean>) =>
+        h.sendAsync('chat.delete', { chatId: chat.id, removeWorkspace: true, workspaceRemoval });
+
+    test('takes changes only with discard, and unmerged work with the branch only with deleteBranch', async () => {
+        const { h, repo, start, removal, refusal, exists } = await setup();
+        const kept = await start();
+        const gone = await start();
+
+        for (const chat of [kept, gone]) {
+            commitWork(chat.workspace!.path);
+            writeFileSync(join(chat.workspace!.path, 'draft.txt'), 'draft\n');
+        }
+
+        expect(await removal(kept)).toMatchObject({ removable: false, eligible: true, safe: false, changes: 1 });
+        expect(refusal(await chosen(h, kept, {}))?.message).toBe('The worktree has changes that are not committed');
+        expect(existsSync(kept.workspace!.path)).toBe(true);
+
+        expect((await chosen(h, kept, { discard: true })).ok).toBe(true);
+        expect(existsSync(kept.workspace!.path)).toBe(false);
+        expect(exists(kept.id)).toBe(false);
+        expect(git(repo, 'branch', '--list', kept.workspace!.branch!)).not.toBe('');
+
+        expect((await chosen(h, gone, { discard: true, deleteBranch: true })).ok).toBe(true);
+        expect(git(repo, 'branch', '--list', gone.workspace!.branch!)).toBe('');
+    });
+
+    test('never deletes a base branch, and removes the worktree without it', async () => {
+        const { h, repo, project, start, removal, remove, refusal } = await setup();
+        const chat = await start();
+        const { path, branch } = chat.workspace!;
+
+        h.ok('project.updateFolder', {
+            projectId: project.id,
+            folderId: project.folders[0]!.id,
+            settings: { baseBranch: branch },
+        });
+        expect(await removal(chat)).toMatchObject({ removable: false, safe: false, isBaseBranch: true });
+
+        const message = `${branch} is a base or default branch and cannot be deleted`;
+
+        expect(refusal(await remove(chat))?.message).toBe(message);
+        expect(refusal(await chosen(h, chat, { discard: true, deleteBranch: true }))?.message).toBe(message);
+        expect(existsSync(path)).toBe(true);
+        expect((await chosen(h, chat, { deleteBranch: false })).ok).toBe(true);
+        expect(existsSync(path)).toBe(false);
+        expect(git(repo, 'branch', '--list', branch!)).not.toBe('');
+    });
+
+    test('says that detached commits are stranded, takes the branch under its new name, and clears a worktree whose folder is gone', async () => {
+        const { h, repo, start, removal } = await setup();
+        const chat = await start();
+        const { path, branch } = chat.workspace!;
+
+        git(path, 'checkout', '-q', '--detach');
+        commitWork(path);
+        expect(await removal(chat)).toMatchObject({ safe: false, stranded: true, branch });
+
+        git(path, 'checkout', '-q', branch!);
+        git(path, 'branch', '-m', 'renamed');
+        expect(await removal(chat)).toMatchObject({ safe: true, branch: 'renamed' });
+
+        rmSync(path, { recursive: true, force: true });
+        expect(await removal(chat)).toMatchObject({ removable: false, eligible: true, missing: true });
+        expect((await chosen(h, chat, { deleteBranch: true })).ok).toBe(true);
+        expect(git(repo, 'branch', '--list', 'renamed')).toBe('');
+        expect(git(repo, 'worktree', 'list', '--porcelain')).not.toContain(path);
+    });
+
+    test('archives a chat with its worktree, keeps the row, and refuses choices nobody asked to apply', async () => {
+        const { h, repo, store, project, start, removal, refusal, chatOf } = await setup();
+        const chat = await start();
+        const { id, path, branch } = chat.workspace!;
+        const archive = (fields: Record<string, unknown>) =>
+            h.sendAsync('chat.setArchived', { chatId: chat.id, archived: true, ...fields });
+
+        expect(refusal(await archive({ archived: false, removeWorkspace: true }))?.code).toBe('invalid');
+        expect(refusal(await archive({ workspaceRemoval: { discard: true } }))?.code).toBe('invalid');
+        expect(chatOf(chat.id).archivedAt).toBeUndefined();
+
+        commitWork(path);
+        expect(refusal(await archive({ removeWorkspace: true }))?.message).toContain('commits that are not in main');
+        expect(chatOf(chat.id).archivedAt).toBeUndefined();
+
+        const result = await archive({ removeWorkspace: true, workspaceRemoval: { deleteBranch: true } });
+
+        expect(result).toMatchObject({
+            ok: true,
+            data: { chat: { id: chat.id, archivedAt: expect.any(Number), workspace: { id, ready: false } } },
+        });
+        expect(existsSync(path)).toBe(false);
+        expect(git(repo, 'branch', '--list', branch!)).toBe('');
+        expect(listWorkspacesOfProject(store.db, project.id)).toHaveLength(1);
+        expect(await removal(chat)).toMatchObject({ removable: false, eligible: false });
+    });
+});
+
+describe('deleteOrigin', () => {
+    /** A chat whose branch is on `origin` too. */
+    async function pushed() {
+        const context = await setup({ origin: true });
+        const chat = await context.start();
+        const { path, branch } = chat.workspace!;
+        const origin = join(context.root, 'origin.git');
+
+        commitWork(path);
+        git(path, 'push', '-q', 'origin', branch!);
+
+        const remove = (workspaceRemoval: Record<string, boolean>, actor?: ActorContext) =>
+            executeCommandAsync(
+                context.h.daemon.services,
+                {
+                    requestId: crypto.randomUUID(),
+                    type: 'chat.delete',
+                    chatId: chat.id,
+                    removeWorkspace: true,
+                    workspaceRemoval,
+                },
+                actor
+            );
+        const tracked = () => git(context.repo, 'branch', '-r', '--list', `origin/${branch}`);
+
+        return { ...context, chat, branch: branch!, origin, remove, tracked };
+    }
+
+    test('deletes the branch on origin after the chat, and keeps it when it was not asked to', async () => {
+        const { chat, branch, origin, remove, removal, tracked, exists } = await pushed();
+
+        expect(await removal(chat)).toMatchObject({ hasOriginBranch: true, unpushed: false, branchIntegrated: false });
+        expect(await remove({ deleteBranch: true, deleteOrigin: true })).toMatchObject({
+            ok: true,
+            data: { chatId: chat.id },
+        });
+        expect(exists(chat.id)).toBe(false);
+        expect(git(origin, 'branch', '--list', branch)).toBe('');
+        expect(tracked()).toBe('');
+
+        const other = await pushed();
+
+        expect((await other.remove({ deleteBranch: true })).ok).toBe(true);
+        expect(git(other.origin, 'branch', '--list', other.branch)).not.toBe('');
+    });
+
+    test('says nothing of a branch that origin has deleted already, and forgets it', async () => {
+        const { chat, branch, origin, remove, tracked } = await pushed();
+
+        git(origin, 'branch', '-D', branch);
+
+        const result = await remove({ deleteBranch: true, deleteOrigin: true });
+
+        expect(result.ok && result.data).toEqual({ chatId: chat.id });
+        expect(tracked()).toBe('');
+    });
+
+    test('warns and still deletes the chat when origin moved on or cannot be reached', async () => {
+        const moved = await pushed();
+        const elsewhere = join(moved.root, 'elsewhere');
+
+        git(moved.root, 'clone', '-q', '-b', moved.branch, moved.origin, elsewhere);
+        commitWork(elsewhere, 'theirs.txt');
+        git(elsewhere, 'push', '-q', 'origin', moved.branch);
+
+        const offline = await pushed();
+
+        renameSync(offline.origin, `${offline.origin}.away`);
+
+        for (const context of [moved, offline]) {
+            const result = await context.remove({ deleteBranch: true, deleteOrigin: true });
+            const { warning } = (result.ok ? result.data : {}) as { warning?: string };
+
+            expect(warning).toStartWith(`Couldn't delete ${context.branch} on origin: `);
+            expect(warning).not.toEndWith('.');
+            expect(context.exists(context.chat.id)).toBe(false);
+            expect(existsSync(context.chat.workspace!.path)).toBe(false);
+        }
+
+        expect(git(moved.origin, 'branch', '--list', moved.branch)).not.toBe('');
+    });
+
+    test("does not use the owner's access for a member", async () => {
+        const { store, project, chat, branch, origin, remove, exists } = await pushed();
+        const member: ActorContext = {
+            owner: false,
+            backendId: 'b_1',
+            userId: 'usr_1',
+            visibleProjectIds: new Set([project.id]),
+        };
+
+        // The owner's chat is not the member's to remove.
+        expect((await remove({ deleteBranch: true, deleteOrigin: true }, member)).ok).toBe(false);
+        store.db.run('UPDATE chats SET owner_backend_id = ?, owner_user_id = ?', ['b_1', 'usr_1']);
+
+        const result = await remove({ deleteBranch: true, deleteOrigin: true }, member);
+
+        expect(result).toMatchObject({
+            ok: true,
+            data: { warning: `Couldn't delete ${branch} on origin: Only the machine owner can delete remote branches` },
+        });
+        expect(exists(chat.id)).toBe(false);
+        expect(git(origin, 'branch', '--list', branch)).not.toBe('');
+    });
+});
+
+describe('review regressions: pinned branch tip and switched checkout', () => {
+    test('refuses deleting a branch when a new commit lands after inspection (expectedBranch pin)', async () => {
+        const { h, repo, start, removal, refusal, exists } = await setup();
+        const chat = await start();
+        const { path, branch } = chat.workspace!;
+
+        const inspected = await removal(chat);
+        const inspectedCommit = inspected.branchCommit!;
+        expect(typeof inspectedCommit).toBe('string');
+        expect(inspected).toMatchObject({ eligible: true, safe: true, branch });
+
+        // A new commit lands after the dialog inspected the safe branch.
+        commitWork(path, 'late.txt');
+
+        const result = await h.sendAsync('chat.delete', {
+            chatId: chat.id,
+            removeWorkspace: true,
+            workspaceRemoval: {
+                deleteBranch: true,
+                expectedBranch: { name: inspected.branch!, commit: inspectedCommit },
+            },
+        });
+        expect(refusal(result)?.code).toBe('conflict');
+        expect(exists(chat.id)).toBe(true);
+        expect(existsSync(path)).toBe(true);
+        expect(git(repo, 'branch', '--list', branch!)).toContain(branch!);
+    });
+
+    test('inspects and deletes the checked-out branch when the worktree switched branches', async () => {
+        const { h, repo, start, removal, exists } = await setup();
+        const chat = await start();
+        const { path, branch: originalBranch } = chat.workspace!;
+
+        git(path, 'checkout', '-q', '-b', 'feature/switched');
+        const switchedCommit = commitWork(path, 'switched.txt');
+
+        const inspected = await removal(chat);
+        expect(inspected).toMatchObject({
+            eligible: true,
+            safe: false,
+            branch: 'feature/switched',
+            branchCommit: switchedCommit,
+            branchIntegrated: false,
+        });
+
+        const result = await h.sendAsync('chat.delete', {
+            chatId: chat.id,
+            removeWorkspace: true,
+            workspaceRemoval: {
+                deleteBranch: true,
+                expectedBranch: { name: 'feature/switched', commit: switchedCommit },
+            },
+        });
+        expect(result).toMatchObject({ ok: true });
+        expect(exists(chat.id)).toBe(false);
+        expect(existsSync(path)).toBe(false);
+        expect(git(repo, 'branch', '--list', 'feature/switched')).toBe('');
+        expect(git(repo, 'branch', '--list', originalBranch!)).toContain(originalBranch!);
     });
 });

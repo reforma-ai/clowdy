@@ -6,7 +6,6 @@ import { browserNavigationUrl, isVisualAction } from './browserTool';
 import { isImageGenerateCommand, isShareImageCommand } from './clowdyActivity';
 import { COMPACT_TOOL } from './compaction';
 import { isImageView } from './imageViews';
-import { isSubagentTool } from './subagents';
 import { isBrowserCall, isImageGenerationTool, WORKSPACE_TOOL } from './toolView';
 
 import type { StreamItem } from '@clowdy/protocol';
@@ -60,6 +59,10 @@ const isAnswer = (item: StreamItem) => item.body.kind === 'assistant' && item.bo
 
 const isThought = (item: StreamItem) => item.body.kind === 'reasoning';
 
+/** A notice the daemon wrote when threads below this chat stopped. */
+export const isThreadNotice = (item: StreamItem): boolean =>
+    item.body.kind === 'user' && item.body.from?.kind === 'threadNotice';
+
 /** What the person must see even in a turn that is over: a failure, a question put to them, and a request for permission that still waits (a refused one is work like any call, an allowed one is not drawn). */
 const needsAttention = (item: StreamItem) =>
     item.body.kind === 'error' ||
@@ -85,7 +88,7 @@ function plain(turn: readonly StreamItem[], answer?: StreamItem): StreamBlock[] 
  * join the fold so they do not appear below the answer.
  */
 function foldTurn(turn: StreamItem[], answered: boolean): StreamBlock[] {
-    const head = turn[0].body.kind === 'user' ? 1 : 0;
+    const head = turn[0].body.kind === 'user' && !isThreadNotice(turn[0]) ? 1 : 0;
     const answerAt = turn.findLastIndex(isAnswer);
     const answer = turn[answerAt];
 
@@ -212,7 +215,11 @@ function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
     for (const item of items) {
         if (isAllowedApproval(item)) continue;
 
-        if (item.body.kind === 'user' || item.body.kind === 'session-handoff' || turns.length === 0) turns.push([item]);
+        if (turns.length === 0 || item.body.kind === 'session-handoff') turns.push([item]);
+        else if (isThreadNotice(item)) {
+            if (turns.at(-1)!.some(isAnswer)) turns.push([item]);
+            else turns.at(-1)!.push(item);
+        } else if (item.body.kind === 'user') turns.push([item]);
         else turns.at(-1)!.push(item);
     }
 
@@ -264,18 +271,25 @@ export function streamBlocks(
     });
 }
 
-/** What a group may hold: a call that is not a sub-agent's card, a compaction or the step that makes the chat's worktree (lines of their own), and what the agent thought. */
-const isRunItem = (item: StreamItem, childCalls: ReadonlySet<string>) =>
+/** What a group may hold: tool calls (including native sub-agents), stopped thread notices, and what the agent thought; compactions, workspace setup, browser sites and image cards stay lines of their own. */
+const isRunItem = (item: StreamItem) =>
     item.body.kind === 'reasoning' ||
+    isThreadNotice(item) ||
     (item.body.kind === 'tool' &&
         !browserNavigationUrl(item.body) &&
         !isImageGenerationTool(item.body.name) &&
         (item.body.images === undefined || isVisualAction(item.body)) &&
         (!item.body.imageError || isBrowserCall(item.body.name)) &&
         item.body.name !== COMPACT_TOOL &&
-        item.body.name !== WORKSPACE_TOOL &&
-        !isSubagentTool(item.body.name) &&
-        !childCalls.has(`${item.runId}:${item.body.toolCallId}`));
+        item.body.name !== WORKSPACE_TOOL);
+
+/** How many discrete actions a run item represents: one per tool call, and one per thread in a stopped-thread notice. */
+const runActionCount = (item: StreamItem): number => {
+    if (item.body.kind === 'tool') return 1;
+    if (item.body.kind === 'user' && item.body.from?.kind === 'threadNotice')
+        return Math.max(1, item.body.from.threads.length);
+    return 0;
+};
 
 /** A call that looks at an image: a call of the run like the others, but a run of nothing else is a phase of its own (`ViewedImages`). */
 const isView = (block: StreamBlock) =>
@@ -304,7 +318,7 @@ export function groupToolRuns(
 export function groupToolRuns(blocks: readonly StreamBlock[], childCalls?: ReadonlySet<string>): StreamBlock[];
 export function groupToolRuns(
     blocks: readonly StreamBlock[],
-    childCalls: ReadonlySet<string> = new Set()
+    _childCalls: ReadonlySet<string> = new Set()
 ): StreamBlock[] {
     const grouped: StreamBlock[] = [];
     let run: ItemBlock[] = [];
@@ -322,8 +336,9 @@ export function groupToolRuns(
 
     const flush = () => {
         const calls = run.filter(block => block.item.body.kind === 'tool');
+        const actions = run.reduce((total, block) => total + runActionCount(block.item), 0);
 
-        if (calls.length >= 2 && calls.some(block => !isView(block)))
+        if (actions >= 2 && (actions > calls.length || calls.some(block => !isView(block))))
             grouped.push({ kind: 'tools', key: `tools-${run[0].item.id}`, items: run.map(block => block.item) });
         else {
             let views: ItemBlock[] = [];
@@ -363,7 +378,7 @@ export function groupToolRuns(
 
         flushShared();
 
-        if (block.kind === 'item' && (isView(block) || (!block.answer && isRunItem(block.item, childCalls)))) {
+        if (block.kind === 'item' && (isView(block) || (!block.answer && isRunItem(block.item)))) {
             run.push(block);
 
             continue;

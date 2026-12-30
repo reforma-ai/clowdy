@@ -1,9 +1,11 @@
+@reference '@clowdy/styles/rulesets';
+
 /*
- * The context ring and its tooltip. The ring and the bar share one tone: the ink of the text, then the warning tone from
- * 80% and the danger tone from 90%, the thresholds and tokens of the usage bars (`UsageRows`). Terracotta stays with Send.
+ * The context capsule and its tooltip. The capsule and the tooltip bar share one tone: the ink of the text, then the
+ * warning tone from 80% and the danger tone from 90%, the thresholds and tokens of the usage bars (`UsageRows`).
  */
 
-.ring {
+.pill {
     --context-color: var(--color-text);
 }
 
@@ -11,51 +13,58 @@
     --context-color: currentColor;
 }
 
-.ring[data-tone='warning'],
+.pill[data-tone='warning'],
 .bar[data-tone='warning'] {
     --context-color: var(--color-warning);
 }
 
-.ring[data-tone='danger'],
+.pill[data-tone='danger'],
 .bar[data-tone='danger'] {
     --context-color: var(--color-danger);
 }
 
-/* ---------------------------------- The ring ---------------------------------- */
+/* ---------------------------------- The capsule ---------------------------------- */
 
-.ring {
-    display: block;
+.pill {
+    display: flex;
+    align-items: center;
     flex-shrink: 0;
+    box-sizing: border-box;
+    width: var(--spacing-24);
+    height: var(--spacing-10);
+    padding: var(--spacing-2);
+    border-radius: var(--radius-full);
+    background-color: var(--color-secondary-muted-border-hover);
+    overflow: hidden;
 }
 
-.track,
-.arc {
-    fill: none;
-    stroke-width: 2;
-}
-
-.track {
-    stroke: var(--color-secondary-muted-border-hover);
-}
-
-.arc {
-    stroke: var(--context-color);
-    stroke-linecap: round;
+.pillFill {
+    display: block;
+    height: 100%;
+    min-width: var(--spacing-6);
+    border-radius: var(--radius-full);
+    background-color: var(--context-color);
     transition:
-        stroke-dasharray 300ms ease-out,
-        stroke 150ms ease-out;
+        width 300ms ease-out,
+        background-color 150ms ease-out;
 }
 
 .readOnly {
-    display: grid;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
-    place-items: center;
-    width: var(--spacing-30);
     height: var(--spacing-30);
-    border-radius: var(--radius-full);
+    padding: 0 var(--spacing-6);
     border: 0;
-    padding: 0;
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
     background: transparent;
+    cursor: default;
+}
+
+.readOnly:focus-visible {
+    @ruleset focus-ring;
 }
 
 .contextPopover {
@@ -111,7 +120,7 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .arc,
+    .pillFill,
     .fill {
         transition: none;
     }

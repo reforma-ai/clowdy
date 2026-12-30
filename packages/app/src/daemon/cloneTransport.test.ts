@@ -33,6 +33,31 @@ describe('HttpTransport.getGitCloneTarget', () => {
         ]);
     });
 
+    it('asks the selected device for a Space default and uses the old route if the device lacks it', async () => {
+        const requests: string[] = [];
+        const fetchImpl = (async (input: RequestInfo | URL) => {
+            const { pathname, search } = new URL(String(input));
+            requests.push(pathname + search);
+            return pathname.endsWith('space-clone-target')
+                ? new Response(null, { status: 404 })
+                : Response.json({ folder: '/srv/projects', path: '/srv/projects/infra' });
+        }) as typeof fetch;
+        const transport = new TestHttpTransport({ url: 'http://device', token: 't', fetch: fetchImpl });
+        const space = { backendId: 'cloud', spaceId: 'team-work', spaceName: 'Team Work' };
+        const url = 'infra';
+
+        expect(await transport.getGitCloneTarget(url, undefined, undefined, space)).toEqual({
+            folder: '/srv/projects',
+            path: '/srv/projects/infra',
+        });
+        await transport.getGitCloneTarget(url, '/srv/custom', undefined, space);
+        expect(requests).toEqual([
+            '/v1/git/space-clone-target?url=infra&spaceId=team-work&spaceName=Team+Work&backendId=cloud',
+            '/v1/git/clone-target?url=infra',
+            '/v1/git/clone-target?url=infra&folder=%2Fsrv%2Fcustom',
+        ]);
+    });
+
     it('cancels the request when its signal aborts, so an answer that is no longer wanted is dropped', async () => {
         const signals: AbortSignal[] = [];
         const fetchImpl = ((_input: RequestInfo | URL, init: RequestInit = {}) => {

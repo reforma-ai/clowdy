@@ -1,6 +1,6 @@
 import { StreamdownCodeBlock } from './CodeBlock';
 import { StreamdownEmphasis } from './Emphasis';
-import { StreamdownImage } from './Image';
+import { StreamdownImage, StreamdownSpan } from './Image';
 import { StreamdownInlineCode } from './InlineCode';
 import { StreamdownLink } from './Link';
 import { StreamdownParagraph } from './Paragraph';
@@ -16,6 +16,7 @@ export const streamdownComponents: NonNullable<StreamdownProps['components']> = 
     inlineCode: StreamdownInlineCode,
     code: StreamdownCodeBlock,
     img: StreamdownImage,
+    span: StreamdownSpan,
     a: StreamdownLink,
     table: StreamdownTable,
 };

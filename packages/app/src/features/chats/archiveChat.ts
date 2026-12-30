@@ -1,85 +1,213 @@
+import { openConfirmModal } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Archive } from '@clowdy/icons/14';
 import { when } from 'mobx';
 
 import { undoStack } from '../../hotkeys/undo';
+import { displayError } from '../../shared/i18nDaemon';
 import { ancestorChats, ancestorRuns, chatOfRun, visibleChats } from '../agents/agentTree';
 import { recordUndo, showUndone } from '../tasks/taskUndo';
+import {
+    applyInitialRemoval,
+    createRemovalChoice,
+    inspectChatWorkspaceRemoval,
+    isLastActiveChatInManagedWorktree,
+    refreshAfterChatWorkspaceRemoval,
+    renderChatWorktreeRemovalMessage,
+} from './chatWorkspaceRemoval';
 import { perform } from './commands';
 
-import type { Chat, ChatId, Run, RunId } from '@clowdy/protocol';
+import type { Chat, ChatId, ChatWorkspaceRemovalOptions, Run, RunId } from '@clowdy/protocol';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
 
-/**
- * Puts the chat in the archive and tells the person when the daemon refused (its agents are working). The daemon puts the chat's threads away with it.
- * The chat that is open goes out of sight with it, so the page moves on to the first chat that is still listed.
- */
-export async function archiveChat(root: RootStore, ui: ProjectUi, chat: Chat, isOpen: boolean): Promise<boolean> {
-    const navigationVersion = ui.navigationVersion;
-    const project = root.projectState(chat.projectId);
+export function archiveMessage(threadCount: number): string {
+    if (threadCount === 0) return m.desktop_settings_chat_archive_consequences();
+
+    return m.desktop_settings_chat_archive_threads({ count: threadCount });
+}
+
+function advanceAfterArchive(
+    root: RootStore,
+    ui: ProjectUi,
+    chat: Chat,
+    isOpen: boolean,
+    navigationVersion: number,
+    projectState?: ProjectState
+) {
+    if (!isOpen || ui.navigationVersion !== navigationVersion) return;
+
+    const project = projectState ?? root.projectState(chat.projectId);
+    const remaining = project
+        ? [...project.chats.values()].filter(
+              candidate =>
+                  candidate.id !== chat.id &&
+                  !ancestorChats(project.chats, candidate.id).some(ancestor => ancestor.id === chat.id)
+          )
+        : [];
+    ui.openChat(visibleChats(remaining, ui.chatOrder)[0]?.id ?? null);
+}
+
+function recordArchiveUndo(root: RootStore, project: ProjectState, chat: Chat, affected: Chat[], archivedAt: number) {
+    const label = 'Archived chat';
+    recordUndo(
+        undoStack,
+        chat.projectId,
+        label,
+        async () => {
+            // Wait for the archive events before checking whether a later change superseded them.
+            try {
+                await when(() => project.chats.get(chat.id)?.archivedAt === archivedAt, {
+                    timeout: 3000,
+                });
+            } catch {
+                toast.error({ message: m.desktop_conversation_could_not_check_the_archived_chats() });
+                return false;
+            }
+            let restored = 0;
+            const blocked = new Set<ChatId>();
+            for (const item of affected) {
+                const current = project.chats.get(item.id);
+                const parentBlocked = ancestorChats(project.chats, item.id).some(parent => blocked.has(parent.id));
+                if (parentBlocked || current?.archivedAt !== archivedAt) {
+                    if (parentBlocked || !current || current.archivedAt !== undefined) blocked.add(item.id);
+                    continue;
+                }
+                if (!(await unarchiveChat(root, item))) return false;
+                restored++;
+            }
+            if (restored !== affected.length) {
+                toast.error({ message: m.desktop_conversation_some_chats_changed_since_they_were_archived() });
+                return false;
+            }
+            showUndone(label);
+            return true;
+        },
+        { icon: Archive, actionByTitle: true }
+    );
+}
+
+async function archiveChatDirect(
+    root: RootStore,
+    ui: ProjectUi,
+    chat: Chat,
+    isOpen: boolean,
+    navigationVersion: number,
+    options?: {
+        removeWorkspace?: boolean;
+        workspaceRemoval?: ChatWorkspaceRemovalOptions;
+        throwOnError?: boolean;
+        project?: ProjectState;
+    }
+): Promise<boolean> {
+    const project = options?.project ?? root.projectState(chat.projectId);
     const affected = project
         ? [chat, ...project.threadsBelow(chat.id)].filter(item => item.archivedAt === undefined)
         : [];
-    const result = await perform(root, { type: 'chat.setArchived', chatId: chat.id, archived: true });
+    const command = {
+        type: 'chat.setArchived' as const,
+        chatId: chat.id,
+        archived: true,
+        ...(options?.removeWorkspace && {
+            removeWorkspace: true,
+            ...(options.workspaceRemoval && { workspaceRemoval: options.workspaceRemoval }),
+        }),
+    };
+    const result = options?.throwOnError ? await root.command(command) : await perform(root, command);
 
-    if (result.ok && affected.length > 0 && project) {
+    if (!result.ok) {
+        if (options?.throwOnError) throw new Error(displayError(result.error));
+        return false;
+    }
+
+    if (options?.removeWorkspace) {
+        refreshAfterChatWorkspaceRemoval(root, chat);
+        const warning = (result.data as { warning?: string } | undefined)?.warning;
+        if (warning) toast.warning({ message: warning, timeout: 0 });
+        else toast.success({ message: m.desktop_settings_chat_archived_removed_worktree() });
+    } else if (affected.length > 0 && project) {
         const archivedAt = (result.data as { chat: Chat }).chat.archivedAt;
-        if (archivedAt !== undefined) {
-            const label = 'Archived chat';
-            recordUndo(
-                undoStack,
-                chat.projectId,
-                label,
-                async () => {
-                    // Wait for the archive events before checking whether a later change superseded them.
-                    try {
-                        await when(() => project.chats.get(chat.id)?.archivedAt === archivedAt, {
-                            timeout: 3000,
-                        });
-                    } catch {
-                        toast.error({ message: m.desktop_conversation_could_not_check_the_archived_chats() });
-                        return false;
-                    }
-                    let restored = 0;
-                    const blocked = new Set<ChatId>();
-                    for (const item of affected) {
-                        const current = project.chats.get(item.id);
-                        const parentBlocked = ancestorChats(project.chats, item.id).some(parent =>
-                            blocked.has(parent.id)
-                        );
-                        if (parentBlocked || current?.archivedAt !== archivedAt) {
-                            if (parentBlocked || !current || current.archivedAt !== undefined) blocked.add(item.id);
-                            continue;
-                        }
-                        if (!(await unarchiveChat(root, item))) return false;
-                        restored++;
-                    }
-                    if (restored !== affected.length) {
-                        toast.error({ message: m.desktop_conversation_some_chats_changed_since_they_were_archived() });
-                        return false;
-                    }
-                    showUndone(label);
-                    return true;
-                },
-                { icon: Archive, actionByTitle: true }
-            );
+        if (archivedAt !== undefined) recordArchiveUndo(root, project, chat, affected, archivedAt);
+    }
+
+    advanceAfterArchive(root, ui, chat, isOpen, navigationVersion, project);
+
+    return true;
+}
+
+/**
+ * Puts the chat in the archive and tells the person when the daemon refused (its agents are working). The daemon puts the chat's threads away with it.
+ * For the last active chat in a ready Clowdy worktree, opens a confirmation dialog offering to remove the worktree and branch too; every other archive runs at once with Undo.
+ * The chat that is open goes out of sight with it, so the page moves on to the first chat that is still listed.
+ */
+export async function archiveChat(
+    root: RootStore,
+    ui: ProjectUi,
+    chat: Chat,
+    isOpen: boolean,
+    projectState?: ProjectState
+): Promise<boolean> {
+    const navigationVersion = ui.navigationVersion;
+    const project = projectState ?? root.projectState(chat.projectId);
+
+    if (chat.archivedAt === undefined && isLastActiveChatInManagedWorktree(root, chat, project)) {
+        const initial = await inspectChatWorkspaceRemoval(root, chat);
+        // Only prompt when the daemon actually has a worktree removal control to show (and supports rev 7 archive removal).
+        const offerModal =
+            initial.inspection.kind === 'error' ||
+            (!initial.inspection.legacy && Boolean(initial.inspection.answer.eligible));
+
+        if (!offerModal) {
+            return archiveChatDirect(root, ui, chat, isOpen, navigationVersion, { project });
         }
+
+        const threadCount = project
+            ? project.threadsBelow(chat.id).filter(item => item.archivedAt === undefined).length
+            : 0;
+        const choice = createRemovalChoice();
+        applyInitialRemoval(choice, initial);
+
+        return new Promise<boolean>(resolve => {
+            let settled = false;
+            const finish = (archived: boolean) => {
+                if (settled) return;
+                settled = true;
+                resolve(archived);
+            };
+
+            openConfirmModal(
+                {
+                    title: m.desktop_settings_chat_archive_title({ title: chat.title }),
+                    message: renderChatWorktreeRemovalMessage({
+                        root,
+                        chat,
+                        text: archiveMessage(threadCount),
+                        choice,
+                        project,
+                        initial,
+                    }),
+                    confirmLabel: m.desktop_settings_chat_archive_action(),
+                    errorIn: 'dialog',
+                    onConfirm: async () => {
+                        const ok = await archiveChatDirect(root, ui, chat, isOpen, navigationVersion, {
+                            removeWorkspace: choice.removeWorkspace,
+                            workspaceRemoval: choice.workspaceRemoval,
+                            throwOnError: true,
+                            project,
+                        });
+                        finish(ok);
+                    },
+                },
+                {
+                    width: 440,
+                    onCancel: () => finish(false),
+                    onClose: () => finish(false),
+                }
+            );
+        });
     }
 
-    if (result.ok && isOpen && ui.navigationVersion === navigationVersion) {
-        const project = root.projectState(chat.projectId);
-        const remaining = project
-            ? [...project.chats.values()].filter(
-                  candidate =>
-                      candidate.id !== chat.id &&
-                      !ancestorChats(project.chats, candidate.id).some(ancestor => ancestor.id === chat.id)
-              )
-            : [];
-        ui.openChat(visibleChats(remaining, ui.chatOrder)[0]?.id ?? null);
-    }
-
-    return result.ok;
+    return archiveChatDirect(root, ui, chat, isOpen, navigationVersion, { project });
 }
 
 /** Brings the chat out of the archive, into the list: only the chat itself, its threads stay put away. False when the daemon refused (the person has been told). */

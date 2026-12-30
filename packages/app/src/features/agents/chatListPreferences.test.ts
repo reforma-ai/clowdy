@@ -82,16 +82,6 @@ describe('the Agents list preferences', () => {
         expect(new ChatListPreferences(storage).showWorkingSummary).toBe(true);
     });
 
-    it('hides unused worktrees by default and remembers the setting', () => {
-        const storage = memory();
-        const preferences = new ChatListPreferences(storage);
-        expect(preferences.showUnusedWorktrees).toBe(false);
-        preferences.setShowUnusedWorktrees(true);
-        expect(new ChatListPreferences(storage).showUnusedWorktrees).toBe(true);
-        preferences.setShowUnusedWorktrees(false);
-        expect(new ChatListPreferences(storage).showUnusedWorktrees).toBe(false);
-    });
-
     it('shows work progress on chat rows by default and remembers turning it off', () => {
         const storage = memory();
         const preferences = new ChatListPreferences(storage);

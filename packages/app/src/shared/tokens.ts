@@ -3,7 +3,7 @@ export const tokensOf = (count: number) => (Number.isFinite(count) ? Math.max(0,
 
 /**
  * A token count as the context ring and the compaction line say it: plain under a thousand, then `92.3K` (one decimal, no trailing `.0`), then `1M`
- * or `1.2M`. The rounding carries over: 999,960 tokens read `1M`, never `1000K`.
+ * or `1.2M`, then `1B` or `12.5B`. The rounding carries over: 999,960 tokens read `1M`, never `1000K`.
  */
 export function formatTokens(count: number): string {
     const tokens = Math.round(tokensOf(count));
@@ -14,5 +14,9 @@ export function formatTokens(count: number): string {
 
     if (thousands < 1_000) return `${thousands}K`;
 
-    return `${Math.round(tokens / 100_000) / 10}M`;
+    const millions = Math.round(tokens / 100_000) / 10;
+
+    if (millions < 1_000) return `${millions}M`;
+
+    return `${Math.round(tokens / 100_000_000) / 10}B`;
 }

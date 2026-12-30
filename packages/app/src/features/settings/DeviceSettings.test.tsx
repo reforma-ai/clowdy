@@ -10,9 +10,12 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider, type SettingsPage } from '../../stores';
 import { Backends } from '../backends/backendsStore';
-import { CLOUD_IN, machine, mockBackends, ok } from '../backends/testing';
+import { CLOUD_IN, machine, mockBackends, ok, TEAM_BACKEND } from '../backends/testing';
 import { named } from './accessibleName';
 import { SettingsWindow } from './SettingsWindow';
+import { localDate } from './usage/usageView';
+
+import type { UsageStatistics } from '@clowdy/protocol';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -24,6 +27,8 @@ let root: RootStore;
 let mac: FixtureTransport;
 let server: FixtureTransport;
 let stop: (() => void) | undefined;
+let routes: Parameters<typeof mockBackends>[1];
+let bridge: ReturnType<typeof mockBackends>;
 
 beforeEach(async () => {
     const create = Modal.create.bind(Modal);
@@ -31,14 +36,13 @@ beforeEach(async () => {
     mac = new FixtureTransport();
     server = Object.assign(new FixtureTransport(), { isLocal: false });
     const backends = new Backends();
-    const started = backends.start(
-        mockBackends([CLOUD_IN], {
-            'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
-            'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
-            'GET /v1/teams': ok([]),
-        }),
-        mac
-    );
+    routes = {
+        'GET /v1/machines': () => ok([machine({ id: 'm_server', name: 'Server', workspace: { access: 'owner' } })]),
+        'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
+        'GET /v1/teams': ok([]),
+    };
+    bridge = mockBackends([CLOUD_IN], routes);
+    const started = backends.start(bridge, mac);
     stop = started.stop;
     await started.loaded;
     root = new RootStore(mac, {
@@ -85,10 +89,235 @@ const control = async <T extends HTMLElement>(tag: string, name: string) => {
 const press = (target: HTMLElement) => act(async () => target.click());
 async function choose(name: string, option: string) {
     await press(await control('button', name));
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
     await press(
-        [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === option)!
+        (options.find(item => item.textContent === option) ??
+            options.find(item => item.textContent?.startsWith(option)))!
     );
 }
+
+describe('Usage', () => {
+    const counted = (chats: number, period = localDate(Date.now())): UsageStatistics => ({
+        sourceId: crypto.randomUUID(),
+        startedAt: Date.now(),
+        counts: [{ period, projectId: 'prj_gone', chats }],
+        spaceNames: {},
+    });
+    const tile = (name: string) =>
+        [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(item => item.textContent?.startsWith(name));
+
+    const DAY_MS = 86_400_000;
+    const choosePeriod = async (option: string) => {
+        await press(container.querySelector<HTMLElement>('[aria-label^="Period: "]')!);
+        await press(
+            [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
+                item => item.textContent === option
+            )!
+        );
+    };
+
+    it('adds up the devices and shows what the tile counts', async () => {
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(counted(3));
+        vi.spyOn(server, 'getUsage').mockResolvedValue(counted(4));
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats7'));
+
+        await press(tile('Chats')!);
+        expect(container.textContent).toContain('Chats per day');
+    });
+
+    it('counts one day alone: from the menu, with the arrows and with a click on its bar', async () => {
+        const yesterday = Date.now() - DAY_MS;
+        const usage = { ...counted(3), startedAt: Date.now() - 20 * DAY_MS };
+        usage.counts.push({ period: localDate(yesterday), projectId: 'prj_gone', chats: 5 });
+        const read = vi.spyOn(mac, 'getUsage').mockResolvedValue(usage);
+        vi.spyOn(server, 'getUsage').mockRejectedValue(new Error('Broken'));
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats8'));
+
+        const reads = read.mock.calls.length;
+
+        await choosePeriod('Today');
+        expect(tile('Chats')?.textContent).toBe('Chats3');
+        await press(await control('button', 'Earlier'));
+        expect(tile('Chats')?.textContent).toBe('Chats5');
+        expect(container.querySelector('[aria-label="Period: Yesterday"]')).not.toBeNull();
+
+        const plot = container.querySelector<HTMLElement>('[role="group"][tabindex="0"]')!;
+        plot.getBoundingClientRect = () => ({ left: 0, width: 700 }) as DOMRect;
+        const click = (day: number) =>
+            act(async () => plot.dispatchEvent(new MouseEvent('click', { bubbles: true, clientX: day * 100 + 50 })));
+        await click(6);
+        expect(tile('Chats')?.textContent).toBe('Chats3');
+        await click(6);
+        expect(tile('Chats')?.textContent).toBe('Chats8');
+
+        await click(5);
+        expect(tile('Chats')?.textContent).toBe('Chats5');
+        await act(async () =>
+            plot.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))
+        );
+        expect(tile('Chats')?.textContent).toBe('Chats8');
+        expect(root.ui.settingsOpen).toBe(true);
+        expect(read).toHaveBeenCalledTimes(reads);
+    });
+
+    it('reads again when the window is back, and keeps the numbers when that fails', async () => {
+        const read = vi.spyOn(mac, 'getUsage').mockResolvedValue(counted(3));
+        vi.spyOn(server, 'getUsage').mockResolvedValue(counted(4));
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats7'));
+
+        read.mockResolvedValue(counted(5));
+        vi.spyOn(server, 'getUsage').mockRejectedValue(new Error('Broken'));
+        await act(async () => void window.dispatchEvent(new Event('focus')));
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats9'));
+        expect(container.textContent).not.toContain("couldn't be read");
+    });
+
+    it('does not wait for a slow device, and names it until it answers', async () => {
+        let answer = (_usage: UsageStatistics) => {};
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(counted(3));
+        vi.spyOn(server, 'getUsage').mockReturnValue(new Promise(resolve => (answer = resolve)));
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+        await vi.waitFor(() => expect(server.getUsage).toHaveBeenCalled());
+        expect(container.textContent).toContain('Still waiting for: Server');
+
+        await act(async () => answer(counted(4)));
+        expect(tile('Chats')?.textContent).toBe('Chats7');
+        expect(container.textContent).not.toContain('Still waiting for');
+    });
+
+    it('keeps two Spaces of the same ID apart when nothing links them', async () => {
+        const usage = counted(3);
+        const own = {
+            ...usage,
+            counts: [{ ...usage.counts[0]!, projectId: FIXTURE_PROJECT_ID }],
+            spaceNames: { [FIXTURE_PROJECT_ID]: 'Copied' },
+        };
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(own);
+        vi.spyOn(server, 'getUsage').mockResolvedValue(own);
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats6'));
+        await press(tile('Chats')!);
+
+        expect([...container.querySelectorAll('main li, section li')].map(row => row.textContent)).toHaveLength(2);
+    });
+
+    it('counts the others and names a device that is too old to be asked', async () => {
+        vi.spyOn(mac, 'getUsage').mockResolvedValue(counted(3));
+        vi.spyOn(server, 'getUsage').mockRejectedValue(new TransportError('This daemon request is not supported', 400));
+        await open('usage');
+
+        await vi.waitFor(() => expect(container.textContent).toContain('needs a Clowdy update: Server'));
+        expect(tile('Chats')?.textContent).toBe('Chats3');
+    });
+
+    describe('from Clowdy Cloud', () => {
+        const ROUTE = 'GET /v1/usage/counts';
+        const [here, away] = [counted(3), counted(4)];
+        const source = ({ counts, ...usage }: UsageStatistics, machineId: string) => ({
+            ...usage,
+            machineId,
+            counts: counts.map(({ projectId: _projectId, ...count }) => count),
+        });
+        const sources = [source(here, 'm_mac'), source(away, 'm_server'), source(counted(10), 'm_gone')];
+        let sync: boolean;
+        const answer = () => ok({ sync, sources: sync ? sources : [] });
+        const toggle = async () => press(named<HTMLElement>(container, 'input', 'Keep usage in Clowdy Cloud')!);
+        const isOn = () => named<HTMLInputElement>(container, 'input', 'Keep usage in Clowdy Cloud')!.checked;
+        const stopKeeping = async () => {
+            await toggle();
+            await press([...document.querySelectorAll('button')].find(item => item.textContent === 'Stop and delete')!);
+        };
+
+        beforeEach(() => {
+            sync = true;
+            routes![ROUTE] = answer;
+            routes!['PATCH /v1/usage'] = ({ body }) => {
+                sync = (body as { sync: boolean }).sync;
+                return ok({ sync });
+            };
+            vi.spyOn(mac, 'getUsage').mockResolvedValue(here);
+            vi.spyOn(server, 'getUsage').mockRejectedValue(new Error('Broken'));
+        });
+
+        it('counts a device that is away, and one that answers only once', async () => {
+            await open('usage');
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats17'));
+            expect(container.textContent).toContain('as of their last sync: Server and a removed device');
+            expect(container.textContent).not.toContain("couldn't be read");
+
+            await stopKeeping();
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+            expect(sync).toBe(false);
+            expect(container.textContent).toContain("couldn't be read: Server");
+        });
+
+        it('does not bring back what was deleted when an older read answers late', async () => {
+            let answerLate = () => {};
+            routes![ROUTE] = request => {
+                if (request.connectionId !== 'team') return answer();
+                return new Promise(resolve => (answerLate = () => resolve(ok({ sync: true, sources }))));
+            };
+            await open('usage');
+            await act(async () => bridge.send([CLOUD_IN, TEAM_BACKEND]));
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats17'));
+            await stopKeeping();
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+            const late = answerLate;
+            await act(async () => late());
+            expect(isOn()).toBe(false);
+        });
+
+        it('counts a device once that two backends keep, and switches each of them off alone', async () => {
+            const asked = vi.fn();
+            routes!['PATCH /v1/usage'] = request => {
+                asked(request.connectionId, request.body);
+                return ok({ sync: false });
+            };
+            await open('usage');
+            await act(async () => bridge.send([CLOUD_IN, TEAM_BACKEND]));
+            await vi.waitFor(() =>
+                expect(named<HTMLInputElement>(container, 'input', 'Keep usage in Design team')?.checked).toBe(true)
+            );
+            expect(isOn()).toBe(true);
+            expect(tile('Chats')?.textContent).toBe('Chats17');
+
+            await press(named<HTMLElement>(container, 'input', 'Keep usage in Design team')!);
+            await press([...document.querySelectorAll('button')].find(item => item.textContent === 'Stop and delete')!);
+            await vi.waitFor(() => expect(asked).toHaveBeenCalledWith('team', { sync: false }));
+            expect(asked).toHaveBeenCalledTimes(1);
+            expect(tile('Chats')?.textContent).toBe('Chats17');
+        });
+
+        it('shows zeros and the switch when nothing could be read', async () => {
+            sync = false;
+            vi.spyOn(mac, 'getUsage').mockRejectedValue(new Error('Broken'));
+            await open('usage');
+            await vi.waitFor(() => expect(container.textContent).toContain('Try again'));
+            expect(isOn()).toBe(false);
+            expect(tile('Chats')?.textContent).toBe('Chats0');
+            expect(container.textContent).toContain('Tokens per day');
+        });
+    });
+
+    it('offers another try when nothing could be read', async () => {
+        const read = vi.spyOn(mac, 'getUsage').mockRejectedValue(new Error('Broken'));
+        vi.spyOn(server, 'getUsage').mockRejectedValue(new Error('Broken'));
+        await open('usage');
+        const again = await vi.waitFor(() => {
+            const found = [...container.querySelectorAll('button')].find(item => item.textContent === 'Try again');
+            expect(found).toBeDefined();
+            return found!;
+        });
+
+        read.mockResolvedValue(counted(3));
+        await press(again);
+        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+    });
+});
 
 it('names the device that has the folders of a Space this computer has not', async () => {
     const getRootSnapshot = server.getRootSnapshot.bind(server);
@@ -197,18 +426,31 @@ describe('the settings of a device', () => {
         'starts worktrees of the chosen device from the branch set in %s',
         async page => {
             await open(page);
-            await choose('Start from', 'Base branch');
+            await choose('Start from', 'Default branch');
             await vi.waitFor(async () => expect((await server.getRootSnapshot()).worktreeStart).toBe('base'));
             expect((await mac.getRootSnapshot()).worktreeStart).not.toBe('base');
             expect(root.worktreeStart).toBe('checkout');
         }
     );
 
-    it('sets the sync of the chosen device', async () => {
+    it('sets the sync, Smart mode, and background updates of the chosen device', async () => {
         await open('source-control');
         await press(await control('input', 'Sync after commit and merge'));
         await vi.waitFor(async () => expect(await server.getGitAutoSync()).toEqual({ enabled: false }));
         expect(await mac.getGitAutoSync()).toEqual({ enabled: true });
+
+        await choose('Background updates', 'Every 15 minutes');
+        await vi.waitFor(async () =>
+            expect(await server.getGitSmartMode()).toEqual({ enabled: true, autoUpdateInterval: '15m' })
+        );
+        expect(await mac.getGitSmartMode()).toEqual({ enabled: true, autoUpdateInterval: '1h' });
+
+        await press(await control('input', 'Smart mode'));
+        await vi.waitFor(async () =>
+            expect(await server.getGitSmartMode()).toEqual({ enabled: false, autoUpdateInterval: '15m' })
+        );
+        expect(named<HTMLButtonElement>(container, 'button', 'Background updates')?.disabled).toBe(true);
+        expect(await mac.getGitSmartMode()).toEqual({ enabled: true, autoUpdateInterval: '1h' });
     });
 
     it('sets the roles and limits of the chosen device', async () => {
@@ -243,7 +485,9 @@ describe('the settings of a device', () => {
         expect(here).not.toHaveBeenCalled();
 
         await act(async () => root.ui.showSettingsPage('source-control'));
-        expect(named(container, 'input', 'Smart mode')).not.toBeNull();
+        expect(named(container, 'input', 'Collapse diffs by default')).not.toBeNull();
         expect(named(container, 'input', 'Sync after commit and merge')).toBeNull();
+        expect(named(container, 'input', 'Smart mode')).toBeNull();
+        expect(named(container, 'button', 'Background updates')).toBeNull();
     });
 });

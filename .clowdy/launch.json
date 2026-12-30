@@ -4,6 +4,27 @@
         {
             "name": "IP Peek: IP address and domain lookup",
             "url": "https://ip.reforma.run/"
+        },
+        {
+            "name": "Mobile iOS (Xcode)",
+            "runtimeExecutable": "bun",
+            "runtimeArgs": ["run", "clowdy", "mobile", "ios"]
+        },
+        {
+            "name": "Mobile Android (Android Studio)",
+            "runtimeExecutable": "bun",
+            "runtimeArgs": ["run", "clowdy", "mobile", "android"]
+        },
+        {
+            "name": "Mobile build & sync",
+            "runtimeExecutable": "sh",
+            "runtimeArgs": ["-c", "bun run clowdy mobile build && bun run clowdy mobile sync"]
+        },
+        {
+            "name": "Mobile dev",
+            "runtimeExecutable": "bun",
+            "runtimeArgs": ["run", "clowdy", "mobile", "dev"],
+            "port": 5276
         }
     ]
 }

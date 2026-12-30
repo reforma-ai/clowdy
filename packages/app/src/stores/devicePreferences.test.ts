@@ -5,10 +5,11 @@ import { afterEach, beforeEach, expect, type Mock, test, vi } from 'vitest';
 
 import { createFixtureData } from '../daemon/fixtureData';
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { TransportError } from '../daemon/transport';
 import { Backends } from '../features/backends/backendsStore';
 import { CLOUD_IN, machine, mockBackends, ok } from '../features/backends/testing';
 import { branchPrefix } from '../features/chats/branchPrefix';
-import { DevicePreferences, devicePreferences } from './devicePreferences';
+import { DevicePreferences, devicePreferences, WIDGETS_SKILL } from './devicePreferences';
 import { followedPreferences, takePreference } from './followedPreferences';
 import { RootStore } from './RootStore';
 
@@ -57,6 +58,7 @@ beforeEach(async () => {
         vi.spyOn(transport, 'command');
         vi.spyOn(transport, 'setArchiveRetention');
         vi.spyOn(transport, 'setGitAutoSync');
+        vi.spyOn(transport, 'setGitSmartMode');
         vi.spyOn(transport, 'setPullRequestAttribution');
     }
     const backends = new Backends();
@@ -115,6 +117,8 @@ test('a choice goes to every connected device of the person, and to one that con
     arrives('devices-worktree-start', 'base');
     arrives('devices-archive-retention', 7);
     arrives('devices-git-auto-sync', false);
+    arrives('devices-git-smart-mode', false);
+    arrives('devices-git-auto-update-interval', '30m');
     arrives('devices-pull-request-attribution', false);
     arrives('devices-branch-prefix', 'max');
     arrives('devices-delegation', { review: [] });
@@ -122,6 +126,9 @@ test('a choice goes to every connected device of the person, and to one that con
         expect(sent(mac, 'settings.takePreferences')).toMatchObject([{ delegation: { review: [] } }])
     );
     await vi.waitFor(async () => expect((await mac.getArchiveRetention()).value).toBe(7));
+    await vi.waitFor(async () =>
+        expect(await mac.getGitSmartMode()).toEqual({ enabled: false, autoUpdateInterval: '30m' })
+    );
     expect(sent(mac, 'settings.setWorktreeStart')).toHaveLength(1);
     expect(branchPrefix.value).toBe('max');
 
@@ -133,6 +140,7 @@ test('a choice goes to every connected device of the person, and to one that con
         expect((await server!.getRootSnapshot()).delegation).toEqual({ review: [] });
         expect((await server!.getArchiveRetention()).value).toBe(7);
         expect((await server!.getGitAutoSync()).enabled).toBe(false);
+        expect(await server!.getGitSmartMode()).toEqual({ enabled: false, autoUpdateInterval: '30m' });
         expect((await server!.getPullRequestAttribution()).enabled).toBe(false);
     });
 });
@@ -195,7 +203,22 @@ test('this computer gives an account without choices the ones it has, and no def
     await vi.waitFor(() => expect(account.sync).toHaveBeenCalled());
     expect(JSON.parse(localStorage.getItem('clowdy:devices-archive-retention')!)).toBe('never');
     expect(localStorage.getItem('clowdy:devices-git-auto-sync')).toBeNull();
+    expect(localStorage.getItem('clowdy:devices-git-smart-mode')).toBeNull();
+    expect(localStorage.getItem('clowdy:devices-git-auto-update-interval')).toBeNull();
     expect(localStorage.getItem('clowdy:devices-worktree-start')).toBeNull();
+});
+
+test('skips syncing Smart mode and interval to an older daemon without /v1/git-smart-mode', async () => {
+    const server = servers.m_server!;
+    vi.spyOn(server, 'getGitSmartMode').mockRejectedValue(new TransportError('Not found', 404));
+    vi.mocked(server.setGitSmartMode).mockRejectedValue(new TransportError('Not found', 404));
+    await root.openEnrolledDaemon(MINE);
+    start();
+    arrives('devices-git-smart-mode', false);
+    arrives('devices-git-auto-update-interval', '15m');
+    arrives('devices-git-auto-sync', false);
+    await vi.waitFor(async () => expect((await server.getGitAutoSync()).enabled).toBe(false));
+    expect(server.setGitSmartMode).not.toHaveBeenCalled();
 });
 
 /** A desktop app on `channel`, which it changes when asked. */
@@ -301,4 +324,29 @@ test('the app follows the release channel of the account also while its computer
     expect(setReleaseChannel).not.toHaveBeenCalled();
     arrives('devices-release-channel', 'dev');
     await vi.waitFor(() => expect(setReleaseChannel).toHaveBeenCalledExactlyOnceWith('dev'));
+});
+
+const widgetsOf = async (transport: FixtureTransport) =>
+    (await transport.getSkills()).entries.find(({ name }) => name === WIDGETS_SKILL)?.enabled;
+
+test('widgets turned off for the account are off on every device', async () => {
+    await root.openEnrolledDaemon(MINE);
+    start();
+    await preferences.chooseForAll(root, 'chatWidgets', false);
+    await vi.waitFor(async () =>
+        expect([await widgetsOf(mac), await widgetsOf(servers.m_server!)]).toEqual([false, false])
+    );
+});
+
+test('without an account a choice for all goes to the connected devices, and is not kept when none takes it', async () => {
+    account.isSynced = false;
+    await root.openEnrolledDaemon(MINE);
+    start();
+    await preferences.chooseForAll(root, 'chatWidgets', false);
+    expect([await widgetsOf(mac), await widgetsOf(servers.m_server!)]).toEqual([false, false]);
+
+    for (const transport of [mac, servers.m_server!])
+        vi.mocked(transport.command).mockRejectedValueOnce(new Error('offline'));
+    await expect(preferences.chooseForAll(root, 'chatWidgets', true)).rejects.toThrow();
+    expect(preferences.values.chatWidgets).toBe(false);
 });

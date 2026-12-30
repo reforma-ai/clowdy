@@ -6,6 +6,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
+import { diagramStylePreference } from '../chats/diagramStylePreference';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
 import { panelMemory } from '../sidePanel/panelMemoryPreference';
 import { railLabels } from '../sidePanel/railLabelsPreference';
@@ -50,9 +51,27 @@ afterEach(() => {
     spaceSwitcher.setMode('selector');
     panelMemory.setMode('place');
     localStorage.removeItem('clowdy:side-panel-memory');
+    localStorage.removeItem('clowdy:chat-diagram-style');
+    diagramStylePreference.reload();
 });
 
 describe('AppearancePage', () => {
+    it('persists the chat diagram style and falls back to classic for unknown values', () => {
+        const choice = (label: string) =>
+            [...container.querySelectorAll('button')].find(button => button.textContent === label)!;
+
+        expect(choice('Classic').getAttribute('aria-checked')).toBe('true');
+        act(() => choice('Hand-drawn').click());
+        expect(localStorage.getItem('clowdy:chat-diagram-style')).toBe('"handDrawn"');
+        expect(choice('Hand-drawn').getAttribute('aria-checked')).toBe('true');
+
+        act(() => {
+            localStorage.setItem('clowdy:chat-diagram-style', '"unknown"');
+            diagramStylePreference.reload();
+        });
+        expect(choice('Classic').getAttribute('aria-checked')).toBe('true');
+    });
+
     it('places the always-show-info switch in the side panel section and saves changes', () => {
         const heading = [...container.querySelectorAll('h2')].find(element => element.textContent === 'Side panel')!;
         const section = heading.closest('section')!;

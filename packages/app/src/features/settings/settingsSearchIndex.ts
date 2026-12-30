@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 
+import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { groupHelpEntries } from '../../hotkeys/helpEntries';
 import { shortcutEntries } from '../../shell/keymap';
 import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
@@ -66,6 +67,15 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_preferred_theme,
         options: () => [m.desktop_light(), m.desktop_dark(), m.desktop_system()],
         keywords: 'dark light system mode theme',
+    },
+    {
+        id: 'appearance.diagram-style',
+        pageId: 'appearance',
+        targetId: 'appearance.diagram-style',
+        label: m.desktop_diagram_style,
+        description: m.desktop_diagram_style_description,
+        options: () => [m.desktop_diagram_style_classic(), m.desktop_diagram_style_hand_drawn()],
+        keywords: 'mermaid chart flowchart sketch',
     },
     {
         id: 'appearance.space-switcher',
@@ -163,6 +173,13 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'chat.prompt-suggestions',
         label: m.desktop_settings_copy_suggest_next_messages,
         description: m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions,
+    },
+    {
+        id: 'chat.widgets',
+        pageId: 'chat',
+        targetId: 'chat.widgets',
+        label: m.desktop_settings_chat_widgets,
+        description: m.desktop_settings_chat_widgets_desc,
     },
     {
         id: 'chat.recaps',
@@ -597,6 +614,22 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_git_smart_mode_description,
     },
     {
+        id: 'source-control.auto-update',
+        pageId: 'source-control',
+        targetId: 'source-control.auto-update',
+        label: m.desktop_git_auto_update,
+        description: m.desktop_git_auto_update_description,
+        options: () => [
+            m.desktop_git_auto_update_off(),
+            m.desktop_git_auto_update_15m(),
+            m.desktop_git_auto_update_30m(),
+            m.desktop_git_auto_update_1h(),
+            m.desktop_git_auto_update_4h(),
+            m.desktop_git_auto_update_24h(),
+        ],
+        keywords: 'background sync auto update frequency interval fetch merge worktree',
+    },
+    {
         id: 'source-control.collapse-diffs',
         pageId: 'source-control',
         targetId: 'source-control.collapse-diffs',
@@ -626,6 +659,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_extra_new_chat_worktree,
         description: m.desktop_settings_extra_where_the_new_chat_button_and_shortcut_start_a_chat,
         options: () => [
+            m.desktop_last_used(),
             m.desktop_settings_worktree_current_chat(),
             m.desktop_settings_worktree_folder_checkout(),
             m.desktop_settings_worktree_chat_new(),
@@ -637,8 +671,8 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'worktrees.start-from',
         label: m.desktop_settings_copy_start_from,
         description: m.desktop_settings_extra_branch_for_new_worktrees_including_those_created_by_agents,
-        options: () => [m.desktop_settings_worktree_default_checkout(), m.desktop_settings_copy_base_branch()],
-        keywords: 'base branch',
+        options: () => [m.desktop_settings_worktree_default_checkout(), m.desktop_default_branch()],
+        keywords: 'base branch default checkout main worktree',
     },
     {
         id: 'worktrees.branch-prefix',
@@ -932,6 +966,31 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_copy_full_disk_access,
         description: m.desktop_settings_extra_may_be_needed_to_import_safari_data,
         when: context => context.isDarwin !== false,
+    },
+
+    // Usage
+    {
+        id: 'usage.activity',
+        pageId: 'usage',
+        targetId: 'usage.activity',
+        label: m.desktop_usage,
+        description: m.desktop_usage_description,
+        options: () => [
+            m.desktop_usage_tokens(),
+            m.desktop_usage_cost(),
+            m.desktop_workspace_chats(),
+            m.desktop_usage_messages(),
+            m.desktop_usage_runs(),
+        ],
+        keywords: 'statistics stats chart graph analytics spend money price',
+    },
+    {
+        id: 'usage.sync',
+        pageId: 'usage',
+        targetId: 'usage.sync',
+        label: () => m.desktop_usage_sync({ name: CLOUD_BACKEND_NAME }),
+        description: m.desktop_usage_sync_description,
+        keywords: 'privacy cloud statistics devices',
     },
 
     // About

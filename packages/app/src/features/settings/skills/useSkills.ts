@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { displayError } from '../../../shared/i18nDaemon';
 import { useRootStore } from '../../../stores';
 import { daemonCommand, useTargetTransport } from '../../../stores/daemonScope';
+import { devicePreferences, WIDGETS_SKILL } from '../../../stores/devicePreferences';
 
 import type { Project, SkillCatalog } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
@@ -86,6 +87,9 @@ export function useSkills(projects: readonly Project[]) {
             try {
                 const result = await daemonCommand(root, transport, { type: 'skills.setEnabled', name, enabled });
                 if (!result.ok) toast.error({ message: displayError(result.error) });
+                // Settings > Chat has this one for the whole account.
+                else if (name === WIDGETS_SKILL)
+                    devicePreferences.choose('chatWidgets', enabled, root.sessionForTransport(transport));
             } catch (error) {
                 toast.error({ message: displayError(error) });
             } finally {
