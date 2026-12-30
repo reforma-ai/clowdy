@@ -1,7 +1,7 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { getTheme, initTheme, setTheme } from './theme';
+import { getSystemBarTheme, getTheme, initTheme, onSystemBarThemeChange, setTheme } from './theme';
 
 function stubDarkSystem(dark: boolean) {
     vi.stubGlobal('matchMedia', () => ({ matches: dark, addEventListener: () => undefined }));
@@ -88,4 +88,22 @@ describe('theme', () => {
         expect(() => initTheme()).not.toThrow();
         vi.restoreAllMocks();
     });
+});
+
+it('tells a native shell the colors of its bars at once and at each change, until it stops listening', () => {
+    document.head.innerHTML =
+        '<style>body { background-color: #f8f7f5 } .dark body { background-color: #242526 }</style>';
+    setTheme('light');
+    const bars = vi.fn();
+    const stop = onSystemBarThemeChange(bars);
+    const light = getSystemBarTheme();
+    setTheme('dark');
+    const dark = getSystemBarTheme();
+    stop();
+    setTheme('light');
+
+    expect(bars.mock.calls).toEqual([[light], [dark]]);
+    expect([light.dark, dark.dark]).toEqual([false, true]);
+    expect(light.backgroundColor).not.toBe(dark.backgroundColor);
+    document.head.innerHTML = '';
 });

@@ -1,5 +1,6 @@
 import * as m from '@clowdy/i18n/messages';
 import { Check, Copy } from '@clowdy/icons/14';
+import { writeClipboardText } from '@clowdy/lib/clipboard';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -12,7 +13,7 @@ const COPIED_MS = 1500;
 
 export async function copyText(value: string): Promise<boolean> {
     try {
-        await navigator.clipboard.writeText(value);
+        await writeClipboardText(value);
 
         return true;
     } catch {

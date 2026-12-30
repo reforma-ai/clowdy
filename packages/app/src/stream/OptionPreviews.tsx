@@ -8,9 +8,10 @@ import { Expand, Play } from '@clowdy/icons/12';
 import { ChevronLeft, ChevronRight } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { isHtmlPreview } from '@clowdy/protocol';
-import { PREVIEW_FRAME_PATH, PREVIEW_FRAME_SANDBOX } from '@clowdy/protocol/previewFrame';
+import { PREVIEW_FRAME_SANDBOX } from '@clowdy/protocol/previewFrame';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { getPreviewFramePath } from '../platform/mobileHooks';
 import { Markdown } from './Markdown';
 import styles from './OptionPreviews.module.css';
 import {
@@ -255,7 +256,7 @@ function LiveMockup({ label, preview, viewport }: { label: string; preview: stri
             style={{ height: height ?? viewport }}
             title={m.desktop_conversation_option_preview({ label })}
             sandbox={PREVIEW_FRAME_SANDBOX}
-            src={PREVIEW_FRAME_PATH}
+            src={getPreviewFramePath()}
             onLoad={event => {
                 // Writing the mockup into the page loads it again.
                 if (sent.current === page) return;

@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { shownRunStatus } from '@clowdy/protocol';
 
+import { getMobilePlatformHooks } from '../../platform/mobileHooks';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { projectGroupIcon } from '../native-activity/nativeActivity';
 import { cachedProjectIconDataUrl, rasterizeProjectIcon } from '../native-activity/projectIconPng';
@@ -142,6 +143,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
             daemonId: sourceDaemonId ?? root.resolveDaemonId({ projectId: event.projectId, chatId }),
         };
         const delivery = notificationPreferences.effectiveDelivery();
+        const { notifyLocal } = getMobilePlatformHooks();
         const islandNotify = window.desktop?.nativeActivity?.notify;
         if (delivery === 'island' && islandNotify) {
             const project = root.projectById(uiProjectId);
@@ -180,6 +182,14 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
             } else {
                 void sendIsland(syncIconDataUrl, question?.autoAnswer);
             }
+        } else if (notifyLocal && !window.desktop?.showNotification) {
+            // The shell knows whether the app is on screen: it answers false when a toast does better.
+            void Promise.resolve()
+                .then(() => notifyLocal(notification))
+                .catch(() => false)
+                .then(shown => {
+                    if (!shown) showNotificationToast(notification, root);
+                });
         } else if (
             delivery === 'toast' ||
             delivery === 'island' ||

@@ -1,5 +1,7 @@
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { writeClipboardText } from '@clowdy/lib/clipboard';
+import { openExternalUrl } from '@clowdy/lib/externalLink';
 import { useEffect, useState } from 'react';
 
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
@@ -70,10 +72,10 @@ async function openPathIn(path: string, kind: OpenPathApp['kind'], app: OpenApp)
 export const openEffects: OpenEffects = {
     openPath: (path, kind, app) => void openPathIn(path, kind, app),
     openUrl: url => {
-        window.open(url, '_blank', 'noopener');
+        openExternalUrl(url, { features: 'noopener' });
     },
     copy: text => {
-        navigator.clipboard.writeText(text).then(
+        writeClipboardText(text).then(
             () => toast.success({ message: m.desktop_connections_path_copied() }),
             () => toast.error({ message: m.desktop_connections_couldn_t_copy_the_path() })
         );

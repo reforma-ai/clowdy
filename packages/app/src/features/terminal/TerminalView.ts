@@ -2,6 +2,8 @@ import { Button } from '@clowdy/components/Button';
 import { Hotkey } from '@clowdy/components/Hotkey';
 import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
+import { writeClipboardText } from '@clowdy/lib/clipboard';
+import { openExternalUrl } from '@clowdy/lib/externalLink';
 import { TERMINAL_SCROLLBACK } from '@clowdy/protocol';
 import { FitAddon } from '@xterm/addon-fit';
 import { Unicode11Addon } from '@xterm/addon-unicode11';
@@ -256,7 +258,7 @@ export class TerminalView implements TerminalViewHandle {
     #openLink(event: MouseEvent, uri: string): void {
         if (this.#options.allowLinks === false) return;
         if (hotkeys.platform === 'darwin' ? event.metaKey : event.ctrlKey)
-            window.open(uri, PREFERRED_BROWSER_TARGET, 'noopener,noreferrer');
+            openExternalUrl(uri, { target: PREFERRED_BROWSER_TARGET });
     }
 
     /** `false` keeps xterm from handling the key. */
@@ -287,7 +289,7 @@ export class TerminalView implements TerminalViewHandle {
             event.preventDefault();
 
             if (xterm.hasSelection()) {
-                void navigator.clipboard.writeText(xterm.getSelection());
+                void writeClipboardText(xterm.getSelection());
                 xterm.clearSelection();
             }
 
