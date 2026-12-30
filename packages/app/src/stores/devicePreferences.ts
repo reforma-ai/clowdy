@@ -24,6 +24,9 @@ import type { CommandInput } from '../daemon/transport';
 import type { DaemonSession } from './DaemonSession';
 import type { RootStore } from './RootStore';
 
+/** The system skill that teaches agents to draw widgets in their answers. */
+export const WIDGETS_SKILL = 'clowdy:chat-widgets';
+
 type Profiles = Partial<AutopilotLevelProfiles>;
 
 /** The choices of the person that daemons act on, by name. */
@@ -35,6 +38,7 @@ export interface DevicePreferenceValues {
     pullRequestAttribution: boolean;
     gitAutoSync: boolean;
     archiveRetention: ArchiveRetention;
+    chatWidgets: boolean;
     releaseChannel: ReleaseChannel;
 }
 type Name = keyof DevicePreferenceValues;
@@ -166,6 +170,15 @@ const PREFERENCES: { [K in Name]: DevicePreference<DevicePreferenceValues[K]> } 
         },
         write: (_root, session, value) => session.gatedTransport.setArchiveRetention(value),
     },
+    chatWidgets: {
+        key: 'clowdy:devices-chat-widgets',
+        unset: true,
+        read: async (_root, session) =>
+            (await session.gatedTransport.getSkills()).entries.find(({ name }) => name === WIDGETS_SKILL)?.enabled,
+        // A device with an older Clowdy has no such skill and refuses.
+        write: (root, session, enabled) =>
+            command(root, session, { type: 'skills.setEnabled', name: WIDGETS_SKILL, enabled }),
+    },
     releaseChannel: {
         key: 'clowdy:devices-release-channel',
         unset: 'stable',
@@ -271,6 +284,25 @@ export class DevicePreferences {
         if (session) this.#took(session, name, choice);
         this.values = { ...this.values, [name]: choice };
         writeStored(browserStorage(), key, choice);
+    }
+
+    /**
+     * Makes a choice that is asked for without a device. The account brings it to every device; without one, the connected devices take it here, and it throws when
+     * none of them does.
+     */
+    async chooseForAll<K extends Name>(root: RootStore, name: K, value: DevicePreferenceValues[K]): Promise<void> {
+        if (!this.isShared) {
+            const sessions = root.ownSessions;
+            const results = await Promise.allSettled(
+                sessions.map(async session => {
+                    await PREFERENCES[name].write(root, session, value);
+                    this.#took(session, name, value);
+                })
+            );
+            const failed = results.find(result => result.status === 'rejected');
+            if (failed && results.every(result => result.status === 'rejected')) throw failed.reason;
+        }
+        this.choose(name, value);
     }
 
     /** A choice the account does not have stays where it was made, or an app that has the account's would undo it on the other devices. */

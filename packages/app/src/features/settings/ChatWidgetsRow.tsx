@@ -1,52 +1,46 @@
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
+import { useState } from 'react';
 
-import { ReadFailed } from './ReadFailed';
-import { useSkills } from './skills/useSkills';
+import { displayError } from '../../shared/i18nDaemon';
+import { useRootStore } from '../../stores';
+import { devicePreferences } from '../../stores/devicePreferences';
 
-import type { Project } from '@clowdy/protocol';
+/**
+ * Whether agents draw widgets, for the whole account. Each device follows it with the switch of the skill that teaches them (`WIDGETS_SKILL`): while that is off,
+ * nothing about widgets is in the agents' instructions. Widgets already in a chat stay as they are.
+ */
+export const ChatWidgetsRow = observer(function ChatWidgetsRow() {
+    const root = useRootStore();
+    const [saving, setSaving] = useState(false);
 
-/** The system skill that teaches agents to draw widgets. While it is off, nothing about widgets is in their instructions. */
-const WIDGETS_SKILL = 'clowdy:chat-widgets';
-const NO_PROJECTS: readonly Project[] = [];
-
-/** The same switch as the skill's own in Settings > Skills, where a person who thinks of the chat looks for it. Widgets already in a chat stay as they are. */
-export function ChatWidgetsRow() {
-    const { scope, pending, reload, toggle } = useSkills(NO_PROJECTS);
-    const skills = scope('');
-    const catalog = skills.status === 'ready' ? skills.catalog : undefined;
-    const skill = catalog?.entries.find(entry => entry.name === WIDGETS_SKILL);
-
-    // A device with an older Clowdy has no such skill.
-    if (catalog && !skill) return null;
+    async function setEnabled(enabled: boolean) {
+        setSaving(true);
+        try {
+            await devicePreferences.chooseForAll(root, 'chatWidgets', enabled);
+        } catch (error) {
+            toast.error({ message: displayError(error) });
+        } finally {
+            setSaving(false);
+        }
+    }
 
     return (
         <SettingsLayout.Row
             searchId="chat.widgets"
             title={m.desktop_settings_chat_widgets()}
-            description={
-                catalog?.systemEnabled === false
-                    ? m.desktop_settings_chat_widgets_skills_off()
-                    : m.desktop_settings_chat_widgets_desc()
-            }
-            footer={
-                skills.status === 'failed' && (
-                    <ReadFailed
-                        message={m.desktop_skills_could_not_be_loaded_error({ error: skills.message })}
-                        onRetry={reload}
-                    />
-                )
-            }
+            description={m.desktop_settings_chat_widgets_desc()}
         >
             <Switch
                 size="sm"
                 aria-label={m.desktop_settings_chat_widgets()}
-                isSelected={Boolean(skill?.enabled && catalog?.systemEnabled)}
-                isDisabled={!catalog?.systemEnabled}
-                isPending={pending.has(WIDGETS_SKILL)}
-                onChange={enabled => void toggle(WIDGETS_SKILL, enabled)}
+                isSelected={devicePreferences.values.chatWidgets ?? true}
+                isPending={saving}
+                onChange={enabled => void setEnabled(enabled)}
             />
         </SettingsLayout.Row>
     );
-}
+});

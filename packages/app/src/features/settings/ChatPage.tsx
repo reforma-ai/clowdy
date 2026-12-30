@@ -163,6 +163,7 @@ export function ChatPage() {
                             onChange={enabled => recapPreference.setEnabled(enabled)}
                         />
                     </SettingsLayout.Row>
+                    <ChatWidgetsRow />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
 
@@ -255,7 +256,7 @@ export function ChatPage() {
     );
 }
 
-/** What the daemon of the chosen device does for its chats: it names them, suggests the next message, lets agents draw widgets and deletes the archived ones. */
+/** What the daemon of the chosen device does for its chats: it names them, suggests the next message and deletes the archived ones. */
 function DeviceChatRows() {
     const root = useRootStore();
     const transport = useTargetTransport();
@@ -291,7 +292,6 @@ function DeviceChatRows() {
                 title={m.desktop_settings_copy_suggest_next_messages()}
                 description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
             />
-            <ChatWidgetsRow />
             <ArchiveRetentionRow />
         </>
     );

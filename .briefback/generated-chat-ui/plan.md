@@ -42,7 +42,7 @@
 
 - [x] Put Onest and `widgetFrame.css` into the frame, and send the tokens that the stylesheet names. Widgets use Contrast and neutral tones, and terracotta is only the focus.
 - [x] The agent decides on a frame. It is not the default (user's decision, 2026-12-30).
-- [x] Settings > Chat has Widgets in answers, the same switch as the `clowdy:chat-widgets` skill. Off, the skill leaves the agent prompt, and widgets already in a chat still render.
+- [x] Settings > Chat has Widgets in answers, on by default and kept by the account (`devicePreferences.ts`). Each device follows it with its switch of the `clowdy:chat-widgets` skill. Off, the skill leaves the agent prompt, and widgets already in a chat still render.
 - [x] Measured the components in light and dark, at desktop width, 390 px and the 125% phone scale. Web, desktop and mobile builds carry the four font files and the stylesheet. Native devices were not run.
 
 ## Integrated verification and delivery
