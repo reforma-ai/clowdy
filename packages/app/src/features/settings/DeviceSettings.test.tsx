@@ -107,7 +107,14 @@ describe('Usage', () => {
             runs: 0,
             worktrees: 0,
         };
-        return { startedAt: Date.now(), days: [{ date: localDate(Date.now()), ...total }], models: [], spaces: [] };
+        return {
+            sourceId: crypto.randomUUID(),
+            startedAt: Date.now(),
+            days: [{ date: localDate(Date.now()), ...total }],
+            months: [],
+            models: [],
+            spaces: [],
+        };
     };
     const tile = (name: string) =>
         [...container.querySelectorAll<HTMLElement>('[role="radio"]')].find(item => item.textContent?.startsWith(name));

@@ -3333,6 +3333,8 @@ export class FixtureTransport implements Transport {
         compactNeedsBytes: 3_214_000_000,
     };
 
+    readonly #usageSourceId = crypto.randomUUID();
+
     /** Forty days of made-up work, the same on every read. Spaces are the fixture's own, plus one that was removed. */
     async getUsage({ days }: UsageQuery): Promise<UsageStatistics> {
         const kept = 40;
@@ -3387,8 +3389,10 @@ export class FixtureTransport implements Transport {
         const { projects } = this.#data;
 
         return {
+            sourceId: this.#usageSourceId,
             startedAt: Date.now() - (kept - 1) * DAY_MS,
             days: counted,
+            months: [],
             models: [
                 model('antigravity', 'gemini-4-hydrogen', 0.29),
                 model('codex', 'gpt-6.2-sol', 0.25),

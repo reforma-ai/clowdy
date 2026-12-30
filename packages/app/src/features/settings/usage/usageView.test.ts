@@ -17,8 +17,10 @@ import type { UsageSpaceEntry } from './usageView';
 const at = (date: string) => new Date(`${date}T12:00:00`).getTime();
 const day = (date: string, messages: number) => ({ date, ...sumUsage([{ messages }]) });
 const journal = (startedAt: string, days: UsageStatistics['days']): UsageStatistics => ({
+    sourceId: startedAt,
     startedAt: at(startedAt),
     days,
+    months: [],
     models: [],
     spaces: [],
 });

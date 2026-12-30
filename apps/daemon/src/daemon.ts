@@ -30,6 +30,7 @@ import { Checkpointer } from './db/checkpointer';
 import { openDatabase } from './db/connection';
 import { readMemberProfile } from './db/memberProfiles';
 import { getPersonalProject, listProjects } from './db/projects';
+import { foldUsage } from './db/usage';
 import { discoverChatPullRequest } from './domain/chatPullRequests';
 import { ensurePersonalProject } from './domain/projects';
 import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
@@ -127,6 +128,7 @@ import type { ServerTuning } from './servers/service';
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
 
 /** What `/v1/health` reports: the bundle's version, or the package's when the daemon runs from its sources. The app compares it with the bundle it runs. */
+const USAGE_FOLD_INTERVAL_MS = 6 * 60 * 60_000;
 const VERSION = typeof __CLOWDY_BUNDLE_VERSION__ === 'string' ? __CLOWDY_BUNDLE_VERSION__ : pkg.version;
 
 export interface Daemon {
@@ -685,6 +687,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let info: DaemonInfo;
         let unsubscribePower: (() => void) | undefined;
         let unsubscribeLinks: (() => void) | undefined;
+        let usageFolding: ReturnType<typeof setInterval> | undefined;
         let stopping: Promise<void> | undefined;
         const worktreeCleanup = new WorktreeCleanup(services, options.worktreeCleanup || undefined);
 
@@ -719,6 +722,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 await archiveRetention.stop();
                 // The same for the event log's: a sweep in progress ends between two chunks.
                 await eventLog.stop();
+                clearInterval(usageFolding);
                 await server?.stop(true);
                 // A clone that is stopped takes away what it made before the process may go.
                 await services.gitClone.stop();
@@ -810,6 +814,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         if (options.ciRuns !== false) ciRuns.start();
         // Not on the start path: the first sweep waits, and each chunk yields to the event loop.
         eventLog.start();
+        foldUsage(store.db);
+        usageFolding = setInterval(() => foldUsage(store.db), USAGE_FOLD_INTERVAL_MS);
+        usageFolding.unref();
         deleteRemovedTrees(store);
         // The machine role: one outgoing connection to each backend this machine is paired with.
         if (machinePlatform()) {

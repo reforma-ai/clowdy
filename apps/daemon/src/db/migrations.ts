@@ -1,5 +1,4 @@
 import { newId } from '../ids';
-import { ACTIVITY_JOURNAL_SCHEMA } from './activity';
 
 import type { Database } from 'bun:sqlite';
 
@@ -1186,7 +1185,29 @@ export const MIGRATIONS: Migration[] = [
     {
         version: 70,
         up(db) {
-            db.run(ACTIVITY_JOURNAL_SCHEMA);
+            db.run(`
+                CREATE TABLE IF NOT EXISTS activity_collection (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    started_at INTEGER NOT NULL
+                );
+                INSERT OR IGNORE INTO activity_collection (id, started_at) VALUES (1, CAST(unixepoch('subsec') * 1000 AS INTEGER));
+                CREATE TABLE IF NOT EXISTS activity_events (
+                    id INTEGER PRIMARY KEY,
+                    at INTEGER NOT NULL,
+                    kind TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    folder_id TEXT,
+                    workspace_id TEXT,
+                    workspace_ready INTEGER,
+                    chat_id TEXT,
+                    run_id TEXT,
+                    task_id TEXT,
+                    owner_backend_id TEXT,
+                    owner_user_id TEXT,
+                    data TEXT NOT NULL CHECK (json_valid(data))
+                );
+                CREATE INDEX IF NOT EXISTS activity_events_at ON activity_events(at);
+            `);
         },
     },
     {
@@ -1455,6 +1476,57 @@ export const MIGRATIONS: Migration[] = [
                 email TEXT NOT NULL,
                 PRIMARY KEY (backend_id, user_id)
             )`);
+        },
+    },
+    {
+        version: 85,
+        up(db) {
+            // The activity journal becomes totals by day (`db/usage.ts`). `source_id` is the random name of this device's totals.
+            db.run(`
+                CREATE TABLE usage_source (
+                    id INTEGER PRIMARY KEY CHECK (id = 1),
+                    source_id TEXT NOT NULL,
+                    started_at INTEGER NOT NULL
+                );
+                INSERT INTO usage_source (id, source_id, started_at)
+                    SELECT 1, lower(hex(randomblob(16))), started_at FROM activity_collection;
+                CREATE TABLE usage_totals (
+                    period TEXT NOT NULL,
+                    project_id TEXT NOT NULL,
+                    engine TEXT NOT NULL,
+                    model TEXT NOT NULL,
+                    input_tokens INTEGER NOT NULL,
+                    cache_input_tokens INTEGER NOT NULL,
+                    cache_read_tokens INTEGER NOT NULL,
+                    output_tokens INTEGER NOT NULL,
+                    cost_usd REAL NOT NULL,
+                    chats INTEGER NOT NULL,
+                    threads INTEGER NOT NULL,
+                    messages INTEGER NOT NULL,
+                    runs INTEGER NOT NULL,
+                    worktrees INTEGER NOT NULL,
+                    PRIMARY KEY (period, project_id, engine, model)
+                ) WITHOUT ROWID;
+                INSERT INTO usage_totals
+                    SELECT strftime('%Y-%m-%d', at / 1000, 'unixepoch', 'localtime'), project_id,
+                        CASE WHEN kind = 'run.usage' THEN COALESCE(json_extract(data, '$.engine'), '') ELSE '' END,
+                        CASE WHEN kind = 'run.usage' THEN COALESCE(json_extract(data, '$.model'), '') ELSE '' END,
+                        COALESCE(SUM(json_extract(data, '$.inputTokens')), 0),
+                        COALESCE(SUM(json_extract(data, '$.cacheInputTokens')), 0),
+                        COALESCE(SUM(json_extract(data, '$.cacheReadTokens')), 0),
+                        COALESCE(SUM(json_extract(data, '$.outputTokens')), 0),
+                        COALESCE(SUM(json_extract(data, '$.costUsd')), 0),
+                        SUM(kind = 'chat.created'),
+                        SUM(kind = 'chat.created' AND json_extract(data, '$.chatKind') IN ('thread', 'workflow')),
+                        SUM(kind = 'chat.message'),
+                        SUM(kind = 'run.created'),
+                        SUM(kind = 'workspace.ready')
+                    FROM activity_events
+                    WHERE kind IN ('chat.created', 'chat.message', 'run.created', 'run.usage', 'workspace.ready')
+                    GROUP BY 1, 2, 3, 4;
+                DROP TABLE activity_events;
+                DROP TABLE activity_collection;
+            `);
         },
     },
 ];
