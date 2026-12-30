@@ -180,4 +180,4 @@ Design system and icons:
 - Run: two Vitest files to confirm the harness (15 tests passed); a Node one-liner to confirm the `en-GB` format. The app was not launched and no screenshots were taken, so hover, selection and gesture behavior are reasoned from code, not observed.
 - Not run: whether TipTap `insertContent(string)` collapses newlines in `RichInput` (inferred); how Streamdown's rendered DOM behaves for `Selection.toString()` with chips and code fences (inferred from component sources).
 - Not read: `apps/daemon` (stream item ids, how `at` is set, what a rewind or fork would need), ACP adapters, Reforma or other reference apps, `spec.md` (the file does not exist at the repo root despite `AGENTS.md` naming it), `src/main` and `src/preload` beyond grep, `AgentList.tsx` internals, hotkeys registry.
-- `.briefback/chat-controls` and `.briefback/threads` research notes were only skimmed for context, not relied on.
+- [the earlier chat controls notes](https://github.com/reforma-ai/clowdy/tree/fc03143dc71fe79c340ac93d1f6fe9e43432e03d/.briefback/chat-controls) and `.briefback/threads` research notes were only skimmed for context, not relied on.

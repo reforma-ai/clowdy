@@ -33,7 +33,7 @@ Add a provider-independent agent memory to Clowdy, modelled on Claude Code's aut
 - Tools and CLI: `apps/daemon/src/runs/{tools,tool-kit,backend-task-tools,task-tools,chat-tools,worker-tools}.ts`, `apps/daemon/src/engine/acp/{bridge,env}.ts`, `apps/daemon/src/cli/{clowdy,args,shim}.ts`, `packages/protocol/src/commands.ts` (`DELEGATION_TOOL_CATEGORIES`).
 - Prompt: `apps/daemon/src/runs/{prompts,driver,messages}.ts`, `apps/daemon/src/engine/acp/{v1,v2,conversation,session}.ts`, `packages/system-skills/`.
 - Desktop and app: `apps/desktop/src/main/backends/{service,localBackend,signIn}.ts`, `packages/app/src/bridge/backends.ts`, `packages/app/src/features/backends/{backendsStore,backendActions,SpaceBackendSection,taskSource,fixtureBackends}.ts(x)`, `packages/app/src/features/settings/{SettingsWindow,SettingsDaemonScope}.tsx`, `packages/app/src/stores/UiStore.ts`, `packages/components/src/MarkdownEditor`.
-- Related plans: `.briefback/canonical-spaces/plan.md`, `.briefback/distributed-backend/{plan.md,research/}`, `.briefback/cloud-postgres/plan.md`.
+- Related plans: [original Space migration plan](https://github.com/reforma-ai/clowdy/blob/fc03143dc71fe79c340ac93d1f6fe9e43432e03d/.briefback/canonical-spaces/plan.md), `.briefback/distributed-backend/{plan.md,research/}`, [Cloud PostgreSQL delivery plan](https://github.com/reforma-ai/clowdy/blob/fc03143dc71fe79c340ac93d1f6fe9e43432e03d/.briefback/cloud-postgres/plan.md).
 
 ## Open questions (they change design or scope)
 

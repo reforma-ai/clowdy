@@ -1,7 +1,7 @@
 # Why the phone still says "Reconnecting to the MacBook"
 
 The phone uses the web app over mobile data; the MacBook is at home on Wi-Fi and runs the dev app. Measured on 2026-12-29, live data read only.
-Earlier work: `../../device-reconnect/` (large histories), `../../reconnect-lag/` (renderer load).
+Earlier work: `../../device-reconnect/` (large histories), [renderer load research](https://github.com/reforma-ai/clowdy/tree/fc03143dc71fe79c340ac93d1f6fe9e43432e03d/.briefback/reconnect-lag).
 
 ## Causes
 

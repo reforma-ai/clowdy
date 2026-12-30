@@ -78,6 +78,8 @@ Keep shared skills in Clowdy and add project-specific skills where you need them
 
 Add MCP servers in Settings globally or for a single Space, or keep a project's server definitions in `.clowdy/.mcp.json` alongside its code. Clowdy passes enabled servers to supported agent sessions and can handle OAuth sign-in for compatible remote HTTP servers. If you're developing an MCP server, keep it in the Space where you test it without editing each provider's configuration.
 
+Organization administrators can [share an MCP server](./docs/shared-mcp-servers.md) with selected members, for one Space or the whole Organization.
+
 You can also ask an agent to add an MCP server from its URL or command. Confirm the registration in chat, complete any required sign-in in Settings → MCPs, then reconnect or start a supported agent session to load the tools.
 
 ### One memory, any agent
@@ -169,7 +171,7 @@ Clowdy records every call and shows workflow activity in chat. If the daemon res
 
 The shared task board makes the task-driven process visible and editable for both you and your agents.
 
-Follow a Kanban board or filtered list, assign work to people, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`.
+Follow a Kanban board or filtered list, assign work to people, set priorities and estimates, and attach files to tasks. Agents claim, update, and complete tasks in independent chats with optional worktrees using `clowdy task`. [Work on a task with an agent](./docs/tasks.md).
 
 The Docs view keeps research, plans and specifications beside the work. Clowdy integrates with Briefback and recognizes Spec Kit, OpenSpec and Kiro documents.
 
