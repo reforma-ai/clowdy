@@ -16,8 +16,11 @@ describe('createProtocolHandler', () => {
     beforeEach(async () => {
         root = await mkdtemp(path.join(tmpdir(), 'clowdy-renderer-'));
         await mkdir(path.join(root, 'assets'));
+        await mkdir(path.join(root, 'opendil'));
         await writeFile(path.join(root, 'index.html'), 'page');
         await writeFile(path.join(root, 'assets/app.js'), 'app');
+        await writeFile(path.join(root, 'opendil/frame.html'), 'frame');
+        await writeFile(path.join(root, 'opendil/frame.js'), 'runtime');
     });
 
     afterEach(async () => {
@@ -40,16 +43,36 @@ describe('createProtocolHandler', () => {
     });
 
     test("serves an installed bundle's file only while it matches the manifest", async () => {
-        const handler = createProtocolHandler(root, { 'index.html': entry('page'), 'assets/app.js': entry('app') });
+        const handler = createProtocolHandler(root, {
+            'index.html': entry('page'),
+            'assets/app.js': entry('app'),
+            'opendil/frame.html': entry('frame'),
+        });
 
         expect(await get(handler, '/assets/app.js')).toEqual({ status: 200, body: 'app' });
         expect(await get(handler, '/projects/1')).toEqual({ status: 200, body: 'page' });
+        expect(await get(handler, '/opendil/frame.html')).toEqual({ status: 200, body: 'frame' });
 
         await writeFile(path.join(root, 'assets/app.js'), 'altered');
         await writeFile(path.join(root, 'assets/extra.js'), 'extra');
+        await writeFile(path.join(root, 'opendil/frame.html'), 'altered');
 
         expect((await get(handler, '/assets/app.js')).status).toBe(404);
         expect((await get(handler, '/assets/extra.js')).status).toBe(404);
+        expect((await get(handler, '/opendil/frame.html')).status).toBe(404);
+    });
+
+    test('opens the OpenDIL frame in an opaque sandbox and limits its policy to the runtime files', async () => {
+        await writeFile(path.join(root, 'opendil/other.html'), 'other');
+        const handler = createProtocolHandler(root);
+        const frame = await handler(new Request(`${APP_ORIGIN}/opendil/frame.html`));
+        const script = await handler(new Request(`${APP_ORIGIN}/opendil/frame.js`));
+        const other = await handler(new Request(`${APP_ORIGIN}/opendil/other.html`));
+
+        expect(frame.headers.get('content-security-policy')).toBe("sandbox allow-scripts; frame-ancestors 'self'");
+        expect(script.headers.get('content-security-policy')).toBeNull();
+        expect(await script.text()).toBe('runtime');
+        expect(other.headers.get('content-security-policy')).toBe(CONTENT_SECURITY_POLICY);
     });
 });
 

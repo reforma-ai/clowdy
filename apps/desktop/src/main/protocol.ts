@@ -1,6 +1,13 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
 import path from 'node:path';
-import { PREVIEW_FRAME_PAGE, PREVIEW_FRAME_PATH, PREVIEW_FRAME_POLICY } from '@clowdy/protocol/previewFrame';
+import {
+    OPENDIL_FRAME_PATH,
+    OPENDIL_FRAME_POLICY,
+    OPENDIL_SCRIPT_PATH,
+    PREVIEW_FRAME_PAGE,
+    PREVIEW_FRAME_PATH,
+    PREVIEW_FRAME_POLICY,
+} from '@clowdy/protocol/previewFrame';
 
 import { type BundleFiles, sha256 } from './bundleManifest';
 import { APP_HOST } from './security';
@@ -21,7 +28,7 @@ export const CONTENT_SECURITY_POLICY = [
     "object-src 'none'",
     "base-uri 'none'",
     "form-action 'self'",
-    // No page of the app is ever framed. The one for mockups has a policy of its own.
+    // No page of the app is ever framed. The mockup and OpenDIL frames have policies of their own.
     "frame-ancestors 'none'",
 ].join('; ');
 
@@ -72,7 +79,14 @@ export function createProtocolHandler(root: string, files: BundleFiles | null = 
 
         const type = CONTENT_TYPES[path.extname(file.path).toLowerCase()] ?? 'application/octet-stream';
 
-        return respond(body, 200, new Headers({ 'content-type': type }));
+        const headers = new Headers({ 'content-type': type });
+        // The frame document provides its own CSP for its bootstrap and QuickJS workers.
+        if (`/${file.name}` === url.pathname) {
+            if (url.pathname === OPENDIL_FRAME_PATH) return respond(body, 200, headers, OPENDIL_FRAME_POLICY);
+            if (url.pathname === OPENDIL_SCRIPT_PATH) return new Response(body, { headers });
+        }
+
+        return respond(body, 200, headers);
     };
 }
 
@@ -117,8 +131,13 @@ async function existingFile(file: string): Promise<string | null> {
     return stats?.isFile() ? file : null;
 }
 
-function respond(body: BodyInit | null, status: number, headers = new Headers()): Response {
-    headers.set('content-security-policy', CONTENT_SECURITY_POLICY);
+function respond(
+    body: BodyInit | null,
+    status: number,
+    headers = new Headers(),
+    policy = CONTENT_SECURITY_POLICY
+): Response {
+    headers.set('content-security-policy', policy);
 
     return new Response(body, { status, headers });
 }

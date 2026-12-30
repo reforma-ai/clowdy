@@ -3,6 +3,7 @@ import { Show } from '@clowdy/components/Show';
 import styles from './AssistantMessage.module.css';
 import { Markdown } from './Markdown';
 import { MessageActions, type MessageActionsConfig } from './MessageActions';
+import { WidgetStreamingContext } from './markdown/widgetContext';
 import { SwipeHint } from './SwipeHint';
 import { useSwipeReply } from './useSwipeReply';
 
@@ -69,12 +70,14 @@ export function AssistantMessage({
             </Show>
             {questionTitle && <h4 className={styles.questionTitle}>{questionTitle}</h4>}
             {text && (
-                <Markdown
-                    text={displayText(text, streaming)}
-                    streaming={streaming}
-                    allowRecap
-                    breakoutTables={breakoutTables}
-                />
+                <WidgetStreamingContext value={streaming ?? false}>
+                    <Markdown
+                        text={displayText(text, streaming)}
+                        streaming={streaming}
+                        allowRecap
+                        breakoutTables={breakoutTables}
+                    />
+                </WidgetStreamingContext>
             )}
             <Show when={actions}>
                 {config => <MessageActions text={text} at={at} align="start" actions={config} />}

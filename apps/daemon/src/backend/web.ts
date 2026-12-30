@@ -1,6 +1,14 @@
 import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
 import { extname, join, relative, sep } from 'node:path';
-import { PREVIEW_FRAME_PAGE, PREVIEW_FRAME_PATH, PREVIEW_FRAME_POLICY } from '@clowdy/protocol/previewFrame';
+import {
+    OPENDIL_FRAME_PATH,
+    OPENDIL_FRAME_POLICY,
+    OPENDIL_RUNTIME_DIRECTORY,
+    OPENDIL_SCRIPT_PATH,
+    PREVIEW_FRAME_PAGE,
+    PREVIEW_FRAME_PATH,
+    PREVIEW_FRAME_POLICY,
+} from '@clowdy/protocol/previewFrame';
 
 /**
  * The backend's web pages (`apps/web`): static files the server package ships in `web/`, read into memory once at start.
@@ -30,7 +38,7 @@ const TYPES: Record<string, string> = {
 const SAFE_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
 /** SPA navigation segments never include dots, keeping dotfiles, traversal, and missing asset extensions out of fallback. */
 const SPA_SEGMENT = /^[A-Za-z0-9][A-Za-z0-9_-]*$/;
-const RESERVED_PREFIXES = new Set(['auth', 'v1', 'assets']);
+const RESERVED_PREFIXES = new Set(['auth', 'v1', 'assets', OPENDIL_RUNTIME_DIRECTORY]);
 const MAX_FILES = 4000;
 const MAX_BYTES = 128 * 1024 * 1024;
 const MAX_SPA_SEGMENTS = 16;
@@ -110,18 +118,22 @@ export function loadBackendWeb(folder: string): BackendWeb | undefined {
             const framed = pathname === PREVIEW_FRAME_PATH;
             const file = framed ? previewFrame : (files.get(pathname) ?? (isSpaRoute(pathname) ? index : undefined));
             if (!file) return undefined;
-            return new Response(method === 'HEAD' ? null : file.body, {
-                headers: {
-                    'content-type': file.type,
-                    'content-length': String(file.body.byteLength),
-                    'cache-control': file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
-                    'content-security-policy': framed ? PREVIEW_FRAME_POLICY : CONTENT_POLICY,
-                    'x-content-type-options': 'nosniff',
-                    'referrer-policy': 'no-referrer',
-                    'cross-origin-opener-policy': 'same-origin',
-                    'cross-origin-resource-policy': 'same-origin',
-                },
+            const openDilScript = pathname === OPENDIL_SCRIPT_PATH;
+            const headers = new Headers({
+                'content-type': file.type,
+                'content-length': String(file.body.byteLength),
+                'cache-control': file.immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+                'x-content-type-options': 'nosniff',
+                'referrer-policy': 'no-referrer',
+                'cross-origin-opener-policy': 'same-origin',
+                // The sandbox gives OpenDIL a unique origin. Its bootstrap loads this classic script.
+                'cross-origin-resource-policy': openDilScript ? 'cross-origin' : 'same-origin',
             });
+            if (!openDilScript) {
+                const policy = framed ? PREVIEW_FRAME_POLICY : CONTENT_POLICY;
+                headers.set('content-security-policy', pathname === OPENDIL_FRAME_PATH ? OPENDIL_FRAME_POLICY : policy);
+            }
+            return new Response(method === 'HEAD' ? null : file.body, { headers });
         },
     };
 }

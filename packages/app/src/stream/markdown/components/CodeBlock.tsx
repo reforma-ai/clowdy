@@ -4,15 +4,23 @@ import { MermaidDiagram } from '@clowdy/components/MermaidDiagram';
 import { Show } from '@clowdy/components/Show';
 import * as m from '@clowdy/i18n/messages';
 import { getLanguageFromPath } from '@clowdy/lib';
+import { lazy, Suspense, useContext } from 'react';
+import { useIsCodeFenceIncomplete } from 'streamdown';
 
 import { ClipboardChip } from '../ClipboardChip';
 import { chipLabelFromPath } from '../chipPath';
 import { parseCodeFenceInfo } from '../codeCitation';
 import { FileChip } from '../FileChip';
 import { sanitizeStreamdownProps } from '../sanitizeStreamdownProps';
+import { WIDGET_LANGUAGE, WidgetStreamingContext } from '../widgetContext';
 
 import type { HTMLAttributes, ReactNode } from 'react';
 import type { ExtraProps } from 'streamdown';
+import type { WidgetBlockProps } from '../WidgetBlock';
+
+const WidgetBlock = lazy(() =>
+    import('../WidgetBlock').catch(() => ({ default: ({ fallback }: WidgetBlockProps) => fallback }))
+);
 
 type StreamdownCodeProps = Omit<ExtraProps, keyof ExtraProps> &
     HTMLAttributes<HTMLElement> & {
@@ -23,6 +31,8 @@ type StreamdownCodeProps = Omit<ExtraProps, keyof ExtraProps> &
 
 /** Fenced code: a block with a language is highlighted as it is; one that names a file (` ```src/a.ts ` or ` ```12:20:src/a.ts `) gets the file's chip over it and its line numbers. */
 export function StreamdownCodeBlock(props: ExtraProps) {
+    const widgetStreaming = useContext(WidgetStreamingContext);
+    const incomplete = useIsCodeFenceIncomplete();
     const { className, children, onScroll: _onScroll, ...rest } = sanitizeStreamdownProps(props) as StreamdownCodeProps;
     const parsed = parseCodeFenceInfo(className);
     // Markdown adds a line feed to fenced code. Keep the snippet's original whitespace for copying.
@@ -41,7 +51,7 @@ export function StreamdownCodeBlock(props: ExtraProps) {
         );
     }
 
-    return (
+    const source = (
         <div data-streamdown="code-block">
             <Show when={file}>
                 {cited => (
@@ -84,6 +94,20 @@ export function StreamdownCodeBlock(props: ExtraProps) {
                     aria-label={m.desktop_conversation_copy_code()}
                 />
             )}
+        </div>
+    );
+
+    if (language !== WIDGET_LANGUAGE || widgetStreaming === null || !code.trim()) return source;
+
+    // While a closing fence is arriving, Markdown briefly treats its backticks or tildes as part of the code.
+    // OpenDIL accepts only source that grows, so hold that last line until Markdown knows where it belongs.
+    const widgetSource = incomplete ? code.replace(/(?:^|\n) {0,3}(?:`+|~+)[ \t]*$/, '') : code;
+
+    return (
+        <div data-streamdown="widget">
+            <Suspense fallback={null}>
+                <WidgetBlock source={widgetSource} streaming={widgetStreaming && incomplete} fallback={source} />
+            </Suspense>
         </div>
     );
 }

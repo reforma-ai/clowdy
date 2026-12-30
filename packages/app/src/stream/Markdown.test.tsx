@@ -28,6 +28,15 @@ const html = (text: string, links: StreamLinks = {}, props: { streaming?: boolea
         </RootStoreProvider>
     );
 
+const reply = (text: string, streaming = false) =>
+    renderToStaticMarkup(
+        <RootStoreProvider value={store}>
+            <StreamLinksContext value={{}}>
+                <AssistantMessage text={text} at={0} streaming={streaming} />
+            </StreamLinksContext>
+        </RootStoreProvider>
+    );
+
 describe('Markdown', () => {
     it('draws numbered items that continue the numbering under a heading line as a list', () => {
         const out = html('**First**\n1. One\n2. Two\n\n**Second**\n3. Three\n4. Four');
@@ -36,16 +45,32 @@ describe('Markdown', () => {
         expect(out).not.toMatch(/Second[^<]*<\/strong>[^<]*3\./);
     });
 
-    describe('agent recaps', () => {
-        const reply = (text: string, streaming = false) =>
-            renderToStaticMarkup(
-                <RootStoreProvider value={store}>
-                    <StreamLinksContext value={{}}>
-                        <AssistantMessage text={text} at={0} streaming={streaming} />
-                    </StreamLinksContext>
-                </RootStoreProvider>
-            );
+    describe('assistant widgets', () => {
+        const widget = '<title>Workspace totals</title>';
 
+        it('opens a widget in a marked fence while the answer streams', () => {
+            const out = reply(`Overview\n\n\`\`\`clowdy-ui\n${widget}`, true);
+
+            expect(out).toMatch(/Overview.*data-streamdown="widget"/s);
+            expect(out).not.toContain(widget);
+        });
+
+        it('keeps a DIL code sample in an assistant answer as source', () => {
+            const out = reply(`\`\`\`dil\n${widget}\n\`\`\``);
+
+            expect(out).toContain('data-streamdown="code-block"');
+            expect(out).not.toContain('data-streamdown="widget"');
+        });
+
+        it('keeps widget fences in user messages as source', () => {
+            const out = html(`\`\`\`clowdy-ui\n${widget}\n\`\`\``, {}, { fromPerson: true });
+
+            expect(out).toContain('data-streamdown="code-block"');
+            expect(out).not.toContain('data-streamdown="widget"');
+        });
+    });
+
+    describe('agent recaps', () => {
         it('renders a trailing prose recap inside a card with clickable Markdown links', () => {
             const out = reply('Setup is complete.\n\n:::recap\nSee the [guide](https://example.com).\n:::');
 

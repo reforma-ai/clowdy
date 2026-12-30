@@ -1,6 +1,6 @@
 import { Card } from '@clowdy/components/Card';
 import { cn } from '@clowdy/lib';
-import { useRef } from 'react';
+import { useContext, useRef } from 'react';
 import { type AnimateOptions, Streamdown } from 'streamdown';
 
 import { recapPreference } from '../features/chats/recapPreference';
@@ -10,6 +10,7 @@ import { TableBreakoutContext } from './markdown/components/Table';
 import { PERSON_REHYPE_PLUGINS, STREAMDOWN_OPTIONS } from './markdown/options';
 import { separateOrderedLists } from './markdown/orderedListBreaks';
 import { extractRecap } from './markdown/recap';
+import { WIDGET_FENCE, WidgetStreamingContext } from './markdown/widgetContext';
 import { useStreamingContainment } from './useStreamingContainment';
 import './markdown/markdown.css';
 
@@ -71,6 +72,10 @@ export function Markdown({
 }
 
 function MarkdownText({ text, streaming, fromPerson = false, breakoutTables = false }: MarkdownProps) {
+    const canRenderWidgets = useContext(WidgetStreamingContext) !== null;
+    // Streamdown uses a different React tree in static mode. Keep a widget mounted, with its local selection, as the answer ends.
+    const keepBlocksMounted = canRenderWidgets && WIDGET_FENCE.test(text);
+
     return (
         <TableBreakoutContext value={breakoutTables}>
             <Streamdown
@@ -80,7 +85,8 @@ function MarkdownText({ text, streaming, fromPerson = false, breakoutTables = fa
                 className="root"
                 rehypePlugins={fromPerson ? PERSON_REHYPE_PLUGINS : STREAMDOWN_OPTIONS.rehypePlugins}
                 disallowedElements={[]}
-                mode={streaming ? 'streaming' : 'static'}
+                mode={streaming || keepBlocksMounted ? 'streaming' : 'static'}
+                parseIncompleteMarkdown={streaming}
                 animated={streaming ? STREAM_FADE : false}
                 isAnimating={streaming}
             >

@@ -60,6 +60,16 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+## OpenDIL widget controls
+
+The OpenDIL frame runtime includes UI primitives adapted from [shadcn/ui](https://github.com/shadcn-ui/ui), copyright shadcn, under the MIT license. [OpenDIL's third-party notices](https://github.com/snackbit/opendil/blob/main/THIRD_PARTY_NOTICES.md) contain the notice reproduced below.
+
+```text
+Permission is granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: the above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
 ## Onest
 
 The interface font is Onest, <https://github.com/googlefonts/onest>, under the SIL Open Font License 1.1. The copyright notice and the license follow.
@@ -196,7 +206,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-555 packages from the production dependencies of the desktop app, the daemon, the backend's web pages and the mobile app, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+647 packages from the production dependencies of the desktop app, the daemon, the backend's web pages and the mobile app, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -264,8 +274,12 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@dnd-kit/react` | 0.5.0 | MIT | Copyright (c) 2021, Claudéric Demers | https://github.com/clauderic/dnd-kit |
 | `@dnd-kit/state` | 0.5.3 | MIT | Copyright (c) 2021, Claudéric Demers | https://github.com/clauderic/dnd-kit |
 | `@floating-ui/core` | 1.8.0 | MIT | Copyright (c) 2021-present Floating UI contributors | https://github.com/floating-ui/floating-ui |
+| `@floating-ui/core` | 1.8.1 | MIT | Copyright (c) 2021-present Floating UI contributors | https://github.com/floating-ui/floating-ui |
 | `@floating-ui/dom` | 1.8.0 | MIT | Copyright (c) 2021-present Floating UI contributors | https://github.com/floating-ui/floating-ui |
+| `@floating-ui/dom` | 1.8.1 | MIT | Copyright (c) 2021-present Floating UI contributors | https://github.com/floating-ui/floating-ui |
+| `@floating-ui/react-dom` | 2.1.10 | MIT | Copyright (c) 2021-present Floating UI contributors | https://github.com/floating-ui/floating-ui |
 | `@floating-ui/utils` | 0.2.12 | MIT | Copyright (c) 2021-present Floating UI contributors | https://github.com/floating-ui/floating-ui |
+| `@floating-ui/utils` | 0.2.13 | MIT | Copyright (c) 2021-present Floating UI contributors | https://github.com/floating-ui/floating-ui |
 | `@hono/node-server` | 2.1.8 | MIT | Copyright (c) 2022 - present, Yusuke Wada and Hono contributors | https://github.com/honojs/node-server |
 | `@iconify/types` | 2.0.0 | MIT | Copyright (c) 2021 - 2022 Vjacheslav Trushkin / Iconify OÜ | https://github.com/iconify/iconify |
 | `@iconify/utils` | 3.1.7 | MIT | Copyright (c) 2021-PRESENT Vjacheslav Trushkin | https://github.com/iconify/iconify |
@@ -274,6 +288,10 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@internationalized/string` | 3.2.10 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum |
 | `@jitl/quickjs-ffi-types` | 0.32.0 | MIT | Copyright (c) Jake Teton-Landis † | https://github.com/justjake/quickjs-emscripten |
 | `@jitl/quickjs-singlefile-cjs-release-sync` | 0.32.0 | MIT | Copyright (c) 2017-2021 Fabrice Bellard<br>Copyright (c) 2017-2021 Charlie Gordon | https://github.com/justjake/quickjs-emscripten |
+| `@jitl/quickjs-wasmfile-debug-asyncify` | 0.32.0 | MIT | Copyright (c) 2017-2021 Fabrice Bellard<br>Copyright (c) 2017-2021 Charlie Gordon | https://github.com/justjake/quickjs-emscripten |
+| `@jitl/quickjs-wasmfile-debug-sync` | 0.32.0 | MIT | Copyright (c) 2017-2021 Fabrice Bellard<br>Copyright (c) 2017-2021 Charlie Gordon | https://github.com/justjake/quickjs-emscripten |
+| `@jitl/quickjs-wasmfile-release-asyncify` | 0.32.0 | MIT | Copyright (c) 2017-2021 Fabrice Bellard<br>Copyright (c) 2017-2021 Charlie Gordon | https://github.com/justjake/quickjs-emscripten |
+| `@jitl/quickjs-wasmfile-release-sync` | 0.32.0 | MIT | Copyright (c) 2017-2021 Fabrice Bellard<br>Copyright (c) 2017-2021 Charlie Gordon | https://github.com/justjake/quickjs-emscripten |
 | `@juggle/resize-observer` | 3.4.0 | Apache-2.0 | Copyright 2019 JUGGLE LTD | https://github.com/juggle/resize-observer |
 | `@lezer/common` | 1.5.5 | MIT | Copyright (C) 2018 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/common |
 | `@lezer/cpp` | 1.1.6 | MIT | Copyright (C) 2020 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/lezer/cpp |
@@ -296,6 +314,63 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@mermaid-js/parser` | 2.0.1 | MIT | Copyright (c) 2023 Yokozuna59 | https://github.com/mermaid-js/mermaid |
 | `@modelcontextprotocol/sdk` | 1.32.2 | MIT | Copyright (c) 2024 Anthropic, PBC | https://github.com/modelcontextprotocol/typescript-sdk |
 | `@preact/signals-core` | 1.14.5 | MIT | Copyright (c) 2022-present Preact Team | https://github.com/preactjs/signals |
+| `@radix-ui/react-accessible-icon` | 1.2.7 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-accordion` | 1.3.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-alert-dialog` | 1.2.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-arrow` | 1.1.23 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-aspect-ratio` | 1.2.6 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-avatar` | 1.3.7 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-checkbox` | 1.4.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-collapsible` | 1.2.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-collection` | 1.2.6 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-compose-refs` | 1.1.7 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-context` | 1.3.2 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-context-menu` | 2.5.3 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-dialog` | 1.3.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-direction` | 1.2.2 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-dismissable-layer` | 1.3.1 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-dropdown-menu` | 2.3.3 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-focus-guards` | 1.2.4 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-focus-scope` | 1.4.1 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-form` | 0.3.7 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-hover-card` | 1.3.3 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-id` | 1.1.9 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-label` | 2.1.23 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-menu` | 2.3.3 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-menubar` | 1.3.3 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-navigation-menu` | 1.4.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-one-time-password-field` | 0.3.1 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-password-toggle-field` | 0.2.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-popover` | 1.5.1 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-popper` | 1.5.3 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-portal` | 1.3.3 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-presence` | 1.1.17 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-primitive` | 2.2.6 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-progress` | 1.2.7 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-radio-group` | 1.5.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-roving-focus` | 1.3.1 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-scroll-area` | 1.4.7 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-select` | 2.5.3 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-separator` | 1.2.6 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-slider` | 1.7.3 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-slot` | 1.5.6 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-switch` | 1.4.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-tabs` | 1.2.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-toast` | 1.3.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-toggle` | 1.2.7 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-toggle-group` | 1.2.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-toolbar` | 1.2.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-tooltip` | 1.5.3 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-use-callback-ref` | 1.1.9 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-use-controllable-state` | 1.3.6 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-use-effect-event` | 0.0.9 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-use-escape-keydown` | 1.1.10 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-use-is-hydrated` | 0.1.5 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-use-layout-effect` | 1.1.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-use-previous` | 1.1.6 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-use-size` | 1.1.10 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/react-visually-hidden` | 1.2.19 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
+| `@radix-ui/utils` | 0.0.8 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
 | `@react-dnd/asap` | 4.0.1 | MIT | Copyright 2009–2014 Contributors. All rights reserved. | https://github.com/react-dnd/react-dnd |
 | `@react-dnd/invariant` | 2.0.0 | MIT | Copyright (c) 2013-present, Facebook, Inc. | https://github.com/react-dnd/invariant |
 | `@react-dnd/shallowequal` | 2.0.0 | MIT | Copyright (c) 2017 Alberto Leal \<mailforalberto@gmail.com\> (github.com/dashed) | https://github.com/react-dnd/shallowequal |
@@ -309,7 +384,10 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@shikijs/themes` | 4.6.0 | MIT | Copyright (c) 2021 Pine Wu<br>Copyright (c) 2023 Anthony Fu \<https://github.com/antfu\> | https://github.com/shikijs/shiki |
 | `@shikijs/types` | 4.6.0 | MIT | Copyright (c) 2021 Pine Wu<br>Copyright (c) 2023 Anthony Fu \<https://github.com/antfu\> | https://github.com/shikijs/shiki |
 | `@shikijs/vscode-textmate` | 10.1.0 | MIT | Copyright (c) Microsoft Corporation | https://github.com/shikijs/vscode-textmate |
+| `@snackbit/opendil` | 0.5.1 | Apache-2.0 | Copyright 2026 OpenDIL contributors | https://github.com/snackbit/opendil |
 | `@swc/helpers` | 0.5.24 | Apache-2.0 | Copyright 2024 SWC contributors. | https://github.com/swc-project/swc |
+| `@tanstack/react-virtual` | 3.15.4 | MIT | Copyright (c) 2021-present Tanner Linsley | https://github.com/TanStack/virtual |
+| `@tanstack/virtual-core` | 3.22.2 | MIT | Copyright (c) 2021-present Tanner Linsley | https://github.com/TanStack/virtual |
 | `@tiptap/core` | 3.32.2 | MIT | Copyright (c) 2025, Tiptap GmbH | https://github.com/ueberdosis/tiptap |
 | `@tiptap/extension-blockquote` | 3.32.2 | MIT | Copyright (c) 2025, Tiptap GmbH | https://github.com/ueberdosis/tiptap |
 | `@tiptap/extension-bold` | 3.32.2 | MIT | Copyright (c) 2025, Tiptap GmbH | https://github.com/ueberdosis/tiptap |
@@ -396,7 +474,11 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@xterm/addon-webgl` | 0.19.0 | MIT | Copyright (c) 2018, The xterm.js authors (https://github.com/xtermjs/xterm.js) | https://github.com/xtermjs/xterm.js/tree/master/addons/addon-webgl |
 | `@xterm/headless` | 6.0.0 | MIT | Copyright (c) the @xterm/headless authors † | https://github.com/xtermjs/xterm.js |
 | `@xterm/xterm` | 6.0.0 | MIT | Copyright (c) 2017-2019, The xterm.js authors (https://github.com/xtermjs/xterm.js)<br>Copyright (c) 2014-2016, SourceLair Private Company (https://www.sourcelair.com)<br>Copyright (c) 2012-2013, Christopher Jeffrey (https://github.com/chjj/) | https://github.com/xtermjs/xterm.js |
+| `@xyflow/react` | 12.12.1 | MIT | Copyright (c) 2019-2025 webkid GmbH | https://github.com/xyflow/xyflow |
+| `@xyflow/system` | 0.0.84 | MIT | Copyright (c) 2019-2025 webkid GmbH | https://github.com/xyflow/xyflow |
 | `accepts` | 2.0.0 | MIT | Copyright (c) 2014 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/jshttp/accepts |
+| `acorn` | 8.19.0 | MIT | Copyright (C) 2012-2022 by various contributors (see AUTHORS) | https://github.com/acornjs/acorn |
+| `acorn-walk` | 8.3.5 | MIT | Copyright (C) 2012-2020 by various contributors (see AUTHORS) | https://github.com/acornjs/acorn |
 | `ajv` | 8.20.0 | MIT | Copyright (c) 2015-2021 Evgeny Poberezkin | https://github.com/ajv-validator/ajv |
 | `ajv-formats` | 3.0.1 | MIT | Copyright (c) 2020 Evgeny Poberezkin | https://github.com/ajv-validator/ajv-formats |
 | `argparse` | 2.0.1 | Python-2.0 | Copyright (c) 1991 - 1995, Stichting Mathematisch Centrum Amsterdam,<br>The Netherlands.  All rights reserved. | https://github.com/nodeca/argparse |
@@ -416,6 +498,8 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `character-reference-invalid` | 2.0.1 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/character-reference-invalid |
 | `chevrotain` | 13.2.0 | Apache-2.0 | Copyright (c) Shahar Soel † | https://github.com/Chevrotain/chevrotain |
 | `chroma-js` | 3.3.0 | (BSD-3-Clause AND Apache-2.0) | Copyright (c) 2011-2025, Gregor Aisch<br>All rights reserved. | https://github.com/gka/chroma.js |
+| `class-variance-authority` | 0.7.1 | Apache-2.0 | Copyright 2022 Joe Bell | https://github.com/joe-bell/cva |
+| `classcat` | 5.0.5 | MIT | Copyright © Jorge Bucaran \<\<https://jorgebucaran.com\>\> | https://github.com/jorgebucaran/classcat |
 | `client-only` | 0.0.1 | MIT | Copyright (c) the client-only authors † | https://reactjs.org/ |
 | `clsx` | 2.1.1 | MIT | Copyright (c) Luke Edwards \<luke.edwards05@gmail.com\> (lukeed.com) | https://github.com/lukeed/clsx |
 | `comma-separated-tokens` | 2.0.3 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/comma-separated-tokens |
@@ -477,6 +561,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `delaunator` | 5.1.0 | ISC | Copyright (c) 2026, Mapbox | https://github.com/mapbox/delaunator |
 | `depd` | 2.0.0 | MIT | Copyright (c) 2014-2018 Douglas Christopher Wilson | https://github.com/dougwilson/nodejs-depd |
 | `dequal` | 2.0.3 | MIT | Copyright (c) Luke Edwards \<luke.edwards05@gmail.com\> (lukeed.com) | https://github.com/lukeed/dequal |
+| `detect-node-es` | 1.1.0 | MIT | Copyright (c) 2017 Ilya Kantor | https://github.com/thekashey/detect-node |
 | `devlop` | 1.1.0 | MIT | Copyright (c) 2023 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/devlop |
 | `dnd-core` | 14.0.1 | MIT | Copyright (c) 2015 Dan Abramov | https://github.com/react-dnd/react-dnd |
 | `dompurify` | 3.5.1 | (MPL-2.0 OR Apache-2.0) | Copyright (c) Dr.-Ing. Mario Heiderich, Cure53 † | https://github.com/cure53/DOMPurify |
@@ -484,6 +569,9 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `ee-first` | 1.1.1 | MIT | Copyright (c) 2014 Jonathan Ong me@jongleberry.com | https://github.com/jonathanong/ee-first |
 | `electron-updater` | 6.8.11 | MIT | Copyright (c) 2015 Loopline Systems | https://github.com/electron-userland/electron-builder |
 | `elkjs` | 0.12.2 | EPL-2.0 OR GPL-3.0-or-later | Copyright (c) Ulf Rüegg † | https://github.com/kieler/elkjs |
+| `embla-carousel` | 8.6.0 | MIT | Copyright (c) David Jerleke † | https://github.com/davidjerleke/embla-carousel |
+| `embla-carousel-react` | 8.6.0 | MIT | Copyright (c) David Jerleke † | https://github.com/davidjerleke/embla-carousel |
+| `embla-carousel-reactive-utils` | 8.6.0 | MIT | Copyright (c) David Jerleke † | https://github.com/davidjerleke/embla-carousel |
 | `encodeurl` | 2.0.3 | MIT | Copyright (c) 2016 Douglas Christopher Wilson | https://github.com/pillarjs/encodeurl |
 | `entities` | 9.0.0 | BSD-2-Clause | Copyright (c) Felix Böhm<br>All rights reserved. | https://github.com/fb55/entities |
 | `es-define-property` | 1.0.1 | MIT | Copyright (c) 2024 Jordan Harband | https://github.com/ljharb/es-define-property |
@@ -509,6 +597,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `fs-extra` | 10.1.0 | MIT | Copyright (c) 2011-2017 JP Richardson | https://github.com/jprichardson/node-fs-extra |
 | `function-bind` | 1.1.2 | MIT | Copyright (c) 2013 Raynos. | https://github.com/Raynos/function-bind |
 | `get-intrinsic` | 1.3.0 | MIT | Copyright (c) 2020 Jordan Harband | https://github.com/ljharb/get-intrinsic |
+| `get-nonce` | 1.0.1 | MIT | Copyright (c) 2020 Anton Korzunov | https://github.com/theKashey/get-nonce |
 | `get-proto` | 1.0.1 | MIT | Copyright (c) 2025 Jordan Harband | https://github.com/ljharb/get-proto |
 | `gopd` | 1.2.0 | MIT | Copyright (c) 2022 Jordan Harband | https://github.com/ljharb/gopd |
 | `graceful-fs` | 4.2.12 | BlueOak-1.0.0 | Copyright (c) the graceful-fs authors † | https://github.com/isaacs/node-graceful-fs |
@@ -525,6 +614,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `hast-util-to-parse5` | 8.0.1 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/hast-util-to-parse5 |
 | `hast-util-whitespace` | 3.0.0 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/hast-util-whitespace |
 | `hastscript` | 9.0.3 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/hastscript |
+| `highlight.js` | 11.11.2 | BSD-3-Clause | Copyright (c) 2006, Ivan Sagalaev.<br>All rights reserved. | https://github.com/highlightjs/highlight.js |
 | `hoist-non-react-statics` | 3.3.2 | BSD-3-Clause | Copyright (c) 2015, Yahoo! Inc. All rights reserved. | https://github.com/mridgway/hoist-non-react-statics |
 | `hono` | 4.13.18 | MIT | Copyright (c) 2021 - present, Yusuke Wada and Hono contributors | https://github.com/honojs/hono |
 | `html-url-attributes` | 3.0.1 | MIT | Copyright (c) Titus Wormer | https://github.com/rehypejs/rehype-minify/tree/main/packages/html-url-attributes |
@@ -563,6 +653,8 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `longest-streak` | 3.1.0 | MIT | Copyright (c) 2015 Titus Wormer \<mailto:tituswormer@gmail.com\> | https://github.com/wooorm/longest-streak |
 | `lottie-react` | 2.4.1 | MIT | Copyright David Gamote and other contributors. | https://github.com/Gamote/lottie-react |
 | `lottie-web` | 5.13.0 | MIT | Copyright (c) 2015 Bodymovin | https://github.com/airbnb/lottie-web |
+| `lowlight` | 3.3.0 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/lowlight |
+| `lucide-react` | 0.468.0 | ISC | Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2022 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2022. | https://github.com/lucide-icons/lucide |
 | `markdown-table` | 3.1.0 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/markdown-table |
 | `marked` | 16.4.2 | MIT | Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)<br>Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/) | https://github.com/markedjs/marked |
 | `marked` | 17.0.6 | MIT | Copyright (c) 2018+, MarkedJS (https://github.com/markedjs/)<br>Copyright (c) 2011-2018, Christopher Jeffrey (https://github.com/chjj/) | https://github.com/markedjs/marked |
@@ -662,7 +754,9 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `prosemirror-view` | 1.42.9 | MIT | Copyright (C) 2015-2017 by Marijn Haverbeke \<marijn@haverbeke.berlin\> and others | https://code.haverbeke.berlin/prosemirror/prosemirror-view |
 | `proxy-addr` | 2.0.8 | MIT | Copyright (c) 2014-2016 Douglas Christopher Wilson | https://github.com/jshttp/proxy-addr |
 | `qs` | 6.17.1 | BSD-3-Clause | Copyright (c) 2014, Nathan LaFreniere and other \[contributors\](https://github.com/ljharb/qs/graphs/contributors)<br>All rights reserved. | https://github.com/ljharb/qs |
+| `quickjs-emscripten` | 0.32.0 | MIT | Copyright (c) Jake Teton-Landis † | https://github.com/justjake/quickjs-emscripten |
 | `quickjs-emscripten-core` | 0.32.0 | MIT | Copyright (c) Jake Teton-Landis † | https://github.com/justjake/quickjs-emscripten |
+| `radix-ui` | 1.10.1 | MIT | Copyright (c) 2022 WorkOS | https://github.com/radix-ui/primitives |
 | `range-parser` | 1.3.0 | MIT | Copyright (c) 2012-2014 TJ Holowaychuk \<tj@vision-media.ca\><br>Copyright (c) 2015-2016 Douglas Christopher Wilson \<doug@somethingdoug.com | https://github.com/jshttp/range-parser |
 | `raw-body` | 3.0.2 | MIT | Copyright (c) 2013-2014 Jonathan Ong \<me@jongleberry.com\><br>Copyright (c) 2014-2022 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/stream-utils/raw-body |
 | `react` | 19.3.1 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | https://github.com/react/react |
@@ -673,11 +767,15 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `react-dnd-html5-backend` | 14.1.0 | MIT | Copyright (c) 2015 Dan Abramov | https://github.com/react-dnd/react-dnd |
 | `react-dom` | 19.3.1 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | https://github.com/react/react |
 | `react-is` | 16.13.1 | MIT | Copyright (c) Facebook, Inc. and its affiliates. | https://github.com/facebook/react |
+| `react-markdown` | 10.1.0 | MIT | Copyright (c) Espen Hovlandsdal | https://github.com/remarkjs/react-markdown |
+| `react-remove-scroll` | 2.7.2 | MIT | Copyright (c) 2017 Anton Korzunov | https://github.com/theKashey/react-remove-scroll |
+| `react-remove-scroll-bar` | 2.3.9 | MIT | Copyright (c) 2025 Anton Korzunov \<thekashey@gmail.com\> | https://github.com/theKashey/react-remove-scroll-bar |
 | `react-resizable-panels` | 4.21.0 | MIT | Copyright (c) 2018 Brian Vaughn | https://github.com/bvaughn/react-resizable-panels |
 | `react-router` | 7.18.7 | MIT | Copyright (c) React Training LLC 2015-2019<br>Copyright (c) Remix Software Inc. 2020-2021<br>Copyright (c) Shopify Inc. 2022-2023 | https://github.com/remix-run/react-router |
 | `react-router-dom` | 7.18.7 | MIT | Copyright (c) React Training LLC 2015-2019<br>Copyright (c) Remix Software Inc. 2020-2021<br>Copyright (c) Shopify Inc. 2022-2023 | https://github.com/remix-run/react-router |
 | `react-shiki` | 0.9.3 | MIT | Copyright (c) 2024 Bassim Shahidy | https://github.com/AVGVSTVS96/react-shiki |
 | `react-stately` | 3.51.0 | Apache-2.0 | Copyright 2019 Adobe | https://github.com/adobe/react-spectrum |
+| `react-style-singleton` | 2.2.3 | MIT | Copyright (c) 2017 Anton Korzunov | https://github.com/theKashey/react-style-singleton |
 | `react-window` | 1.8.11 | MIT | Copyright (c) 2018 Brian Vaughn | https://github.com/bvaughn/react-window |
 | `redux` | 4.2.1 | MIT | Copyright (c) 2015-present Dan Abramov | https://github.com/reduxjs/redux |
 | `redux` | 5.0.1 | MIT | Copyright (c) 2015-present Dan Abramov | https://github.com/reduxjs/redux |
@@ -741,7 +839,9 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `unist-util-visit-parents` | 6.1.0 | MIT | Copyright (c) Titus Wormer \<tituswormer@gmail.com\> | https://github.com/syntax-tree/unist-util-visit-parents |
 | `universalify` | 2.0.1 | MIT | Copyright (c) 2017, Ryan Zimmerman \<opensrc@ryanzim.com\> | https://github.com/RyanZim/universalify |
 | `unpipe` | 1.0.0 | MIT | Copyright (c) 2015 Douglas Christopher Wilson \<doug@somethingdoug.com\> | https://github.com/stream-utils/unpipe |
+| `use-callback-ref` | 1.3.3 | MIT | Copyright (c) 2017 Anton Korzunov | https://github.com/theKashey/use-callback-ref/ |
 | `use-resize-observer` | 9.1.0 | MIT | Copyright 2018 Viktor Hubert \<rpgmorpheus@gmail.com\> | https://github.com/ZeeCoder/use-resize-observer |
+| `use-sidecar` | 1.1.3 | MIT | Copyright (c) 2017 Anton Korzunov | https://github.com/theKashey/use-sidecar |
 | `use-sync-external-store` | 1.7.0 | MIT | Copyright (c) Meta Platforms, Inc. and affiliates. | https://github.com/react/react |
 | `vary` | 1.1.2 | MIT | Copyright (c) 2014-2017 Douglas Christopher Wilson | https://github.com/jshttp/vary |
 | `vfile` | 6.0.3 | MIT | Copyright (c) 2015 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/vfile/vfile |
@@ -754,6 +854,8 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `ws` | 8.23.0 | MIT | Copyright (c) 2011 Einar Otto Stangvik \<einaros@gmail.com\><br>Copyright (c) 2013 Arnout Kazemier and contributors<br>Copyright (c) 2016 Luigi Pinca and contributors | https://github.com/websockets/ws |
 | `zod` | 4.6.7 | MIT | Copyright (c) 2025 Colin McDonnell | https://github.com/colinhacks/zod |
 | `zod-to-json-schema` | 3.25.2 | ISC | Copyright (c) 2020, Stefan Terdell | https://github.com/StefanTerdell/zod-to-json-schema |
+| `zustand` | 4.5.7 | MIT | Copyright (c) 2019 Paul Henschel | https://github.com/pmndrs/zustand |
+| `zustand` | 5.1.1 | MIT | Copyright (c) 2019 Paul Henschel | https://github.com/pmndrs/zustand |
 | `zwitch` | 2.0.4 | MIT | Copyright (c) 2016 Titus Wormer \<tituswormer@gmail.com\> | https://github.com/wooorm/zwitch |
 
 † The license file of the package has no copyright line, or the package ships no license file. The holder named here is its `author` in `package.json`, or its authors when it names none. Without a license file, the text is the standard text of the license the package declares.
@@ -1627,25 +1729,7 @@ Apache License
    limitations under the License.
 ```
 
-### Apache-2.0 (remend, streamdown)
-
-```text
-[The copyright notice of each package is in the table above]
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-```
-
-### Apache-2.0 (@agentclientprotocol/sdk)
+### Apache-2.0 (@agentclientprotocol/sdk, class-variance-authority)
 
 ```text
 Apache License
@@ -1840,6 +1924,24 @@ Apache License
    limitations under the License.
 ```
 
+### Apache-2.0 (remend, streamdown)
+
+```text
+[The copyright notice of each package is in the table above]
+
+Licensed under the Apache License, Version 2.0 (the "License");
+you may not use this file except in compliance with the License.
+You may obtain a copy of the License at
+
+    http://www.apache.org/licenses/LICENSE-2.0
+
+Unless required by applicable law or agreed to in writing, software
+distributed under the License is distributed on an "AS IS" BASIS,
+WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+See the License for the specific language governing permissions and
+limitations under the License.
+```
+
 ### BSD-2-Clause
 
 ```text
@@ -1957,6 +2059,39 @@ LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON
 ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
 (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
 SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+### BSD-3-Clause (highlight.js)
+
+```text
+BSD 3-Clause License
+
+[The copyright notice of each package is in the table above]
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+* Redistributions of source code must retain the above copyright notice, this
+  list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright notice,
+  this list of conditions and the following disclaimer in the documentation
+  and/or other materials provided with the distribution.
+
+* Neither the name of the copyright holder nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
 ```
 
 ### BSD-3-Clause (rw)
@@ -2623,6 +2758,56 @@ OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
 WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 ```
 
+### MIT (@jitl/quickjs-singlefile-cjs-release-sync, @jitl/quickjs-wasmfile-debug-asyncify, @jitl/quickjs-wasmfile-debug-sync, @jitl/quickjs-wasmfile-release-asyncify, @jitl/quickjs-wasmfile-release-sync)
+
+```text
+quickjs-emscripten:
+The MIT License
+
+quickjs-emscripten copyright (c) 2019-2024 Jake Teton-Landis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+quickjs:
+QuickJS Javascript Engine
+
+[The copyright notice of each package is in the table above]
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
+THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.
+```
+
 ### MIT (lodash-es, lodash.escaperegexp, lodash.isequal)
 
 ```text
@@ -2675,7 +2860,7 @@ licenses; we recommend you read them, as their terms may differ from the
 terms above.
 ```
 
-### MIT (@jitl/quickjs-ffi-types, quickjs-emscripten-core)
+### MIT (@jitl/quickjs-ffi-types, quickjs-emscripten, quickjs-emscripten-core)
 
 ```text
 The MIT License
@@ -2917,56 +3102,6 @@ Files located in the node_modules and vendor directories are externally
 maintained libraries used by this software which have their own
 licenses; we recommend you read them, as their terms may differ from the
 terms above.
-```
-
-### MIT (@jitl/quickjs-singlefile-cjs-release-sync)
-
-```text
-quickjs-emscripten:
-The MIT License
-
-quickjs-emscripten copyright (c) 2019-2024 Jake Teton-Landis
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in all
-copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
-AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
-SOFTWARE.
-
-quickjs:
-QuickJS Javascript Engine
-
-[The copyright notice of each package is in the table above]
-
-Permission is hereby granted, free of charge, to any person obtaining a copy
-of this software and associated documentation files (the "Software"), to deal
-in the Software without restriction, including without limitation the rights
-to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
-copies of the Software, and to permit persons to whom the Software is
-furnished to do so, subject to the following conditions:
-
-The above copyright notice and this permission notice shall be included in
-all copies or substantial portions of the Software.
-
-THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
-IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
-FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL
-THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
-LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
-OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
-THE SOFTWARE.
 ```
 
 ### MIT-0
