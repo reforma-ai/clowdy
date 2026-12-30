@@ -161,4 +161,9 @@
         opacity: 1;
         pointer-events: auto;
     }
+
+    .panel[data-expanded] .sizeButton {
+        left: calc(50% + var(--plate-gap) / 2 + var(--spacing-4));
+        translate: 0 -50%;
+    }
 }

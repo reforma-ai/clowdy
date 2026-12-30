@@ -20,17 +20,18 @@ body {
     }
 }
 
-/* Keep overscroll contained while letting standalone pages like sign-in scroll on short screens. */
-html,
-body,
-#root {
+/* Keep root overscroll contained without trapping vertical scroll on standalone pages like sign-in. */
+html {
     width: 100%;
     min-height: 100%;
     overscroll-behavior: none;
 }
+body,
+#root {
+    width: 100%;
+    min-height: 100%;
+}
 body {
     margin: 0;
-    overflow-x: hidden;
-    overflow-y: auto;
     -webkit-tap-highlight-color: transparent;
 }
