@@ -1026,6 +1026,39 @@ describe('the context migration', () => {
 });
 
 describe('chat.compact', () => {
+    test('closes the expired provider session and carries the transcript into the next message', async () => {
+        const { h, claude, project } = await setup(async function* (turn) {
+            yield session(turn);
+            yield context(250_000, 1_000_000);
+            yield { type: 'done', result: 'answer' };
+            if (turn.number === 1) await turn.hold(latch());
+        });
+        const original = claude.start.bind(claude);
+        claude.start = options => Object.assign(original(options), { retainIdle: () => claude.turns.length === 1 });
+        const { chat, runId } = await start(h, project.id);
+        await turnEnded(h, claude, runId, 1);
+        expect(claude.closed).toBe(0);
+
+        const realNow = Date.now.bind(Date);
+        const clock = spyOn(Date, 'now').mockImplementation(() => realNow() + 61 * 60_000);
+        try {
+            expect(h.ok('chat.compact', { chatId: chat.id })).toEqual({ chatId: chat.id, runId });
+            await waitFor(() => claude.closed === 1, 'the idle provider session to close');
+            expect(claude.turns).toHaveLength(1);
+            expect(h.run(runId).context).toBeUndefined();
+            expect(h.run(runId).sessionId).toBeUndefined();
+            expect(storedStream(h, runId).at(-1)).toMatchObject({ kind: 'session-handoff', reason: 'compact' });
+
+            h.ok('chat.send', { chatId: chat.id, text: 'continue from the transcript' });
+            await turnEnded(h, claude, runId, 2);
+            expect(claude.turns[1]?.resumeSessionId).toBeUndefined();
+            expect(claude.turns[1]?.prompt).toContain('clowdy chat read');
+            expect(claude.turns[1]?.prompt).toContain('continue from the transcript');
+        } finally {
+            clock.mockRestore();
+        }
+    });
+
     test("starts a turn of the orchestrator on the agent's own compact command, without a message of the person or a note, and the chat keeps its place", async () => {
         const { h, claude, project } = await setup(async function* (turn) {
             yield session(turn);
@@ -1437,6 +1470,37 @@ describe('chat.compact', () => {
             expect(chatOf(h, chat.id).queue).toEqual([item]);
             release(1);
             await waitFor(() => claude.turns[1]?.prompt === '/compact', 'the compact turn');
+        });
+
+        test('Send now checks cache expiry when dispatching a held compact item', async () => {
+            const { h, claude, chat, runId, release } = await busy();
+            h.ok('chat.compact', { chatId: chat.id });
+            h.ok('chat.send', { chatId: chat.id, text: 'after the held summary', mode: 'queue' });
+            h.ok('run.cancel', { runId });
+            await waitFor(
+                () => h.run(runId).status === 'cancelled' && claude.closed === 1,
+                'the stopped turn to close'
+            );
+
+            const [item] = chatOf(h, chat.id).queue ?? [];
+            const realNow = Date.now.bind(Date);
+            const clock = spyOn(Date, 'now').mockImplementation(() => realNow() + 61 * 60_000);
+            try {
+                expect(h.ok('chat.sendQueued', { chatId: chat.id, itemId: item.id })).toEqual({
+                    chatId: chat.id,
+                    runId,
+                });
+                await waitFor(() => claude.turns.length === 2, 'the queued message in the fresh session');
+                expect(claude.turns[1]?.resumeSessionId).toBeUndefined();
+                expect(claude.turns[1]?.prompt).toContain('after the held summary');
+                expect(storedStream(h, runId)).toContainEqual(
+                    expect.objectContaining({ kind: 'session-handoff', reason: 'compact' })
+                );
+                release(2);
+                await turnEnded(h, claude, runId, 2);
+            } finally {
+                clock.mockRestore();
+            }
         });
 
         test('after a Stop it waits in the held queue: Send now runs it as a compact turn, and so does Compact, which takes the item along', async () => {

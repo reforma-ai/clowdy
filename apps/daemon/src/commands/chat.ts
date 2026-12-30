@@ -26,17 +26,11 @@ import {
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { removeChatWorkspace } from '../domain/workspaceRemoval';
-import {
-    assertChatAvailable,
-    assertManagedWorkspacePath,
-    assertNoPendingChatChange,
-    placeOf,
-    readRepository,
-} from '../domain/workspaces';
+import { assertChatAvailable, assertManagedWorkspacePath, placeOf, readRepository } from '../domain/workspaces';
 import { conflict, invalid, notFound, unavailable } from '../errors';
 import { prepareEdit } from '../runs/edit';
 import { prepareFork } from '../runs/fork';
-import { canHandOff, requireEnabled, sendMessage } from '../runs/messages';
+import { requireEnabled, sendMessage } from '../runs/messages';
 import { boundNote } from '../runs/prompts';
 import { isAtRest } from '../runs/queue';
 import { PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
@@ -320,7 +314,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
      * fresh `session-handoff` when it does not. An orchestrator that works or waits for background work gets it once finished through the chat's queue
      * (`ChatQueue.compact`). Like `chat.setModel` it is not activity, so the chat's `updatedAt` stays.
      */
-    'chat.compact': ({ store, runs, agents, driver, queue }, command) => {
+    'chat.compact': ({ store, runs, agents, queue }, command) => {
         const chat = requireChat(store, command.chatId);
         const run = chat.orchestratorRunId ? runs.require(chat.orchestratorRunId) : undefined;
 
@@ -332,18 +326,8 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
             throw invalid('This chat has no conversation to compact yet');
         }
 
-        const message = agents.compactCommand(run.engine);
-
         requireEnabled(agents, run.engine);
-
-        if (message === undefined && isTerminalRunStatus(run.status)) {
-            assertNoPendingChatChange(store, chat.id);
-            if (!canHandOff(run) || !driver.canHandOffSession(run.id)) {
-                throw conflict('Wait for the current turn to finish or stop it before compacting');
-            }
-        }
-
-        queue.compact(chat, run, message);
+        queue.compact(chat, run);
 
         return { chatId: chat.id, runId: run.id };
     },
