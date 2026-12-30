@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react';
 import { CLOUD_BACKEND_CONNECTION_ID } from '../../../bridge/backends';
 import { isUnknownRequest } from '../../../daemon/transport';
 import { useRootStore } from '../../../stores';
-import { isConnected } from '../../backends/backendsView';
+import { isConnected, membershipOn } from '../../backends/backendsView';
 import { connectedTransport, deviceChoices, deviceFailure, openDevice } from '../../backends/useDevice';
 import { daysOf } from './usageView';
 
@@ -55,6 +55,7 @@ export function useUsage(period: UsagePeriod) {
     /** The devices whose opening is over, and whether it was refused. */
     const [opened, setOpened] = useState<ReadonlyMap<string, { isRefused: boolean }>>(new Map());
     const [attempt, setAttempt] = useState(0);
+    const [cloudAttempt, setCloudAttempt] = useState(0);
     const connectedKey = connected.map(({ daemonId }) => daemonId).join('\n');
     const closedKey = closed.map(({ daemonId }) => daemonId).join('\n');
 
@@ -85,7 +86,10 @@ export function useUsage(period: UsagePeriod) {
         let active = true;
         const answer = (usage?: AccountUsage) => {
             if (!active) return;
-            change(now => ({ ...now, cloud: { account, usage } }));
+            change(now => ({
+                ...now,
+                cloud: { account, usage: usage ?? (now.cloud?.account === account ? now.cloud.usage : undefined) },
+            }));
             if (usage?.sources.length) setPrevious(undefined);
         };
         const { days, timeZone } = queryOf(period);
@@ -98,7 +102,7 @@ export function useUsage(period: UsagePeriod) {
         return () => {
             active = false;
         };
-    }, [root, account, period, attempt]);
+    }, [root, account, period, attempt, cloudAttempt]);
 
     useEffect(() => {
         let active = true;
@@ -140,9 +144,16 @@ export function useUsage(period: UsagePeriod) {
     const cloud = (cloudOf(shown)?.usage?.sources ?? [])
         .filter(({ sourceId }) => !answered.has(sourceId))
         .map((source): CloudUsage => ({ ...source, name: machines?.find(({ id }) => id === source.machineId)?.name }));
-    const inCloud = new Set(cloud.map(({ machineId }) => machineId));
-    const isCovered = ({ connectionId, machineId }: DeviceChoice) =>
-        connectionId === CLOUD_BACKEND_CONNECTION_ID && machineId !== undefined && inCloud.has(machineId);
+    const inCloud = new Set(
+        cloud.map(({ machineId }) => root.deviceIdentityKey(connection?.backendId, machineId) ?? machineId)
+    );
+    /** Whether the cloud's totals of the device are counted. A device can be reached another way than through the cloud. */
+    const isCovered = ({ connectionId, machineId }: DeviceChoice) => {
+        const key = connectionId
+            ? root.deviceIdentityKey(root.backends?.connectionOf(connectionId)?.backendId, machineId)
+            : membershipOn(root.backends?.worker.memberships ?? [], connection?.backendId ?? null)?.machineId;
+        return key !== undefined && inCloud.has(key);
+    };
 
     return {
         /** The period the answers are of. */
@@ -157,8 +168,11 @@ export function useUsage(period: UsagePeriod) {
         sync: cloudOf(shown)?.usage?.sync,
         setSync: async (sync: boolean) => {
             await root.backends!.request(CLOUD_BACKEND_CONNECTION_ID, 'PATCH', '/v1/usage', { sync });
-            if (account) change(now => ({ ...now, cloud: { account, usage: { sync, sources: [] } } }));
+            // The period can be another one by now.
+            if (account) setCurrent(now => now && { ...now, cloud: { account, usage: { sync, sources: [] } } });
             setPrevious(undefined);
+            // A read that was on its way does not know of the choice.
+            setCloudAttempt(count => count + 1);
         },
         /** Call it with the choice of another period: what is on show stays until the next answers. */
         keep: () => {

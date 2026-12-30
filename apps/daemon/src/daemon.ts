@@ -129,8 +129,8 @@ import type { ServerTuning } from './servers/service';
 declare const __CLOWDY_BUNDLE_VERSION__: string | undefined;
 
 /** What `/v1/health` reports: the bundle's version, or the package's when the daemon runs from its sources. The app compares it with the bundle it runs. */
-const USAGE_FOLD_INTERVAL_MS = 6 * 60 * 60_000;
 const VERSION = typeof __CLOWDY_BUNDLE_VERSION__ === 'string' ? __CLOWDY_BUNDLE_VERSION__ : pkg.version;
+const USAGE_FOLD_INTERVAL_MS = 6 * 60 * 60_000;
 
 export interface Daemon {
     info: DaemonInfo;

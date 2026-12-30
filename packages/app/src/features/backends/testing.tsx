@@ -67,7 +67,7 @@ export const machine = (patch: Partial<BackendMachineView> & { id: string; name:
     ...patch,
 });
 
-export type Answer = BackendResponse | ((request: BackendRequest) => BackendResponse);
+export type Answer = BackendResponse | ((request: BackendRequest) => BackendResponse | Promise<BackendResponse>);
 
 export interface MockBackends extends BackendsBridge {
     list: Mock<BackendsBridge['list']>;

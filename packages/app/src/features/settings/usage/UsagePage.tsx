@@ -165,6 +165,7 @@ function CloudSync({ sync, onChange }: { sync: boolean; onChange: (sync: boolean
         setSaving(true);
         try {
             await onChange(true);
+            toast.success({ message: m.desktop_usage_sync_started() });
         } catch (error) {
             toast.error({ title: m.desktop_usage_sync_failed(), message: displayError(error) });
         }
@@ -226,12 +227,17 @@ export const UsagePage = observer(function UsagePage({ headerTarget }: { headerT
             }),
     ].filter(note => note !== false);
 
+    const cloudSync = reading.sync !== undefined && <CloudSync sync={reading.sync} onChange={reading.setSync} />;
+
     const content = () => {
         if (read.length === 0 && reading.cloud.length === 0) {
             return reading.isLoading ? (
                 <PanelLoadingState label={m.desktop_usage_loading()} />
             ) : (
-                <ReadFailed message={notes[0] ?? m.desktop_usage_failed()} onRetry={reading.retry} />
+                <div className={styles.reading}>
+                    <ReadFailed message={notes[0] ?? m.desktop_usage_failed()} onRetry={reading.retry} />
+                    {cloudSync}
+                </div>
             );
         }
 
@@ -297,7 +303,7 @@ export const UsagePage = observer(function UsagePage({ headerTarget }: { headerT
                         return project ? <ProjectIcon project={project} /> : <Folder />;
                     }}
                 />
-                {reading.sync !== undefined && <CloudSync sync={reading.sync} onChange={reading.setSync} />}
+                {cloudSync}
                 <div className={styles.notes}>
                     {[m.desktop_usage_since({ date: fullDate(usage.startedAt) }), ...notes].map(note => (
                         <Text key={note} variant="sm" color="secondary">

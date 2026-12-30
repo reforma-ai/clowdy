@@ -4671,5 +4671,6 @@
     "desktop_usage_sync_stop_title": "Stop keeping usage in Clowdy Cloud?",
     "desktop_usage_sync_stop_message": "What is kept there is deleted for all your devices. Each device keeps its own numbers, but those of removed devices are lost.",
     "desktop_usage_sync_stop": "Stop and delete",
-    "desktop_usage_sync_failed": "Couldn't change the usage sync"
+    "desktop_usage_sync_failed": "Couldn't change the usage sync",
+    "desktop_usage_sync_started": "Your devices will send their usage within an hour"
 }

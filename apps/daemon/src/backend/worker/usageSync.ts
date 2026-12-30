@@ -49,7 +49,11 @@ function recordsOf(parts: readonly UsageRow[], spaces: ReadonlyMap<string, strin
     return [...records]
         .sort(([a], [b]) => (a < b ? -1 : 1))
         .map(([, record]) => {
-            for (const count of USAGE_COUNTS) if (!record[count]) delete record[count];
+            for (const count of USAGE_COUNTS) {
+                // An agent can report a part of a token, which the backend does not take.
+                if (count !== 'costUsd') record[count] = Math.round(record[count] ?? 0);
+                if (!record[count]) delete record[count];
+            }
             return record;
         });
 }
@@ -133,11 +137,17 @@ export class UsageSync {
                 if (bytes > MAX_BODY_BYTES) break;
                 periods.push(waiting.shift()!);
             }
-            const { enabled } = await this.#request<{ enabled: boolean }>(membership, 'PUT', path, {
-                startedAt,
-                periods,
-            });
-            if (!enabled) return;
+            try {
+                const { enabled } = await this.#request<{ enabled: boolean }>(membership, 'PUT', path, {
+                    startedAt,
+                    periods,
+                });
+                if (!enabled) return;
+            } catch (error) {
+                // Periods that are refused must not hold back the later ones.
+                if (!(error instanceof CommandError) || error.code !== 'invalid') throw error;
+                console.warn('[clowdy] Clowdy Cloud refused usage totals:', error.message);
+            }
         }
     }
 

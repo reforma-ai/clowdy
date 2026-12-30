@@ -95,9 +95,17 @@ export interface UsagePeriodRecords {
     records: UsageRecord[];
 }
 
-/** Whether the name of an agent or a model may leave the device. A model can be a file on the disk, whose path is personal. */
+/**
+ * Whether the name of an agent or a model may leave the device. A model can also be a file on the disk, an address on the network or a resource of a cloud account, which
+ * are personal. A name has at most two slashes (`openrouter/anthropic/claude-opus-5.6`) and an `@` only before a version.
+ */
 export const isUsageName = (value: string): boolean =>
-    /^(?!.*(?:\/\/|:\/))[A-Za-z0-9][\w.:@/[\]()+ -]{0,119}$/.test(value);
+    /^[a-z0-9][\w.: @/[\]()+-]{0,119}$/i.test(value) &&
+    !/\/\/|:\d*\/|(?:\/.*){3}|@(?!\d|latest$|default$)/.test(value) &&
+    !/^(?:arn:|localhost\b|(?:users|home|root|var|opt|tmp|mnt|private|volumes|documents|downloads|desktop)\/)/i.test(
+        value
+    ) &&
+    !/\.(?:gguf|ggml|bin|safetensors|pt|pth|onnx|mlx)$/i.test(value);
 
 /** What the backend has of a device. Without `enabled` the account does not keep usage in the cloud, and nothing is to be sent. */
 export interface AccountUsageSource {

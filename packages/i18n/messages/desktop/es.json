@@ -4674,5 +4674,6 @@
     "desktop_usage_sync_stop_title": "¿Dejar de guardar el uso en Clowdy Cloud?",
     "desktop_usage_sync_stop_message": "Lo guardado allí se elimina para todos tus dispositivos. Cada dispositivo conserva sus números, pero los de los dispositivos eliminados se pierden.",
     "desktop_usage_sync_stop": "Detener y eliminar",
-    "desktop_usage_sync_failed": "No se pudo cambiar la sincronización del uso"
+    "desktop_usage_sync_failed": "No se pudo cambiar la sincronización del uso",
+    "desktop_usage_sync_started": "Tus dispositivos enviarán su uso en el plazo de una hora"
 }

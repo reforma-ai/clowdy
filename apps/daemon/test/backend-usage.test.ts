@@ -2,6 +2,7 @@ import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { isUsageName } from '@clowdy/protocol';
 import { SQL } from 'bun';
 
 import { PostgresBackendDatabase } from '../src/backend/database';
@@ -237,6 +238,30 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
     });
 }
 
+test('a model is named only when its name says nothing of a person or a place', () => {
+    for (const name of [
+        'claude-opus-5-6[1m]',
+        'gpt-6.2-sol',
+        'openrouter/anthropic/claude-opus-5.6:beta',
+        'us.anthropic.claude-opus-5-6-v1:0',
+        'claude-opus-5-6@20261001',
+        'hf.co/unsloth/llama:Q4_K_M',
+    ])
+        expect(isUsageName(name), name).toBe(true);
+    for (const name of [
+        '/Users/ada/model',
+        'Users/ada/secret/model',
+        'models/llama.gguf',
+        'C:/Users/ada/model',
+        'file:///ada/model',
+        'localhost:8080/v1',
+        'box.lan:8080/model',
+        'ada@corp.com',
+        'arn:aws:bedrock:us-east-1:123456789012:inference-profile/x',
+    ])
+        expect(isUsageName(name), name).toBe(false);
+});
+
 test('what leaves the device names no local Space and no path', () => {
     const none = {
         inputTokens: 0,
@@ -260,7 +285,7 @@ test('what leaves the device names no local Space and no path', () => {
                 projectId: 'prj_a',
                 engine: 'pi',
                 model: '/Users/ada/models/secret.gguf',
-                inputTokens: 9,
+                inputTokens: 9.4,
             },
         ],
         new Map()

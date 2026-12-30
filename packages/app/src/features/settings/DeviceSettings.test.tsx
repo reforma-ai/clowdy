@@ -180,29 +180,97 @@ describe('Usage', () => {
         expect(tile('Chats')?.textContent).toBe('Chats3');
     });
 
-    it('counts a device that is away from the cloud, and one that answers only once', async () => {
+    describe('from Clowdy Cloud', () => {
+        const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
+        const route = (days: number) => `GET /v1/usage?days=${days}&timeZone=${encodeURIComponent(timeZone)}`;
         const [here, away] = [counted(3), counted(4)];
         const source = (usage: UsageStatistics, machineId: string) => ({ ...usage, machineId, spaces: [] });
-        const { timeZone } = Intl.DateTimeFormat().resolvedOptions();
-        routes![`GET /v1/usage?days=30&timeZone=${encodeURIComponent(timeZone)}`] = ok({
-            sync: true,
-            sources: [source(here, 'm_mac'), source(away, 'm_server'), source(counted(10), 'm_gone')],
+        const sources = [source(here, 'm_mac'), source(away, 'm_server'), source(counted(10), 'm_gone')];
+        let sync: boolean;
+        const answer = () => ok({ sync, sources: sync ? sources : [] });
+        const toggle = async () => press(named<HTMLElement>(container, 'input', 'Keep usage in Clowdy Cloud')!);
+        const isOn = () => named<HTMLInputElement>(container, 'input', 'Keep usage in Clowdy Cloud')!.checked;
+        const stopKeeping = async () => {
+            await toggle();
+            await press([...document.querySelectorAll('button')].find(item => item.textContent === 'Stop and delete')!);
+        };
+
+        beforeEach(() => {
+            sync = true;
+            routes![route(30)] = answer;
+            routes![route(7)] = answer;
+            routes!['PATCH /v1/usage'] = ({ body }) => {
+                sync = (body as { sync: boolean }).sync;
+                return ok({ sync });
+            };
+            vi.spyOn(mac, 'getUsage').mockResolvedValue(here);
+            vi.spyOn(server, 'getUsage').mockRejectedValue(new Error('Broken'));
         });
-        const change = vi.fn(() => ok({ sync: false }));
-        routes!['PATCH /v1/usage'] = change;
-        vi.spyOn(mac, 'getUsage').mockResolvedValue(here);
-        vi.spyOn(server, 'getUsage').mockRejectedValue(new Error('Broken'));
-        await open('usage');
 
-        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats17'));
-        expect(container.textContent).toContain('as of their last sync: Server and a removed device');
-        expect(container.textContent).not.toContain("couldn't be read");
+        it('counts a device that is away, and one that answers only once', async () => {
+            await open('usage');
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats17'));
+            expect(container.textContent).toContain('as of their last sync: Server and a removed device');
+            expect(container.textContent).not.toContain("couldn't be read");
 
-        await press(named<HTMLElement>(container, 'input', 'Keep usage in Clowdy Cloud')!);
-        await press([...document.querySelectorAll('button')].find(item => item.textContent === 'Stop and delete')!);
-        await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
-        expect(change).toHaveBeenCalledWith(expect.objectContaining({ body: { sync: false } }));
-        expect(container.textContent).toContain("couldn't be read: Server");
+            await stopKeeping();
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+            expect(sync).toBe(false);
+            expect(container.textContent).toContain("couldn't be read: Server");
+        });
+
+        it('keeps the numbers of a period chosen while the switch is saved', async () => {
+            sync = false;
+            await open('usage');
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+            let save = () => {};
+            routes!['PATCH /v1/usage'] = () =>
+                new Promise(resolve => {
+                    save = () => {
+                        sync = true;
+                        resolve(ok({ sync }));
+                    };
+                });
+            routes![route(7)] = () => {
+                routes![route(7)] = answer;
+                return new Promise(() => {});
+            };
+            await toggle();
+            await press(tile('7 days')!);
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats3'));
+            await act(async () => save());
+
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats17'));
+            expect(isOn()).toBe(true);
+        });
+
+        it('does not bring back what was deleted when an older read answers late', async () => {
+            await open('usage');
+            await vi.waitFor(() => expect(tile('Chats')?.textContent).toBe('Chats17'));
+            let answerLate = () => {};
+            routes![route(7)] = () => {
+                routes![route(7)] = answer;
+                return new Promise(resolve => (answerLate = () => resolve(ok({ sync: true, sources }))));
+            };
+            server.getUsage = () => new Promise(() => {});
+            mac.getUsage = () => new Promise(() => {});
+            await press(tile('7 days')!);
+            await stopKeeping();
+            mac.getUsage = async () => here;
+            await act(async () => answerLate());
+
+            await vi.waitFor(() => expect(sync).toBe(false));
+            await vi.waitFor(() => expect(container.textContent).toContain('Adding up the usage'));
+            expect(container.textContent).not.toContain('a removed device');
+        });
+
+        it('offers the switch even when nothing could be read', async () => {
+            sync = false;
+            vi.spyOn(mac, 'getUsage').mockRejectedValue(new Error('Broken'));
+            await open('usage');
+            await vi.waitFor(() => expect(container.textContent).toContain('Try again'));
+            expect(isOn()).toBe(false);
+        });
     });
 
     it('offers another try when nothing could be read', async () => {

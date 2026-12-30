@@ -31,6 +31,7 @@ Technical:
 - A device names its totals with a random ID that is not tied to anything. The page uses it to leave out the cloud's copy of a device that answered itself.
 - The cloud keeps one JSON value per account, device ID and period, with a digest. The device asks for the digests and sends the periods that differ, so nothing is remembered about what was sent, and a lost request or a cleared cloud repairs itself. A month replaces its days.
 - The backend checks every field of what it takes and refuses unknown ones, so no text can get in.
+- Known limit: a data folder copied to a second computer keeps the ID of the first, so in the cloud each overwrites the other. Telling them apart would count a device twice after it is paired again.
 - The totals of a device belong to the account that owns the machine. They stay when the machine is removed.
 
 ## Stages
@@ -55,7 +56,7 @@ Technical:
 
 ### Stage 3: The page shows the past year and the devices that are away
 
-**Depends on:** Stage 2. **Tasks:** `CLO-1177`. **Owns:** `packages/app/src/features/settings/usage`, i18n, README, CHANGELOG
+**Depends on:** Stage 2. **Tasks:** `CLO-1177`. **Commits:** `262077a39`, `cd229f691` and the review fixes after them. **Owns:** `packages/app/src/features/settings/usage`, i18n, README, CHANGELOG
 
 - [x] Complete
   - [x] The period of 12 months
