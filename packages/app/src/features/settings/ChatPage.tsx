@@ -24,6 +24,7 @@ import { newChatDefaults } from '../chats/newChatDefaults';
 import { recapPreference } from '../chats/recapPreference';
 import { swipeToReply } from '../chats/swipeReplyPreference';
 import { ArchiveRetentionRow } from './ArchiveRetentionRow';
+import { ChatWidgetsRow } from './ChatWidgetsRow';
 import { InfoPanelSettings } from './InfoPanelSettings';
 import { autopilotLevelOf, NewChatChoices } from './NewChatChoices';
 import { ChatTitlesRow } from './providers/ChatTitlesRow';
@@ -254,7 +255,7 @@ export function ChatPage() {
     );
 }
 
-/** What the daemon of the chosen device does for its chats: it names them, suggests the next message and deletes the archived ones. */
+/** What the daemon of the chosen device does for its chats: it names them, suggests the next message, lets agents draw widgets and deletes the archived ones. */
 function DeviceChatRows() {
     const root = useRootStore();
     const transport = useTargetTransport();
@@ -290,6 +291,7 @@ function DeviceChatRows() {
                 title={m.desktop_settings_copy_suggest_next_messages()}
                 description={m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions()}
             />
+            <ChatWidgetsRow />
             <ArchiveRetentionRow />
         </>
     );

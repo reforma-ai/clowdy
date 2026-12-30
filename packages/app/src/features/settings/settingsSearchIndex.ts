@@ -165,6 +165,13 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         description: m.desktop_settings_copy_let_supported_agents_suggest_your_next_message_in_new_sessions,
     },
     {
+        id: 'chat.widgets',
+        pageId: 'chat',
+        targetId: 'chat.widgets',
+        label: m.desktop_settings_chat_widgets,
+        description: m.desktop_settings_chat_widgets_desc,
+    },
+    {
         id: 'chat.recaps',
         pageId: 'chat',
         targetId: 'chat.recaps',

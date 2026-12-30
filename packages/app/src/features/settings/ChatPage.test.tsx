@@ -154,6 +154,18 @@ describe('ChatPage', () => {
         expect(input.checked).toBe(false);
     });
 
+    it('turns off the skill that teaches agents to draw widgets', async () => {
+        const input = () => container.querySelector<HTMLInputElement>('input[aria-label="Widgets in answers"]')!;
+        const skill = async () =>
+            (await store.transport.getSkills()).entries.find(entry => entry.name === 'clowdy:chat-widgets');
+        await vi.waitFor(() => expect([input().checked, input().disabled]).toEqual([true, false]));
+
+        await act(async () => input().click());
+
+        await vi.waitFor(() => expect(input().checked).toBe(false));
+        expect((await skill())?.enabled).toBe(false);
+    });
+
     it('shows the archive retention of the device among its settings', async () => {
         const archive = () => select('Delete archived chats');
         await vi.waitFor(() => expect(archive().textContent).toContain('After 7 days'));

@@ -36,6 +36,15 @@
 - [x] Add a bundled skill with a tested example and document the feature in `README.md` and `CHANGELOG.md` as awaiting integration.
 - [x] Verify skill discovery and the documented example in the real assistant message renderer.
 
+## Stage 3 – Match the design system and add a switch
+
+**Tasks:** `CLO-1164`, `CLO-1165`, `CLO-1167` (follow-up in the coordinating chat).
+
+- [x] Put Onest and `widgetFrame.css` into the frame, and send the tokens that the stylesheet names. Widgets use Contrast and neutral tones, and terracotta is only the focus.
+- [x] The agent decides on a frame. It is not the default (user's decision, 2026-12-30).
+- [x] Settings > Chat has Widgets in answers, the same switch as the `clowdy:chat-widgets` skill. Off, the skill leaves the agent prompt, and widgets already in a chat still render.
+- [x] Measured the components in light and dark, at desktop width, 390 px and the 125% phone scale. Web, desktop and mobile builds carry the four font files and the stylesheet. Native devices were not run.
+
 ## Integrated verification and delivery
 
 The focused Markdown suite passed 50 tests, desktop and hosted web policy suites passed 5 each, and the skill package suites passed 35. App and scripts type checks and targeted Biome checks passed. The normal agent prompt includes the new skill. Independent review found a renderer remount at stream completion, partial fence delimiters, a disabled fallback callback and a missing third-party notice. These were corrected before delivery.
