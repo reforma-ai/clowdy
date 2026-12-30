@@ -1,17 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { Gallery } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
-import {
-    createContext,
-    type ReactNode,
-    type RefObject,
-    use,
-    useCallback,
-    useEffect,
-    useLayoutEffect,
-    useRef,
-    useState,
-} from 'react';
+import { createContext, type ReactNode, type RefObject, use, useCallback, useEffect, useRef, useState } from 'react';
 
 import { Box } from '../Box';
 import { For } from '../For';
@@ -68,14 +58,10 @@ const imageKey = (image: Pick<LightboxImage, 'id' | 'src'>) => image.id ?? image
 /** Left and up go back, right and down go forward. */
 const STEP_BY_KEY: Record<string, -1 | 1> = { ArrowLeft: -1, ArrowUp: -1, ArrowRight: 1, ArrowDown: 1 };
 
-/** Taller than this (height over width) and an image fills the width and scrolls, so a page preview stays readable. */
-const LONG_IMAGE_RATIO = 1.8;
-const LONG_IMAGE_SCROLL_STEP = 80;
-
 /**
  * Image preview over a frosted backdrop via Clowdy modal overlay (`Dialog` + `reactHost`, portaled to `body`).
  * With a `gallery` it lists thumbnails beside the image and steps between images by click and arrow keys.
- * A very tall image scrolls with the overlay; up and down then scroll it instead of stepping.
+ * Every image is shown whole, however tall it is.
  * On a phone it fills the screen with the image in the middle, and a pull down with a finger closes it.
  */
 export const Lightbox = observer(function Lightbox({
@@ -145,18 +131,8 @@ export const Lightbox = observer(function Lightbox({
         }
     }, [isOpen, currentKey]);
 
-    useLayoutEffect(() => {
-        if (isOpen) {
-            const overlay = viewerRef.current?.closest<HTMLElement>('[data-modal-overlay]');
-
-            if (overlay) {
-                overlay.scrollTop = 0;
-            }
-        }
-    }, [isOpen, currentKey]);
-
     useEffect(() => {
-        if (!isOpen) {
+        if (!isOpen || images.length < 2) {
             return;
         }
 
@@ -167,22 +143,12 @@ export const Lightbox = observer(function Lightbox({
                 return;
             }
 
-            const scroller = event.key === 'ArrowUp' || event.key === 'ArrowDown' ? longImage(viewerRef.current) : null;
-
-            if (!scroller && images.length < 2) {
-                return;
-            }
-
             // Capture phase and stopped: a carousel behind the viewer must not also move.
             event.preventDefault();
             event.stopPropagation();
 
-            if (scroller) {
-                scroller.scrollBy({ top: by * LONG_IMAGE_SCROLL_STEP });
-            } else {
-                // Past either end it wraps.
-                show(imageKey(images[(index + by + images.length) % images.length]!));
-            }
+            // Past either end it wraps.
+            show(imageKey(images[(index + by + images.length) % images.length]!));
         };
 
         document.addEventListener('keydown', onKeyDown, true);
@@ -352,11 +318,6 @@ export function LightboxHost({
     );
 }
 
-/** The overlay scrolls vertically when the selected image is long. */
-function longImage(viewer: HTMLElement | null): HTMLElement | null {
-    return viewer?.querySelector('[data-long]') ? viewer.closest<HTMLElement>('[data-modal-overlay]') : null;
-}
-
 /**
  * Checkerboard stage for one image. Mounted per open and per key, so each starts loading.
  * An image already complete when it mounts (cached) settles at once: React's replayed `load`
@@ -373,10 +334,8 @@ const LightboxStage = observer(function LightboxStage({
 }) {
     const [status, setStatus] = useState<'loading' | 'loaded' | 'error'>('loading');
     const [isSmall, setIsSmall] = useState(false);
-    const [isLong, setIsLong] = useState(false);
     const settle = useCallback((image: HTMLImageElement) => {
         setIsSmall(image.naturalWidth < 320 && image.naturalHeight < 320);
-        setIsLong(image.naturalHeight > image.naturalWidth * LONG_IMAGE_RATIO);
         setStatus('loaded');
     }, []);
     const settleCached = useCallback(
@@ -398,7 +357,6 @@ const LightboxStage = observer(function LightboxStage({
             justify="center"
             data-status={effectiveStatus}
             data-small-image={isSmall || undefined}
-            data-long={isLong || undefined}
         >
             {src && !error && (
                 <img
