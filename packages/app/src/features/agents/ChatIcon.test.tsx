@@ -18,11 +18,15 @@ const run = (background?: BackgroundItem[]): Run => ({
     background,
 });
 
+const COMMAND: BackgroundItem = { id: 'bg', kind: 'command', title: 'bun run test' };
+
 describe('chat activity status', () => {
     it.each([
         [{ status: 'running' as const }, undefined, false, false, 'Working'],
         [{ status: 'waiting_user' as const }, undefined, false, false, 'Waiting for you'],
-        [{ status: 'waiting_background' as const }, undefined, false, false, 'Waiting for background work'],
+        [{ background: [COMMAND] }, undefined, false, false, 'Waiting for background work'],
+        // The work ended and the agent reports it in a turn of its own: the run still says it waits, for nothing.
+        [{ background: undefined }, undefined, false, false, 'Working'],
         [{ status: 'failed' as const }, 'asking' as const, false, false, 'Failed'],
         [{ status: 'blocked' as const }, undefined, false, false, 'Blocked'],
         [{ status: 'queued' as const }, undefined, false, false, 'Queued'],
@@ -77,8 +81,8 @@ describe('chat activity status', () => {
         expect(markup).toContain('<svg');
     });
 
-    it('shows background work even before its details arrive', () => {
-        const markup = renderToStaticMarkup(<ChatStatus run={run()} />);
+    it('shows open background work as a bolt', () => {
+        const markup = renderToStaticMarkup(<ChatStatus run={run([COMMAND])} />);
 
         expect(markup).toContain('aria-label="Waiting for background work"');
         expect(markup).toContain('<svg');
@@ -118,9 +122,7 @@ describe('chat activity status', () => {
         expect(active.indexOf('1/3')).toBeLessThan(active.lastIndexOf('data-tone="success"'));
         expect(active).toContain('aria-label="Updating UI, 1 of 3 done"');
 
-        const background = renderToStaticMarkup(
-            <ChatStatus run={{ ...run(), status: 'waiting_background', workPlan }} showWorkProgress />
-        );
+        const background = renderToStaticMarkup(<ChatStatus run={{ ...run([COMMAND]), workPlan }} showWorkProgress />);
         expect(background).toContain('data-work-progress');
         expect(background).not.toContain('data-live="true"');
         expect(background).not.toContain('data-ring="true"');
@@ -169,12 +171,7 @@ describe('chat activity status', () => {
         expect(draftOnly).toContain('aria-label="Unsent draft"');
 
         const inside = renderToStaticMarkup(
-            <ChatStatus
-                run={{ ...run(), status: 'waiting_background', workPlan }}
-                threads="working"
-                agentsInside={2}
-                showWorkProgress
-            />
+            <ChatStatus run={{ ...run([COMMAND]), workPlan }} threads="working" agentsInside={2} showWorkProgress />
         );
         expect(inside).toContain('data-work-progress');
         expect(inside).toContain('data-ring="true"');

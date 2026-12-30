@@ -13,6 +13,7 @@ import {
     workProgressLabel,
 } from '../../shared';
 import { startedChatProvider } from '../chats/chatProvider';
+import { chatRunStatus } from '../chats/chatRun';
 import { AgentMark } from './AgentMark';
 import { chatDotTone, type ThreadsActivity } from './agentTree';
 import styles from './ChatIcon.module.css';
@@ -84,7 +85,7 @@ export function ChatStatus({
         (threads !== 'asking' || tone !== 'accent' || shownRunStatus(run) === 'waiting_user')
             ? run
             : undefined;
-    const ownStatus = own && shownRunStatus(own);
+    const ownStatus = own && chatRunStatus(own);
     // The chat's own work takes priority; otherwise show the agents working inside it.
     const showAgents = threads === 'working' && tone === 'success' && ownStatus !== 'running';
     const showDraft = draft && tone === 'neutral' && ownStatus === undefined;
