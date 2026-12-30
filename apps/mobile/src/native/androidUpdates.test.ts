@@ -9,11 +9,11 @@ const apk = {
     size: 3,
 };
 
-function sideloaded(response: () => Response, versionCode = 100) {
+function sideloaded(response: () => Response, versionCode = 100, channel: 'stable' | 'nightly' = 'stable') {
     const install = vi.fn<Parameters<typeof createAndroidUpdates>[0]['install']>(async () => ({ status: 'installer' }));
     const fetchRelease = vi.fn<NonNullable<Parameters<typeof createAndroidUpdates>[1]>>(async () => response());
     const updates = createAndroidUpdates(
-        { getInfo: async () => ({ enabled: true, version: '0.1.17', versionCode }), install },
+        { getInfo: async () => ({ enabled: true, version: '0.1.17', versionCode, channel }), install },
         fetchRelease
     );
     return { updates, fetchRelease, install };
@@ -35,6 +35,14 @@ describe('Android update discovery', () => {
             url: 'https://github.com/reforma-ai/clowdy/releases/download/mobile/Clowdy-android.json',
             input: apk,
         });
+    });
+
+    it('reads Nightly metadata from the Nightly release', async () => {
+        const { updates, fetchRelease } = sideloaded(() => Response.json(apk), 100, 'nightly');
+        expect((await updates.check())?.version).toBe(apk.version);
+        expect(String(fetchRelease.mock.lastCall?.[0])).toBe(
+            'https://github.com/reforma-ai/clowdy/releases/download/mobile-nightly/Clowdy-android.json'
+        );
     });
 
     it('follows the release redirect exposed by the Android HTTP bridge', async () => {
@@ -72,7 +80,10 @@ describe('Android update discovery', () => {
     it('does not check GitHub for a build without sideload updates', async () => {
         const fetchRelease = vi.fn();
         const updates = createAndroidUpdates(
-            { getInfo: async () => ({ enabled: false, version: '1.0', versionCode: 1 }), install: vi.fn() },
+            {
+                getInfo: async () => ({ enabled: false, version: '1.0', versionCode: 1, channel: 'stable' }),
+                install: vi.fn(),
+            },
             fetchRelease
         );
         expect({

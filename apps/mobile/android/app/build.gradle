@@ -4,12 +4,22 @@ def androidxAppCompatVersion = rootProject.ext.androidxAppCompatVersion
 def androidxCoordinatorLayoutVersion = rootProject.ext.androidxCoordinatorLayoutVersion
 def coreSplashScreenVersion = rootProject.ext.coreSplashScreenVersion
 def sideloadUpdates = providers.gradleProperty('clowdySideloadUpdates').getOrElse('false').toBoolean()
+def mobileChannel = providers.gradleProperty('clowdyMobileChannel').getOrElse('stable')
+if (!(mobileChannel in ['stable', 'nightly'])) {
+    throw new GradleException('clowdyMobileChannel must be stable or nightly')
+}
+def nightly = mobileChannel == 'nightly'
 
 android {
     namespace = "app.clowdy.mobile"
     compileSdk = rootProject.ext.compileSdkVersion
+    buildFeatures {
+        resValues = true
+    }
     defaultConfig {
-        applicationId "app.clowdy.mobile"
+        applicationId nightly ? 'app.clowdy.mobile.nightly' : 'app.clowdy.mobile'
+        resValue 'string', 'app_name', nightly ? 'Clowdy Nightly' : 'Clowdy'
+        manifestPlaceholders['clowdyUrlScheme'] = nightly ? 'clowdy-nightly' : 'clowdy'
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
         versionCode providers.gradleProperty('clowdyVersionCode').getOrElse('1').toInteger()

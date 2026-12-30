@@ -5,16 +5,22 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 
 import {
-    createPrerelease,
     deleteAsset,
     downloadAsset,
     downloadAssetTo,
     releaseAssetDetails,
     uploadAssets,
 } from '../../desktop/scripts/github';
+import {
+    androidManifest,
+    createMobilePrerelease,
+    mobileReleaseTags,
+    publishedBuildCode,
+    releaseChannel,
+} from './release-channel';
 
-const tag = 'mobile';
-const manifestName = 'Clowdy-android.json';
+import type { MobileReleaseChannel } from './release-channel';
+
 const apkNamePattern = /^Clowdy-\d+\.\d+\.(\d+)-android\.apk$/;
 const retainedApks = 10;
 
@@ -33,7 +39,14 @@ async function writeMetadata(apk: string, output: string, version: string, versi
 }
 
 /** Advance discovery only after the versioned APK is available. Retry from the uploaded bytes if the manifest upload failed. */
-export async function publishAndroidRelease(dir: string, version: string, versionCode: number, target: string) {
+export async function publishAndroidRelease(
+    dir: string,
+    version: string,
+    versionCode: number,
+    target: string,
+    channel: MobileReleaseChannel = 'stable'
+) {
+    const tag = mobileReleaseTags[channel];
     const name = `Clowdy-${version}-android.apk`;
     if (
         !Number.isInteger(versionCode) ||
@@ -48,13 +61,10 @@ export async function publishAndroidRelease(dir: string, version: string, versio
     const assets = (details ?? [])
         .filter(asset => asset.state === 'uploaded' && asset.size > 0)
         .map(asset => asset.name);
-    const previous = assets.includes(manifestName) ? await downloadAsset(tag, manifestName) : undefined;
-    const announcedCode: unknown = previous === undefined ? 0 : JSON.parse(previous).versionCode;
-    if (typeof announcedCode !== 'number' || !Number.isInteger(announcedCode) || announcedCode < 0) {
-        throw new Error('Invalid published Android build number');
-    }
+    const previous = assets.includes(androidManifest) ? await downloadAsset(tag, androidManifest) : undefined;
+    const announcedCode = publishedBuildCode(previous);
     if (announcedCode >= versionCode || assets.some(asset => apkVersionCode(asset) > versionCode)) {
-        console.log(`Skipping Android build ${versionCode}: the mobile channel already has this or a newer build`);
+        console.log(`Skipping Android build ${versionCode}: ${tag} already has this or a newer build`);
         return;
     }
 
@@ -63,19 +73,12 @@ export async function publishAndroidRelease(dir: string, version: string, versio
         const existingApk = assets.includes(name);
         if (existingApk) await downloadAssetTo(tag, name, staging);
         const apk = path.join(existingApk ? staging : dir, name);
-        const metadata = path.join(staging, manifestName);
+        const metadata = path.join(staging, androidManifest);
         await writeMetadata(apk, metadata, version, versionCode);
 
-        if (!details) {
-            await createPrerelease({
-                tag,
-                title: 'Clowdy mobile builds',
-                notes: 'Download the highest-version APK below to install Clowdy for Android. Clowdy checks this release for updates after installation. iPhone and iPad builds are available through TestFlight.',
-                target,
-            });
-        }
+        if (!details) await createMobilePrerelease(channel, target);
         for (const asset of details ?? []) {
-            if ((asset.name === name || asset.name === manifestName) && asset.state === 'starter') {
+            if ((asset.name === name || asset.name === androidManifest) && asset.state === 'starter') {
                 await deleteAsset(tag, asset.name);
             }
         }
@@ -92,16 +95,22 @@ export async function publishAndroidRelease(dir: string, version: string, versio
     for (const asset of oldApks) {
         await deleteAsset(tag, asset).catch(error => console.warn(`Couldn't remove old APK ${asset}:`, error.message));
     }
-    console.log(`Published Clowdy ${version} for Android`);
+    console.log(`Published Clowdy ${version} for Android in ${tag}`);
 }
 
 if (import.meta.main) {
     const [dir, version, versionCode] = process.argv.slice(2);
-    const target = process.env.GITHUB_SHA;
+    const target = process.env.MOBILE_REVISION ?? process.env.GITHUB_SHA;
     if (!dir || !version || !versionCode || !target) {
         throw new Error(
             'Set GITHUB_SHA and run bun apps/mobile/scripts/release-android.ts <apk-directory> <version> <version-code>'
         );
     }
-    await publishAndroidRelease(dir, version, Number(versionCode), target);
+    await publishAndroidRelease(
+        dir,
+        version,
+        Number(versionCode),
+        target,
+        releaseChannel(process.env.CLOWDY_MOBILE_CHANNEL)
+    );
 }

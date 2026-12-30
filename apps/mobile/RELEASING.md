@@ -4,9 +4,17 @@ The [mobile release workflow](../../.github/workflows/release-mobile.yml) runs a
 
 The signed `Clowdy-<version>-android.apk` goes into the [mobile GitHub prerelease](https://github.com/reforma-ai/clowdy/releases/tag/mobile). The iOS job independently uploads the matching iPhone and iPad build to App Store Connect for TestFlight. Neither needs a desktop shell version bump.
 
+## Nightly from next
+
+The same workflow checks `next` each day at 06:00 in `America/Montevideo`. Choose **nightly** when running **Release mobile** manually from `main`. Nightly builds both platforms from the same selected commit. It skips Android if that revision already has an APK and skips iOS if that revision was uploaded to App Store Connect. If Apple rejects a build during processing, choose **Retry the selected Nightly revision if Apple rejected it after upload** on a manual Nightly run. The Nightly patch and Android version code count all commits reachable from `next`, including after a fast-forward through a merge on `main`.
+
+Nightly installs as **Clowdy Nightly** with ID `app.clowdy.mobile.nightly` on both platforms. It can run alongside Stable, with its own app data. The Nightly APK comes from the [mobile-nightly GitHub prerelease](https://github.com/reforma-ai/clowdy/releases/tag/mobile-nightly) and checks that channel for updates. On iOS, use the separate **Clowdy Nightly** TestFlight invitation.
+
+Create a `mobile-nightly-release` GitHub environment and restrict it to workflow runs on `main`. The unprivileged build jobs check out the selected `next` revision. Separate jobs on `main` sign and publish the APK and iOS archive from the build artifacts. Add the signing secrets below to the Nightly environment for the platforms you want to enable. Keep a dedicated long-lived Android Nightly keystore separate from Stable. For iOS, register `app.clowdy.mobile.nightly` and create its own App Store Connect app record and provisioning profile. Set `CLOWDY_ANDROID_NIGHTLY_RELEASE` and `CLOWDY_TESTFLIGHT_NIGHTLY_RELEASE` as repository Actions variables for the respective platforms.
+
 ## Set up GitHub Actions
 
-Create the `mobile-release` environment in **Settings → Environments** and restrict deployments to the `main` branch. Put the signing secrets below in that environment. Set the enable switches as **repository** Actions variables after their platform is configured. An unset switch skips its platform.
+For Stable, create the `mobile-release` environment in **Settings → Environments** and restrict deployments to the `main` branch. Put the signing secrets below in that environment. Set the enable switches as **repository** Actions variables after their platform is configured. An unset switch skips its platform.
 
 ### Android
 

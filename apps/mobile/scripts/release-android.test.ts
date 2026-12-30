@@ -54,6 +54,17 @@ it('publishes the APK before advertising it on the mobile release', async () => 
     ]);
 });
 
+it('publishes the Nightly APK and its metadata to the separate Nightly release', async () => {
+    await writeFile(path.join(dir, apkName), 'abc');
+
+    await publishAndroidRelease(dir, '0.1.47', 47, 'tested-next-commit', 'nightly');
+
+    expect(uploads).toEqual([
+        { tag: 'mobile-nightly', name: apkName, contents: 'abc', replace: false },
+        { tag: 'mobile-nightly', name: manifest, contents: metadata, replace: true },
+    ]);
+});
+
 it('does not republish a version older than the Android update already announced', async () => {
     github.releaseAssetDetails.mockResolvedValue([uploaded(manifest), uploaded('Clowdy-0.1.48-android.apk')]);
     github.downloadAsset.mockResolvedValue(JSON.stringify({ versionCode: 48 }));

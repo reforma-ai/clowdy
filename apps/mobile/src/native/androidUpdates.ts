@@ -12,20 +12,22 @@ interface AndroidRelease {
     size: number;
 }
 
+type AndroidReleaseChannel = 'stable' | 'nightly';
+
 interface AndroidUpdatesPlugin {
-    getInfo(): Promise<{ enabled: boolean; version: string; versionCode: number }>;
+    getInfo(): Promise<{ enabled: boolean; version: string; versionCode: number; channel: AndroidReleaseChannel }>;
     install(release: AndroidRelease): Promise<{ status: 'installer' | 'permission' }>;
 }
 
-const releaseMetadataUrl = `${GITHUB_URL}/releases/download/mobile/Clowdy-android.json`;
 const releaseOrigins = new Set([
     'https://github.com',
     'https://release-assets.githubusercontent.com',
     'https://objects.githubusercontent.com',
 ]);
 
-async function readRelease(fetchRelease: typeof nativeFetch): Promise<Response> {
-    let url = new URL(releaseMetadataUrl);
+async function readRelease(fetchRelease: typeof nativeFetch, channel: AndroidReleaseChannel): Promise<Response> {
+    const releaseTag = channel === 'nightly' ? 'mobile-nightly' : 'mobile';
+    let url = new URL(`${GITHUB_URL}/releases/download/${releaseTag}/Clowdy-android.json`);
     const signal = AbortSignal.timeout(20_000);
     // The Android HTTP bridge exposes redirects so authenticated backend calls can refuse them.
     for (let redirects = 0; redirects <= 3; redirects++) {
@@ -75,7 +77,7 @@ export function createAndroidUpdates(plugin: AndroidUpdatesPlugin, fetchRelease 
         const info = await plugin.getInfo();
         if (!info.enabled) return null;
 
-        const response = await readRelease(fetchRelease);
+        const response = await readRelease(fetchRelease, info.channel);
         // There is no metadata until the first Android release publishes.
         if (response.status === 404) return null;
         if (!response.ok) throw new Error(`Couldn't check for an Android update (${response.status})`);

@@ -36,9 +36,9 @@ class ClowdyUpdatesPlugin : Plugin() {
         .build()
     private val activeDownload = AtomicReference<Call?>()
 
-    private data class Update(val version: String, val versionCode: Int, val sha256: String, val size: Long) {
-        val url = "https://github.com/reforma-ai/clowdy/releases/download/mobile/Clowdy-$version-android.apk"
-    }
+    private val isNightly: Boolean get() = context.packageName == "app.clowdy.mobile.nightly"
+
+    private data class Update(val version: String, val versionCode: Int, val sha256: String, val size: Long)
 
     @PluginMethod
     fun getInfo(call: PluginCall) {
@@ -48,6 +48,7 @@ class ClowdyUpdatesPlugin : Plugin() {
                 put("enabled", installed.updatesEnabled())
                 put("version", installed.versionName)
                 put("versionCode", installed.buildNumber())
+                put("channel", if (isNightly) "nightly" else "stable")
             })
         } catch (error: Exception) {
             call.reject(error.message ?: "Could not read the installed app version")
@@ -71,7 +72,9 @@ class ClowdyUpdatesPlugin : Plugin() {
                 }
                 return
             }
-            val download = client.newCall(Request.Builder().url(update.url).build())
+            val releaseTag = if (isNightly) "mobile-nightly" else "mobile"
+            val apkUrl = "https://github.com/reforma-ai/clowdy/releases/download/$releaseTag/Clowdy-${update.version}-android.apk"
+            val download = client.newCall(Request.Builder().url(apkUrl).build())
             check(activeDownload.compareAndSet(null, download)) { "An update is already downloading" }
             download.enqueue(object : Callback {
                 override fun onFailure(call: Call, e: IOException) {
