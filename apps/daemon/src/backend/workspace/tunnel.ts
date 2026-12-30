@@ -10,6 +10,7 @@ import {
 } from '@clowdy/protocol';
 
 import { type TunnelHost, type TunnelPeer, verifyWorkerPeer } from './authorization';
+import { DeviceReturns } from './deviceReturns';
 import { SpaceEnsureCoordinator, type SpaceEnsureInput } from './ensure';
 import { BackendExecutionGrantManager, type ExecutionGrantManagerOptions } from './executionGrants';
 import { TunnelRequestProxy } from './requestProxy';
@@ -58,6 +59,7 @@ export class BackendDaemonTunnel {
     private messages = new WeakMap<TunnelPeer, PeerInbox>();
     private grantRpcs = new WeakMap<TunnelPeer, number>();
     private stopped = false;
+    private readonly returns = new DeviceReturns();
     private readonly clientIdSecret = randomBytes(32);
     private readonly host: TunnelHost;
     private readonly requestProxy: TunnelRequestProxy;
@@ -73,6 +75,7 @@ export class BackendDaemonTunnel {
             store: this.store,
             isStopped: () => this.stopped,
             getPeer: machineId => this.peers.get(machineId),
+            awaitReturn: (machineId, userId, signal) => this.returns.wait(machineId, userId, signal),
             send: (peer, message) => this.send(peer, message),
             opaqueClientId: (machineId, userId, identity) =>
                 `cli_${createHmac('sha256', this.clientIdSecret)
@@ -175,6 +178,7 @@ export class BackendDaemonTunnel {
             peer.data.workspaceRevision = workspaceContractRevision(m.workspaceRevision);
             peer.data.executionGrantVersion = negotiateExecutionGrantVersion(m.executionGrantVersion);
             peer.data.ready = true;
+            this.returns.settle(peer.data.machineId);
             return;
         }
         if (!isRequestId(m?.id)) throw new Error();
@@ -231,7 +235,10 @@ export class BackendDaemonTunnel {
         const inbox = this.messages.get(peer);
         if (inbox) inbox.frames.length = 0;
         this.messages.delete(peer);
-        if (this.peers.get(peer.data.machineId) === peer) this.peers.delete(peer.data.machineId);
+        if (this.peers.get(peer.data.machineId) === peer) {
+            this.peers.delete(peer.data.machineId);
+            if (peer.data.ready && !this.stopped) this.returns.left(peer.data.machineId);
+        }
         this.requestProxy.closePeer(peer);
         this.spaceEnsurer.closePeer(peer);
         this.executionGrants.closePeer(peer);
@@ -304,6 +311,8 @@ export class BackendDaemonTunnel {
                 if (this.peers.get(machineId) !== peer) continue;
                 peer.close(4001);
                 this.close(peer);
+                // Refused, not lost: it does not come back with this credential.
+                this.returns.settle(machineId);
             }
         }
         await this.requestProxy.sweep(now);
@@ -314,6 +323,7 @@ export class BackendDaemonTunnel {
     stop(): void {
         this.stopped = true;
         clearInterval(this.timer);
+        this.returns.stop();
         this.requestProxy.stop();
         this.spaceEnsurer.stop();
         this.executionGrants.stop();

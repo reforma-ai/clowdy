@@ -43,6 +43,7 @@ import { WorkerHub, type WorkerSocketData } from './http/workerHub';
 import { BackendIdempotency } from './idempotency';
 import { BackendInvitations } from './invitations';
 import { BackendMachines } from './machines';
+import { BackendMcpService } from './mcp';
 import { BackendMemory } from './memory';
 import { BackendProfiles } from './profiles';
 import { BackendPublicAccounts } from './publicAccounts';
@@ -105,12 +106,11 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
 
     const auth = new BackendAuth(store);
     const publicAccounts = publicAuth && new BackendPublicAccounts(auth, publicAuth.config, publicAuth.mailer);
-    const browserAuth = new BackendAuthHttp(
-        auth,
-        undefined,
-        publicAccounts,
-        publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social)
-    );
+    const social = publicAuth?.config.social && new BackendSocialAuth(auth, publicAuth.config, publicAuth.social);
+    const browserAuth = new BackendAuthHttp(auth, undefined, publicAccounts, social, async machineIds => {
+        for (const id of machineIds) hub.disconnect(id);
+        await tunnel.sweep();
+    });
     const github = new BackendGitHub(store);
     const idempotency = new BackendIdempotency();
     const invitations = new BackendInvitations(store);
@@ -121,6 +121,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const retention = new BackendTaskRetention(store, tasks);
     const settings = new BackendSettingsService(store);
     const memory = new BackendMemory(store, machines);
+    const mcp = new BackendMcpService(store, machines);
     const tunnel = new BackendDaemonTunnel(store, machines);
     const accountLimits = new BackendAccountLimits(requestLimits);
     const hub = new WorkerHub(store, machines, tasks, accountLimits);
@@ -144,6 +145,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         accountLimits,
         publicAccounts,
         publicAuth,
+        social,
         github,
         githubIssuer,
         idempotency,
@@ -154,6 +156,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         retention,
         settings,
         memory,
+        mcp,
         tunnel,
         hub,
         withEnsureLock,
@@ -379,12 +382,13 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         );
                     if (request.method === 'POST' && url.pathname === '/v1/session/revoke') {
                         if (suppliedOrigin !== null) throw new BackendError('forbidden');
-                        await store.db.write(async tx => {
+                        const revokedMachines = await store.db.write(async tx => {
                             const current = await store.authenticate(tx, token);
                             if (current.kind !== 'client') throw new BackendError('forbidden');
-                            await auth.revokeToken(tx, current.userId, token);
+                            return auth.revokeToken(tx, current.userId, token);
                         });
-                        tunnel.sweep();
+                        for (const id of revokedMachines) hub.disconnect(id);
+                        await tunnel.sweep();
                         return Response.json({ ok: true });
                     }
                     const setup = /^\/v1\/users\/([^/]+)\/setup$/.exec(url.pathname);

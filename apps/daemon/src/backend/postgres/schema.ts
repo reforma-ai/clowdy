@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import { CLIENT_CODE_REVISION_SCHEMA, CLIENT_NUMBER_MATCH_SCHEMA, CLIENT_TRUST_SCHEMA } from '../clientTrustSchema';
 import { TABLES } from './sqliteSchema';
 
@@ -18,6 +20,23 @@ const POSTGRES_CLIENT_TRUST_SCHEMA = CLIENT_TRUST_SCHEMA.replace(/\bINTEGER\b/g,
     .replaceAll("json_extract(c.principal,'$.kind')", "(c.principal::jsonb->>'kind')")
     .replaceAll("json_extract(c.principal,'$.machineId')", "(c.principal::jsonb->>'machineId')");
 const POSTGRES_CLIENT_NUMBER_MATCH_SCHEMA = CLIENT_NUMBER_MATCH_SCHEMA.replace(/\bINTEGER\b/g, 'BIGINT');
+
+const POSTGRES_DESKTOP_SESSION_SCHEMA = `
+ALTER TABLE "session_metadata" ADD COLUMN IF NOT EXISTS "platform" TEXT COLLATE "C";
+ALTER TABLE "session_metadata" ADD COLUMN IF NOT EXISTS "machineId" TEXT COLLATE "C";
+CREATE INDEX IF NOT EXISTS "session_metadata_machine" ON "session_metadata"("machineId");
+ALTER TABLE "desktop_authorizations" ADD COLUMN IF NOT EXISTS "deviceName" TEXT COLLATE "C";
+ALTER TABLE "desktop_authorizations" ADD COLUMN IF NOT EXISTS "platform" TEXT COLLATE "C";
+ALTER TABLE "pairings" ADD COLUMN IF NOT EXISTS "linkCredentialId" TEXT COLLATE "C";
+`;
+
+const POSTGRES_ORGANIZATION_ICON_SCHEMA = `
+CREATE TABLE "organization_icons" (
+    "teamId" TEXT COLLATE "C" PRIMARY KEY REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "icon" TEXT COLLATE "C" NOT NULL,
+    "updatedAt" BIGINT NOT NULL
+);
+`;
 
 const POSTGRES_IDEMPOTENCY_SCHEMA = `
 CREATE TABLE IF NOT EXISTS "idempotency_keys" (
@@ -56,6 +75,105 @@ CREATE TABLE IF NOT EXISTS "space_folder_addresses" (
     "replacedAt" BIGINT NOT NULL,
     PRIMARY KEY ("folderId", "gitUrl")
 );
+`;
+
+const POSTGRES_ORGANIZATION_RESOURCE_ACCESS_SCHEMA = `
+CREATE TABLE IF NOT EXISTS "organization_resource_access" (
+    "teamId" TEXT COLLATE "C" NOT NULL REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "resourceType" TEXT COLLATE "C" NOT NULL CHECK("resourceType" IN ('machine','mcp')),
+    "resourceId" TEXT COLLATE "C" NOT NULL,
+    "mode" TEXT COLLATE "C" NOT NULL CHECK("mode" IN ('owner','admins','all','selected')),
+    "updatedAt" BIGINT NOT NULL,
+    PRIMARY KEY("teamId", "resourceType", "resourceId")
+);
+CREATE INDEX IF NOT EXISTS "organization_resource_access_resource" ON "organization_resource_access"("resourceType", "resourceId");
+CREATE TABLE IF NOT EXISTS "organization_resource_members" (
+    "teamId" TEXT COLLATE "C" NOT NULL,
+    "resourceType" TEXT COLLATE "C" NOT NULL CHECK("resourceType" IN ('machine','mcp')),
+    "resourceId" TEXT COLLATE "C" NOT NULL,
+    "userId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    PRIMARY KEY("teamId", "resourceType", "resourceId", "userId"),
+    FOREIGN KEY("teamId", "resourceType", "resourceId") REFERENCES "organization_resource_access"("teamId", "resourceType", "resourceId") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE
+);
+CREATE INDEX IF NOT EXISTS "organization_resource_members_user" ON "organization_resource_members"("teamId", "userId");
+CREATE TABLE IF NOT EXISTS "organization_resource_epochs" (
+    "teamId" TEXT COLLATE "C" NOT NULL,
+    "resourceType" TEXT COLLATE "C" NOT NULL CHECK("resourceType" IN ('machine','mcp')),
+    "resourceId" TEXT COLLATE "C" NOT NULL,
+    "epoch" BIGINT NOT NULL,
+    PRIMARY KEY("teamId", "resourceType", "resourceId")
+);
+`;
+
+const POSTGRES_UPGRADE_RESOURCE_ACCESS_TO_V45 = `
+DO $$
+DECLARE
+    rec RECORD;
+BEGIN
+    FOR rec IN
+        SELECT conrelid::regclass AS tbl, conname
+        FROM pg_constraint
+        WHERE contype = 'c'
+          AND conrelid IN (
+              'public.organization_resource_access'::regclass,
+              'public.organization_resource_members'::regclass,
+              'public.organization_resource_epochs'::regclass
+          )
+          AND pg_get_constraintdef(oid) LIKE '%resourceType%'
+    LOOP
+        EXECUTE format('ALTER TABLE %s DROP CONSTRAINT %I', rec.tbl, rec.conname);
+    END LOOP;
+END $$;
+ALTER TABLE "organization_resource_access" ADD CONSTRAINT "organization_resource_access_resourceType_check" CHECK("resourceType" IN ('machine','mcp'));
+ALTER TABLE "organization_resource_members" ADD CONSTRAINT "organization_resource_members_resourceType_check" CHECK("resourceType" IN ('machine','mcp'));
+ALTER TABLE "organization_resource_epochs" ADD CONSTRAINT "organization_resource_epochs_resourceType_check" CHECK("resourceType" IN ('machine','mcp'));
+`;
+
+const POSTGRES_MCP_SCHEMA = `
+CREATE TABLE IF NOT EXISTS "organization_mcp_servers" (
+    "id" TEXT COLLATE "C" PRIMARY KEY,
+    "teamId" TEXT COLLATE "C" NOT NULL REFERENCES "teams"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "spaceId" TEXT COLLATE "C" REFERENCES "spaces"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "scopeKey" TEXT COLLATE "C" NOT NULL,
+    "name" TEXT COLLATE "C" NOT NULL,
+    "nameLower" TEXT COLLATE "C" NOT NULL,
+    "transport" TEXT COLLATE "C" NOT NULL CHECK("transport" IN ('stdio','http')),
+    "enabled" BIGINT NOT NULL DEFAULT 1 CHECK("enabled" IN (0, 1)),
+    "command" TEXT COLLATE "C",
+    "args" TEXT COLLATE "C",
+    "envEncrypted" TEXT COLLATE "C",
+    "envKeys" TEXT COLLATE "C",
+    "url" TEXT COLLATE "C",
+    "headersEncrypted" TEXT COLLATE "C",
+    "headerNames" TEXT COLLATE "C",
+    "hasBearerToken" BIGINT NOT NULL DEFAULT 0 CHECK("hasBearerToken" IN (0, 1)),
+    "createdByUserId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "createdAt" BIGINT NOT NULL,
+    "updatedAt" BIGINT NOT NULL,
+    CHECK(("spaceId" IS NULL AND "scopeKey" = '') OR ("spaceId" IS NOT NULL AND "scopeKey" = "spaceId")),
+    UNIQUE("teamId", "scopeKey", "nameLower")
+);
+CREATE INDEX IF NOT EXISTS "organization_mcp_servers_team" ON "organization_mcp_servers"("teamId");
+CREATE INDEX IF NOT EXISTS "organization_mcp_servers_space" ON "organization_mcp_servers"("spaceId");
+CREATE TABLE IF NOT EXISTS "user_mcp_preferences" (
+    "userId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "serverId" TEXT COLLATE "C" NOT NULL REFERENCES "organization_mcp_servers"("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,
+    "enabled" BIGINT NOT NULL DEFAULT 1 CHECK("enabled" IN (0, 1)),
+    "updatedAt" BIGINT NOT NULL,
+    PRIMARY KEY("userId", "serverId")
+);
+CREATE INDEX IF NOT EXISTS "user_mcp_preferences_server" ON "user_mcp_preferences"("serverId");
+`;
+
+const POSTGRES_USER_MACHINE_PREFERENCES_SCHEMA = `
+CREATE TABLE IF NOT EXISTS "user_machine_preferences" (
+    "userId" TEXT COLLATE "C" NOT NULL REFERENCES "users"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "machineId" TEXT COLLATE "C" NOT NULL REFERENCES "machines"("id") DEFERRABLE INITIALLY IMMEDIATE,
+    "enabled" BIGINT NOT NULL DEFAULT 1 CHECK("enabled" IN (0, 1)),
+    "updatedAt" BIGINT NOT NULL,
+    PRIMARY KEY("userId", "machineId")
+);
+CREATE INDEX IF NOT EXISTS "user_machine_preferences_machine" ON "user_machine_preferences"("machineId");
 `;
 
 const TASK_INDEX_SCHEMA = `
@@ -169,7 +287,9 @@ CREATE TABLE "desktop_authorizations" (
     "code" TEXT COLLATE "C" NOT NULL,
     "attempts" BIGINT NOT NULL DEFAULT 0,
     "grantHash" TEXT COLLATE "C",
-    "grantUserId" TEXT COLLATE "C"
+    "grantUserId" TEXT COLLATE "C",
+    "deviceName" TEXT COLLATE "C",
+    "platform" TEXT COLLATE "C"
 );
 
 CREATE TABLE "email_links" (
@@ -358,7 +478,8 @@ CREATE TABLE "organization_routes" (
 CREATE TABLE "pairings" (
     "hash" TEXT COLLATE "C" PRIMARY KEY,
     "ownerUserId" TEXT COLLATE "C" NOT NULL,
-    "expiresAt" BIGINT NOT NULL
+    "expiresAt" BIGINT NOT NULL,
+    "linkCredentialId" TEXT COLLATE "C"
 );
 
 CREATE TABLE "pending_signups" (
@@ -822,11 +943,15 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_TASK_EVENTS_SCHEMA);
     await sql.unsafe(TASK_INDEX_SCHEMA);
     await sql.unsafe(POSTGRES_FOLDER_ADDRESSES_SCHEMA);
+    await sql.unsafe(POSTGRES_ORGANIZATION_RESOURCE_ACCESS_SCHEMA);
+    await sql.unsafe(POSTGRES_USER_MACHINE_PREFERENCES_SCHEMA);
+    await sql.unsafe(POSTGRES_ORGANIZATION_ICON_SCHEMA);
+    await sql.unsafe(POSTGRES_MCP_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (42)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (46)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -987,7 +1112,59 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=42;`);
                 current = '42';
             }
-            if (current !== '42') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '42') {
+                await tx.unsafe(POSTGRES_ORGANIZATION_RESOURCE_ACCESS_SCHEMA);
+                await tx.unsafe(POSTGRES_USER_MACHINE_PREFERENCES_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43));
+                    UPDATE "clowdy_postgres_schema" SET "version"=43;`);
+                current = '43';
+            }
+            if (current === '43') {
+                await tx.unsafe(POSTGRES_ORGANIZATION_ICON_SCHEMA);
+                await tx.unsafe(POSTGRES_DESKTOP_SESSION_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44));
+                    UPDATE "clowdy_postgres_schema" SET "version"=44;`);
+                current = '44';
+            }
+            if (current === '44') {
+                await tx.unsafe(POSTGRES_UPGRADE_RESOURCE_ACCESS_TO_V45);
+                await tx.unsafe(POSTGRES_MCP_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45));
+                    UPDATE "clowdy_postgres_schema" SET "version"=45;`);
+                current = '45';
+            }
+            if (current === '45') {
+                const missing = await tx<{ spaceId: string; minPosition: string | null }[]>`
+                    SELECT ts."spaceId" AS "spaceId", MIN(s.position)::text AS "minPosition"
+                    FROM "task_spaces" ts
+                    LEFT JOIN "task_statuses" s ON s."spaceId" = ts."spaceId"
+                    WHERE NOT EXISTS (
+                        SELECT 1 FROM "task_statuses" b WHERE b."spaceId" = ts."spaceId" AND b.category = 'backlog'
+                    )
+                    GROUP BY ts."spaceId"
+                `;
+                for (const row of missing) {
+                    const minPosition = row.minPosition === null ? null : Number(row.minPosition);
+                    if (minPosition !== null && minPosition <= 0) {
+                        const shift = 1 - minPosition;
+                        await tx`UPDATE "task_statuses" SET position = position + ${shift} WHERE "spaceId" = ${row.spaceId}`;
+                    }
+                    const id = `sts_${randomUUID()}`;
+                    await tx`
+                        INSERT INTO "task_statuses" (id, "spaceId", name, category, position)
+                        VALUES (${id}, ${row.spaceId}, 'Backlog', 'backlog', 0)
+                    `;
+                    await tx`UPDATE "task_spaces" SET revision = revision + 1 WHERE "spaceId" = ${row.spaceId}`;
+                }
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46));
+                    UPDATE "clowdy_postgres_schema" SET "version"=46;`);
+                current = '46';
+            }
+            if (current !== '46') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

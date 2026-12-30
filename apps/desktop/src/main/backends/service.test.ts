@@ -210,6 +210,7 @@ async function service(
         store,
         secrets: new BackendSecrets(path.join(dir, 'secrets'), storage),
         daemon: async () => daemon.call,
+        deviceName: async () => 'MacBook Pro',
         ...(pool && { pool }),
         ...(cloud && { cloud }),
         ...(reconnectIntervalMs !== undefined && { reconnectIntervalMs }),
@@ -623,6 +624,95 @@ describe('BackendService', () => {
         await second.instance.start();
 
         expect((await second.instance.list())[0]).toMatchObject({ id, status: 'unreachable' });
+    });
+
+    describe('this computer and its sign-in', () => {
+        const sent = (remote: Fake) =>
+            remote.seen.filter(r => r.url === '/v1/session/device').map(r => JSON.parse(r.body) as object);
+        const platform = { win32: 'windows', darwin: 'darwin' }[process.platform as string] ?? 'linux';
+
+        test('tells the backend its name and machine once, and again when the machine becomes known', async () => {
+            const remote = await backend();
+            const daemon = fakeDaemon();
+            const { instance } = await service(daemon);
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            await instance.retry(id);
+            await vi.waitFor(() => expect(sent(remote)).toHaveLength(1));
+            expect(sent(remote)[0]).toEqual({ deviceName: 'MacBook Pro', platform });
+
+            daemon.memberships.push({ backendId: 'remote-backend', machineId: 'machine-1' });
+            await instance.request({ connectionId: id, method: 'GET', path: '/v1/machines' });
+            await vi.waitFor(() => expect(sent(remote)).toHaveLength(2));
+            expect(sent(remote)[1]).toEqual({ deviceName: 'MacBook Pro', platform, machineId: 'machine-1' });
+
+            const asked = daemon.calls.length;
+            await instance.request({ connectionId: id, method: 'GET', path: '/v1/machines' });
+            await vi.waitFor(() => expect(daemon.calls.length).toBeGreaterThan(asked));
+            await instance.request({ connectionId: id, method: 'GET', path: '/v1/spaces' });
+            expect(sent(remote)).toHaveLength(2);
+        });
+
+        test.each([
+            [404, 1],
+            [503, 2],
+        ])('a backend that answers %i to it stays connected and hears it %i time(s)', async (status, times) => {
+            const calls: string[] = [];
+            const pool = new BackendPool();
+            const call = pool.call.bind(pool);
+            pool.call = async (target, request) => {
+                if (request.path !== '/v1/session/device') return call(target, request);
+                calls.push(request.method);
+                return { ok: false, status, error: 'refused' };
+            };
+            const remote = await backend();
+            const daemon = fakeDaemon();
+            const { instance } = await service(daemon, pool);
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            await instance.retry(id);
+            await vi.waitFor(() => expect(calls).toHaveLength(1));
+            await new Promise(resolve => setTimeout(resolve, 10));
+            const asked = daemon.calls.length;
+            await instance.retry(id);
+            await vi.waitFor(() => expect(daemon.calls.length).toBeGreaterThan(asked));
+            await new Promise(resolve => setTimeout(resolve, 10));
+
+            expect(calls).toHaveLength(times);
+            expect((await instance.list())[0]).toMatchObject({ status: 'connected' });
+        });
+
+        test('signing out drops the membership of this computer', async () => {
+            const remote = await backend();
+            const daemon = fakeDaemon([
+                { backendId: 'remote-backend', machineId: 'machine-1' },
+                { backendId: 'other-backend', machineId: 'machine-2' },
+            ]);
+            const { instance } = await service(daemon);
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            await expect(instance.signOut(id)).resolves.toMatchObject({ status: 'signedOut' });
+            expect(daemon.memberships).toEqual([{ backendId: 'other-backend', machineId: 'machine-2' }]);
+        });
+
+        test('a daemon that does not answer does not hold up signing out', async () => {
+            const remote = await backend();
+            const { instance } = await service(fakeDaemon([], { down: true }));
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            await expect(instance.signOut(id)).resolves.toMatchObject({ status: 'signedOut' });
+        });
+
+        test('a sign-out the backend refuses keeps the membership', async () => {
+            const remote = await backend();
+            const daemon = fakeDaemon([{ backendId: 'remote-backend', machineId: 'machine-1' }]);
+            const { instance } = await service(daemon);
+            const { id } = await instance.addRemote({ name: 'Team', url: remote.url, token: CLIENT });
+
+            remote.answer = { status: 503, body: { error: 'unavailable' } };
+            await expect(instance.signOut(id)).rejects.toThrow("Couldn't sign out on the backend");
+            expect(daemon.memberships).toHaveLength(1);
+        });
     });
 
     describe('leaving a backend', () => {

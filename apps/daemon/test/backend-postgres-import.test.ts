@@ -6,9 +6,11 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SQL } from 'bun';
 
+import { PostgresBackendDatabase } from '../src/backend/database';
 import { importSqliteSnapshot } from '../src/backend/postgres/importSqlite';
 import { migratePostgres } from '../src/backend/postgres/schema';
 import { openBackendSqlite, SCHEMA_VERSION } from '../src/backend/sqlite';
+import { BackendStore } from '../src/backend/store';
 
 // Require an explicit local PostgreSQL instance. Each case owns a scratch database.
 const testUrl = process.env.CLOWDY_TEST_POSTGRES_URL;
@@ -73,6 +75,7 @@ postgres('PostgreSQL snapshot import', () => {
         db.exec(`
             INSERT INTO users (id,name) VALUES ('user','Ada');
             INSERT INTO teams VALUES ('team','Cloud');
+            INSERT INTO organization_icons VALUES ('team','data:image/png;base64,AP+AQQ==',789);
             INSERT INTO memberships VALUES ('team','user','admin','all');
             INSERT INTO spaces (id,teamId,name) VALUES ('space','team','Project');
             INSERT INTO task_statuses VALUES ('status','space','To do','todo',0);
@@ -125,6 +128,9 @@ postgres('PostgreSQL snapshot import', () => {
             expect(Array.from(await sql`SELECT revision FROM scoped_settings`)).toEqual([
                 { revision: 9007199254740993n },
             ]);
+            expect(Array.from(await sql`SELECT "teamId", icon, "updatedAt" FROM organization_icons`)).toEqual([
+                { teamId: 'team', icon: 'data:image/png;base64,AP+AQQ==', updatedAt: 789n },
+            ]);
             expect(Array.from(await sql`SELECT avatar FROM user_profiles`)).toEqual([
                 { avatar: 'data:image/png;base64,AP+AQQ==' },
             ]);
@@ -139,6 +145,140 @@ postgres('PostgreSQL snapshot import', () => {
             expect(readFileSync(snapshot)).toEqual(before);
         }
     );
+
+    test('upgrades PostgreSQL from v43 with desktop metadata and organization icon ownership', async () => {
+        await migratePostgres(sql);
+        await sql`DROP TABLE organization_icons`;
+        await sql`ALTER TABLE session_metadata DROP COLUMN platform, DROP COLUMN "machineId"`;
+        await sql`ALTER TABLE desktop_authorizations DROP COLUMN "deviceName", DROP COLUMN platform`;
+        await sql`ALTER TABLE pairings DROP COLUMN "linkCredentialId"`;
+        await sql`INSERT INTO session_metadata (id,"userAgent",name,"updatedAt") VALUES ('desktop','Clowdy','Laptop',123)`;
+        await sql`UPDATE clowdy_postgres_schema SET version=43`;
+        await migratePostgres(sql);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        expect(Array.from(await sql`SELECT * FROM session_metadata`)).toEqual([
+            { id: 'desktop', userAgent: 'Clowdy', name: 'Laptop', updatedAt: 123n, platform: null, machineId: null },
+        ]);
+        await sql`UPDATE session_metadata SET platform='darwin',"machineId"='machine' WHERE id='desktop'`;
+        await sql`INSERT INTO desktop_authorizations (id,hash,state,"expiresAt",code,"deviceName",platform)
+            VALUES ('authorization','hash','state',123,'code','Laptop','darwin')`;
+        await sql`INSERT INTO users (id,name) VALUES ('user','User')`;
+        await sql`INSERT INTO pairings (hash,"ownerUserId","expiresAt","linkCredentialId") VALUES ('hash','user',123,'desktop')`;
+        expect(Array.from(await sql`SELECT "deviceName",platform FROM desktop_authorizations`)).toEqual([
+            { deviceName: 'Laptop', platform: 'darwin' },
+        ]);
+        expect(Array.from(await sql`SELECT "linkCredentialId" FROM pairings`)).toEqual([
+            { linkCredentialId: 'desktop' },
+        ]);
+        expect(
+            Array.from(
+                await sql`SELECT indexname FROM pg_indexes WHERE schemaname='public' AND indexname='session_metadata_machine'`
+            )
+        ).toEqual([{ indexname: 'session_metadata_machine' }]);
+        await expect(
+            sql`INSERT INTO organization_icons VALUES ('missing', 'data:image/png;base64,AA==', 1)`
+        ).rejects.toThrow();
+        await sql`INSERT INTO teams VALUES ('team', 'Team')`;
+        await sql`INSERT INTO organization_icons VALUES ('team', 'data:image/png;base64,AA==', 1)`;
+        await migratePostgres(sql);
+        expect(Array.from(await sql`SELECT "teamId", icon, "updatedAt" FROM organization_icons`)).toEqual([
+            { teamId: 'team', icon: 'data:image/png;base64,AA==', updatedAt: 1n },
+        ]);
+    });
+
+    test('upgrades PostgreSQL v45 to v46 by backfilling Backlog first on existing Spaces without duplicating it', async () => {
+        await migratePostgres(sql);
+        await sql`INSERT INTO teams (id, name) VALUES ('team', 'Team')`;
+        await sql`INSERT INTO spaces (id, "teamId", name) VALUES ('space_legacy', 'team', 'Legacy'), ('space_backlog', 'team', 'Has Backlog'), ('space_empty', 'team', 'Uninitialized')`;
+        await sql`INSERT INTO task_spaces ("spaceId", prefix, "nextNumber", revision) VALUES ('space_legacy', 'LEG', 2, 5), ('space_backlog', 'BAC', 1, 3)`;
+        await sql`INSERT INTO task_statuses (id, "spaceId", name, category, position) VALUES
+            ('sts_leg_todo', 'space_legacy', 'To do', 'todo', 0),
+            ('sts_leg_active', 'space_legacy', 'In progress', 'active', 1),
+            ('sts_bac_backlog', 'space_backlog', 'Backlog', 'backlog', 0),
+            ('sts_bac_todo', 'space_backlog', 'To do', 'todo', 1)`;
+        await sql`UPDATE clowdy_postgres_schema SET version=45`;
+
+        await migratePostgres(sql);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        expect(
+            Array.from(
+                await sql`SELECT name, category, position FROM task_statuses WHERE "spaceId"='space_legacy' ORDER BY position`
+            )
+        ).toEqual([
+            { name: 'Backlog', category: 'backlog', position: 0n },
+            { name: 'To do', category: 'todo', position: 1n },
+            { name: 'In progress', category: 'active', position: 2n },
+        ]);
+        expect(
+            Array.from(
+                await sql`SELECT id, category, position FROM task_statuses WHERE "spaceId"='space_backlog' ORDER BY position`
+            )
+        ).toEqual([
+            { id: 'sts_bac_backlog', category: 'backlog', position: 0n },
+            { id: 'sts_bac_todo', category: 'todo', position: 1n },
+        ]);
+        expect(Array.from(await sql`SELECT "spaceId", revision FROM task_spaces ORDER BY "spaceId"`)).toEqual([
+            { spaceId: 'space_backlog', revision: 3n },
+            { spaceId: 'space_legacy', revision: 6n },
+        ]);
+
+        // Re-running migratePostgres at the current version is a no-op.
+        await migratePostgres(sql);
+        expect(
+            Array.from(
+                await sql`SELECT category, position FROM task_statuses WHERE "spaceId"='space_legacy' ORDER BY position`
+            )
+        ).toEqual([
+            { category: 'backlog', position: 0n },
+            { category: 'todo', position: 1n },
+            { category: 'active', position: 2n },
+        ]);
+        expect(Array.from(await sql`SELECT revision FROM task_spaces WHERE "spaceId"='space_legacy'`)).toEqual([
+            { revision: 6n },
+        ]);
+    });
+
+    test('organization store returns numeric icon timestamps and enriched rename metadata on PostgreSQL', async () => {
+        await migratePostgres(sql);
+        const store = await BackendStore.open(new PostgresBackendDatabase(databaseUrl), { directory });
+        try {
+            const local = (await store.db.write(tx => store.bootstrap(tx)))!;
+            const team = await store.db.write(tx => store.createClientOrganization(tx, local.user.id, 'Team'));
+            const uploaded = await store.db.write(tx =>
+                store.setOrganizationIcon(tx, local.client.principal, team.id, {
+                    bytes: new Uint8Array([0, 128, 255]),
+                    mediaType: 'image/png',
+                })
+            );
+            expect(await store.db.read(tx => store.teams(tx, local.client.principal))).toContainEqual({
+                id: team.id,
+                name: 'Team',
+                role: 'admin',
+                iconUpdatedAt: uploaded.iconUpdatedAt,
+            });
+            expect(await store.db.read(tx => store.organizationIcon(tx, local.admin.principal, team.id))).toEqual({
+                bytes: Buffer.from([0, 128, 255]),
+                mediaType: 'image/png',
+                updatedAt: uploaded.iconUpdatedAt,
+            });
+            expect(
+                await store.db.write(tx => store.renameOrganization(tx, local.client.principal, team.id, 'Renamed'))
+            ).toEqual({
+                ...team,
+                name: 'Renamed',
+                role: 'admin',
+                iconUpdatedAt: uploaded.iconUpdatedAt,
+            });
+            await store.db.write(tx => store.clearOrganizationIcon(tx, local.admin.principal, team.id));
+            expect(await store.db.read(tx => store.organizationIcon(tx, local.client.principal, team.id))).toBeNull();
+        } finally {
+            await store.close();
+        }
+    });
 
     test('preserves rowid order independently of keys and continues after imported rows', async () => {
         fixture();
@@ -357,6 +497,7 @@ postgres('PostgreSQL snapshot import', () => {
         await sql`DROP TABLE client_trust_requests, client_trust, client_trust_anchors, session_metadata`;
         await sql`DROP TABLE task_attachment_deletions`;
         await prepareLegacyOutputs();
+        await sql`DROP TABLE organization_icons`;
         await sql`UPDATE clowdy_postgres_schema SET version=32`;
         await migratePostgres(sql);
         expect({
@@ -382,6 +523,7 @@ postgres('PostgreSQL snapshot import', () => {
         await sql`ALTER TABLE client_trust_requests
             DROP COLUMN "matchNumber", DROP COLUMN "matchAttempts", DROP COLUMN "codeRevision"`;
         await prepareLegacyOutputs();
+        await sql`DROP TABLE organization_icons`;
         await sql`UPDATE clowdy_postgres_schema SET version=34`;
         await migratePostgres(sql);
 
@@ -397,6 +539,7 @@ postgres('PostgreSQL snapshot import', () => {
         await importSqliteSnapshot(sql, snapshot);
         await sql`DROP TABLE task_events`;
         await prepareLegacyOutputs();
+        await sql`DROP TABLE organization_icons`;
         await sql`UPDATE clowdy_postgres_schema SET version=37`;
         await migratePostgres(sql);
         expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
@@ -412,6 +555,7 @@ postgres('PostgreSQL snapshot import', () => {
         fixture();
         await importSqliteSnapshot(sql, snapshot);
         await prepareLegacyOutputs();
+        await sql`DROP TABLE organization_icons`;
         await sql`UPDATE clowdy_postgres_schema SET version=38`;
         await migratePostgres(sql);
         await sql`INSERT INTO task_references ("taskId",position,kind,url,title) VALUES ('task',1,'url','https://example.com/pr','PR')`;

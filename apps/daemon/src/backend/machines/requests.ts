@@ -2,7 +2,15 @@ import { BACKEND_MACHINE_OPS } from '@clowdy/protocol';
 
 import { databaseNumber, queryOne } from '../database';
 import { BackendError } from '../errors';
-import { canUseMachine, findActiveMachine, isOp, printable, requireClientUserId, requireUsableMachine } from './access';
+import {
+    canUseMachine,
+    findActiveMachine,
+    isOp,
+    printable,
+    requireClientUserId,
+    requireUsableMachine,
+    usableMachineTeamIds,
+} from './access';
 
 import type {
     BackendMachineCapabilities,
@@ -101,6 +109,11 @@ async function checkRequestAllowed(
     if (!(await canUseMachine(tx, ctx.store, machine, userId))) return 'not_found';
     if (BACKEND_MACHINE_OPS[op].access === 'owner' && machine.ownerUserId !== userId) return 'forbidden';
     if (spaceId && !(await ctx.store.access.canUseSpace(tx, spaceId, userId))) return 'not_found';
+    if (spaceId && machine.ownerUserId !== userId) {
+        const space = await queryOne<{ teamId: string }>(tx, 'SELECT "teamId" FROM spaces WHERE id=$1', [spaceId]);
+        const teams = await usableMachineTeamIds(tx, ctx.store, machine, userId);
+        if (!space || teams === 'all' || !teams.includes(space.teamId)) return 'not_found';
+    }
     return null;
 }
 

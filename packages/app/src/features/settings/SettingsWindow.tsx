@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout, type SettingsNavItem, useSettingsLayout } from '@clowdy/components/SettingsLayout';
-import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import {
     Book,
@@ -21,7 +20,7 @@ import {
     Version,
     WorktreeFolder,
 } from '@clowdy/icons/14';
-import { AiProviders, Keyboard, Logout, Microphone, Notifications } from '@clowdy/icons/16';
+import { AiProviders, Keyboard, Microphone, Notifications } from '@clowdy/icons/16';
 import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -74,6 +73,22 @@ interface PageView extends SettingsNavItem {
 
 /** The pages, top to bottom, with the group each is under in the sidebar. */
 const PAGES: readonly PageView[] = [
+    {
+        id: 'account',
+        label: 'Account',
+        group: 'Cloud',
+        icon: <User />,
+        render: () => <AccountPage />,
+    },
+    {
+        id: 'organization',
+        get label() {
+            return m.web_organizations();
+        },
+        group: 'Cloud',
+        icon: <Business />,
+        render: ({ organizationDirectory }) => <OrganizationPage directory={organizationDirectory} />,
+    },
     {
         id: 'appearance',
         get label() {
@@ -203,22 +218,6 @@ const PAGES: readonly PageView[] = [
         render: () => <MachinesPage />,
     },
     {
-        id: 'account',
-        label: 'Account',
-        group: 'Cloud',
-        icon: <User />,
-        render: () => <AccountPage />,
-    },
-    {
-        id: 'organization',
-        get label() {
-            return m.web_organizations();
-        },
-        group: 'Cloud',
-        icon: <Business />,
-        render: ({ organizationDirectory }) => <OrganizationPage directory={organizationDirectory} />,
-    },
-    {
         id: 'providers',
         get label() {
             return m.desktop_providers();
@@ -317,6 +316,23 @@ function headerAction(page: SettingsPage, showAddSpace: boolean): ReactNode {
     if (page === 'source-control' || MACHINE_SCOPED_SETTINGS_PAGES.has(page)) return <MachineHeaderSelect />;
 
     return undefined;
+}
+
+/** Keeps SettingsLayout stack cleared when UiStore switches pages externally. */
+function SettingsJumpSync() {
+    const { ui } = useRootStore();
+    const { jumpTo } = useSettingsLayout();
+    const request = ui.settingsJumpRequest;
+    const handled = useRef(0);
+
+    useEffect(() => {
+        if (!request || request.token === handled.current) return;
+        handled.current = request.token;
+        jumpTo({ pageId: request.pageId, targetId: request.targetId });
+        ui.clearSettingsJumpRequest(request.token);
+    }, [request, jumpTo, ui]);
+
+    return null;
 }
 
 const WEB_EXCLUDED_SETTINGS_PAGES = new Set<SettingsPage>([
@@ -420,6 +436,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
         >
             {/* No title over the groups: the first group's heading is right there, and the window is called Settings by where it opens from. */}
             <SettingsPageStackReset pageId={page.id} />
+            <SettingsJumpSync />
             <SettingsLayout.Sidebar
                 aria-label={m.desktop_settings_pages()}
                 search={{
@@ -438,35 +455,6 @@ export const SettingsWindow = observer(function SettingsWindow() {
                         }
                     },
                 }}
-                footer={
-                    root.isWebPage &&
-                    hasWebAuth && (
-                        <Button
-                            variant="ghost"
-                            color="danger"
-                            size="md"
-                            fullWidth
-                            onPress={async () => {
-                                const auth = root.webAuth;
-                                if (!auth) return;
-                                try {
-                                    await auth.request('logout', {});
-                                    auth.onSignedOut();
-                                } catch (error) {
-                                    toast.error({
-                                        message:
-                                            error instanceof Error
-                                                ? error.message
-                                                : m.web_couldn_t_complete_this_request(),
-                                    });
-                                }
-                            }}
-                        >
-                            <Logout />
-                            {m.web_sign_out()}
-                        </Button>
-                    )
-                }
             />
             {/* The page's own main action, at the end of the title's line: Projects has Add space, and not while a project's page is open over it. */}
             <SettingsLayout.Content

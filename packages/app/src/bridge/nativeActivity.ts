@@ -1,3 +1,5 @@
+import type { AutoAnswerCountdown } from '@clowdy/protocol';
+
 /** Versioned, presentation-only state shared by native activity surfaces. No daemon credentials cross this boundary. */
 export interface NativeActivityTarget {
     projectId: string;
@@ -15,6 +17,7 @@ export interface NativeActivityEntry {
     working: boolean;
     unread: boolean;
     attention: boolean;
+    autoAnswer?: AutoAnswerCountdown;
     draft: boolean;
     context: boolean;
 }
@@ -65,6 +68,8 @@ export interface NativeActivityNotification {
     projectIconDataUrl?: string;
     projectId: string;
     chatId: string;
+    runId?: string;
+    autoAnswer?: AutoAnswerCountdown;
 }
 
 export interface NativeActivityGroupIcon {
@@ -86,6 +91,7 @@ export interface NativeIslandEntry {
     tone: (typeof NATIVE_ISLAND_TONES)[number];
     ring: boolean;
     live: boolean;
+    autoAnswer?: AutoAnswerCountdown;
     progress?: { completed: number; total: number };
     projectId: string;
     chatId: string;
@@ -137,6 +143,11 @@ const isIconDataUrl = (value: unknown): value is string =>
     value.length <= MAX_PROJECT_ICON_DATA_URL_LENGTH;
 const count = (value: unknown): value is number => Number.isSafeInteger(value) && (value as number) >= 0;
 
+function parseCountdown(value: unknown): AutoAnswerCountdown | undefined {
+    if (!record(value) || !count(value.from) || !count(value.at) || value.at <= value.from) return;
+    return { from: value.from, at: value.at };
+}
+
 function parseIslandEntry(value: unknown): NativeIslandEntry | undefined {
     if (!record(value) || !text(value.id) || !text(value.title) || !text(value.projectId) || !text(value.chatId))
         return;
@@ -148,6 +159,7 @@ function parseIslandEntry(value: unknown): NativeIslandEntry | undefined {
     if (!tone) return;
     const { progress } = value;
     if (progress !== undefined && (!record(progress) || !count(progress.completed) || !count(progress.total))) return;
+    const autoAnswer = parseCountdown(value.autoAnswer);
     return {
         id: value.id,
         title: value.title,
@@ -158,6 +170,7 @@ function parseIslandEntry(value: unknown): NativeIslandEntry | undefined {
         tone,
         ring: value.ring,
         live: value.live,
+        ...(autoAnswer && { autoAnswer }),
         ...(progress && { progress: { completed: progress.completed as number, total: progress.total as number } }),
         projectId: value.projectId,
         chatId: value.chatId,
@@ -189,6 +202,7 @@ function parseIsland(value: unknown): NativeIslandGroup[] | undefined {
 export function parseNativeActivityNotification(value: unknown): NativeActivityNotification | undefined {
     if (!record(value) || !text(value.title) || !text(value.body) || !text(value.projectId) || !value.projectId) return;
     if (!text(value.chatId) || !value.chatId) return;
+    if (value.runId !== undefined && (!text(value.runId) || !value.runId)) return;
     if (
         value.kind !== undefined &&
         value.kind !== 'completion' &&
@@ -203,6 +217,7 @@ export function parseNativeActivityNotification(value: unknown): NativeActivityN
         if (!projectIcon) return;
     }
     if (value.projectIconDataUrl !== undefined && !isIconDataUrl(value.projectIconDataUrl)) return;
+    const autoAnswer = value.kind === 'attention' ? parseCountdown(value.autoAnswer) : undefined;
     return {
         ...(value.kind !== undefined && { kind: value.kind }),
         title: value.title,
@@ -212,6 +227,8 @@ export function parseNativeActivityNotification(value: unknown): NativeActivityN
         ...(value.projectIconDataUrl !== undefined && { projectIconDataUrl: value.projectIconDataUrl }),
         projectId: value.projectId,
         chatId: value.chatId,
+        ...(value.runId !== undefined && { runId: value.runId }),
+        ...(autoAnswer && { autoAnswer }),
     };
 }
 
@@ -265,6 +282,7 @@ export function parseNativeActivitySnapshot(value: unknown): NativeActivitySnaps
                 return;
             if (['working', 'unread', 'attention', 'draft', 'context'].some(key => typeof entry[key] !== 'boolean'))
                 return;
+            const autoAnswer = entry.attention ? parseCountdown(entry.autoAnswer) : undefined;
             entries.push({
                 id: entry.id,
                 title: entry.title,
@@ -275,6 +293,7 @@ export function parseNativeActivitySnapshot(value: unknown): NativeActivitySnaps
                 working: entry.working as boolean,
                 unread: entry.unread as boolean,
                 attention: entry.attention as boolean,
+                ...(autoAnswer && { autoAnswer }),
                 draft: entry.draft as boolean,
                 context: entry.context as boolean,
             });

@@ -1,4 +1,4 @@
-import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
+import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 
 import { normalizeMcpUrl } from './authStore';
 
@@ -7,6 +7,7 @@ import type { Server } from 'bun';
 import type { McpOAuthManager } from './oauth';
 
 interface ProxyRoute {
+    authOwnerKey: string;
     routeId: string;
     serverId: string;
     targetUrl: string;
@@ -37,9 +38,15 @@ function constantTimeEquals(a: string, b: string): boolean {
     return timingSafeEqual(bufA, bufB);
 }
 
-function routeKeyFor(serverId: string, targetUrl: string, headers: Record<string, string>): string {
-    const hash = createHash('sha256')
-        .update(JSON.stringify([serverId, targetUrl, Object.entries(headers).sort()]))
+function routeKeyFor(
+    serverId: string,
+    targetUrl: string,
+    headers: Record<string, string>,
+    authOwnerKey: string,
+    routeSecret: Buffer
+): string {
+    const hash = createHmac('sha256', routeSecret)
+        .update(JSON.stringify([authOwnerKey, serverId, targetUrl, Object.entries(headers).sort()]))
         .digest('base64url')
         .slice(0, 22);
     return hash;
@@ -52,6 +59,7 @@ function routeKeyFor(serverId: string, targetUrl: string, headers: Record<string
  */
 export class McpProxy {
     private readonly secret = randomBytes(24).toString('hex');
+    private readonly routeSecret = randomBytes(32);
     private readonly routes = new Map<string, ProxyRoute>();
     private server?: Server<undefined>;
 
@@ -65,7 +73,7 @@ export class McpProxy {
     }
 
     /** Registers or returns the local proxy URL for an OAuth-authorized HTTP MCP server. */
-    proxyServer(server: McpServerConfig): McpServerConfig {
+    proxyServer(server: McpServerConfig, authOwnerKey = 'owner'): McpServerConfig {
         if (server.transport !== 'http' || !server.url) return server;
         const targetUrl = normalizeMcpUrl(server.url);
         const customHeaders: Record<string, string> = {};
@@ -76,8 +84,9 @@ export class McpProxy {
         }
 
         const port = this.ensureListening();
-        const routeId = routeKeyFor(server.id, targetUrl, customHeaders);
+        const routeId = routeKeyFor(server.id, targetUrl, customHeaders, authOwnerKey, this.routeSecret);
         this.routes.set(routeId, {
+            authOwnerKey,
             routeId,
             serverId: server.id,
             targetUrl,
@@ -123,7 +132,7 @@ export class McpProxy {
             return new Response('Unknown MCP proxy route', { status: 404 });
         }
 
-        const token = await this.oauth.getAccessToken(route.serverId, route.targetUrl);
+        const token = await this.oauth.getAccessToken(route.serverId, route.targetUrl, route.authOwnerKey);
         if (!token) {
             return Response.json(
                 {
@@ -146,7 +155,12 @@ export class McpProxy {
 
         let upstream = await this.forward(upstreamUrl, request, route.headers, token, bodyBytes);
         if (upstream.status === 401) {
-            const refreshed = await this.oauth.refreshAccessToken(route.serverId, route.targetUrl, token);
+            const refreshed = await this.oauth.refreshAccessToken(
+                route.serverId,
+                route.targetUrl,
+                token,
+                route.authOwnerKey
+            );
             if (refreshed) {
                 await upstream.body?.cancel().catch(() => undefined);
                 upstream = await this.forward(upstreamUrl, request, route.headers, refreshed, bodyBytes);

@@ -1,4 +1,4 @@
-import { backendSettingsSchema } from '@clowdy/protocol';
+import { BACKEND_MACHINE_PLATFORMS, backendSettingsSchema } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { digest } from '../crypto';
@@ -66,6 +66,12 @@ const authText = z.string().max(1024);
 
 export const desktopStartSchema = z.strictObject({
     state: authText,
+    deviceName: z.string().trim().min(1).max(200).optional(),
+    platform: z.enum(BACKEND_MACHINE_PLATFORMS).optional(),
+});
+
+export const sessionDeviceSchema = desktopStartSchema.omit({ state: true }).extend({
+    machineId: z.string().min(1).max(200).optional(),
 });
 
 export const desktopPollSchema = z.strictObject({
@@ -221,4 +227,9 @@ export const authDesktopAuthorizeSchema = z.strictObject({
 export const authDesktopGrantSchema = z.strictObject({
     id: authText,
     state: authText,
+});
+
+export const authUpdateOrganizationSchema = z.strictObject({
+    teamId: z.string(),
+    name: z.string(),
 });

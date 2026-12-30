@@ -71,6 +71,11 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
                 }
             }
             if (route === 'account') {
+                try {
+                    return await call('GET', '/v1/account');
+                } catch (error) {
+                    if ((error as { status?: number })?.status !== 404) throw error;
+                }
                 const dir = await store.request<{ account: { id: string; name: string; email?: string | null } }>(
                     connectionId,
                     'GET',
@@ -84,7 +89,15 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
                     email: dir.account.email ?? null,
                 } as unknown as T;
             }
-            if (route === 'social/identities') return { password: true, identities: [] } as unknown as T;
+            if (route === 'social/identities') {
+                try {
+                    return await call('GET', '/v1/account/social/identities');
+                } catch (error) {
+                    if ((error as { status?: number })?.status === 404)
+                        return { password: true, identities: [] } as unknown as T;
+                    throw error;
+                }
+            }
             if (route === 'members') return call('GET', `/v1/members${query}`);
             if (route === 'invitations') return call('GET', `/v1/invitations${query}`);
             throw new CloudWebAuthError(`Unsupported cloud GET route: ${path}`, 404);
@@ -92,7 +105,14 @@ export function createCloudWebAuth(store: Backends, connection: BackendConnectio
 
         const payload = body as Record<string, unknown>;
         if (route === 'profile') return call('POST', '/v1/profile', payload);
+        if (route === 'email') return call('POST', '/v1/account/email', payload);
+        if (route === 'recover') return call('POST', '/v1/account/recover', payload);
+        if (route === 'social/unlink') return call('POST', '/v1/account/social/unlink', payload);
         if (route === 'organizations') return call('POST', '/v1/organizations', payload);
+        if (route === 'organizations/update') {
+            const teamId = requireParam(payload.teamId, 'teamId');
+            return call('PATCH', `/v1/organizations/${encodeURIComponent(teamId)}`, { name: payload.name });
+        }
         if (route === 'spaces') return call('POST', '/v1/spaces', payload);
         if (route === 'spaces/update') {
             const spaceId = requireParam(payload.spaceId, 'spaceId');

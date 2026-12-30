@@ -54,4 +54,17 @@ describe('desktop account sessions', () => {
         auth.onSignedOut();
         expect(signOut.mock.calls).toEqual([['cloud']]);
     });
+
+    it('maps organizations/update to PATCH /v1/organizations/:id', async () => {
+        const { auth, request } = setup();
+        const updated = { id: 'org/1', shortId: 'org1', name: 'Renamed', role: 'admin' };
+        request.mockResolvedValue(updated);
+
+        expect(await auth.request('organizations/update', { teamId: 'org/1', name: 'Renamed' })).toEqual(updated);
+        expect(request).toHaveBeenCalledWith('cloud', 'PATCH', '/v1/organizations/org%2F1', { name: 'Renamed' });
+
+        await expect(auth.request('organizations/update', { teamId: '   ', name: 'Renamed' })).rejects.toMatchObject({
+            status: 400,
+        });
+    });
 });

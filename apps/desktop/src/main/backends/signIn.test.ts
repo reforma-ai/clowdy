@@ -47,6 +47,8 @@ interface AuthFake {
     hold?: Promise<void>;
     /** Resolves when a poll arrives. */
     pollArrived: () => Promise<void>;
+    /** Refuses a `start` with anything besides the state, as a backend from before device details does. */
+    strictStart?: boolean;
     /** Leaves `verificationCode` out of `start`, as a backend from before the code does. */
     noCode?: boolean;
     /** Client credentials the backend accepts; issued ones are added by `complete`. */
@@ -102,6 +104,8 @@ async function authBackend(): Promise<AuthFake> {
         };
 
         if (request.url === '/auth/desktop/start') {
+            if (fake.strictStart && Object.keys(body).length > 1) return send(400, { error: 'invalid' });
+
             return send(200, {
                 id: ID,
                 pollSecret: POLL_SECRET,
@@ -211,6 +215,7 @@ async function service(options: { cloudUrl?: string; previousCloudUrl?: string }
         secrets,
         ...(options.cloudUrl && { cloud: { url: options.cloudUrl } }),
         daemon: async () => daemon,
+        deviceName: async () => 'MacBook Pro',
         pool: new BackendPool(),
         openBrowser: async url => void opened.push(url),
         wait: shortWait,
@@ -234,6 +239,11 @@ describe('browser sign-in', () => {
         const state = start!.body.state as string;
 
         expect(state).toMatch(/^[A-Za-z0-9_-]{32,128}$/);
+        expect(start!.body).toEqual({
+            state,
+            deviceName: 'MacBook Pro',
+            platform: { win32: 'windows', darwin: 'darwin' }[process.platform as string] ?? 'linux',
+        });
         const openedUrl = new URL(opened[0]!);
         expect(`${openedUrl.origin}${openedUrl.pathname}`).toBe(`${fake.url}/`);
         expect(openedUrl.searchParams.get('desktop')).toBe(ID);
@@ -311,6 +321,20 @@ describe('browser sign-in', () => {
         expect(fake.revoked).toEqual([ISSUED]);
     });
 
+    test('signs in to a backend that does not take device details', async () => {
+        const { instance } = await service();
+
+        fake.strictStart = true;
+        fake.polls.push(complete());
+
+        await expect(instance.signIn({ name: 'Team', url: fake.url })).resolves.toMatchObject({ status: 'connected' });
+        expect(
+            desktopRoutes()
+                .filter(request => request.url === '/auth/desktop/start')
+                .map(request => Object.keys(request.body))
+        ).toEqual([['state', 'deviceName', 'platform'], ['state']]);
+    });
+
     test('cancel while waiting drops the transaction with its proof and saves nothing', async () => {
         const { instance, store } = await service();
         const arrived = fake.pollArrived();
@@ -384,8 +408,8 @@ describe('browser sign-in', () => {
         await expect(
             instance.request({ connectionId: connection.id, method: 'GET', path: '/v1/identity' })
         ).resolves.toMatchObject({ ok: false, status: 401 });
-        // This computer's machine enrollment is the daemon's: sign out does not ask it to leave.
-        expect(daemonCalls).toEqual([]);
+        // This computer is no machine of the backend, so there is no membership to drop.
+        expect(daemonCalls.filter(call => call.startsWith('DELETE'))).toEqual([]);
 
         fake.polls.push(complete({}, ISSUED_AGAIN));
 

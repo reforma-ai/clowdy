@@ -3,8 +3,15 @@
     display: grid;
     flex-shrink: 0;
     place-items: center;
-    width: var(--spacing-14);
-    height: var(--spacing-14);
+    width: var(--spacing-10);
+    height: var(--spacing-10);
+}
+
+.center {
+    width: var(--spacing-4);
+    height: var(--spacing-4);
+    border-radius: var(--radius-full);
+    background: var(--color-accent);
 }
 
 /* What is left of the time, from the top. Its end goes back to the top as the time runs out. */
@@ -12,7 +19,7 @@
     content: '';
     position: absolute;
     inset: 0;
-    padding: 1.5px;
+    padding: 1px;
     border-radius: var(--radius-full);
     pointer-events: none;
     background-image: conic-gradient(

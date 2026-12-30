@@ -6,6 +6,7 @@ import { flushWorkerOutbox, workerBackendConnected } from '../client';
 import { EphemeralGitReceiver } from '../githubChannel';
 import { startSocketHeartbeat } from './heartbeat';
 import { defaultWorkerOps, refusal } from './ops';
+import { ReconnectDelay } from './reconnectDelay';
 import { connectWorkspace, type WorkspaceLocalFetch, type WorkspaceSpaceEnsure } from './workspace';
 
 import type {
@@ -70,7 +71,7 @@ export interface BackendWorkerOptions {
     distro?: string;
     /** How often memberships are read again, so a pairing made by the CLI is picked up. */
     rescanMs?: number;
-    /** First reconnect delay; it doubles up to `maxBackoffMs`. */
+    /** First reconnect delay; after a few tries it doubles up to `maxBackoffMs` (`ReconnectDelay`). */
     backoffMs?: number;
     maxBackoffMs?: number;
     /** Advertises and admits `hosted-browser-target` only when `true` and `executionGrantVersion >= 1` is negotiated (default `false`). */
@@ -87,7 +88,7 @@ class BackendConnection {
     private github: EphemeralGitReceiver | null = null;
     private timer: ReturnType<typeof setTimeout> | null = null;
     private stopHeartbeat?: () => void;
-    private delay: number;
+    private readonly delay: ReconnectDelay;
     private stopped = false;
     private stopWorkspace?: () => void;
     /** Every running operation, Git included; kept across reconnects until each one settles. */
@@ -100,7 +101,7 @@ class BackendConnection {
         public membership: WorkerMembership,
         private readonly worker: BackendWorker
     ) {
-        this.delay = worker.options.backoffMs;
+        this.delay = new ReconnectDelay(worker.options.backoffMs, worker.options.maxBackoffMs);
         this.open();
         if (worker.workspaceFetch)
             this.stopWorkspace = connectWorkspace(this.membership, worker.workspaceFetch, worker.spaceEnsure, {
@@ -174,8 +175,7 @@ class BackendConnection {
             this.socket = null;
             this.connected = false;
             if (this.stopped) return;
-            this.timer = setTimeout(() => this.open(), this.delay);
-            this.delay = Math.min(this.delay * 2, this.worker.options.maxBackoffMs);
+            this.timer = setTimeout(() => this.open(), this.delay.next());
         };
     }
 
@@ -202,7 +202,7 @@ class BackendConnection {
                 return;
             }
             this.connected = true;
-            this.delay = this.worker.options.backoffMs;
+            this.delay.reset();
             for (const result of this.store.outbox(backendId)) this.send(result);
             workerBackendConnected(this.store, backendId);
             void flushWorkerOutbox(this.store, backendId).catch(() => undefined);

@@ -23,7 +23,9 @@ import styles from './ConversationView.module.css';
 import { docOfMessage, draftOf, dropDraft, editDraftKey, messageOf, saveDraft } from './composerDrafts';
 import { filesOf, setFiles } from './composerFiles';
 import { dropReplyQuote } from './composerQuotes';
+import { hasQuestionDraftForChat } from './questionDraftStatus';
 import { swipeToReply } from './swipeReplyPreference';
+import { questionNoteKey } from './useOwnAnswer';
 
 import type { Attachment, CommandResult, StreamItem, StreamItemBody } from '@clowdy/protocol';
 import type { Editor } from '@tiptap/core';
@@ -2436,6 +2438,73 @@ describe('a chat whose orchestrator waits for an answer', () => {
         container
             .querySelector<HTMLElement>(`.${styles.overlay} [contenteditable="true"]`)
             ?.closest<HTMLElement>('[hidden]') ?? null;
+
+    it.each([
+        { name: 'same text', draft: 'Keep the bookings local', extraFile: false, older: false, pending: false },
+        { name: 'older answer', draft: 'Keep the bookings local', extraFile: false, older: true, pending: false },
+        {
+            name: 'edited text',
+            draft: 'Keep the bookings local for now',
+            extraFile: false,
+            older: false,
+            pending: true,
+        },
+        { name: 'unsent file', draft: 'Keep the bookings local', extraFile: true, older: false, pending: true },
+    ])(
+        'keeps the unsent draft indicator only for content the question did not send ($name)',
+        async ({ name, draft, extraFile, older, pending }) => {
+            const chatId = 'c-3';
+            const runId = 'r-orch-3';
+            const questionId = `q-draft-${name.replaceAll(' ', '-')}`;
+            const key = questionNoteKey(chatId, questionId);
+            await start(undefined, data => {
+                data.runs.find(run => run.id === runId)!.status = 'succeeded';
+                const item = data.items[runId]?.find(entry => entry.body.kind === 'question');
+                if (item?.body.kind === 'question') {
+                    item.body = {
+                        ...item.body,
+                        questionId,
+                        answer: 'SQLite',
+                        note: { text: 'Keep the bookings local' },
+                    };
+                }
+            });
+            if (older) {
+                const items = data.items[runId]!;
+                const question = items.find(item => item.body.kind === 'question')!;
+                Object.assign(transport, {
+                    getHistory: async (_runId: string, before?: number) =>
+                        before === undefined
+                            ? {
+                                  items: items.filter(item => item.seq > question.seq),
+                                  before: question.seq + 1,
+                                  cursor: 'history',
+                              }
+                            : { items: items.filter(item => item.seq < before), cursor: 'history' },
+                });
+            }
+            saveDraft(key, docOfMessage(draft));
+            const attachment = { id: 'new-bookings', name: 'bookings.txt', mediaType: 'text/plain', size: 10 };
+            if (extraFile) setFiles(key, [{ key: attachment.id, ...attachment, attachment, status: 'ready' }]);
+
+            try {
+                await draw(chatId);
+
+                if (older)
+                    expect(store.streams.of(runId).items.some(item => item.body.kind === 'question')).toBe(false);
+                expect({
+                    pending: hasQuestionDraftForChat(chatId),
+                    text: messageOf(draftOf(key)),
+                    files: filesOf(key).map(file => file.key),
+                }).toEqual({ pending, text: draft, files: extraFile ? ['new-bookings'] : [] });
+            } finally {
+                await act(async () => {
+                    dropDraft(key);
+                    setFiles(key, []);
+                });
+            }
+        }
+    );
 
     it('draws the question in the stream as the words of the agent with the form under them, and hides the message box', async () => {
         await start();

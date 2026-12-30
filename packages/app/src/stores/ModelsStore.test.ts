@@ -291,7 +291,7 @@ describe('ModelsStore', () => {
         const getAgentModels = vi.fn(async () => {
             phase++;
             if (phase === 1) return { state: 'ok' as const, models: [{ id: 'opus', name: 'Opus' }] };
-            if (phase === 2) throw new Error('offline');
+            if (phase === 2) return { state: 'error' as const, models: [], detail: 'The model probe timed out' };
             if (phase === 3) throw new Error('still offline');
             return { state: 'ok' as const, models: [{ id: 'sonnet', name: 'Sonnet' }], fetchedAt: time };
         });

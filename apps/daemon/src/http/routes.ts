@@ -81,7 +81,7 @@ import {
 } from '../db/clientState';
 import { getProject } from '../db/projects';
 import { childResults, getRun } from '../db/runs';
-import { getToolImage } from '../db/toolImages';
+import { getToolImage, getToolImageSource } from '../db/toolImages';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
@@ -116,6 +116,7 @@ import { checkRequestDestination } from '../git/pullRequestTarget';
 import { folderHead, forgetTreeReads, projectFolderGit, workingTreeRoot } from '../git/state';
 import { placeStatus } from '../git/status';
 import { checkRevision, checkViewedPath, viewedScopeKey } from '../git/viewed';
+import { readImageSource } from '../imageFiles';
 import { compactDatabase, databaseInfo } from '../maintenance/database';
 import { detectLinuxDistro } from '../osRelease';
 import { chatCiRuns } from '../runs/ciRuns';
@@ -193,7 +194,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/gitlab(?:\/|$)/,
     /^\/v1\/github(?:\/|$)/,
     /^\/v1\/skills\/briefback(?:\/|$)/,
-    /^\/v1\/mcp(?:\/|$)/,
+    /^\/v1\/mcp\/provider-config$/,
     /^\/v1\/projects\/[^/]+\/git\/(?:github-access|publish|sync|fetch|pull|push|update|abort|merge|pull-request\/create|message)$/,
 ];
 
@@ -1144,9 +1145,11 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/runs\/([^/]+)\/items\/([^/]+)\/images\/([^/]+)$/,
-            handle: (request, _url, [runId, itemId, imageId]) => {
+            handle: async (request, _url, [runId, itemId, imageId]) => {
                 accessibleRun(request, runId);
-                const image = getToolImage(store.db, runId, itemId, imageId);
+                const stored = getToolImage(store.db, runId, itemId, imageId);
+                const source = !stored && getToolImageSource(store.db, runId, itemId, imageId);
+                const image = source ? await readImageSource(source) : stored;
                 if (!image) throw notFound('Image', imageId);
                 return new Response(new Blob([Uint8Array.from(image.data)]), {
                     headers: {
@@ -2626,7 +2629,13 @@ export function createRoutes(context: RouteContext): Route[] {
                 const projectId = url.searchParams.get('projectId');
                 if (projectId !== null) assertProjectAccess(actorOf(request), projectId);
 
-                return json(await mcp.catalog(projectId === null ? undefined : requireProject(store, projectId)));
+                if (projectId === null) requireOwner(request);
+                return json(
+                    await mcp.catalog(
+                        projectId === null ? undefined : requireProject(store, projectId),
+                        actorOf(request)
+                    )
+                );
             },
         },
         {
@@ -2664,8 +2673,9 @@ export function createRoutes(context: RouteContext): Route[] {
                     })
                 );
                 if (body.projectId) assertProjectAccess(actorOf(request), body.projectId);
+                if (!body.projectId) requireOwner(request);
                 const project = body.projectId ? requireProject(store, body.projectId) : undefined;
-                return json(await mcp.probe(body, project));
+                return json(await mcp.probe(body, project, actorOf(request)));
             },
         },
         {
@@ -2681,8 +2691,9 @@ export function createRoutes(context: RouteContext): Route[] {
                     })
                 );
                 if (body.projectId) assertProjectAccess(actorOf(request), body.projectId);
+                if (!body.projectId) requireOwner(request);
                 const project = body.projectId ? requireProject(store, body.projectId) : undefined;
-                return json(await mcp.startOAuth(body, project));
+                return json(await mcp.startOAuth(body, project, actorOf(request)));
             },
         },
         {
@@ -2698,7 +2709,7 @@ export function createRoutes(context: RouteContext): Route[] {
                         errorDescription: z.string().max(2000).optional(),
                     })
                 );
-                return json(await mcp.finishOAuth(body));
+                return json(await mcp.finishOAuth(body, actorOf(request)));
             },
         },
         {
@@ -2713,8 +2724,9 @@ export function createRoutes(context: RouteContext): Route[] {
                     })
                 );
                 if (body.projectId) assertProjectAccess(actorOf(request), body.projectId);
+                if (!body.projectId) requireOwner(request);
                 const project = body.projectId ? requireProject(store, body.projectId) : undefined;
-                return json(mcp.signOutOAuth(body, project));
+                return json(await mcp.signOutOAuth(body, project, actorOf(request)));
             },
         },
     ];

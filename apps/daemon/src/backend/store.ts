@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import { BackendAccess } from './access';
 import { BackendAttachmentQuota } from './attachmentQuota';
 import { queryOne, SqliteBackendDatabase } from './database';
+import { BackendResourceAccess } from './resourceAccess';
 import { openBackendSqlite } from './sqlite';
 import { queryAuditEvents, recordAuditEvent } from './store/audit';
 import {
@@ -15,6 +16,7 @@ import {
     revokeClientTrustEntry,
 } from './store/credentials';
 import { deleteSpaceRecord } from './store/deleteSpace';
+import { deleteOrganizationIcon, readOrganizationIcon, writeOrganizationIcon } from './store/organizationIcons';
 import {
     createClientOrganization,
     createTeamOrganization,
@@ -23,6 +25,7 @@ import {
     listMemberships,
     listTeams,
     type MembershipChange,
+    renameOrganization,
     setTeamMembership,
 } from './store/organizations';
 import { deleteSpaceIcon, readSpaceIcon, writeSpaceIcon } from './store/spaceIcons';
@@ -80,6 +83,7 @@ export interface BackendStoreLimits {
 /** A new database, deliberately unrelated to the execution daemon's database. */
 export class BackendStore {
     readonly access: BackendAccess;
+    readonly resourceAccess: BackendResourceAccess;
     readonly attachmentQuota: BackendAttachmentQuota;
     readonly textQuota: BackendTextQuota;
     readonly machineLimit: number | null;
@@ -92,6 +96,7 @@ export class BackendStore {
         readonly upgradeBackup?: string
     ) {
         this.access = new BackendAccess();
+        this.resourceAccess = new BackendResourceAccess(this);
         this.attachmentQuota = new BackendAttachmentQuota(directory, limits.attachmentQuota);
         this.textQuota = new BackendTextQuota(limits.textLimitBytes);
         this.machineLimit = limits.machineLimit ?? null;
@@ -242,6 +247,36 @@ export class BackendStore {
         return enrichBrowserOrganization(tx, team);
     }
 
+    renameOrganization(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string,
+        name: string
+    ): Promise<BackendBrowserOrganization> {
+        return renameOrganization(tx, this.access, this.backendId, actor, teamId, name);
+    }
+
+    organizationIcon(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string
+    ): Promise<{ bytes: Uint8Array; mediaType: string; updatedAt: number } | null> {
+        return readOrganizationIcon(tx, this.access, this.backendId, actor, teamId);
+    }
+
+    setOrganizationIcon(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string,
+        input: { bytes: Uint8Array; mediaType: string | null | undefined }
+    ): Promise<{ iconUpdatedAt: number }> {
+        return writeOrganizationIcon(tx, this.access, this.backendId, actor, teamId, input);
+    }
+
+    clearOrganizationIcon(tx: BackendTransaction, actor: BackendPrincipal, teamId: string): Promise<void> {
+        return deleteOrganizationIcon(tx, this.access, this.backendId, actor, teamId);
+    }
+
     setMembership(
         tx: BackendTransaction,
         actor: BackendPrincipal,
@@ -249,7 +284,7 @@ export class BackendStore {
         userId: string,
         input: MembershipChange | BackendRole
     ): Promise<void> {
-        return setTeamMembership(tx, this.access, this.backendId, actor, teamId, userId, input);
+        return setTeamMembership(tx, this.access, this.backendId, actor, teamId, userId, input, this.resourceAccess);
     }
 
     teams(tx: BackendTransaction, actor: BackendPrincipal): Promise<BackendTeam[]> {
@@ -309,7 +344,8 @@ export class BackendStore {
             this.attachmentQuota,
             this.backendId,
             actor,
-            spaceId
+            spaceId,
+            this.resourceAccess
         );
         return async () => {
             if (attachmentIds.length) {
@@ -341,7 +377,8 @@ export class BackendStore {
             actor,
             teamId,
             spaceId,
-            changes
+            changes,
+            this.resourceAccess
         );
     }
 

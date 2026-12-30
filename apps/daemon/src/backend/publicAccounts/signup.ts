@@ -7,10 +7,12 @@ import { queryOne } from '../database';
 import { BackendError } from '../errors';
 import { BackendInvitations } from '../invitations';
 import { nameOf } from '../names';
-import { conflictAccountState, invalidAccountInput, MINUTE, type PublicAccountRuntime } from './context';
+import { conflictAccountState, DAY, invalidAccountInput, MINUTE, type PublicAccountRuntime } from './context';
 
 import type { BackendTransaction } from '../database';
 import type { MailLocale } from '../locale';
+
+export const SIGNUP_CODE_LIFETIME_MS = DAY;
 
 interface PendingSignupRow {
     email: string;
@@ -60,6 +62,7 @@ export async function startAccountSignup(
     const binder = randomBytes(32).toString('base64url');
     const code = String(randomInt(0, 1_000_000)).padStart(6, '0');
     const now = Date.now();
+    const expiresAt = now + SIGNUP_CODE_LIFETIME_MS;
     const issued = await runtime.db.write(async tx => {
         await assertSignupRecipient(runtime, tx, invitationToken, address);
         await tx.execute('DELETE FROM pending_signups WHERE "expiresAt"<=$1', [now]);
@@ -67,7 +70,7 @@ export async function startAccountSignup(
         if (!(await runtime.issue(tx, 'notice', address, null))) return false;
         await tx.execute(
             'INSERT INTO pending_signups (binder,email,name,password,code,"expiresAt","sentAt",attempts,sends,preferred_locale) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)',
-            [digest(binder), address, display, hash, digest(binder + code), now + 15 * MINUTE, now, 0, 1, locale]
+            [digest(binder), address, display, hash, digest(binder + code), expiresAt, now, 0, 1, locale]
         );
     });
     if (issued === false) throw new BackendError('rate_limited');
@@ -76,7 +79,7 @@ export async function startAccountSignup(
             mailer,
             runtime.letter(
                 address,
-                `Your verification code is ${code}\n\nIt expires in 15 minutes. If you did not request it, ignore this email.`,
+                `Your verification code is ${code}\n\nIt expires in 24 hours. If you did not request it, ignore this email.`,
                 {
                     subject: messages.emails_c87378e33dc9({}, { locale }),
                     headline: messages.emails_0d1fe19967e2({}, { locale }),

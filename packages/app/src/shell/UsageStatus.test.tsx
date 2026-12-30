@@ -618,8 +618,18 @@ describe('the popover', () => {
 });
 
 describe('the refresh action', () => {
-    it('sends agents.refresh', async () => {
-        await start(agentsWith());
+    it('refreshes previously opened models when the provider details stay the same', async () => {
+        let opusName = 'Opus 5.5';
+        await start(
+            overrideTransport(agentsWith(), {
+                getAgentModels: async () => ({ state: 'ok', models: [{ id: 'opus', name: opusName }] }),
+            })
+        );
+        const models = store.models.of('claude');
+        await models.load();
+        expect(models.models?.models).toEqual([{ id: 'opus', name: 'Opus 5.5' }]);
+
+        opusName = 'Opus 5.6';
         await openPopover();
 
         const command = vi.spyOn(store.transport, 'command');
@@ -627,6 +637,7 @@ describe('the refresh action', () => {
         await press(button(dialog()!, 'Refresh usage'));
 
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
+        await vi.waitFor(() => expect(models.models?.models).toEqual([{ id: 'opus', name: 'Opus 5.6' }]));
     });
 
     it('tells the person when the daemon refuses, and stops spinning', async () => {

@@ -65,7 +65,7 @@ import {
     WorktreeFolder,
 } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { Fragment, use, useCallback, useEffect, useState } from 'react';
+import { Fragment, use, useCallback, useEffect, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
 import { i18nDaemon } from '../shared/i18nDaemon';
@@ -98,7 +98,7 @@ import {
     type ToolView,
 } from './toolView';
 
-import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
+import type { StreamItem, StreamItemBody, ToolImageRef } from '@clowdy/protocol';
 import type { ComponentType, CSSProperties, SVGProps } from 'react';
 import type { GitIcon } from './gitActivity';
 
@@ -424,8 +424,6 @@ export interface ToolCardProps {
     hideImages?: boolean;
 }
 
-type ImageResult = { id: string; mimeType: 'image/png' | 'image/jpeg' | 'image/gif' | 'image/webp' };
-
 /** Only bytes returned by the authenticated daemon route become an image source. */
 export function ToolImage({
     image,
@@ -439,7 +437,7 @@ export function ToolImage({
     preview = false,
     plain = false,
 }: {
-    image: ImageResult;
+    image: ToolImageRef;
     item: StreamItem;
     index: number;
     thumbnail?: boolean;
@@ -447,8 +445,8 @@ export function ToolImage({
     gallery?: readonly LightboxImage[];
     onSourceChange?: (key: string, src?: string) => void;
     action?: boolean;
-    /** The screenshot as the opened call shows it: a small picture that a press opens in full. */
-    preview?: boolean;
+    /** A small picture that opens in full. A shared image supplies its own title. */
+    preview?: boolean | string;
     /** A picture with nothing to press, for a card that is pressed as a whole: no lightbox, no tooltip and no retry button (a picture that fails is the globe). Goes with `thumbnail`. */
     plain?: boolean;
 }) {
@@ -458,6 +456,7 @@ export function ToolImage({
     const [src, setSrc] = useState<string>();
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
+    const opening = useRef<AbortController | null>(null);
 
     useEffect(() => {
         let cancelled = false;
@@ -496,6 +495,8 @@ export function ToolImage({
         return () => {
             cancelled = true;
             request.cancel();
+            opening.current?.abort();
+            opening.current = null;
             if (url) revokeBlobUrl(url);
         };
     }, [transport, machineContentUnavailable, item.runId, item.id, image.id, image.mimeType, attempt, revokeBlobUrl]);
@@ -554,15 +555,35 @@ export function ToolImage({
     if (plain) return <img className={styles.plain} src={src} alt="" onError={() => setFailed(true)} />;
 
     if (preview) {
-        const label = m.desktop_action_screenshot({ number: index + 1 });
+        const label = typeof preview === 'string' ? preview : m.desktop_action_screenshot({ number: index + 1 });
+        const openPreview = async (open: () => void) => {
+            if (!image.original) {
+                open();
+                return;
+            }
+            if (opening.current) return;
+
+            const controller = new AbortController();
+            opening.current = controller;
+            try {
+                await transport.getToolImage(item.runId, item.id, image.id, controller.signal);
+                if (!controller.signal.aborted) open();
+            } catch {
+                if (!controller.signal.aborted) setFailed(true);
+            } finally {
+                if (opening.current === controller) opening.current = null;
+            }
+        };
         return (
             <Lightbox src={src} alt={label} gallery={gallery}>
                 {open => (
                     <button
                         type="button"
                         className={styles.preview}
-                        onClick={open}
-                        aria-label={m.desktop_image_view_label({ image: label.toLowerCase() })}
+                        onClick={() => void openPreview(open)}
+                        aria-label={m.desktop_image_view_label({
+                            image: typeof preview === 'string' ? label : label.toLowerCase(),
+                        })}
                     >
                         <img src={src} alt="" onError={() => setFailed(true)} />
                     </button>

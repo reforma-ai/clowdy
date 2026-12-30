@@ -15,6 +15,7 @@ import type {
     TaskPriority,
     TaskStatusCategory,
 } from './domain';
+import type { BackendMcpServer, BackendMcpServerInput, BackendMcpServerPatch, BackendRuntimeMcpServer } from './mcp';
 
 /** Collaboration authority has an independent version from the execution daemon. */
 export const BACKEND_PROTOCOL_VERSION = 1;
@@ -62,6 +63,8 @@ export interface BackendAccountSession {
     current: boolean;
     userAgent?: string;
     name?: string;
+    platform?: BackendMachinePlatform;
+    machineId?: BackendMachineId;
     updatedAt?: number;
 }
 export type BackendId = string;
@@ -89,6 +92,7 @@ export interface BackendUser {
 }
 /** An Organization (stored as a team; the ID is stable). */
 export interface BackendTeam {
+    iconUpdatedAt?: number | null;
     id: BackendTeamId;
     name: string;
     /** The caller's role, in a member's own listing. */
@@ -126,6 +130,7 @@ export type BackendAuditAction =
     | 'space.deleted'
     | 'space.moved'
     | 'organization.created'
+    | 'organization.renamed'
     | 'membership.set'
     | 'membership.removed'
     | 'user.created'
@@ -150,7 +155,12 @@ export type BackendAuditAction =
     | 'account.identity-linked'
     | 'account.identity-unlinked'
     | 'machine.controller-paired'
-    | 'machine.controller-revoked';
+    | 'machine.controller-revoked'
+    | 'resource_access.set'
+    | 'resource_access.removed'
+    | 'mcp.created'
+    | 'mcp.updated'
+    | 'mcp.deleted';
 /** An administrative change, kept for audit. Never carries credentials. */
 export interface BackendAuditEvent {
     seq: number;
@@ -214,7 +224,33 @@ export interface BackendMachineCapabilities {
     /** Sanitized Linux distribution ID (lowercase `[a-z0-9._-]{1,64}`) detected from `/etc/os-release`, when on Linux. */
     distro?: string;
 }
-/** A machine as its owner sees it. Anyone else gets `not_found`, never a hint it exists. */
+/** Organization-level resource kinds supported by generic resource access control. */
+export const BACKEND_ORGANIZATION_RESOURCE_TYPES = ['machine', 'mcp'] as const;
+export type BackendOrganizationResourceType = (typeof BACKEND_ORGANIZATION_RESOURCE_TYPES)[number];
+/** Usage access modes for a resource attached to an Organization (`owner`, `admins`, `all`, or `selected`). */
+export const BACKEND_RESOURCE_ACCESS_MODES = ['owner', 'admins', 'all', 'selected'] as const;
+export type BackendResourceAccessMode = (typeof BACKEND_RESOURCE_ACCESS_MODES)[number];
+export interface BackendResourceAccess {
+    teamId: BackendTeamId;
+    resourceType: BackendOrganizationResourceType;
+    resourceId: string;
+    mode: BackendResourceAccessMode;
+    userIds: BackendUserId[];
+    updatedAt: number;
+}
+export interface BackendResourceAccessInput {
+    mode: BackendResourceAccessMode;
+    userIds?: BackendUserId[];
+}
+export interface BackendMachineOrganizationShare {
+    teamId: BackendTeamId;
+    mode: BackendResourceAccessMode;
+    userIds: BackendUserId[];
+    canUse: boolean;
+    canManage: boolean;
+}
+
+/** A machine as its owner or an authorized member sees it. Anyone else gets `not_found`, never a hint it exists. */
 export interface BackendMachineView extends BackendMachine {
     capabilities: BackendMachineCapabilities | null;
     online: boolean;
@@ -225,6 +261,20 @@ export interface BackendMachineView extends BackendMachine {
     controllerRequired?: boolean;
     /** Owner only: approved client devices allowed to control this machine remotely. */
     controllers?: BackendMachineController[];
+    /** Display name of the machine owner, when available. */
+    ownerName?: string;
+    /** Organizations this machine is attached to, scoped to organizations the caller can see. */
+    organizationShares?: BackendMachineOrganizationShare[];
+    /** Organizations through which the caller currently has usage access to this machine. */
+    usableTeamIds?: BackendTeamId[];
+    /** Whether the caller has enabled using this machine on their account (defaults to true). */
+    accountEnabled?: boolean;
+    /** Owner only: true when at least one active desktop sign-in credential is linked to this machine. */
+    hasDesktopSession?: boolean;
+}
+
+export interface BackendOrganizationMachineView extends BackendMachineView {
+    share: BackendMachineOrganizationShare;
 }
 
 /** An approved client device allowed to control a machine remotely. */
@@ -246,10 +296,11 @@ export interface BackendControllerPairing {
 
 /**
  * The caller's authority over a machine's full workspace (files, terminals, Git). `owner`: an active owner of their own machine
- * on an approved client. `none`: everyone else or unapproved clients. Authority only: whether the machine is online and offering
- * the daemon tunnel is tracked on its live worker connection.
+ * on an approved client. `member`: an active organization member authorized to use a shared machine on an approved client.
+ * `none`: everyone else or unapproved clients. Authority only: whether the machine is online and offering the daemon tunnel is
+ * tracked on its live worker connection.
  */
-export type BackendMachineWorkspaceAccess = 'owner' | 'none';
+export type BackendMachineWorkspaceAccess = 'owner' | 'member' | 'none';
 export interface BackendMachineWorkspace {
     access: BackendMachineWorkspaceAccess;
 }
@@ -819,6 +870,11 @@ export interface BackendRoutes {
      * Another credential of the same member is untouched; administrator and worker credentials are refused (403).
      */
     'POST /v1/session/revoke': { response: { ok: true } };
+    /** Desktop client reports its device name, OS platform, and optional own machine ID so Active sessions and two-way revocation stay linked. */
+    'PUT /v1/session/device': {
+        body: { deviceName?: string; platform?: BackendMachinePlatform; machineId?: BackendMachineId };
+        response: { ok: true };
+    };
     /** Administrator: every change, or one Organization's with `teamId`. An Organization administrator: that Organization's. */
     'GET /v1/audit': {
         query: { teamId?: BackendTeamId; after?: number; limit?: number };
@@ -837,11 +893,60 @@ export interface BackendRoutes {
     'GET /v1/directory': { response: BackendBrowserDirectory };
     'GET /v1/organizations': { response: BackendBrowserOrganization[] };
     'POST /v1/organizations': { body: { name: string }; response: BackendBrowserOrganization };
+    'PATCH /v1/organizations/:id': { body: { name: string }; response: BackendBrowserOrganization };
+    'GET /v1/organizations/:id/icon': { response: Uint8Array };
+    'PUT /v1/organizations/:id/icon': { response: { iconUpdatedAt: number } };
+    'DELETE /v1/organizations/:id/icon': { response: { ok: true } };
+    'GET /v1/organizations/:teamId/resources/:resourceType/:resourceId/access': {
+        response: BackendResourceAccess;
+    };
+    'PUT /v1/organizations/:teamId/resources/:resourceType/:resourceId/access': {
+        body: BackendResourceAccessInput;
+        response: BackendResourceAccess;
+    };
+    'DELETE /v1/organizations/:teamId/resources/:resourceType/:resourceId/access': {
+        response: { ok: true };
+    };
+    'GET /v1/organizations/:teamId/machines': { response: BackendOrganizationMachineView[] };
+    'GET /v1/organizations/:teamId/mcp': {
+        query: { spaceId?: BackendSpaceId };
+        response: { servers: BackendMcpServer[] };
+    };
+    'POST /v1/organizations/:teamId/mcp': {
+        body: BackendMcpServerInput;
+        response: BackendMcpServer;
+    };
+    'PATCH /v1/organizations/:teamId/mcp/:id': {
+        body: BackendMcpServerPatch;
+        response: BackendMcpServer;
+    };
+    'DELETE /v1/organizations/:teamId/mcp/:id': {
+        response: { ok: true };
+    };
+    'PUT /v1/organizations/:teamId/mcp/:id/account-preference': {
+        body: { enabled: boolean };
+        response: BackendMcpServer;
+    };
+    'GET /v1/spaces/:spaceId/mcp': {
+        response: { servers: BackendMcpServer[]; teamName: string };
+    };
+    /** Worker only: decrypted runtime configs for authorized `(spaceId, userId)`, filtered to `enabled && accountEnabled`. */
+    'GET /v1/spaces/:spaceId/mcp/runtime': {
+        response: { servers: BackendRuntimeMcpServer[] };
+    };
     'GET /v1/profile': { response: BackendBrowserProfile };
     'POST /v1/profile': {
         body: { name?: string; avatar?: BackendProfileAvatarUpdate };
         response: BackendBrowserProfile;
     };
+    'GET /v1/account': { response: BackendBrowserAccount };
+    'POST /v1/account/email': {
+        body: { email: string; password: string; locale?: 'en' | 'es' | 'ru' };
+        response: { ok: true };
+    };
+    'POST /v1/account/recover': { body: { email: string; locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
+    'GET /v1/account/social/identities': { response: BackendAccountSignIn };
+    'POST /v1/account/social/unlink': { body: { provider: BackendSocialProviderId }; response: BackendAccountSignIn };
     'GET /v1/client-trust': { response: BackendClientTrustStatus };
     'POST /v1/client-trust/request': {
         body: { name?: string; numberMatch?: boolean };
@@ -890,7 +995,7 @@ export interface BackendRoutes {
         response: { ok: true };
     };
     /** Client: a pairing code for a machine of the caller. Admin: for the user named in `ownerUserId`. */
-    'POST /v1/pairings': { body: { ownerUserId?: BackendUserId }; response: BackendPairing };
+    'POST /v1/pairings': { body: { ownerUserId?: BackendUserId; linkClient?: boolean }; response: BackendPairing };
     /**
      * No bearer: the code is the credential. Redeems the code for a worker credential, returned once. The same `machineKey`
      * re-paired by its owner keeps the machine and rotates its credential; an active machine of another owner is a `conflict`.
@@ -916,6 +1021,11 @@ export interface BackendRoutes {
             name?: string;
             controllerRequired?: boolean;
         };
+        response: BackendMachineView;
+    };
+    /** Caller's per-account preference for whether to connect to and show this machine in pickers. */
+    'PUT /v1/machines/:id/account-preference': {
+        body: { enabled: boolean };
         response: BackendMachineView;
     };
     /** Owner only: generate a short-lived XXXX-XXXX code allowing another signed-in device to control this machine. */
@@ -1094,6 +1204,8 @@ export interface BackendBrowserAccount {
     login: string | null;
     /** The verified email address, or `null`. */
     email: string | null;
+    /** Account security capabilities reported by `/v1/account` for native clients. */
+    capabilities?: Pick<BackendAuthCapabilities, 'providers' | 'emailVerification' | 'passwordRecovery'>;
 }
 export interface BackendAuthRoutes {
     'GET /auth/capabilities': { response: BackendAuthCapabilities };
@@ -1139,6 +1251,7 @@ export interface BackendAuthRoutes {
     /** Needs a session of the account that asked. */
     'POST /auth/email/confirm': { body: { token: string; locale?: 'en' | 'es' | 'ru' }; response: { ok: true } };
     'POST /auth/organizations': { body: { name: string }; response: BackendBrowserOrganization };
+    'POST /auth/organizations/update': { body: { teamId: string; name: string }; response: BackendBrowserOrganization };
     'POST /auth/spaces': { body: { teamId: string; name: string; personal?: boolean }; response: BackendSpace };
     'POST /auth/spaces/update': {
         body: { teamId: string; spaceId: string; name?: string; targetTeamId?: string };
@@ -1211,7 +1324,10 @@ export interface BackendAuthRoutes {
     'GET /auth/credentials': { response: BackendAccountSession[] };
     'POST /auth/revoke-others': { response: { ok: true } };
     'POST /auth/credential-revoke': { body: { id: string }; response: { ok: true } };
-    'POST /auth/desktop/start': { body: { state: string }; response: BackendDesktopAuthorization };
+    'POST /auth/desktop/start': {
+        body: { state: string; deviceName?: string; platform?: BackendMachinePlatform };
+        response: BackendDesktopAuthorization;
+    };
     'POST /auth/desktop/authorize': {
         body: { id: string; state: string; consent: true; code: string };
         response: { ok: true };

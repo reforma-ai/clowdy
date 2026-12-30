@@ -8,7 +8,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../stores';
-import { DeviceStatusToast } from './DeviceStatusToast';
+import { BANNER_DELAY_MS } from '../stores/RootStore';
+import { DeviceStatusToast, LOADING_DELAY_MS, MIN_SHOWN_MS } from './DeviceStatusToast';
 import { deviceStatusText } from './deviceStatusText.testing';
 
 import type { DaemonMachineChoice, DaemonProjectBinding } from '../stores/RootStore';
@@ -37,6 +38,8 @@ const draw = () =>
             </RootStoreProvider>
         );
     });
+/** Lets the page's clock run. */
+const pass = (ms: number) => act(() => vi.advanceTimersByTime(ms));
 const setBanner = (visible: boolean) =>
     act(() =>
         runInAction(() => {
@@ -50,10 +53,12 @@ beforeEach(async () => {
     reactRoot = createRoot(container);
     store = new RootStore(new FixtureTransport(), { storage: { getItem: () => null, setItem: () => undefined } });
     await store.load();
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
 });
 
 afterEach(() => {
     act(() => reactRoot.unmount());
+    vi.useRealTimers();
     vi.restoreAllMocks();
     store.dispose();
     container.remove();
@@ -68,6 +73,7 @@ describe('the toast of a device that is not ready', () => {
             remote('two', 'Docker 2', 'connecting'),
         ]);
         await draw();
+        pass(LOADING_DELAY_MS);
         expect(deviceStatusText()).toBe(m.desktop_connecting_name({ name: 'Docker 1' }));
     });
 
@@ -81,6 +87,7 @@ describe('the toast of a device that is not ready', () => {
         expect(deviceStatusText()).toBe(m.desktop_retrying());
 
         choices.mockReturnValue([]);
+        pass(MIN_SHOWN_MS);
         setBanner(false);
         expect(deviceStatusText()).toBeUndefined();
     });
@@ -95,6 +102,7 @@ describe('the toast of a device that is not ready', () => {
         const key = () => toast.queue.visibleToasts.find(({ content }) => content.status)?.key;
 
         show('Docker 1');
+        pass(LOADING_DELAY_MS);
         const first = key();
         show('Docker 2');
         expect(deviceStatusText()).toBe(m.desktop_connecting_name({ name: 'Docker 2' }));
@@ -105,8 +113,53 @@ describe('the toast of a device that is not ready', () => {
         expect(key()).toBeUndefined();
 
         show();
+        pass(MIN_SHOWN_MS);
         show('Docker 1');
+        pass(LOADING_DELAY_MS);
         expect(deviceStatusText()).toBe(m.desktop_connecting_name({ name: 'Docker 1' }));
+    });
+
+    it('never flashes: a short load shows nothing, each Space waits anew, and a toast that came up stays a moment', async () => {
+        const connecting = observable.array<string>();
+        vi.spyOn(store, 'spaceMachineChoices').mockImplementation(() =>
+            connecting.map(name => remote(name, name, 'connecting'))
+        );
+        const set = (change: () => void) => act(() => runInAction(change));
+        await draw();
+
+        set(() => connecting.replace(['Docker 1']));
+        pass(LOADING_DELAY_MS - 1);
+        set(() => connecting.clear());
+        pass(LOADING_DELAY_MS);
+        expect(deviceStatusText()).toBeUndefined();
+
+        set(() => connecting.replace(['Docker 1']));
+        pass(LOADING_DELAY_MS - 1);
+        const first = store.selectedProjectId;
+        const select = (id: string | null) =>
+            set(() => {
+                store.selectedProjectId = id;
+            });
+        select('prj_other');
+        pass(LOADING_DELAY_MS - 1);
+        expect(deviceStatusText()).toBeUndefined();
+        pass(1);
+        expect(deviceStatusText()).toBe(m.desktop_connecting_name({ name: 'Docker 1' }));
+
+        // Away and back: the wait of the Space starts over there too.
+        select(first);
+        pass(MIN_SHOWN_MS);
+        expect(deviceStatusText()).toBeUndefined();
+        select('prj_other');
+        expect(deviceStatusText()).toBeUndefined();
+        pass(LOADING_DELAY_MS);
+        expect(deviceStatusText()).toBeDefined();
+
+        set(() => connecting.clear());
+        pass(MIN_SHOWN_MS - 1);
+        expect(deviceStatusText()).toBeDefined();
+        pass(1);
+        expect(deviceStatusText()).toBeUndefined();
     });
 
     it.each([
@@ -125,17 +178,11 @@ describe('the toast of a device that is not ready', () => {
             vi.spyOn(store, 'projectBindings').mockReturnValue([binding]);
             await binding.state!.load();
         }
-        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
-        try {
-            await draw();
-            expect(deviceStatusText()).toBeUndefined();
-            act(() => {
-                vi.advanceTimersByTime(3000);
-            });
-            expect(deviceStatusText()).toBe(m.desktop_reconnecting_name({ name: 'Docker 1' }));
-        } finally {
-            vi.useRealTimers();
-        }
+        await draw();
+        pass(BANNER_DELAY_MS - 1);
+        expect(deviceStatusText()).toBeUndefined();
+        pass(1);
+        expect(deviceStatusText()).toBe(m.desktop_reconnecting_name({ name: 'Docker 1' }));
     });
 
     it.each([

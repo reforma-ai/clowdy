@@ -20,6 +20,7 @@
 .titleLine {
     display: flex;
     align-items: center;
+    flex-wrap: wrap;
     gap: var(--spacing-sm);
     min-width: 0;
 }
@@ -38,4 +39,16 @@
     align-items: center;
     justify-content: flex-end;
     gap: var(--spacing-sm);
+}
+
+@media (max-width: 639px) {
+    .row {
+        flex-wrap: wrap;
+        gap: var(--spacing-md);
+    }
+
+    .side {
+        flex-wrap: wrap;
+        margin-inline-start: auto;
+    }
 }

@@ -12,6 +12,7 @@ import {
 } from './nativeActivityBadge';
 import { NATIVE_ACTIVITY_ICON } from './nativeActivityIcon';
 
+import type { AutoAnswerCountdown } from '@clowdy/protocol';
 import type { MenuItemConstructorOptions } from 'electron';
 import type {
     NativeActivityAnchor,
@@ -44,10 +45,10 @@ function idleTrayIcon(darkInk: boolean) {
 }
 
 /** The mark and up to two highest-priority nonzero counters, at 1x and 2x so it stays sharp on any display. */
-function badgeImage(counts: NativeActivitySnapshot['counts'], look: BadgeLook) {
+function badgeImage(counts: NativeActivitySnapshot['counts'], look: BadgeLook, countdownShare?: number) {
     const image = nativeImage.createEmpty();
     for (const scaleFactor of [1, 2] as const) {
-        const badge = renderActivityBadge(counts, scaleFactor, look);
+        const badge = renderActivityBadge(counts, scaleFactor, look, countdownShare);
         if (!badge) return;
         image.addRepresentation({ scaleFactor, buffer: encodePng(badge.width, badge.height, badge.rgba) });
     }
@@ -60,7 +61,13 @@ export type StatusAppearanceAddon = {
 };
 
 export interface NotchWingController {
-    update: (payload: { visible: boolean; idle: boolean; indicators: ActivityIndicatorItem[] }) => void;
+    update: (payload: {
+        visible: boolean;
+        idle: boolean;
+        indicators: ActivityIndicatorItem[];
+        autoAnswer?: AutoAnswerCountdown;
+        alertAutoAnswer?: AutoAnswerCountdown | null;
+    }) => void;
     notify?: (notification: NativeActivityNotification) => boolean;
     dispose: () => void;
 }
@@ -85,6 +92,8 @@ export interface LiveActivityUpdatePayload {
     drafts: number;
     headline: string;
     groupsJson: string;
+    autoAnswer?: AutoAnswerCountdown;
+    alertAutoAnswer?: AutoAnswerCountdown | null;
 }
 
 export interface LiveActivityNotifyPayload {
@@ -97,6 +106,7 @@ export interface LiveActivityNotifyPayload {
     projectIconPath?: string;
     projectId: string;
     chatId: string;
+    autoAnswer?: AutoAnswerCountdown;
 }
 
 export interface LiveActivityAddon {
@@ -166,6 +176,8 @@ export class NativeActivity {
     #snapshot: NativeActivitySnapshot | undefined;
     /** What the tray image shows, so an unchanged badge is not redrawn. */
     #shown: string | undefined;
+    #trayCountdown: ReturnType<typeof setTimeout> | undefined;
+    #alertRunId: string | undefined;
     #appearance: MenuBarAppearance | undefined;
     #stopWatching: (() => void) | undefined;
     #stopThemeWatch: (() => void) | undefined;
@@ -225,7 +237,7 @@ export class NativeActivity {
             if (islandAvailable && liveAddon?.notify) {
                 const projectIconPath = this.#islandIcons.pathOf(notification.projectIconDataUrl);
                 try {
-                    return liveAddon.notify({
+                    const shown = liveAddon.notify({
                         kind: notification.kind ?? 'completion',
                         title: notification.title,
                         body: notification.body,
@@ -235,7 +247,10 @@ export class NativeActivity {
                         ...(projectIconPath && { projectIconPath }),
                         projectId: notification.projectId,
                         chatId: notification.chatId,
+                        ...(notification.autoAnswer && { autoAnswer: notification.autoAnswer }),
                     });
+                    if (shown) this.#alertRunId = notification.runId;
+                    return shown;
                 } catch (error) {
                     console.warn('Could not notify macOS Live Activity:', error);
                     return false;
@@ -248,7 +263,9 @@ export class NativeActivity {
         const notch = this.#ensureNotch();
         if (!notch?.notify) return false;
         try {
-            return notch.notify(notification);
+            const shown = notch.notify(notification);
+            if (shown) this.#alertRunId = notification.runId;
+            return shown;
         } catch (error) {
             console.warn('Could not notify macOS notch island:', error);
             return false;
@@ -280,6 +297,16 @@ export class NativeActivity {
             return;
         }
         this.#contextMenu = this.#buildContextMenu();
+
+        const autoAnswer = this.#nextCountdown();
+        const alertAutoAnswer = this.#alertRunId
+            ? (snapshot.groups.flatMap(group => group.entries).find(entry => entry.id === this.#alertRunId)
+                  ?.autoAnswer ?? null)
+            : undefined;
+        const countdowns = {
+            ...(autoAnswer && { autoAnswer }),
+            ...(alertAutoAnswer !== undefined && { alertAutoAnswer }),
+        };
 
         const desired = snapshot.placement ?? 'menu-bar';
         if (desired === 'dynamic-island') this.#ensureLiveAvailabilityWatch();
@@ -320,6 +347,7 @@ export class NativeActivity {
                     drafts: snapshot.counts.drafts,
                     headline,
                     groupsJson: this.#islandGroupsJson(snapshot.island),
+                    ...countdowns,
                 });
             } catch (error) {
                 console.warn('Could not update macOS Live Activity:', error);
@@ -345,6 +373,7 @@ export class NativeActivity {
                     visible: !(snapshot.hideWhenIdle && idle),
                     idle,
                     indicators,
+                    ...countdowns,
                 });
                 return;
             }
@@ -523,6 +552,7 @@ export class NativeActivity {
     }
 
     #drawTray(): void {
+        clearTimeout(this.#trayCountdown);
         const tray = this.#tray;
         const counts = this.#snapshot?.counts;
         if (!tray || !counts) return;
@@ -530,10 +560,26 @@ export class NativeActivity {
         const look: BadgeLook =
             process.platform === 'darwin' ? (this.#appearance ?? 'template') : darkTaskbar ? 'dark' : 'light';
         const { working, unread, attention, drafts } = counts;
-        const shown = `${working} ${unread} ${attention} ${drafts} ${look}`;
+        const now = Date.now();
+        const countdown = this.#nextCountdown(now);
+        const share = countdown && Math.min(1, (countdown.at - now) / (countdown.at - countdown.from));
+        const renderedShare = share === undefined ? undefined : Math.round(share * 100) / 100;
+        if (countdown) this.#trayCountdown = setTimeout(() => this.#drawTray(), Math.min(1000, countdown.at - now));
+        const shown = `${working} ${unread} ${attention} ${drafts} ${look} ${renderedShare ?? ''}`;
         if (shown === this.#shown) return;
         this.#shown = shown;
-        tray.setImage(badgeImage(counts, look) ?? idleTrayIcon(darkTaskbar));
+        tray.setImage(badgeImage(counts, look, renderedShare) ?? idleTrayIcon(darkTaskbar));
+    }
+
+    /** The next question due is the countdown shown next to the total attention count. */
+    #nextCountdown(now = Date.now()): AutoAnswerCountdown | undefined {
+        let next: AutoAnswerCountdown | undefined;
+        for (const group of this.#snapshot?.groups ?? []) {
+            for (const { autoAnswer } of group.entries) {
+                if (autoAnswer && autoAnswer.at > now && (!next || autoAnswer.at < next.at)) next = autoAnswer;
+            }
+        }
+        return next;
     }
 
     unavailable(): void {
@@ -548,6 +594,7 @@ export class NativeActivity {
     }
 
     #disposeTray(): void {
+        clearTimeout(this.#trayCountdown);
         this.#stopWatching?.();
         this.#stopWatching = undefined;
         this.#stopThemeWatch?.();
@@ -576,5 +623,6 @@ export class NativeActivity {
         this.#endIsland(blocking);
         this.#contextMenu = undefined;
         this.#snapshot = undefined;
+        this.#alertRunId = undefined;
     }
 }

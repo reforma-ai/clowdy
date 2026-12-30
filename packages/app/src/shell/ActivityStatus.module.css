@@ -46,7 +46,8 @@
     gap: var(--spacing-sm);
 }
 
-.end .rowDot {
+.end .rowDot,
+.timedRowDot > [data-tone] {
     width: var(--spacing-sm);
     height: var(--spacing-sm);
 }
@@ -54,6 +55,12 @@
 /* In line with the dot inside the ring of a question that counts down. */
 .end :is(.rowDot, .ring) {
     margin-inline: var(--spacing-4);
+}
+
+.timedRowDot {
+    display: grid;
+    place-items: center;
+    width: calc(var(--spacing-sm) + 2 * var(--spacing-4));
 }
 
 .end .ring[data-tone='success'] {

@@ -13,6 +13,7 @@ import {
     SOCKET_IDLE_MS,
     SOCKET_OPEN_TIMEOUT_MS,
     SOCKET_PROBE_TIMEOUT_MS,
+    SOCKET_QUICK_RETRIES,
     SOCKET_RECONNECT_MIN_MS,
 } from './interactiveSocket';
 import { type ScriptedSocket, scriptedSockets } from './testing';
@@ -958,18 +959,20 @@ describe('InteractiveSocket subscriptions', () => {
             () => undefined,
             () => undefined
         );
-        at(0).drop(1006);
+        for (let tries = 0; tries < SOCKET_QUICK_RETRIES; tries++) {
+            at(tries).drop(1006);
+            await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+            expect(sockets).toHaveLength(tries + 2);
+        }
+        at(SOCKET_QUICK_RETRIES).drop(1006);
         await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
-        expect(sockets).toHaveLength(2);
-        at(1).drop(1006);
+        expect(sockets).toHaveLength(SOCKET_QUICK_RETRIES + 1);
         await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
-        expect(sockets).toHaveLength(2);
-        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
-        expect(sockets).toHaveLength(3);
+        expect(sockets).toHaveLength(SOCKET_QUICK_RETRIES + 2);
         stop();
-        at(2).drop(1006);
+        at(SOCKET_QUICK_RETRIES + 1).drop(1006);
         await vi.advanceTimersByTimeAsync(60_000);
-        expect(sockets).toHaveLength(3);
+        expect(sockets).toHaveLength(SOCKET_QUICK_RETRIES + 2);
     });
 });
 

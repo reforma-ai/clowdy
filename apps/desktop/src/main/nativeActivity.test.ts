@@ -241,6 +241,50 @@ describe('native activity tray', () => {
         native.dispose();
     });
 
+    it('adds and clears a notch countdown while its attention notification is visible', () => {
+        const update = vi.fn();
+        const notify = vi.fn(() => true);
+        const native = new NativeActivity(
+            { open: () => {}, quit: () => {} },
+            () => undefined,
+            () => ({ hasNotch: () => true, create: () => ({ update, notify, dispose: () => {} }) })
+        );
+        const base = { ...snapshot({ attention: 1 }), placement: 'notch' as const };
+        const target = { projectId: 'space', chatId: 'chat' };
+        const question = { ...target, kind: 'attention' as const, title: 'Question', body: 'Waiting', runId: 'run' };
+        const entry = {
+            id: 'run',
+            title: 'Question',
+            target,
+            depth: 0,
+            working: false,
+            unread: false,
+            attention: true,
+            draft: false,
+            context: false,
+        };
+        const group = { projectId: 'space', name: 'Space' };
+
+        native.update({ ...base, groups: [{ ...group, entries: [entry] }] });
+        expect(native.notify(question)).toBe(true);
+        expect(notify).toHaveBeenCalledWith(question);
+
+        const now = Date.now();
+        const autoAnswer = { from: now, at: now + 60_000 };
+        native.update({ ...base, groups: [{ ...group, entries: [{ ...entry, autoAnswer }] }] });
+        expect(update).toHaveBeenLastCalledWith(expect.objectContaining({ autoAnswer, alertAutoAnswer: autoAnswer }));
+
+        native.update({ ...base, groups: [{ ...group, entries: [entry] }] });
+        expect(update.mock.calls.at(-1)?.[0]).not.toHaveProperty('autoAnswer');
+        expect(update).toHaveBeenLastCalledWith(
+            expect.objectContaining({
+                indicators: [{ kind: 'attention', count: 1 }],
+                alertAutoAnswer: null,
+            })
+        );
+        native.dispose();
+    });
+
     it('uses the notch wing when available, hides when idle if configured, and falls back to tray when unavailable', () => {
         let notchAvailable = true;
         const updates: Array<{ visible: boolean; idle: boolean; indicators: Array<{ kind: string; count: number }> }> =

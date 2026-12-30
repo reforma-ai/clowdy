@@ -17,6 +17,7 @@ import { useEffect, useRef, useState } from 'react';
 import { connectionName } from '../features/backends/backendsView';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { ActivityIndicator } from '../shared/ActivityIndicator';
+import { OrganizationIcon } from '../shared/OrganizationIcon';
 import { ProjectIcon } from '../shared/ProjectIcon';
 import { SCREEN_TITLE } from '../shared/screenTitle';
 import { useOptionalProjectState, useRootStore } from '../stores';
@@ -162,7 +163,18 @@ export function ProjectSelect() {
                                 }
                                 disallowEmptySelection
                             >
-                                {groups.length > 1 && <MenuHeader>{name}</MenuHeader>}
+                                {groups.length > 1 && (
+                                    <MenuHeader>
+                                        {organization ? (
+                                            <span className={styles.groupHeader}>
+                                                <OrganizationIcon organization={organization} size={14} />
+                                                <span className={styles.groupHeaderName}>{name}</span>
+                                            </span>
+                                        ) : (
+                                            name
+                                        )}
+                                    </MenuHeader>
+                                )}
                                 {projects.flatMap((project, index) => {
                                     const item = shared.get(project.id);
                                     const row = item ? (

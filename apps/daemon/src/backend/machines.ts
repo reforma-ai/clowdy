@@ -1,9 +1,11 @@
 import {
     getMachine,
     listMachines,
+    listOrganizationMachines,
     recordMachineHello,
     recordMachineSeen,
     revokeMachine,
+    setAccountMachinePreference,
     updateMachine,
 } from './machines/lifecycle';
 import { createMachinePairing, redeemMachinePairing } from './machines/pairing';
@@ -24,6 +26,7 @@ import type {
     BackendMachine,
     BackendMachineRequest,
     BackendMachineView,
+    BackendOrganizationMachineView,
     BackendPairing,
     BackendPrincipal,
     BackendRequestEnvelope,
@@ -79,8 +82,13 @@ export class BackendMachines {
 
     // --- Pairing & controllers ---
 
-    createPairing(tx: BackendTransaction, actor: BackendPrincipal, ownerUserId?: unknown): Promise<BackendPairing> {
-        return createMachinePairing(tx, this.context, actor, ownerUserId);
+    createPairing(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        ownerUserId?: unknown,
+        linkCredentialId?: string | null
+    ): Promise<BackendPairing> {
+        return createMachinePairing(tx, this.context, actor, ownerUserId, linkCredentialId);
     }
 
     pair(
@@ -113,6 +121,27 @@ export class BackendMachines {
         credentialId?: string | null
     ): Promise<BackendMachineView> {
         return getMachine(tx, this.context, actor, machineId, online, credentialId);
+    }
+
+    listOrganization(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        teamId: string,
+        online: (machineId: string) => boolean,
+        credentialId?: string | null
+    ): Promise<BackendOrganizationMachineView[]> {
+        return listOrganizationMachines(tx, this.context, actor, teamId, online, credentialId);
+    }
+
+    setAccountPreference(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        machineId: string,
+        enabled: boolean,
+        online: boolean,
+        credentialId?: string | null
+    ): Promise<BackendMachineView> {
+        return setAccountMachinePreference(tx, this.context, actor, machineId, enabled, online, credentialId);
     }
 
     update(

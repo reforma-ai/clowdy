@@ -1068,7 +1068,23 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'REP-2',
         ]);
         expect(open).toMatchObject({ total: 2, counts: { todo: 2 } });
+        expect(open.statuses[0]).toBe('Backlog (backlog)');
         expect(open.statuses).toContain('Done (done)');
+
+        // Deferred work parked in Backlog stays out of work in flight, while its count and explicit filters include it.
+        const deferred = await full('clowdy task create "Future cleanup" --status backlog');
+        expect(deferred.task).toMatchObject({ key: 'REP-3', status: 'Backlog' });
+        const withBacklog = await json('clowdy task list');
+        expect(withBacklog.tasks.map((row: { key: string }) => row.key).sort()).toEqual(['REP-1', 'REP-2']);
+        expect(withBacklog).toMatchObject({ total: 2, counts: { todo: 2, backlog: 1 } });
+        expect((await json('clowdy task list --status backlog')).tasks.map((row: { key: string }) => row.key)).toEqual([
+            'REP-3',
+        ]);
+        expect((await json('clowdy task list --all')).tasks.map((row: { key: string }) => row.key).sort()).toEqual([
+            'REP-1',
+            'REP-2',
+            'REP-3',
+        ]);
 
         expect((await full('clowdy task update REP-1 --status done')).task).toMatchObject({ status: 'Done' });
         expect((await json('clowdy task list')).tasks.map((row: { key: string }) => row.key)).toEqual(['REP-2']);

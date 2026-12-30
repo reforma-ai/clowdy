@@ -1,8 +1,12 @@
 import { MEMORY_LIMITS, MEMORY_NAME_PATTERN, MEMORY_NOTE_TYPES, MEMORY_RESERVED_NAMES } from '@clowdy/protocol';
 
 import type {
+    BackendAccountSession,
     BackendActor,
     BackendMachineView,
+    BackendMcpServer,
+    BackendMcpServerInput,
+    BackendMcpServerPatch,
     BackendPreferences,
     BackendPreferencesChange,
     BackendResolvedSettings,
@@ -22,7 +26,7 @@ import type { BackendConnection, BackendRequest, BackendResponse, BackendsBridge
 /** A development page (`?fixtures`) has backends in memory: Clowdy Cloud signed out, and a team's with machines in each state. With `&signedOut` nobody is signed in anywhere. */
 
 const NOW = Date.now();
-const TEAM: BackendTeam = { id: 'team_design', name: 'Design team' };
+const TEAM: BackendTeam = { id: 'team_design', name: 'Design team', role: 'admin' };
 const SPACES: BackendSpace[] = [{ id: 'space_site', teamId: TEAM.id, name: 'Website' }];
 const MACHINES: BackendMachineView[] = [
     {
@@ -34,6 +38,11 @@ const MACHINES: BackendMachineView[] = [
         capabilities: null,
         online: true,
         lastSeenAt: NOW,
+        ownerName: 'Max',
+        workspace: { access: 'owner' },
+        controllerRequired: true,
+        hasDesktopSession: true,
+        organizationShares: [{ teamId: TEAM.id, mode: 'all', userIds: [], canUse: true, canManage: true }],
     },
     {
         id: 'machine_linux',
@@ -44,6 +53,46 @@ const MACHINES: BackendMachineView[] = [
         capabilities: null,
         online: false,
         lastSeenAt: NOW - 3 * 60 * 60_000,
+        workspace: { access: 'owner' },
+        controllerRequired: true,
+    },
+];
+const MAC_AGENT = 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36';
+/** Desktop apps signed in to the fixture account: this one, one that is a device too, and one from before apps told their name. */
+const DESKTOP_APPS: BackendAccountSession[] = [
+    {
+        id: 'app_mac',
+        expiresAt: null,
+        current: true,
+        name: 'MacBook Pro',
+        platform: 'darwin',
+        updatedAt: NOW,
+    },
+    {
+        id: 'app_pc',
+        expiresAt: null,
+        current: false,
+        name: 'MAKSIMKACHUE7A6',
+        platform: 'windows',
+        machineId: 'machine_pc',
+        updatedAt: NOW - 60 * 60_000,
+    },
+    { id: 'app_old', expiresAt: null, current: false, updatedAt: NOW - 9 * 24 * 60 * 60_000 },
+];
+const BROWSERS: BackendAccountSession[] = [
+    {
+        id: 'browser_mac',
+        expiresAt: null,
+        current: false,
+        userAgent: `${MAC_AGENT} Chrome/140.0.0.0 Safari/537.36`,
+        updatedAt: NOW - 2 * 60 * 60_000,
+    },
+    {
+        id: 'browser_pad',
+        expiresAt: null,
+        current: false,
+        userAgent: 'Mozilla/5.0 (iPad; CPU OS 26_0 like Mac OS X) Version/26.0 Safari/604.1',
+        updatedAt: NOW - 24 * 60 * 60_000,
     },
 ];
 
@@ -498,10 +547,159 @@ function fixtureMemory(connectionId: string) {
     };
 }
 
-const ME: BackendConnection['user'] = { id: 'user_max', name: 'Max' };
+/** Each fixture bridge keeps shared MCP metadata isolated from other fixture pages. */
+function fixtureMcpServers() {
+    const base = {
+        teamId: TEAM.id,
+        enabled: true,
+        access: { mode: 'all' as const, userIds: [] },
+        canUse: true,
+        canManage: true,
+        accountEnabled: true,
+        createdByUserId: 'user_max',
+        createdAt: NOW,
+        updatedAt: NOW,
+    };
+    const servers: BackendMcpServer[] = [
+        {
+            ...base,
+            id: 'mcp_linear',
+            spaceId: null,
+            name: 'linear',
+            transport: 'http',
+            url: 'https://mcp.linear.app/mcp',
+            headerNames: [],
+            hasBearerToken: false,
+        },
+        {
+            ...base,
+            id: 'mcp_context7',
+            spaceId: null,
+            name: 'context7',
+            transport: 'http',
+            url: 'https://mcp.context7.com/mcp',
+            headerNames: ['Authorization', 'X-Team'],
+            hasBearerToken: true,
+        },
+        {
+            ...base,
+            id: 'mcp_website',
+            spaceId: 'space_site',
+            name: 'website-tools',
+            transport: 'stdio',
+            command: 'bunx',
+            args: ['@modelcontextprotocol/server-filesystem', '/workspace/website'],
+            envKeys: ['API_KEY'],
+            access: { mode: 'selected', userIds: ['user_anna'] },
+        },
+    ];
+    let ids = 0;
+    // The fixture only needs to track saved keys: secret values never leave a write request.
+    const validSecrets = (input: BackendMcpServerPatch, previous?: BackendMcpServer) =>
+        (['env', 'headers'] as const).every(field => {
+            const value = input[field];
+            if (value === undefined) return true;
+            if (value === null || typeof value !== 'object' || Array.isArray(value)) return false;
+            const keys = field === 'env' ? previous?.envKeys : previous?.headerNames;
+            return Object.entries(value).every(
+                ([key, secret]) =>
+                    typeof secret === 'string' ||
+                    (secret === null &&
+                        keys?.some(saved =>
+                            field === 'headers' ? saved.toLowerCase() === key.toLowerCase() : saved === key
+                        ))
+            );
+        });
+    const apply = (server: BackendMcpServer, input: BackendMcpServerPatch) => {
+        const { env, headers, access, ...config } = input;
+        Object.assign(server, config);
+        if (access)
+            server.access = {
+                mode: access.mode,
+                userIds: access.mode === 'selected' ? [...(access.userIds ?? [])] : [],
+            };
+        if (env !== undefined) server.envKeys = Object.keys(env).sort();
+        if (headers !== undefined) {
+            server.headerNames = Object.keys(headers).sort();
+            server.hasBearerToken = server.headerNames.some(name => name.toLowerCase() === 'authorization');
+        }
+        server.updatedAt = Date.now();
+    };
+    return (method: string, path: string, body: unknown) => {
+        const url = new URL(path, 'https://fixture.invalid');
+        const collection = /^\/v1\/organizations\/([^/]+)\/mcp(?:\/([^/]+)(\/account-preference)?)?$/.exec(
+            url.pathname
+        );
+        const resource = /^\/v1\/organizations\/([^/]+)\/resources\/mcp\/([^/]+)\/access$/.exec(url.pathname);
+        const match = collection ?? resource;
+        if (!match || decodeURIComponent(match[1]!) !== TEAM.id) return undefined;
+        const id = match[2] && decodeURIComponent(match[2]);
+        const server = servers.find(item => item.id === id);
+        if (resource) {
+            if (!server) return 'not_found';
+            if (method === 'DELETE') return 'invalid';
+            if (method === 'PUT') {
+                const input = body as BackendMcpServerInput['access'];
+                if (!input || !['owner', 'admins', 'all', 'selected'].includes(input.mode)) return 'invalid';
+                apply(server, { access: input });
+            } else if (method !== 'GET') return 'invalid';
+            return {
+                teamId: server.teamId,
+                resourceType: 'mcp',
+                resourceId: server.id,
+                ...server.access,
+                updatedAt: server.updatedAt,
+            };
+        }
+        if (!id) {
+            if (method === 'GET') {
+                const spaceId = url.searchParams.get('spaceId');
+                return {
+                    servers: servers
+                        .filter(item => spaceId === null || item.spaceId === null || item.spaceId === spaceId)
+                        .sort((a, b) => Number(a.spaceId !== null) - Number(b.spaceId !== null)),
+                };
+            }
+            if (method !== 'POST') return 'invalid';
+            const input = body as BackendMcpServerInput;
+            if (!input?.name || !['http', 'stdio'].includes(input.transport) || !validSecrets(input)) return 'invalid';
+            const created: BackendMcpServer = {
+                ...base,
+                access: { mode: 'all', userIds: [] },
+                id: `mcp_fixture_${++ids}`,
+                spaceId: null,
+                name: input.name,
+                transport: input.transport,
+            };
+            apply(created, input);
+            servers.push(created);
+            return created;
+        }
+        if (!server) return 'not_found';
+        if (collection?.[3]) {
+            if (method !== 'PUT' || typeof (body as { enabled?: unknown })?.enabled !== 'boolean') return 'invalid';
+            server.accountEnabled = (body as { enabled: boolean }).enabled;
+            return server;
+        }
+        if (method === 'DELETE') {
+            servers.splice(servers.indexOf(server), 1);
+            return { ok: true };
+        }
+        if (method === 'PATCH') {
+            const input = body as BackendMcpServerPatch;
+            if (!input || !validSecrets(input, server)) return 'invalid';
+            apply(server, input);
+            return server;
+        }
+        return 'invalid';
+    };
+}
+
+const ME: NonNullable<BackendConnection['user']> = { id: 'user_max', name: 'Max' };
 
 export function fixtureBackends(search = ''): BackendsBridge {
     const memories = new Map<string, ReturnType<typeof fixtureMemory>>();
+    const mcps = new Map<string, ReturnType<typeof fixtureMcpServers>>();
     const boards = new Map<string, ReturnType<typeof fixtureBoard>>();
     const documents = new Map<string, BackendSettingsDocument>();
     const preferences = new Map<string, BackendPreferences>();
@@ -514,6 +712,16 @@ export function fixtureBackends(search = ''): BackendsBridge {
     const emit = () => listeners.forEach(listener => listener(connections));
     const request = async <T>({ connectionId, method, path, body }: BackendRequest): Promise<BackendResponse<T>> => {
         const answer = (body: unknown) => ({ ok: true as const, status: 200, body: body as T });
+
+        let mcp = mcps.get(connectionId);
+        if (!mcp) {
+            mcp = fixtureMcpServers();
+            mcps.set(connectionId, mcp);
+        }
+        const mcpAnswer = mcp(method, path, body);
+        if (mcpAnswer === 'invalid') return { ok: false, status: 400, error: 'invalid' };
+        if (mcpAnswer === 'not_found') return { ok: false, status: 404, error: 'not_found' };
+        if (mcpAnswer !== undefined) return answer(structuredClone(mcpAnswer));
 
         const scope =
             path === '/v1/settings/user'
@@ -562,6 +770,60 @@ export function fixtureBackends(search = ''): BackendsBridge {
             preferences.set(connectionId, next);
             return answer(structuredClone(next));
         }
+        if (method === 'GET' && path === '/v1/directory')
+            return answer({
+                account: ME,
+                organizations: [{ ...TEAM, shortId: 'design', personal: false }],
+                spaces: SPACES,
+            });
+        if (method === 'GET' && path.startsWith('/v1/invitations?')) return answer([]);
+        if (method === 'GET' && path.startsWith('/v1/members?'))
+            return answer({
+                users: [
+                    { ...ME, disabled: false },
+                    { id: 'user_anna', name: 'Anna', disabled: false },
+                ],
+                memberships: [
+                    { teamId: TEAM.id, userId: ME.id, role: 'admin', spaceAccess: 'all' },
+                    { teamId: TEAM.id, userId: 'user_anna', role: 'member', spaceAccess: 'all' },
+                ],
+            });
+        if (method === 'GET' && path === `/v1/organizations/${TEAM.id}/machines`)
+            return answer(
+                MACHINES.filter(machine => machine.organizationShares?.some(share => share.teamId === TEAM.id)).map(
+                    machine => ({
+                        ...machine,
+                        share: machine.organizationShares!.find(share => share.teamId === TEAM.id)!,
+                    })
+                )
+            );
+        const accessMatch = /^\/v1\/organizations\/([^/]+)\/resources\/machine\/([^/]+)\/access$/.exec(path);
+        if (accessMatch) {
+            const teamId = decodeURIComponent(accessMatch[1]!);
+            const target = MACHINES.find(machine => machine.id === decodeURIComponent(accessMatch[2]!));
+            if (!target) return { ok: false, status: 404, error: 'not_found' };
+            if (method === 'DELETE') {
+                target.organizationShares = target.organizationShares?.filter(share => share.teamId !== teamId);
+                return answer({ ok: true });
+            }
+            if (method === 'PUT') {
+                const input = body as { mode: 'owner' | 'admins' | 'all' | 'selected'; userIds?: string[] };
+                target.organizationShares = [
+                    ...(target.organizationShares ?? []).filter(share => share.teamId !== teamId),
+                    { teamId, mode: input.mode, userIds: input.userIds ?? [], canUse: true, canManage: true },
+                ];
+            }
+            const share = target.organizationShares?.find(item => item.teamId === teamId);
+            return answer({ ...share, resourceType: 'machine', resourceId: target.id, updatedAt: NOW });
+        }
+        const preferenceMatch = /^\/v1\/machines\/([^/]+)\/account-preference$/.exec(path);
+        if (method === 'PUT' && preferenceMatch) {
+            const target = MACHINES.find(machine => machine.id === decodeURIComponent(preferenceMatch[1]!));
+            if (target) target.accountEnabled = (body as { enabled: boolean }).enabled;
+            return answer({ enabled: target?.accountEnabled });
+        }
+        if (method === 'GET' && path === '/v1/credentials') return answer(DESKTOP_APPS);
+        if (method === 'GET' && path === '/v1/sessions') return answer(BROWSERS);
         if (method === 'GET' && path === '/v1/machines') return answer(MACHINES);
         if (method === 'GET' && path === '/v1/teams') return answer([TEAM]);
         if (method === 'GET' && path === '/v1/spaces') return answer(SPACES);

@@ -144,7 +144,7 @@ export function describeItem({ body }: StreamItem): string {
                   : from.kind === 'workflow'
                     ? `workflow "${from.name}" (${from.runId}) ${from.state}`
                     : from.kind === 'ci'
-                      ? `CI "${from.title}" ${from.state}`
+                      ? `CI "${from.title}" ${from.merged ? 'merged, ' : ''}${from.state}`
                       : `${from.kind} "${from.title}" (${from.chatId})`;
             const files = body.attachments?.length
                 ? ` [files: ${body.attachments.map(file => file.name).join(', ')}]`

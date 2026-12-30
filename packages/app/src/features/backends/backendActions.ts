@@ -12,15 +12,28 @@ import { isConnected, membershipOn } from './backendsView';
 import type {
     BackendMachinePlatform,
     BackendMachineView,
+    BackendMcpServer,
+    BackendMcpServerInput,
+    BackendMcpServerPatch,
+    BackendOrganizationMachineView,
     BackendPairing,
+    BackendResourceAccess,
+    BackendResourceAccessInput,
     BackendSpace,
     BackendTeam,
 } from '@clowdy/protocol';
 import type { BackendConnection } from '../../bridge/backends';
 import type { Backends } from './backendsStore';
 
-/** Makes a one-time code on the backend, for a machine of the signed-in member. */
-export async function createPairing(store: Backends, connection: BackendConnection): Promise<BackendPairing> {
+/**
+ * Makes a one-time code on the backend, for a machine of the signed-in member. `linkClient` ties the machine to this app's sign-in,
+ * so that removing one ends the other: only for this computer's own daemon.
+ */
+export async function createPairing(
+    store: Backends,
+    connection: BackendConnection,
+    { linkClient = false }: { linkClient?: boolean } = {}
+): Promise<BackendPairing> {
     const assertContext = () => {
         const current = store.connectionOf(connection.id);
         if (
@@ -33,7 +46,13 @@ export async function createPairing(store: Backends, connection: BackendConnecti
             throw new Error('Backend account changed; try enrollment again');
     };
     assertContext();
-    const pairing = await store.request<BackendPairing>(connection.id, 'POST', '/v1/pairings', {});
+    const request = (body: { linkClient?: true }) =>
+        store.request<BackendPairing>(connection.id, 'POST', '/v1/pairings', body);
+    const pairing = await request(linkClient ? { linkClient: true } : {}).catch(error => {
+        // A backend from before the link refuses a body with a field it does not know.
+        if (linkClient && error instanceof BackendRequestError && error.status === 400) return request({});
+        throw error;
+    });
     assertContext();
     return pairing;
 }
@@ -114,7 +133,7 @@ async function enrollThisComputer(store: Backends, connection: BackendConnection
     if (!transport) throw new Error('This app is not connected to a daemon');
 
     const trimmedName = name?.trim();
-    const { code } = await createPairing(store, connection);
+    const { code } = await createPairing(store, connection, { linkClient: true });
     const { machine } = await transport.pairBackendWorker({
         url: connection.url,
         code,
@@ -466,6 +485,97 @@ export function disableRemoteControl(
     return setRemoteControl(store, connection, machine.id, false);
 }
 
+const resourceAccessPath = (teamId: string, resourceType: string, resourceId: string) =>
+    `/v1/organizations/${encodeURIComponent(teamId)}/resources/${encodeURIComponent(resourceType)}/${encodeURIComponent(resourceId)}/access`;
+
+/** Reads usage access for an organization resource. */
+export async function getResourceAccess(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    resourceType: string,
+    resourceId: string
+): Promise<BackendResourceAccess> {
+    assertCurrentConnection(store, connection);
+    const access = await store.request<BackendResourceAccess>(
+        connection.id,
+        'GET',
+        resourceAccessPath(teamId, resourceType, resourceId)
+    );
+    assertCurrentConnection(store, connection);
+    return access;
+}
+
+/** Attaches an organization resource or updates its usage access. */
+export async function setResourceAccess(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    resourceType: string,
+    resourceId: string,
+    input: BackendResourceAccessInput
+): Promise<BackendResourceAccess> {
+    assertCurrentConnection(store, connection);
+    const access = await store.request<BackendResourceAccess>(
+        connection.id,
+        'PUT',
+        resourceAccessPath(teamId, resourceType, resourceId),
+        input
+    );
+    assertCurrentConnection(store, connection);
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+    return access;
+}
+
+/** Detaches a resource from an organization without removing the resource itself. */
+export async function removeResourceAccess(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    resourceType: string,
+    resourceId: string
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    await store.request(connection.id, 'DELETE', resourceAccessPath(teamId, resourceType, resourceId));
+    assertCurrentConnection(store, connection);
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+}
+
+/** Lists the devices visible to the account in one organization. */
+export async function listOrganizationMachines(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string
+): Promise<BackendOrganizationMachineView[]> {
+    assertCurrentConnection(store, connection);
+    const machines = await store.request<BackendOrganizationMachineView[]>(
+        connection.id,
+        'GET',
+        `/v1/organizations/${encodeURIComponent(teamId)}/machines`
+    );
+    assertCurrentConnection(store, connection);
+    return machines;
+}
+
+/** Changes whether this account uses a device, independently of organization sharing. */
+export async function setAccountMachinePreference(
+    store: Backends,
+    connection: BackendConnection,
+    machineId: string,
+    enabled: boolean
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    await store.request(connection.id, 'PUT', `/v1/machines/${encodeURIComponent(machineId)}/account-preference`, {
+        enabled,
+    });
+    assertCurrentConnection(store, connection);
+    store.setMachineAccountEnabled(connection, machineId, enabled);
+    await store.refreshDirectory(connection);
+    assertCurrentConnection(store, connection);
+}
+
 /** Redeems a XXXX-XXXX pairing code from another computer so this device can control it. */
 export async function redeemControllerPairing(
     store: Backends,
@@ -482,4 +592,87 @@ export async function redeemControllerPairing(
     await store.refreshDirectory(connection);
     assertCurrentConnection(store, connection);
     return result.machine;
+}
+
+const organizationMcpPath = (teamId: string) => `/v1/organizations/${encodeURIComponent(teamId)}/mcp`;
+
+/** Lists organization-wide and optionally matching Space MCP servers visible to this account. */
+export async function listOrganizationMcpServers(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    spaceId?: string
+): Promise<BackendMcpServer[]> {
+    assertCurrentConnection(store, connection);
+    const query = spaceId === undefined ? '' : `?spaceId=${encodeURIComponent(spaceId)}`;
+    const { servers } = await store.request<{ servers: BackendMcpServer[] }>(
+        connection.id,
+        'GET',
+        `${organizationMcpPath(teamId)}${query}`
+    );
+    assertCurrentConnection(store, connection);
+    return servers;
+}
+
+/** Creates an organization-owned MCP server without returning its saved secrets. */
+export async function createOrganizationMcpServer(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    input: BackendMcpServerInput
+): Promise<BackendMcpServer> {
+    assertCurrentConnection(store, connection);
+    const server = await store.request<BackendMcpServer>(connection.id, 'POST', organizationMcpPath(teamId), input);
+    assertCurrentConnection(store, connection);
+    return server;
+}
+
+/** Updates shared MCP configuration, preserving secret maps when they are omitted. */
+export async function updateOrganizationMcpServer(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    serverId: string,
+    input: BackendMcpServerPatch
+): Promise<BackendMcpServer> {
+    assertCurrentConnection(store, connection);
+    const server = await store.request<BackendMcpServer>(
+        connection.id,
+        'PATCH',
+        `${organizationMcpPath(teamId)}/${encodeURIComponent(serverId)}`,
+        input
+    );
+    assertCurrentConnection(store, connection);
+    return server;
+}
+
+/** Removes the shared server itself, rather than detaching resource access. */
+export async function deleteOrganizationMcpServer(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    serverId: string
+): Promise<void> {
+    assertCurrentConnection(store, connection);
+    await store.request(connection.id, 'DELETE', `${organizationMcpPath(teamId)}/${encodeURIComponent(serverId)}`);
+    assertCurrentConnection(store, connection);
+}
+
+/** Changes personal usage independently of the organization's enabled setting. */
+export async function setAccountMcpPreference(
+    store: Backends,
+    connection: BackendConnection,
+    teamId: string,
+    serverId: string,
+    enabled: boolean
+): Promise<BackendMcpServer> {
+    assertCurrentConnection(store, connection);
+    const server = await store.request<BackendMcpServer>(
+        connection.id,
+        'PUT',
+        `${organizationMcpPath(teamId)}/${encodeURIComponent(serverId)}/account-preference`,
+        { enabled }
+    );
+    assertCurrentConnection(store, connection);
+    return server;
 }

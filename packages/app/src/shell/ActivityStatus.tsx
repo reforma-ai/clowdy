@@ -108,7 +108,12 @@ export function ActivityMenuBody({ onSelect }: { onSelect: () => void }) {
                                     </span>
                                 </WorkProgressTooltip>
                             ) : status.autoAnswer ? (
-                                <AutoAnswerDot autoAnswer={status.autoAnswer} label={status.label} placement="left" />
+                                <AutoAnswerDot
+                                    autoAnswer={status.autoAnswer}
+                                    label={status.label}
+                                    placement="left"
+                                    className={styles.timedRowDot}
+                                />
                             ) : (
                                 <span role="img" aria-label={status.label}>
                                     <StatusDot

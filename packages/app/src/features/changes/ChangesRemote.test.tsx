@@ -731,7 +731,7 @@ describe('the sync button in the sidebar', () => {
         }
     );
 
-    it('shows Resolve conflicts centered with danger tone and attention icon when merging has conflicts', async () => {
+    it('shows Resolve conflicts with Ask agent in chat subtitle, danger tone, and attention icon when merging has conflicts', async () => {
         await start({ gitWrites: { remote: 'level' } });
         act(() =>
             runInAction(() => {
@@ -743,10 +743,10 @@ describe('the sync button in the sidebar', () => {
         expect(syncKind()).toBe('blocked');
         expect(syncButton().closest('[data-sync]')?.getAttribute('data-sync-tone')).toBe('danger');
         expect(syncButton().disabled).toBe(false);
-        expect(syncCopy()).toBe('Resolve conflicts');
+        expect(syncCopy()).toBe('Resolve conflictsAsk agent in chat');
         expect(syncButton().getAttribute('aria-label')).toBe('Resolve conflicts');
         expect(syncButton().querySelector('svg')).not.toBeNull();
-        expect(syncDetail()).toBeUndefined();
+        expect(syncDetail()).toBe('Ask agent in chat');
         expect(sidebar().textContent).not.toContain('Merge has conflicts');
         await act(async () => {
             syncButton().dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse' }));
@@ -2207,16 +2207,19 @@ describe('merging branches from the sync menu', () => {
         await settle();
         expect(dialog()).toBeNull();
         expect(abort).not.toHaveBeenCalled();
-        await press(buttonOf('Abort merge')!);
+        expect(buttonOf('Ask agent')).toBeUndefined();
+        expect(buttonOf('Abort merge')).toBeUndefined();
+        await openMenu();
+        await press(item('Abort merge'));
         const cancel = await confirmButton('Cancel');
         expect(cancel.dataset.variant).toBe('filled');
         expect(abort).not.toHaveBeenCalled();
         await press(cancel);
         await settle();
         expect(abort).not.toHaveBeenCalled();
-        expect(buttonOf('Abort merge')).toBeDefined();
 
-        await press(buttonOf('Abort merge')!);
+        await openMenu();
+        await press(item('Abort merge'));
         await press(await confirmButton('Abort merge'));
         await settle();
         expect(abort).toHaveBeenCalledExactlyOnceWith(FIXTURE_PROJECT_ID, {

@@ -68,7 +68,7 @@ import { replyQuoteOf, useReplyQuotesRevision } from '../chats/composerQuotes';
 import { DictationRowStatus, isDictatingChat } from '../chats/dictation/DictationRowStatus';
 import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
 import { isDraftSending } from '../chats/draftSending';
-import { hasQuestionDraftForChat } from '../chats/existingChatJournal';
+import { hasQuestionDraftForChat } from '../chats/questionDraftStatus';
 import { type ChatActions, useChatActions } from '../chats/useChatActions';
 import { workspaceHead } from '../openWith/workspaceHead';
 import { isFolderMissing } from '../settings/projects/projectView';
@@ -108,13 +108,13 @@ import { BranchPullRequestBadge, type LinkedChat } from './BranchPullRequestBadg
 import { ChatIcon, ChatStatus } from './ChatIcon';
 import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
+import { DeviceMenu } from './DeviceMenu';
 import { chatActivityOf, folderHiddenKeys, loadedProjectBindings, showsDeviceHeader } from './hiddenFoldersView';
 import { openNewChat, openNewChatIn, startNewChat } from './openNewChat';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
 import { RowFold } from './RowFold';
 import { SubagentMenu } from './SubagentMenu';
-import { spaceSwitcher } from './spaceSwitcherPreference';
 import { syncingDevices } from './syncingDevices';
 import { useChatListOrder } from './useChatListOrder';
 import { EMPTY_BINDING_DATA, type SpaceBindingData } from './useSpaceBindingsData';
@@ -1880,10 +1880,7 @@ export function AgentList({
     return (
         <div className={styles.list}>
             {/* A phone has the spaces to pick from over the list (`ProjectSidebar`), so the title is the name alone. */}
-            <SidebarHeading
-                title={compact || spaceSwitcher.modeIn(root.ui) === 'rail' ? project.project.name : <ProjectSelect />}
-                className={styles.heading}
-            >
+            <SidebarHeading title={compact ? project.project.name : <ProjectSelect />} className={styles.heading}>
                 <ProjectMenu size={compact ? 'md' : 'sm'} />
             </SidebarHeading>
 
@@ -1964,54 +1961,18 @@ export function AgentList({
                                     data-device-status={device.status}
                                     data-collapsed={device.isCollapsed || undefined}
                                 >
-                                    <GridListHeader
-                                        className={styles.deviceHeader}
-                                        data-device-header={device.daemonId}
-                                        data-collapsed={device.isCollapsed || undefined}
-                                        onClick={event => {
-                                            if ((event.target as Element).closest('button')) return;
-                                            ui.toggleDeviceCollapsed(device.daemonId);
-                                        }}
-                                    >
-                                        <span className={styles.deviceLabel}>
-                                            <span className={styles.deviceFold}>
-                                                <span className={styles.deviceIcon}>
-                                                    <DeviceIcon daemonId={device.daemonId} />
-                                                </span>
-                                                <button
-                                                    type="button"
-                                                    className={styles.deviceToggle}
-                                                    aria-label={`${device.isCollapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${device.machineName}`}
-                                                    aria-expanded={!device.isCollapsed}
-                                                    onClick={() => ui.toggleDeviceCollapsed(device.daemonId)}
-                                                >
-                                                    {device.isCollapsed ? (
-                                                        <ChevronRight aria-hidden="true" />
-                                                    ) : (
-                                                        <ChevronDown aria-hidden="true" />
-                                                    )}
-                                                </button>
-                                            </span>
-                                            <span className={styles.deviceName}>{device.machineName}</span>
-                                            {statusLabel &&
-                                                (device.error && device.error !== statusLabel ? (
-                                                    <Tooltip content={device.error} nonInteractiveTrigger>
-                                                        <span
-                                                            className={styles.deviceStatus}
-                                                            data-status={badgeStatus}
-                                                            // biome-ignore lint/a11y/noNoninteractiveTabindex: The status badge has a keyboard-accessible tooltip.
-                                                            tabIndex={0}
-                                                        >
-                                                            {statusLabel}
-                                                        </span>
-                                                    </Tooltip>
-                                                ) : (
-                                                    <span className={styles.deviceStatus} data-status={badgeStatus}>
-                                                        {statusLabel}
-                                                    </span>
-                                                ))}
-                                        </span>
-                                    </GridListHeader>
+                                    <DeviceSectionHeader
+                                        daemonId={device.daemonId}
+                                        machineName={device.machineName}
+                                        status={device.status}
+                                        badgeStatus={badgeStatus}
+                                        statusLabel={statusLabel}
+                                        error={device.error}
+                                        isCollapsed={device.isCollapsed}
+                                        project={project}
+                                        deviceState={device.state}
+                                        onToggle={() => ui.toggleDeviceCollapsed(device.daemonId)}
+                                    />
                                     {device.isCollapsed ? null : device.entries.map(renderEntry)}
                                 </GridListSection>,
                             ];
@@ -2276,6 +2237,123 @@ function cardBranchKey(
             ? undefined
             : card.branch;
     return branch ? { projectId: info.projectId, folderId: folder.folderId, branch } : undefined;
+}
+
+function DeviceSectionHeader({
+    daemonId,
+    machineName,
+    status,
+    badgeStatus,
+    statusLabel,
+    error,
+    isCollapsed,
+    project,
+    deviceState,
+    onToggle,
+}: {
+    daemonId: string;
+    machineName: string;
+    status: DaemonProjectBinding['status'];
+    badgeStatus: 'revoked' | 'offline' | 'connecting' | undefined;
+    statusLabel: string | undefined;
+    error: string | undefined;
+    isCollapsed: boolean;
+    project: ProjectState;
+    deviceState: ProjectState | undefined;
+    onToggle: () => void;
+}) {
+    const [menuOpen, setMenuOpen] = useState(false);
+    const contextMenu = useContextMenu();
+
+    return (
+        <GridListHeader
+            className={styles.deviceHeader}
+            data-device-header={daemonId}
+            data-collapsed={isCollapsed || undefined}
+            data-open={menuOpen || contextMenu.isOpen || undefined}
+            onClick={event => {
+                if (
+                    !event.currentTarget.contains(event.target as Node) ||
+                    (event.target as Element).closest('button')
+                ) {
+                    return;
+                }
+                onToggle();
+            }}
+            onContextMenu={event => {
+                if (!event.currentTarget.contains(event.target as Node)) return;
+                event.stopPropagation();
+                contextMenu.areaProps.onContextMenu(event);
+            }}
+        >
+            <span className={styles.deviceLabel}>
+                <span className={styles.deviceFold}>
+                    <span className={styles.deviceIcon}>
+                        <DeviceIcon daemonId={daemonId} />
+                    </span>
+                    <button
+                        type="button"
+                        className={styles.deviceToggle}
+                        aria-label={`${isCollapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${machineName}`}
+                        aria-expanded={!isCollapsed}
+                        onClick={onToggle}
+                    >
+                        {isCollapsed ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+                    </button>
+                </span>
+                <span className={styles.deviceName}>{machineName}</span>
+                {statusLabel &&
+                    (error && error !== statusLabel ? (
+                        <Tooltip content={error} nonInteractiveTrigger>
+                            <span
+                                className={styles.deviceStatus}
+                                data-status={badgeStatus}
+                                // biome-ignore lint/a11y/noNoninteractiveTabindex: The status badge has a keyboard-accessible tooltip.
+                                tabIndex={0}
+                            >
+                                {statusLabel}
+                            </span>
+                        </Tooltip>
+                    ) : (
+                        <span className={styles.deviceStatus} data-status={badgeStatus}>
+                            {statusLabel}
+                        </span>
+                    ))}
+            </span>
+            <RowControls className={styles.deviceActions}>
+                <PopoverTrigger isOpen={menuOpen} onOpenChange={setMenuOpen}>
+                    <RowActionButton
+                        className={styles.deviceAction}
+                        icon={<More />}
+                        label={`${machineName} ${m.desktop_connections_device_actions()}`}
+                        tooltip={null}
+                    />
+                    <Popover placement="bottom end" spacing="xs">
+                        <DeviceMenu
+                            daemonId={daemonId}
+                            machineName={machineName}
+                            status={status}
+                            project={project}
+                            deviceState={deviceState}
+                            onClose={() => setMenuOpen(false)}
+                        />
+                    </Popover>
+                </PopoverTrigger>
+            </RowControls>
+            {contextMenu.isOpen && (
+                <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
+                    <DeviceMenu
+                        daemonId={daemonId}
+                        machineName={machineName}
+                        status={status}
+                        project={project}
+                        deviceState={deviceState}
+                        onClose={contextMenu.close}
+                    />
+                </Popover>
+            )}
+        </GridListHeader>
+    );
 }
 
 /** The title as a field in the title's own place: Enter or leaving it renames, Escape keeps the old name. */

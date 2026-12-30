@@ -35,3 +35,11 @@ export function rememberCardView(id: string, view: CardView): void {
 
     if (views.size > MAX_VIEWS) views.delete(views.keys().next().value!);
 }
+
+/** Closes every remembered card in `ids` that was left open, keeping which jobs were expanded inside. */
+export function collapseCardViews(ids: readonly string[]): void {
+    for (const id of ids) {
+        const view = views.get(id);
+        if (view?.open) rememberCardView(id, { ...view, open: false });
+    }
+}

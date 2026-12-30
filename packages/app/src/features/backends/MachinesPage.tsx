@@ -9,8 +9,9 @@ import { SortableList } from '@clowdy/components/SortableList';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
+import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
-import { Desktop, EditPen, More, Plug, Plus, Trash } from '@clowdy/icons/14';
+import { Business, Desktop, EditPen, More, Plug, Plus, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
@@ -30,16 +31,18 @@ import {
     disableRemoteControl,
     enableRemoteControl,
     friendlyDeviceName,
-    renameMachine,
+    setAccountMachinePreference,
     unpairMachine,
 } from './backendActions';
 import { BackendRequestError, backends } from './backendsStore';
 import {
+    canManageCloudServerUpdates,
     cloudMachineDescription,
+    findLocalMachineTarget,
+    findThisComputerMachine,
     isConnected,
     isThisComputer,
     localPlatform,
-    membershipOn,
     platformLabel,
 } from './backendsView';
 import { MachineAccess, openClientTrustConfirmation } from './ClientTrustNotice';
@@ -48,18 +51,26 @@ import { DeviceName } from './DeviceName';
 import { deviceOrder } from './deviceOrder';
 import { openCloudSignInDialog, openConnectMachineDialog } from './RemoteControlDialogs';
 import { type PairedMachineRef, type PairedSshMachine, RemoteMachineSshRow } from './RemoteMachineSshRow';
-import { openRenameMachineDialog } from './RenameMachineDialog';
+import { openRenameMachineDialog, openRenameThisDeviceDialog } from './RenameMachineDialog';
 import {
     cloudServerAutoUpdate,
     cloudServerUpdate,
     ServerAutoUpdateMenuSection,
     ServerUpdateMenuSection,
 } from './ServerAutoUpdateMenu';
+import { openShareMachineDialog } from './ShareMachineDialog';
+import { leavesOrganizations, sharedOrganizationNames } from './sharedOrganizations';
 import { deviceChoices } from './useDevice';
 import { WorkPlaceRow } from './WorkPlaceRow';
 import { openRemoteAccess } from './workPlace';
 
-import type { BackendClientTrustStatus, BackendMachineView, WorkerPhysicalClientTrustCode } from '@clowdy/protocol';
+import type {
+    BackendBrowserDirectory,
+    BackendBrowserOrganization,
+    BackendClientTrustStatus,
+    BackendMachineView,
+    WorkerPhysicalClientTrustCode,
+} from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { BackendConnection } from '../../bridge/backends';
 import type { ComputerInfo } from '../../bridge/bridge';
@@ -112,20 +123,6 @@ function RemoteDevicesSection({
             )}
         </SettingsLayout.Section>
     );
-}
-
-function findMachineOn(connection: BackendConnection | undefined): BackendMachineView | undefined {
-    if (!connection || !isConnected(connection)) return undefined;
-    const machines = backends.directories.get(connection.id)?.machines ?? [];
-    return machines.find(machine => isThisComputer(machine, connection.backendId, backends.worker.memberships));
-}
-
-function findFallbackLocalTarget(): { connection: BackendConnection; machine: BackendMachineView } | undefined {
-    for (const connection of backends.connected) {
-        const match = findMachineOn(connection);
-        if (match) return { connection, machine: match };
-    }
-    return undefined;
 }
 
 function splitModel(model: string | undefined): { title?: string; detail?: string } {
@@ -315,6 +312,27 @@ function machineSubtitle(
 export const MachinesPage = observer(function MachinesPage() {
     const root = useOptionalRootStore();
     const [togglingRemote, setTogglingRemote] = useState(false);
+    const [organizations, setOrganizations] = useState<Record<string, BackendBrowserOrganization[]>>({});
+    const [pendingPreference, setPendingPreference] = useState<string>();
+    const connectionKey = JSON.stringify(
+        backends.connected.map(connection => [connection.id, connection.backendId, connection.user?.id, connection.url])
+    );
+    useEffect(() => {
+        let active = true;
+        setOrganizations({});
+        for (const connection of backends.connected) {
+            void backends
+                .request<BackendBrowserDirectory>(connection.id, 'GET', '/v1/directory')
+                .then(directory => {
+                    if (active && directory.account.id === connection.user?.id)
+                        setOrganizations(current => ({ ...current, [connection.id]: directory.organizations }));
+                })
+                .catch(() => undefined);
+        }
+        return () => {
+            active = false;
+        };
+    }, [connectionKey]);
     const remoteDevicesPaused = Boolean(root?.remoteDevicesPaused);
     const [computerInfo, setComputerInfo] = useState<ComputerInfo>();
 
@@ -349,11 +367,13 @@ export const MachinesPage = observer(function MachinesPage() {
     }, []);
 
     const cloud = backends.activeRemote;
-    const cloudMachine = findMachineOn(cloud);
-    const thisDeviceTarget =
-        cloud && isConnected(cloud) && cloudMachine
-            ? { connection: cloud, machine: cloudMachine }
-            : findFallbackLocalTarget();
+    const cloudMachine = findThisComputerMachine(cloud, backends.directories, backends.worker.memberships);
+    const thisDeviceTarget = findLocalMachineTarget({
+        activeRemote: cloud,
+        connected: backends.connected,
+        directories: backends.directories,
+        memberships: backends.worker.memberships,
+    });
     const machine = thisDeviceTarget?.machine;
     const canRenameThisDevice = Boolean(
         thisDeviceTarget &&
@@ -374,17 +394,22 @@ export const MachinesPage = observer(function MachinesPage() {
         ...(cloud && isConnected(cloud) ? [cloud] : []),
         ...backends.connected.filter(c => c.id !== CLOUD_BACKEND_CONNECTION_ID),
     ];
-    const remoteMachines: Array<{ connection: BackendConnection; machine: BackendMachineView }> = [];
+    const ownedMachines: PairedMachineRef[] = [];
     const seenMachineIds = new Set<string>();
     for (const connection of remoteConnections) {
         const directory = backends.directories.get(connection.id);
         for (const item of directory?.machines ?? []) {
+            if (!connection.user || item.ownerUserId !== connection.user.id) continue;
             if (isThisComputer(item, connection.backendId, backends.worker.memberships)) continue;
             if (seenMachineIds.has(item.id)) continue;
             seenMachineIds.add(item.id);
-            remoteMachines.push({ connection, machine: item });
+            ownedMachines.push({ connection, machine: item });
         }
     }
+    // A device with Remote access off cannot be used from here.
+    const remoteMachines = ownedMachines.filter(({ machine }) => machine.controllerRequired === true);
+    const organizationsOf = (connectionId: string, target: BackendMachineView | undefined) =>
+        sharedOrganizationNames(target, organizations[connectionId] ?? backends.directories.get(connectionId)?.teams);
     const sshBridge = root?.isWebPage ? undefined : remoteEnvironments.bridge;
     const sshState = remoteEnvironments.state;
     const sshEnvironments = sshBridge ? remoteEnvironments.environments : [];
@@ -441,10 +466,71 @@ export const MachinesPage = observer(function MachinesPage() {
         }
     };
 
+    const canShare = (connection: BackendConnection, target: BackendMachineView) =>
+        target.ownerUserId === connection.user?.id &&
+        (Boolean(target.organizationShares?.length) ||
+            organizations[connection.id]?.some(org => !org.personal && org.role === 'admin'));
+
+    const sharedWithLabel = (connectionId: string, target: BackendMachineView): string | undefined => {
+        const shares = target.organizationShares;
+        if (!shares?.length) return undefined;
+        const orgs = organizations[connectionId];
+        const names = shares
+            .map(share => orgs?.find(org => org.id === share.teamId)?.name)
+            .filter((name): name is string => Boolean(name));
+        if (names.length === shares.length) {
+            return m.device_sharing_shared_with({ organizations: names.join(', ') });
+        }
+        return m.device_sharing_shared({ count: shares.length });
+    };
+
+    const shareMachine = (connection: BackendConnection, target: BackendMachineView, local = false) =>
+        openShareMachineDialog({
+            connection,
+            machine: target,
+            organizations: organizations[connection.id] ?? [],
+            ...(local && { onEnableRemoteAccess: () => turnOnRemoteControl(connection) }),
+        });
+
+    const toggleAccount = async (connection: BackendConnection, target: BackendMachineView, enabled: boolean) => {
+        setPendingPreference(target.id);
+        try {
+            await setAccountMachinePreference(backends, connection, target.id, enabled);
+        } catch (error) {
+            toast.error({ message: reasonOf(error) });
+        } finally {
+            setPendingPreference(undefined);
+        }
+    };
+
+    const accountActions = (connection: BackendConnection, target: BackendMachineView) => (
+        <Tooltip content={m.device_sharing_use_account_tooltip()} placement="top" nonInteractiveTrigger>
+            <span style={{ display: 'inline-flex' }}>
+                <Switch
+                    size="sm"
+                    aria-label={m.device_sharing_use_device({ device: target.name })}
+                    isSelected={target.accountEnabled !== false}
+                    isPending={pendingPreference === target.id}
+                    isDisabled={pendingPreference !== undefined}
+                    onChange={enabled => void toggleAccount(connection, target, enabled)}
+                />
+            </span>
+        </Tooltip>
+    );
+
     const turnOnRemoteControl = async (connection: BackendConnection) => {
         setTogglingRemote(true);
         try {
             await enableRemoteControl(backends, connection);
+        } finally {
+            setTogglingRemote(false);
+        }
+    };
+
+    const turnOffRemoteControl = async (connection: BackendConnection, target: BackendMachineView) => {
+        setTogglingRemote(true);
+        try {
+            await disableRemoteControl(backends, connection, target);
         } finally {
             setTogglingRemote(false);
         }
@@ -466,21 +552,35 @@ export const MachinesPage = observer(function MachinesPage() {
             if (next) {
                 await turnOnRemoteControl(cloud);
             } else if (cloudMachine) {
-                setTogglingRemote(true);
-                await disableRemoteControl(backends, cloud, cloudMachine);
+                const shared = organizationsOf(cloud.id, cloudMachine);
+                if (shared.length === 0) {
+                    await turnOffRemoteControl(cloud, cloudMachine);
+                    return;
+                }
+                openConfirmModal({
+                    title: m.desktop_connections_remote_access_off_title(),
+                    message: [m.desktop_connections_remote_access_off_message(), ...leavesOrganizations(shared)].join(
+                        ' '
+                    ),
+                    confirmLabel: m.desktop_connections_remote_access_off_confirm(),
+                    destructive: true,
+                    errorIn: 'dialog',
+                    onConfirm: () => turnOffRemoteControl(cloud, cloudMachine),
+                });
             }
         } catch (error) {
             toast.error({ message: reasonOf(error) });
-        } finally {
-            setTogglingRemote(false);
         }
     };
 
     const confirmRemoveMachine = (connection: BackendConnection, item: BackendMachineView) => {
         openConfirmModal({
             title: m.desktop_connections_confirm_remove({ v0: item.name }),
-            message:
+            message: [
                 m.desktop_connections_the_machine_loses_its_access_to_this_backend_and_its_runs_are_stopped_its_data_stays_on_the_backend(),
+                ...(item.hasDesktopSession ? [m.desktop_connections_remove_signs_out_app()] : []),
+                ...leavesOrganizations(organizationsOf(connection.id, item)),
+            ].join(' '),
             confirmLabel: m.desktop_connections_remove_machine(),
             destructive: true,
             errorIn: 'dialog',
@@ -490,32 +590,8 @@ export const MachinesPage = observer(function MachinesPage() {
         });
     };
 
-    const renameThisDevice = (target: { connection: BackendConnection; machine: BackendMachineView }) => {
-        openRenameMachineDialog(backends, target.connection, target.machine, {
-            onRenamed: async nextName => {
-                const seenBackendIds = new Set<string>(
-                    target.connection.backendId ? [target.connection.backendId] : []
-                );
-                const syncs: Promise<unknown>[] = [];
-                for (const other of backends.connected) {
-                    if (other.id === target.connection.id) continue;
-                    if (!other.backendId || seenBackendIds.has(other.backendId)) continue;
-                    const membership = membershipOn(backends.worker.memberships, other.backendId);
-                    if (!membership) continue;
-                    const existing = backends.directories
-                        .get(other.id)
-                        ?.machines.find(item => item.id === membership.machineId);
-                    if (existing?.name === nextName) continue;
-                    if (existing && other.user && existing.ownerUserId !== other.user.id) continue;
-                    seenBackendIds.add(other.backendId);
-                    syncs.push(
-                        renameMachine(backends, other, { id: membership.machineId }, nextName).catch(() => undefined)
-                    );
-                }
-                await Promise.all(syncs);
-            },
-        });
-    };
+    const renameThisDevice = (target: { connection: BackendConnection; machine: BackendMachineView }) =>
+        openRenameThisDeviceDialog(backends, target);
 
     return (
         <SettingsLayout.Page description={m.desktop_machine_page_description()}>
@@ -524,6 +600,13 @@ export const MachinesPage = observer(function MachinesPage() {
                     <WorkPlaceRow
                         bridge={backends.bridge}
                         endsRemoteAccess={remoteMachines.length > 0 && openRemoteAccess(backends).length > 0}
+                        sharedOrganizations={[
+                            ...new Set(
+                                openRemoteAccess(backends).flatMap(({ connection, machine }) =>
+                                    organizationsOf(connection.id, machine)
+                                )
+                            ),
+                        ]}
                     />
                 </SettingsLayout.Card>
             )}
@@ -545,27 +628,80 @@ export const MachinesPage = observer(function MachinesPage() {
                                     }
                                 />
                                 <Text variant="xs" color="secondary">
-                                    {subtitle}
+                                    {[
+                                        subtitle,
+                                        thisDeviceTarget &&
+                                            sharedWithLabel(thisDeviceTarget.connection.id, thisDeviceTarget.machine),
+                                    ]
+                                        .filter(Boolean)
+                                        .join(', ')}
                                 </Text>
                             </div>
-                            {cloudMachine &&
-                                cloud?.backendId &&
-                                cloud.user?.id === cloudMachine.ownerUserId &&
-                                root?.transport && (
-                                    <DeviceClientConfirmation
-                                        key={JSON.stringify([
-                                            cloud.id,
-                                            cloud.url,
-                                            cloud.backendId,
-                                            cloud.user.id,
-                                            cloudMachine.id,
-                                        ])}
-                                        backendId={cloud.backendId}
-                                        connectionId={cloud.id}
-                                        transport={root.transport}
-                                        onReviewRequest={openActiveSessions}
-                                    />
-                                )}
+                            <div className={styles.computerHeaderActions}>
+                                {cloudMachine &&
+                                    cloud?.backendId &&
+                                    cloud.user?.id === cloudMachine.ownerUserId &&
+                                    root?.transport && (
+                                        <DeviceClientConfirmation
+                                            key={JSON.stringify([
+                                                cloud.id,
+                                                cloud.url,
+                                                cloud.backendId,
+                                                cloud.user.id,
+                                                cloudMachine.id,
+                                            ])}
+                                            backendId={cloud.backendId}
+                                            connectionId={cloud.id}
+                                            transport={root.transport}
+                                            onReviewRequest={openActiveSessions}
+                                        />
+                                    )}
+                                {thisDeviceTarget &&
+                                    canShare(thisDeviceTarget.connection, thisDeviceTarget.machine) && (
+                                        <MenuTrigger>
+                                            <Button
+                                                variant="filling"
+                                                color="secondary"
+                                                size="sm"
+                                                iconOnly
+                                                aria-label={`${headline} actions`}
+                                            >
+                                                <More size={14} aria-hidden />
+                                            </Button>
+                                            <Popover placement="bottom end" width={220}>
+                                                <Menu
+                                                    aria-label={`${headline} actions`}
+                                                    size="md"
+                                                    selectionAppearance="control"
+                                                    onAction={key => {
+                                                        if (key === 'organizations') {
+                                                            shareMachine(
+                                                                thisDeviceTarget.connection,
+                                                                thisDeviceTarget.machine,
+                                                                true
+                                                            );
+                                                        } else if (key === 'rename' && canRenameThisDevice) {
+                                                            renameThisDevice(thisDeviceTarget);
+                                                        }
+                                                    }}
+                                                >
+                                                    <MenuItem
+                                                        id="organizations"
+                                                        text={m.device_sharing_organizations()}
+                                                        icon={<Business />}
+                                                    />
+                                                    {canRenameThisDevice && (
+                                                        <MenuItem
+                                                            id="rename"
+                                                            text={m.common_rename()}
+                                                            icon={<EditPen />}
+                                                        />
+                                                    )}
+                                                </Menu>
+                                            </Popover>
+                                        </MenuTrigger>
+                                    )}
+                            </div>
                         </SettingsLayout.Block>
                         {backends.bridge && cloud && (
                             <>
@@ -594,11 +730,7 @@ export const MachinesPage = observer(function MachinesPage() {
                             ? remoteMachines.filter(({ connection }) => connection.id !== confirmationConnection?.id)
                             : remoteMachines;
                         const canManageCloudUpdates = ({ connection, machine }: PairedMachineRef) =>
-                            !remoteDevicesPaused &&
-                            machine.platform === 'linux' &&
-                            machine.online &&
-                            machine.workspace?.access === 'owner' &&
-                            connection.user?.id === machine.ownerUserId;
+                            canManageCloudServerUpdates({ connection, machine, paused: remoteDevicesPaused });
                         const cloudAutoUpdate =
                             ({ connection, machine }: PairedMachineRef) =>
                             async (enabled?: boolean) => {
@@ -612,7 +744,7 @@ export const MachinesPage = observer(function MachinesPage() {
                         const unpairTargetsByEnvironmentId = new Map<string, PairedMachineRef[]>();
                         const updateTargetByEnvironmentId = new Map<string, PairedMachineRef>();
                         for (const environment of sshEnvironments) {
-                            const ownedTargets = remoteMachines
+                            const ownedTargets = ownedMachines
                                 .filter(
                                     ({ connection, machine }) =>
                                         Boolean(connection.backendId) &&
@@ -697,6 +829,20 @@ export const MachinesPage = observer(function MachinesPage() {
                                         environment={entry.environment}
                                         status={remoteEnvironments.statusOf(entry.environment.id)}
                                         paired={entry.paired}
+                                        sharedWithLabel={
+                                            entry.paired
+                                                ? sharedWithLabel(entry.paired.connection.id, entry.paired.machine)
+                                                : undefined
+                                        }
+                                        onShareOrganizations={
+                                            entry.paired && canShare(entry.paired.connection, entry.paired.machine)
+                                                ? () => shareMachine(entry.paired!.connection, entry.paired!.machine)
+                                                : undefined
+                                        }
+                                        trailingActions={
+                                            entry.paired &&
+                                            accountActions(entry.paired.connection, entry.paired.machine)
+                                        }
                                         cloudAutoUpdate={updateTarget && cloudAutoUpdate(updateTarget)}
                                         cloudUpdate={
                                             updateTarget &&
@@ -706,6 +852,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                             updateTarget && `${updateTarget.connection.id}:${updateTarget.machine.id}`
                                         }
                                         unpairTargets={entry.unpairTargets}
+                                        sharedOrganizations={entry.unpairTargets?.flatMap(target =>
+                                            organizationsOf(target.connection.id, target.machine)
+                                        )}
                                         onConfirmClient={conn => void confirmClient(conn)}
                                         isInstalling={sshState?.installingId === entry.environment.id}
                                         isUpdating={sshState?.updatingId === entry.environment.id}
@@ -727,6 +876,7 @@ export const MachinesPage = observer(function MachinesPage() {
                             const needsCode = Boolean(isOwner && item.controllerRequired && !canControl);
                             const details = [
                                 cloudMachineDescription(item, now),
+                                sharedWithLabel(connection.id, item),
                                 needsCode ? m.web_confirm_this_client() : undefined,
                             ]
                                 .filter(Boolean)
@@ -737,6 +887,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                     divided={false}
                                     className={styles.pairedRow}
                                     aria-label={item.name}
+                                    data-settings-search-id={`machines.machine.${item.id}`}
                                 >
                                     <div className={styles.pairedDevice}>
                                         <div className={styles.pairedBadge} aria-hidden>
@@ -762,6 +913,7 @@ export const MachinesPage = observer(function MachinesPage() {
                                                 ? m.desktop_connections_online()
                                                 : m.desktop_conversation_offline()}
                                         </Chip>
+                                        {accountActions(connection, item)}
                                         {needsCode && (
                                             <Button
                                                 variant="bordered"
@@ -789,7 +941,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                                         size="md"
                                                         selectionAppearance="control"
                                                         onAction={key => {
-                                                            if (key === 'rename') {
+                                                            if (key === 'organizations') {
+                                                                shareMachine(connection, item);
+                                                            } else if (key === 'rename') {
                                                                 openRenameMachineDialog(backends, connection, item);
                                                             } else if (key === 'remove') {
                                                                 confirmRemoveMachine(connection, item);
@@ -808,6 +962,13 @@ export const MachinesPage = observer(function MachinesPage() {
                                                                 />
                                                                 <MenuSeparator />
                                                             </>
+                                                        )}
+                                                        {canShare(connection, item) && (
+                                                            <MenuItem
+                                                                id="organizations"
+                                                                text={m.device_sharing_organizations()}
+                                                                icon={<Business />}
+                                                            />
                                                         )}
                                                         <MenuItem
                                                             id="rename"

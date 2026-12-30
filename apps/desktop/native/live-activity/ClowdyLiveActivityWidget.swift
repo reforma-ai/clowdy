@@ -147,6 +147,7 @@ private struct DiamondShape: Shape {
 
 private struct CounterPill: View {
     let item: IndicatorItem
+    let countdown: QuestionCountdown?
     var fontSize: CGFloat = 13
 
     var body: some View {
@@ -155,6 +156,8 @@ private struct CounterPill: View {
                 Image(systemName: systemIcon)
                     .font(.system(size: fontSize - 2, weight: .medium))
                     .foregroundStyle(.secondary)
+            } else if item.kind == .attention {
+                QuestionStatusMark(color: Tone.attention, countdown: countdown)
             } else if let color = item.kind.color {
                 Circle()
                     .fill(color)
@@ -179,9 +182,7 @@ private struct AlertNotificationBody: View {
                 Circle()
                     .fill(tone.opacity(0.22))
                     .frame(width: 26, height: 26)
-                Circle()
-                    .fill(tone)
-                    .frame(width: 9, height: 9)
+                QuestionStatusMark(color: tone, countdown: alert.autoAnswer, dotSize: 9)
             }
             VStack(alignment: .leading, spacing: 2) {
                 Text(alert.title)
@@ -321,7 +322,7 @@ struct ClowdyLiveActivityWidget: Widget {
                     } else {
                         HStack(spacing: 8) {
                             ForEach(items, id: \.kind) { item in
-                                CounterPill(item: item)
+                                CounterPill(item: item, countdown: context.state.autoAnswer)
                             }
                         }
                     }
@@ -331,7 +332,7 @@ struct ClowdyLiveActivityWidget: Widget {
                 if context.state.working > 0 {
                     Circle().fill(Tone.working).frame(width: 8, height: 8)
                 } else if context.state.attention > 0 {
-                    Circle().fill(Tone.attention).frame(width: 8, height: 8)
+                    QuestionStatusMark(color: Tone.attention, countdown: context.state.autoAnswer)
                 } else if context.state.unread > 0 {
                     Circle().fill(Tone.unread).frame(width: 8, height: 8)
                 } else {
@@ -365,15 +366,11 @@ struct ClowdyAlertWidget: Widget {
             } compactTrailing: {
                 HStack(spacing: 7) {
                     ClowdyMark(size: 13, cColor: .white)
-                    Circle()
-                        .fill(notificationTone(for: context.state.kind))
-                        .frame(width: 8, height: 8)
+                    QuestionStatusMark(color: notificationTone(for: context.state.kind), countdown: context.state.autoAnswer)
                 }
                 .padding(.leading, 5)
             } minimal: {
-                Circle()
-                    .fill(notificationTone(for: context.state.kind))
-                    .frame(width: 8, height: 8)
+                QuestionStatusMark(color: notificationTone(for: context.state.kind), countdown: context.state.autoAnswer)
             }
             .keylineTint(notificationTone(for: context.state.kind))
             .widgetURL(

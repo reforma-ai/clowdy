@@ -92,6 +92,10 @@
     padding: 0 var(--spacing-xs);
 }
 
+.jobsArea[data-plain] .jobs {
+    padding-top: var(--spacing-xxs);
+}
+
 .job {
     display: flex;
     align-items: center;

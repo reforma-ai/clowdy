@@ -87,6 +87,7 @@ async function mergeIntoExistingSpace(
         [spaceId]
     );
     if (existingStatuses.length === 0) throw invalid('Existing Space needs at least one status before merging');
+    const fallbackStatus = existingStatuses.find(row => row.category === 'todo') ?? existingStatuses[0]!;
     const statusMap = new Map<string, string>();
     for (const status of payload.statuses ?? []) {
         const normalizedName = status.name.trim().toLowerCase();
@@ -96,7 +97,7 @@ async function mergeIntoExistingSpace(
                 row => row.category === status.category && row.name.trim().toLowerCase() === normalizedName
             ) ??
             existingStatuses.find(row => row.category === status.category) ??
-            existingStatuses[0]!;
+            fallbackStatus;
         statusMap.set(status.id, match.id);
     }
     const labelOf = await importLabels(tx, spaceId, payload.labels ?? []);
@@ -129,7 +130,7 @@ async function mergeIntoExistingSpace(
         const assignedNumber = usedNumbers.has(item.number) ? nextNumber++ : item.number;
         usedNumbers.add(assignedNumber);
         if (assignedNumber >= nextNumber) nextNumber = assignedNumber + 1;
-        const mappedStatusId = statusMap.get(item.statusId) ?? existingStatuses[0]!.id;
+        const mappedStatusId = statusMap.get(item.statusId) ?? fallbackStatus.id;
         await tx.execute(
             'INSERT INTO tasks (id,"spaceId",number,title,description,"statusId","parentId","assigneeUserId","createdBy","createdAt","updatedAt","closedAt",revision,priority,estimate) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)',
             [

@@ -10,7 +10,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { EditPen, LinkBroken, More, Plug, Refresh, Trash } from '@clowdy/icons/14';
+import { Business, EditPen, LinkBroken, More, Plug, Refresh, Trash } from '@clowdy/icons/14';
 import { Download } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
 
@@ -32,8 +32,10 @@ import {
     ServerUpdateMenuSection,
     type ServerUpdateRequest,
 } from './ServerAutoUpdateMenu';
+import { leavesOrganizations } from './sharedOrganizations';
 
 import type { BackendMachineView } from '@clowdy/protocol';
+import type { ReactNode } from 'react';
 import type { BackendConnection } from '../../bridge/backends';
 import type { RemoteBridge, RemoteEnvironment, RemoteStatus } from '../../bridge/remote';
 
@@ -54,10 +56,15 @@ export interface RemoteMachineSshRowProps {
     environment: RemoteEnvironment;
     status: RemoteStatus;
     paired?: PairedSshMachine;
+    sharedWithLabel?: string;
+    onShareOrganizations?: () => void;
+    trailingActions?: ReactNode;
     cloudUpdate?: ServerUpdateRequest;
     cloudAutoUpdate?: ServerAutoUpdateRequest;
     cloudAutoUpdateKey?: string;
     unpairTargets?: readonly PairedMachineRef[];
+    /** The organizations that lose the device once it is removed. */
+    sharedOrganizations?: readonly string[];
     onConfirmClient?: (connection: BackendConnection) => void;
     isInstalling?: boolean;
     isUpdating?: boolean;
@@ -104,13 +111,18 @@ function RemoveMachineModal({
     environment,
     paired,
     unpairTargets,
+    sharedOrganizations = [],
     canUninstall,
     onRemoved,
 }: {
     bridge: RemoteBridge;
     environment: RemoteEnvironment;
     paired?: PairedSshMachine;
+    sharedWithLabel?: string;
+    onShareOrganizations?: () => void;
+    trailingActions?: ReactNode;
     unpairTargets?: readonly PairedMachineRef[];
+    sharedOrganizations?: readonly string[];
     canUninstall: boolean;
     onRemoved: () => void;
 }) {
@@ -119,6 +131,13 @@ function RemoveMachineModal({
     const displayName = paired?.machine.name ?? environment.name;
     const targets =
         unpairTargets ?? (paired?.isOwner ? [{ connection: paired.connection, machine: paired.machine }] : []);
+
+    const consequences = [
+        ...(targets.some(({ machine }) => machine.hasDesktopSession)
+            ? [m.desktop_connections_remove_signs_out_app()]
+            : []),
+        ...leavesOrganizations(sharedOrganizations),
+    ];
 
     const unpairAll = async () => {
         for (const target of targets) {
@@ -132,9 +151,12 @@ function RemoveMachineModal({
             message={
                 <div className={styles.uninstallBody}>
                     <Text variant="sm" color="secondary">
-                        {uninstall
-                            ? m.desktop_ssh_uninstall_explanation({ host: environment.host })
-                            : m.desktop_connections_clowdy_forgets_this_environment_and_the_host_key_you_trusted_nothing_changes_on_the_server()}
+                        {[
+                            uninstall
+                                ? `${m.desktop_ssh_uninstall_explanation({ host: environment.host })}${consequences.length > 0 ? '.' : ''}`
+                                : m.desktop_connections_clowdy_forgets_this_environment_and_the_host_key_you_trusted_nothing_changes_on_the_server(),
+                            ...consequences,
+                        ].join(' ')}
                     </Text>
                     {canUninstall && (
                         <Checkbox
@@ -203,10 +225,14 @@ export function RemoteMachineSshRow({
     environment,
     status,
     paired,
+    sharedWithLabel,
+    onShareOrganizations,
+    trailingActions,
     cloudAutoUpdate,
     cloudUpdate,
     cloudAutoUpdateKey,
     unpairTargets,
+    sharedOrganizations,
     onConfirmClient,
     isInstalling = false,
     isUpdating = false,
@@ -492,6 +518,7 @@ export function RemoteMachineSshRow({
                     environment={environment}
                     paired={paired}
                     unpairTargets={unpairTargets}
+                    sharedOrganizations={sharedOrganizations}
                     canUninstall={canUninstall}
                     onRemoved={() => {
                         if (useSharedCache) {
@@ -523,7 +550,9 @@ export function RemoteMachineSshRow({
         : sshConnected
           ? m.desktop_connections_connected_with_ssh_v0(address)
           : m.desktop_connections_ssh_address_v0(address);
-    const subtitle = [route, paired?.needsCode ? m.web_confirm_this_client() : undefined].filter(Boolean).join(', ');
+    const subtitle = [route, sharedWithLabel, paired?.needsCode ? m.web_confirm_this_client() : undefined]
+        .filter(Boolean)
+        .join(', ');
     const showNotInstalled = Boolean(
         needsInstallCheck && !installing && !isUninstalling && !checkingInstall && installChecked
     );
@@ -558,7 +587,14 @@ export function RemoteMachineSshRow({
         : cloudAutoUpdate;
 
     return (
-        <SettingsLayout.Card divided className={styles.sshItem} aria-label={displayName}>
+        <SettingsLayout.Card
+            divided
+            className={styles.sshItem}
+            aria-label={displayName}
+            data-settings-search-id={
+                paired ? `machines.machine.${paired.machine.id}` : `machines.ssh.${environment.id}`
+            }
+        >
             <div className={styles.pairedRow}>
                 <div className={styles.pairedDevice}>
                     <div className={styles.pairedBadge} aria-hidden>
@@ -580,6 +616,7 @@ export function RemoteMachineSshRow({
                     >
                         {badge.label}
                     </Chip>
+                    {trailingActions}
                     {paired?.needsCode && onConfirmClient && (
                         <Button
                             variant="bordered"
@@ -626,6 +663,7 @@ export function RemoteMachineSshRow({
                                         void call('disconnect', () => bridge.disconnect(environment.id));
                                     } else if (key === 'update') triggerUpdate();
                                     else if (key === 'auto-update') return;
+                                    else if (key === 'organizations') onShareOrganizations?.();
                                     else if (key === 'rename') rename();
                                     else if (key === 'edit') {
                                         openEnvironmentDialog({
@@ -656,7 +694,11 @@ export function RemoteMachineSshRow({
                                 {(status.state === 'idle' || canRetry) && (
                                     <MenuItem
                                         id="connect"
-                                        text={canRetry ? 'Reconnect' : m.desktop_connections_connect()}
+                                        text={
+                                            canRetry
+                                                ? m.desktop_connections_reconnect()
+                                                : m.desktop_connections_connect()
+                                        }
                                         icon={<Plug />}
                                         isDisabled={isInstallationRunning || running === 'connect'}
                                     />
@@ -698,6 +740,13 @@ export function RemoteMachineSshRow({
                                                 : `cloud:${cloudAutoUpdateKey ?? paired?.machine.id ?? environment.id}`
                                         }
                                         request={autoUpdate}
+                                    />
+                                )}
+                                {onShareOrganizations && (
+                                    <MenuItem
+                                        id="organizations"
+                                        text={m.device_sharing_organizations()}
+                                        icon={<Business />}
                                     />
                                 )}
                                 {canRename && <MenuItem id="rename" text={m.common_rename()} icon={<EditPen />} />}

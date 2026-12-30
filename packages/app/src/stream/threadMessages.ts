@@ -40,9 +40,16 @@ const CI_WORDS: Record<CiEndState, (inputs: { title: string }) => string> = {
     missing: m.desktop_ci_line_missing,
 };
 
-/** One line for CI that ended, which the chat that follows it is told: `CI passed: Release 1.4.0`. */
-export function ciLine(from: Extract<MessageSource, { kind: 'ci' }>): string {
-    return CI_WORDS[from.state]({ title: from.title });
+const MERGED_WORDS: typeof CI_WORDS = {
+    passed: m.desktop_ci_line_merged_passed,
+    failed: m.desktop_ci_line_merged_failed,
+    cancelled: m.desktop_ci_line_merged_cancelled,
+    missing: m.desktop_ci_line_merged,
+};
+
+/** One line for CI that ended, which the chat that follows it is told: `CI passed: Release 1.4.0`, or `Merged, CI passed: #12 Fix login`. */
+export function ciLine({ state, title, merged }: Extract<MessageSource, { kind: 'ci' }>): string {
+    return (merged ? MERGED_WORDS : CI_WORDS)[state]({ title });
 }
 
 /** One line for what Autopilot told the agent: why it wrote, since the words are for the agent. */

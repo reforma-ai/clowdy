@@ -151,12 +151,17 @@ export class BackendGitHub {
         );
         const backendMachines = new BackendMachines(this.store);
         await backendMachines.get(tx, lease.actor, lease.machineId, false);
-        await backendMachines.authorizeWorkspace(tx, lease.actor, lease.machineId);
-        await this.store.spaceFor(
+        const auth = await backendMachines.authorizeWorkspace(tx, lease.actor, lease.machineId);
+        const { space: machineSpace } = await this.store.spaceFor(
             tx,
             { backendId: this.store.backendId, kind: 'worker', machineId: lease.machineId },
             lease.spaceId
         );
+        if (
+            auth.access !== 'owner' &&
+            (auth.usableTeamIds === 'all' || !auth.usableTeamIds.includes(machineSpace.teamId))
+        )
+            throw new BackendError('forbidden');
         if (
             !grant ||
             !grant.operations.includes(lease.operation === 'delete_branch' ? 'push' : lease.operation) ||

@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test } from 'bun:test';
+import { createHash } from 'node:crypto';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -8,11 +9,14 @@ import { openDatabase } from '../src/db/connection';
 import { upsertProject } from '../src/db/projects';
 import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
+import { McpAuthStore } from '../src/mcp/authStore';
+import { McpOAuthManager } from '../src/mcp/oauth';
+import { McpProxy } from '../src/mcp/proxy';
 import { McpService } from '../src/mcp/service';
 import { McpSettings } from '../src/mcp/settings';
 import { Store } from '../src/store';
 
-import type { Project } from '@clowdy/protocol';
+import type { McpServerConfig, Project } from '@clowdy/protocol';
 
 const roots: string[] = [];
 
@@ -361,7 +365,7 @@ describe('MCP OAuth, probing, proxy, and legacy SSE removal', () => {
             world.setFailRefresh(false);
 
             // Sign out clears tokens and reverts serversForProject back to direct URL.
-            expect(service.signOutOAuth({ id: oauthServer.id })).toEqual({
+            expect(await service.signOutOAuth({ id: oauthServer.id })).toEqual({
                 auth: { status: 'unauthorized', detail: 'Sign in required', checkedAt: expect.any(Number) },
             });
             expect(service.serversForProject(prj).find(s => s.id === oauthServer.id)?.url).toBe(
@@ -478,6 +482,161 @@ describe('MCP OAuth, probing, proxy, and legacy SSE removal', () => {
         } finally {
             service.stop();
             store.db.close();
+        }
+    });
+});
+
+describe('shared-device MCP OAuth isolation', () => {
+    const server: McpServerConfig = {
+        id: 'mcp_org_shared',
+        name: 'Shared',
+        transport: 'http',
+        enabled: true,
+        url: 'https://mcp.example.com/mcp/oauth',
+    };
+
+    test('persists separate actor tokens while retaining plain owner keys and sealed secrets', () => {
+        const directory = tempDir();
+        const store = new McpAuthStore(directory);
+        store.setEntry(server.id, server.url!, {
+            status: 'authorized',
+            tokens: { accessToken: 'owner-token', tokenType: 'Bearer' },
+        });
+        store.setEntry(
+            server.id,
+            server.url!,
+            {
+                status: 'authorized',
+                tokens: { accessToken: 'alice-token', tokenType: 'Bearer' },
+            },
+            'backend:alice'
+        );
+        store.setEntry(
+            server.id,
+            server.url!,
+            {
+                status: 'authorized',
+                tokens: { accessToken: 'bob-token', tokenType: 'Bearer' },
+            },
+            'backend:bob'
+        );
+
+        const reopened = new McpAuthStore(directory);
+        expect(reopened.get(server.id, server.url!)?.tokens?.accessToken).toBe('owner-token');
+        expect(reopened.get(server.id, server.url!, 'backend:alice')?.tokens?.accessToken).toBe('alice-token');
+        expect(reopened.get(server.id, server.url!, 'backend:bob')?.tokens?.accessToken).toBe('bob-token');
+        expect(reopened.get(server.id, server.url!, 'other:alice')).toBeUndefined();
+        expect(reopened.get(server.id, 'https://other.example.com', 'backend:alice')).toBeUndefined();
+
+        const raw = readFileSync(store.file, 'utf8');
+        const persisted = JSON.parse(raw) as { servers: Record<string, unknown> };
+        expect(persisted.servers[server.id]).toBeDefined();
+        expect(
+            Object.keys(persisted.servers).filter(key => /^user:[a-f0-9]{24}:mcp_org_shared$/.test(key))
+        ).toHaveLength(2);
+        expect(raw).not.toContain('alice-token');
+        expect(raw).not.toContain('bob-token');
+        expect(raw).not.toContain('backend:alice');
+
+        reopened.delete(server.id, 'backend:alice');
+        expect(reopened.authState(server.id, server.url!, 'backend:alice')).toBeUndefined();
+        expect(reopened.hasAuthorizedTokens(server.id, server.url!, 'backend:bob')).toBe(true);
+        expect(reopened.hasAuthorizedTokens(server.id, server.url!)).toBe(true);
+    });
+
+    test('rejects another actor finishing or cancelling a pending flow without consuming its state', async () => {
+        const store = new McpAuthStore(tempDir());
+        const world = createMockOAuthWorld();
+        const oauth = new McpOAuthManager(store, world.mockFetch);
+        const started = await oauth.startOAuth({
+            server,
+            projectId: 'shared-project',
+            redirectUri: 'http://127.0.0.1:41234/callback',
+            authOwnerKey: 'backend:alice',
+        });
+
+        await expect(
+            oauth.finishOAuth({ state: started.state, code: 'auth-code-123' }, 'backend:bob')
+        ).rejects.toMatchObject({ code: 'invalid' });
+        await expect(
+            oauth.finishOAuth({ state: started.state, error: 'access_denied' }, 'backend:bob')
+        ).rejects.toMatchObject({ code: 'invalid' });
+        expect(await oauth.finishOAuth({ state: started.state, code: 'auth-code-123' }, 'backend:alice')).toMatchObject(
+            { status: 'authorized' }
+        );
+        expect(await oauth.getAccessToken(server.id, server.url!, 'backend:alice')).toBe('access-1');
+        expect(await oauth.getAccessToken(server.id, server.url!, 'backend:bob')).toBeUndefined();
+        expect(await oauth.getAccessToken(server.id, server.url!)).toBeUndefined();
+        expect(oauth.authStateFor(server, 'backend:bob')).toBeUndefined();
+        oauth.signOut(server, 'shared-project', 'backend:bob');
+        expect(oauth.hasAuthorizedTokens(server, 'backend:alice')).toBe(true);
+    });
+
+    test('uses separate proxy routes and refresh flights for each actor on the same server', async () => {
+        const store = new McpAuthStore(tempDir());
+        const world = createMockOAuthWorld();
+        const actorFetch = (async (input: string | URL | Request, init?: RequestInit) => {
+            const url = new URL(
+                typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+            );
+            if (url.hostname === 'auth.example.com' && url.pathname === '/token') {
+                const params = new URLSearchParams(String(init?.body));
+                return Response.json({
+                    access_token: `fresh-${params.get('refresh_token')}`,
+                    token_type: 'Bearer',
+                    expires_in: 3600,
+                });
+            }
+            if (url.hostname === 'mcp.example.com' && url.pathname === '/mcp/oauth') {
+                return Response.json({ authorization: new Headers(init?.headers).get('authorization') });
+            }
+            return world.mockFetch(input, init);
+        }) as typeof fetch;
+        store.setEntry(
+            server.id,
+            server.url!,
+            {
+                status: 'authorized',
+                authorizationServerUrl: 'https://auth.example.com',
+                client: { clientId: 'alice-client', tokenEndpointAuthMethod: 'none' },
+                tokens: { accessToken: 'old-alice', refreshToken: 'alice', tokenType: 'Bearer', expiresAt: 0 },
+            },
+            'backend:alice'
+        );
+        store.setEntry(
+            server.id,
+            server.url!,
+            {
+                status: 'authorized',
+                authorizationServerUrl: 'https://auth.example.com',
+                client: { clientId: 'bob-client', tokenEndpointAuthMethod: 'none' },
+                tokens: { accessToken: 'old-bob', refreshToken: 'bob', tokenType: 'Bearer', expiresAt: 0 },
+            },
+            'backend:bob'
+        );
+        const oauth = new McpOAuthManager(store, actorFetch);
+        const proxy = new McpProxy(oauth, actorFetch);
+        try {
+            const alice = proxy.proxyServer(server, 'backend:alice');
+            const bob = proxy.proxyServer(server, 'backend:bob');
+            expect(alice.url).not.toBe(bob.url);
+            expect(proxy.proxyServer(server, 'backend:alice').url).toBe(alice.url);
+            const guessedAliceRoute = createHash('sha256')
+                .update(JSON.stringify(['backend:alice', server.id, server.url, []]))
+                .digest('base64url')
+                .slice(0, 22);
+            const forgedAliceUrl = new URL(bob.url!);
+            forgedAliceUrl.pathname = forgedAliceUrl.pathname.replace(/[^/]+$/, guessedAliceRoute);
+            expect((await fetch(forgedAliceUrl)).status).toBe(404);
+            const [aliceResponse, bobResponse] = await Promise.all([fetch(alice.url!), fetch(bob.url!)]);
+            expect(await aliceResponse.json()).toEqual({ authorization: 'Bearer fresh-alice' });
+            expect(await bobResponse.json()).toEqual({ authorization: 'Bearer fresh-bob' });
+            oauth.signOut(server, 'shared-project', 'backend:alice');
+            expect((await fetch(alice.url!)).status).toBe(401);
+            expect(await (await fetch(bob.url!)).json()).toEqual({ authorization: 'Bearer fresh-bob' });
+            expect(store.hasAuthorizedTokens(server.id, server.url!, 'backend:bob')).toBe(true);
+        } finally {
+            proxy.stop();
         }
     });
 });

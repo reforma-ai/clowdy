@@ -23,13 +23,22 @@
     border-bottom: 1px solid var(--color-surface-border);
 }
 
+/* In a drawer the close button stands as far from the edges as in every other one. */
+:global([data-modal-drawer]) .head {
+    min-height: calc(var(--spacing-30) + 2 * var(--drawer-close-inset));
+    padding-right: var(--drawer-close-inset);
+}
+
 /* The task's path; the condensed title takes the room after it once the big title has scrolled away. */
 .crumbs {
-    flex-shrink: 0;
     min-width: 0;
-    max-width: 60%;
     overflow: hidden;
     white-space: nowrap;
+}
+
+.crumbs:has(+ .condensed[data-visible]) {
+    flex-shrink: 0;
+    max-width: 60%;
 }
 
 .body {

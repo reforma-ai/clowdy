@@ -8,7 +8,7 @@ import { BackendClientTrust } from '../src/backend/clientTrust';
 import { digest } from '../src/backend/crypto';
 import { MACHINE_SCHEMA } from '../src/backend/machineSchema';
 import { BackendMachines } from '../src/backend/machines';
-import { SQLITE_SCHEMA } from '../src/backend/postgres/sqliteSchema';
+import { SQLITE_SCHEMA, TABLES } from '../src/backend/postgres/sqliteSchema';
 import { SCHEMA_VERSION } from '../src/backend/sqlite';
 import { BackendStore } from '../src/backend/store';
 import { TASK_SCHEMA } from '../src/backend/taskSchema';
@@ -325,6 +325,26 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             action: 'backend.upgraded',
             actor: { kind: 'system' },
             detail: { from: 41, to: 42, backup: expect.stringMatching(/^backend\.v41-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 42, to: 43, backup: expect.stringMatching(/^backend\.v42-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 43, to: 44, backup: expect.stringMatching(/^backend\.v43-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 44, to: 45, backup: expect.stringMatching(/^backend\.v44-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 45, to: 46, backup: expect.stringMatching(/^backend\.v45-/) },
         }),
     ]);
 
@@ -799,6 +819,10 @@ test('v36 upgrades cleanly through v37 with persistent idempotency_keys table an
         { detail: expect.stringContaining('"from":39,"to":40') },
         { detail: expect.stringContaining('"from":40,"to":41') },
         { detail: expect.stringContaining('"from":41,"to":42') },
+        { detail: expect.stringContaining('"from":42,"to":43') },
+        { detail: expect.stringContaining('"from":43,"to":44') },
+        { detail: expect.stringContaining('"from":44,"to":45') },
+        { detail: expect.stringContaining('"from":45,"to":46') },
     ]);
 
     const actual = withSqlite(
@@ -905,4 +929,320 @@ test('populated v39 drops AI member tables while preserving human task assignmen
         (await upgraded.db.read(tx => new BackendTasks(upgraded).detail(tx, ada, 'space_web', 'tsk_1'))).task
             .assigneeUserId
     ).toBe('usr_bob');
+});
+
+test('v43 upgrades to v45 with preserved sessions, desktop metadata, icons and exact schema parity', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-v43-upgrade-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const initial = await BackendStore.openSqlite(directory);
+    const local = (await initial.db.write(tx => initial.bootstrap(tx)))!;
+    await initial.close();
+    const path = join(directory, 'backend.sqlite');
+    const legacy = new Database(path);
+    legacy.exec(`
+        DROP TABLE user_mcp_preferences;
+        DROP TABLE organization_mcp_servers;
+        DROP TABLE organization_icons;
+        DROP INDEX session_metadata_machine;
+        ALTER TABLE session_metadata DROP COLUMN platform;
+        ALTER TABLE session_metadata DROP COLUMN machineId;
+        ALTER TABLE desktop_authorizations DROP COLUMN deviceName;
+        ALTER TABLE desktop_authorizations DROP COLUMN platform;
+        ALTER TABLE pairings DROP COLUMN linkCredentialId;
+        INSERT INTO session_metadata (id,"userAgent",name,"updatedAt") VALUES ('desktop-existing','Clowdy','Existing laptop',123);
+        PRAGMA user_version=43;
+    `);
+    legacy.close();
+    const store = await BackendStore.openSqlite(directory);
+    cleanup.push(() => store.close());
+    expect(SCHEMA_VERSION).toBe(46);
+    expect(versionOf(path)).toBe(46);
+    expect(versionOf(store.upgradeBackup!)).toBe(43);
+    expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
+    expect(withSqlite(store, db => db.query('SELECT * FROM session_metadata').all())).toEqual([
+        {
+            id: 'desktop-existing',
+            userAgent: 'Clowdy',
+            name: 'Existing laptop',
+            updatedAt: 123,
+            platform: null,
+            machineId: null,
+        },
+    ]);
+    expect(
+        withSqlite(store, db =>
+            db.query("SELECT name FROM sqlite_master WHERE type='index' AND name='session_metadata_machine'").get()
+        )
+    ).toEqual({ name: 'session_metadata_machine' });
+    withSqlite(store, db => {
+        db.run('UPDATE session_metadata SET platform=?, "machineId"=? WHERE id=?', [
+            'darwin',
+            'machine-desktop',
+            'desktop-existing',
+        ]);
+        db.run(
+            'INSERT INTO desktop_authorizations (id,hash,state,"expiresAt",code,"deviceName",platform) VALUES (?,?,?,?,?,?,?)',
+            ['authorization-existing', 'authorization-hash', 'state', 999, '123456', 'Laptop', 'darwin']
+        );
+    });
+    expect(
+        withSqlite(store, db =>
+            db
+                .query('SELECT "deviceName",platform FROM desktop_authorizations WHERE id=?')
+                .get('authorization-existing')
+        )
+    ).toEqual({ deviceName: 'Laptop', platform: 'darwin' });
+    expect(await store.db.read(tx => store.teams(tx, local.client.principal))).toContainEqual({
+        ...local.team,
+        role: 'admin',
+    });
+    const bytes = new Uint8Array([0, 128, 255]);
+    const uploaded = await store.db.write(tx =>
+        store.setOrganizationIcon(tx, local.client.principal, local.team.id, { bytes, mediaType: 'image/png' })
+    );
+    expect(await store.db.read(tx => store.organizationIcon(tx, local.client.principal, local.team.id))).toEqual({
+        bytes: Buffer.from(bytes),
+        mediaType: 'image/png',
+        updatedAt: uploaded.iconUpdatedAt,
+    });
+    const normalize = (sql: string) =>
+        sql
+            .replace(/IF NOT EXISTS/gi, '')
+            .replace(/\s+/g, ' ')
+            .replace(/\s*([(),])\s*/g, '$1')
+            .replace(/;$/, '')
+            .trim();
+    const actual = withSqlite(store, db =>
+        db.query("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all()
+    ) as { type: string; name: string; tbl_name: string; sql: string }[];
+    expect(actual.map(row => ({ ...row, sql: normalize(row.sql) }))).toEqual(
+        [...SQLITE_SCHEMA]
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map(row => ({ ...row, sql: normalize(row.sql) }))
+    );
+    for (const table of TABLES) {
+        const columns = withSqlite(store, db => db.query(`PRAGMA table_info("${table.name}")`).all()) as {
+            name: string;
+            type: string;
+            pk: number;
+        }[];
+        expect(columns.map(({ name, type, pk }) => ({ name, type, pk }))).toEqual(table.columns);
+    }
+    await store.close();
+    cleanup.pop();
+    const reopened = await BackendStore.openSqlite(directory);
+    cleanup.push(() => reopened.close());
+    expect(reopened.upgradeBackup).toBeUndefined();
+    expect(await reopened.db.read(tx => reopened.organizationIcon(tx, local.client.principal, local.team.id))).toEqual({
+        bytes: Buffer.from(bytes),
+        mediaType: 'image/png',
+        updatedAt: uploaded.iconUpdatedAt,
+    });
+});
+
+test('v44 upgrades to v45 preserving existing machine resource access rows and enabling mcp resources', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-v44-upgrade-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const initial = await BackendStore.openSqlite(directory);
+    const machines = new BackendMachines(initial);
+    const fixture = await initial.db.write(async tx => {
+        const { admin } = (await initial.bootstrap(tx))!;
+        const alice = await initial.createUser(tx, admin.principal, 'Alice');
+        const bob = await initial.createUser(tx, admin.principal, 'Bob');
+        const team = await initial.createTeam(tx, admin.principal, 'Acme', alice.user.id);
+        await initial.setMembership(tx, admin.principal, team.id, bob.user.id, { role: 'member' });
+        const pairing = await machines.createPairing(tx, alice.credential.principal);
+        const paired = await machines.pair(tx, {
+            code: pairing.code,
+            machineKey: crypto.randomUUID(),
+            name: 'Alice Mac',
+            platform: 'darwin',
+            arch: 'arm64',
+        });
+        await initial.resourceAccess.setAccess(tx, alice.credential.principal, team.id, 'machine', paired.machine.id, {
+            mode: 'selected',
+            userIds: [bob.user.id],
+        });
+        return { alice, bob, team, machine: paired.machine };
+    });
+    await initial.close();
+
+    const dbPath = join(directory, 'backend.sqlite');
+    const legacy = new Database(dbPath);
+    legacy.exec(`
+        PRAGMA foreign_keys=ON;
+        DROP TABLE user_mcp_preferences;
+        DROP TABLE organization_mcp_servers;
+        DROP INDEX organization_resource_access_resource;
+        DROP INDEX organization_resource_members_user;
+        ALTER TABLE organization_resource_members RENAME TO orm_bak;
+        ALTER TABLE organization_resource_access RENAME TO ora_bak;
+        ALTER TABLE organization_resource_epochs RENAME TO ore_bak;
+        CREATE TABLE organization_resource_access (
+            teamId TEXT NOT NULL REFERENCES teams(id),
+            resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),
+            resourceId TEXT NOT NULL,
+            mode TEXT NOT NULL CHECK(mode IN ('owner','admins','all','selected')),
+            updatedAt INTEGER NOT NULL,
+            PRIMARY KEY(teamId, resourceType, resourceId)
+        );
+        CREATE INDEX organization_resource_access_resource ON organization_resource_access(resourceType, resourceId);
+        CREATE TABLE organization_resource_members (
+            teamId TEXT NOT NULL,
+            resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),
+            resourceId TEXT NOT NULL,
+            userId TEXT NOT NULL REFERENCES users(id),
+            PRIMARY KEY(teamId, resourceType, resourceId, userId),
+            FOREIGN KEY(teamId, resourceType, resourceId) REFERENCES organization_resource_access(teamId, resourceType, resourceId) ON DELETE CASCADE
+        );
+        CREATE INDEX organization_resource_members_user ON organization_resource_members(teamId, userId);
+        CREATE TABLE organization_resource_epochs (
+            teamId TEXT NOT NULL,
+            resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),
+            resourceId TEXT NOT NULL,
+            epoch INTEGER NOT NULL,
+            PRIMARY KEY(teamId, resourceType, resourceId)
+        );
+        INSERT INTO organization_resource_access SELECT * FROM ora_bak;
+        INSERT INTO organization_resource_members SELECT * FROM orm_bak;
+        INSERT INTO organization_resource_epochs SELECT * FROM ore_bak;
+        DROP TABLE orm_bak;
+        DROP TABLE ora_bak;
+        DROP TABLE ore_bak;
+        PRAGMA user_version=44;
+    `);
+    legacy.close();
+
+    const upgraded = await BackendStore.openSqlite(directory);
+    cleanup.push(() => upgraded.close());
+    expect(versionOf(dbPath)).toBe(46);
+    expect(versionOf(upgraded.upgradeBackup!)).toBe(44);
+    expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
+
+    // Existing machine access policy and epoch survive intact.
+    expect(
+        await upgraded.db.read(tx =>
+            upgraded.resourceAccess.getAccess(
+                tx,
+                fixture.alice.credential.principal,
+                fixture.team.id,
+                'machine',
+                fixture.machine.id
+            )
+        )
+    ).toMatchObject({ mode: 'selected', userIds: [fixture.bob.user.id] });
+    expect(
+        await upgraded.db.read(tx => upgraded.resourceAccess.resourceEpochsFor(tx, 'machine', fixture.machine.id))
+    ).toEqual([{ teamId: fixture.team.id, epoch: 1 }]);
+
+    // Foreign key integrity check and normalized schema parity pass cleanly.
+    expect(withSqlite(upgraded, db => db.query('PRAGMA foreign_key_check').all())).toEqual([]);
+    const normalize = (sql: string) =>
+        sql
+            .replace(/IF NOT EXISTS/gi, '')
+            .replace(/\s+/g, ' ')
+            .replace(/\s*([(),])\s*/g, '$1')
+            .replace(/;$/, '')
+            .trim();
+    const actual = withSqlite(upgraded, db =>
+        db.query("SELECT type,name,tbl_name,sql FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name").all()
+    ) as { type: string; name: string; tbl_name: string; sql: string }[];
+    expect(actual.map(row => ({ ...row, sql: normalize(row.sql) }))).toEqual(
+        [...SQLITE_SCHEMA]
+            .sort((a, b) => a.name.localeCompare(b.name))
+            .map(row => ({ ...row, sql: normalize(row.sql) }))
+    );
+});
+
+test('v45 upgrades to v46 by backfilling Backlog first on existing Spaces without duplicating it', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-v45-upgrade-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const initial = await BackendStore.openSqlite(directory);
+    const local = (await initial.db.write(tx => initial.bootstrap(tx)))!;
+    const tasks = new BackendTasks(initial);
+    const legacySpace = await initial.db.write(tx =>
+        initial.createSpace(tx, local.client.principal, local.team.id, 'Legacy Space')
+    );
+    const spaceWithBacklog = await initial.db.write(tx =>
+        initial.createSpace(tx, local.client.principal, local.team.id, 'Already Backlog')
+    );
+    const uninitializedSpace = await initial.db.write(tx =>
+        initial.createSpace(tx, local.client.principal, local.team.id, 'Fresh Later')
+    );
+    // Initialize both active Spaces; then simulate a v45 database where legacySpace has only the 5 legacy statuses.
+    const existingTask = await initial.db.write(tx =>
+        tasks.create(tx, local.client.principal, legacySpace.id, { title: 'Keep my To do status' })
+    );
+    await initial.db.write(tx => tasks.board(tx, local.client.principal, spaceWithBacklog.id));
+    await initial.close();
+
+    const path = join(directory, 'backend.sqlite');
+    const legacy = new Database(path);
+    legacy.run("DELETE FROM task_statuses WHERE spaceId = ? AND category = 'backlog'", [legacySpace.id]);
+    legacy.run('UPDATE task_statuses SET position = position - 1 WHERE spaceId = ?', [legacySpace.id]);
+    const revBeforeLegacy = (
+        legacy.query('SELECT revision FROM task_spaces WHERE spaceId = ?').get(legacySpace.id) as { revision: number }
+    ).revision;
+    const revBeforeAlready = (
+        legacy.query('SELECT revision FROM task_spaces WHERE spaceId = ?').get(spaceWithBacklog.id) as {
+            revision: number;
+        }
+    ).revision;
+    legacy.exec('PRAGMA user_version=45');
+    legacy.close();
+
+    const upgraded = await BackendStore.openSqlite(directory);
+    cleanup.push(() => upgraded.close());
+    expect(versionOf(path)).toBe(46);
+    expect(versionOf(upgraded.upgradeBackup!)).toBe(45);
+    expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
+
+    const upgradedTasks = new BackendTasks(upgraded);
+    const legacyBoard = await upgraded.db.read(tx => upgradedTasks.board(tx, local.client.principal, legacySpace.id));
+    expect(legacyBoard.statuses.map(status => [status.name, status.category])).toEqual([
+        ['Backlog', 'backlog'],
+        ['To do', 'todo'],
+        ['In progress', 'active'],
+        ['Review', 'review'],
+        ['Done', 'done'],
+        ['Canceled', 'canceled'],
+    ]);
+    expect(legacyBoard.revision).toBe(revBeforeLegacy + 1);
+    expect(legacyBoard.tasks.find(task => task.id === existingTask.id)?.statusId).toBe(existingTask.statusId);
+    expect(
+        withSqlite(upgraded, db =>
+            db
+                .query('SELECT category, position FROM task_statuses WHERE spaceId = ? ORDER BY position')
+                .all(legacySpace.id)
+        )
+    ).toEqual([
+        { category: 'backlog', position: 0 },
+        { category: 'todo', position: 1 },
+        { category: 'active', position: 2 },
+        { category: 'review', position: 3 },
+        { category: 'done', position: 4 },
+        { category: 'canceled', position: 5 },
+    ]);
+
+    const alreadyBoard = await upgraded.db.read(tx =>
+        upgradedTasks.board(tx, local.client.principal, spaceWithBacklog.id)
+    );
+    expect(alreadyBoard.statuses.filter(status => status.category === 'backlog')).toHaveLength(1);
+    expect(alreadyBoard.revision).toBe(revBeforeAlready);
+
+    // Uninitialized Space stays absent until first access, when it gets all 6 default statuses.
+    expect(
+        withSqlite(upgraded, db => db.query('SELECT 1 FROM task_spaces WHERE spaceId = ?').get(uninitializedSpace.id))
+    ).toBeNull();
+    const freshBoard = await upgraded.db.write(tx =>
+        upgradedTasks.board(tx, local.client.principal, uninitializedSpace.id)
+    );
+    expect(freshBoard.statuses.map(status => status.category)).toEqual([
+        'backlog',
+        'todo',
+        'active',
+        'review',
+        'done',
+        'canceled',
+    ]);
 });

@@ -1,6 +1,5 @@
 import { MenuItem, MenuSection } from '@clowdy/components/List';
 import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
-import { Spinner } from '@clowdy/components/Spinner';
 import { SwitchIndicator } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -140,6 +139,7 @@ export function ServerAutoUpdateMenuSection({
     }
 
     const unavailable = state.kind === 'unavailable';
+    const disabled = state.kind !== 'error';
     const title = unavailable
         ? m.desktop_connections_automatic_updates_unavailable()
         : state.kind === 'error'
@@ -151,10 +151,10 @@ export function ServerAutoUpdateMenuSection({
             text={m.desktop_connections_automatic_updates()}
             icon={<Refresh />}
             shouldCloseOnSelect={false}
-            isDisabled={unavailable}
+            isDisabled={disabled}
             aria-busy={state.kind === 'loading' || undefined}
             title={title}
-            endAffix={state.kind === 'loading' ? <Spinner size="xs" aria-hidden="true" /> : undefined}
+            endAffix={disabled ? <SwitchIndicator isSelected={false} /> : undefined}
             onAction={state.kind === 'error' ? () => void load() : undefined}
         />
     );

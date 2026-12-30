@@ -1057,7 +1057,7 @@ export type AutopilotReason =
  * first message a parent gave when it started the thread); `threadNotice` is what a parent is told when threads below it stop, one entry per thread;
  * `autopilot` is the daemon's own nudge to an orchestrator that stopped with its tasks still open; `workflow` is what the chat that started a workflow run is
  * told, once, when the run ends (`runId` and the workflow's `name`, so the line can be drawn without the run); `ci` is what a chat is told when CI it follows ends
- * (`ChatCiRun`).
+ * (`ChatCiRun`). With `merged` it tells that a pull request was merged: `state` is how the runs of the merge ended, or `missing` when there is no end of any.
  */
 export type MessageSource =
     | { kind: 'thread'; chatId: ChatId; title: string }
@@ -1065,7 +1065,7 @@ export type MessageSource =
     | { kind: 'threadNotice'; threads: ThreadNotice[] }
     | { kind: 'autopilot'; reason?: AutopilotReason }
     | { kind: 'workflow'; runId: WorkflowRunId; name: string; state: WorkflowEndState }
-    | { kind: 'ci'; title: string; url: string; state: CiEndState };
+    | { kind: 'ci'; title: string; url: string; state: CiEndState; merged?: true };
 
 /** How a message written while the orchestrator works reaches it: `steer` hands it to the turn in flight when the agent can take one, `queue` waits for the next turn. */
 export type QueuedMessageMode = 'steer' | 'queue';
@@ -1207,8 +1207,8 @@ export interface ChatOutput {
 }
 
 /**
- * An image an agent of a chat generated, with its own image tool or through `image_generate`. The bytes stay with the stream item that made it (`ROUTES.toolImage`). It is listed beside the
- * chat's other outputs (`GET .../outputs` answers `{ outputs, images }`; a daemon that does not know images leaves `images` out) and is removed by its `id` in the same way.
+ * An image an agent generated or shared. The stream item's image route (`ROUTES.toolImage`) reads its bytes. It is listed beside the chat's other outputs
+ * (`GET .../outputs` answers `{ outputs, images }`; a daemon that does not know images leaves `images` out) and is removed by its `id` in the same way.
  */
 export interface ChatImageOutput extends Omit<ChatOutput, 'output'> {
     image: {
@@ -1216,6 +1216,7 @@ export interface ChatImageOutput extends Omit<ChatOutput, 'output'> {
         itemId: string;
         imageId: string;
         mimeType: ToolImageMime;
+        original?: true;
         /** What was asked for, shortened to one line of at most `MAX_TASK_OUTPUT_TITLE` characters. */
         title: string;
     };
@@ -1753,9 +1754,12 @@ export interface ToolImageData {
 export interface ToolImageRef {
     id: string;
     mimeType: ToolImageMime;
+    /** Read from the agent's original file, which can disappear after the preview loads. */
+    original?: true;
 }
 export const MAX_TOOL_IMAGES = 4;
 export const MAX_TOOL_IMAGE_BYTES = 4 * 1024 * 1024;
+export const SHARE_IMAGE_TOOL = 'chat_share_image';
 
 export type StreamItemBody =
     /** `text` is what the person wrote, and may be empty when files are attached; the line that tells the agent where the files are is not part of it. */

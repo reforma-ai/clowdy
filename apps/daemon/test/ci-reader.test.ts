@@ -369,13 +369,16 @@ describe('the checks of a pull request', () => {
         test('are the ones its merge started, without those that only ran on the same commit', () => {
             const run = merged([on('schedule', 2, 'FAILURE'), on('pull_request', 3, 'FAILURE'), on('push', 4)]);
 
-            expect(run).toMatchObject({ closed: true, state: 'passed', commit: 'abc', runIds: [4] });
+            expect(run).toMatchObject({ closed: true, mergedAt: now, state: 'passed', commit: 'abc', runIds: [4] });
             expect(run?.merge).toEqual({ commit: 'merge', at: now, branch: 'main' });
             expect(ciRunOf(run!)).toMatchObject({ afterMerge: true, mergedInto: 'main' });
         });
 
         test('are its own until the merge starts some, which is expected for a while', () => {
-            expect(merged([])).toMatchObject({ runIds: [1], settling: true });
+            expect(merged([])).toMatchObject({ mergedAt: now, runIds: [1], settling: true });
+            expect(
+                parsePullRequestChecks(pullRequest([on('pull_request', 1)], { state: 'CLOSED' }), now)
+            ).not.toHaveProperty('mergedAt');
             expect(merged([])?.merge).toBeUndefined();
             expect(merged([], 11 * 60_000)?.settling).toBeUndefined();
             // The branch was moved forward to the last commit of the pull request.

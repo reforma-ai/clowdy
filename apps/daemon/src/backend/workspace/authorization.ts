@@ -1,6 +1,7 @@
 import { clientIdentity, clientTrustEpoch } from '../clientTrust';
 import { type BackendTransaction } from '../database';
 import { BackendError } from '../errors';
+import { findActiveMachine, usableMachineTeamIds } from '../machines/access';
 
 import type { BackendWorkspaceLiveOperation } from '@clowdy/protocol';
 import type { ServerWebSocket } from 'bun';
@@ -20,6 +21,8 @@ export interface TunnelHost {
     readonly store: BackendStore;
     isStopped(): boolean;
     getPeer(machineId: string): TunnelPeer | undefined;
+    /** Waits for a device that just left (`DeviceReturns`); resolves at once for any other. */
+    awaitReturn(machineId: string, userId: string, signal: AbortSignal): Promise<void>;
     send(peer: TunnelPeer, message: Record<string, unknown>): boolean;
     /** Derives a private per-tunnel opaque client ID (`cli_<32-hex>`) without exposing credentials or session IDs. */
     opaqueClientId(machineId: string, userId: string, identity: string): string;
@@ -44,7 +47,20 @@ async function computeWorkspaceEpochs(
           ])
         : null;
     const trust = await clientTrustEpoch(tx, userId, credentialId);
-    return JSON.stringify([owner, controller, trust], (_, value) =>
+    const resources = await store.resourceAccess.resourceEpochsFor(tx, 'machine', machineId);
+    const memberships = [];
+    if (userId !== ownerUserId) {
+        const machine = await findActiveMachine(tx, machineId);
+        const teams = machine ? await usableMachineTeamIds(tx, store, machine, userId) : [];
+        for (const teamId of teams === 'all' ? [] : teams) {
+            memberships.push({
+                teamId,
+                membership: await store.access.membership(tx, teamId, userId),
+                spaceIds: [...(await store.access.spaceIdsIn(tx, teamId, userId))].sort(),
+            });
+        }
+    }
+    return JSON.stringify([owner, controller, trust, resources, memberships], (_, value) =>
         typeof value === 'bigint' ? value.toString() : value
     );
 }

@@ -47,10 +47,11 @@ const activeNotifications = new Set<Notification>();
 
 function parseNotification(value: unknown): DesktopNotification {
     if (typeof value !== 'object' || value === null) throw new Error('Invalid notification');
-    const { title, body, projectId, chatId, kind, daemonId } = value as Record<string, unknown>;
+    const { title, body, projectId, chatId, kind, daemonId, runId } = value as Record<string, unknown>;
     if (
         (kind !== undefined && kind !== 'completion' && kind !== 'attention' && kind !== 'failure') ||
         (daemonId !== undefined && !isValidDaemonId(daemonId)) ||
+        (runId !== undefined && (typeof runId !== 'string' || !runId || runId.length > 256)) ||
         typeof title !== 'string' ||
         title.length === 0 ||
         title.length > 512 ||
@@ -71,6 +72,7 @@ function parseNotification(value: unknown): DesktopNotification {
         projectId,
         chatId,
         ...(kind === undefined ? {} : { kind }),
+        ...(runId === undefined ? {} : { runId }),
         ...(daemonId === undefined ? {} : { daemonId }),
     };
 }

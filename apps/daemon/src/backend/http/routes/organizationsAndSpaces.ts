@@ -5,10 +5,14 @@ import { BackendError } from '../../errors';
 import { changePreferences, readPreferences } from '../../preferences';
 import { OWN_ORGANIZATION_LIMIT } from '../../publicAccounts';
 import {
+    createMcpServerSchema,
     createOrganizationSchema,
     emptyBodySchema,
     issueInvitationSchema,
+    mcpAccountPreferenceSchema,
     parseJson,
+    patchMcpServerSchema,
+    resourceAccessInputSchema,
     revokeInvitationSchema,
     roleSchema,
     safeNonNegativeInt,
@@ -96,8 +100,20 @@ const patchSpaceSchema = z.strictObject({
 });
 
 export function organizationsAndSpacesRoutes(services: BackendRouteServices): RouteEntry[] {
-    const { store, publicAccounts, publicAuth, github, idempotency, invitations, profiles, settings, memory } =
-        services;
+    const {
+        store,
+        publicAccounts,
+        publicAuth,
+        github,
+        idempotency,
+        invitations,
+        profiles,
+        settings,
+        memory,
+        mcp,
+        tunnel,
+        hub,
+    } = services;
 
     /** The memory routes of one scope: a Space's notes (its ID is the first parameter) or the caller's personal notes. */
     const memoryRoutes = (prefix: string, spaceOf: (params: string[]) => string | null): RouteEntry[] => {
@@ -306,6 +322,125 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
             },
         ],
         [
+            'PATCH',
+            /^\/v1\/organizations\/([^/]+)$/,
+            async ({ tx, actor, params: [teamId], body }) => {
+                const { name } = parseJson(body, createOrganizationSchema);
+                return store.renameOrganization(tx, actor, teamId!, name);
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/organizations\/([^/]+)\/icon$/,
+            async ({ tx, actor, params: [teamId] }) => {
+                await store.clearOrganizationIcon(tx, actor, teamId!);
+                return { ok: true };
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/organizations\/([^/]+)\/machines$/,
+            ({ tx, actor, machines, credentialId, params: [teamId] }) =>
+                machines.listOrganization(tx, actor, teamId!, hub.online, credentialId),
+        ],
+        [
+            'GET',
+            /^\/v1\/organizations\/([^/]+)\/mcp$/,
+            ({ tx, actor, params: [teamId], query }) => {
+                const spaceId = query.has('spaceId') ? query.get('spaceId') : undefined;
+                if (spaceId !== undefined && !spaceId) throw new BackendError('invalid', 'Space ID is not valid');
+                return mcp.listForTeam(tx, actor, teamId!, spaceId ? { spaceId } : undefined);
+            },
+        ],
+        [
+            'POST',
+            /^\/v1\/organizations\/([^/]+)\/mcp$/,
+            async ({ tx, actor, params: [teamId], body }) => {
+                await store.assertTeamAdmin(tx, actor, teamId!);
+                const input = parseJson(body, createMcpServerSchema);
+                return mcp.create(tx, actor, teamId!, input);
+            },
+        ],
+        [
+            'PATCH',
+            /^\/v1\/organizations\/([^/]+)\/mcp\/([^/]+)$/,
+            async ({ tx, actor, params: [teamId, serverId], body }) => {
+                await store.assertTeamAdmin(tx, actor, teamId!);
+                const patch = parseJson(body, patchMcpServerSchema);
+                return mcp.update(tx, actor, teamId!, serverId!, patch);
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/organizations\/([^/]+)\/mcp\/([^/]+)$/,
+            ({ tx, actor, params: [teamId, serverId] }) => mcp.remove(tx, actor, teamId!, serverId!),
+        ],
+        [
+            'PUT',
+            /^\/v1\/organizations\/([^/]+)\/mcp\/([^/]+)\/account-preference$/,
+            async ({ tx, actor, params: [teamId, serverId], body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                await store.assertTeam(tx, actor, teamId!);
+                const { enabled } = parseJson(body, mcpAccountPreferenceSchema);
+                return mcp.setAccountPreference(tx, actor, teamId!, serverId!, enabled);
+            },
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/mcp$/,
+            ({ tx, actor, params: [spaceId], execution }) => mcp.listForSpace(tx, actor, spaceId!, execution),
+        ],
+        [
+            'GET',
+            /^\/v1\/spaces\/([^/]+)\/mcp\/runtime$/,
+            ({ tx, actor, params: [spaceId], execution }) => mcp.runtimeForSpace(tx, actor, spaceId!, execution),
+        ],
+        [
+            'GET',
+            /^\/v1\/organizations\/([^/]+)\/resources\/([^/]+)\/([^/]+)\/access$/,
+            ({ tx, actor, params: [teamId, resourceType, resourceId] }) =>
+                store.resourceAccess.getAccess(tx, actor, teamId!, resourceType!, resourceId!),
+        ],
+        [
+            'PUT',
+            /^\/v1\/organizations\/([^/]+)\/resources\/([^/]+)\/([^/]+)\/access$/,
+            async ({ tx, actor, params: [teamId, resourceType, resourceId], body }) => {
+                await store.assertTeamAdmin(tx, actor, teamId!);
+                const input = parseJson(body, resourceAccessInputSchema);
+                const access = await store.resourceAccess.setAccess(
+                    tx,
+                    actor,
+                    teamId!,
+                    resourceType!,
+                    resourceId!,
+                    input
+                );
+                if (resourceType === 'machine') {
+                    return new AfterBackendCommit(async () => {
+                        await tunnel.sweep();
+                        await hub.flush(resourceId!);
+                        return access;
+                    });
+                }
+                return access;
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/organizations\/([^/]+)\/resources\/([^/]+)\/([^/]+)\/access$/,
+            async ({ tx, actor, params: [teamId, resourceType, resourceId] }) => {
+                await store.resourceAccess.removeAccess(tx, actor, teamId!, resourceType!, resourceId!);
+                if (resourceType === 'machine') {
+                    return new AfterBackendCommit(async () => {
+                        await tunnel.sweep();
+                        await hub.flush(resourceId!);
+                        return { ok: true };
+                    });
+                }
+                return { ok: true };
+            },
+        ],
+        [
             'GET',
             /^\/v1\/directory$/,
             async ({ tx, actor }) => {
@@ -406,7 +541,10 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                 if (typeof body.teamId === 'string') await store.assertTeamAdmin(tx, actor, body.teamId);
                 const { teamId, userId, membership } = parseJson(body, setMemberSchema);
                 await store.setMembership(tx, actor, teamId, userId, membership);
-                return { ok: true };
+                return new AfterBackendCommit(async () => {
+                    await tunnel.sweep();
+                    return { ok: true };
+                });
             },
         ],
         [
@@ -433,7 +571,10 @@ export function organizationsAndSpacesRoutes(services: BackendRouteServices): Ro
                               ...(parsed.spaceIds !== undefined && { spaceIds: parsed.spaceIds }),
                           }
                 );
-                return { ok: true };
+                return new AfterBackendCommit(async () => {
+                    await tunnel.sweep();
+                    return { ok: true };
+                });
             },
         ],
         [

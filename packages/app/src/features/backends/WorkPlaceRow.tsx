@@ -1,9 +1,10 @@
-import { ListBoxItem } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
-import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
+import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
+import { formatList } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
+import { Devices } from '@clowdy/icons/16';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
@@ -48,18 +49,21 @@ function useIsWorking(isAsked: boolean): boolean {
 export const WorkPlaceRow = observer(function WorkPlaceRow({
     bridge,
     endsRemoteAccess,
+    sharedOrganizations = [],
 }: {
     bridge: BackendsBridge;
     /** Other devices can use this computer now, and will not once it is off. */
     endsRemoteAccess: boolean;
+    /** The organizations that lose this computer once it is off. */
+    sharedOrganizations?: string[];
 }) {
     const root = useRootStore();
     const place = workPlaceOf(root);
     const canLeave = Boolean(bridge.setWorkPlace);
     const isWorking = useIsWorking(canLeave && place !== 'remote');
     const [isSaving, setIsSaving] = useState(false);
-    const options: { id: WorkPlace; label: string; description?: string; isDisabled?: boolean }[] = [
-        { id: 'all', label: m.desktop_work_place_all() },
+    const options: { id: WorkPlace; label: string; description: string; isDisabled?: boolean }[] = [
+        { id: 'all', label: m.desktop_work_place_all(), description: m.desktop_work_place_all_description() },
         { id: 'local', label: m.desktop_work_place_local(), description: m.desktop_work_place_local_description() },
         ...(canLeave
             ? [
@@ -95,6 +99,9 @@ export const WorkPlaceRow = observer(function WorkPlaceRow({
             ...(unsaved > 0 ? [m.desktop_work_place_loses_edits({ count: unsaved })] : []),
             ...(terminals > 0 ? [m.desktop_work_place_closes_terminals({ count: terminals })] : []),
             ...(next === 'remote' && endsRemoteAccess ? [m.desktop_work_place_ends_remote_access()] : []),
+            ...(next === 'remote' && sharedOrganizations.length > 0
+                ? [m.desktop_work_place_leaves_organizations({ organizations: formatList(sharedOrganizations) })]
+                : []),
         ];
     };
 
@@ -122,33 +129,33 @@ export const WorkPlaceRow = observer(function WorkPlaceRow({
     return (
         <SettingsLayout.Row
             searchId="machines.work-place"
+            icon={<Devices size={16} />}
             title={m.desktop_work_place_title()}
             description={m.desktop_work_place_description()}
         >
-            <Select
+            <ToggleButtonGroup
                 aria-label={m.desktop_work_place_title()}
                 aria-busy={isSaving || undefined}
                 size="sm"
+                selectedKeys={[place]}
                 isDisabled={isSaving}
-                items={options}
-                selectedKey={place}
-                valueDisplay="text"
-                placement="bottom end"
-                onSelectionChange={(key: unknown) => {
-                    const choice = options.find(option => option.id === key);
+                onSelectionChange={keys => {
+                    const choice = options.find(option => keys.has(option.id));
                     if (choice) void choose(choice.id);
                 }}
             >
-                {option => (
-                    <ListBoxItem
-                        id={option.id}
-                        text={option.label}
-                        description={option.description}
-                        stacked={option.description !== undefined}
+                {options.map(option => (
+                    <ToggleButtonGroupItem
+                        key={option.id}
+                        value={option.id}
+                        tooltip={option.description}
+                        tooltipPlacement="top"
                         isDisabled={option.isDisabled}
-                    />
-                )}
-            </Select>
+                    >
+                        {option.label}
+                    </ToggleButtonGroupItem>
+                ))}
+            </ToggleButtonGroup>
         </SettingsLayout.Row>
     );
 });

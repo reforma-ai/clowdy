@@ -1,5 +1,6 @@
 import { type RichInputHandle } from '@clowdy/components/RichInput';
 import * as m from '@clowdy/i18n/messages';
+import { reaction } from 'mobx';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -9,12 +10,14 @@ import { normalizeQuestions, type QuestionBody } from '../../stream/questionMode
 import { chatPlace, type Place } from '../sidePanel/currentPlace';
 import { AnswerField } from './AnswerField';
 import { type AnswerBoxFiles, registerAnswerBox } from './answerBoxes';
-import { draftOf, dropDraft, hasDraftWords, messageOf, subscribeDrafts } from './composerDrafts';
-import { filesOf, subscribeDraftFiles, takeFiles } from './composerFiles';
+import { draftOf, dropDraft, hasDraftWords, messageOf, subscribeDrafts, useDraftRevision } from './composerDrafts';
+import { filesOf, subscribeDraftFiles, takeFiles, useDraftFilesRevision } from './composerFiles';
 import { pasteFiles } from './pastedFiles';
+import { rememberSentQuestionNote, unsentQuestionNoteKeys } from './questionDraftStatus';
 import { addDraftFiles, useComposerFiles } from './useComposerFiles';
 
-import type { Chat, Run } from '@clowdy/protocol';
+import type { Chat, Run, StreamItem } from '@clowdy/protocol';
+import type { RunStream } from '../../stores/StreamStore';
 import type { OwnAnswer, OwnAnswerControls } from '../../stream/ownAnswer';
 
 /**
@@ -29,6 +32,59 @@ export function questionAnswerKey(chatId: string, questionId: string, subQuestio
 /** A trailing separator reserves the note's draft without using a sub-question id. */
 export const questionNoteKey = (chatId: string, questionId: string): string =>
     `${questionAnswerKey(chatId, questionId)}:`;
+
+export function useSentQuestionNotes(chatId: string, engine: string | undefined, stream: RunStream | undefined): void {
+    const transport = usePlaceTransport();
+    useDraftRevision();
+    useDraftFilesRevision();
+    const noteKeys = stream ? unsentQuestionNoteKeys(chatId).join('\0') : '';
+
+    useEffect(() => {
+        if (!stream || !noteKeys) return;
+
+        const read = new AbortController();
+        let searchedOlderPages = false;
+        const recordNotes = (items: readonly StreamItem[], missing: Set<string>) => {
+            for (const { body } of items) {
+                if (body.kind !== 'question') continue;
+                const key = questionNoteKey(chatId, body.questionId);
+                if (missing.delete(key) && body.answer !== undefined && body.note) {
+                    rememberSentQuestionNote(key, body.note, engine);
+                }
+            }
+        };
+
+        // Look up older notes without inserting pages into the conversation or moving its scroll position.
+        const readOlderNotes = async (before: number, missing: Set<string>) => {
+            if (!transport.getHistory) return;
+            let next: number | undefined = before;
+            while (next !== undefined && missing.size && !read.signal.aborted) {
+                const page = await transport.getHistory(stream.runId, next, read.signal);
+                if (read.signal.aborted) return;
+                recordNotes(page.items, missing);
+                next = page.before !== undefined && page.before < next ? page.before : undefined;
+            }
+        };
+
+        const stop = reaction(
+            () => ({ items: stream.items, before: stream.status === 'ready' ? stream.olderBefore : undefined }),
+            ({ items, before }) => {
+                const missing = new Set(noteKeys.split('\0'));
+                recordNotes(items, missing);
+                if (before !== undefined && missing.size && !searchedOlderPages) {
+                    searchedOlderPages = true;
+                    // An unavailable history page leaves the draft indicator visible.
+                    void readOlderNotes(before, missing).catch(() => undefined);
+                }
+            },
+            { fireImmediately: true }
+        );
+        return () => {
+            stop();
+            read.abort();
+        };
+    }, [chatId, engine, stream, transport, noteKeys]);
+}
 
 export interface OwnAnswerBox extends OwnAnswer {
     uploading: boolean;

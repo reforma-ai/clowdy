@@ -133,6 +133,55 @@ describe('recent chats', () => {
         root.history.switchChat();
         expect(ui().chatId).toBe('c-1');
     });
+
+    it('switches back and forth between a New chat draft and another chat', () => {
+        ui().openChat('c-1');
+        ui().openChat('c-2');
+        ui().openDraft();
+        const draftId = ui().draftId!;
+        ui().openChat('c-3');
+
+        root.history.switchChat();
+        expect([ui().draft, ui().draftId]).toEqual([true, draftId]);
+
+        root.history.switchChat();
+        expect([ui().draft, ui().chatId]).toEqual([false, 'c-3']);
+    });
+
+    it('switches between two New chat drafts', () => {
+        ui().openDraft();
+        const first = ui().draftId!;
+        ui().openDraft([], 'fld_other');
+        const second = ui().draftId!;
+
+        root.history.switchChat();
+        expect([ui().draft, ui().draftId]).toEqual([true, first]);
+
+        root.history.switchChat();
+        expect([ui().draft, ui().draftId]).toEqual([true, second]);
+    });
+
+    it('does not offer a draft that was closed', () => {
+        ui().openDraft();
+        const draftId = ui().draftId!;
+        ui().openChat('c-2');
+        ui().newChatDrafts.remove(draftId);
+
+        expect(root.history.canSwitchChat).toBe(false);
+        root.history.switchChat();
+        expect([ui().draft, ui().chatId]).toEqual([false, 'c-2']);
+    });
+
+    it('keeps the previous chat after a draft is sent and replaced by a real chat', () => {
+        ui().openChat('c-1');
+        ui().openDraft();
+        const draftId = ui().draftId!;
+        ui().newChatDrafts.remove(draftId);
+        ui().openChat('c-3');
+
+        root.history.switchChat();
+        expect([ui().draft, ui().chatId]).toEqual([false, 'c-1']);
+    });
 });
 
 describe('returning after closing a draft', () => {
@@ -503,6 +552,80 @@ describe('NavHistory recording', () => {
         expect(stepsBack()).toBe(HISTORY_LIMIT - 1);
         // 150 changes ended on c-2; the oldest 51 entries fell off, so the start is the 51st change: c-1.
         expect(place()).toBe('p-car/c-1');
+    });
+});
+
+describe('NavHistory on a phone', () => {
+    const shown = () => [ui().sidePanelOpen && ui().sidePanelTab, ui().taskId, ui().chatId];
+
+    beforeEach(() => {
+        root.ui.setCompact(true);
+        ui().openChat('c-1');
+    });
+
+    it('returns to the chat a task was opened from', () => {
+        const { backSteps } = root.history;
+        ui().openTask('t-24');
+        expect(root.history.backSteps).toBe(backSteps + 1);
+        root.history.back();
+        expect(shown()).toEqual([false, null, 'c-1']);
+    });
+
+    it('returns from a task to the board it was opened on, and from the board to the chat', () => {
+        ui().openSidePanelTab('tasks');
+        ui().openTask('t-24', { reveal: false });
+        root.history.back();
+        expect(shown()).toEqual(['tasks', null, 'c-1']);
+        root.history.back();
+        expect(shown()).toEqual([false, null, 'c-1']);
+    });
+
+    it('walks the tools back in the order they were opened', () => {
+        ui().openSidePanelTab('info');
+        ui().openSidePanelTab('changes');
+        root.history.back();
+        expect(shown()[0]).toBe('info');
+        root.history.back();
+        expect(shown()[0]).toBe(false);
+    });
+
+    it('does not open again a task or a tool that was closed', () => {
+        const { backSteps } = root.history;
+        ui().openSidePanelTab('tasks');
+        ui().openTask('t-24', { reveal: false });
+        ui().openTask('t-31', { reveal: false });
+        ui().openTask(null);
+        expect(root.history.backSteps).toBe(backSteps + 1);
+        ui().openSidePanelTab('files');
+        ui().closeSidePanel();
+        expect(root.history.backSteps).toBe(backSteps);
+    });
+
+    it('stays on the board when a task opened from the chat is closed there', () => {
+        ui().openTask('t-24', { reveal: false });
+        ui().openTask(null);
+        expect(shown()).toEqual(['tasks', null, 'c-1']);
+        root.history.back();
+        expect(shown()).toEqual([false, null, 'c-1']);
+    });
+
+    it('takes a window that changes its size for the same place, and records what is opened next', () => {
+        const { backSteps } = root.history;
+        root.ui.setCompact(false);
+        root.ui.setCompact(true);
+        expect(root.history.backSteps).toBe(backSteps);
+        ui().openTask('t-24');
+        expect(root.history.backSteps).toBe(backSteps + 1);
+        root.history.back();
+        expect(shown()).toEqual([false, null, 'c-1']);
+    });
+
+    it('has no steps between tools once the window is wide', () => {
+        const { backSteps } = root.history;
+        ui().openSidePanelTab('info');
+        ui().openSidePanelTab('changes');
+        root.ui.setCompact(false);
+        expect(root.history.backSteps).toBe(backSteps);
     });
 });
 

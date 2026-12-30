@@ -36,7 +36,7 @@ import { useCompact } from './useCompact';
 import { useEditMessage } from './useEditMessage';
 import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
-import { questionAnswerKey, questionNoteKey, useOwnQuestions } from './useOwnAnswer';
+import { questionAnswerKey, questionNoteKey, useOwnQuestions, useSentQuestionNotes } from './useOwnAnswer';
 import { useStreamLinks } from './useStreamLinks';
 
 import type { Chat, StreamItem } from '@clowdy/protocol';
@@ -88,6 +88,7 @@ export function ChatView({
         [messageTarget]
     );
     const run = chat.orchestratorRunId ? project.runs.get(chat.orchestratorRunId) : undefined;
+    useSentQuestionNotes(chat.id, run?.engine ?? chat.engine ?? undefined, stream);
     const handOff = useHandoff(chat, run);
     // The git facts of the chat's place are read again when its run ends, whichever tab shows them.
     useRefreshGitFactsAtRunEnd(chat, run);

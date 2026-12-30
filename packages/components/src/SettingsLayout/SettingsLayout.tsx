@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { ChevronLeft } from '@clowdy/icons/16';
 import { cn } from '@clowdy/lib';
+import { useBackSteps } from '@clowdy/lib/backLayers';
 import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { observer } from 'mobx-react-lite';
 import { AnimatePresence, motion, useIsPresent, usePresenceData, useReducedMotion } from 'motion/react';
@@ -80,6 +81,8 @@ interface SettingsLayoutContextValue {
     push: (item: SettingsStackItem) => void;
     rename: (id: string, label: string) => void;
     pop: () => void;
+    /** One step out: of the nested view, or of the page to the list on a compact screen. */
+    goUp: () => void;
     reset: () => void;
     jumpTarget: SettingsJumpTarget | null;
     jumpTo: (target: { pageId: string; targetId?: string; paneId?: string; label?: string }) => void;
@@ -218,6 +221,10 @@ function SettingsLayoutRoot({
         changeStack(() => []);
     };
 
+    const goUp = () => (stack.length > 0 ? pop() : showPage(false));
+
+    useBackSteps(compact ? (pageShown ? stack.length + 1 : 0) : stack.length, goUp);
+
     const jumpTo = ({
         pageId,
         targetId,
@@ -266,6 +273,7 @@ function SettingsLayoutRoot({
                     }
                 },
                 pop,
+                goUp,
                 reset,
                 jumpTarget,
                 jumpTo,
@@ -533,7 +541,7 @@ const Sidebar = observer(function Sidebar({
 });
 
 function Title() {
-    const { items, selectedId, stack, pop, reset, compact, showPage } = useSettingsLayout();
+    const { items, selectedId, stack, goUp, reset, compact } = useSettingsLayout();
     const rootLabel = items.find(item => item.id === selectedId)?.label ?? '';
 
     if (compact) {
@@ -545,7 +553,7 @@ function Title() {
                     iconOnly
                     className={styles.back}
                     aria-label={m.desktop_settings_copy_back()}
-                    onPress={() => (stack.length > 0 ? pop() : showPage(false))}
+                    onPress={goUp}
                 >
                     <ChevronLeft />
                 </Button>

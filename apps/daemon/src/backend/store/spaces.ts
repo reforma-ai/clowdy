@@ -5,11 +5,13 @@ import { initializeTaskRetention } from '../taskRetention';
 import { recordAuditEvent } from './audit';
 import { assertTeamAdminPrincipal } from './credentials';
 import { orderedSpacesOf, placeNewSpace } from './spaceOrder';
+import { isActiveUser } from './users';
 
 import type { BackendPrincipal, BackendScope, BackendSpace } from '@clowdy/protocol';
 import type { BackendAccess } from '../access';
 import type { BackendAttachmentQuota } from '../attachmentQuota';
 import type { BackendTransaction } from '../database';
+import type { BackendResourceAccess } from '../resourceAccess';
 
 function formatSpaceRow(
     row: BackendSpace & { personal?: boolean | number; iconUpdatedAt?: number | bigint | null }
@@ -24,8 +26,8 @@ function formatSpaceRow(
 }
 
 /**
- * The Space a client may use or a granted worker may act in. A worker acts for its owner, who must still reach the Space
- * under the access policy: a grant never widens it.
+ * The Space a client may use or a granted worker may act in. Shared machines may serve their attached organization's
+ * Spaces even when the machine owner only reaches selected Spaces. Execution still checks the acting user's access.
  */
 export async function resolveSpaceFor(
     tx: BackendTransaction,
@@ -72,7 +74,16 @@ export async function resolveSpaceFor(
         'SELECT id, "ownerUserId" FROM machines WHERE id=$1 AND "revokedAt" IS NULL',
         [actor.machineId]
     );
-    if (!machine || !(await access.canUseSpace(tx, spaceId, machine.ownerUserId))) throw new BackendError('forbidden');
+    if (!machine || !(await isActiveUser(tx, machine.ownerUserId))) throw new BackendError('forbidden');
+    if (
+        !(await access.canUseSpace(tx, spaceId, machine.ownerUserId)) &&
+        !(await queryOne(
+            tx,
+            `SELECT 1 FROM organization_resource_access WHERE "teamId"=$1 AND "resourceType"='machine' AND "resourceId"=$2`,
+            [space.teamId, machine.id]
+        ))
+    )
+        throw new BackendError('forbidden');
     return { space: formatSpaceRow(space), machine };
 }
 
@@ -237,7 +248,8 @@ export async function updateSpaceRecord(
     actor: BackendPrincipal,
     teamId: string,
     spaceId: string,
-    changes: Record<string, unknown>
+    changes: Record<string, unknown>,
+    resourceAccess?: BackendResourceAccess
 ): Promise<BackendSpace> {
     await assertTeamAdminPrincipal(tx, access, backendId, actor, teamId);
     const space = await readSpace(tx, access, backendId, actor, spaceId);
@@ -259,7 +271,7 @@ export async function updateSpaceRecord(
     const name = changes.name === undefined ? space.name : nameOf(changes.name as string);
     await tx.execute('UPDATE spaces SET "teamId"=$1, name=$2 WHERE id=$3', [nextTeamId, name, spaceId]);
     if (nextTeamId !== space.teamId) {
-        await moveSpaceReferences(tx, access, actor, spaceId, space.teamId, nextTeamId);
+        await moveSpaceReferences(tx, access, actor, spaceId, space.teamId, nextTeamId, resourceAccess);
     }
     if (changes.name !== undefined) {
         await recordAuditEvent(tx, actor, 'space.updated', nextTeamId, null, { spaceId, name });
@@ -273,7 +285,8 @@ async function moveSpaceReferences(
     actor: BackendPrincipal,
     spaceId: string,
     fromTeamId: string,
-    toTeamId: string
+    toTeamId: string,
+    resourceAccess?: BackendResourceAccess
 ): Promise<void> {
     await tx.execute('DELETE FROM membership_spaces WHERE "spaceId"=$1', [spaceId]);
     await tx.execute(
@@ -281,6 +294,22 @@ async function moveSpaceReferences(
         [spaceId]
     );
     await tx.execute('DELETE FROM github_grants WHERE "spaceId"=$1', [spaceId]);
+    const spaceMcpServers = await queryAll<{ id: string }>(
+        tx,
+        'SELECT id FROM organization_mcp_servers WHERE "spaceId"=$1',
+        [spaceId]
+    );
+    for (const server of spaceMcpServers) {
+        if (resourceAccess) {
+            await resourceAccess.removeResourceEverywhere(tx, 'mcp', server.id);
+        } else {
+            await tx.execute(
+                'DELETE FROM organization_resource_access WHERE "resourceType"=\'mcp\' AND "resourceId"=$1',
+                [server.id]
+            );
+        }
+    }
+    await tx.execute('DELETE FROM organization_mcp_servers WHERE "spaceId"=$1', [spaceId]);
     const pendingInvites = await queryAll<{ id: string; spaceIds: string }>(
         tx,
         'SELECT id, "spaceIds" FROM invitations WHERE "teamId"=$1 AND state=\'pending\' AND "spaceAccess"=\'selected\'',

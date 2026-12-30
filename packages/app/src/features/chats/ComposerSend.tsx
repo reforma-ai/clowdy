@@ -1,10 +1,9 @@
 import { Button } from '@clowdy/components/Button';
 import { tooltipWithHotkey } from '@clowdy/components/Hotkey';
-import { Spinner } from '@clowdy/components/Spinner';
 import * as m from '@clowdy/i18n/messages';
 import { SendBold, StopBold } from '@clowdy/icons/16';
 
-import styles from './ComposerSend.module.css';
+import { ComposerButtonRing } from '../../shared/ComposerButtonRing';
 
 import type { QueuedMessageMode } from '@clowdy/protocol';
 
@@ -73,7 +72,7 @@ export function ComposerSend({
             }
             onPress={stop ? onStop : onSend}
         >
-            {(pending || stop) && <Spinner size="unset" className={styles.stopRing} aria-hidden />}
+            {(pending || stop) && <ComposerButtonRing />}
             {stop ? <StopBold /> : showLabel ? name : !pending && <SendBold />}
         </Button>
     );

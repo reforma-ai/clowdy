@@ -2,7 +2,7 @@ import { createContext, use, useEffect } from 'react';
 
 import { useBoundPlaceTransport, useOptionalPlaceTransport } from '../daemon/usePlaceTransport';
 
-import type { AgentInfo, Chat, Project, RunId } from '@clowdy/protocol';
+import type { AgentInfo, BackendBrowserOrganization, Chat, Project, RunId } from '@clowdy/protocol';
 import type { AgentModelList } from './ModelsStore';
 import type { ProjectState } from './ProjectState';
 import type { RootStore } from './RootStore';
@@ -135,4 +135,39 @@ export function useProjectIcon(project: Project): string | undefined {
     }, [icons, project.id, folder, wanted, externalKey]);
 
     return icons.src(project);
+}
+
+export type OrganizationIconSubject = Pick<BackendBrowserOrganization, 'personal' | 'name'> & {
+    id?: string;
+    iconUpdatedAt?: number | null;
+};
+
+/**
+ * The uploaded favicon an organization shows, or `undefined` when it is Personal, has no custom icon, or is still loading.
+ * Safe to call without a `RootStoreProvider` (falls back to `undefined`).
+ */
+export function useOrganizationIcon(organization: OrganizationIconSubject, connectionId?: string): string | undefined {
+    const root = useOptionalRootStore();
+    const teamId = organization.id;
+    const iconUpdatedAt = organization.personal ? null : organization.iconUpdatedAt;
+    const resolvedConnectionId = connectionId ?? (teamId ? root?.organizationIconConnectionId(teamId) : undefined);
+    const connectionStatus = resolvedConnectionId
+        ? root?.backends?.connectionOf(resolvedConnectionId)?.status
+        : undefined;
+    const cacheKey = iconUpdatedAt != null ? String(iconUpdatedAt) : undefined;
+    const icons = root?.organizationIcons;
+
+    useEffect(() => {
+        if (!icons || !resolvedConnectionId || !teamId) return;
+        if (iconUpdatedAt === null) {
+            icons.clear(resolvedConnectionId, teamId);
+            return;
+        }
+        if (cacheKey !== undefined && (connectionStatus === undefined || connectionStatus === 'connected')) {
+            void icons.load(resolvedConnectionId, teamId, cacheKey);
+        }
+    }, [icons, resolvedConnectionId, connectionStatus, teamId, iconUpdatedAt, cacheKey]);
+
+    if (!icons || !resolvedConnectionId || !teamId || cacheKey === undefined) return undefined;
+    return icons.src(resolvedConnectionId, teamId, cacheKey);
 }

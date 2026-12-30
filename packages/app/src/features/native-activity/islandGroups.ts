@@ -67,7 +67,7 @@ function heightOf(rows: ReadonlyArray<{ group: string }>): number {
 
 function groupsOf(root: RootStore, sections: ActivitySection[], picked: ReadonlySet<string>): NativeIslandGroup[] {
     const row = (projectId: string, entry: ActivityEntry, space?: string): NativeIslandEntry => {
-        const { tone, ring, live, progress } = activityRowStatus(entry, root.activity);
+        const { tone, ring, live, progress, autoAnswer } = activityRowStatus(entry, root.activity);
         return {
             id: entry.id,
             title: clip(entry.title),
@@ -78,6 +78,7 @@ function groupsOf(root: RootStore, sections: ActivitySection[], picked: Readonly
             tone,
             ring,
             live,
+            ...(autoAnswer && { autoAnswer: { from: autoAnswer.from, at: autoAnswer.at } }),
             ...(progress && { progress: { completed: progress.completed, total: progress.total } }),
             projectId,
             chatId: entry.chatId,

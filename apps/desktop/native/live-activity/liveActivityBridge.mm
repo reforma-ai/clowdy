@@ -16,7 +16,9 @@ void clowdy_live_activity_update(
     int32_t attention,
     int32_t drafts,
     const char *headline,
-    const char *groupsJson);
+    const char *groupsJson,
+    double countdownFrom, double countdownAt,
+    bool refreshAlertCountdown, double alertCountdownFrom, double alertCountdownAt);
 bool clowdy_live_activity_notify(
     const char *kind,
     const char *title,
@@ -26,7 +28,8 @@ bool clowdy_live_activity_notify(
     bool projectPersonal,
     const char *projectIconPath,
     const char *projectId,
-    const char *chatId);
+    const char *chatId,
+    double countdownFrom, double countdownAt);
 void clowdy_live_activity_dismiss(const char *source);
 void clowdy_live_activity_end(bool blocking);
 }
@@ -76,6 +79,24 @@ static int32_t getIntProp(napi_env env, napi_value obj, const char *name) {
     return result;
 }
 
+struct Countdown {
+    double from;
+    double at;
+};
+
+static Countdown getCountdown(napi_env env, napi_value obj, const char *name) {
+    napi_value value, field;
+    napi_valuetype kind;
+    Countdown countdown{};
+    if (napi_get_named_property(env, obj, name, &value) != napi_ok ||
+        napi_typeof(env, value, &kind) != napi_ok || kind != napi_object ||
+        napi_get_named_property(env, value, "from", &field) != napi_ok ||
+        napi_get_value_double(env, field, &countdown.from) != napi_ok ||
+        napi_get_named_property(env, value, "at", &field) != napi_ok ||
+        napi_get_value_double(env, field, &countdown.at) != napi_ok) return {};
+    return countdown;
+}
+
 static std::string getStringProp(napi_env env, napi_value obj, const char *name) {
     napi_value val;
     if (napi_get_named_property(env, obj, name, &val) != napi_ok) return "";
@@ -111,9 +132,14 @@ static napi_value Update(napi_env env, napi_callback_info info) {
     int32_t drafts = getIntProp(env, argv[0], "drafts");
     std::string headline = getStringProp(env, argv[0], "headline");
     std::string groupsJson = getStringProp(env, argv[0], "groupsJson");
+    Countdown countdown = getCountdown(env, argv[0], "autoAnswer");
+    Countdown alertCountdown = getCountdown(env, argv[0], "alertAutoAnswer");
+    bool refreshAlert = false;
+    napi_has_named_property(env, argv[0], "alertAutoAnswer", &refreshAlert);
 
     clowdy_live_activity_update(
-        visible, working, unread, attention, drafts, headline.c_str(), groupsJson.c_str());
+        visible, working, unread, attention, drafts, headline.c_str(), groupsJson.c_str(),
+        countdown.from, countdown.at, refreshAlert, alertCountdown.from, alertCountdown.at);
     return nullptr;
 }
 
@@ -143,6 +169,7 @@ static napi_value Notify(napi_env env, napi_callback_info info) {
     std::string projectIconPath = getStringProp(env, argv[0], "projectIconPath");
     std::string projectId = getStringProp(env, argv[0], "projectId");
     std::string chatId = getStringProp(env, argv[0], "chatId");
+    Countdown countdown = getCountdown(env, argv[0], "autoAnswer");
 
     bool shown = clowdy_live_activity_notify(
         alertKind.c_str(),
@@ -153,7 +180,9 @@ static napi_value Notify(napi_env env, napi_callback_info info) {
         projectPersonal,
         projectIconPath.c_str(),
         projectId.c_str(),
-        chatId.c_str());
+        chatId.c_str(),
+        countdown.from,
+        countdown.at);
     napi_get_boolean(env, shown, &result);
     return result;
 }

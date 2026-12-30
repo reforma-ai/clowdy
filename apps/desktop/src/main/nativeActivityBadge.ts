@@ -42,6 +42,7 @@ const PAD_END = 1;
 const MARK_GAP = 7;
 const COUNTER_GAP = 8;
 const DOT = 8;
+const COUNTDOWN = 10;
 const DOT_GAP = 4;
 const PEN_GAP = 3;
 
@@ -115,7 +116,7 @@ function measure(parts: Part[]): { x: number; part: Part }[] {
             part.kind === 'mark'
                 ? mask('markC', 1).width + MARK_GAP
                 : part.kind === 'dot'
-                  ? DOT + DOT_GAP
+                  ? (part.tone === 'attention' ? COUNTDOWN : DOT) + DOT_GAP
                   : part.kind === 'pen'
                     ? mask('pen', 1).width + PEN_GAP
                     : part.digits.reduce<number>((width, digit) => width + mask(digit, 1).width, 0) +
@@ -165,16 +166,20 @@ class Raster {
         return sprite.width;
     }
     /** A dot `size` points wide starting at `left`, vertically centred; with `ring`, only an outline `stroke` points wide. */
-    dot(left: number, size: number, color: Rgb, ring = false, strokePoints = 1) {
+    dot(left: number, size: number, color: Rgb, ring = false, strokePoints = 1, share?: number) {
         const r = (size * this.scale) / 2;
         const centerX = left + r;
         const centerY = this.height / 2;
         const stroke = strokePoints * this.scale;
         for (let y = 0; y < this.height; y++)
             for (let x = Math.floor(left); x < Math.ceil(left + size * this.scale); x++) {
-                const distance = Math.hypot(x + 0.5 - centerX, y + 0.5 - centerY) - r;
+                const dx = x + 0.5 - centerX;
+                const dy = y + 0.5 - centerY;
+                const distance = Math.hypot(dx, dy) - r;
                 const fill = clamp(0.5 - distance);
-                this.paint(x, y, color, ring ? fill - clamp(0.5 - distance - stroke) : fill);
+                const angle = (Math.atan2(dx, -dy) / (2 * Math.PI) + 1) % 1;
+                const alpha = share !== undefined && angle > share ? 0.25 : 1;
+                this.paint(x, y, color, alpha * (ring ? fill - clamp(0.5 - distance - stroke) : fill));
             }
     }
     /** A square on its corner, `size` points across, vertically centred. */
@@ -208,7 +213,12 @@ class Raster {
 export type BadgeLook = MenuBarAppearance | 'template';
 
 /** The badge at one scale, or undefined when every count is zero. */
-export function renderActivityBadge(counts: Counts, scale: Scale, look: BadgeLook): Bitmap | undefined {
+export function renderActivityBadge(
+    counts: Counts,
+    scale: Scale,
+    look: BadgeLook,
+    countdownShare?: number
+): Bitmap | undefined {
     const parts = badgeParts(counts);
     if (!parts.length) return;
     const palette = look === 'template' ? undefined : PALETTES[look];
@@ -226,10 +236,16 @@ export function renderActivityBadge(counts: Counts, scale: Scale, look: BadgeLoo
         else if (part.kind === 'digits') {
             let offset = left;
             for (const digit of part.digits) offset += raster.stamp(digit, offset, ink, inkAlpha);
+        } else if (part.tone === 'attention') {
+            const tone = palette?.tones.attention ?? BLACK;
+            if (countdownShare !== undefined) {
+                raster.dot(left, COUNTDOWN, tone, true, 1, countdownShare);
+                raster.dot(left + 3 * scale, 4, tone);
+            } else if (palette) raster.dot(left + scale, DOT, tone);
+            else raster.diamond(left + scale / 2, DOT + 1, BLACK);
         } else if (palette) raster.dot(left, DOT, palette.tones[part.tone]);
         else if (part.tone === 'working') raster.dot(left, DOT, BLACK);
-        else if (part.tone === 'unread') raster.dot(left, DOT, BLACK, true, 1.5);
-        else raster.diamond(left, DOT + 1, BLACK);
+        else raster.dot(left, DOT, BLACK, true, 1.5);
     }
     return raster.bitmap();
 }

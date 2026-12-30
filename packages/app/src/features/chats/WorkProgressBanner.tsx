@@ -2,7 +2,6 @@ import { Chip } from '@clowdy/components/Chip';
 import { Collapsible, CollapsibleTrigger } from '@clowdy/components/Collapsible';
 import { GridListItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
-import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { shownRunStatus } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -10,7 +9,7 @@ import { use, useState } from 'react';
 
 import { WORK_PLAN_STATUS_VIEW, WorkStepNumber, workPlanProgress } from '../../shared';
 import { PriorityMark } from '../tasks/taskPriority';
-import { ComposerBanner, ComposerBannerHeader, ComposerBannerList } from './ComposerBanner';
+import { ComposerBanner, ComposerBannerHeader, ComposerBannerList, ComposerBannerSegments } from './ComposerBanner';
 import styles from './ComposerBanner.module.css';
 import { SummaryGroup } from './SummaryRow';
 import { ComposerBannerVariantContext } from './summaryContext';
@@ -29,48 +28,24 @@ export const WorkProgressBanner = observer(function WorkProgressBanner({ run, pl
     const summary = completed > 0 && completed === total ? m.desktop_conversation_work_progress_all_set() : title;
 
     const segments = (
-        <span
-            className={styles.segments}
-            data-static={isPopover || undefined}
-            data-dense={total > 14 || undefined}
-            role="group"
-            aria-label={m.desktop_conversation_work_progress_completed({
+        <ComposerBannerSegments
+            items={plan.steps.map(({ id, title, status }, index) => {
+                const { label, tone } = WORK_PLAN_STATUS_VIEW[status];
+                return {
+                    key: `${index}-${id ?? title}`,
+                    label: title,
+                    status,
+                    statusLabel: label(),
+                    tone,
+                };
+            })}
+            ariaLabel={m.desktop_conversation_work_progress_completed({
                 completed,
                 total,
             })}
-            onClick={isPopover ? undefined : () => setExpanded(value => !value)}
-        >
-            {plan.steps.map(({ id, title, status }, index) => {
-                const { label, tone } = WORK_PLAN_STATUS_VIEW[status];
-                const statusLabel = label();
-                return (
-                    <Tooltip
-                        key={`${index}-${id ?? title}`}
-                        delay={150}
-                        warmUp
-                        placement="top"
-                        nonInteractiveTrigger
-                        content={
-                            <span className={styles.segmentTip}>
-                                <span>{title}</span>
-                                <Chip shape="pill" tone={tone} className={styles.segmentTipStatus}>
-                                    {statusLabel}
-                                </Chip>
-                            </span>
-                        }
-                    >
-                        <span
-                            className={styles.segmentHit}
-                            role="img"
-                            data-status={status}
-                            aria-label={`${title}, ${statusLabel}`}
-                        >
-                            <span className={styles.segment} aria-hidden />
-                        </span>
-                    </Tooltip>
-                );
-            })}
-        </span>
+            isStatic={isPopover}
+            onToggle={() => setExpanded(value => !value)}
+        />
     );
 
     const list = (

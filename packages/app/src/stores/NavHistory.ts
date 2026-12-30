@@ -6,19 +6,30 @@ import { samePath } from '../features/agents/workspaceChoice';
 import type { ChatId, FolderId, Project, ProjectId, TaskId, WorkspaceId } from '@clowdy/protocol';
 import type { CheckoutSelection } from '../features/sidePanel/currentPlace';
 import type { ProjectState } from './ProjectState';
-import type { ProjectView, UiStore } from './UiStore';
+import type { ProjectView, SidePanelTab, UiStore } from './UiStore';
 
 /** The oldest entries fall off past this many. */
 export const HISTORY_LIMIT = 100;
 
 /**
  * Everything the window shows, as one history entry: the selected project and its place (section and the chat or run open in it). Settings is a window over a
- * place, not a place, so it is not part of it. Tasks contributes its scope, archive and open task while visible; other side panel tabs and display options do not.
+ * place, not a place, so it is not part of it. Tasks contributes its scope, archive and open task while visible; other side panel tabs and display options do not. On a phone a
+ * tool takes the whole screen, so there every one of them is a place.
  */
 interface NavSnapshot extends ProjectView {
     projectId: ProjectId;
     tasks: { scope: TaskId | null; archive: boolean; taskId: TaskId | null } | null;
+    /** On a phone, the tool on show. */
+    tool: SidePanelTab | null;
 }
+
+/** The place without what is open in the tools. */
+const withoutTools = ({ tasks: _tasks, tool: _tool, ...place }: NavSnapshot) => place;
+
+/** A chat or new-chat draft that Ctrl+Tab can switch back to. */
+type RecentChatTarget = { kind: 'chat'; id: ChatId } | { kind: 'draft'; id: string };
+
+const sameRecentTarget = (a: RecentChatTarget, b: RecentChatTarget): boolean => a.kind === b.kind && a.id === b.id;
 
 /** Whether the project's tasks are in: a Space's from its backend, a local project's with its snapshot. */
 const tasksLoaded = (state: ProjectState) => (state.source ? state.source.loaded : state.status === 'ready');
@@ -47,7 +58,9 @@ export class NavHistory {
     private entries: NavSnapshot[] = [];
     /** The entry the window is on; `-1` before recording starts. */
     private index = -1;
-    private recentChats = new Map<ProjectId, ChatId[]>();
+    /** The entries are told for a phone's screen. */
+    private compact = false;
+    private recentChats = new Map<ProjectId, RecentChatTarget[]>();
     #disposers: Array<() => void> = [];
 
     constructor(private readonly host: NavHost) {
@@ -66,6 +79,15 @@ export class NavHistory {
 
     get canGoForward(): boolean {
         return this.#find(1) !== undefined;
+    }
+
+    /** How many times `back` can be called until there is nowhere to go. */
+    get backSteps(): number {
+        let steps = 0;
+
+        for (let at = this.#find(-1); at !== undefined; at = this.#find(-1, undefined, at)) steps++;
+
+        return steps;
     }
 
     back(): void {
@@ -127,7 +149,11 @@ export class NavHistory {
         const previous = this.#previousChat();
         const projectId = this.host.selectedProjectId;
 
-        if (previous && projectId) this.host.ui.forProject(projectId).openChat(previous);
+        if (!previous || !projectId) return;
+
+        const ui = this.host.ui.forProject(projectId);
+        if (previous.kind === 'draft') ui.openDraftId(previous.id);
+        else ui.openChat(previous.id);
     }
 
     /** Cursor movement replaces the current task without creating a navigation step. */
@@ -165,9 +191,14 @@ export class NavHistory {
     #start(): void {
         const first = this.#observe();
 
+        this.compact = this.host.ui.compact;
         if (first) this.#push(first);
 
         this.#disposers.push(
+            reaction(
+                () => this.host.ui.compact,
+                () => this.#retell()
+            ),
             reaction(
                 () => this.#observe(),
                 snapshot => snapshot && this.#record(snapshot),
@@ -175,7 +206,7 @@ export class NavHistory {
             ),
             reaction(
                 () => this.#visibleChat(),
-                visible => visible && this.#rememberChat(visible.projectId, visible.chatId),
+                visible => visible && this.#rememberChat(visible.projectId, visible.target),
                 { equals: compareStructural, fireImmediately: true }
             )
         );
@@ -191,6 +222,7 @@ export class NavHistory {
         return {
             projectId: selectedProjectId,
             ...projectUi.view,
+            tool: ui.compact && projectUi.sidePanelOpen ? projectUi.sidePanelTab : null,
             tasks:
                 projectUi.sidePanelOpen && projectUi.sidePanelTab === 'tasks'
                     ? {
@@ -206,7 +238,32 @@ export class NavHistory {
         };
     }
 
+    /**
+     * The window became a phone's or stopped being one. Only a phone has the tool in its places, so every entry is told again the way the window sees it now, and the ones that
+     * differed only by a tool are one.
+     */
+    #retell(): void {
+        const { compact } = this.host.ui;
+        if (compact === this.compact) return;
+
+        this.compact = compact;
+        const now = this.#observe();
+        const entries: NavSnapshot[] = [];
+        let index = -1;
+
+        this.entries.forEach((entry, at) => {
+            const told =
+                at === this.index && now ? now : { ...entry, tool: compact && entry.tasks ? ('tasks' as const) : null };
+
+            if (!compareStructural(entries.at(-1), told)) entries.push(told);
+            if (at === this.index) index = entries.length - 1;
+        });
+        this.entries = entries;
+        this.index = index;
+    }
+
     #record(snapshot: NavSnapshot): void {
+        this.#retell();
         const current = this.entries[this.index];
 
         // Going back or forward just made this the current entry.
@@ -223,19 +280,58 @@ export class NavHistory {
             this.entries[this.index] = snapshot;
             return;
         }
+
+        if (current && this.compact && this.#isClosing(current, snapshot)) {
+            const opened = this.#openedFrom(snapshot);
+
+            if (opened === undefined) this.entries[this.index] = snapshot;
+            else this.index = opened;
+            return;
+        }
         this.entries.splice(this.index + 1);
         this.#push(snapshot);
     }
 
-    #rememberChat(projectId: ProjectId, chatId: ChatId): void {
-        const recent = this.recentChats.get(projectId) ?? [];
+    /** On a phone, closing the open task or the tools is a way back and not a step: Back would open again what was just closed. */
+    #isClosing(from: NavSnapshot, to: NavSnapshot): boolean {
+        const closesTools = from.tool !== null && to.tool === null;
+        const closesTask = Boolean(from.tasks?.taskId && to.tasks && to.tasks.taskId === null);
 
-        if (recent[0] !== chatId)
-            this.recentChats.set(projectId, [chatId, ...recent.filter(id => id !== chatId)].slice(0, 2));
+        return (
+            (closesTools || (closesTask && compareStructural({ ...from.tasks, taskId: null }, to.tasks))) &&
+            compareStructural(withoutTools(from), withoutTools(to))
+        );
     }
 
-    /** Match the chat the screen actually shows, including its fallback when no chat is selected. */
-    #visibleChat(): { projectId: ProjectId; chatId: ChatId } | undefined {
+    /** The entry the closed one was opened from: the same place, with only steps in its tools between them. */
+    #openedFrom(snapshot: NavSnapshot): number | undefined {
+        for (let at = this.index - 1; at >= 0; at--) {
+            const entry = this.entries[at]!;
+
+            if (compareStructural(entry, snapshot)) return at;
+            if (!compareStructural(withoutTools(entry), withoutTools(snapshot))) return undefined;
+        }
+
+        return undefined;
+    }
+
+    #rememberChat(projectId: ProjectId, target: RecentChatTarget): void {
+        const ui = this.host.ui.forProject(projectId);
+        const recent = (this.recentChats.get(projectId) ?? []).filter(entry => {
+            if (entry.kind !== 'draft') return true;
+            const draft = ui.newChatDrafts.get(entry.id);
+            return Boolean(draft && !draft.deleting);
+        });
+
+        if (!recent[0] || !sameRecentTarget(recent[0], target))
+            this.recentChats.set(
+                projectId,
+                [target, ...recent.filter(entry => !sameRecentTarget(entry, target))].slice(0, 2)
+            );
+    }
+
+    /** Match the chat or new-chat draft the screen actually shows, including its fallback when nothing is selected. */
+    #visibleChat(): { projectId: ProjectId; target: RecentChatTarget } | undefined {
         const projectId = this.host.selectedProjectId;
 
         if (!projectId) return undefined;
@@ -247,10 +343,17 @@ export class NavHistory {
         const list = visibleChats([...state.chats.values()], ui.chatOrder);
         const selection = resolveSelection(state.chats, list, state.runs, ui.chatId, ui.runId, ui.draft, !!ui.checkout);
 
-        return selection.chat && !selection.run ? { projectId, chatId: selection.chat.id } : undefined;
+        if (selection.draft) {
+            const draft = ui.draftId ? ui.newChatDrafts.get(ui.draftId) : undefined;
+            return draft && !draft.deleting ? { projectId, target: { kind: 'draft', id: draft.id } } : undefined;
+        }
+
+        return selection.chat && !selection.run
+            ? { projectId, target: { kind: 'chat', id: selection.chat.id } }
+            : undefined;
     }
 
-    #previousChat(): ChatId | undefined {
+    #previousChat(): RecentChatTarget | undefined {
         const projectId = this.host.selectedProjectId;
 
         if (!projectId) return undefined;
@@ -259,10 +362,17 @@ export class NavHistory {
         if (recent.length < 2) return undefined;
 
         const state = this.host.projectState(projectId);
-        const current = this.#visibleChat()?.chatId;
-        const target = recent.find(id => id !== current);
-        const chat = target && state?.chats.get(target);
+        const ui = this.host.ui.forProject(projectId);
+        const current = this.#visibleChat()?.target;
+        const target = recent.find(entry => !current || !sameRecentTarget(entry, current));
+        if (!target) return undefined;
 
+        if (target.kind === 'draft') {
+            const draft = ui.newChatDrafts.get(target.id);
+            return draft && !draft.deleting ? target : undefined;
+        }
+
+        const chat = state?.chats.get(target.id);
         return chat && chat.archivedAt === undefined ? target : undefined;
     }
 
@@ -275,10 +385,10 @@ export class NavHistory {
     }
 
     /** The nearest entry in the direction that can still be shown, and that shows something else than the window does now (a button that does nothing is worse than none). */
-    #find(direction: -1 | 1, projectId?: ProjectId): number | undefined {
-        const current = this.entries[this.index];
+    #find(direction: -1 | 1, projectId?: ProjectId, from = this.index): number | undefined {
+        const current = this.entries[from];
 
-        for (let at = this.index + direction; at >= 0 && at < this.entries.length; at += direction) {
+        for (let at = from + direction; at >= 0 && at < this.entries.length; at += direction) {
             const entry = this.entries[at];
 
             if (
@@ -367,6 +477,10 @@ export class NavHistory {
             ui.tasksScope = entry.tasks.scope;
             ui.tasksArchive = entry.tasks.archive;
             ui.taskId = entry.tasks.taskId;
-        } else if (ui.sidePanelTab === 'tasks') ui.closeSidePanel();
+        } else if (entry.tool) ui.openSidePanelTab(entry.tool);
+        else if (ui.sidePanelTab === 'tasks' || host.ui.compact) ui.closeSidePanel();
+
+        // The task was over everything and went away: it is not open under the tools for the next time they are.
+        if (host.ui.compact && !entry.tasks) ui.taskId = null;
     }
 }

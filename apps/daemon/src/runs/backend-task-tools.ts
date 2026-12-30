@@ -35,7 +35,7 @@ const REFERENCE = `A path relative to a Space folder, written as <folderId>:<pat
 const statusField = z
     .string()
     .optional()
-    .describe('A status by id, name ("In progress") or category (todo, active, ...)');
+    .describe('A status by id, name ("In progress") or category (backlog, todo, active, ...)');
 const outputField = z.union([
     z.string(),
     z.strictObject({ kind: z.literal('file').optional(), folderId: z.string(), path: z.string() }),
@@ -236,7 +236,7 @@ export function backendTaskTools(
                 cursor: z.string().optional(),
                 priority: z.array(z.enum([...taskPriority.options, 'none'])).optional(),
                 status: statusField,
-                all: z.boolean().optional().describe('Include Done and Canceled tasks'),
+                all: z.boolean().optional().describe('Include Backlog, Done, and Canceled tasks'),
                 assignee: z.string().optional().describe('Only tasks assigned to this member, by id or name'),
                 mine: z.boolean().optional().describe("Only tasks in this chat's task list"),
                 archived: z
@@ -445,7 +445,7 @@ export function backendTaskTools(
         ),
         defineTool(
             'task_create',
-            'Creates a task in the Space on its collaboration backend. Without a status it starts in To do.',
+            'Creates a task in the Space on its collaboration backend. Without a status it starts in To do; use status "backlog" for deferred or future work outside the current run.',
             z.strictObject({
                 title: z.string().min(1),
                 description: z.string().optional(),

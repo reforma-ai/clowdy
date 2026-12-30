@@ -5,11 +5,16 @@
  * started by the shim the daemon writes (`shim.ts`), and imports nothing of the daemon's but the parser and the size format of files (`task-files.ts`).
  */
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { readFileSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { constants } from 'node:os';
+import { dirname } from 'node:path';
 import { isatty } from 'node:tty';
+import { SHARE_IMAGE_TOOL } from '@clowdy/protocol';
 
+import { readImageFile } from '../imageFiles';
 import { actionResultText } from './action-result';
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
@@ -49,6 +54,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy task list                                    # the work in flight; the counts of backlog and closed work come with it',
         'clowdy task list --ready                            # open tasks whose dependencies are done or canceled',
         'clowdy task list --parent CLW-3                     # the open tasks inside CLW-3; --under lists every task below it, --roots the top level',
+        'clowdy task list --status backlog                   # deferred and future tasks parked in Backlog',
         'clowdy task list --status done --updated-since 7d   # closed work, when you need it',
         'clowdy task list --query "csv export"               # a text query searches closed tasks too: check before you create a duplicate',
         'clowdy task list --label blocked                    # the tasks that carry the label, here the ones that wait for the user (a label is a name, in any case)',
@@ -63,6 +69,7 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy task create "CSV export endpoint" --depends-on CLW-1,CLW-2 --description-file - <<\'EOF\'',
         '<Outcome, Owns, Needs, Check, Out of scope>',
         'EOF',
+        'clowdy task create "Audit dark mode contrast" --status backlog      # park a future idea in Backlog without triggering Autopilot',
         'clowdy task create "Wire the button" --parent CLW-3                 # a task inside CLW-3, such as a stage of an epic',
         'clowdy task create "Sync the cache" --references .briefback/cache/plan.md,.briefback/cache/research/   # the files and folders it works from, listed on the task',
         'clowdy task create "Pick a payment vendor" --labels Blocked,design   # a name no label has yet makes one; Blocked marks a task that waits for the user',
@@ -514,6 +521,13 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         }
     }
     if (tool.name === 'computer_js') await pruneComputerCaptures().catch(() => {});
+    if (tool.name === SHARE_IMAGE_TOOL && typeof input.path === 'string') {
+        const path = await realpath(input.path).catch(() => undefined);
+        const image = path && (await readImageFile(path, dirname(path)));
+        if (!path || !image) return fail('refused', 'Share a readable PNG, JPEG, GIF or WebP of at most 4 MB');
+        input.path = path;
+        input.digest = createHash('sha256').update(Buffer.from(image.data, 'base64')).digest('hex');
+    }
 
     let answer: { isError: boolean; text: string; content?: { type: string; mimeType?: string; data?: string }[] };
 

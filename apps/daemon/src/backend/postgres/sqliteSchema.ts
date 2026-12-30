@@ -1,4 +1,4 @@
-/** Schema 42 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 45 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -22,7 +22,13 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'session_metadata',
         tbl_name: 'session_metadata',
-        sql: 'CREATE TABLE session_metadata (id TEXT PRIMARY KEY, "userAgent" TEXT, name TEXT, "updatedAt" INTEGER NOT NULL)',
+        sql: 'CREATE TABLE session_metadata (id TEXT PRIMARY KEY, "userAgent" TEXT, name TEXT, "updatedAt" INTEGER NOT NULL, "platform" TEXT, "machineId" TEXT)',
+    },
+    {
+        type: 'index',
+        name: 'session_metadata_machine',
+        tbl_name: 'session_metadata',
+        sql: 'CREATE INDEX session_metadata_machine ON session_metadata("machineId")',
     },
     {
         type: 'index',
@@ -140,6 +146,30 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'index',
+        name: 'organization_mcp_servers_space',
+        tbl_name: 'organization_mcp_servers',
+        sql: 'CREATE INDEX organization_mcp_servers_space ON organization_mcp_servers(spaceId)',
+    },
+    {
+        type: 'index',
+        name: 'organization_mcp_servers_team',
+        tbl_name: 'organization_mcp_servers',
+        sql: 'CREATE INDEX organization_mcp_servers_team ON organization_mcp_servers(teamId)',
+    },
+    {
+        type: 'index',
+        name: 'organization_resource_access_resource',
+        tbl_name: 'organization_resource_access',
+        sql: 'CREATE INDEX organization_resource_access_resource ON organization_resource_access(resourceType, resourceId)',
+    },
+    {
+        type: 'index',
+        name: 'organization_resource_members_user',
+        tbl_name: 'organization_resource_members',
+        sql: 'CREATE INDEX organization_resource_members_user ON organization_resource_members(teamId, userId)',
+    },
+    {
+        type: 'index',
         name: 'pending_signups_expiry',
         tbl_name: 'pending_signups',
         sql: 'CREATE INDEX pending_signups_expiry ON pending_signups(expiresAt)',
@@ -229,6 +259,18 @@ export const SQLITE_SCHEMA = [
         sql: 'CREATE INDEX task_statuses_space ON task_statuses(spaceId)',
     },
     {
+        type: 'index',
+        name: 'user_machine_preferences_machine',
+        tbl_name: 'user_machine_preferences',
+        sql: 'CREATE INDEX user_machine_preferences_machine ON user_machine_preferences(machineId)',
+    },
+    {
+        type: 'index',
+        name: 'user_mcp_preferences_server',
+        tbl_name: 'user_mcp_preferences',
+        sql: 'CREATE INDEX user_mcp_preferences_server ON user_mcp_preferences(serverId)',
+    },
+    {
         type: 'table',
         name: 'account_emails',
         tbl_name: 'account_emails',
@@ -292,7 +334,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'desktop_authorizations',
         tbl_name: 'desktop_authorizations',
-        sql: 'CREATE TABLE desktop_authorizations (id TEXT PRIMARY KEY, hash TEXT NOT NULL, state TEXT NOT NULL, expiresAt INTEGER NOT NULL, userId TEXT REFERENCES users(id), code TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, grantHash TEXT, grantUserId TEXT REFERENCES users(id))',
+        sql: 'CREATE TABLE desktop_authorizations (id TEXT PRIMARY KEY, hash TEXT NOT NULL, state TEXT NOT NULL, expiresAt INTEGER NOT NULL, userId TEXT REFERENCES users(id), code TEXT NOT NULL, attempts INTEGER NOT NULL DEFAULT 0, grantHash TEXT, grantUserId TEXT REFERENCES users(id), "deviceName" TEXT, "platform" TEXT)',
     },
     {
         type: 'table',
@@ -422,6 +464,36 @@ export const SQLITE_SCHEMA = [
     },
     {
         type: 'table',
+        name: 'organization_icons',
+        tbl_name: 'organization_icons',
+        sql: 'CREATE TABLE organization_icons (teamId TEXT PRIMARY KEY REFERENCES teams(id), icon TEXT NOT NULL, updatedAt INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'organization_mcp_servers',
+        tbl_name: 'organization_mcp_servers',
+        sql: "CREATE TABLE organization_mcp_servers (\n        id TEXT PRIMARY KEY,\n        teamId TEXT NOT NULL REFERENCES teams(id),\n        spaceId TEXT REFERENCES spaces(id),\n        scopeKey TEXT NOT NULL,\n        name TEXT NOT NULL,\n        nameLower TEXT NOT NULL,\n        transport TEXT NOT NULL CHECK(transport IN ('stdio','http')),\n        enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),\n        command TEXT,\n        args TEXT,\n        envEncrypted TEXT,\n        envKeys TEXT,\n        url TEXT,\n        headersEncrypted TEXT,\n        headerNames TEXT,\n        hasBearerToken INTEGER NOT NULL DEFAULT 0 CHECK(hasBearerToken IN (0, 1)),\n        createdByUserId TEXT NOT NULL REFERENCES users(id),\n        createdAt INTEGER NOT NULL,\n        updatedAt INTEGER NOT NULL,\n        CHECK((spaceId IS NULL AND scopeKey = '') OR (spaceId IS NOT NULL AND scopeKey = spaceId)),\n        UNIQUE(teamId, scopeKey, nameLower)\n    )",
+    },
+    {
+        type: 'table',
+        name: 'organization_resource_access',
+        tbl_name: 'organization_resource_access',
+        sql: "CREATE TABLE organization_resource_access (\n        teamId TEXT NOT NULL REFERENCES teams(id),\n        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),\n        resourceId TEXT NOT NULL,\n        mode TEXT NOT NULL CHECK(mode IN ('owner','admins','all','selected')),\n        updatedAt INTEGER NOT NULL,\n        PRIMARY KEY(teamId, resourceType, resourceId)\n    )",
+    },
+    {
+        type: 'table',
+        name: 'organization_resource_epochs',
+        tbl_name: 'organization_resource_epochs',
+        sql: "CREATE TABLE organization_resource_epochs (\n        teamId TEXT NOT NULL,\n        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),\n        resourceId TEXT NOT NULL,\n        epoch INTEGER NOT NULL,\n        PRIMARY KEY(teamId, resourceType, resourceId)\n    )",
+    },
+    {
+        type: 'table',
+        name: 'organization_resource_members',
+        tbl_name: 'organization_resource_members',
+        sql: "CREATE TABLE organization_resource_members (\n        teamId TEXT NOT NULL,\n        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine','mcp')),\n        resourceId TEXT NOT NULL,\n        userId TEXT NOT NULL REFERENCES users(id),\n        PRIMARY KEY(teamId, resourceType, resourceId, userId),\n        FOREIGN KEY(teamId, resourceType, resourceId) REFERENCES organization_resource_access(teamId, resourceType, resourceId) ON DELETE CASCADE\n    )",
+    },
+    {
+        type: 'table',
         name: 'organization_routes',
         tbl_name: 'organization_routes',
         sql: "CREATE TABLE organization_routes (\n        teamId TEXT PRIMARY KEY REFERENCES teams(id),\n        shortId TEXT NOT NULL UNIQUE CHECK(length(shortId)=6 AND shortId NOT GLOB '*[^a-z0-9]*')\n    )",
@@ -430,7 +502,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'pairings',
         tbl_name: 'pairings',
-        sql: 'CREATE TABLE pairings (hash TEXT PRIMARY KEY, ownerUserId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL)',
+        sql: 'CREATE TABLE pairings (hash TEXT PRIMARY KEY, ownerUserId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL, "linkCredentialId" TEXT)',
     },
     {
         type: 'table',
@@ -593,6 +665,18 @@ export const SQLITE_SCHEMA = [
         name: 'teams',
         tbl_name: 'teams',
         sql: 'CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'user_machine_preferences',
+        tbl_name: 'user_machine_preferences',
+        sql: 'CREATE TABLE user_machine_preferences (\n        userId TEXT NOT NULL REFERENCES users(id),\n        machineId TEXT NOT NULL REFERENCES machines(id),\n        enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),\n        updatedAt INTEGER NOT NULL,\n        PRIMARY KEY(userId, machineId)\n    )',
+    },
+    {
+        type: 'table',
+        name: 'user_mcp_preferences',
+        tbl_name: 'user_mcp_preferences',
+        sql: 'CREATE TABLE user_mcp_preferences (\n        userId TEXT NOT NULL REFERENCES users(id),\n        serverId TEXT NOT NULL REFERENCES organization_mcp_servers(id) ON DELETE CASCADE,\n        enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),\n        updatedAt INTEGER NOT NULL,\n        PRIMARY KEY(userId, serverId)\n    )',
     },
     {
         type: 'table',
@@ -950,6 +1034,16 @@ export const TABLES: {
             },
             {
                 name: 'grantUserId',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'deviceName',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'platform',
                 type: 'TEXT',
                 pk: 0,
             },
@@ -1602,6 +1696,106 @@ export const TABLES: {
         ],
     },
     {
+        name: 'organization_icons',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'icon',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'organization_resource_access',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'resourceType',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'resourceId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'mode',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'organization_resource_epochs',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'resourceType',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'resourceId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'epoch',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
+        name: 'organization_resource_members',
+        columns: [
+            {
+                name: 'teamId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'resourceType',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'resourceId',
+                type: 'TEXT',
+                pk: 3,
+            },
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 4,
+            },
+        ],
+    },
+    {
         name: 'organization_routes',
         columns: [
             {
@@ -1632,6 +1826,11 @@ export const TABLES: {
             {
                 name: 'expiresAt',
                 type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'linkCredentialId',
+                type: 'TEXT',
                 pk: 0,
             },
         ],
@@ -2485,6 +2684,31 @@ export const TABLES: {
         ],
     },
     {
+        name: 'user_machine_preferences',
+        columns: [
+            {
+                name: 'userId',
+                type: 'TEXT',
+                pk: 1,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 2,
+            },
+            {
+                name: 'enabled',
+                type: 'INTEGER',
+                pk: 0,
+            },
+            {
+                name: 'updatedAt',
+                type: 'INTEGER',
+                pk: 0,
+            },
+        ],
+    },
+    {
         name: 'user_profiles',
         columns: [
             {
@@ -2698,6 +2922,16 @@ export const TABLES: {
                 type: 'INTEGER',
                 pk: 0,
             },
+            {
+                name: 'platform',
+                type: 'TEXT',
+                pk: 0,
+            },
+            {
+                name: 'machineId',
+                type: 'TEXT',
+                pk: 0,
+            },
         ],
     },
     {
@@ -2743,6 +2977,39 @@ export const TABLES: {
                 type: 'INTEGER',
                 pk: 0,
             },
+        ],
+    },
+    {
+        name: 'organization_mcp_servers',
+        columns: [
+            { name: 'id', type: 'TEXT', pk: 1 },
+            { name: 'teamId', type: 'TEXT', pk: 0 },
+            { name: 'spaceId', type: 'TEXT', pk: 0 },
+            { name: 'scopeKey', type: 'TEXT', pk: 0 },
+            { name: 'name', type: 'TEXT', pk: 0 },
+            { name: 'nameLower', type: 'TEXT', pk: 0 },
+            { name: 'transport', type: 'TEXT', pk: 0 },
+            { name: 'enabled', type: 'INTEGER', pk: 0 },
+            { name: 'command', type: 'TEXT', pk: 0 },
+            { name: 'args', type: 'TEXT', pk: 0 },
+            { name: 'envEncrypted', type: 'TEXT', pk: 0 },
+            { name: 'envKeys', type: 'TEXT', pk: 0 },
+            { name: 'url', type: 'TEXT', pk: 0 },
+            { name: 'headersEncrypted', type: 'TEXT', pk: 0 },
+            { name: 'headerNames', type: 'TEXT', pk: 0 },
+            { name: 'hasBearerToken', type: 'INTEGER', pk: 0 },
+            { name: 'createdByUserId', type: 'TEXT', pk: 0 },
+            { name: 'createdAt', type: 'INTEGER', pk: 0 },
+            { name: 'updatedAt', type: 'INTEGER', pk: 0 },
+        ],
+    },
+    {
+        name: 'user_mcp_preferences',
+        columns: [
+            { name: 'userId', type: 'TEXT', pk: 1 },
+            { name: 'serverId', type: 'TEXT', pk: 2 },
+            { name: 'enabled', type: 'INTEGER', pk: 0 },
+            { name: 'updatedAt', type: 'INTEGER', pk: 0 },
         ],
     },
 ];

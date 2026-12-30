@@ -1,4 +1,4 @@
-import { act } from 'react';
+import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
@@ -181,7 +181,11 @@ it.each([
         act(() => root.unmount());
     };
     await act(async () => {
-        root.render(<App />);
+        root.render(
+            <StrictMode>
+                <App />
+            </StrictMode>
+        );
     });
     const press = async (name: string, within: ParentNode = document.body) => {
         const button = Array.from(within.querySelectorAll('button')).find(
@@ -213,6 +217,9 @@ it.each([
     }
     if (source === 'Account') {
         await press('Sign out');
+        const dialog = document.body.querySelector('[role="alertdialog"]');
+        expect(dialog).not.toBeNull();
+        await press('Sign out', dialog!);
     } else {
         const label = source === 'Other sessions' ? 'Sign out others' : 'Sign out';
         const row =
@@ -224,7 +231,9 @@ it.each([
         expect(row).toBeDefined();
         await press(label, row);
         expect(writes).toEqual([]);
-        await press(label, row);
+        const dialog = document.body.querySelector('[role="alertdialog"]');
+        expect(dialog).not.toBeNull();
+        await press(label, dialog!);
     }
     expect(writes).toEqual([path]);
     if (id) expect(bodies[0]).toContain(id);

@@ -75,6 +75,7 @@ export const MAX_TEXT = 100000;
 export const MAX_LIST = 100;
 
 const DEFAULT_STATUSES: Omit<BackendTaskStatus, 'id'>[] = [
+    { name: 'Backlog', category: 'backlog' },
     { name: 'To do', category: 'todo' },
     { name: 'In progress', category: 'active' },
     { name: 'Review', category: 'review' },
@@ -155,9 +156,11 @@ export async function assertChatOwner(
     spaceId?: string
 ): Promise<void> {
     const clientActor: BackendPrincipal = { backendId: store.backendId, kind: 'client', userId: ownerUserId };
-    if (spaceId !== undefined) await store.spaceFor(tx, clientActor, spaceId);
+    const space = spaceId !== undefined ? (await store.spaceFor(tx, clientActor, spaceId)).space : undefined;
     try {
-        await machines.authorizeWorkspace(tx, clientActor, machineId);
+        const auth = await machines.authorizeWorkspace(tx, clientActor, machineId);
+        if (space && auth.access !== 'owner' && !auth.usableTeamIds.includes(space.teamId))
+            throw new BackendError('forbidden', 'This machine is not shared with the organization of this Space');
     } catch (error) {
         if (error instanceof BackendError && error.code === 'not_found') {
             throw new BackendError('forbidden', 'The named chat owner has no workspace access to this machine');

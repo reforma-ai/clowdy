@@ -1,13 +1,13 @@
 import { clientTrustApproved } from '../clientTrust';
 import { BackendError } from '../errors';
-import { canUseMachine, findActiveMachine, requireClientUserId } from './access';
+import { canUseMachine, findActiveMachine, requireClientUserId, usableMachineTeamIds } from './access';
 
 import type { BackendMachineWorkspaceAccess, BackendPrincipal } from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { MachinePolicyContext, MachineRow } from './access';
 
 /**
- * A member credential's full authority over one machine's workspace, as `authorizeWorkspace` decided it just now. A workspace
+ * A caller's authority and organization boundaries over one machine's workspace, as `authorizeWorkspace` decided it. A workspace
  * transport asks again on every open and while a session lasts; nothing here says the machine offers a workspace connection.
  */
 export interface BackendWorkspaceAuthorization {
@@ -15,9 +15,10 @@ export interface BackendWorkspaceAuthorization {
     ownerUserId: string;
     userId: string;
     access: Exclude<BackendMachineWorkspaceAccess, 'none'>;
+    usableTeamIds: 'all' | string[];
 }
 
-/** Full workspace authority: the active owner of their own machine on an approved client. */
+/** Workspace authority for an active owner or authorized organization member on an approved client. */
 export async function resolveWorkspaceAccess(
     tx: BackendTransaction,
     ctx: MachinePolicyContext,
@@ -32,12 +33,12 @@ export async function resolveWorkspaceAccess(
         (!machine.controllerRequired || !(await clientTrustApproved(tx, userId, credentialId)))
     )
         return 'none';
-    return credentialId === undefined || machine.controllerRequired ? 'owner' : 'none';
+    return machine.ownerUserId === userId ? 'owner' : 'member';
 }
 
 /**
- * The backend's one decision on full workspace access to a machine, for the workspace transport to call on every open and
- * recheck. Only an active owner with an approved client qualifies; any other machine is `not_found`.
+ * The backend's one decision on workspace access to a machine, for the workspace transport to call on every open and
+ * recheck. An active owner or authorized member with an approved client qualifies; any other machine is `not_found`.
  */
 export async function authorizeWorkspaceAccess(
     tx: BackendTransaction,
@@ -56,7 +57,13 @@ export async function authorizeWorkspaceAccess(
             'forbidden',
             machine.controllerRequired
                 ? 'Approve this device with a pairing code to control this machine'
-                : 'You have no workspace access to this machine'
+                : 'Remote access is disabled on this machine'
         );
-    return { machineId: machine.id, ownerUserId: machine.ownerUserId, userId, access };
+    return {
+        machineId: machine.id,
+        ownerUserId: machine.ownerUserId,
+        userId,
+        access,
+        usableTeamIds: await usableMachineTeamIds(tx, ctx.store, machine, userId),
+    };
 }

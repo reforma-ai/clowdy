@@ -3,6 +3,7 @@ import { BackendError } from '../errors';
 import { AUTH_RATE_ACCOUNT_LIMIT, type BackendAuthRateLimiter } from '../http/rateLimit';
 import { type JsonObject, parseJson } from '../http/validation';
 import { explicitLocale, type MailLocale } from '../locale';
+import { SIGNUP_CODE_LIFETIME_MS } from '../publicAccounts/signup';
 import { SOCIAL_FLOW_LIFETIME_MS } from '../social';
 import {
     authSetupSchema,
@@ -74,8 +75,8 @@ export async function handlePublicAuthPost(ctx: PublicAuthRouteContext): Promise
     } = ctx;
 
     if (path === '/auth/desktop/start') {
-        const { state } = parseJson(body, desktopStartSchema);
-        return reply(await write(async tx => auth.start(tx, state)));
+        const { state, ...device } = parseJson(body, desktopStartSchema);
+        return reply(await write(async tx => auth.start(tx, state, device)));
     }
     if (path === '/auth/desktop/poll' || path === '/auth/desktop/cancel') {
         const isCancel = path.endsWith('/cancel');
@@ -123,7 +124,7 @@ export async function handlePublicAuthPost(ctx: PublicAuthRouteContext): Promise
             await messageLocale(),
             parsed.invitationToken
         );
-        headers.append('set-cookie', cookieNames.signupCookie(started.binder, 900));
+        headers.append('set-cookie', cookieNames.signupCookie(started.binder, SIGNUP_CODE_LIFETIME_MS / 1000));
         return reply({ ok: true });
     }
     if (path === '/auth/register/verify' || path === '/auth/register/resend') {

@@ -10,7 +10,7 @@ export const MACHINE_SCHEMA = `
         createdAt INTEGER NOT NULL, revokedAt INTEGER, controllerRequired INTEGER NOT NULL DEFAULT 0);
     CREATE TABLE IF NOT EXISTS machine_users (machineId TEXT NOT NULL REFERENCES machines(id), userId TEXT NOT NULL REFERENCES users(id), PRIMARY KEY(machineId, userId));
     CREATE TABLE IF NOT EXISTS machine_grants (machineId TEXT NOT NULL REFERENCES machines(id), spaceId TEXT NOT NULL REFERENCES spaces(id), PRIMARY KEY(machineId, spaceId));
-    CREATE TABLE IF NOT EXISTS pairings (hash TEXT PRIMARY KEY, ownerUserId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL);
+    CREATE TABLE IF NOT EXISTS pairings (hash TEXT PRIMARY KEY, ownerUserId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL, "linkCredentialId" TEXT);
     CREATE TABLE IF NOT EXISTS machine_requests (
         id TEXT NOT NULL, machineId TEXT NOT NULL REFERENCES machines(id), requesterUserId TEXT NOT NULL REFERENCES users(id),
         op TEXT NOT NULL, payload TEXT NOT NULL, spaceId TEXT REFERENCES spaces(id), chatId TEXT, runId TEXT,
@@ -87,4 +87,48 @@ export const MACHINE_CONTROLLER_SCHEMA = `
         INSERT INTO controller_epochs VALUES (OLD.machineId, OLD.credentialId, 1)
         ON CONFLICT(machineId, credentialId) DO UPDATE SET epoch=epoch+1;
     END;
+`;
+
+/**
+ * v43: generic organization-level resource access policies (`owner`, `admins`, `all`, `selected`),
+ * explicit member grants for `selected` mode, and monotonic revocation epochs per `(teamId, resourceType, resourceId)`.
+ */
+export const ORGANIZATION_RESOURCE_ACCESS_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS organization_resource_access (
+        teamId TEXT NOT NULL REFERENCES teams(id),
+        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),
+        resourceId TEXT NOT NULL,
+        mode TEXT NOT NULL CHECK(mode IN ('owner','admins','all','selected')),
+        updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(teamId, resourceType, resourceId)
+    );
+    CREATE INDEX IF NOT EXISTS organization_resource_access_resource ON organization_resource_access(resourceType, resourceId);
+    CREATE TABLE IF NOT EXISTS organization_resource_members (
+        teamId TEXT NOT NULL,
+        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),
+        resourceId TEXT NOT NULL,
+        userId TEXT NOT NULL REFERENCES users(id),
+        PRIMARY KEY(teamId, resourceType, resourceId, userId),
+        FOREIGN KEY(teamId, resourceType, resourceId) REFERENCES organization_resource_access(teamId, resourceType, resourceId) ON DELETE CASCADE
+    );
+    CREATE INDEX IF NOT EXISTS organization_resource_members_user ON organization_resource_members(teamId, userId);
+    CREATE TABLE IF NOT EXISTS organization_resource_epochs (
+        teamId TEXT NOT NULL,
+        resourceType TEXT NOT NULL CHECK(resourceType IN ('machine')),
+        resourceId TEXT NOT NULL,
+        epoch INTEGER NOT NULL,
+        PRIMARY KEY(teamId, resourceType, resourceId)
+    );
+`;
+
+/** v43: per-account toggle controlling whether a user connects to and shows a machine in pickers. */
+export const USER_MACHINE_PREFERENCES_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS user_machine_preferences (
+        userId TEXT NOT NULL REFERENCES users(id),
+        machineId TEXT NOT NULL REFERENCES machines(id),
+        enabled INTEGER NOT NULL DEFAULT 1 CHECK(enabled IN (0, 1)),
+        updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(userId, machineId)
+    );
+    CREATE INDEX IF NOT EXISTS user_machine_preferences_machine ON user_machine_preferences(machineId);
 `;
