@@ -1,3 +1,4 @@
+import { Lock } from '@clowdy/icons/12';
 import { cn, mergeRefs } from '@clowdy/lib';
 import { type RefObject, useEffect, useRef } from 'react';
 import { Switch as RACSwitch, type SwitchProps as RACSwitchProps } from 'react-aria-components';
@@ -17,7 +18,9 @@ export interface SwitchProps extends Omit<RACSwitchProps, 'children'> {
     className?: string;
     children?: ReactNode;
     isPending?: boolean;
-    /** Why the switch is off. Shown as a tooltip while `isDisabled`: a disabled switch takes no pointer or focus, so it sits in a focusable stand-in that does. */
+    /** Visually locked switch: non-interactive at full opacity with a lock icon inside the handle. Pairs with `disabledReason` for a hover/focus tooltip. */
+    locked?: boolean;
+    /** Why the switch is off. Shown as a tooltip while `isDisabled` or `locked`: a disabled switch takes no pointer or focus, so it sits in a focusable stand-in that does. */
     disabledReason?: ReactNode;
     tooltipPlacement?: 'top' | 'bottom' | 'left' | 'right';
 }
@@ -26,11 +29,12 @@ export interface SwitchIndicatorProps {
     isSelected: boolean;
     size?: SwitchSize;
     isPending?: boolean;
+    locked?: boolean;
     className?: string;
 }
 
 /** Presentational switch track/handle for rows (such as `MenuItem`) that manage checked state and keyboard focus on the row itself. */
-export function SwitchIndicator({ isSelected, size = 'sm', isPending, className }: SwitchIndicatorProps) {
+export function SwitchIndicator({ isSelected, size = 'sm', isPending, locked, className }: SwitchIndicatorProps) {
     return (
         <span
             className={cn(styles.root, className)}
@@ -38,12 +42,16 @@ export function SwitchIndicator({ isSelected, size = 'sm', isPending, className 
             data-size={size}
             data-selected={isSelected || undefined}
             data-pending={isPending || undefined}
+            data-locked={locked || undefined}
             aria-hidden="true"
         >
             <span className={styles.track}>
                 <span className={styles.handle}>
                     <Show when={isPending}>
                         <Spinner size="inherit" className={styles.spinner} aria-hidden="true" />
+                    </Show>
+                    <Show when={!isPending && locked}>
+                        <Lock className={styles.lock} aria-hidden="true" />
                     </Show>
                 </span>
             </span>
@@ -59,6 +67,7 @@ export function Switch(props: SwitchProps) {
         className,
         children,
         isPending,
+        locked,
         isReadOnly,
         disabledReason,
         tooltipPlacement,
@@ -78,7 +87,8 @@ export function Switch(props: SwitchProps) {
     const touchSwipeRef = useRef<{ id: number; x: number; y: number; cancelled: boolean } | null>(null);
     const slideTimerRef = useRef<number | undefined>(undefined);
     const clickTimerRef = useRef<number | undefined>(undefined);
-    const interactionDisabled = Boolean(switchProps.isDisabled || isReadOnly || isPending);
+    const effectiveDisabled = Boolean(switchProps.isDisabled || locked);
+    const interactionDisabled = Boolean(effectiveDisabled || isReadOnly || isPending);
 
     const clearTimer = (timerRef: RefObject<number | undefined>) => {
         if (timerRef.current !== undefined) {
@@ -98,10 +108,12 @@ export function Switch(props: SwitchProps) {
     const racSwitch = (
         <RACSwitch
             {...switchProps}
+            isDisabled={effectiveDisabled}
             inputRef={mergeRefs(localInputRef, userInputRef)}
             className={cn(styles.root, className)}
             data-size={size}
             data-pending={isPending || undefined}
+            data-locked={locked || undefined}
             isReadOnly={isReadOnly || isPending}
             aria-busy={isPending || undefined}
             onChange={selected => {
@@ -195,6 +207,9 @@ export function Switch(props: SwitchProps) {
                     <Show when={isPending}>
                         <Spinner size="inherit" className={styles.spinner} aria-hidden="true" />
                     </Show>
+                    <Show when={!isPending && locked}>
+                        <Lock className={styles.lock} aria-hidden="true" />
+                    </Show>
                 </span>
             </span>
 
@@ -202,7 +217,7 @@ export function Switch(props: SwitchProps) {
         </RACSwitch>
     );
 
-    if (switchProps.isDisabled && disabledReason != null) {
+    if (effectiveDisabled && disabledReason != null) {
         return (
             <Tooltip content={disabledReason} placement={tooltipPlacement}>
                 <span

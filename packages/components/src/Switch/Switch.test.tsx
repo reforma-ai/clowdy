@@ -19,12 +19,14 @@ function ControlledSwitch({
     isDisabled,
     isReadOnly,
     isPending,
+    locked,
     onChangeSpy,
 }: {
     defaultSelected?: boolean;
     isDisabled?: boolean;
     isReadOnly?: boolean;
     isPending?: boolean;
+    locked?: boolean;
     onChangeSpy?: (selected: boolean) => void;
 }) {
     const [selected, setSelected] = useState(defaultSelected);
@@ -35,6 +37,7 @@ function ControlledSwitch({
             isDisabled={isDisabled}
             isReadOnly={isReadOnly}
             isPending={isPending}
+            locked={locked}
             onChange={next => {
                 onChangeSpy?.(next);
                 setSelected(next);
@@ -183,8 +186,8 @@ describe('Switch touch and virtual click handling', () => {
         expect(onChange).not.toHaveBeenCalled();
     });
 
-    it('does not toggle when disabled, read-only, or pending', () => {
-        for (const state of [{ isDisabled: true }, { isReadOnly: true }, { isPending: true }]) {
+    it('does not toggle when disabled, read-only, pending, or locked', () => {
+        for (const state of [{ isDisabled: true }, { isReadOnly: true }, { isPending: true }, { locked: true }]) {
             const onChange = vi.fn();
             render(<ControlledSwitch {...state} onChangeSpy={onChange} />);
 
@@ -205,5 +208,24 @@ describe('Switch touch and virtual click handling', () => {
             expect(input.checked).toBe(true);
             expect(onChange).not.toHaveBeenCalled();
         }
+    });
+
+    it('renders a lock icon in the handle and exposes a focusable disabled switch with disabledReason when locked', () => {
+        render(
+            <Switch locked isSelected={false} disabledReason="The worktree is locked by Git">
+                Remove worktree
+            </Switch>
+        );
+
+        const wrapper = container.querySelector('[role="switch"]')!;
+        expect(wrapper.getAttribute('aria-disabled')).toBe('true');
+        expect(wrapper.getAttribute('aria-checked')).toBe('false');
+        expect(wrapper.getAttribute('aria-label')).toBe('Remove worktree');
+        expect(wrapper.getAttribute('tabindex')).toBe('0');
+
+        const label = container.querySelector('label')!;
+        expect(label.getAttribute('data-locked')).toBe('true');
+        expect(label.getAttribute('data-disabled')).toBe('true');
+        expect(label.querySelector('svg')).not.toBeNull();
     });
 });

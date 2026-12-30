@@ -1,10 +1,13 @@
 import { randomUUID } from 'node:crypto';
 
+import { actingMember } from '../actor';
 import { gitAnswer, gitLine, gitRead } from '../domain/git';
-import { exclusive } from '../domain/workspaces';
+import { mayAdvanceCheckout } from '../domain/places';
+import { exclusive, REF_RACE } from '../domain/workspaces';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { disconnectedTransport, isStandIn } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
+import { tryFastForwardLocalBranch } from './advanceBranch';
 import { prepareSshEnv } from './cloneEngine';
 import { isHookProblem, isHookProgress, printedLines, shownLine, writeLine } from './commit';
 import { isGitHubComRemote, parseRemote, sameGitRepository } from './githubRemote';
@@ -223,9 +226,10 @@ interface Head {
  */
 export class GitRemote {
     readonly environment: WriteEnvironment;
+    /** How git reaches a remote: what else fetches for the person (a new worktree's base) goes the same way. */
+    readonly network: GitNetwork;
     readonly #store: Store;
     readonly #timeoutMs: number;
-    readonly #network: GitNetwork;
     readonly #gitLabHosts?: Pick<GitLabHosts, 'holds'>;
     readonly #stopper = new AbortController();
 
@@ -239,7 +243,7 @@ export class GitRemote {
         this.#store = store;
         this.environment = environment;
         this.#timeoutMs = timeoutMs;
-        this.#network = network;
+        this.network = network;
         this.#gitLabHosts = gitLabHosts;
     }
 
@@ -306,13 +310,17 @@ export class GitRemote {
         });
     }
 
-    /** `POST .../git/update`: fetches `origin` and merges the place's base into the branch. Already being that branch is `invalid`. */
-    update(
+    /**
+     * `POST .../git/update`: fetches `origin` and merges the place's base into the branch. Already being that branch is `invalid`. With `syncBase` the local base is brought up to origin
+     * too. A base that is checked out is moved last, once this place's locks are released, since its checkout has a line of its own; when it cannot be moved, `baseWarning` says so.
+     */
+    async update(
         place: Place,
         baseOptions: () => Promise<BaseOptions> = async () => ({}),
         syncBase = false
     ): Promise<GitRemoteResult> {
-        return this.#alone(place, async () => {
+        let checkedOutBase: { branch: string; commit: string } | undefined;
+        const result = await this.#alone<GitRemoteResult>(place, async () => {
             const { branch, born } = await this.#inspect(place);
 
             if (branch === undefined) throw invalid('HEAD is detached, switch to a branch to update');
@@ -355,6 +363,7 @@ export class GitRemote {
                         throw conflict(`${baseBranch} changed while updating; try again`);
                 }
                 const baseWarning = sync === 'local' ? undefined : sync;
+                if (baseWarning?.reason === 'checked_out') checkedOutBase = { branch: baseBranch, commit: base.commit };
 
                 const counts = await gitAnswer(place.path, [
                     'rev-list',
@@ -419,6 +428,25 @@ export class GitRemote {
                 };
             });
         });
+
+        if (result.state !== 'done' || !checkedOutBase) return result;
+
+        const member = actingMember();
+        const { status } = await tryFastForwardLocalBranch({
+            store: this.#store,
+            cwd: place.path,
+            ...checkedOutBase,
+            signal: this.#stopper.signal,
+            environment: this.environment,
+            timeoutMs: this.#timeoutMs,
+            mayUse: path => mayAdvanceCheckout(this.#store, place.folder.path, path, member),
+        });
+
+        if (status !== 'advanced' && status !== 'unchanged') return result;
+
+        const { baseWarning: _, ...settled } = result;
+
+        return settled;
     }
 
     /** Check the remote base; fall back to an existing local branch on deletion. Only advance an unchecked-out base when sync is enabled. */
@@ -461,23 +489,18 @@ export class GitRemote {
             return undefined;
         }
         if (selected !== remote) throw conflict(`${ORIGIN}/${branch} changed while updating; try again`);
-        try {
-            if (await checkoutOf(place.path, branch)) return { branch, reason: 'checked_out' };
-            const run = await this.#git(place, [
-                'fetch',
-                ...NO_SUBMODULES,
-                '--no-tags',
-                '--no-prune',
-                '--no-prune-tags',
-                '--no-write-fetch-head',
-                '.',
-                `${remote}:${localRef}`,
-            ]);
-            if (run.code !== 0) return { branch, reason: 'unavailable' };
-        } catch {
-            return { branch, reason: 'unavailable' };
-        }
-        return undefined;
+        const { status, checkedOutPath } = await tryFastForwardLocalBranch({
+            store: this.#store,
+            cwd: place.path,
+            branch,
+            commit: remote,
+            signal: this.#stopper.signal,
+            environment: this.environment,
+            timeoutMs: this.#timeoutMs,
+            alreadyLockedRepo: true,
+        });
+        if (checkedOutPath) return { branch, reason: 'checked_out' };
+        return status === 'advanced' || status === 'unchanged' ? undefined : { branch, reason: 'unavailable' };
     }
 
     /** `POST .../git/abort`: `git merge --abort`, and only while a merge is in progress. */
@@ -564,7 +587,7 @@ export class GitRemote {
         };
     }
 
-    /** Sync holds the same checkout's write lock from the first read through the final push. */
+    /** Sync holds the same checkout's write lock from the first read through the final push. The default branch is advanced after it, under the locks of its own checkout. */
     async sync(
         source: Place,
         target: GitSyncTarget,
@@ -588,7 +611,7 @@ export class GitRemote {
         const place = path === source.path ? source : { folder: source.folder, path };
 
         try {
-            return await this.#alone(place, async () => {
+            const result = await this.#alone(place, async () => {
                 if (destination && (await checkoutOf(source.path, branch)) !== path)
                     throw conflict(`The checkout of ${branch} changed. Try again`);
                 // It may have become somebody else's while this waited.
@@ -596,14 +619,14 @@ export class GitRemote {
                 if (!(await workingTreeRoot(place.path)) || (await switchRepositoryKey(place.path)) !== repo)
                     throw conflict(`The checkout of ${branch} moved`);
 
-                return exclusive(this.#store, repo, this.#stopper.signal, async () => {
-                    const result = await this.#syncBranch(place, repo, target, progress);
-
-                    if (result.state === 'done') await this.#advanceDefaultBranch(place, branch);
-
-                    return result;
-                });
+                return exclusive(this.#store, repo, this.#stopper.signal, () =>
+                    this.#syncBranch(place, repo, target, progress)
+                );
             });
+
+            if (result.state === 'done') await this.#advanceDefaultBranch(place, branch, mayUse);
+
+            return result;
         } finally {
             await finished(place);
         }
@@ -695,12 +718,13 @@ export class GitRemote {
 
     /**
      * Brings the repository's default branch (`main`, as `origin/HEAD` and the branch list name it) up to what origin has, so a branch that was merged there does not leave the local
-     * `main` behind. Only a fast-forward of a branch the person already has: git refuses the rest, and the answer is the same for each, the branch stays as it is. That is a branch
-     * with commits of its own that origin lacks, and one that is checked out in any checkout of the repository (a person's or an agent's files do not move under them). The branch
-     * that was just synced is the default one when it is `main` itself, and has been brought up to date. Best effort, after the sync has done its work: a refusal, a remote that does
-     * not answer or a timeout never fails the sync, and the branch is tried again at the next one.
+     * `main` behind. Only a fast-forward of a branch the person already has, checked out nowhere or in a clean checkout nothing works in (`tryFastForwardLocalBranch`); otherwise it stays
+     * as it is. The branch that was just synced is the default one when it is `main` itself, and has been brought up to date. Best effort, after the sync has done its work and released
+     * its locks: a refusal, a remote that does not answer or a timeout never fails the sync, and the branch is tried again at the next one.
      */
-    async #advanceDefaultBranch(place: Place, synced: string): Promise<void> {
+    async #advanceDefaultBranch(place: Place, synced: string, mayUse: CheckoutGuard): Promise<void> {
+        const snapshot = `refs/clowdy/sync/${randomUUID()}`;
+
         try {
             const name = (await defaultBranchOf(place.path))?.replace(/^origin\//, '');
 
@@ -709,18 +733,24 @@ export class GitRemote {
             // A branch the person has: Sync makes no branch of its own.
             if (!(await gitAnswer(place.path, ['rev-parse', '--verify', '--quiet', `${HEADS}${name}`]))) return;
 
-            const ref = `${HEADS}${name}`;
+            try {
+                const commit = await this.#alone(place, () => this.#fetchSyncBranch(place, name, snapshot));
 
-            // No `+` and no `--update-head-ok`: git itself refuses a rewind and a branch that is checked out, and moves nothing then.
-            await this.#remoteGit(place, 'read', [
-                'fetch',
-                ...NO_SUBMODULES,
-                '--no-tags',
-                '--no-prune',
-                '--no-prune-tags',
-                ORIGIN,
-                `${ref}:${ref}`,
-            ]);
+                if (!commit) return;
+
+                await tryFastForwardLocalBranch({
+                    store: this.#store,
+                    cwd: place.path,
+                    branch: name,
+                    commit,
+                    signal: this.#stopper.signal,
+                    environment: this.environment,
+                    timeoutMs: this.#timeoutMs,
+                    mayUse,
+                });
+            } finally {
+                await gitRead(place.path, ['update-ref', '-d', snapshot]);
+            }
         } catch {
             // The sync is done; this is a courtesy that the next sync tries again.
         }
@@ -958,9 +988,23 @@ export class GitRemote {
 
     /**
      * `git <args>` that talks to `origin`, through the network transport: a GitHub.com origin runs with the GitHub App's access to that repository only, and
-     * fails without it; any other origin runs as `#git` does.
+     * fails without it; any other origin runs as `#git` does. A read is run once more when another fetch of the repository (a new worktree's, the background update's) held a ref or
+     * moved it first; a push never is.
      */
     async #remoteGit(
+        place: Place,
+        kind: GitNetworkKind,
+        args: string[],
+        expectedRepository?: GitHubRepo
+    ): Promise<RunResult> {
+        const run = await this.#remoteGitOnce(place, kind, args, expectedRepository);
+        const raced =
+            kind === 'read' && run.code !== 0 && !run.timedOut && run.error === undefined && REF_RACE.test(run.stderr);
+
+        return raced ? this.#remoteGitOnce(place, kind, args, expectedRepository) : run;
+    }
+
+    async #remoteGitOnce(
         place: Place,
         kind: GitNetworkKind,
         args: string[],
@@ -974,7 +1018,7 @@ export class GitRemote {
         let upstream: string | undefined;
         let transported = false;
 
-        const run = await this.#network.run(
+        const run = await this.network.run(
             { cwd: place.path, remote: ORIGIN },
             kind,
             env,

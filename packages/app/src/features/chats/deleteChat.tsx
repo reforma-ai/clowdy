@@ -1,122 +1,116 @@
-import { Box } from '@clowdy/components/Box';
-import { Checkbox } from '@clowdy/components/Checkbox';
 import { openConfirmModal } from '@clowdy/components/modals';
-import { Show } from '@clowdy/components/Show';
-import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { useEffect, useState } from 'react';
 
 import { displayError } from '../../shared/i18nDaemon';
+import {
+    applyInitialRemoval,
+    ChatWorktreeRemovalMessage,
+    createRemovalChoice,
+    type InitialWorkspaceRemoval,
+    inspectChatWorkspaceRemoval,
+    isLastActiveChatInManagedWorktree,
+    refreshAfterChatWorkspaceRemoval,
+} from './chatWorkspaceRemoval';
 import { perform } from './commands';
 
-import type { Chat } from '@clowdy/protocol';
-import type { RootStore } from '../../stores';
+import type { Chat, ChatId } from '@clowdy/protocol';
+import type { ProjectState, RootStore } from '../../stores';
 
-export function deleteMessage(threadCount: number): string {
-    const consequences = m.desktop_settings_chat_delete_consequences();
+const pendingUnusedDeletes = new Set<ChatId>();
 
-    if (threadCount === 0) return consequences;
+export function deleteMessage(threadCount: number): string | undefined {
+    if (threadCount === 0) return undefined;
 
-    return m.desktop_settings_chat_delete_threads({ count: threadCount, consequences });
+    return m.desktop_settings_chat_delete_threads({ count: threadCount });
 }
 
-/** What the person chose in the confirmation besides deleting the chat: it is read when Delete is pressed. */
-interface DeleteChoice {
-    removeWorkspace: boolean;
-}
+function openDeleteModal(
+    root: RootStore,
+    chat: Chat,
+    threadCount: number,
+    project?: ProjectState,
+    initial?: InitialWorkspaceRemoval
+): void {
+    const choice = createRemovalChoice();
+    if (initial) applyInitialRemoval(choice, initial);
 
-/**
- * Whether the daemon says the chat's worktree can be removed with it (`GET /v1/chats/:id/workspace`). Only a worktree Clowdy made is asked about, since nothing else is
- * removed. A read that fails says no: the confirmation then has no checkbox, and the chat is deleted as before.
- */
-function useWorktreeRemovable(root: RootStore, chat: Pick<Chat, 'id' | 'workspace'>): boolean {
-    const [removable, setRemovable] = useState(false);
-    const asked = chat.workspace?.managed === true;
+    openConfirmModal(
+        {
+            title: m.desktop_settings_chat_delete_title({ title: chat.title }),
+            message: (
+                <ChatWorktreeRemovalMessage
+                    root={root}
+                    chat={chat}
+                    text={deleteMessage(threadCount)}
+                    choice={choice}
+                    project={project}
+                    initial={initial}
+                />
+            ),
+            confirmLabel: m.desktop_conversation_delete_chat(),
+            destructive: true,
+            errorIn: 'dialog',
+            onConfirm: async () => {
+                const result = await root.command({
+                    type: 'chat.delete',
+                    chatId: chat.id,
+                    ...(choice.removeWorkspace && {
+                        removeWorkspace: true,
+                        ...(choice.workspaceRemoval && { workspaceRemoval: choice.workspaceRemoval }),
+                    }),
+                });
 
-    useEffect(() => {
-        if (!asked) return undefined;
+                // The dialog shows a thrown message as an error and stays open.
+                if (!result.ok) throw new Error(displayError(result.error));
 
-        let current = true;
-
-        root.transportFor({ chatId: chat.id })
-            .getChatWorkspaceRemoval(chat.id)
-            .then(
-                answer => {
-                    if (current) setRemovable(answer.removable);
-                },
-                () => undefined
-            );
-
-        return () => {
-            current = false;
-        };
-    }, [root, chat.id, asked]);
-
-    return removable;
-}
-
-interface DeleteChatMessageProps {
-    root: RootStore;
-    chat: Pick<Chat, 'id' | 'workspace'>;
-    text: string;
-    choice: DeleteChoice;
-}
-
-/** The confirmation's message, and the checkbox that also removes the worktree and its branch once the daemon says it may (off until the person ticks it). */
-function DeleteChatMessage({ root, chat, text, choice }: DeleteChatMessageProps) {
-    const removable = useWorktreeRemovable(root, chat);
-    const [checked, setChecked] = useState(choice.removeWorkspace);
-
-    return (
-        <Box gap="lg">
-            <Text variant="md" color="secondary">
-                {text}
-            </Text>
-            <Show when={removable}>
-                <Checkbox
-                    size="sm"
-                    isSelected={checked}
-                    onChange={selected => {
-                        choice.removeWorkspace = selected;
-                        setChecked(selected);
-                    }}
-                >
-                    {m.desktop_settings_chat_delete_worktree()}
-                </Checkbox>
-            </Show>
-        </Box>
+                if (choice.removeWorkspace) {
+                    refreshAfterChatWorkspaceRemoval(root, chat);
+                    const warning = (result.data as { warning?: string } | undefined)?.warning;
+                    if (warning) toast.warning({ message: warning, timeout: 0 });
+                }
+            },
+        },
+        { width: 440 }
     );
 }
 
 /**
- * Deletes a chat. One that never ran anything goes at once (no worktree was made for it); one with a conversation or threads asks first, since the conversation, the threads
- * below it (`threadCount`, at any depth) and the runs of their agents go with it (the tasks they made stay). When the chat works in a worktree Clowdy made and the daemon
- * says it can go (nothing uncommitted, no other chat in it, its work merged), the confirmation offers to remove the worktree and its branch too, off by default; the daemon
- * checks again and refuses the whole delete when that no longer holds.
+ * Deletes a chat. One that never ran anything and has no eligible Clowdy worktree to clean up goes at once; one with a conversation, threads, or the last active
+ * link to an eligible Clowdy worktree asks first. The modal adapts to the daemon's inspection: one combined ON toggle when safe, two OFF toggles with warning Alerts
+ * when obstacles exist, or a locked switch with a tooltip when blocked.
  */
-export function deleteChat(root: RootStore, chat: Chat, hasRuns: boolean, threadCount = 0): void {
+export function deleteChat(
+    root: RootStore,
+    chat: Chat,
+    hasRuns: boolean,
+    threadCount = 0,
+    project?: ProjectState
+): void {
     if (!hasRuns && threadCount === 0) {
-        void perform(root, { type: 'chat.delete', chatId: chat.id });
+        if (!isLastActiveChatInManagedWorktree(root, chat, project)) {
+            void perform(root, { type: 'chat.delete', chatId: chat.id });
+            return;
+        }
+
+        if (pendingUnusedDeletes.has(chat.id)) return;
+        pendingUnusedDeletes.add(chat.id);
+
+        void inspectChatWorkspaceRemoval(root, chat)
+            .then(initial => {
+                const offerModal = initial.inspection.kind === 'error' || Boolean(initial.inspection.answer.eligible);
+                if (!offerModal) {
+                    void perform(root, { type: 'chat.delete', chatId: chat.id });
+                    return;
+                }
+                openDeleteModal(root, chat, threadCount, project, initial);
+            })
+            .finally(() => {
+                pendingUnusedDeletes.delete(chat.id);
+            });
 
         return;
     }
 
-    const choice: DeleteChoice = { removeWorkspace: false };
-
-    openConfirmModal({
-        title: m.desktop_settings_chat_delete_title({ title: chat.title }),
-        message: <DeleteChatMessage root={root} chat={chat} text={deleteMessage(threadCount)} choice={choice} />,
-        confirmLabel: m.desktop_conversation_delete_chat(),
-        destructive: true,
-        onConfirm: async () => {
-            const result = await root.command({
-                type: 'chat.delete',
-                chatId: chat.id,
-                ...(choice.removeWorkspace && { removeWorkspace: true }),
-            });
-
-            // The dialog shows a thrown message as an error and stays open.
-            if (!result.ok) throw new Error(displayError(result.error));
-        },
-    });
+    openDeleteModal(root, chat, threadCount, project);
 }

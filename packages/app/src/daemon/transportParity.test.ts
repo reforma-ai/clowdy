@@ -155,8 +155,19 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
     },
     'chat.setModel': { type: 'chat.setModel', chatId: 'cht_1', model: 'sonnet' },
     'chat.compact': { type: 'chat.compact', chatId: 'cht_1' },
-    'chat.setArchived': { type: 'chat.setArchived', chatId: 'cht_1', archived: true },
-    'chat.delete': { type: 'chat.delete', chatId: 'cht_1', removeWorkspace: true },
+    'chat.setArchived': {
+        type: 'chat.setArchived',
+        chatId: 'cht_1',
+        archived: true,
+        removeWorkspace: true,
+        workspaceRemoval: { deleteBranch: true, deleteOrigin: true },
+    },
+    'chat.delete': {
+        type: 'chat.delete',
+        chatId: 'cht_1',
+        removeWorkspace: true,
+        workspaceRemoval: { discard: true, deleteBranch: true, deleteOrigin: true },
+    },
     'chat.send': { type: 'chat.send', chatId: 'cht_1', text: 'Hello' },
     'chat.removeQueued': { type: 'chat.removeQueued', chatId: 'cht_1', itemId: 'itm_1' },
     'chat.moveQueued': { type: 'chat.moveQueued', chatId: 'cht_1', itemId: 'itm_1', index: 0 },
@@ -383,6 +394,8 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     installHostedBrowser: t => t.installHostedBrowser(),
     getGitAutoSync: t => t.getGitAutoSync(),
     setGitAutoSync: t => t.setGitAutoSync(true),
+    getGitSmartMode: t => t.getGitSmartMode(),
+    setGitSmartMode: t => t.setGitSmartMode({ enabled: true, autoUpdateInterval: '1h' }),
     getPullRequestAttribution: t => t.getPullRequestAttribution(),
     setPullRequestAttribution: t => t.setPullRequestAttribution(true),
     getServerReleaseChannel: t => t.getServerReleaseChannel(),
@@ -398,6 +411,13 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
             spaceId: 'spc_1',
             spaceName: 'Space',
             folders: [{ id: 'f_1', name: 'App', git: null, path: '/tmp/app' }],
+        }),
+    resetSpaceFolder: t =>
+        t.resetSpaceFolder({
+            backendId: 'b_1',
+            spaceId: 'spc_1',
+            spaceName: 'Space',
+            folders: [{ id: 'f_1', name: 'App', git: null, previousPath: '/tmp/app' }],
         }),
     placeSpaceFolders: t =>
         t.placeSpaceFolders({

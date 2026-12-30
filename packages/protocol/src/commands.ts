@@ -693,6 +693,27 @@ const expectedProjectFolders = z
     .max(MAX_PROJECT_FOLDERS)
     .optional();
 
+/** What goes with the worktree of a chat that is deleted or archived with `removeWorkspace`. */
+export const chatWorkspaceRemovalOptionsSchema = z
+    .object({
+        /** Throw away what is not committed in the worktree, and submodules that are checked out. */
+        discard: z.boolean().optional(),
+        /** Delete the local branch too, merged or not. A base branch is refused. */
+        deleteBranch: z.boolean().optional(),
+        /** Delete the branch on `origin` as well. Counts only together with `deleteBranch`, and a failure of it is a `warning`. */
+        deleteOrigin: z.boolean().optional(),
+        /** Optional confirmation pinned to the inspected branch and commit tip, refusing stale branch deletion if new commits landed. */
+        expectedBranch: z
+            .object({
+                name: z.string().min(1).max(250),
+                commit: z.string().regex(/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/),
+            })
+            .strict()
+            .optional(),
+    })
+    .strict();
+export type ChatWorkspaceRemovalOptions = z.infer<typeof chatWorkspaceRemovalOptionsSchema>;
+
 export const commandSchema = z.discriminatedUnion('type', [
     /* Projects */
     /**
@@ -962,13 +983,31 @@ export const commandSchema = z.discriminatedUnion('type', [
      * It is not activity: the chat keeps its place in the order.
      */
     z.object({ ...base, type: z.literal('chat.compact'), chatId: z.string() }),
-    /** Hides the chat from the lists without deleting anything (refused while any of its runs is active), or brings it back. */
-    z.object({ ...base, type: z.literal('chat.setArchived'), chatId: z.string(), archived: z.boolean() }),
+    /**
+     * Hides the chat from the lists without deleting anything (refused while any of its runs is active), or brings it back. `removeWorkspace` also removes the chat's worktree,
+     * as `chat.delete` does, and is `invalid` when the chat is brought back. Answers `{ chat, warning? }`.
+     */
+    z.object({
+        ...base,
+        type: z.literal('chat.setArchived'),
+        chatId: z.string(),
+        archived: z.boolean(),
+        removeWorkspace: z.boolean().optional(),
+        workspaceRemoval: chatWorkspaceRemovalOptionsSchema.optional(),
+    }),
     /**
      * Removes the chat with its orchestrator's conversation and every run below it; the tasks stay. Refused while any of its runs is active. `removeWorkspace` also removes
      * the chat's worktree and its branch, which only a worktree that `GET /v1/chats/:id/workspace` calls `removable` allows (`conflict` otherwise, and nothing is deleted).
+     * With `workspaceRemoval` the caller chooses what goes instead, and only a `blockedReason`, changes without `discard` and a base branch refuse it. `workspaceRemoval`
+     * without `removeWorkspace` is `invalid`. Answers `{ chatId, warning? }`: the `warning` says that the branch on `origin` stayed.
      */
-    z.object({ ...base, type: z.literal('chat.delete'), chatId: z.string(), removeWorkspace: z.boolean().optional() }),
+    z.object({
+        ...base,
+        type: z.literal('chat.delete'),
+        chatId: z.string(),
+        removeWorkspace: z.boolean().optional(),
+        workspaceRemoval: chatWorkspaceRemovalOptionsSchema.optional(),
+    }),
     /**
      * `text` may be empty when `attachmentIds` (files uploaded to the chat's project, not sent yet) name at least one file. A chat at rest (no orchestrator yet,
      * a finished one, or one waiting for background work) gets the message at once, whatever `mode` says. A busy orchestrator gets it later: `mode` puts it in the

@@ -165,10 +165,10 @@ describe('settingsSearchIndex', () => {
             targetId: 'chat.default-agent',
         });
 
-        const unusedWorktrees = searchSettings('unused worktrees', allPages);
-        expect(unusedWorktrees[0]).toMatchObject({
-            id: 'chat.agents-list.unused',
-            targetId: 'chat.agents-list.unused',
+        const workProgress = searchSettings('show work progress', allPages);
+        expect(workProgress[0]).toMatchObject({
+            id: 'chat.agents-list.progress',
+            targetId: 'chat.agents-list.progress',
             pageId: 'chat',
         });
 

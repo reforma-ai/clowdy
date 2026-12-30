@@ -1,6 +1,6 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { BACKEND_WORKSPACE_LIVE_OPERATIONS, WORKSPACE_CONTRACT_REVISION } from '@clowdy/protocol';
+import { BACKEND_WORKSPACE_LIVE_OPERATIONS, MEMBER_PROFILE_REVISION } from '@clowdy/protocol';
 
 import { WorkerStore } from '../src/backend/worker/store';
 import { BackendDaemonTunnel } from '../src/backend/workspace/tunnel';
@@ -344,7 +344,7 @@ test('a device from before members could push asks for an update, and its owner 
             backendId: store.backendId,
             machineId: machine.id,
             operations: BACKEND_WORKSPACE_LIVE_OPERATIONS,
-            workspaceRevision: WORKSPACE_CONTRACT_REVISION - 1,
+            workspaceRevision: MEMBER_PROFILE_REVISION - 1,
         })
     );
     await waitFor(() => peer.data.ready, 'old device ready');

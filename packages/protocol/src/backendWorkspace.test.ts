@@ -24,6 +24,7 @@ import {
     negotiateBackendWorkspaceOperations,
     parseBackendWorkspaceBody,
     validateBackendWorkspaceJsonBody,
+    workspaceCommandRevision,
 } from './backendWorkspace';
 import { commandSchema } from './commands';
 import { supportsWorkspace, WORKSPACE_CONTRACT_REVISION } from './workspaceCapabilities';
@@ -660,10 +661,46 @@ describe('ordinary workspace command admission', () => {
             )
         ).toBeNull();
     });
+    test('asks revision 7 for the choices of a worktree removal and for a removal with an archive, and 2 for a plain one', () => {
+        const chat = { chatId: 'cht_1' };
+        const archive = { type: 'chat.setArchived', ...chat, archived: true };
+        const remove = { type: 'chat.delete', ...chat };
+
+        expect(WORKSPACE_CONTRACT_REVISION).toBe(7);
+        expect(workspaceCommandRevision(remove)).toBe(0);
+        expect(workspaceCommandRevision({ ...remove, removeWorkspace: true })).toBe(2);
+        expect(workspaceCommandRevision({ ...remove, removeWorkspace: true, workspaceRemoval: {} })).toBe(7);
+        expect(workspaceCommandRevision(archive)).toBe(0);
+        expect(workspaceCommandRevision({ ...archive, removeWorkspace: true })).toBe(7);
+        expect(workspaceCommandRevision({ ...archive, workspaceRemoval: { discard: true } })).toBe(7);
+        expect(
+            commandSchema.safeParse({
+                requestId: 'r',
+                ...remove,
+                removeWorkspace: true,
+                workspaceRemoval: { force: true },
+            }).success
+        ).toBe(false);
+    });
     test('admits chat.compact, chat.promote, chat.delete with removeWorkspace, and owner-only project.updateFolder', () => {
         for (const cmd of [
             { requestId: 'dr2-compact', type: 'chat.compact', chatId: 'cht_1' },
             { requestId: 'dr4-delete', type: 'chat.delete', chatId: 'cht_1', removeWorkspace: true },
+            {
+                requestId: 'dr7-delete',
+                type: 'chat.delete',
+                chatId: 'cht_1',
+                removeWorkspace: true,
+                workspaceRemoval: { discard: true, deleteBranch: true, deleteOrigin: true },
+            },
+            {
+                requestId: 'dr8-archive',
+                type: 'chat.setArchived',
+                chatId: 'cht_1',
+                archived: true,
+                removeWorkspace: true,
+                workspaceRemoval: { deleteBranch: false },
+            },
             { requestId: 'dr6-promote', type: 'chat.promote', chatId: 'cht_1' },
         ]) {
             expect(validateBackendWorkspaceJsonBody('workspace-command', JSON.stringify(cmd), false)).toEqual({
@@ -875,9 +912,21 @@ test('the remote Git operations of a place are open to members since revision 6,
         expect(classifyBackendWorkspaceHttpRoute('POST', target)?.ownerOnly).toBeUndefined();
         expect(memberRequestRevision('POST', target)).toBe(6);
     }
-    for (const target of ['/v1/git-auto-sync', '/v1/pull-request-attribution']) {
+    for (const target of ['/v1/git-auto-sync', '/v1/git-smart-mode', '/v1/pull-request-attribution']) {
         expect(memberRequestRevision('GET', target)).toBe(6);
         expect(classifyBackendWorkspaceHttpRoute('POST', target)?.ownerOnly).toBe(true);
+    }
+    for (const body of [
+        { enabled: false },
+        { autoUpdateInterval: '30m' },
+        { enabled: true, autoUpdateInterval: '1h', migrate: true },
+    ]) {
+        expect(JSON.parse(parseBackendWorkspaceBody('git-smart-mode-set', JSON.stringify(body)) ?? 'null')).toEqual(
+            body
+        );
+    }
+    for (const bad of [{}, { migrate: true }, { autoUpdateInterval: '5m' }, { enabled: true, extra: 1 }]) {
+        expect(parseBackendWorkspaceBody('git-smart-mode-set', JSON.stringify(bad))).toBeNull();
     }
     for (const [method, target] of [
         ['GET', `${P}/git/github-access?folderId=f1`],

@@ -15,18 +15,20 @@ import {
     listWorkspacesOfProject,
     updateWorkspace,
 } from '../db/workspaces';
-import { conflict, invalid } from '../errors';
+import { CommandError, conflict, invalid } from '../errors';
 import { isBelow } from '../fs/paths';
 import {
     baseOf,
     commitOf,
     countChanges,
+    defaultBranchOf,
     hasCheckedOutSubmodules,
     isMerged,
     isOnDisk,
     parseWorktrees,
     workingTreeRoot,
 } from '../git/state';
+import { resolveRef } from '../git/status';
 import { readWorktreeBase, resolveWorktreeBase } from '../git/worktreeBase';
 import { archiveStoppedChats, deleteChat, parentChain, requireChat, stoppedSubtree } from './chats';
 import { gitRead } from './git';
@@ -46,12 +48,21 @@ import {
 import { otherWorkspaceChatUse } from './worktreeOwnership';
 
 import type { Stats } from 'node:fs';
-import type { Chat, ChatWorkspaceRemoval, Project, ProjectFolder } from '@clowdy/protocol';
+import type {
+    Chat,
+    ChatWorkspaceRemoval,
+    ChatWorkspaceRemovalOptions,
+    GitPullRequest,
+    Project,
+    ProjectFolder,
+} from '@clowdy/protocol';
 import type { AttachmentsService } from '../attachments/service';
+import type { Services } from '../commands/context';
 import type { Config } from '../config';
 import type { WorkspaceRecord } from '../db/workspaces';
 import type { ListedWorktree } from '../git/state';
 import type { Store } from '../store';
+import type { Place } from './places';
 
 /** Removing a big tree (`node_modules`, build output) may take minutes; this only ends a removal that has hung. */
 const REMOVE_TIMEOUT_MS = 5 * 60_000;
@@ -60,7 +71,7 @@ const REMOVE_TIMEOUT_MS = 5 * 60_000;
 const BRANCH_TIMEOUT_MS = 60_000;
 
 /** The worktree may be removed, with what the removal needs to know. */
-interface Removable {
+interface Removable extends TreeState {
     removable: true;
     /** The row Clowdy keeps of the worktree; none for one no chat has worked in and the new-chat page never opened. */
     record?: WorkspaceRecord;
@@ -72,6 +83,9 @@ interface Removable {
     listedPath: string;
     /** Git lists it but its folder is gone from the disk: there are no files to delete, and git forgets that one record. */
     missing: boolean;
+    /** The commit the worktree is on, and whether it is there with no branch checked out. */
+    head: string;
+    detached: boolean;
     /** Something in the tree is changed and the person agreed to throw it away: `worktree remove` is given `--force`. */
     force: boolean;
     /** The branch that goes with the worktree, and the commit it is at; none when the branch stays, the worktree has none, or the repository no longer names it. */
@@ -126,35 +140,40 @@ function busyChat(store: Store, target: Pick<Target, 'record' | 'allowed'>): str
         chatsOfWorkspace(store.db, target.record.id)
             .filter(id => !target.allowed.has(id))
             .map(id => getChat(store.db, id))
-            .find(chat => chat && (chat.archivedAt === undefined || target.allowed.size > 0));
+            .find(chat => chat && chat.archivedAt === undefined);
 
     return other === undefined
         ? undefined
         : `The chat "${other.title}" works in this worktree${target.allowed.size > 0 ? ' too' : ''}`;
 }
 
+/** What is changed in a tree; a fact git did not give is absent. */
+interface TreeState {
+    changes?: number;
+    submodules?: boolean;
+}
+
 /**
- * What is in the tree that `git worktree remove` would refuse without `--force`, in the words that refuse it; nothing when the tree is clean. Anything uncommitted counts, a new
- * file included (`git status --porcelain --untracked-files=normal --ignore-submodules=none`, which does not report what `.gitignore` hides: build output and `.env` files go with
- * the tree, as `git worktree remove` takes them), and so does an initialised submodule (uninitialised ones are listed with a `-`). A status that fails or does not answer in time
- * counts as a change, and git not saying whether there are submodules is no answer either: the removal never takes a tree for clean on a guess.
+ * What is in the tree that `git worktree remove` would refuse without `--force`. Anything uncommitted counts, a new file included
+ * (`git status --porcelain --untracked-files=normal --ignore-submodules=none`, which does not report what `.gitignore` hides: build output and `.env` files go with
+ * the tree, as `git worktree remove` takes them), and so does an initialised submodule (uninitialised ones are listed with a `-`).
  */
-async function unsaved(path: string): Promise<string | undefined> {
-    const changes = await countChanges(path);
+async function readTree(path: string): Promise<TreeState> {
+    const [changes, submodules] = await Promise.all([countChanges(path), hasCheckedOutSubmodules(path)]);
 
-    if (changes === undefined) {
-        return "Couldn't tell what is changed in the worktree";
-    }
+    return { ...(changes !== undefined && { changes }), ...(submodules !== undefined && { submodules }) };
+}
 
-    if (changes > 0) {
-        return 'The worktree has changes that are not committed';
-    }
+const UNKNOWN_CHANGES = "Couldn't tell what is changed in the worktree";
 
-    const submodules = await hasCheckedOutSubmodules(path);
-
-    if (submodules === undefined) {
-        return "Couldn't tell whether the worktree has submodules";
-    }
+/**
+ * Why the tree is not clean, in the words that refuse it; nothing when it is. A status that fails or does not answer in time counts as a change, and git not saying whether there
+ * are submodules is no answer either: the removal never takes a tree for clean on a guess.
+ */
+function unsaved({ changes, submodules }: TreeState): string | undefined {
+    if (changes === undefined) return UNKNOWN_CHANGES;
+    if (changes > 0) return 'The worktree has changes that are not committed';
+    if (submodules === undefined) return "Couldn't tell whether the worktree has submodules";
 
     return submodules ? 'The worktree has submodules checked out' : undefined;
 }
@@ -165,7 +184,7 @@ async function unsaved(path: string): Promise<string | undefined> {
  * too, whose folder is gone) and it is not the folder's own checkout, another folder of the project, the repository's primary working tree (git never removes it) or locked, and no
  * other worktree or folder of the project is inside it (it would go with it, unasked); the branch that goes with it is not checked out in another worktree (`branch -D` would fail
  * after the tree was gone); and nothing in the tree is changed, a new file and an initialised submodule included, unless `discard` says it may be thrown away (`force` in the
- * answer). The branch that goes with it is the one `choices.branch` names when the repository still has it. The chat delete's own rules (Clowdy made it, its work is in the base)
+ * answer). The branch that goes with it is the one `choices.branch` names when the repository still has it. The chat delete's own rules (Clowdy made it, and without options its work is in the base)
  * are `checkRemoval`'s, on top of this.
  *
  * The reads are asynchronous and bounded, so a slow disk does not hold the daemon up; nothing is changed.
@@ -243,7 +262,8 @@ async function checkWorkspaceRemoval(store: Store, target: Target, choices: Choi
         return no(`The branch ${name} is checked out in another worktree`);
     }
 
-    const changed = missing ? undefined : await unsaved(path);
+    const tree: TreeState = missing ? { changes: 0, submodules: false } : await readTree(path);
+    const changed = unsaved(tree);
 
     if (changed !== undefined && !choices.discard) {
         return no(changed);
@@ -262,91 +282,372 @@ async function checkWorkspaceRemoval(store: Store, target: Target, choices: Choi
         path,
         listedPath: entry.path,
         missing,
+        head: entry.head,
+        detached: entry.branch === undefined,
+        ...tree,
         force: changed !== undefined,
         ...(name !== undefined && commit !== null && { branch: { name, commit } }),
     };
 }
 
+/** What the checks of a chat's worktree ask outside the database and git: the pull request of its branch, the terminals that run in it, and who asks. */
+export interface ChatRemovalServices {
+    actor?: ActorContext;
+    pullRequests?: Pick<Services['pullRequests'], 'read'>;
+    terminals?: Pick<Services['terminals'], 'list'>;
+}
+
+/** What goes with the worktree of a chat. Without it a removal is the careful one: nothing uncommitted, all of the work in the base, and the local branch goes too. */
+export type ChatRemovalOptions = Pick<
+    ChatWorkspaceRemovalOptions,
+    'discard' | 'deleteBranch' | 'deleteOrigin' | 'expectedBranch'
+>;
+
+/** How long the dialog waits for the forge to say what the pull request of the branch is. */
+const PULL_REQUEST_TIMEOUT_MS = 2500;
+
+/** `git cherry` compares the patches of both sides, which takes longer than a ref on a branch that is far behind. */
+const CHERRY_TIMEOUT_MS = 15_000;
+
+/** A chat's worktree that a removal is worth offering for, or why there is none. */
+type ChatTree =
+    | { refused: Refused; eligible: boolean }
+    | { refused?: undefined; record: WorkspaceRecord; folder: ProjectFolder; target: Target };
+
 /**
- * Whether the chat's worktree may be removed together with the chat, and what in it says no: the rules of `checkWorkspaceRemoval` with none of them waived (a worktree that is gone,
- * a change, a submodule are refusals), and on top of them:
- *
- * - the chat has a worktree and Clowdy made it (`managed`): one that was found is never removed by a delete;
- * - no other unarchived chat outside the chat and the threads below it works in it;
- * - what it has checked out and the row's branch are ancestors of the base it was made from, as that base was last fetched (`refs/heads/<base>`, then `refs/remotes/<base>`, no
- *   network): the work is merged, or there is none. A base that was merged on the remote and not fetched yet, or a squash merge, is not recognised.
+ * The worktree of the chat as the database knows it, with what refuses it whatever the options are. It is offered (`eligible`) only when Clowdy made it, for a chat or on its own,
+ * and no other active chat works in it: an archived chat neither holds a worktree nor goes with it.
  */
-async function checkRemoval(store: Store, chat: Chat): Promise<Verdict> {
+function chatTree(store: Store, chat: Chat, services: ChatRemovalServices): ChatTree {
     const record = chat.workspace && getWorkspace(store.db, chat.workspace.id);
+    const no = (reason: string, eligible = false): ChatTree => ({ refused: refused(reason, record), eligible });
 
-    if (!record) {
-        return refused('This chat has no worktree');
+    if (!record) return no('This chat has no worktree to remove');
+    if (!record.managed) return no('Clowdy did not make this worktree');
+
+    const allowed = new Set([chat.id, ...listChatDescendants(store.db, chat.id).map(entry => entry.chat.id)]);
+    const busy = busyChat(store, { record, allowed });
+    const visible = isWorkspaceVisible(store.db, record.id, services.actor);
+
+    // The title of another member's chat is not told.
+    if (!visible) return no('Another member owns or has chats in this worktree', busy === undefined);
+    if (busy !== undefined) return no(busy);
+
+    const folder = getProject(store.db, record.projectId)?.folders.find(candidate => candidate.id === record.folderId);
+
+    if (!folder) return no('The folder of this worktree is gone', true);
+    if (otherWorkspaceChatUse(store, record.path, record.id)) {
+        return no('Another space or folder has chats in this worktree', true);
     }
+    if (activeRunInWorktree(store, record.path)) return no('A run is still working in this worktree', true);
+    if (terminalInWorktree(services, record)) return no('A terminal is running in this worktree', true);
 
-    if (!record.managed) {
-        return refused('Clowdy did not make this worktree', record);
-    }
-
-    if (isStandaloneWorktree(record)) {
-        return refused('This worktree was created separately from the chat', record);
-    }
-
-    const project = getProject(store.db, record.projectId);
-    const folder = project?.folders.find(candidate => candidate.id === record.folderId)?.path;
-
-    if (folder === undefined) {
-        return refused('The folder of this worktree is gone', record);
-    }
-
-    const below = new Set([chat.id, ...listChatDescendants(store.db, chat.id).map(entry => entry.chat.id)]);
     const siblings = otherProjectFolders(store, record.projectId, record.folderId);
-    if (otherWorkspaceChatUse(store, record.path, record.id) || activeRunInWorktree(store, record.path)) {
-        return refused('Another workspace or run is using this worktree', record);
-    }
-    const verdict = await checkWorkspaceRemoval(
-        store,
-        { folder, siblings, path: record.path, record, allowed: below },
-        { allowMissing: false, discard: false, branch: () => record.branch }
-    );
 
-    if (!verdict.removable) {
+    return { record, folder, target: { folder: folder.path, siblings, path: record.path, record, allowed } };
+}
+
+/** A terminal with a foreground command running in the worktree, of the caller's or of the machine's owner. Idle shells do not block manual removal. */
+function terminalInWorktree({ terminals, actor }: ChatRemovalServices, record: WorkspaceRecord): boolean {
+    if (!terminals) return false;
+
+    return [...terminals.list(), ...(actor && !actor.owner ? terminals.list(undefined, actor) : [])].some(
+        terminal =>
+            terminal.state === 'running' &&
+            terminal.busy === true &&
+            (terminal.workspaceId === record.id ||
+                isBelow(placeOf(record.path), placeOf(terminal.cwd), { allowSelf: true }))
+    );
+}
+
+/** The branch for legacy careful removal: the one the worktree was made with, or the checked-out one if the recorded branch no longer exists. */
+async function branchOfTree(folder: string, record: WorkspaceRecord): Promise<NonNullable<Choices['branch']>> {
+    const renamed = record.branch !== undefined && (await commitOf(folder, `refs/heads/${record.branch}`)) === null;
+
+    return listed => (record.branch === undefined || renamed ? listed.branch : record.branch);
+}
+
+/** The branch for modal inspection and explicit options: the branch actually checked out in the worktree, falling back to the recorded branch only on a detached HEAD. */
+async function checkedOutBranchOfTree(
+    folder: string,
+    record: WorkspaceRecord
+): Promise<NonNullable<Choices['branch']>> {
+    const renamed = record.branch !== undefined && (await commitOf(folder, `refs/heads/${record.branch}`)) === null;
+
+    return listed => listed.branch ?? (renamed ? undefined : record.branch);
+}
+
+/** Whether the branch is one the repository or the worktree starts from: the recorded base, the folder's own, the configured one and the default. */
+async function isBaseBranch(folder: ProjectFolder, record: WorkspaceRecord, branch: string): Promise<boolean> {
+    const bases = [
+        record.base,
+        folder.settings?.baseBranch,
+        ...(await Promise.all([baseOf(folder), defaultBranchOf(folder.path)])),
+    ];
+
+    return bases.some(base => base === branch || base === `origin/${branch}`);
+}
+
+/** The pull request of the branch a worktree has checked out. Bounded, and nothing when the forge cannot be asked: a removal never waits for the network or fails with it. */
+async function pullRequestOf(
+    { pullRequests }: ChatRemovalServices,
+    place: Place,
+    branch: string
+): Promise<GitPullRequest | undefined> {
+    if (!pullRequests) return undefined;
+
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<undefined>(done => {
+        timer = setTimeout(() => done(undefined), PULL_REQUEST_TIMEOUT_MS);
+    });
+
+    try {
+        const info = await Promise.race([pullRequests.read(place), late]);
+        const found = info?.isRepository ? info.pullRequest : undefined;
+
+        return found?.head === branch ? found : undefined;
+    } catch {
+        return undefined;
+    } finally {
+        clearTimeout(timer);
+    }
+}
+
+/** Whether the work of `commit` is in `base`: it is an ancestor, the files are the same (a squash merge), or every change was picked there (a rebase). A git that does not say is a no. */
+async function isIntegrated(folder: string, commit: string, base: string): Promise<boolean> {
+    if (await isMerged(folder, commit, base)) return true;
+
+    // The person's configuration must not hide a difference.
+    const same = ['diff', '--quiet', '--no-ext-diff', '--no-textconv', '--ignore-submodules=none', base, commit];
+
+    if ((await gitRead(folder, same)).ok) return true;
+
+    const picked = await gitRead(folder, ['cherry', base, commit], { timeoutMs: CHERRY_TIMEOUT_MS });
+
+    return picked.ok && !picked.stdout.split('\n').some(line => line.startsWith('+ '));
+}
+
+/** What removing the worktree with its branch would take. */
+interface Assessment {
+    base?: string;
+    /** The worktree's commit and the branch, each on its own. */
+    headIntegrated: boolean;
+    tipIntegrated: boolean;
+    isBaseBranch: boolean;
+    stranded: boolean;
+    hasOriginBranch: boolean;
+    unpushed: boolean;
+    pullRequest?: GitPullRequest;
+    safe: boolean;
+}
+
+/**
+ * Compares the work of the worktree with its bases as last fetched: the one it was made from and the folder's own, each as `resolveRef` reads it (`origin/main` when the local
+ * `main` is behind). The commit the tree is on counts as well as the branch: an agent may have moved it to another branch or to a detached HEAD.
+ */
+async function assess(
+    services: ChatRemovalServices,
+    verdict: Removable,
+    record: WorkspaceRecord,
+    folder: ProjectFolder
+): Promise<Assessment> {
+    const cwd = folder.path;
+    const { branch, head, changes, submodules } = verdict;
+    const names = [...new Set([record.base, await baseOf(folder)])].filter(name => name !== undefined);
+    const [resolved, pullRequest, protectedBranch, origin] = await Promise.all([
+        Promise.all(names.map(name => resolveRef(cwd, name))),
+        branch && !verdict.missing
+            ? pullRequestOf(services, { folder, workspace: record, path: record.path }, branch.name)
+            : undefined,
+        branch ? isBaseBranch(folder, record, branch.name) : false,
+        branch ? commitOf(cwd, `refs/remotes/origin/${branch.name}`) : null,
+    ]);
+    const bases = resolved.filter(base => base !== undefined);
+    const integrated = async (commit: string): Promise<boolean> => {
+        for (const base of bases) {
+            if (await isIntegrated(cwd, commit, base.commit)) return true;
+        }
+
+        return (
+            pullRequest?.state === 'merged' &&
+            (pullRequest.headCommit === commit || (await isMerged(cwd, commit, pullRequest.headCommit)))
+        );
+    };
+    const headIntegrated = await integrated(head);
+    const tipIntegrated = !branch || (branch.commit === head ? headIntegrated : await integrated(branch.commit));
+    const open = pullRequest?.state === 'open' || pullRequest?.state === 'draft';
+    const base = bases[0]?.name ?? record.base;
+
+    return {
+        ...(base !== undefined && { base }),
+        headIntegrated,
+        tipIntegrated,
+        isBaseBranch: protectedBranch,
+        stranded: verdict.detached && !headIntegrated,
+        hasOriginBranch: Boolean(origin),
+        unpushed: Boolean(branch) && !tipIntegrated && !(origin && (await isMerged(cwd, branch!.commit, origin))),
+        ...(pullRequest && { pullRequest }),
+        safe: changes === 0 && submodules === false && headIntegrated && tipIntegrated && !open && !protectedBranch,
+    };
+}
+
+/** Why the careful removal does not take the worktree, in the words the person reads; nothing when all of its work is kept elsewhere. */
+function unsafe({ record, branch }: Removable, found: Assessment): string | undefined {
+    if (branch && found.isBaseBranch) return baseBranchKept(branch.name);
+    if (!found.headIntegrated || !found.tipIntegrated) {
+        if (found.base === undefined) return 'The worktree has no base branch to compare its work with';
+
+        return found.headIntegrated
+            ? `The branch ${branch?.name} has commits that are not in ${found.base}`
+            : `The worktree has commits that are not in ${found.base}`;
+    }
+    if (found.safe) return undefined;
+
+    return `The branch ${branch?.name ?? record?.branch} has an open pull request`;
+}
+
+const baseBranchKept = (branch: string): string => `${branch} is a base or default branch and cannot be deleted`;
+
+/**
+ * Whether the chat's worktree may be removed together with the chat, and what in it says no: `chatTree`, then the rules of `checkWorkspaceRemoval`, and on top of them:
+ *
+ * - with no options (a client that knows only `removeWorkspace`) nothing may be lost: a worktree that is gone, a change, a submodule, work that is not in the base (`assess`), an
+ *   open pull request and a base branch are refusals, and the branch goes too;
+ * - with options the person chose, knowing what goes: a change needs `discard`, the branch goes only with `deleteBranch`, merged or not, and a base branch never does.
+ */
+async function checkRemoval(
+    store: Store,
+    chat: Chat,
+    services: ChatRemovalServices,
+    options?: ChatRemovalOptions
+): Promise<Verdict> {
+    const tree = chatTree(store, chat, services);
+
+    if (tree.refused) return tree.refused;
+
+    const { record, folder, target } = tree;
+    if (options?.expectedBranch && !options.deleteBranch) {
+        throw invalid('Expected branch requires deleteBranch');
+    }
+
+    const branchChoice =
+        !options || options.deleteBranch
+            ? options
+                ? await checkedOutBranchOfTree(folder.path, record)
+                : await branchOfTree(folder.path, record)
+            : undefined;
+    const verdict = await checkWorkspaceRemoval(store, target, {
+        allowMissing: options !== undefined,
+        discard: options?.discard === true,
+        ...(branchChoice && { branch: branchChoice }),
+    });
+
+    if (!verdict.removable) return verdict;
+
+    if (options) {
+        if (verdict.branch && (await isBaseBranch(folder, record, verdict.branch.name))) {
+            return refused(baseBranchKept(verdict.branch.name), record);
+        }
+
+        if (options.deleteBranch && options.expectedBranch) {
+            if (
+                verdict.branch?.name !== options.expectedBranch.name ||
+                verdict.branch?.commit !== options.expectedBranch.commit
+            ) {
+                return refused('The branch changed since the dialog opened. Close and reopen the dialog', record);
+            }
+
+            return { ...verdict, expectedBranch: options.expectedBranch };
+        }
+
         return verdict;
     }
 
-    if (record.base === undefined) {
-        return refused('The worktree has no base branch to compare its work with', record);
-    }
+    const reason = unsafe(verdict, await assess(services, verdict, record, folder));
 
-    const base =
-        (await commitOf(folder, `refs/heads/${record.base}`)) ??
-        (await commitOf(folder, `refs/remotes/${record.base}`));
-
-    if (!base) {
-        return refused(`The base ${record.base} is not a branch of the repository`, record);
-    }
-
-    // The commit the tree is on counts as well as the branch it was made with: an agent may have moved the tree to another branch or to a detached HEAD, whose commits
-    // would be left with nothing to find them by.
-    if (!(await isMerged(record.path, 'HEAD', base))) {
-        return refused(`The worktree has commits that are not in ${record.base}`, record);
-    }
-
-    if (verdict.branch && !(await isMerged(folder, verdict.branch.commit, base))) {
-        return refused(`The branch ${verdict.branch.name} has commits that are not in ${record.base}`, record);
-    }
-
-    return verdict;
+    return reason === undefined ? verdict : refused(reason, record);
 }
 
-/** What `GET /v1/chats/:id/workspace` answers: whether the chat's worktree may go with the chat (`checkRemoval`), and the worktree's path and branch when the chat has one. */
-export async function workspaceRemoval(store: Store, chatId: string): Promise<ChatWorkspaceRemoval> {
-    const verdict = await checkRemoval(store, requireChat(store, chatId));
-    const record = verdict.record;
+/** What `GET /v1/chats/:id/workspace` answers: see `ChatWorkspaceRemoval`. Nothing is changed. */
+export async function workspaceRemoval(
+    store: Store,
+    chatId: string,
+    services: ChatRemovalServices = {}
+): Promise<ChatWorkspaceRemoval> {
+    const tree = chatTree(store, requireChat(store, chatId), services);
+    const blocked = async ({ reason, record }: Refused, offered: boolean): Promise<ChatWorkspaceRemoval> => {
+        if (!record) return { removable: false };
 
-    return {
-        removable: verdict.removable,
-        ...(record && { path: record.path, ...(record.branch !== undefined && { branch: record.branch }) }),
+        return {
+            removable: false,
+            path: record.path,
+            ...(record.branch !== undefined && { branch: record.branch }),
+            eligible: offered && (await isThereOrListed(store, record)),
+            blockedReason: reason,
+        };
     };
+
+    if (tree.refused) return blocked(tree.refused, tree.eligible);
+
+    const { record, folder, target } = tree;
+
+    try {
+        const verdict = await checkWorkspaceRemoval(store, target, {
+            allowMissing: true,
+            discard: true,
+            branch: await checkedOutBranchOfTree(folder.path, record),
+        });
+
+        if (!verdict.removable) return await blocked(verdict, true);
+
+        const { branch, missing, changes, submodules } = verdict;
+
+        if (changes === undefined || submodules === undefined) {
+            return await blocked(refused(unsaved(verdict) ?? UNKNOWN_CHANGES, record), true);
+        }
+
+        const found = await assess(services, verdict, record, folder);
+        const { pullRequest } = found;
+
+        return {
+            removable: found.safe && !missing,
+            path: record.path,
+            ...(branch && { branch: branch.name, branchCommit: branch.commit }),
+            eligible: true,
+            safe: found.safe,
+            changes,
+            submodules,
+            missing,
+            ...(found.base !== undefined && { base: found.base }),
+            branchIntegrated: found.headIntegrated && found.tipIntegrated,
+            isBaseBranch: found.isBaseBranch,
+            stranded: found.stranded,
+            hasOriginBranch: found.hasOriginBranch,
+            unpushed: found.unpushed,
+            ...(pullRequest && {
+                pullRequest: {
+                    number: pullRequest.number,
+                    title: pullRequest.title,
+                    url: pullRequest.url,
+                    state: pullRequest.state,
+                },
+            }),
+        };
+    } catch (error) {
+        if (!(error instanceof CommandError)) throw error;
+
+        return blocked(refused("Couldn't read the worktree from git", record), true);
+    }
+}
+
+/** Whether there is anything of the worktree to remove: its folder, or git's record of it. */
+async function isThereOrListed(store: Store, record: WorkspaceRecord): Promise<boolean> {
+    if (await isOnDisk(record.path)) return true;
+
+    const folder = getProject(store.db, record.projectId)?.folders.find(candidate => candidate.id === record.folderId);
+    const listed = folder && (await gitRead(folder.path, ['worktree', 'list', '--porcelain']));
+
+    return Boolean(listed?.ok && parseWorktrees(listed.stdout).some(entry => samePlace(entry.path, record.path)));
 }
 
 /**
@@ -439,15 +740,7 @@ async function failedRemoval(store: Store, verdict: Removable, reason: string, o
                     return;
                 }
 
-                updateWorkspace(store.db, record.id, { ready: false });
-
-                for (const chatId of chats) {
-                    const chat = getChat(store.db, chatId);
-
-                    if (chat) {
-                        store.emit(chat.projectId, { type: 'chat.upserted', chat });
-                    }
-                }
+                markGone(store, record.id);
             });
         }
 
@@ -589,22 +882,32 @@ async function removeWorktreeAndBranch(
     }
 }
 
+/** The branch on `origin` that is to go once the chat is deleted or archived, pinned before the local one went. */
+export interface RemovedChatWorkspace {
+    workspaceId: string;
+    origin?: { folder: ProjectFolder; branch: string; pin?: NativeWorktreeRemovalOrigin };
+}
+
 /**
- * Removes the chat's worktree and its branch, the first half of a delete that asks for it (`chat.delete` with `removeWorkspace`): the caller deletes the chat only when this
- * has returned. Refuses with a `conflict` that says why when any condition of `checkRemoval` fails now, and when the chat or a thread below it still works (the worktree
- * would be gone from under a delete that then fails). Nothing is forced: `git worktree remove` is run without `--force`, so git itself still says no to a tree that
- * changed since the check, and the branch is deleted with `branch -D` only after the check that it is contained in the base. The worktree goes first, the branch after it,
- * and a failure of the first leaves the second alone.
+ * Removes the chat's worktree and, as the options say, its branch: the first half of a delete or an archive that asks for it (`removeWorkspace`), and the caller goes on with the
+ * chat only when this has returned. Refuses with a `conflict` that says why when any condition of `checkRemoval` fails now, and when the chat or a thread below it still works (the
+ * worktree would be gone from under a delete that then fails). Only `discard` forces anything: without it `git worktree remove` is run without `--force`, so git itself still says
+ * no to a tree that changed since the check. The worktree goes first, the branch after it, and a failure of the first leaves the second alone.
+ *
+ * The chats that stay (archived ones, and the chat itself when it is archived) keep the row, marked not `ready` as soon as the tree is gone: they can be read, and one that is
+ * brought back makes its worktree again. Nothing is asked of the network here: `origin` in the answer is what is left to delete there.
  *
  * It runs on the same `exclusive` line as the turn's own `Prepare workspace` for the path, and a turn that starts while it runs waits there (`isBeingRemoved`): the stopped
- * check is made once more on the line, right before git is run, so a turn that came while the removal waited its turn refuses it. The path and affected chat IDs are then
- * reserved for the Git mutation so a turn or attachment cannot start in a worktree that is being deleted.
+ * check is made once more on the line, right before git is run, so a turn that came while the removal waited its turn refuses it. The path and the chats linked to it are then
+ * reserved for the Git mutation so a turn or attachment cannot start in a worktree that is being deleted, and an archived chat cannot be brought back into it.
  */
 export async function removeChatWorkspace(
     store: Store,
     config: Pick<Config, 'workspacesDir'>,
-    chatId: string
-): Promise<void> {
+    chatId: string,
+    services: ChatRemovalServices = {},
+    options?: ChatRemovalOptions
+): Promise<RemovedChatWorkspace> {
     const chat = requireChat(store, chatId);
 
     for (const each of stoppedSubtree(store, chat)) assertChatAvailable(store, each.id);
@@ -618,40 +921,69 @@ export async function removeChatWorkspace(
     markRemoving(store, record.id, true);
 
     try {
-        await exclusive(store, pathKey(record.path), undefined, async () => {
-            const verdict = await checkRemoval(store, requireChat(store, chatId));
+        return await exclusive(store, pathKey(record.path), undefined, async () => {
+            const verdict = await checkRemoval(store, requireChat(store, chatId), services, options);
 
             if (!verdict.removable) {
                 throw conflict(verdict.reason);
             }
 
+            const branch = verdict.branch?.name;
+            const origin =
+                options?.deleteOrigin && options.deleteBranch && branch !== undefined
+                    ? await originOf(store, record, branch)
+                    : undefined;
+
+            // What the reads of git above gave time to change.
             const stopped = stoppedSubtree(store, requireChat(store, chatId));
-            const allowed = new Set(stopped.map(each => each.id));
-            const busy = busyChat(store, { record, allowed });
-            if (busy !== undefined) throw conflict(busy);
-            if (otherWorkspaceChatUse(store, record.path, record.id)) {
-                throw conflict('Another space or folder has chats in this worktree');
-            }
+            const tree = chatTree(store, requireChat(store, chatId), services);
+            if (tree.refused) throw conflict(tree.refused.reason);
             if (
-                otherProjectFolders(store, record.projectId, record.folderId).some(
+                tree.target.siblings.some(
                     path => samePlace(path, record.path) || isBelow(placeOf(record.path), placeOf(path))
                 )
             ) {
                 throw conflict('The space folders changed. Try again');
             }
-            if (activeRunInWorktree(store, record.path)) {
-                throw conflict('A run is still working in this worktree');
-            }
-            store.assertIdleSessionsStopped({ chatIds: allowed, path: record.path });
-            const release = reserveRemoval(store, chat.projectId, record.path, allowed);
+            const linked = new Set([...stopped.map(each => each.id), ...chatsOfWorkspace(store.db, record.id)]);
+            store.assertIdleSessionsStopped({ chatIds: linked, path: record.path });
+            const release = reserveRemoval(store, chat.projectId, record.path, linked);
             try {
-                await removeWorktreeAndBranch(store, config, verdict);
+                await removeWorktreeAndBranch(store, config, verdict, () => store.tx(() => markGone(store, record.id)));
             } finally {
                 release();
             }
+
+            return { workspaceId: record.id, ...(origin && { origin }) };
         });
     } finally {
         markRemoving(store, record.id, false);
+    }
+}
+
+/** The branch's own on `origin`, as last fetched; nothing when `origin` has none. Without a `pin` it is there and cannot be deleted from here. */
+async function originOf(
+    store: Store,
+    record: WorkspaceRecord,
+    branch: string
+): Promise<RemovedChatWorkspace['origin']> {
+    const folder = getProject(store.db, record.projectId)?.folders.find(candidate => candidate.id === record.folderId);
+
+    if (!folder || (await commitOf(folder.path, `refs/remotes/origin/${branch}`)) === null) return undefined;
+
+    const pin = await worktreeRemovalOriginPin(folder.path, branch);
+
+    return { folder, branch, ...(pin && { pin }) };
+}
+
+/** The worktree of the row is gone from the disk: the chats that still point at it are told. */
+function markGone(store: Store, workspaceId: string): void {
+    updateWorkspace(store.db, workspaceId, { ready: false });
+
+    for (const id of chatsOfWorkspace(store.db, workspaceId)) {
+        const chat = getChat(store.db, id);
+
+        if (chat) store.emit(chat.projectId, { type: 'chat.upserted', chat });
     }
 }
 

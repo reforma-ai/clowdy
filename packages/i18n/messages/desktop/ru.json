@@ -2507,20 +2507,44 @@
         }
     ],
     "desktop_settings_git_fetched_time": "Fetch {when}",
-    "desktop_settings_chat_delete_consequences": "Это действие нельзя отменить. Задачи останутся в Space.",
     "desktop_settings_chat_delete_threads": [
         {
-            "declarations": ["input count", "input consequences", "local category = count: plural"],
+            "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "Также будет удалена {count} ветка. {consequences}",
-                "category=few": "Также будут удалены {count} ветки. {consequences}",
-                "category=many": "Также будут удалены {count} веток. {consequences}",
-                "category=*": "Также будут удалены {count} ветки. {consequences}"
+                "category=one": "Также будет удалена {count} ветка",
+                "category=few": "Также будут удалены {count} ветки",
+                "category=many": "Также будут удалены {count} веток",
+                "category=*": "Также будут удалены {count} ветки"
             }
         }
     ],
     "desktop_settings_chat_delete_worktree": "Также удалить Worktree и его ветку",
+    "desktop_settings_chat_delete_worktree_only": "Также удалить Worktree",
+    "desktop_settings_chat_delete_branch": "Также удалить ветку",
+    "desktop_settings_chat_checking_worktree": "Проверка Worktree…",
+    "desktop_settings_chat_worktree_check_failed": "Не удалось проверить Worktree",
+    "desktop_settings_chat_worktree_base_branch_locked": "{branch} — базовая или основная ветка, её нельзя удалить",
+    "desktop_settings_chat_worktree_open_pr_origin": "PR #{number} ещё открыт. Удаление ветки также удалит её с origin и закроет PR.",
+    "desktop_settings_chat_worktree_open_pr_local": "PR #{number} ещё открыт. Будет удалена только локальная ветка.",
+    "desktop_settings_chat_worktree_branch_unpushed": "В ветке {branch} есть неотправленные коммиты, которых нет в {base}",
+    "desktop_settings_chat_worktree_branch_unmerged_origin": "В ветке {branch} есть коммиты, которых нет в {base}. Она также будет удалена с origin.",
+    "desktop_settings_chat_worktree_branch_unmerged_base": "В ветке {branch} есть коммиты, которых нет в {base}",
+    "desktop_settings_chat_archive_title": "Архивировать «{title}»?",
+    "desktop_settings_chat_archive_action": "Архивировать чат",
+    "desktop_settings_chat_archive_consequences": "Его можно восстановить из архива в любой момент",
+    "desktop_settings_chat_archive_threads": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Также будет архивирован {count} тред. Его можно восстановить из архива в любой момент.",
+                "category=few": "Также будут архивированы {count} треда. Их можно восстановить из архива в любой момент.",
+                "category=*": "Также будут архивированы {count} тредов. Их можно восстановить из архива в любой момент."
+            }
+        }
+    ],
+    "desktop_settings_chat_archived_removed_worktree": "Чат архивирован, Worktree удалён",
     "desktop_settings_chat_delete_title": "Удалить «{title}»?",
     "desktop_settings_mcp_env_count": [
         {
@@ -2886,9 +2910,13 @@
     "desktop_settings_sleep_prevent_desc": "Не даёт компьютеру перейти в спящий режим, пока Clowdy запущен, даже если окно закрыто. Экран может выключаться.",
     "desktop_settings_attribution_save_failed": "Не удалось сохранить настройку атрибуции",
     "desktop_settings_auto_sync_save_failed": "Не удалось сохранить настройку синхронизации",
+    "desktop_settings_smart_mode_save_failed": "Не удалось сохранить настройку умного режима",
+    "desktop_settings_auto_update_save_failed": "Не удалось сохранить настройку фонового обновления",
     "desktop_settings_attribution_load_failed": "Не удалось загрузить настройку атрибуции. Выберите вариант ещё раз.",
     "desktop_settings_attribution_desc": "Указывать Clowdy в коммитах и PR",
-    "desktop_settings_worktree_default_checkout": "Рабочая копия по умолчанию",
+    "desktop_settings_worktree_default_checkout": "Ветка основного worktree",
+    "desktop_settings_worktree_start_checkout_description": "Текущая ветка в папке Space",
+    "desktop_settings_worktree_start_base_description": "Ветка репозитория по умолчанию, обычно main",
     "desktop_settings_worktree_start_save_failed": "Не удалось сохранить настройку запуска Worktree",
     "desktop_settings_find_previous_match": "Предыдущее совпадение",
     "desktop_settings_find_next_match": "Следующее совпадение",
@@ -3203,8 +3231,6 @@
     "desktop_shows_working_agent_counts_under_collapsed_chats": "Показывает число работающих агентов под свёрнутыми чатами",
     "desktop_conversation_working_summary_count": "{count} в работе",
     "desktop_conversation_expand_working_summary": "Развернуть {title} ({count} в работе)",
-    "desktop_show_unused_worktrees": "Показывать worktrees без чатов",
-    "desktop_shows_worktrees_without_chats_in_the_list": "Показывает в списке worktrees, где нет чатов",
     "desktop_show_work_progress": "Показывать ход работы",
     "desktop_shows_step_progress_on_chat_rows": "Показывает прогресс шагов на строках чатов",
     "desktop_last_used": "Последний выбор",
@@ -3941,7 +3967,15 @@
     "desktop_ssh_install_to_run_remotely": "Установите сервер Clowdy, чтобы запускать Spaces и агентов на этом устройстве",
     "desktop_git_sync_after_branch_actions": "Получать новые коммиты из origin и отправлять свои при создании коммитов, обновлении или слиянии веток",
     "desktop_git_smart_mode": "Умный режим",
-    "desktop_git_smart_mode_description": "Clowdy делает Fetch из origin перед предпросмотром веток и обновляет текущую ветку из целевой перед слиянием",
+    "desktop_git_smart_mode_description": "Загружает изменения из origin перед предпросмотром веток, обновляет вашу ветку из целевой перед слиянием и поддерживает чистые чекауты актуальными в фоне",
+    "desktop_git_auto_update": "Фоновое обновление",
+    "desktop_git_auto_update_description": "Обновлять чистые и неактивные чекауты из базовой ветки, когда нет конфликтов",
+    "desktop_git_auto_update_off": "Выкл",
+    "desktop_git_auto_update_15m": "Каждые 15 минут",
+    "desktop_git_auto_update_30m": "Каждые 30 минут",
+    "desktop_git_auto_update_1h": "Каждый час",
+    "desktop_git_auto_update_4h": "Каждые 4 часа",
+    "desktop_git_auto_update_24h": "Каждый день",
     "desktop_pairing_guide_os": "Операционная система",
     "desktop_pairing_guide_open_machines": "Откройте Clowdy на другом компьютере и перейдите в {navigation}",
     "desktop_pairing_guide_enable_remote_access": "Включите «{access}» в разделе «{device}»",

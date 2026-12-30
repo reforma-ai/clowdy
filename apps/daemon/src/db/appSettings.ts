@@ -7,8 +7,12 @@ import {
     branchPrefixOf,
     branchPrefixProblem,
     DEFAULT_ARCHIVE_RETENTION,
+    DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
     delegationProfiles,
     delegationSettingsSchema,
+    type GitAutoUpdateInterval,
+    type GitSmartModeSettings,
+    gitAutoUpdateIntervalSchema,
     mergeContext,
     mergeContextPolicy,
     mergeToolDeny,
@@ -137,6 +141,58 @@ export function writeGitAutoSync(db: Database, enabled: boolean, migrate = false
             : "INSERT INTO app_settings (key, value) VALUES ('gitAutoSync', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
     ).run(String(enabled));
     return readGitAutoSync(db);
+}
+
+/** Whether Smart mode is enabled by default (`true` until changed). */
+export function readGitSmartMode(db: Database): boolean {
+    const value = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'gitSmartMode'")
+        .get()?.value;
+    if (value === undefined) return true;
+    if (value !== 'true' && value !== 'false') throw invalid('Git smart mode setting could not be read');
+    return value === 'true';
+}
+
+export function writeGitSmartMode(db: Database, enabled: boolean, migrate = false): boolean {
+    db.query(
+        migrate
+            ? "INSERT INTO app_settings (key, value) VALUES ('gitSmartMode', ?) ON CONFLICT(key) DO NOTHING"
+            : "INSERT INTO app_settings (key, value) VALUES ('gitSmartMode', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(String(enabled));
+    return readGitSmartMode(db);
+}
+
+/** How often background auto-updates run (`DEFAULT_GIT_AUTO_UPDATE_INTERVAL` until changed). */
+export function readGitAutoUpdateInterval(db: Database): GitAutoUpdateInterval {
+    const value = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'gitAutoUpdateInterval'")
+        .get()?.value;
+    if (value === undefined) return DEFAULT_GIT_AUTO_UPDATE_INTERVAL;
+    const parsed = gitAutoUpdateIntervalSchema.safeParse(value);
+    if (!parsed.success) throw invalid('Git auto-update interval setting could not be read');
+    return parsed.data;
+}
+
+export function writeGitAutoUpdateInterval(
+    db: Database,
+    interval: GitAutoUpdateInterval,
+    migrate = false
+): GitAutoUpdateInterval {
+    const parsed = gitAutoUpdateIntervalSchema.safeParse(interval);
+    if (!parsed.success) throw invalid('Git auto-update interval is not valid');
+    db.query(
+        migrate
+            ? "INSERT INTO app_settings (key, value) VALUES ('gitAutoUpdateInterval', ?) ON CONFLICT(key) DO NOTHING"
+            : "INSERT INTO app_settings (key, value) VALUES ('gitAutoUpdateInterval', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(parsed.data);
+    return readGitAutoUpdateInterval(db);
+}
+
+export function readGitSmartModeSettings(db: Database): GitSmartModeSettings {
+    return {
+        enabled: readGitSmartMode(db),
+        autoUpdateInterval: readGitAutoUpdateInterval(db),
+    };
 }
 
 export function readWorktreeStart(db: Database): import('@clowdy/protocol').WorktreeStart {

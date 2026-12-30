@@ -89,8 +89,10 @@ const control = async <T extends HTMLElement>(tag: string, name: string) => {
 const press = (target: HTMLElement) => act(async () => target.click());
 async function choose(name: string, option: string) {
     await press(await control('button', name));
+    const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
     await press(
-        [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(item => item.textContent === option)!
+        (options.find(item => item.textContent === option) ??
+            options.find(item => item.textContent?.startsWith(option)))!
     );
 }
 
@@ -421,18 +423,31 @@ describe('the settings of a device', () => {
         'starts worktrees of the chosen device from the branch set in %s',
         async page => {
             await open(page);
-            await choose('Start from', 'Base branch');
+            await choose('Start from', 'Default branch');
             await vi.waitFor(async () => expect((await server.getRootSnapshot()).worktreeStart).toBe('base'));
             expect((await mac.getRootSnapshot()).worktreeStart).not.toBe('base');
             expect(root.worktreeStart).toBe('checkout');
         }
     );
 
-    it('sets the sync of the chosen device', async () => {
+    it('sets the sync, Smart mode, and background updates of the chosen device', async () => {
         await open('source-control');
         await press(await control('input', 'Sync after commit and merge'));
         await vi.waitFor(async () => expect(await server.getGitAutoSync()).toEqual({ enabled: false }));
         expect(await mac.getGitAutoSync()).toEqual({ enabled: true });
+
+        await choose('Background updates', 'Every 15 minutes');
+        await vi.waitFor(async () =>
+            expect(await server.getGitSmartMode()).toEqual({ enabled: true, autoUpdateInterval: '15m' })
+        );
+        expect(await mac.getGitSmartMode()).toEqual({ enabled: true, autoUpdateInterval: '1h' });
+
+        await press(await control('input', 'Smart mode'));
+        await vi.waitFor(async () =>
+            expect(await server.getGitSmartMode()).toEqual({ enabled: false, autoUpdateInterval: '15m' })
+        );
+        expect(named<HTMLButtonElement>(container, 'button', 'Background updates')?.disabled).toBe(true);
+        expect(await mac.getGitSmartMode()).toEqual({ enabled: true, autoUpdateInterval: '1h' });
     });
 
     it('sets the roles and limits of the chosen device', async () => {
@@ -467,7 +482,9 @@ describe('the settings of a device', () => {
         expect(here).not.toHaveBeenCalled();
 
         await act(async () => root.ui.showSettingsPage('source-control'));
-        expect(named(container, 'input', 'Smart mode')).not.toBeNull();
+        expect(named(container, 'input', 'Collapse diffs by default')).not.toBeNull();
         expect(named(container, 'input', 'Sync after commit and merge')).toBeNull();
+        expect(named(container, 'input', 'Smart mode')).toBeNull();
+        expect(named(container, 'button', 'Background updates')).toBeNull();
     });
 });

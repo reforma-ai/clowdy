@@ -61,12 +61,6 @@
     corner-shape: superellipse(var(--squircle-value));
     background: transparent;
     cursor: default;
-    transition: background-color var(--transition-duration-fast);
-}
-
-.readOnly:hover,
-.readOnly[aria-expanded='true'] {
-    background-color: var(--color-secondary-muted-light);
 }
 
 .readOnly:focus-visible {

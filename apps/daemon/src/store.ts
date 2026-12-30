@@ -7,6 +7,7 @@ import {
     getChatOwner,
     getRunOwner,
     getWorkflowRunOwner,
+    getWorkspaceOwner,
     isOwnerVisible,
     LOCAL_OWNER_ACTOR,
 } from './actor';
@@ -73,6 +74,10 @@ function resolveEventOwner(
         case 'artifact.added':
             return data.artifact.runId
                 ? { scoped: true, owner: explicitOwner ?? getRunOwner(db, data.artifact.runId) }
+                : { scoped: false };
+        case 'git.changed':
+            return data.workspaceId
+                ? { scoped: true, owner: explicitOwner ?? getWorkspaceOwner(db, data.workspaceId) }
                 : { scoped: false };
         case 'chatRead.upserted':
         case 'composerDraft.upserted':

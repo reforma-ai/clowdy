@@ -441,7 +441,7 @@ export function RemoteMenu({
                         const request = new AbortController();
                         mergeRequest.current = request;
                         void openBaseMerge(options, recommendation.branch, request.signal);
-                    } else if (view.action === 'resolve_conflicts') askAgentToResolveConflicts(ui);
+                    } else if (view.action === 'resolve_conflicts') askAgentToResolveConflicts(ui, facts.status.value);
                     else if (view.action === 'sync') sync();
                     else if (view.action) void remote.run(view.action);
                 }}

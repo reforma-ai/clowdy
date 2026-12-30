@@ -2442,18 +2442,41 @@
         }
     ],
     "desktop_settings_git_fetched_time": "Last fetched {when}",
-    "desktop_settings_chat_delete_consequences": "You can’t undo this. Tasks stay in the space.",
     "desktop_settings_chat_delete_threads": [
         {
-            "declarations": ["input count", "input consequences", "local category = count: plural"],
+            "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "This will also delete {count} thread. {consequences}",
-                "category=*": "This will also delete {count} threads. {consequences}"
+                "category=one": "This will also delete {count} thread",
+                "category=*": "This will also delete {count} threads"
             }
         }
     ],
     "desktop_settings_chat_delete_worktree": "Also remove the worktree and its branch",
+    "desktop_settings_chat_delete_worktree_only": "Also remove the worktree",
+    "desktop_settings_chat_delete_branch": "Also delete the branch",
+    "desktop_settings_chat_checking_worktree": "Checking worktree…",
+    "desktop_settings_chat_worktree_check_failed": "Couldn’t check the worktree",
+    "desktop_settings_chat_worktree_base_branch_locked": "{branch} is a base or default branch and cannot be deleted",
+    "desktop_settings_chat_worktree_open_pr_origin": "PR #{number} is still open. Deleting this branch will also remove it from origin and close the PR.",
+    "desktop_settings_chat_worktree_open_pr_local": "PR #{number} is still open. Only the local branch will be deleted.",
+    "desktop_settings_chat_worktree_branch_unpushed": "Branch {branch} has unpushed commits that are not in {base}",
+    "desktop_settings_chat_worktree_branch_unmerged_origin": "Branch {branch} has commits not in {base}. Deleting it will also remove it from origin.",
+    "desktop_settings_chat_worktree_branch_unmerged_base": "Branch {branch} has commits not in {base}",
+    "desktop_settings_chat_archive_title": "Archive “{title}”?",
+    "desktop_settings_chat_archive_action": "Archive chat",
+    "desktop_settings_chat_archive_consequences": "You can restore it from Archive anytime",
+    "desktop_settings_chat_archive_threads": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "This will also archive {count} thread. You can restore it from Archive anytime.",
+                "category=*": "This will also archive {count} threads. You can restore them from Archive anytime."
+            }
+        }
+    ],
+    "desktop_settings_chat_archived_removed_worktree": "Archived chat and removed worktree",
     "desktop_settings_chat_delete_title": "Delete “{title}”?",
     "desktop_settings_mcp_env_count": [
         {
@@ -2805,9 +2828,13 @@
     "desktop_settings_sleep_prevent_desc": "Prevent idle system sleep while Clowdy runs, even with its window closed. The display can still turn off.",
     "desktop_settings_attribution_save_failed": "Could not save attribution setting",
     "desktop_settings_auto_sync_save_failed": "Could not save sync setting",
+    "desktop_settings_smart_mode_save_failed": "Could not save Smart mode setting",
+    "desktop_settings_auto_update_save_failed": "Could not save background updates setting",
     "desktop_settings_attribution_load_failed": "Could not load the attribution setting; try choosing a preference again",
     "desktop_settings_attribution_desc": "Credit Clowdy on commits and PRs",
-    "desktop_settings_worktree_default_checkout": "Default checkout",
+    "desktop_settings_worktree_default_checkout": "Main worktree branch",
+    "desktop_settings_worktree_start_checkout_description": "Current branch in the space folder",
+    "desktop_settings_worktree_start_base_description": "Repository default branch, usually main",
     "desktop_settings_worktree_start_save_failed": "Could not save worktree start setting",
     "desktop_settings_find_previous_match": "Previous match",
     "desktop_settings_find_next_match": "Next match",
@@ -3118,8 +3145,6 @@
     "desktop_shows_working_agent_counts_under_collapsed_chats": "Shows working agent counts under collapsed chats",
     "desktop_conversation_working_summary_count": "{count} working",
     "desktop_conversation_expand_working_summary": "Expand {title} ({count} working)",
-    "desktop_show_unused_worktrees": "Show unused worktrees",
-    "desktop_shows_worktrees_without_chats_in_the_list": "Shows worktrees without chats in the list",
     "desktop_show_work_progress": "Show work progress",
     "desktop_shows_step_progress_on_chat_rows": "Shows step progress on chat rows",
     "desktop_last_used": "Last used",
@@ -3804,7 +3829,15 @@
     "desktop_ssh_install_to_run_remotely": "Install Clowdy server to run Spaces and agents on this device",
     "desktop_git_sync_after_branch_actions": "Bring in new commits from origin and push yours when committing, updating, or merging branches",
     "desktop_git_smart_mode": "Smart mode",
-    "desktop_git_smart_mode_description": "Fetch origin before branch previews and update your branch from the target before merging into it",
+    "desktop_git_smart_mode_description": "Fetch origin before branch previews, update your branch from the target before merging, and keep clean checkouts up to date in the background",
+    "desktop_git_auto_update": "Background updates",
+    "desktop_git_auto_update_description": "Update clean, idle checkouts from their base when there are no conflicts",
+    "desktop_git_auto_update_off": "Off",
+    "desktop_git_auto_update_15m": "Every 15 minutes",
+    "desktop_git_auto_update_30m": "Every 30 minutes",
+    "desktop_git_auto_update_1h": "Every hour",
+    "desktop_git_auto_update_4h": "Every 4 hours",
+    "desktop_git_auto_update_24h": "Every day",
     "desktop_pairing_guide_os": "Operating system",
     "desktop_pairing_guide_open_machines": "Open Clowdy on another computer and go to {navigation}",
     "desktop_pairing_guide_enable_remote_access": "Turn on {access} under {device}",

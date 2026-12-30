@@ -149,6 +149,36 @@ const locksLeft = async (path: string): Promise<string[]> => {
     return locksIn(path);
 };
 
+/** A `git` whose first `failures` fetches lose a race for a ref to another fetch; `fetches` says how many were started. */
+function racingGit(failures: number): { environment: WriteEnvironment; fetches: () => number } {
+    const root = tempDir('git-racing');
+    const bin = join(root, 'bin');
+    const log = join(root, 'fetches');
+
+    mkdirSync(bin);
+    writeFileSync(log, '');
+    writeFileSync(
+        join(bin, 'git'),
+        [
+            '#!/bin/sh',
+            'if [ "$1" = fetch ]; then',
+            `  echo x >> '${log}'`,
+            `  if [ "$(wc -l < '${log}')" -le ${failures} ]; then`,
+            `    echo "error: cannot lock ref 'refs/remotes/origin/main': is at 1 but expected 2" >&2`,
+            '    exit 1',
+            '  fi',
+            'fi',
+            `exec '${REAL_GIT}' "$@"`,
+        ].join('\n')
+    );
+    chmodSync(join(bin, 'git'), 0o755);
+
+    return {
+        environment: isolated({ PATH: `${bin}:${process.env.PATH}` }),
+        fetches: () => readFileSync(log, 'utf8').split('\n').filter(Boolean).length,
+    };
+}
+
 const json = async <T>(response: Response) => (await response.json()) as T;
 
 interface Failure {
@@ -220,6 +250,19 @@ describe('POST /v1/projects/:id/git/sync', () => {
         expect(git(path, 'rev-parse', 'refs/remotes/origin/main')).toBe(oldStandardRef);
     });
 
+    test.skipIf(!posix)('fetches once more when another fetch was in the way', async () => {
+        const { path, origin } = repository();
+        const racing = racingGit(1);
+        const sync = await open(path, racing.environment);
+        const other = neighbour(origin);
+        const theirs = commitFile(other, 'theirs.txt');
+        git(other, 'push', '-q');
+
+        expect((await sync()).at(-1)).toMatchObject({ result: { state: 'done', pulled: 1 } });
+        expect(git(path, 'rev-parse', 'HEAD')).toBe(theirs);
+        expect(racing.fetches()).toBe(2);
+    });
+
     describe('the default branch', () => {
         /** A repository on `topic`, made from `main`, with `main` moved on origin by somebody else. */
         function behind() {
@@ -276,19 +319,54 @@ describe('POST /v1/projects/:id/git/sync', () => {
             expect(git(path, 'branch', '--list', 'main')).toBe('');
         });
 
-        test('is left where it is while another checkout has it checked out', async () => {
-            const { path, old } = behind();
+        test('is fast-forwarded with its files in a clean checkout nothing works in', async () => {
+            const { path, theirs } = behind();
             const elsewhere = join(tempDir('git-remote'), 'main-checkout');
 
             git(path, 'worktree', 'add', '-q', elsewhere, 'main');
+            // The branch's own merge options do not turn the fast-forward into staged changes.
+            git(path, 'config', 'branch.main.mergeOptions', '--squash');
 
             const sync = await open(path);
 
             expect((await sync({ branch: 'topic' })).at(-1)).toMatchObject({ result: { state: 'done' } });
-            expect(git(path, 'rev-parse', 'refs/heads/main')).toBe(old);
-            expect(git(elsewhere, 'rev-parse', 'HEAD')).toBe(old);
+            expect(git(elsewhere, 'rev-parse', 'HEAD')).toBe(theirs);
+            expect(git(elsewhere, 'branch', '--show-current')).toBe('main');
+            expect(existsSync(join(elsewhere, 'theirs.txt'))).toBe(true);
             expect(left(elsewhere)).toEqual([]);
+            expect(git(path, 'for-each-ref', 'refs/clowdy/sync')).toBe('');
         });
+
+        test.each(['a changed file', 'an ignored file in the way', 'a merge under way'])(
+            'is left where it is while its checkout has %s',
+            async obstacle => {
+                const { path, old } = behind();
+                const elsewhere = join(tempDir('git-remote'), 'main-checkout');
+
+                git(path, 'worktree', 'add', '-q', elsewhere, 'main');
+
+                if (obstacle === 'a changed file') writeFileSync(join(elsewhere, 'README.md'), 'edited\n');
+
+                if (obstacle === 'an ignored file in the way') {
+                    writeFileSync(join(path, '.git', 'info', 'exclude'), 'theirs.txt\n');
+                    writeFileSync(join(elsewhere, 'theirs.txt'), 'mine\n');
+                }
+
+                if (obstacle === 'a merge under way') {
+                    const file = git(elsewhere, 'rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD');
+                    writeFileSync(file, `${git(path, 'rev-parse', 'topic')}\n`);
+                }
+
+                const before = left(elsewhere);
+                const sync = await open(path);
+
+                expect((await sync({ branch: 'topic' })).at(-1)).toMatchObject({ result: { state: 'done' } });
+                expect(git(elsewhere, 'rev-parse', 'HEAD')).toBe(old);
+                expect(left(elsewhere)).toEqual(before);
+                if (obstacle === 'an ignored file in the way')
+                    expect(readFileSync(join(elsewhere, 'theirs.txt'), 'utf8')).toBe('mine\n');
+            }
+        );
 
         test('is not touched by a sync of the branch itself beyond that branch', async () => {
             const { path, origin } = repository();
@@ -813,6 +891,33 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
     }
 
     describe('fetch', () => {
+        test.skipIf(!posix).each(['fetch', 'pull'] as const)(
+            'is tried once more when another fetch was in the way: %s',
+            async action => {
+                const racing = racingGit(1);
+                const h = await start(racing.environment);
+                const { path, origin } = repository();
+                const { result } = await open(path, h);
+                const other = neighbour(origin);
+                const theirs = commitFile(other, 'theirs.txt');
+                git(other, 'push', '-q');
+
+                expect(await result(action)).toMatchObject({ state: 'done', action });
+                expect(git(path, 'rev-parse', 'origin/main')).toBe(theirs);
+                expect(racing.fetches()).toBe(2);
+            }
+        );
+
+        test.skipIf(!posix)('is not tried a third time', async () => {
+            const racing = racingGit(5);
+            const h = await start(racing.environment);
+            const { path } = repository();
+            const { failure } = await open(path, h);
+
+            expect((await failure('fetch', 409)).message).toContain('cannot lock ref');
+            expect(racing.fetches()).toBe(2);
+        });
+
         test("brings in what origin has and moves nothing of the person's own, and says how far the branch is from its upstream", async () => {
             const h = await start();
             const { path, origin } = repository();
@@ -1172,13 +1277,31 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             expect(git(path, 'rev-parse', 'main')).toBe(before);
         });
 
-        test('leaves a checked-out base unchanged and reports it', async () => {
+        test('advances a base checked out in a clean checkout, and warns of nothing', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            git(path, 'switch', '-q', '-c', 'feature');
+            const checkout = join(tempDir('base-checkout'), 'main');
+            git(path, 'worktree', 'add', '-q', checkout, 'main');
+            const other = neighbour(origin);
+            const theirs = commitFile(other, 'base.txt');
+            git(other, 'push', '-q');
+            const { result } = await open(path, h);
+            const updated = await result('update', { syncBase: true });
+            expect(updated).toMatchObject({ state: 'done', pulled: 1 });
+            expect(updated).not.toHaveProperty('baseWarning');
+            expect(git(checkout, 'rev-parse', 'HEAD')).toBe(theirs);
+            expect(left(checkout)).toEqual([]);
+        });
+
+        test('leaves a checked-out base with changes as it is and reports it', async () => {
             const h = await start();
             const { path, origin } = repository();
             git(path, 'switch', '-q', '-c', 'feature');
             const checkout = join(tempDir('base-checkout'), 'main');
             git(path, 'worktree', 'add', '-q', checkout, 'main');
             const before = git(checkout, 'rev-parse', 'HEAD');
+            writeFileSync(join(checkout, 'draft.txt'), 'draft\n');
             const other = neighbour(origin);
             commitFile(other, 'base.txt');
             git(other, 'push', '-q');
@@ -1188,6 +1311,7 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
                 pulled: 1,
             });
             expect(git(checkout, 'rev-parse', 'HEAD')).toBe(before);
+            expect(left(checkout)).toEqual(['?? draft.txt']);
         });
 
         test('refuses a diverged base without moving either branch or pushing', async () => {

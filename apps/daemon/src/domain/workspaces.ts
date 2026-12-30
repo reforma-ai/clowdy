@@ -28,6 +28,9 @@ import {
 } from '../db/workspaces';
 import { conflict, errorMessage, invalid, notFound } from '../errors';
 import { isBelow } from '../fs/paths';
+import { tryFastForwardLocalBranch } from '../git/advanceBranch';
+import { prepareSshEnv } from '../git/cloneEngine';
+import { rememberFetch } from '../git/lastFetch';
 import { baseOf, parseWorktrees, workingTreeRoot } from '../git/state';
 import { disconnectedTransport } from '../github/gitTransport';
 import { newId } from '../ids';
@@ -35,6 +38,7 @@ import { inheritedEnv } from '../process/env';
 import { git, gitLine, gitOutput, gitRead } from './git';
 import { appendItem, updateItem } from './items';
 import { runLines } from './lines';
+import { mayAdvanceCheckout } from './places';
 import { runSetup } from './workspaceSetup';
 
 import type {
@@ -533,10 +537,10 @@ const baseRefs = (base: string): [ref: string, remote: boolean][] => [
 /** A base that is a commit's hash (the short one a detached HEAD gives). */
 const isHash = (text: string): boolean => /^(?:[0-9a-f]{7,40}|[0-9a-f]{64})$/i.test(text);
 
-/** What a base names: the commit, and whether it is a remote's branch (which a worktree fetches first). */
+/** What a base names: the commit, and whether it is a local branch, a remote's, or a commit by its hash (which has nothing to fetch). */
 interface ResolvedBase {
     commit: string;
-    remote: boolean;
+    kind: 'local' | 'remote' | 'commit';
 }
 
 /** Whether a new chat's worktree can start from `base` in the repository: a branch of it, or a hash of the commit the folder has checked out on a detached HEAD. */
@@ -556,13 +560,13 @@ async function resolveBase(folder: string, base: string): Promise<ResolvedBase |
         const commit = (
             await gitOutput(folder, ['rev-parse', '--verify', '--end-of-options', `${base}^{commit}`])
         )?.trim();
-        return commit?.toLowerCase() === base.toLowerCase() ? { commit, remote: false } : undefined;
+        return commit?.toLowerCase() === base.toLowerCase() ? { commit, kind: 'commit' } : undefined;
     }
     for (const [ref, remote] of baseRefs(base)) {
         const found = (await gitOutput(folder, ['show-ref', '--verify', '--hash', ref]))?.trim();
 
         if (found) {
-            return { commit: found, remote };
+            return { commit: found, kind: remote ? 'remote' : 'local' };
         }
     }
 
@@ -570,7 +574,7 @@ async function resolveBase(folder: string, base: string): Promise<ResolvedBase |
         ? (await gitOutput(folder, ['rev-parse', '--verify', '--quiet', `${base}^{commit}`]))?.trim()
         : undefined;
 
-    return commit ? { commit, remote: false } : undefined;
+    return commit ? { commit, kind: 'commit' } : undefined;
 }
 
 /** The remote a remote-tracking base belongs to, and the branch on it: `origin/feature/x` is `origin` and `feature/x` (a remote's name may hold a slash, so the longest one that starts it wins). */
@@ -610,12 +614,48 @@ async function startAtCheckout(store: Store, root: string, cwd: string) {
     return { base: head.detached ? head.commit : head.branch, commit: head.commit };
 }
 
+/**
+ * The base of a standalone worktree that starts from no checkout in particular, and its commit, fetched as a chat's is (`baseCommit`). It waits for the network and for the line of the
+ * base's checkout, so it is called with no lock of the repository held.
+ */
+async function freshStart(
+    store: Store,
+    root: string,
+    folder: ProjectFolder,
+    network: GitNetwork | undefined,
+    owner: ChatOwner | undefined
+) {
+    const base = defaultWorktreeBase(store, await readRepository(folder));
+
+    if (!base) return undefined;
+
+    try {
+        const commit = await baseCommit(root, base, {
+            log: () => undefined,
+            store,
+            owner,
+            ...(network && { network }),
+        });
+
+        return { base, commit };
+    } catch (error) {
+        throw error instanceof WorkspaceError ? conflict(error.message) : error;
+    }
+}
+
 /** Checks out and applies the folder's setup before returning a new standalone worktree. */
 export async function createStandaloneWorktree(
     store: Store,
     config: Pick<Config, 'workspacesDir' | 'timings'>,
     project: Project,
-    request: { folderId: string; branchName: string; branchPrefix?: string; sourcePath?: string },
+    request: {
+        folderId: string;
+        branchName: string;
+        branchPrefix?: string;
+        /** The checkout the worktree starts from, exactly as it is. Without it the worktree starts from the default base, fetched first. */
+        sourcePath?: string;
+        network?: GitNetwork;
+    },
     owner?: ChatOwner
 ): Promise<CreatedWorktree> {
     const problem = branchPrefixProblem(request.branchPrefix) ?? branchNameProblem(request.branchName);
@@ -638,13 +678,17 @@ export async function createStandaloneWorktree(
     const log = () => undefined;
 
     return exclusive(store, pathKey(path), undefined, async () => {
+        const fresh =
+            request.sourcePath === undefined
+                ? await freshStart(store, root, folder, request.network, owner)
+                : undefined;
         const gitWarning = await exclusive(store, `repository:${pathKey(root)}`, undefined, async () => {
-            const checkout =
-                request.sourcePath === undefined ? undefined : await startAtCheckout(store, root, request.sourcePath);
-            const base = checkout?.base ?? defaultWorktreeBase(store, await readRepository(folder));
-            const start = checkout ?? (base && (await resolveBase(root, base)));
+            const start =
+                request.sourcePath === undefined ? fresh : await startAtCheckout(store, root, request.sourcePath);
 
-            if (!base || !start) throw invalid('The repository has no commit to start a worktree from');
+            // The fetch may have taken minutes: the base has to be there still.
+            if (!start || !(await resolveBase(root, start.base)))
+                throw invalid('The repository has no commit to start a worktree from');
             if (await isThere(path)) throw conflict(`${path} already exists`);
 
             assertWorkspaceAvailable(store, path);
@@ -681,7 +725,7 @@ export async function createStandaloneWorktree(
                     projectId: project.id,
                     folderId: folder.id,
                     ...layout,
-                    base,
+                    base: start.base,
                     managed: true,
                     ready: false,
                     createdAt: Date.now(),
@@ -1481,15 +1525,31 @@ async function runGit(
     }
 }
 
-/** `git fetch -- <remote> <branch>` through the step's transport; a GitHub access that is missing is a failed fetch with its reason, as git's own would be. */
+/** What the commit of a base is read with. */
+interface BaseStep extends Step {
+    /** Where the locks are kept: a local base that is behind its remote is fast-forwarded only with it. */
+    store?: Store;
+    /** Whose worktree is made, which says what other checkouts may be moved; nobody for the machine's owner. */
+    owner?: ChatOwner;
+}
+
+/**
+ * `git fetch -- <remote> <branch>` through the step's transport; a GitHub access that is missing is a failed fetch with its reason, as git's own would be. Nothing asks for a password, a
+ * passphrase or a host key: a remote that needs one fails at once. The person's own `core.sshCommand` is used as it is.
+ */
 async function fetchBase(folder: string, target: { remote: string; branch: string }, step: Step): Promise<GitRun> {
     try {
+        const base = inheritedEnv();
+        const env = (await gitLine(folder, ['config', '--get', 'core.sshCommand']))
+            ? { ...base, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', LANGUAGE: 'C' }
+            : await prepareSshEnv(base);
+
         return await (step.network ?? disconnectedTransport()).run(
             { cwd: folder, remote: target.remote },
             'read',
-            { ...inheritedEnv(), GIT_TERMINAL_PROMPT: '0' },
-            (config, env, remote) =>
-                runGit(folder, [...config, 'fetch', '--', remote, target.branch], step, FETCH_TIMEOUT_MS, env)
+            env,
+            (config, scoped, remote) =>
+                runGit(folder, [...config, 'fetch', '--', remote, target.branch], step, FETCH_TIMEOUT_MS, scoped)
         );
     } catch (error) {
         if (error instanceof WorkspaceError || !(error instanceof Error)) throw error;
@@ -1527,7 +1587,7 @@ async function listWorktrees(folder: string): Promise<ListedWorktree[]> {
 }
 
 /** What `ensureWorktree` is asked to make sure of. */
-export interface EnsureWorktreeOptions extends Step {
+export interface EnsureWorktreeOptions extends BaseStep {
     /** The folder of the project the worktree is a checkout of: the repository's own checkout, or any worktree of it. */
     folder: string;
     path: string;
@@ -1552,7 +1612,7 @@ export interface EnsureWorktreeOptions extends Step {
  * - a branch that another worktree has checked out is a refusal, not a takeover.
  *
  * Only a path that is not there is made, and only for a worktree Clowdy made: from the branch when the repository has it (as it is, with the work it holds), else
- * a new branch from the base, fetched first when the base is a remote's (a failed fetch is a log line when the ref was fetched before, a failure when not). The
+ * a new branch from the base, fetched first (`baseCommit`; a failed fetch is a log line when there is a commit to use, a failure when not). The
  * record git keeps of a worktree of this path that was deleted by hand is forgotten first (`git worktree remove` of the missing path, which touches nothing else
  * and refuses a locked one), since git will not check the branch out while it thinks another worktree has it. Failures are `WorkspaceError`s.
  */
@@ -1637,34 +1697,120 @@ export async function ensureWorktree(options: EnsureWorktreeOptions): Promise<'t
     });
 }
 
+/** Two fetches of one branch at the same moment: git refuses the second its lock on the ref, or finds the ref moved by the first. */
+export const REF_RACE = /cannot lock ref|incorrect old value/i;
+
+/** `fetchBase`, tried once more when another fetch of the same branch was in the way (chats started together), and remembered as the repository's last fetch. */
+async function fetchFresh(folder: string, target: { remote: string; branch: string }, step: Step): Promise<GitRun> {
+    let fetched = await fetchBase(folder, target, step);
+
+    if (!fetched.ok && !fetched.aborted && REF_RACE.test(fetched.reason)) {
+        fetched = await fetchBase(folder, target, step);
+    }
+
+    if (fetched.aborted) {
+        throw new WorkspaceError(STOPPED_TOOL);
+    }
+
+    if (fetched.ok) await rememberFetch(folder);
+
+    return fetched;
+}
+
+async function remotesOf(folder: string): Promise<string[]> {
+    return (
+        (await gitOutput(folder, ['remote']))
+            ?.split('\n')
+            .map(name => name.trim())
+            .filter(Boolean) ?? []
+    );
+}
+
 /**
- * The commit a new branch starts at: the base's, fetched first when it is a remote's. A fetch that fails is a line of the log when the ref was fetched before
- * (the last one is used), and a failure when there is none to use.
+ * The branch on a remote that a local one is a copy of: its upstream when that is the branch of its own name, else the one of its name on `origin`. An upstream of another name is only
+ * where the branch came from (`git switch -c feat origin/main`), and moving `feat` to `main` is not bringing it up to date. Nothing in a repository with neither.
  */
-async function baseCommit(folder: string, base: string | undefined, step: Step): Promise<string> {
+async function remoteOfLocal(folder: string, branch: string): Promise<{ remote: string; branch: string } | undefined> {
+    const [remotes, remote, merge] = await Promise.all([
+        remotesOf(folder),
+        gitLine(folder, ['config', '--get', `branch.${branch}.remote`]),
+        gitLine(folder, ['config', '--get', `branch.${branch}.merge`]),
+    ]);
+
+    if (remote && remotes.includes(remote) && merge === `refs/heads/${branch}`) return { remote, branch };
+
+    return remotes.includes('origin') ? { remote: 'origin', branch } : undefined;
+}
+
+/**
+ * The commit a local base gives a new branch: the remote's when the local branch is strictly behind it, else its own, so commits that were never pushed are always there. A local
+ * branch that is behind is brought up as well when nothing stands in the way (`tryFastForwardLocalBranch`). A fetch that fails is a line of the log.
+ */
+async function localBaseCommit(folder: string, base: string, before: string, step: BaseStep): Promise<string> {
+    const target = await remoteOfLocal(folder, base);
+
+    if (!target) return before;
+
+    const name = `${target.remote}/${target.branch}`;
+
+    step.log(`Fetching ${name}`);
+
+    if (!(await fetchFresh(folder, target, step)).ok) {
+        step.log(`Could not fetch ${name}, using the local ${base}`);
+
+        return before;
+    }
+
+    // The branch may have moved while the fetch ran.
+    const [local = before, remote] = await Promise.all(
+        [`refs/heads/${base}`, `refs/remotes/${name}`].map(ref =>
+            gitLine(folder, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`])
+        )
+    );
+
+    if (!remote || remote === local || !(await gitRead(folder, ['merge-base', '--is-ancestor', local, remote])).ok) {
+        return local;
+    }
+
+    const { store, owner } = step;
+
+    if (store) {
+        const { status } = await tryFastForwardLocalBranch({
+            store,
+            cwd: folder,
+            branch: base,
+            commit: remote,
+            ...(step.signal && { signal: step.signal }),
+            mayUse: path => mayAdvanceCheckout(store, folder, path, owner),
+        });
+
+        if (status === 'advanced') step.log(`Updated the local ${base} to ${name}`);
+    }
+
+    return remote;
+}
+
+/**
+ * The commit a new branch starts at: the base's, fetched first (`localBaseCommit` for a local branch). For a remote's branch a fetch that fails is a line of the log when the ref was
+ * fetched before (the last one is used), and a failure when there is none to use. No lock of the repository may be held: a local base may be fast-forwarded, which takes them.
+ */
+async function baseCommit(folder: string, base: string | undefined, step: BaseStep): Promise<string> {
     if (!base) {
         throw new WorkspaceError('The branch is gone and there is no base to make it again from');
     }
 
     const before = await resolveBase(folder, base);
 
+    if (before?.kind === 'local') return localBaseCommit(folder, base, before.commit, step);
+
     // A remote's branch: the one the repository has as such, or one it has none of yet (the ref was pruned, or the chat was made before the first fetch).
-    if (before === undefined || before.remote) {
-        const remotes =
-            (await gitOutput(folder, ['remote']))
-                ?.split('\n')
-                .map(name => name.trim())
-                .filter(Boolean) ?? [];
-        const target = remoteOf(base, remotes);
+    if (before === undefined || before.kind === 'remote') {
+        const target = remoteOf(base, await remotesOf(folder));
 
         if (target) {
             step.log(`Fetching ${base}`);
 
-            const fetched = await fetchBase(folder, target, step);
-
-            if (fetched.aborted) {
-                throw new WorkspaceError(STOPPED_TOOL);
-            }
+            const fetched = await fetchFresh(folder, target, step);
 
             if (!fetched.ok) {
                 if (!before) {
@@ -1914,6 +2060,8 @@ export async function prepareWorkspace(store: Store, workspaceId: string, option
                 log: line => item.log(line),
                 signal: options.signal,
                 serialize,
+                store,
+                owner: getWorkspaceOwner(store.db, record.id),
                 ...(options.network && { network: options.network }),
             });
 

@@ -30,6 +30,7 @@ import { forgeWords } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
 import { gitAutoSyncOf } from './gitAutoSync';
 import { type GitPlaceKey, gitFactsOf, type PlaceFacts, placeRef } from './gitFacts';
+import { gitSmartModeOf } from './gitSmartMode';
 import { type RemoteActions, remoteActionsOf } from './RemoteActions';
 import { enqueueRepoAction } from './repoQueue';
 import { sourceControlPreferences } from './sourceControlPreferences';
@@ -315,8 +316,12 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
     const [pickerOpen, setPickerOpen] = useState(false);
 
     const autoSync = gitAutoSyncOf(transport).enabled === true;
-    const smartMode = sourceControlPreferences.smartMode;
+    const smartModeStore = gitSmartModeOf(transport);
+    const smartModeSettled =
+        smartModeStore.enabled !== undefined || smartModeStore.unsupported || smartModeStore.error !== undefined;
+    const smartMode = smartModeStore.unsupported ? sourceControlPreferences.smartMode : smartModeStore.enabled === true;
     const includeOrigin = direction === 'from' && hasOrigin;
+    const waitingForSmartMode = includeOrigin && !smartModeSettled;
     const fetchOrigin = includeOrigin && smartMode;
     const choices = useMemo(() => {
         const candidates = choicesOf(listing, current, includeOrigin && !fetchFailed, mainBranch);
@@ -421,7 +426,7 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
     );
 
     useEffect(() => {
-        if (initialResult) return;
+        if (initialResult || waitingForSmartMode) return;
         let active = true;
 
         const apply = (branches: GitBranches, originAvailable: boolean, fresh: boolean) => {
@@ -495,6 +500,7 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
         };
     }, [
         includeOrigin,
+        waitingForSmartMode,
         fetchOrigin,
         placeKey,
         remote,

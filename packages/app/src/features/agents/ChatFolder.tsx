@@ -77,6 +77,7 @@ export function ChatFolder({
         <PlaceTooltip
             path={path}
             worktree={!!workspace}
+            name={worktreeName}
             note={note}
             detached={git?.detached}
             branch={worktreeName ? branch : undefined}

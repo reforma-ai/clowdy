@@ -425,22 +425,30 @@ describe('Settings', () => {
         expect(await store.transport.getGitAutoSync()).toEqual({ enabled: false });
     });
 
-    it('enables Smart mode by default and remembers when it is turned off', async () => {
+    it('enables Smart mode by default, configures Background updates, and disables the frequency when Smart mode is off', async () => {
         store.ui.openSettings('source-control');
         await draw();
 
         const toggle = named<HTMLInputElement>(container, 'input', 'Smart mode')!;
+        const interval = () => named<HTMLButtonElement>(container, 'button', 'Background updates');
 
-        expect(new SourceControlPreferences().smartMode).toBe(true);
         expect(toggle.checked).toBe(true);
+        await vi.waitFor(() => expect(interval()?.textContent).toBe('Every hour'));
+        expect(interval()?.disabled).toBe(false);
 
-        try {
-            await press(toggle);
-            expect(toggle.checked).toBe(false);
-            expect(new SourceControlPreferences(window.localStorage).smartMode).toBe(false);
-        } finally {
-            act(() => sourceControlPreferences.setSmartMode(true));
-        }
+        await press(interval());
+        const choice = [...document.body.querySelectorAll('[role="listbox"] [role="option"]')].find(
+            option => option.textContent === 'Every 30 minutes'
+        );
+        expect(choice).toBeDefined();
+        await press(choice);
+        await vi.waitFor(() => expect(interval()?.textContent).toBe('Every 30 minutes'));
+        expect(await store.transport.getGitSmartMode()).toEqual({ enabled: true, autoUpdateInterval: '30m' });
+
+        await press(toggle);
+        expect(toggle.checked).toBe(false);
+        expect(interval()?.disabled).toBe(true);
+        expect(await store.transport.getGitSmartMode()).toEqual({ enabled: false, autoUpdateInterval: '30m' });
     });
 
     it('offers the sleep mode in Devices and saves each choice', async () => {

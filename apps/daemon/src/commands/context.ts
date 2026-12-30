@@ -146,6 +146,8 @@ export interface Services {
     gitLabHosts: GitLabHosts;
     /** The commit message an agent the person chose writes for the files they ticked. */
     commitMessages: CommitMessages;
+    /** Notifies background auto-update maintenance when Smart mode or its interval changes. */
+    onGitSmartModeChanged?: () => void;
 }
 
 export type CommandOf<T extends CommandType> = Extract<Command, { type: T }>;
@@ -163,7 +165,7 @@ export type AsyncCommandType =
  * Commands with both a `Handlers` and an `AsyncHandlers` entry. `waitsWhen` (`commands/index.ts`) identifies the forms
  * that require the async entry even for a direct call. Network deletes use it to wait for retained sessions.
  */
-export type SometimesAsyncCommandType = 'chat.create' | 'chat.delete';
+export type SometimesAsyncCommandType = 'chat.create' | 'chat.setArchived' | 'chat.delete';
 
 /**
  * One handler per command type, run inside the transaction that also stores the command's result. Handlers are

@@ -2435,18 +2435,41 @@
         }
     ],
     "desktop_settings_git_fetched_time": "Fetch {when}",
-    "desktop_settings_chat_delete_consequences": "Esta acción no se puede deshacer. Las tareas se conservan en Space.",
     "desktop_settings_chat_delete_threads": [
         {
-            "declarations": ["input count", "input consequences", "local category = count: plural"],
+            "declarations": ["input count", "local category = count: plural"],
             "selectors": ["category"],
             "match": {
-                "category=one": "También se eliminará {count} hilo. {consequences}",
-                "category=*": "También se eliminarán {count} hilos. {consequences}"
+                "category=one": "También se eliminará {count} hilo",
+                "category=*": "También se eliminarán {count} hilos"
             }
         }
     ],
     "desktop_settings_chat_delete_worktree": "Quitar también el Worktree y su rama",
+    "desktop_settings_chat_delete_worktree_only": "Quitar también el Worktree",
+    "desktop_settings_chat_delete_branch": "Eliminar también la rama",
+    "desktop_settings_chat_checking_worktree": "Comprobando Worktree…",
+    "desktop_settings_chat_worktree_check_failed": "No se pudo comprobar el Worktree",
+    "desktop_settings_chat_worktree_base_branch_locked": "{branch} es una rama base o predeterminada y no se puede eliminar",
+    "desktop_settings_chat_worktree_open_pr_origin": "PR #{number} sigue abierto. Eliminar esta rama también la quitará de origin y cerrará el PR.",
+    "desktop_settings_chat_worktree_open_pr_local": "PR #{number} sigue abierto. Solo se eliminará la rama local.",
+    "desktop_settings_chat_worktree_branch_unpushed": "La rama {branch} tiene commits sin subir que no están en {base}",
+    "desktop_settings_chat_worktree_branch_unmerged_origin": "La rama {branch} tiene commits que no están en {base}. También se eliminará de origin.",
+    "desktop_settings_chat_worktree_branch_unmerged_base": "La rama {branch} tiene commits que no están en {base}",
+    "desktop_settings_chat_archive_title": "¿Archivar «{title}»?",
+    "desktop_settings_chat_archive_action": "Archivar chat",
+    "desktop_settings_chat_archive_consequences": "Puedes restaurarlo desde el Archivo en cualquier momento",
+    "desktop_settings_chat_archive_threads": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "También se archivará {count} hilo. Puedes restaurarlo desde el Archivo en cualquier momento.",
+                "category=*": "También se archivarán {count} hilos. Puedes restaurarlos desde el Archivo en cualquier momento."
+            }
+        }
+    ],
+    "desktop_settings_chat_archived_removed_worktree": "Chat archivado y Worktree eliminado",
     "desktop_settings_chat_delete_title": "¿Eliminar «{title}»?",
     "desktop_settings_mcp_env_count": [
         {
@@ -2807,9 +2830,13 @@
     "desktop_settings_sleep_prevent_desc": "Evita que el sistema entre en reposo por inactividad mientras Clowdy esté en ejecución, incluso con la ventana cerrada. La pantalla puede apagarse.",
     "desktop_settings_attribution_save_failed": "No se pudo guardar el ajuste de atribución",
     "desktop_settings_auto_sync_save_failed": "No se pudo guardar el ajuste de sincronización",
+    "desktop_settings_smart_mode_save_failed": "No se pudo guardar el ajuste de Modo inteligente",
+    "desktop_settings_auto_update_save_failed": "No se pudo guardar el ajuste de actualizaciones en segundo plano",
     "desktop_settings_attribution_load_failed": "No se pudo cargar el ajuste de atribución. Vuelve a elegir una opción.",
     "desktop_settings_attribution_desc": "Incluye un crédito a Clowdy en los commits y las PR",
-    "desktop_settings_worktree_default_checkout": "Copia de trabajo predeterminada",
+    "desktop_settings_worktree_default_checkout": "Rama del worktree principal",
+    "desktop_settings_worktree_start_checkout_description": "Rama actual en la carpeta del Space",
+    "desktop_settings_worktree_start_base_description": "Rama predeterminada del repositorio, normalmente main",
     "desktop_settings_worktree_start_save_failed": "No se pudo guardar el ajuste de inicio de Worktree",
     "desktop_settings_find_previous_match": "Coincidencia anterior",
     "desktop_settings_find_next_match": "Coincidencia siguiente",
@@ -3120,8 +3147,6 @@
     "desktop_shows_working_agent_counts_under_collapsed_chats": "Muestra el conteo de agentes activos bajo chats contraídos",
     "desktop_conversation_working_summary_count": "{count} trabajando",
     "desktop_conversation_expand_working_summary": "Expandir {title} ({count} trabajando)",
-    "desktop_show_unused_worktrees": "Mostrar Worktrees sin usar",
-    "desktop_shows_worktrees_without_chats_in_the_list": "Muestra los Worktrees sin chats en la lista",
     "desktop_show_work_progress": "Mostrar progreso del trabajo",
     "desktop_shows_step_progress_on_chat_rows": "Muestra el progreso de pasos en las filas de chat",
     "desktop_last_used": "Usar la última opción",
@@ -3806,7 +3831,15 @@
     "desktop_ssh_install_to_run_remotely": "Instala el servidor de Clowdy para ejecutar Spaces y agentes en este dispositivo",
     "desktop_git_sync_after_branch_actions": "Trae los commits nuevos de origin y envía los tuyos al crear commits, actualizar o fusionar ramas",
     "desktop_git_smart_mode": "Modo inteligente",
-    "desktop_git_smart_mode_description": "Hace un fetch de origin antes de mostrar la vista previa y actualiza tu rama con los cambios de la rama de destino antes de fusionar",
+    "desktop_git_smart_mode_description": "Obtiene los cambios de origin antes de mostrar la vista previa de ramas, actualiza tu rama desde la de destino antes de fusionar y mantiene al día las copias limpias en segundo plano",
+    "desktop_git_auto_update": "Actualizaciones en segundo plano",
+    "desktop_git_auto_update_description": "Actualizar las copias limpias e inactivas desde su base cuando no haya conflictos",
+    "desktop_git_auto_update_off": "Desactivado",
+    "desktop_git_auto_update_15m": "Cada 15 minutos",
+    "desktop_git_auto_update_30m": "Cada 30 minutos",
+    "desktop_git_auto_update_1h": "Cada hora",
+    "desktop_git_auto_update_4h": "Cada 4 horas",
+    "desktop_git_auto_update_24h": "Cada día",
     "desktop_pairing_guide_os": "Sistema operativo",
     "desktop_pairing_guide_open_machines": "Abre Clowdy en otro equipo y ve a {navigation}",
     "desktop_pairing_guide_enable_remote_access": "Activa {access} en {device}",

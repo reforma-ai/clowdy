@@ -129,7 +129,7 @@ export function useChatActions({ stateOf, transportOf, isOpen, onRename }: ChatA
             const ownerState = stateOf(chat);
             void (async () => {
                 try {
-                    const archived = await archiveChat(root, ui, chat, isOpen(chat));
+                    const archived = await archiveChat(root, ui, chat, isOpen(chat), ownerState);
                     if (archived) {
                         // The command can finish before the event that removes the row. Do not hold it forever if the feed is interrupted.
                         await when(
@@ -147,7 +147,14 @@ export function useChatActions({ stateOf, transportOf, isOpen, onRename }: ChatA
                 }
             })();
         },
-        remove: chat => deleteChat(root, chat, runOf(chat) !== undefined, stateOf(chat).threadsBelow(chat.id).length),
+        remove: chat =>
+            deleteChat(
+                root,
+                chat,
+                runOf(chat) !== undefined,
+                stateOf(chat).threadsBelow(chat.id).length,
+                stateOf(chat)
+            ),
         // The daemon refuses both while an agent of the chat works, or an agent of a thread that would go with it.
         busy: chat => {
             if (archivingIds.has(chat.id)) return m.desktop_conversation_archiving_chat();

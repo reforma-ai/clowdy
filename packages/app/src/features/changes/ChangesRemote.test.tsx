@@ -29,9 +29,9 @@ import { branchPullRequestsOf } from './branchPullRequests';
 import { ChangesSidebar } from './ChangesSidebar';
 import { gitAutoSyncOf } from './gitAutoSync';
 import { type GitPlaceKey, gitFactsOf } from './gitFacts';
+import { gitSmartModeOf } from './gitSmartMode';
 import { placeChangesOf } from './PlaceChanges';
 import { remoteActionsOf } from './RemoteActions';
-import { sourceControlPreferences } from './sourceControlPreferences';
 
 import type {
     GitBranchMergeResult,
@@ -155,6 +155,7 @@ async function pressRequest(label: string) {
 /** The sidebar of the chat in a worktree (or of the checkout, with `key`) on the fixtures, `tweak` having its say about them first. */
 /** The choice of the device whose folder is shown. */
 const setAutoSync = (enabled: boolean) => act(() => gitAutoSyncOf(transport).save(enabled));
+const setSmartMode = (enabled: boolean) => act(() => gitSmartModeOf(transport).saveEnabled(enabled));
 
 async function start({
     tweak,
@@ -271,7 +272,7 @@ afterEach(async () => {
     container.remove();
     stop?.();
     store.dispose();
-    sourceControlPreferences.setSmartMode(true);
+    localStorage.clear();
     vi.restoreAllMocks();
     vi.unstubAllGlobals();
 });
@@ -764,7 +765,16 @@ describe('the sync button in the sidebar', () => {
         act(() =>
             runInAction(() => {
                 const current = model.facts.status.value;
-                if (current?.isRepository) model.facts.status.value = { ...current, merging: { conflicts: 2 } };
+                if (current?.isRepository)
+                    model.facts.status.value = {
+                        ...current,
+                        merging: { conflicts: 2, subject: "Merge branch 'next' into feat" },
+                        entries: [
+                            { path: 'src/a.ts', unstaged: 'conflicted' },
+                            { path: 'src/clean.ts', unstaged: 'modified' },
+                            { path: 'src/b.ts', unstaged: 'conflicted' },
+                        ],
+                    };
             })
         );
 
@@ -772,7 +782,9 @@ describe('the sync button in the sidebar', () => {
         const unregister = registerComposer(vi.fn(), undefined, appendText);
         try {
             await press(syncButton());
-            expect(appendText).toHaveBeenCalledExactlyOnceWith('Resolve the merge conflicts');
+            expect(appendText).toHaveBeenCalledExactlyOnceWith(
+                "Resolve the merge conflicts (Merge branch 'next' into feat):\n- src/a.ts\n- src/b.ts"
+            );
         } finally {
             unregister();
         }
@@ -2177,8 +2189,8 @@ describe('merging branches from the sync menu', () => {
     });
 
     it('skips pre-preview fetch and autoUpdateSource when Smart mode is off', async () => {
-        sourceControlPreferences.setSmartMode(false);
         await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['remote'] });
+        await setSmartMode(false);
         const fetch = vi.spyOn(transport, 'fetchGit');
         const merge = vi.spyOn(transport, 'branchMergeGit');
 
@@ -2196,6 +2208,23 @@ describe('merging branches from the sync menu', () => {
         const mergeCall = merge.mock.calls.find(call => call[2].action === 'merge')?.[2];
         expect(mergeCall).toMatchObject({ action: 'merge', recheck: true });
         expect(mergeCall && 'autoUpdateSource' in mergeCall ? mergeCall.autoUpdateSource : undefined).toBeUndefined();
+    });
+
+    it('waits for Smart mode to load before fetching origin in Merge from branch', async () => {
+        const smartModeReply = Promise.withResolvers<{ enabled: boolean; autoUpdateInterval: '1h' }>();
+        vi.spyOn(FixtureTransport.prototype, 'getGitSmartMode').mockReturnValueOnce(smartModeReply.promise);
+        await start({ gitWrites: { clean: true, remote: 'level' }, branches: ['remote'] });
+        const fetch = vi.spyOn(transport, 'fetchGit');
+
+        await open('Merge from branch…');
+        expect(fetch).not.toHaveBeenCalled();
+
+        await act(async () => smartModeReply.resolve({ enabled: false, autoUpdateInterval: '1h' }));
+        await settle();
+
+        expect(fetch).not.toHaveBeenCalled();
+        await openPicker();
+        expect(option('origin/feature/search')).toBeDefined();
     });
 
     it('asks before aborting from the sidebar and leaves conflicts alone on Cancel', async () => {
