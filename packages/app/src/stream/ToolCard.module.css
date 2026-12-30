@@ -224,23 +224,19 @@
     white-space: pre-wrap;
 }
 
+.imagesScroll {
+    --scrollbar-fade: 28px;
+    margin-left: var(--spacing-20);
+    margin-block: calc(-1 * var(--spacing-4));
+}
+
 .images {
     display: flex;
     flex-wrap: nowrap;
     align-items: flex-start;
     gap: var(--spacing-sm);
-    max-width: 100%;
-    margin-left: var(--spacing-20);
+    width: max-content;
     padding-block: var(--spacing-4);
-    margin-block: calc(-1 * var(--spacing-4));
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
-}
-
-.images::-webkit-scrollbar,
-.previews::-webkit-scrollbar {
-    display: none;
 }
 
 .images > *,
@@ -255,9 +251,14 @@
     --thumb-radius: var(--radius-xs);
 
     align-self: center;
+    width: auto;
+    margin-left: var(--spacing-20);
     padding-block: 0;
-    margin-block: 0;
-    overflow: visible;
+}
+
+.previewsScroll {
+    --scrollbar-fade: 28px;
+    margin-block: calc(-1 * var(--spacing-4));
 }
 
 /* The screenshot an opened call shows: small, set in under the rule like the pictures of "Viewed image", a press opens it in full. */
@@ -266,18 +267,14 @@
     flex-wrap: nowrap;
     align-items: flex-start;
     gap: var(--spacing-sm);
-    max-width: 100%;
+    width: max-content;
     padding-block: var(--spacing-4);
-    margin-block: calc(-1 * var(--spacing-4));
-    overflow-x: auto;
-    overflow-y: hidden;
-    scrollbar-width: none;
 }
 
 .preview {
     display: block;
     min-width: 0;
-    max-width: min(100%, 320px);
+    max-width: min(100%, var(--preview-max-width, 320px));
     padding: 0;
     overflow: hidden;
     border: 1px solid var(--color-secondary-border);

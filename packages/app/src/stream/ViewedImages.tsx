@@ -1,4 +1,5 @@
 import { Lightbox } from '@clowdy/components/Lightbox';
+import { Scrollable } from '@clowdy/components/Scrollable';
 import * as m from '@clowdy/i18n/messages';
 import { Gallery } from '@clowdy/icons/14';
 import { use, useCallback, useEffect, useMemo, useState } from 'react';
@@ -171,7 +172,14 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
             ))}
             {previews.length ? (
                 <Worked label={label} icon={<Gallery aria-hidden />} ruled>
-                    <div className={styles.row}>
+                    <Scrollable
+                        horizontal
+                        vertical={false}
+                        scrollbar={false}
+                        edgeFade
+                        className={styles.scroll}
+                        contentClass={styles.row}
+                    >
                         {previews.map(preview => (
                             <Lightbox
                                 key={preview.key}
@@ -198,7 +206,7 @@ export function ViewedImages({ items }: { items: StreamItem[] }) {
                                 )}
                             </Lightbox>
                         ))}
-                    </div>
+                    </Scrollable>
                 </Worked>
             ) : (
                 <div className={styles.standalone}>
