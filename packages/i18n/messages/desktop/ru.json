@@ -4436,6 +4436,7 @@
     "desktop_space_folders_used_by_other": "Используется в другом Space",
     "desktop_space_folders_fix": "Исправить",
     "desktop_space_folder_edit_title": "Изменить папку",
+    "desktop_space_folder_location_default": "Путь по умолчанию",
     "desktop_space_folder_path_not_saved": "Не удалось сохранить путь к папке",
     "desktop_space_folder_edit_partial": "Часть изменений сохранена. Проверь оставшиеся поля и попробуй ещё раз.",
     "desktop_space_folder_edit_repository_first": "Сначала сохрани URL репозитория, затем выбери его папку",

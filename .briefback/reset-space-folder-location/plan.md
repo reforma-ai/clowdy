@@ -10,13 +10,15 @@ Task `CLO-1168`. Use the same Space directory and placement rules for default pa
 
 - [x] Worker and workspace protocol verification
 
-Verified with 77 worker tests, 295 workspace protocol tests, a focused request through a real enrolled daemon tunnel, and the daemon typecheck. Review findings about clone locks and exact destination handling were fixed.
+Commit `780fede43` passed 77 worker tests, 295 workspace protocol tests, a focused request through a real enrolled daemon tunnel, and the daemon typecheck. Review findings about clone locks and exact destination handling were fixed.
 
 ## Stage 2 – Use default in Edit folder
 
 Task `CLO-1169`. Depends on stage 1. Stage the reset in the Location field and send it on Save to the selected device. Preserve Browse and the active-agent guard. Check cancellation, device support, and the rendered form.
 
-- [ ] App tests and visual verification
+- [x] App tests and visual verification
+
+Four app suites passed 81 tests, including a reset staged in the editor and applied on the enrolled device. App typecheck and Biome passed. The fixture renderer confirmed aligned fields and control spacing at 390 px and 1150 px, with Use default staged or disabled while agents work.
 
 ## Delivery
 

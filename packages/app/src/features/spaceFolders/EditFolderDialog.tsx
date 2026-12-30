@@ -33,6 +33,7 @@ interface EditFolderDialogProps {
     home?: string;
     browse?: () => Promise<string[]>;
     move?: (path: string, previousPath: string | undefined) => Promise<string>;
+    reset?: (previousPath: string) => Promise<string>;
     pathBlocked?: string;
     repositoryUrl?: string;
     repository?: { setup: SpaceFolderSetup; folder: BackendFolder };
@@ -72,6 +73,7 @@ function EditFolderForm({
     home,
     browse,
     move,
+    reset,
     pathBlocked,
     repositoryUrl = '',
     repository,
@@ -81,6 +83,7 @@ function EditFolderForm({
     const [savedName, setSavedName] = useState(openedName || defaultName);
     const [path, setPath] = useState(openedPath);
     const [savedPath, setSavedPath] = useState(openedPath);
+    const [useDefault, setUseDefault] = useState(false);
     const [folder, setFolder] = useState(repository?.folder);
     const [typed, setTyped] = useState(repositoryUrl);
     const [search, setSearch] = useState<Search>();
@@ -96,13 +99,15 @@ function EditFolderForm({
     const url = folder?.git?.url ?? repositoryUrl;
     const address = typed.trim();
     const nameChanged = Boolean(rename) && name.trim() !== savedName;
-    const pathChanged = Boolean(move) && path !== undefined && path !== savedPath;
+    const movePath = move && path !== undefined && path !== savedPath ? () => move(path, savedPath) : undefined;
+    const resetPath = reset && useDefault && savedPath && !pathBlocked ? () => reset(savedPath) : undefined;
+    const savePath = useDefault ? resetPath : movePath;
     const gitChanged = Boolean(setup && folder) && address !== url;
     const isValidAddress = isPortableGitUrl(address);
     const readsRelated = gitChanged && isValidAddress;
     const canSubmit =
         !isBrowsing &&
-        (nameChanged || pathChanged || gitChanged) &&
+        (nameChanged || savePath || gitChanged) &&
         (!gitChanged || (isValidAddress && search !== undefined));
     const { twins, unread } = search ?? { twins: [], unread: [] };
     const spaceNames = [...new Set(twins.map(({ spaceName }) => spaceName))];
@@ -126,6 +131,7 @@ function EditFolderForm({
             const [picked, ...others] = await browse();
             if (others.length) setPathError(m.desktop_settings_folder_choose_one());
             else if (picked) {
+                setUseDefault(false);
                 setPath(picked);
                 setPathError(undefined);
             }
@@ -177,12 +183,13 @@ function EditFolderForm({
         let complete = false;
         let applied = false;
         try {
-            if (pathChanged && move) {
+            if (savePath) {
                 setPathError(undefined);
                 try {
-                    const moved = await move(path, savedPath);
+                    const moved = await savePath();
                     setPath(moved);
                     setSavedPath(moved);
+                    setUseDefault(false);
                 } catch (reason) {
                     const { message, details } = reasonOf(reason);
                     const different = (details as { reason?: unknown } | undefined)?.reason === DIFFERENT_REPOSITORY;
@@ -238,15 +245,38 @@ function EditFolderForm({
                     autoFocus={Boolean(rename)}
                 />
             </FormField>
-            {(path !== undefined || browse) && (
+            {(path !== undefined || browse || reset) && (
                 <FormField layout="vertical" descriptionPlacement="bottom">
-                    <FormField.Label>{m.desktop_settings_folder_path()}</FormField.Label>
+                    {reset ? (
+                        <Box direction="row" align="center" justify="between" gap="sm" className={styles.pathHeader}>
+                            <FormField.Label>{m.desktop_settings_folder_path()}</FormField.Label>
+                            <Button
+                                size="sm"
+                                variant="filled"
+                                isDisabled={Boolean(pathBlocked) || isPending || isBrowsing}
+                                onPress={() => {
+                                    setUseDefault(!useDefault);
+                                    setPathError(undefined);
+                                }}
+                            >
+                                {useDefault ? m.desktop_conversation_undo() : m.desktop_settings_folder_use_default()}
+                            </Button>
+                        </Box>
+                    ) : (
+                        <FormField.Label>{m.desktop_settings_folder_path()}</FormField.Label>
+                    )}
                     <Box direction="row" align="center" gap="sm">
                         <Input
                             type="text"
                             className={styles.pathInput}
                             aria-label={m.desktop_settings_folder_path()}
-                            value={path ? tildePath(path, home) : ''}
+                            value={
+                                useDefault
+                                    ? m.desktop_space_folder_location_default()
+                                    : path
+                                      ? tildePath(path, home)
+                                      : ''
+                            }
                             placeholder={m.desktop_space_folders_not_on_device()}
                             isReadOnly
                         />
@@ -266,11 +296,12 @@ function EditFolderForm({
                             <Text role="alert" variant="sm" color="danger" wrap="anywhere">
                                 {pathError}
                             </Text>
-                            {pathChanged && (
+                            {savePath && (
                                 <Button
                                     variant="filled"
                                     size="sm"
                                     onPress={() => {
+                                        setUseDefault(false);
                                         setPath(savedPath);
                                         setPathError(undefined);
                                     }}

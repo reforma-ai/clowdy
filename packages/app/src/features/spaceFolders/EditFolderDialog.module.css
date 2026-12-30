@@ -1,3 +1,7 @@
+.pathHeader {
+    margin-block-end: var(--spacing-sm);
+}
+
 .pathInput {
     flex: 1 1 auto;
     min-width: 0;

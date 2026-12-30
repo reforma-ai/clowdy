@@ -121,6 +121,8 @@ import type {
     WorkerSpaceFolderDiscoveryResult,
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
+    WorkerSpaceFolderResetRequest,
+    WorkerSpaceFolderResetResult,
     WorkspaceId,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
@@ -830,6 +832,7 @@ export interface Transport {
         signal?: AbortSignal
     ) => Promise<WorkerSpaceFolderDiscoveryResult>;
     attachSpaceFolders: (request: WorkerSpaceFolderAttachRequest) => Promise<WorkerSpaceFolderAttachResult>;
+    resetSpaceFolder?: (request: WorkerSpaceFolderResetRequest) => Promise<WorkerSpaceFolderResetResult>;
     /** Gives every folder of the Space a place there: the checkout it finds, else an empty folder. Looking for them takes seconds. */
     placeSpaceFolders: (request: WorkerSpaceFolderPlaceRequest) => Promise<WorkerSpaceFolderPlaceResult>;
     getBackendWorker: () => Promise<WorkerBackendState>;

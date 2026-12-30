@@ -3,6 +3,7 @@ import { BACKEND_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@cl
 export interface TransportCapabilities {
     /** Default clone previews scoped to the Space on the selected device. */
     spaceCloneTarget?: boolean;
+    spaceFolderReset?: boolean;
     deviceBrowserTabs?: boolean;
     /** Exact hosted target resolution; absent until an authenticated provider is enabled */
     hostedBrowserTargets?: boolean;

@@ -160,6 +160,8 @@ import type {
     WorkerSpaceFolderDiscoveryResult,
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
+    WorkerSpaceFolderResetRequest,
+    WorkerSpaceFolderResetResult,
     WorkspaceId,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
@@ -506,6 +508,7 @@ export class HttpTransport implements Transport {
                 capabilities: {
                     ...this.#channel.capabilities,
                     spaceCloneTarget: workspaceOperations.includes('git-space-clone-target'),
+                    spaceFolderReset: workspaceOperations.includes('space-folder-reset'),
                     deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                         operation => workspaceOperations.includes(operation)
                     ),
@@ -912,6 +915,7 @@ export class HttpTransport implements Transport {
             capabilities: {
                 ...this.#channel.capabilities,
                 spaceCloneTarget: workspaceOperations?.includes('git-space-clone-target'),
+                spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
                 deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                     operation => workspaceOperations?.includes(operation)
                 ),
@@ -1999,6 +2003,10 @@ export class HttpTransport implements Transport {
 
     attachSpaceFolders(request: WorkerSpaceFolderAttachRequest): Promise<WorkerSpaceFolderAttachResult> {
         return this.#write(ROUTES.backendWorkerSpaceFoldersAttach, request);
+    }
+
+    resetSpaceFolder(request: WorkerSpaceFolderResetRequest): Promise<WorkerSpaceFolderResetResult> {
+        return this.#write(ROUTES.backendWorkerSpaceFolderReset, request);
     }
 
     placeSpaceFolders(request: WorkerSpaceFolderPlaceRequest): Promise<WorkerSpaceFolderPlaceResult> {

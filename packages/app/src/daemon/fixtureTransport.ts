@@ -241,6 +241,8 @@ import type {
     WorkerSpaceFolderDiscoveryResult,
     WorkerSpaceFolderPlaceRequest,
     WorkerSpaceFolderPlaceResult,
+    WorkerSpaceFolderResetRequest,
+    WorkerSpaceFolderResetResult,
     WorkspaceId,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
@@ -3423,6 +3425,33 @@ export class FixtureTransport implements Transport {
             if (folder.git && folder.create) this.#folderSetups.set(folder.path, { cloneUrl: folder.git.url });
         }
         return { projectId: attached.id };
+    }
+
+    async resetSpaceFolder(request: WorkerSpaceFolderResetRequest): Promise<WorkerSpaceFolderResetResult> {
+        const [folder] = request.folders;
+        const key = JSON.stringify([request.backendId, request.spaceId]);
+        const paths = this.#spaceFolderPaths.get(key);
+        const link = this.#backendWorker.links.find(
+            item => item.backendId === request.backendId && item.spaceId === request.spaceId
+        );
+        const project = this.#data.projects.find(item => item.id === link?.projectId);
+        const current = project?.folders.find(item => item.path === folder.previousPath);
+        if (!project || !current || !paths || !folder.git || paths.get(folder.id) !== folder.previousPath)
+            throw new TransportError('The folder binding changed', 409);
+        const { path, blocked } = this.#gitClone.target(folder.git.url, undefined, request);
+        if (!path || blocked) throw new TransportError(blocked ?? 'Could not choose the default folder', 409);
+        if (path !== current.path) {
+            const result = await this.command({
+                type: 'project.update',
+                projectId: project.id,
+                folders: project.folders.map(({ id }) => (id === current.id ? { id, path } : { id })),
+                expectedFolders: project.folders.map(({ id, path }) => ({ id, path })),
+            });
+            if (!result.ok) throw new TransportError(result.error.message, 409);
+            paths.set(folder.id, path);
+            this.#folderSetups.set(path, { cloneUrl: folder.git.url });
+        }
+        return { projectId: project.id, path };
     }
 
     /** Nothing is found on the disk of the fixture: every folder that has no place yet gets an empty one. */

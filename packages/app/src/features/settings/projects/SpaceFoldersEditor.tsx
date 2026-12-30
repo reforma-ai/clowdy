@@ -410,6 +410,14 @@ const FolderEditorSession = observer(function FolderEditorSession({
                     const canRename = view && project && !project.personal;
                     const canMove = browse && !isBlocked;
                     const git = row?.folder.git;
+                    const canReset =
+                        !isBlocked &&
+                        row &&
+                        view &&
+                        git &&
+                        setup &&
+                        transport.resetSpaceFolder &&
+                        transport.capabilities?.spaceFolderReset !== false;
                     const repository =
                         publishes && row && git?.previous !== undefined && !isBlocked
                             ? { setup, folder: row.folder }
@@ -451,6 +459,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                                       }
                                     : undefined,
                             pathBlocked: agentsWork ? m.desktop_space_folders_agents_working() : undefined,
+                            reset: canReset ? previousPath => setup.resetPath(row.folder.id, previousPath) : undefined,
                             repositoryUrl: git?.url ?? view?.remote?.href ?? view?.remote?.text,
                             repository,
                         });
@@ -479,7 +488,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                             {!job && (
                                 <SpaceFolderMenu
                                     entry={entry}
-                                    onEdit={canRename || canMove || repository ? edit : undefined}
+                                    onEdit={canRename || canMove || canReset || repository ? edit : undefined}
                                     isHidden={hidden}
                                     onToggleHidden={
                                         canHide
