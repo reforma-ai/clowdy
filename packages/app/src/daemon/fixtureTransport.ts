@@ -3788,6 +3788,7 @@ export class FixtureTransport implements Transport {
         id,
         enabled,
         settings,
+        contextLimit,
         path,
         env,
         permission,
@@ -3813,6 +3814,15 @@ export class FixtureTransport implements Transport {
             if (!setting) return fail('invalid', `${agent.name} has no setting called "${settingId}"`);
 
             setting.value = value;
+        }
+
+        if (contextLimit !== undefined) {
+            const limit = agent.contextLimit;
+
+            if (!limit || (contextLimit !== 'auto' && !limit.options.includes(contextLimit)))
+                return fail('invalid', `${agent.name} has no context limit called "${contextLimit}"`);
+
+            agent.contextLimit = { ...limit, value: contextLimit };
         }
 
         // `value` is the person's choice only: `null` takes it back, and the agent follows the global choice.

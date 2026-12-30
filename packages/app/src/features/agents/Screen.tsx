@@ -15,6 +15,7 @@ import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/Workspa
 import { connectionName, isConnected } from '../backends/backendsView';
 import { portableGitUrl } from '../backends/spaceSync';
 import { ChatView } from '../chats/ChatView';
+import { recordViewedSurface } from '../chats/chatSurface';
 import { newChatDraftKey } from '../chats/composerDrafts';
 import { transferDraftFiles } from '../chats/useComposerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
@@ -658,6 +659,26 @@ export function Screen() {
         !ui.chatId &&
         !ui.runId &&
         (anyDeviceLoading || areFoldersUnread || autoDraftProjects.current.has(spaceProject.id));
+
+    const nonChatSurface = settingsOpen
+        ? 'settings'
+        : expanded
+          ? 'panel'
+          : loadingRequestedChat || anyDeviceLoading
+            ? undefined
+            : ui.checkout && activeProject
+              ? `checkout:${activeProject.id}:${ui.checkout.folder.id}:${ui.checkout.workspace?.id ?? ''}`
+              : run
+                ? `run:${run.id}`
+                : chat
+                  ? undefined
+                  : hasPlace || draftHasUnavailableTarget
+                    ? 'draft'
+                    : undefined;
+
+    useEffect(() => {
+        if (nonChatSurface) recordViewedSurface(root, nonChatSurface, 'main');
+    }, [root, nonChatSurface]);
 
     const backendStore = root.backends;
     if (

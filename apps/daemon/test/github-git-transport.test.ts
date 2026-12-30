@@ -473,6 +473,84 @@ describe('GitHubGitTransport', () => {
         expect(readFileSync(`${out}.fill`, 'utf8')).not.toContain(TOKEN);
     });
 
+    test.each([
+        { where: 'the hooks folder', worktree: false, configured: false },
+        { where: 'the folder of the main checkout, from a worktree', worktree: true, configured: false },
+        { where: 'core.hooksPath of the repository', worktree: false, configured: true },
+    ])('runs the pre-push of $where as git would, once the credential is gone', async ({ worktree, configured }) => {
+        const env = environment();
+        hosted('app');
+        const main = checkout('https://github.com/acme/app.git', env);
+        let path = main;
+        if (worktree) {
+            path = join(temp('worktree'), 'tree');
+            git(main, env, 'worktree', 'add', '-q', '-b', 'side', path);
+        }
+        const hooks = configured ? join(path, 'my hooks') : join(main, '.git', 'hooks');
+        mkdirSync(hooks, { recursive: true });
+        if (configured) git(path, env, 'config', 'core.hooksPath', 'my hooks');
+        const out = join(temp('hook'), 'out');
+        const { network, directory } = transport(tokens());
+        const hook = join(hooks, 'pre-push');
+        const write = (exit: number) => {
+            writeFileSync(
+                hook,
+                [
+                    '#!/bin/sh',
+                    `{ echo "args $*"; echo "path $0"; cat; echo "config $(git config --get core.hooksPath)"; ls '${directory}'/op-*; } > '${out}'`,
+                    `exit ${exit}`,
+                ].join('\n')
+            );
+            chmodSync(hook, 0o755);
+        };
+        const branch = git(path, env, 'branch', '--show-current');
+        const push = async () => {
+            git(path, env, 'commit', '-q', '--allow-empty', '-m', 'Next');
+            const ref = `refs/heads/${branch}`;
+            return (await through(network, path, 'write', env, ['push', 'origin', `${ref}:${ref}`])).run;
+        };
+
+        write(0);
+        expect((await push()).code).toBe(0);
+        const said = readFileSync(out, 'utf8');
+        expect(said).toContain(`args origin ${base}/acme/app.git`);
+        expect(said).toContain(`refs/heads/${branch} ${git(path, env, 'rev-parse', 'HEAD')} refs/heads/${branch} `);
+        expect(said).toContain(`config ${configured ? 'my hooks' : ''}\n`);
+        expect(said).toContain('helper.sh');
+        expect(said).not.toContain('credential');
+
+        write(3);
+        const refused = await push();
+        expect(refused.code).not.toBe(0);
+        expect(git(join(projectRoot, 'acme', 'app.git'), env, 'rev-parse', branch)).not.toBe(
+            git(path, env, 'rev-parse', 'HEAD')
+        );
+
+        chmodSync(hook, 0o644);
+        expect((await push()).code).toBe(0);
+        rmSync(hook);
+        expect((await push()).code).toBe(0);
+    });
+
+    test('a hook written in the configuration is not skipped before a push, and does not run in a fetch', async () => {
+        const env = environment();
+        hosted('app');
+        const path = checkout('https://github.com/acme/app.git', env);
+        const { network } = transport(tokens());
+        git(path, env, 'config', 'hook.lint.command', 'true');
+        git(path, env, 'config', 'hook.lint.event', 'pre-commit');
+        const pushed = await through(network, path, 'write', env, ['push', 'origin', 'HEAD:refs/heads/x']);
+        expect(pushed.run.code).toBe(0);
+        expect(pushed.got[0]!.config).toContain('hook.lint.enabled=false');
+        git(path, env, 'config', '--add', 'hook.lint.event', 'pre-push');
+        expect((await through(network, path, 'read', env, ['fetch', 'origin'])).run.code).toBe(0);
+        const refused = await through(network, path, 'write', env, ['push', 'origin', 'HEAD:refs/heads/x']).catch(
+            error => error
+        );
+        expect(refused).toMatchObject({ code: 'conflict' });
+        expect(refused.message).toContain('The hook lint is set in the Git configuration');
+    });
+
     test('a read runs no hook of the repository', async () => {
         const env = environment();
         hosted('app');

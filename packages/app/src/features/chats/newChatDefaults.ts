@@ -10,8 +10,8 @@ const MODE_KEY = 'clowdy:new-chat-mode';
 const LEVEL_KEY = 'clowdy:new-chat-autopilot-level';
 const WORKTREE_KEY = 'clowdy:new-chat-worktree';
 
-export type NewChatWorktree = 'current' | 'main' | 'new';
-const WORKTREES: readonly NewChatWorktree[] = ['current', 'main', 'new'];
+export type NewChatWorktree = 'last' | 'current' | 'main' | 'new';
+const WORKTREES: readonly NewChatWorktree[] = ['last', 'current', 'main', 'new'];
 
 const MODES: readonly ChatMode[] = ['autopilot', 'default'];
 const LEVELS: readonly AutopilotLevel[] = ['off', 'safe', 'full'];
@@ -24,7 +24,7 @@ export class NewChatDefaults {
     engine: string | undefined;
     mode: ChatMode | undefined;
     autopilotLevel: AutopilotLevel | undefined;
-    worktree: NewChatWorktree = 'current';
+    worktree: NewChatWorktree = 'last';
     readonly #storage: KeyValueStorage | undefined;
 
     constructor(storage: KeyValueStorage | undefined) {
@@ -46,7 +46,7 @@ export class NewChatDefaults {
             parsedLevel ?? (parsedMode === 'default' ? 'off' : parsedMode === 'autopilot' ? 'safe' : undefined);
         this.mode =
             this.autopilotLevel === undefined ? parsedMode : this.autopilotLevel === 'off' ? 'default' : 'autopilot';
-        this.worktree = WORKTREES.find(choice => choice === readStored(this.#storage, WORKTREE_KEY)) ?? 'current';
+        this.worktree = WORKTREES.find(choice => choice === readStored(this.#storage, WORKTREE_KEY)) ?? 'last';
     }
 
     setEngine(engine: string | undefined): void {

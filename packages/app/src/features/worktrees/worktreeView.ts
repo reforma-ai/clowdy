@@ -1,8 +1,9 @@
 import * as m from '@clowdy/i18n/messages';
 
+import { worktreeKey } from '../agents/worktreeCards';
 import { baseDisplayName } from '../changes/baseName';
 
-import type { FolderWorktrees, ProjectFolder, WorktreeInfo } from '@clowdy/protocol';
+import type { FolderId, FolderWorktrees, ProjectFolder, WorktreeInfo } from '@clowdy/protocol';
 
 const countOf = (changes: number) => m.desktop_workspace_worktree_change_count({ count: changes });
 
@@ -361,6 +362,47 @@ export function confirmedRemovalDrift(
         return m.desktop_workspace_the_local_changes_in_this_worktree_changed_try_again_text();
 
     return undefined;
+}
+
+function worktreeBucket(worktree: WorktreeInfo): number {
+    if (worktree.main) return 0;
+    if (worktree.missing) return 3;
+    return worktree.chats.some(chat => !chat.archived) ? 1 : 2;
+}
+
+function unusedSubBucket(worktree: WorktreeInfo): number {
+    return worktree.managed || worktree.chats.length > 0 || worktree.blocked === 'main' ? 0 : 1;
+}
+
+/**
+ * Orders a folder's worktrees for Settings: main checkout first, active-chat worktrees next, then unused worktrees,
+ * and missing ones last. Within each bucket, keeps the saved sidebar order; for unordered unused worktrees,
+ * keeps Clowdy/protected worktrees ahead of external ones with daemon/Git order as fallback.
+ */
+export function orderWorktreeRows(
+    folderId: FolderId,
+    worktrees: readonly WorktreeInfo[],
+    worktreeOrder: readonly string[],
+    aliasesByWorkspaceId?: ReadonlyMap<string, readonly string[]>
+): WorktreeInfo[] {
+    const rank = new Map(worktreeOrder.map((key, index) => [key, index]));
+    const rankOf = (worktree: WorktreeInfo) => {
+        const keys = [
+            worktreeKey(folderId, worktree.path),
+            ...(worktree.workspaceId ? (aliasesByWorkspaceId?.get(worktree.workspaceId) ?? []) : []),
+        ];
+        return Math.min(...keys.map(key => rank.get(key) ?? Infinity));
+    };
+
+    return worktrees
+        .map(worktree => ({
+            worktree,
+            bucket: worktreeBucket(worktree),
+            rank: rankOf(worktree),
+            subBucket: unusedSubBucket(worktree),
+        }))
+        .sort((a, b) => a.bucket - b.bucket || (a.rank === b.rank ? 0 : a.rank - b.rank) || a.subBucket - b.subBucket)
+        .map(({ worktree }) => worktree);
 }
 
 /** The folder groups still in the project, including folders that are not repositories. */

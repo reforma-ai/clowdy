@@ -870,6 +870,12 @@
                     "name": "add-folder",
                     "sourceHash": "359be41615cf058d034169492cbd0c78f91a50079c2d00735897ec378f90f8ce"
                 },
+                "17182:2": {
+                    "file": "add-worktree.svg",
+                    "fingerprint": "4dac9712825b1446107c89c3e8c3884555593bc65684083b3955f7105105a2ad",
+                    "name": "add-worktree",
+                    "sourceHash": "ead25d9ad5485c8c04a424635b07eba64b29e2848ae9af836abed154c4f8c5cc"
+                },
                 "16766:134407": {
                     "file": "worktree-folder.svg",
                     "fingerprint": "2b3aafce19e3c51bac40f9132eef99740c3835d5e99e1fb0d17fe2fde4dbdcd0",

@@ -149,8 +149,26 @@ export function command(type: Command['type'], fields: Record<string, unknown> =
 }
 
 /** What `toolsFor` and the tool definitions take, from the services of a test daemon: the tools of a chat's orchestrator, as the driver builds them. */
-export function toolDeps({ store, runs, threads, workflows, config, gitRemote }: Daemon['services']): ToolDeps {
-    return { store, runs, threads, workflows, config, gitRemote };
+export function toolDeps({
+    store,
+    runs,
+    threads,
+    workflows,
+    config,
+    gitRemote,
+    agentGit,
+    createPullRequests,
+}: Daemon['services']): ToolDeps {
+    return {
+        store,
+        runs,
+        threads,
+        workflows,
+        config,
+        gitRemote,
+        agentGit,
+        pullRequests: createPullRequests,
+    };
 }
 
 export class Harness {

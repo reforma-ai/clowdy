@@ -9,6 +9,12 @@ import { BranchPrefixRow } from './BranchPrefixRow';
 
 const CHAT_WORKTREES = [
     {
+        id: 'last',
+        get label() {
+            return m.desktop_last_used();
+        },
+    },
+    {
         id: 'current',
         get label() {
             return m.desktop_settings_worktree_current_chat();

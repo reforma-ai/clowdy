@@ -153,7 +153,7 @@ Fetch, pull, push and publish with visible ahead/behind counts and progress. Rev
 
 Sync can recommend a pull or merge request for a protected comparison branch and a local merge preview for an unprotected branch. Merge into also offers request generation against the published branch selected in the dialog (awaiting integration).
 
-Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. App-scoped access applies to integrated GitHub operations, not existing agent-shell credentials. Use the GitLab CLI (`glab`) to sign in to GitLab.com or self-managed hosts, see merge request status and history, create merge requests and publish repositories. Merge requests can also be opened in the browser. Clowdy discovers existing authenticated `glab` hosts, and you can also register a host manually. For Bitbucket, Codeberg, Azure DevOps and other Git servers, Clowdy shows or creates the device's SSH key for you to add to your account; pull requests on those three sites open in the browser.
+Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into GitHub App access for selected repositories. For those repositories the app access covers the Source control actions and the `git push`, `git pull` and `git fetch` an agent types, which Clowdy runs without showing the agent the credential; `gh` keeps its own sign-in. Members of an Organization can push, sync and open pull requests on a device shared with them, with their own name on their commits. Use the GitLab CLI (`glab`) to sign in to GitLab.com or self-managed hosts, see merge request status and history, create merge requests and publish repositories. Merge requests can also be opened in the browser. Clowdy discovers existing authenticated `glab` hosts, and you can also register a host manually. For Bitbucket, Codeberg, Azure DevOps and other Git servers, Clowdy shows or creates the device's SSH key for you to add to your account; pull requests on those three sites open in the browser.
 
 ![Demo of switching between the main checkout and a feature worktree, reviewing a diff and opening Git actions](./assets/readme-worktrees.gif)
 
@@ -213,7 +213,7 @@ Each device keeps its own agents, permissions, limits, memory and storage settin
 
 Your own preferences follow your account to every device: panel order, language, chat and diff behavior, Autopilot profiles, delegation and Git habits (awaiting integration). The color theme, the Space switcher and the side rails stay on each device, so a tablet and a computer can look different.
 
-The web version works on a phone too (awaiting integration): swipe with two fingers, or use the buttons at the top, to move between your chats, the open chat and its tools. Review and commit changes, manage tasks and read files. Terminal, Browser and Ask need a larger screen.
+The web version works on a phone too (awaiting integration). Swipe right from the left half of the chat to open the chat list, or swipe left from the right half to open the tools. You can also use the buttons at the top or swipe with two fingers. Review and commit changes, manage tasks and read files. Terminal, Browser and Ask need a larger screen.
 
 A Linux device connected through Cloud can log in to your servers and sign commits with the SSH keys of your Mac, without having them (awaiting integration). The keys stay in Secretive, 1Password, your SSH agent or `~/.ssh`, and your Mac asks you before it signs. Switch it on under **SSH keys from this Mac** in Settings → Security.
 

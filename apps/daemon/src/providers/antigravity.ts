@@ -476,6 +476,11 @@ export const antigravity: Provider = {
             },
             commitMessageSetting('Antigravity'),
         ],
+        // A token count up to the model's window (the CLI's changelog, 1.5.15; `agy acp` reads it per session since a later 1.5 release).
+        contextLimit: {
+            default: 'auto',
+            effect: tokens => ({ env: { AGY_CLI_AUTO_COMPACT_OVERRIDE: String(tokens) } }),
+        },
         // `session_info_update` carries a title Antigravity gives a session after the first message, and it reads the system prompt too: with Clowdy's in front of the first message the
         // titles were "Clowdy Desktop App Orchestrator Setup", with it as the system prompt "Clowdy Orchestrate Shell Date" for a prompt that ran `date` (a bare prompt got "Run Date Command In
         // Shell"). Its title is model-written, right after the first message, so the chat takes it unless it names Clowdy and the person's message does not (`namesClowdy`).

@@ -299,9 +299,9 @@ function readWorkspaces(
 }
 
 /**
- * Where a worktree stands in a folder's list, from the top: the folder's own checkout, then what is the person's own or ours (Clowdy made it, a chat works in it, archived ones too,
- * or it is the repository's primary working tree or another folder's checkout, which `blocked: 'main'` says), then the rest (an agent's own worktree, one made by hand or by another
- * program), and last one whose folder is gone, of which only the record is left.
+ * Where a worktree stands in a folder's list, from the top: the folder's own checkout, then worktrees with active (unarchived) chats, then the rest of what is the person's own or
+ * ours (Clowdy made it, archived chats point at it, or it is the repository's primary working tree or another folder's checkout, which `blocked: 'main'` says), then the rest
+ * (an agent's own worktree, one made by hand or by another program), and last one whose folder is gone, of which only the record is left.
  */
 function rank({
     main,
@@ -312,12 +312,14 @@ function rank({
 }: Pick<WorktreeInfo, 'main' | 'missing' | 'managed' | 'chats' | 'blocked'>): number {
     if (main) return 0;
 
-    if (missing) return 3;
+    if (missing) return 4;
 
-    return managed || chats.length > 0 || blocked === 'main' ? 1 : 2;
+    if (chats.some(chat => !chat.archived)) return 1;
+
+    return managed || chats.length > 0 || blocked === 'main' ? 2 : 3;
 }
 
-/** A folder's worktrees with ours above the others (`rank`), each kind in the order git lists them. */
+/** A folder's worktrees with active-chat worktrees and ours above the others (`rank`), each kind in the order git lists them. */
 export function orderWorktrees(worktrees: readonly WorktreeInfo[]): WorktreeInfo[] {
     return worktrees
         .map((worktree, index) => ({ worktree, index }))

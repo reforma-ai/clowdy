@@ -6,7 +6,7 @@ import * as m from '@clowdy/i18n/messages';
 import { GitFolder } from '@clowdy/icons/14';
 import { mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -27,7 +27,6 @@ import { currentPlace } from '../sidePanel/currentPlace';
 import { spaceClones } from '../spaceFolders/spaceClones';
 import { useFolderClone, useFolderSetupState } from '../spaceFolders/useFolderSetupState';
 import { draftTarget, visibleChats } from './agentTree';
-import { chatListPreferences } from './chatListPreferences';
 import styles from './DraftChat.module.css';
 import { DraftFolderSelect } from './DraftFolderSelect';
 import { DraftMachineSelect } from './DraftMachineSelect';
@@ -35,7 +34,7 @@ import { useDraftWorkspaceRow } from './useDraftWorkspaceRow';
 import { useFolderRepository } from './useFolderRepository';
 import { type CreateChat, useMainBranch } from './useMainBranch';
 import { WorkspaceChips } from './WorkspaceChips';
-import { effectiveChoice } from './workspaceChoice';
+import { effectiveChoice, samePath } from './workspaceChoice';
 import { worktreeCards, worktreeKey } from './worktreeCards';
 
 import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
@@ -215,7 +214,8 @@ export const DraftChat = observer(function DraftChat({
     // The branch of the folder's own checkout, when the person picked one: the daemon switches it as the chat is made.
     const mainBranch = useMainBranch(project.id, targetFolderId ?? '', workspace);
     // A worktree that exists is the place of the page (its files, shells and `@` list) as soon as it is chosen, and the chat the first message makes works in the same row.
-    useDraftWorkspaceRow(project.id, targetFolderId ?? '', workspace);
+    const [missingWorkspacePath, setMissingWorkspacePath] = useState<string | null>(null);
+    useDraftWorkspaceRow(project.id, targetFolderId ?? '', workspace, setMissingWorkspacePath);
 
     // The worktree the page works in once its row is there: the same the window's tabs show, and the box's `@` list reads.
     const workspaceRow = folders.length > 0 ? currentPlace(project, ui).workspace : undefined;
@@ -307,27 +307,63 @@ export const DraftChat = observer(function DraftChat({
             : undefined;
 
     const defaultDraftDaemonId = project.backendOnly ? null : (selectedDaemonId ?? null);
+    const worktreeDefault = newChatDefaults.worktree;
+    const implicitDraftPlace = useCallback(() => {
+        if (worktreeDefault === 'new') {
+            return { folderId: null, workspace: { mode: 'new' as const }, daemonId: defaultDraftDaemonId };
+        }
+        if (worktreeDefault === 'last') {
+            const remembered = root.lastSpaceChatPlace(draftScopeId);
+            if (remembered) {
+                return {
+                    folderId: remembered.binding ? remembered.folderId : null,
+                    workspace: remembered.workspace,
+                    daemonId: remembered.daemonId ?? defaultDraftDaemonId,
+                };
+            }
+        }
+        return { folderId: null, workspace: null, daemonId: defaultDraftDaemonId };
+    }, [defaultDraftDaemonId, draftScopeId, root, worktreeDefault]);
     const openImplicitDraft = (daemonIdOverride?: string | null) => {
         if (ui.draft || ui.chatId || ui.runId) return;
+        const place = implicitDraftPlace();
+        const targetDaemonId = daemonIdOverride !== undefined ? daemonIdOverride : place.daemonId;
+        const sameDevice = targetDaemonId === place.daemonId;
         ui.openDraft(
             [],
+            sameDevice ? place.folderId : null,
+            sameDevice ? place.workspace : place.workspace?.mode === 'new' ? { mode: 'new' } : null,
             null,
-            newChatDefaults.worktree === 'new' ? { mode: 'new' } : null,
-            null,
-            daemonIdOverride !== undefined ? daemonIdOverride : defaultDraftDaemonId
+            targetDaemonId
         );
         if (ui.draftId) onClaimImplicitDraft?.(ui.draftId, ui.navigationVersion);
     };
+
+    // If an optimistic existing worktree (such as from Last used on a cold cache) is refused by the daemon and absent from the ready listing, degrade to folder checkout.
+    useEffect(() => {
+        if (
+            !locked &&
+            selected?.mode === 'existing' &&
+            missingWorkspacePath !== null &&
+            samePath(selected.path, missingWorkspacePath) &&
+            repository.status === 'ready' &&
+            !effectiveChoice(selected, repository)
+        ) {
+            setMissingWorkspacePath(null);
+            ui.setDraftWorkspace(null);
+        }
+    }, [locked, selected, missingWorkspacePath, repository, ui]);
 
     // A project with no chat shows this page whether or not the store says the new-chat page is open (`resolveSelection`), and the store keeps what is chosen here (the folder, where it works, the
     // branch) only while the page is open: an empty project's first chat would otherwise ignore every pick of the pill. Opening it changes nothing the person sees.
     // While devices are still loading on initial Space landing (`deferOpenDraft`), wait for user input or loading to settle so arriving chats are not hijacked into a draft.
     useEffect(() => {
         if (!deferOpenDraft && !ui.draft && !ui.chatId && !ui.runId) {
-            ui.settleOnDraft(null, newChatDefaults.worktree === 'new' ? { mode: 'new' } : null, defaultDraftDaemonId);
+            const place = implicitDraftPlace();
+            ui.settleOnDraft(place.folderId, place.workspace, place.daemonId);
             if (ui.draftId) onClaimImplicitDraft?.(ui.draftId, ui.navigationVersion);
         }
-    }, [deferOpenDraft, ui, defaultDraftDaemonId, onClaimImplicitDraft]);
+    }, [deferOpenDraft, ui, implicitDraftPlace, onClaimImplicitDraft]);
 
     // Files a hand-off left here join the message as if they were picked: the box uploads them to this project. What the effect adds is
     // what the store hands over, so a second run of it (strict mode) finds nothing and adds nothing.
@@ -408,9 +444,25 @@ export const DraftChat = observer(function DraftChat({
                                 onStarted: (chatId, key) => {
                                     const id = key?.slice(keyFor('').length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
+                                    const draft = id ? ui.newChatDrafts.get(id) : undefined;
+                                    const chosenWorkspace =
+                                        draft?.operation?.type === 'chat.create'
+                                            ? draft.operation.workspace
+                                            : (draft?.workspace ?? workspace);
+                                    const chosenFolderId =
+                                        draft?.operation?.type === 'chat.create'
+                                            ? (draft.operation.folderId ?? null)
+                                            : (draft?.folderId ?? folderId ?? null);
+                                    const chosenDaemonId = draft?.daemonId ?? daemonId;
                                     if (id && !ui.newChatDrafts.remove(id)) return false;
                                     if (id) ui.promoteDraftSidePanel(id, chatId);
-                                    root.rememberSpaceDevice(draftScopeId, daemonId);
+                                    root.rememberSpaceDevice(draftScopeId, chosenDaemonId);
+                                    root.rememberSpaceChatPlace(
+                                        draftScopeId,
+                                        chosenDaemonId,
+                                        chosenFolderId,
+                                        chosenWorkspace
+                                    );
                                     if (selected) ui.openChat(chatId);
                                     return true;
                                 },
@@ -560,16 +612,12 @@ export const DraftChat = observer(function DraftChat({
                                                     ...aliases,
                                                 ])?.name
                                             }
-                                            sidebarGrouped={ui.groupByWorktree}
                                             draftWorktrees={ui.newChatDrafts.drafts.flatMap(draft =>
                                                 (draft.folderId ?? mainFolder(project.project).id) ===
                                                     target.folder.id && draft.workspace?.mode === 'existing'
                                                     ? [draft.workspace.path]
                                                     : []
                                             )}
-                                            showUnusedWorktrees={
-                                                ui.groupByWorktree && chatListPreferences.showUnusedWorktrees
-                                            }
                                             main={mainBranch.controls}
                                             disabled={locked}
                                             onChoose={choice => {

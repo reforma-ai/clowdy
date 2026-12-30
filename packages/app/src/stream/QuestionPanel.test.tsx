@@ -729,6 +729,64 @@ describe('QuestionPanel', () => {
             expect(container.textContent).toContain('Auto-answer in');
         });
 
+        it('cancels the countdown on pointer movement, wheel, or activity keys, but ignores stationary pointer events and modifier shortcuts', async () => {
+            const onCancelTimeout = vi.fn();
+
+            await act(async () =>
+                root.render(
+                    <QuestionPanel
+                        question={question({ autoAnswerAt: Date.now() + 120_000 })}
+                        onAnswer={vi.fn()}
+                        onCancelTimeout={onCancelTimeout}
+                    />
+                )
+            );
+
+            const panel = container.querySelector('form')!;
+            // A stationary cursor under a mounting question must not cancel auto-answer.
+            await act(async () => {
+                panel.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 200, clientY: 200 }));
+                panel.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 201, clientY: 201 }));
+            });
+            expect(onCancelTimeout).not.toHaveBeenCalled();
+            expect(container.textContent).toContain('Auto-answer in');
+
+            // Bare modifiers and OS shortcuts (e.g. Cmd+Tab away from the app) do not count as chat activity.
+            await act(async () => {
+                panel.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Meta', metaKey: true }));
+                panel.dispatchEvent(new KeyboardEvent('keydown', { bubbles: true, key: 'Tab', metaKey: true }));
+            });
+            expect(onCancelTimeout).not.toHaveBeenCalled();
+
+            // Moving the pointer past the threshold over the question cancels the countdown once.
+            await act(async () => {
+                panel.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 212, clientY: 200 }));
+                panel.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 240, clientY: 200 }));
+            });
+            expect(onCancelTimeout).toHaveBeenCalledOnce();
+            expect(container.textContent).not.toContain('Auto-answer in');
+        });
+
+        it('cancels the countdown when scrolling over the question', async () => {
+            const onCancelTimeout = vi.fn();
+
+            await act(async () =>
+                root.render(
+                    <QuestionPanel
+                        question={question({ autoAnswerAt: Date.now() + 120_000 })}
+                        onAnswer={vi.fn()}
+                        onCancelTimeout={onCancelTimeout}
+                    />
+                )
+            );
+
+            await act(async () => {
+                container.querySelector('form')!.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: 20 }));
+            });
+            expect(onCancelTimeout).toHaveBeenCalledOnce();
+            expect(container.textContent).not.toContain('Auto-answer in');
+        });
+
         it('labels auto-answered questions in the stream', async () => {
             await act(async () =>
                 root.render(

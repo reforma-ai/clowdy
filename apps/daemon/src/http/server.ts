@@ -12,7 +12,7 @@ import {
     tokenFromTerminalProtocols,
 } from '@clowdy/protocol';
 
-import { type ActorContext, actingFor, LOCAL_OWNER_ACTOR } from '../actor';
+import { type ActorContext, actingFor, actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
 import { CommandError, invalid, TooLargeError, unavailable } from '../errors';
 import { forgetTreeReads } from '../git/state';
 import { BodyTooLarge, declaredLength, JSON_BODY_LIMIT } from './body';
@@ -126,7 +126,9 @@ export function startServer({
         try {
             const params = (match.pattern.exec(url.pathname) ?? []).slice(1).map(decode);
 
-            return await actingFor(context.actorOf(request).owner, () => match.handle(request, url, params));
+            const actor = context.actorOf(request);
+
+            return await actingFor(actor.owner, () => match.handle(request, url, params), actorChatOwner(actor));
         } catch (error) {
             if (error instanceof TooLargeError) {
                 return failure(error.code, error.message, error.details, undefined, 413, error.messageDescriptor);

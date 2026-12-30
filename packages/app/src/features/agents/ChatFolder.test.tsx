@@ -725,6 +725,108 @@ describe('the folder of a chat that works in a worktree', () => {
         );
     });
 
+    it('orders move destinations with Main worktree first, then used worktrees in sidebar order, then unused ones', async () => {
+        const data = withFixtureWorkspace(createFixtureData());
+        const baseChat = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        // Archive all chats on main so Main worktree has 0 active chats, verifying it still stays pinned first.
+        for (const chat of data.chats) {
+            if (!chat.workspace) chat.archivedAt = Date.now();
+        }
+        const unusedFirst = '/Users/dev/trees/unused-first';
+        const usedFirst = '/Users/dev/trees/used-first';
+        const usedSecond = '/Users/dev/trees/used-second';
+        const threadOnly = '/Users/dev/trees/thread-only';
+        const archivedOnly = '/Users/dev/trees/archived-only';
+        data.chats.push(
+            {
+                ...structuredClone(baseChat),
+                id: 'c-used-first',
+                workspace: { ...baseChat.workspace!, id: 'w-used-first', path: usedFirst, branch: 'feat/used-first' },
+            },
+            {
+                ...structuredClone(baseChat),
+                id: 'c-used-second',
+                workspace: {
+                    ...baseChat.workspace!,
+                    id: 'w-used-second',
+                    path: usedSecond,
+                    branch: 'feat/used-second',
+                },
+            },
+            {
+                ...structuredClone(baseChat),
+                id: 'c-thread-only',
+                parentChatId: 'c-used-first',
+                workspace: {
+                    ...baseChat.workspace!,
+                    id: 'w-thread-only',
+                    path: threadOnly,
+                    branch: 'feat/thread-only',
+                },
+            },
+            {
+                ...structuredClone(baseChat),
+                id: 'c-archived-only',
+                archivedAt: Date.now(),
+                workspace: {
+                    ...baseChat.workspace!,
+                    id: 'w-archived-only',
+                    path: archivedOnly,
+                    branch: 'feat/archived-only',
+                },
+            }
+        );
+
+        store.dispose();
+        data.worktrees = {
+            [FOLDER.path]: [
+                { path: unusedFirst, branch: 'feat/unused-first', head: 'a1b2c3d', changes: 0, merged: true },
+                { path: usedFirst, branch: 'feat/used-first', head: 'a1b2c3d', changes: 0, merged: false },
+                { path: archivedOnly, branch: 'feat/archived-only', head: 'a1b2c3d', changes: 0, merged: true },
+                { path: threadOnly, branch: 'feat/thread-only', head: 'a1b2c3d', changes: 0, merged: false },
+                { path: usedSecond, branch: 'feat/used-second', head: 'a1b2c3d', changes: 0, merged: false },
+            ],
+        };
+        const transport = new FixtureTransport({ data });
+        vi.spyOn(transport, 'getFolderGit').mockResolvedValue({
+            isRepository: true,
+            branch: 'main',
+            defaultBranch: 'origin/main',
+            branches: [{ name: 'main', remote: false }],
+            worktrees: [
+                { path: FOLDER.path, branch: 'main', head: 'a1b2c3d', main: true, dirty: false },
+                { path: workspace.path, branch: workspace.branch, head: 'a1b2c3d', main: false, dirty: false },
+                { path: unusedFirst, branch: 'feat/unused-first', head: 'a1b2c3d', main: false, dirty: false },
+                { path: usedFirst, branch: 'feat/used-first', head: 'a1b2c3d', main: false, dirty: false },
+                { path: archivedOnly, branch: 'feat/archived-only', head: 'a1b2c3d', main: false, dirty: false },
+                { path: threadOnly, branch: 'feat/thread-only', head: 'a1b2c3d', main: false, dirty: false },
+                { path: usedSecond, branch: 'feat/used-second', head: 'a1b2c3d', main: false, dirty: false },
+            ],
+        });
+        store = new RootStore(transport);
+        await store.load();
+        store.selectProject(FIXTURE_PROJECT_ID);
+        await settle();
+        store.ui
+            .forProject(FIXTURE_PROJECT_ID)
+            .setWorktreeOrder([
+                worktreeKey(FOLDER.id, archivedOnly),
+                worktreeKey(FOLDER.id, usedSecond),
+                worktreeKey(FOLDER.id, usedFirst),
+            ]);
+
+        const destinations = await moveDestinations();
+        expect(destinations.map(row => row.textContent?.split('Used in')[0])).toEqual([
+            `${m.desktop_workspace_new_worktree()}…`,
+            `${m.desktop_conversation_main_worktree()} (main)`,
+            'feat/used-second',
+            'feat/used-first',
+            'feat/thread-only',
+            'feat/archived-only',
+            'feat/unused-first',
+        ]);
+    });
+
     it('moves a chat from the main checkout to a worktree listed by its saved name and branch', async () => {
         store.ui.worktreeNames.save(
             JSON.stringify([FIXTURE_PROJECT_ID, store.daemons.primaryId]),

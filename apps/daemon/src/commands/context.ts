@@ -12,6 +12,7 @@ import type { Config } from '../config';
 import type { AgentRegistry } from '../engine/acp/registry';
 import type { FilesService } from '../files/service';
 import type { FsService } from '../fs/service';
+import type { AgentGit } from '../git/agentGit';
 import type { GitBranchMerge } from '../git/branchMerge';
 import type { GitClone } from '../git/clone';
 import type { GitWrites } from '../git/commit';
@@ -28,6 +29,7 @@ import type { SshKeyService } from '../git/sshKey';
 import type { GitSwitch } from '../git/switch';
 import type { GitHubAppAuth } from '../github/appAuth';
 import type { GitHubConnection } from '../github/connection';
+import type { GitHubRepositoryModes } from '../github/repositoryModes';
 import type { GitHubSetupService } from '../github/setup';
 import type { Glab } from '../gitlab/glab';
 import type { GitLabHosts } from '../gitlab/hosts';
@@ -118,6 +120,8 @@ export interface Services {
     gitWrites: GitWrites;
     /** What the daemon does between a person's branch and their `origin`: fetch, pull and push. */
     gitRemote: GitRemote;
+    agentGit: AgentGit;
+    githubModes: GitHubRepositoryModes;
     /** Clones a repository into a new folder, and says where a clone would go. */
     gitClone: GitClone;
     /** Previews and starts a merge between two named branches. */

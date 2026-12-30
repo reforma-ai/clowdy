@@ -1,10 +1,14 @@
 import { Button } from '@clowdy/components/Button';
 import { Text } from '@clowdy/components/Text';
 import { ChevronDown } from '@clowdy/icons/14';
-import { type ReactNode, type Ref, use } from 'react';
+import { mergeRefs } from '@clowdy/lib';
+import { type ReactNode, type Ref, use, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { OverlayTriggerStateContext } from 'react-aria-components';
 
 import styles from './ChipTrigger.module.css';
+
+const isClipped = (node: HTMLElement): boolean =>
+    getComputedStyle(node).display === 'none' || node.scrollWidth > node.clientWidth + 1;
 
 export interface ChipTriggerProps {
     /** The mark at the start of the pill: the folder's, the branch's. Nothing for a pill that is all words. */
@@ -24,6 +28,8 @@ export interface ChipTriggerProps {
     /** What a screen reader says of the pill: its kind and the label (`Folder: web`). */
     'aria-label': string;
     tooltip?: ReactNode;
+    /** Only show `tooltip` when this text part is truncated or hidden by layout. */
+    tooltipWhenClipped?: 'label' | 'trail';
     /** In the warning colour: what the pill names is gone, or cannot be had (a branch the daemon would not switch to). */
     missing?: boolean;
     /** Off, with `disabledReason` as the tooltip. The pill still says what it names. */
@@ -51,6 +57,7 @@ export function ChipTrigger({
     trail,
     'aria-label': ariaLabel,
     tooltip,
+    tooltipWhenClipped,
     missing = false,
     isDisabled = false,
     disabledReason,
@@ -60,20 +67,65 @@ export function ChipTrigger({
 }: ChipTriggerProps) {
     const trigger = use(OverlayTriggerStateContext);
     const opened = isOpen ?? trigger?.isOpen;
+    const triggerRef = useRef<HTMLButtonElement | HTMLAnchorElement | null>(null);
+    const labelRef = useRef<HTMLSpanElement>(null);
+    const trailRef = useRef<HTMLSpanElement>(null);
+    const mergedRef = useMemo(() => mergeRefs(triggerRef, ref), [ref]);
+    const [clipped, setClipped] = useState(false);
+
+    useLayoutEffect(() => {
+        if (!tooltipWhenClipped) {
+            setClipped(false);
+            return;
+        }
+
+        const node = tooltipWhenClipped === 'trail' ? trailRef.current : labelRef.current;
+
+        if (!node) {
+            setClipped(false);
+            return;
+        }
+
+        const update = () => {
+            const next = isClipped(node);
+            setClipped(current => (current === next ? current : next));
+        };
+
+        update();
+
+        const frame = requestAnimationFrame(update);
+        const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(update) : undefined;
+
+        observer?.observe(node);
+        if (triggerRef.current) observer?.observe(triggerRef.current);
+
+        let alive = true;
+        void document.fonts?.ready.then(() => {
+            if (alive) update();
+        });
+
+        return () => {
+            alive = false;
+            cancelAnimationFrame(frame);
+            observer?.disconnect();
+        };
+    }, [tooltipWhenClipped, label, trail, isDisabled, disabledReason]);
+
+    const showTooltip = tooltip != null && (tooltipWhenClipped === undefined || clipped);
     const disabledTip =
-        device && tooltip && disabledReason ? (
+        device && showTooltip && disabledReason ? (
             <>
                 {tooltip}
                 <br />
                 {disabledReason}
             </>
         ) : (
-            (disabledReason ?? tooltip)
+            (disabledReason ?? (showTooltip ? tooltip : undefined))
         );
 
     return (
         <Button
-            ref={ref}
+            ref={mergedRef}
             size="sm"
             variant="filling"
             color={missing ? 'warning' : undefined}
@@ -86,7 +138,7 @@ export function ChipTrigger({
             data-device={device}
             aria-label={ariaLabel}
             tooltip={isDisabled ? undefined : tooltip}
-            tooltipDisabled={opened}
+            tooltipDisabled={opened || !showTooltip}
             isDisabled={isDisabled}
             disabledReason={isDisabled ? disabledTip : undefined}
             onPress={onPress}
@@ -104,13 +156,13 @@ export function ChipTrigger({
                 </Text>
             )}
             {label && (
-                <Text truncate className={styles.label}>
+                <Text ref={labelRef} truncate className={styles.label}>
                     {label}
                 </Text>
             )}
             {detail}
             {trail && (
-                <Text color="secondary" truncate className={styles.trail}>
+                <Text ref={trailRef} color="secondary" truncate className={styles.trail}>
                     {trail}
                 </Text>
             )}

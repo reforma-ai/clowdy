@@ -1,4 +1,4 @@
-import { isBusyRunStatus, isTerminalRunStatus } from '@clowdy/protocol';
+import { isBusyRunStatus, isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
 
 import type { Run, RunStatus } from '@clowdy/protocol';
 
@@ -10,6 +10,17 @@ export function isRunActive(run: Run | undefined): run is Run {
 /** The orchestrator takes a message only later, so a message waits in the chat's queue (`isBusyRunStatus`, the daemon's own rule). */
 export function isRunBusy(run: Run | undefined): run is Run {
     return run !== undefined && isBusyRunStatus(run.status);
+}
+
+/**
+ * The status a chat's run shows (`shownRunStatus`), with a turn the agent starts by itself to report background work that ended read as `running`. The daemon leaves the run in
+ * `waiting_background` through such a turn, but by then nothing is open in the background, so the chat would say it waits with no row of what for. A native
+ * sub-agent waits with its parent's list and has none of its own.
+ */
+export function chatRunStatus(run: Run): RunStatus {
+    const status = shownRunStatus(run);
+
+    return status === 'waiting_background' && run.origin !== 'native' && !run.background?.length ? 'running' : status;
 }
 
 /** The orchestrator's last turn failed because the conversation no longer fit the model's context window (the daemon's `context_too_long`). */

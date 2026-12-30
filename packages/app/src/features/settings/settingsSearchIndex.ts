@@ -24,6 +24,7 @@ export interface SettingsSearchPageMeta {
 
 export interface SettingsSearchContext {
     cloudOnly?: boolean;
+    compact?: boolean;
     hasRemoteAccess?: boolean;
     hasWorkPlace?: boolean;
     hasSshKeys?: boolean;
@@ -154,6 +155,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'chat.swipe-reply',
         label: m.desktop_settings_copy_swipe_a_message_to_reply,
         description: m.desktop_settings_copy_swipe_left_over_a_message_and_let_go_to_reply_to_it,
+        when: context => !context.compact,
     },
     {
         id: 'chat.prompt-suggestions',
@@ -624,6 +626,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_extra_new_chat_worktree,
         description: m.desktop_settings_extra_where_the_new_chat_button_and_shortcut_start_a_chat,
         options: () => [
+            m.desktop_last_used(),
             m.desktop_settings_worktree_current_chat(),
             m.desktop_settings_worktree_folder_checkout(),
             m.desktop_settings_worktree_chat_new(),

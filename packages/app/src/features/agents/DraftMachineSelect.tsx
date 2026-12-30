@@ -49,6 +49,7 @@ export function DraftMachineSelect({
             label={displayedLabel}
             aria-label={isEnsuring ? m.desktop_connecting_name({ name: displayedLabel }) : `Machine: ${displayedLabel}`}
             tooltip={isEnsuring ? m.desktop_connecting_name({ name: displayedLabel }) : displayedLabel}
+            tooltipWhenClipped={isEnsuring ? undefined : 'label'}
             isDisabled={disabled}
             disabledReason={disabledReason}
         />

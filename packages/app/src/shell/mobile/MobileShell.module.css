@@ -1,3 +1,9 @@
+@property --mobile-panel-progress {
+    syntax: '<number>';
+    inherits: false;
+    initial-value: 1;
+}
+
 /*
  * The views of a phone stand side by side on a track that slides: the list of chats at the left, the chat, the tools at the right. The list is narrower than the screen, so the chat
  * stays in sight beside it and a tap there goes back.
@@ -66,6 +72,14 @@
     left: 100%;
 }
 
+.chat {
+    transition: scale var(--view-slide) cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.track:is([data-view='list'], [data-view='tools'], [data-dragging]) .chat {
+    scale: calc(1 - var(--mobile-panel-progress, 1) * 0.01);
+}
+
 /* A view that is away is not drawn, once it has slid out. */
 .list,
 .tools {
@@ -92,17 +106,20 @@
     z-index: var(--z-raised);
     inset: 0;
     border: 0;
-    background-color: var(--color-modal-overlay);
-    /* It comes and goes with the list, as far as the list is out. */
+    background-color: color-mix(in srgb, var(--color-modal-overlay) 50%, transparent);
+    /* The chat darkens as far as either panel is out. */
     transition: opacity var(--view-slide) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.scrim[inert] {
+.track[data-view='chat'] .scrim {
     opacity: 0;
+}
+
+.scrim[inert] {
     pointer-events: none;
 }
 
-.track[data-dragging] .scrim {
+.track[data-dragging] :is(.chat, .scrim) {
     transition: none;
 }
 
@@ -229,6 +246,7 @@
 
 @media (prefers-reduced-motion: reduce) {
     .track,
+    .chat,
     .scrim {
         transition: none;
     }

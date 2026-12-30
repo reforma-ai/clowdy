@@ -286,6 +286,20 @@ async function restoreOriginUrl(
     checkGitWrite(restored, environment, 'clone', 'set the address of origin');
 }
 
+/** The second half of a clone that was made without its files. Nothing for a repository with no commit, which has none. */
+async function checkoutClone(
+    destination: string,
+    env: Record<string, string>,
+    signal: AbortSignal,
+    timeoutMs?: number
+): Promise<RunResult | undefined> {
+    const head = await runGitWrite(destination, ['rev-parse', '--verify', '--quiet', 'HEAD'], env, signal, timeoutMs);
+
+    return head.code === 1
+        ? undefined
+        : runGitWrite(destination, ['checkout', '--quiet', 'HEAD'], env, signal, timeoutMs);
+}
+
 /** Distinguishes actual `git clone` execution failures (which map to `ProvisionError('git_failed')`) from pre-flight config conflicts. */
 export class CloneExecutionError extends CommandError {}
 
@@ -347,33 +361,47 @@ export async function cloneWithFallbacks({
     ): Promise<{ run: RunResult; cloned: string; lines: string[] }> => {
         const output = new CloneOutput();
         let cloned = targetAddress;
-        const run = await runNetwork.run({ cwd, address: targetAddress }, 'read', runEnv, (config, scoped, remote) => {
-            cloned = remote;
-            return runGitWrite(
-                cwd,
-                [
-                    '-c',
-                    'protocol.ext.allow=never',
-                    ...extraConfig,
-                    ...config,
-                    'clone',
-                    '--progress',
-                    '--no-recurse-submodules',
-                    '--',
-                    remote,
-                    destination,
-                ],
-                scoped,
-                signal,
-                timeoutMs,
-                {
-                    untilGone: true,
-                    onStderr: text => {
-                        for (const step of output.feed(text)) onProgress?.(step);
-                    },
-                }
-            );
-        });
+        let transported = false;
+        const fetched = await runNetwork.run(
+            { cwd, address: targetAddress },
+            'read',
+            runEnv,
+            (config, scoped, remote) => {
+                cloned = remote;
+                transported = config.length > 0;
+                return runGitWrite(
+                    cwd,
+                    [
+                        '-c',
+                        'protocol.ext.allow=never',
+                        ...extraConfig,
+                        ...config,
+                        'clone',
+                        '--progress',
+                        '--no-recurse-submodules',
+                        // The files are checked out below: a filter of the person's (Git LFS) may run for them, and no program does while the App's credential is there.
+                        ...(transported ? ['--no-checkout'] : []),
+                        '--',
+                        remote,
+                        destination,
+                    ],
+                    scoped,
+                    signal,
+                    timeoutMs,
+                    {
+                        untilGone: true,
+                        onStderr: text => {
+                            for (const step of output.feed(text)) onProgress?.(step);
+                        },
+                    }
+                );
+            }
+        );
+        const isDone = fetched.code === 0 && fetched.error === undefined && !fetched.timedOut;
+        const run =
+            transported && isDone
+                ? ((await checkoutClone(destination, baseEnv, signal, timeoutMs)) ?? fetched)
+                : fetched;
         return { run, cloned, lines: output.finish() };
     };
 

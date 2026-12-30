@@ -8,6 +8,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { spaceSwitcher } from '../../features/agents/spaceSwitcherPreference';
 import { editDraftKey } from '../../features/chats/composerDrafts';
 import { filesOf, setFiles } from '../../features/chats/composerFiles';
+import { panelOrder } from '../../features/sidePanel/panelOrder';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { AppShell } from '../AppShell';
 
@@ -69,6 +70,8 @@ it('names the open space in the title of the window, and follows a switch', asyn
 
 const track = () => container.querySelector<HTMLElement>('[data-view]')!;
 const view = () => track().dataset.view;
+const tools = () => track().querySelector<HTMLElement>(':scope > section')!;
+const toolTab = () => tools().querySelector<HTMLElement>('nav [aria-current="page"]')?.dataset.dragHoverKey;
 const press = (label: string, within: ParentNode = container) =>
     act(async () => {
         const button = [...within.querySelectorAll<HTMLButtonElement>('button')].find(
@@ -82,7 +85,11 @@ const resize = (small: boolean) =>
         phone = small;
         for (const listener of [...screenListeners]) listener();
     });
-const swipe = (from: number, to: number, { count = 2, target = track() as HTMLElement, back = to } = {}) =>
+const swipe = (
+    from: number,
+    to: number,
+    { count = 2, target = track() as HTMLElement, via = (from + to) / 2, back = to } = {}
+) =>
     act(async () => {
         const touch = (type: string, at: number, timeStamp: number, fingers = count) => {
             const event = new Event(type, { bubbles: true, cancelable: true });
@@ -92,7 +99,7 @@ const swipe = (from: number, to: number, { count = 2, target = track() as HTMLEl
             target.dispatchEvent(event);
         };
         touch('touchstart', from, 0);
-        touch('touchmove', (from + to) / 2, 40);
+        touch('touchmove', via, 40);
         touch('touchmove', to, 80);
         if (back !== to) touch('touchmove', back, 120);
         touch('touchend', back, 130, count - 1);
@@ -163,7 +170,7 @@ describe('MobileShell', () => {
             expect(view()).toBe('chat');
         });
 
-        it('darkens the chat as far as the list is out, until the finger lets go', async () => {
+        it('starts the list without a jump and darkens the chat as the list moves', async () => {
             const shade = track().querySelector<HTMLElement>(
                 `:scope > button[aria-label="${m.desktop_conversation_chat()}"]`
             )!;
@@ -175,22 +182,53 @@ describe('MobileShell', () => {
             await swipe(40, 240, { count: 1 });
             container.removeEventListener('touchmove', note);
 
-            expect(steps[0]).toBeGreaterThan(0);
+            expect(steps[0]).toBe(0);
             expect(steps[1]).toBeGreaterThan(steps[0]!);
             expect(steps[1]).toBeLessThan(1);
             expect(shade.style.opacity).toBe('');
             expect(shade.inert).toBe(false);
         });
 
-        it('leaves the right half, a swipe to the left and the tools alone', async () => {
+        it('leaves outward swipes in the chat alone', async () => {
             await swipe(160, 300, { count: 1 });
             expect(view()).toBe('chat');
             await swipe(140, 10, { count: 1 });
             expect(view()).toBe('chat');
+        });
 
-            await press(m.desktop_conversation_tools());
-            await swipe(40, 240, { count: 1 });
+        it('opens the tools from the right half of the chat and darkens the chat during the swipe', async () => {
+            const shade = track().querySelector<HTMLElement>(':scope > button')!;
+            const steps: { transform: string; opacity: number }[] = [];
+            const note = () =>
+                void steps.push({ transform: track().style.transform, opacity: Number(shade.style.opacity) });
+
+            container.addEventListener('touchmove', note);
+            await swipe(260, 60, { count: 1, target: container.querySelector('main')!, via: 256 });
+            container.removeEventListener('touchmove', note);
+
+            expect(steps).toEqual([
+                { transform: 'translateX(0px)', opacity: 0 },
+                { transform: 'translateX(-196px)', opacity: 196 / 300 },
+            ]);
             expect(view()).toBe('tools');
+        });
+
+        it('swipes between visible tools in bar order and back to the chat from the first tab', async () => {
+            const order = panelOrder.order;
+            try {
+                await act(async () => panelOrder.setOrder(['info', 'terminal', 'changes', 'files']));
+                await press(m.desktop_conversation_tools());
+                await press('Info', tools());
+
+                await swipe(260, 60, { count: 1, target: tools() });
+                expect(toolTab()).toBe('changes');
+                await swipe(40, 240, { count: 1, target: tools() });
+                expect(toolTab()).toBe('info');
+                await swipe(40, 240, { count: 1, target: tools() });
+                expect(view()).toBe('chat');
+            } finally {
+                await act(async () => panelOrder.setOrder(order));
+            }
         });
 
         it('stays on the chat when the finger comes back past its start', async () => {

@@ -36,6 +36,7 @@ import { Markdown } from './Markdown';
 import { OptionPreview, OptionPreviewDialog, type PreviewedOption } from './OptionPreviews';
 import { OwnAnswerContext } from './ownAnswerContext';
 import { personMarkdown } from './personMarkdown';
+import { hasPointerMoved, isActivityKey, type PointerPoint } from './pointerActivity';
 import styles from './QuestionPanel.module.css';
 import {
     dropQuestionDraft,
@@ -534,6 +535,7 @@ export function QuestionPanel({
     const [highlightedIndex, setHighlightedIndex] = useState<number | null>(null);
     const [timeoutCancelled, setTimeoutCancelled] = useState(false);
     const timeoutCancelledRef = useRef(false);
+    const pointerAnchorRef = useRef<PointerPoint | null>(null);
     const prevHasDraftRef = useRef(false);
     const [now, setNow] = useState(() => Date.now());
     const answered = useRef(false);
@@ -549,15 +551,17 @@ export function QuestionPanel({
     const note = canSubmit && question.acceptsNote ? contextOwn?.note : undefined;
     const showNote = note !== undefined && (noteOpen || !note.empty);
     const focusNote = showNote && (noteOpen || contextOwn?.focusNote === true);
-    const activeAutoAnswerAt = !timeoutCancelled ? question.autoAnswerAt : undefined;
+    const activeAutoAnswerAt = !timeoutCancelled && !contextOwn?.timeoutCancelled ? question.autoAnswerAt : undefined;
 
     useEffect(() => {
         timeoutCancelledRef.current = false;
+        pointerAnchorRef.current = null;
         prevHasDraftRef.current = false;
         setTimeoutCancelled(false);
     }, [question.questionId]);
 
     useEffect(() => {
+        pointerAnchorRef.current = null;
         if (question.autoAnswerAt === undefined) {
             timeoutCancelledRef.current = false;
         }
@@ -836,6 +840,18 @@ export function QuestionPanel({
         <form
             ref={flowRef as unknown as React.RefObject<HTMLFormElement>}
             className={styles.flow}
+            onPointerMove={event => {
+                if (activeAutoAnswerAt === undefined) return;
+                const next = hasPointerMoved(event, pointerAnchorRef.current);
+                pointerAnchorRef.current = next.anchor;
+                if (next.moved) cancelTimeout();
+            }}
+            onPointerDown={() => cancelTimeout()}
+            onWheel={() => cancelTimeout()}
+            onTouchStart={() => cancelTimeout()}
+            onKeyDown={event => {
+                if (isActivityKey(event)) cancelTimeout();
+            }}
             onSubmit={event => {
                 event.preventDefault();
                 void submit();

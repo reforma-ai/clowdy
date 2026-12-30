@@ -18,9 +18,11 @@ import { readImageFile } from '../imageFiles';
 import { actionResultText } from './action-result';
 import { commandOf, commandText, helpOf, parseCommand, STDIN, summaryOf, UsageError } from './args';
 import { discardComputerCapture, pruneComputerCaptures, saveComputerCapture } from './computer-captures';
+import { CARRY_NATIVE, parseGitInvocation } from './git-carry';
 import { parseGitCommitInvocation } from './git-wrapper';
 import { resolveTaskFilePaths, taskFilesText } from './task-files';
 
+import type { CarryResult } from '../git/agentGit';
 import type { CliTool } from './args';
 
 /** The exit codes, which the help names too. */
@@ -174,6 +176,12 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy memory write payments-freeze --description "The freeze ends 2027-02-01"   # updates the note of that name; fields left out stay',
     ],
     memory_delete: ['clowdy memory delete payments-freeze   # a note that is wrong or no longer useful'],
+    git_pr_create: [
+        'clowdy git pr-create --title "Fix the login redirect" --body-file - <<\'EOF\'',
+        '<what changed, how it was checked>',
+        'EOF',
+        'clowdy git pr-create --title "Try the new cache" --body-file pr.md --base next --draft',
+    ],
     worktree_name: [
         'clowdy worktree name fix-login-redirect   # once, before your first commit: the branch of your worktree is renamed where it stands',
     ],
@@ -345,6 +353,49 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
 
     const headers = { authorization: `Bearer ${auth}`, 'content-type': 'application/json' };
     const ended = 'The credential of this session is no longer valid: the agent session it belongs to has ended';
+    // Before the commands are listed: it is a git command the agent typed, and says on one line why it did not run.
+    if (argv[0] === 'git-carry') {
+        const args = argv.slice(1);
+        const { GIT_DIR: gitDir, GIT_WORK_TREE: workTree } = io.env;
+        const cwd = process.cwd();
+        const asked = parseGitInvocation(args, cwd, { gitDir, workTree });
+        if (!asked) return CARRY_NATIVE;
+        // The wrapper hands over only a repository of the App's, where git has no sign-in of its own: a daemon that does not answer is the end of it.
+        const stopped = async (reason: string) => {
+            const line = reason.replace(/\s+/g, ' ');
+            await io.stderr(
+                `fatal: git ${asked.command} did not run. This repository uses the Clowdy GitHub App, which only Clowdy can reach. ${line}`
+            );
+            return EXIT.unreachable;
+        };
+        let answer: { isError: boolean; text: string };
+        try {
+            const response = await io.fetch(`${base}/call`, {
+                method: 'POST',
+                headers,
+                body: JSON.stringify({
+                    name: 'git_carry',
+                    arguments: { args, cwd, ...(gitDir && { gitDir }), ...(workTree && { workTree }) },
+                }),
+                timeout: false,
+            });
+            if (response.status === 401) return await stopped(ended);
+            if (!response.ok) return await stopped(`The Clowdy daemon answered HTTP ${response.status}`);
+            answer = (await response.json()) as typeof answer;
+        } catch (error) {
+            return await stopped(unreachable(error));
+        }
+        // Said on one stream, as git says it.
+        if (answer.isError) {
+            await io.stderr(`fatal: ${answer.text}`);
+            return EXIT.refused;
+        }
+        const result = JSON.parse(answer.text) as CarryResult;
+        if (!result.carried) return CARRY_NATIVE;
+        await io.stderr(result.message);
+        return result.conflicts ? EXIT.refused : EXIT.done;
+    }
+
     let tools: CliTool[];
 
     try {
@@ -488,6 +539,7 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         input = parsed.arguments;
         restoreLinkCommas(input);
         if (tool.name === 'board_post') input.cwd = process.cwd();
+        if (tool.name === 'git_pr_create') input.cwd ??= process.cwd();
         resolveTaskFilePaths(tool.name, input, process.cwd());
 
         for (const [name, source] of Object.entries(parsed.files)) {
