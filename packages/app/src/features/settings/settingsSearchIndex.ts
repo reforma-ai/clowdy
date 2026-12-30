@@ -646,8 +646,8 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'worktrees.start-from',
         label: m.desktop_settings_copy_start_from,
         description: m.desktop_settings_extra_branch_for_new_worktrees_including_those_created_by_agents,
-        options: () => [m.desktop_settings_worktree_default_checkout(), m.desktop_settings_copy_base_branch()],
-        keywords: 'base branch',
+        options: () => [m.desktop_settings_worktree_default_checkout(), m.desktop_default_branch()],
+        keywords: 'base branch default checkout main worktree',
     },
     {
         id: 'worktrees.branch-prefix',

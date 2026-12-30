@@ -633,6 +633,22 @@ describe('the folder of a chat that works in a worktree', () => {
         expect(tooltip.textContent).toBe('Working in worktree~/Clowdy/workspaces/car-rental/ab12cd34/car-rental');
     });
 
+    it('puts the worktree name and branch on the first tooltip line and the path on the second', async () => {
+        store.ui.worktreeNames.save(
+            JSON.stringify([FIXTURE_PROJECT_ID, store.daemons.primaryId]),
+            [worktreeKey(workspace.folderId, workspace.path)],
+            'Improve'
+        );
+        await draw({ workspace, bridge: APP, showFolder: false });
+        expect(pill()?.textContent).toBe('Improve');
+        const tooltip = await tooltipFor(pill()!);
+        const lines = [...tooltip.querySelectorAll('span')].map(line => line.textContent);
+        expect(lines).toEqual([
+            'Working in worktree Improve (clowdy/ab12cd34)',
+            '~/Clowdy/workspaces/car-rental/ab12cd34/car-rental',
+        ]);
+    });
+
     it('does not add an empty label when the worktree branch is unknown', async () => {
         reads([]);
         await draw({ workspace: { ...workspace, id: 'wks_other' }, bridge: APP, showFolder: false });

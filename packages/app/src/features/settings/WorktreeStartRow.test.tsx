@@ -28,14 +28,18 @@ it('defaults to checkout and persists the selected base policy in the daemon', a
             )
         );
         const button = () => named<HTMLButtonElement>(container, 'button', 'Start from')!;
-        expect(button().textContent).toBe('Default checkout');
+        expect(container.querySelector('[data-settings-search-id="worktrees.start-from"] svg')).not.toBeNull();
+        expect(button().textContent).toBe('Main worktree branch');
         await act(async () => button().click());
-        const base = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
-            option => option.textContent === 'Base branch'
-        )!;
+        const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];
+        expect(options.map(option => option.textContent)).toEqual([
+            'Main worktree branchCurrent branch in the space folder',
+            "Default branchRepository default (usually main) or folder's base branch",
+        ]);
+        const base = options.find(option => option.textContent?.startsWith('Default branch'))!;
         await act(async () => base.click());
         expect(store.worktreeStart).toBe('base');
-        expect(button().textContent).toBe('Base branch');
+        expect(button().textContent).toBe('Default branch');
         expect((await transport.getRootSnapshot()).worktreeStart).toBe('base');
         expect(otherWindow.worktreeStart).toBe('base');
         // Kept for the person's other devices.

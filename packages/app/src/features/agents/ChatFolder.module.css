@@ -1,5 +1,10 @@
 @reference '@clowdy/styles/rulesets';
 
+/* Named worktree tooltips combine the worktree name and branch on the first line; give them room to stay two rows. */
+:global([role='tooltip']):has(.tooltip) {
+    max-width: min(30rem, calc(100vw - var(--spacing-16)));
+}
+
 .tooltip {
     display: flex;
     flex-direction: column;

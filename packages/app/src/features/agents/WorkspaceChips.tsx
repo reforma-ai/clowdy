@@ -48,7 +48,7 @@ import type { FolderRepository } from './useFolderRepository';
 function WorkspaceLabel({ worktree, branch, name }: { worktree: string; branch?: string; name?: string }) {
     const detail = [name, branch && branchWords(branch, false)].filter(Boolean).join(', ');
     return (
-        <Tooltip content={<PlaceTooltip path={worktree} worktree branch={branch} />}>
+        <Tooltip content={<PlaceTooltip path={worktree} worktree name={name} branch={branch} />}>
             <div
                 role="img"
                 className={styles.label}
@@ -329,8 +329,15 @@ const WorkspaceChip = observer(function WorkspaceChip({
     const path =
         choice?.mode === 'existing' ? choice.path : folders.find(folder => folder.id === selectedFolderId)?.path;
     const placeTooltip = path
-        ? (worktree: boolean, note?: string, detached?: boolean, branch?: string) => (
-              <PlaceTooltip path={path} worktree={worktree} note={note} detached={detached} branch={branch} />
+        ? (worktree: boolean, note?: string, detached?: boolean, branch?: string, name?: string) => (
+              <PlaceTooltip
+                  path={path}
+                  worktree={worktree}
+                  name={name}
+                  note={note}
+                  detached={detached}
+                  branch={branch}
+              />
           )
         : undefined;
     const trigger =
@@ -363,7 +370,8 @@ const WorkspaceChip = observer(function WorkspaceChip({
                         Boolean(chosen && 'head' in chosen && chosen.head && !chosen.branch),
                         chosenName
                             ? (chosen?.branch ?? (chosen && 'head' in chosen ? chosen.head : undefined))
-                            : undefined
+                            : undefined,
+                        chosenName
                     ),
                 }
               : picked !== undefined
