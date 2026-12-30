@@ -16,7 +16,7 @@ import { terminalsStoreOf } from '../../terminal/useTerminalsStore';
 import { named } from '../accessibleName';
 import { ProvidersPage } from './ProvidersPage';
 
-import type { AgentInfo, CommandResult } from '@clowdy/protocol';
+import type { AgentInfo, CommandResult, ContextLimit } from '@clowdy/protocol';
 import type { Transport } from '../../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -87,7 +87,9 @@ const button = (within: ParentNode, label: string) =>
 const press = (element: HTMLElement | undefined) => act(async () => element!.click());
 const switchOf = (within: ParentNode, label: string) => named<HTMLInputElement>(within, 'input', label)!;
 
-const permissionSelect = (within: ParentNode) => within.querySelector<HTMLSelectElement>('select')!;
+/** The select that offers permission presets, told from the context limit by its options. */
+const permissionSelect = (within: ParentNode) =>
+    within.querySelector<HTMLOptionElement>('select option[value="full"]')?.closest('select') ?? null;
 /** The agents of the fixture with `change` applied to the one called `id`. */
 function withAgent(id: string, change: (agent: AgentInfo) => void) {
     const data = createFixtureData();
@@ -331,7 +333,6 @@ describe('the cards', () => {
         await start();
 
         expect(switchOf(card('Claude Code'), 'Memory').checked).toBe(false);
-        expect(switchOf(card('Claude Code'), '1M-token context').checked).toBe(true);
         expect(named(card('Claude Code'), 'input', 'Commit messages')).toBeNull();
         expect(named(card('Codex'), 'input', 'Commit messages')).toBeNull();
         expect(named(card('Cursor'), 'input', 'Suggest next messages')).toBeNull();
@@ -843,6 +844,36 @@ describe('the switch of a provider', () => {
 
         expect(switchOf(card('Claude Code'), 'Memory').checked).toBe(false);
         expect(card('Claude Code').querySelector('[aria-busy="true"]')).toBeNull();
+    });
+
+    it.each([
+        ['Claude Code', 'claude', '500K (default)', 'Auto'],
+        ['Codex', 'codex', 'Auto (default)', 'Auto (default)'],
+    ])('sets the context limit of %s and turns it to Auto', async (name, id, initial, auto) => {
+        await start();
+
+        const command = vi.spyOn(store.transport, 'command');
+        const trigger = () => named<HTMLElement>(card(name), 'button', 'Context limit')!;
+        const pick = async (label: string, value: ContextLimit) => {
+            await press(trigger());
+            await press(
+                [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
+                    item => item.textContent === label
+                )!
+            );
+            await vi.waitFor(() =>
+                expect(store.agents.find(agent => agent.id === id)?.contextLimit?.value).toBe(value)
+            );
+            await draw();
+            expect(trigger().textContent).toBe(label);
+        };
+
+        expect(trigger().textContent).toBe(initial);
+        await pick('450K', 450_000);
+        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id, contextLimit: 450_000 });
+        await pick(auto, 'auto');
+        expect(command).toHaveBeenCalledWith({ type: 'agent.update', id, contextLimit: 'auto' });
+        expect(named(card('Cursor'), 'button', 'Context limit')).toBeNull();
     });
 
     it('leaves shared delegation and suggestion controls to global settings', async () => {

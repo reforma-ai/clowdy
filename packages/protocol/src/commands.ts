@@ -1283,6 +1283,8 @@ export const commandSchema = z.discriminatedUnion('type', [
         args: z.array(z.string()).optional(),
         /** Turns the agent's own settings (`AgentInfo.settings`) on or off by id; settings left out keep their value. */
         settings: z.record(z.string(), z.boolean()).optional(),
+        /** One of `AgentInfo.contextLimit.options`, or `auto` for the agent's own behavior. Left out, the choice stays. */
+        contextLimit: z.union([z.number().int().positive(), z.literal('auto')]).optional(),
         /** Picks one of the agent's permission presets (`AgentInfo.permissions`); `null` takes the choice back, and the agent follows the global one (`agents.setPermission`). Left out, the choice stays. */
         permission: z.enum(PERMISSION_PRESETS).nullable().optional(),
     }),

@@ -2,6 +2,7 @@ import {
     type Chat,
     type ChatWorkspaceChoice,
     type ClowdyEvent,
+    type ContextLimit,
     defaultAutopilotPolicy,
     preferencesFromAutopilotPolicy,
     type StreamItemBody,
@@ -1468,6 +1469,19 @@ describe('FixtureTransport agents', () => {
         expect(await agentsOf(transport)).toMatchObject({ codex: { enabled: true, status: 'ready' } });
     });
 
+    it('keeps a context limit an agent offers, and refuses any other', async () => {
+        const transport = new FixtureTransport();
+        const limit = async (id: string, contextLimit: ContextLimit) =>
+            (await transport.command({ type: 'agent.update', id, contextLimit })).ok;
+
+        expect(await limit('claude', 450_000)).toBe(true);
+        expect((await agentsOf(transport)).claude?.contextLimit?.value).toBe(450_000);
+        expect(await limit('claude', 123)).toBe(false);
+        expect(await limit('cursor', 450_000)).toBe(false);
+        expect(await limit('claude', 'auto')).toBe(true);
+        expect((await agentsOf(transport)).claude?.contextLimit).toMatchObject({ value: 'auto', default: 500_000 });
+    });
+
     it('changes the settings of an agent by id, and refuses one it does not have', async () => {
         const transport = new FixtureTransport();
 
@@ -1477,7 +1491,6 @@ describe('FixtureTransport agents', () => {
 
         expect(settings?.find(setting => setting.id === 'memory')?.value).toBe(true);
         expect(settings?.find(setting => setting.id === 'subagents')?.value).toBe(false);
-        expect(settings?.find(setting => setting.id === 'longContext')?.value).toBe(true);
         expect((await transport.command({ type: 'agent.update', id: 'claude', settings: { nope: true } })).ok).toBe(
             false
         );
