@@ -141,7 +141,7 @@ describe('Space folders', () => {
 
     describe('cloning from it', () => {
         const REPOSITORY = 'https://github.com/acme/booking-api.git';
-        const TARGET = '/Users/dev/Clowdy/Projects/booking-api';
+        const TARGET = '/Users/dev/Clowdy/Projects/clowdy/booking-api';
 
         /** A clone the test ends itself. */
         const pendingClone = () => {

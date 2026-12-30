@@ -39,7 +39,7 @@ import { folderViews } from './projectView';
 import { mergeSpaceFolderRows } from './spaceFolderRows';
 import { useProjectsInfo } from './useProjectsInfo';
 
-import type { BackendScope, Project, ProjectFolder, ProjectId, ProjectInfo } from '@clowdy/protocol';
+import type { BackendScope, GitCloneSpace, Project, ProjectFolder, ProjectId, ProjectInfo } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { Transport } from '../../../daemon/transport';
 import type { CloneJob } from '../../../shell/cloneJob';
@@ -129,6 +129,7 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
                 key={JSON.stringify([scope?.account, scope?.spaceId, daemonId, Boolean(connection)])}
                 root={root}
                 spaceProjectId={initial.id}
+                cloneSpace={{ spaceId: initial.id, ...root.spaceForUiProject(initial.id), spaceName: initial.name }}
                 isPersonal={Boolean(initial.personal)}
                 daemonId={daemonId}
                 project={project}
@@ -181,6 +182,7 @@ export const SpaceFoldersEditor = observer(function SpaceFoldersEditor({
 const FolderEditorSession = observer(function FolderEditorSession({
     root,
     spaceProjectId,
+    cloneSpace,
     isPersonal,
     daemonId,
     project,
@@ -192,6 +194,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
 }: {
     root: RootStore;
     spaceProjectId: ProjectId;
+    cloneSpace: GitCloneSpace;
     isPersonal: boolean;
     daemonId: string;
     project?: Project;
@@ -477,6 +480,7 @@ const FolderEditorSession = observer(function FolderEditorSession({
                 canDrop={({ items, target }) => Boolean(target?.view && items.every(item => item.view))}
                 onAdd={canAdd ? add : undefined}
                 onClone={job => startClone(job)}
+                cloneSpace={cloneSpace}
                 transport={transport}
                 deviceName={root.daemonLabel(daemonId)}
                 empty={

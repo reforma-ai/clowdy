@@ -15,7 +15,7 @@ import styles from './CloneRepositoryForm.module.css';
 import { type CloneFailure, CloneJob, reasonOf } from './cloneJob';
 import { folderChooser } from './folderChooser';
 
-import type { GitCloneTarget } from '@clowdy/protocol';
+import type { GitCloneSpace, GitCloneTarget } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 
 export interface CloneRepositoryProps {
@@ -29,6 +29,7 @@ export interface CloneRepositoryProps {
     onClone: (job: CloneJob) => void;
     /** The folder the repository goes back into, for one that is gone from the disk. Absent: the user chooses where it goes. */
     destination?: string;
+    space?: GitCloneSpace;
 }
 
 /** Opens the clone form over the folder list that requested it. */
@@ -94,6 +95,7 @@ export function CloneRepositoryForm({
     deviceName,
     onClone,
     destination,
+    space,
 }: CloneRepositoryProps) {
     const home = homeFolder.forTransport(transport);
     const root = useOptionalRootStore() ?? givenRoot;
@@ -123,7 +125,7 @@ export function CloneRepositoryForm({
     useEffect(() => {
         const controller = new AbortController();
         const ask = () =>
-            transport.getGitCloneTarget(address, chosen || undefined, controller.signal).then(
+            transport.getGitCloneTarget(address, chosen || undefined, controller.signal, space).then(
                 found => {
                     if (controller.signal.aborted) return;
 
@@ -145,7 +147,7 @@ export function CloneRepositoryForm({
             clearTimeout(timer);
             controller.abort();
         };
-    }, [transport, inputs, address, chosen]);
+    }, [transport, inputs, address, chosen, space]);
 
     const clone = () => {
         if (!canClone || !path || starting.current) return;

@@ -353,7 +353,13 @@ describe('a folder added on another device', () => {
         await type(address!, NOTES);
         await vi.waitFor(() => expect(buttonNamed(form, m.desktop_settings_clone_submit())?.disabled).toBe(false));
         await press(buttonNamed(form, m.desktop_settings_clone_submit()));
-        await vi.waitFor(() => expect(cloneGit).toHaveBeenCalledTimes(1));
+        await vi.waitFor(() =>
+            expect(cloneGit).toHaveBeenCalledWith(
+                { url: NOTES, path: '/Users/dev/Clowdy/Projects/opened-space/notes' },
+                expect.any(Function),
+                expect.any(AbortSignal)
+            )
+        );
         await act(async () => reactRoot.render(null));
 
         await act(async () => clone.resolve(PICKED));

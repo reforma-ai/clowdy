@@ -148,6 +148,7 @@ import type {
     GitChanges,
     GitChecks,
     GitCloneRequest,
+    GitCloneSpace,
     GitCloneTarget,
     GitCommitResult,
     GitDiscardResult,
@@ -1150,10 +1151,15 @@ export class FixtureTransport implements Transport {
         return this.#gitRemote.sync(remotePlace, branch, commit ?? 'a'.repeat(40), onProgress);
     }
 
-    async getGitCloneTarget(url: string, folder?: string, signal?: AbortSignal): Promise<GitCloneTarget> {
+    async getGitCloneTarget(
+        url: string,
+        folder?: string,
+        signal?: AbortSignal,
+        space?: GitCloneSpace
+    ): Promise<GitCloneTarget> {
         signal?.throwIfAborted();
 
-        return structuredClone(this.#gitClone.target(url, folder));
+        return structuredClone(this.#gitClone.target(url, folder, space));
     }
 
     async listDirectories(path?: string, signal?: AbortSignal): Promise<DirectoryListing> {
