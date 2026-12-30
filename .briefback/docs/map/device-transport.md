@@ -1,6 +1,6 @@
 # Device transport
 
-**Status:** verified 2026-12-30 @ fc03143dc
+**Status:** verified 2026-12-30 @ fc03143dc, Organization sharing checked @ b11a3f1c4
 
 Each device runs an execution daemon. The app addresses the selected device
 through a transport, whether the connection is local, forwarded over SSH, or
@@ -18,6 +18,14 @@ covers the small set of intentional local-only paths.
   and [worker workspace handler](../../../apps/daemon/src/backend/worker/workspace.ts)
   carry workspace operations. Desktop binds the device route in
   [its main process](../../../apps/desktop/src/main/backends/workspaceConnection.ts).
+- Devices remain attached to their account when shared with an Organization.
+  [Resource access](../../../apps/daemon/src/backend/resourceAccess.ts) applies
+  the Organization's policy. For a member using a shared device,
+  [machine access](../../../apps/daemon/src/backend/machines/access.ts) limits
+  workspace access to qualifying Organizations. The
+  [tunnel authorization](../../../apps/daemon/src/backend/workspace/authorization.ts)
+  rechecks access and detects revocation during a connection. Configure sharing
+  in the [Organization's Devices section](../../../packages/app/src/features/settings/organization/OrganizationDevices.tsx).
 - A shared chat listing and an authorized workspace connection have separate
   access checks. When adding a daemon command, classify it in
   [the backend workspace policy](../../../packages/protocol/src/backendWorkspace.ts)
