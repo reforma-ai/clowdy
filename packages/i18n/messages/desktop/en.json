@@ -1845,7 +1845,7 @@
     "desktop_settings_account_sign_in": "Sign in",
     "desktop_settings_account_paste": "Paste {hint}",
     "desktop_settings_account_wait_code": "Code sent, waiting for {name} to finish",
-    "desktop_settings_provider_context_limit": "Context limit",
+    "desktop_settings_provider_context_limit": "Auto-compact at",
     "desktop_settings_provider_context_limit_auto": "Auto",
     "desktop_settings_provider_context_limit_default": "{limit} (default)",
     "desktop_settings_provider_context_limit_desc": "Compact the conversation when it reaches this many tokens. A model with a smaller window keeps its own limit. Changes apply from the next run.",

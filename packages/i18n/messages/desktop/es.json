@@ -1838,7 +1838,7 @@
     "desktop_settings_account_sign_in": "Iniciar sesión",
     "desktop_settings_account_paste": "Pega {hint}",
     "desktop_settings_account_wait_code": "Código enviado. Esperando a que {name} termine.",
-    "desktop_settings_provider_context_limit": "Límite de contexto",
+    "desktop_settings_provider_context_limit": "Compactar automáticamente en",
     "desktop_settings_provider_context_limit_auto": "Automático",
     "desktop_settings_provider_context_limit_default": "{limit} (predeterminado)",
     "desktop_settings_provider_context_limit_desc": "Compacta la conversación cuando alcanza esta cantidad de tokens. Un modelo con una ventana menor conserva su propio límite. Los cambios se aplican en la siguiente ejecución.",
