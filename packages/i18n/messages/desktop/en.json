@@ -3281,6 +3281,26 @@
             }
         }
     ],
+    "desktop_tool_group_subagent": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "ran {count} subagent",
+                "category=*": "ran {count} subagents"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_notice": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} thread finished",
+                "category=*": "{count} threads finished"
+            }
+        }
+    ],
     "desktop_tool_group_thread_spawn": [
         {
             "declarations": ["input count", "local category = count: plural"],

@@ -2,9 +2,9 @@ import { getLocale, setLocale } from '@clowdy/i18n';
 import { STOPPED_TOOL } from '@clowdy/protocol';
 import { describe, expect, it } from 'vitest';
 
-import { summarizeTools } from './toolGroups';
+import { summarizeGroup, summarizeTools } from './toolGroups';
 
-import type { StreamItemBody } from '@clowdy/protocol';
+import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
@@ -252,5 +252,60 @@ describe('summarizeTools', () => {
                 call('Bash', { command: 'b' }, { state: 'error', error: STOPPED_TOOL }),
             ])
         ).toBe('Ran 2 commands');
+    });
+
+    it('counts native sub-agents and thread spawns separately, including running delegations', () => {
+        expect(
+            summarizeTools([
+                run(),
+                call('Agent', { description: 'Browser inventory' }, { state: 'running' }),
+                call('spawnAgent', { prompt: 'Devices inventory' }, { state: 'running' }),
+                call('invoke_subagent', { Role: 'Research' }, { state: 'done' }),
+                call('Bash', { command: 'clowdy thread spawn --title "Review"' }, { state: 'running' }),
+                clowdy('thread spawn --title "Tests"'),
+            ])
+        ).toBe('Ran 1 command, ran 3 subagents, started 2 threads');
+    });
+
+    it('summarizes linked sub-agents and stopped thread notices across locales', () => {
+        const linked = call('Task: inspect', {}, { toolCallId: 'tc-linked' });
+        const items: StreamItem[] = [
+            { id: '1', runId: 'r-1', seq: 1, at: 1, body: linked },
+            {
+                id: '2',
+                runId: 'r-1',
+                seq: 2,
+                at: 2,
+                body: {
+                    kind: 'user',
+                    text: '',
+                    from: {
+                        kind: 'threadNotice',
+                        threads: [
+                            { chatId: 'c-1', title: 'A', outcome: 'finished' },
+                            { chatId: 'c-2', title: 'B', outcome: 'failed' },
+                        ],
+                    },
+                },
+            },
+            { id: '3', runId: 'r-1', seq: 3, at: 3, body: run() },
+        ];
+        const childCalls = new Set(['r-1:tc-linked']);
+        const previous = getLocale();
+
+        try {
+            setLocale('en');
+            expect(summarizeGroup(items, childCalls)).toBe('Ran 1 subagent, 2 threads finished, ran 1 command');
+            setLocale('ru');
+            expect(summarizeGroup(items, childCalls)).toBe(
+                'Запустил 1 субагента, завершились 2 ветки, выполнена 1 команда'
+            );
+            setLocale('es');
+            expect(summarizeGroup(items, childCalls)).toBe(
+                'Ejecutó 1 subagente, finalizaron 2 hilos, ejecutó 1 comando'
+            );
+        } finally {
+            setLocale(previous);
+        }
     });
 });

@@ -4,9 +4,10 @@ import { capitalize } from '@clowdy/lib';
 import { clowdyCommand } from './clowdyActivity';
 import { isImageView } from './imageViews';
 import { shellActivity } from './shellActivity';
+import { isSubagentTool } from './subagents';
 import { browserOperations, classifyTool, isBrowserCall, isComputerSurface } from './toolView';
 
-import type { StreamItemBody } from '@clowdy/protocol';
+import type { StreamItem, StreamItemBody } from '@clowdy/protocol';
 
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
@@ -17,6 +18,10 @@ interface Tally {
     clause: Clause;
     /** The calls look at images: `viewed 2 images`. */
     view?: true;
+    /** Native sub-agents invoked inside the phase: `ran 3 subagents`. */
+    subagent?: true;
+    /** Stopped Clowdy threads folded into the phase: `2 threads finished`. */
+    threadNotice?: true;
     /** What a browser call did (`click`), or nothing when it did not say: the clause is the words of that (`BROWSER_CLAUSES`). */
     browser?: string;
     /** What a Clowdy command did, for the clause that tells it (`started 2 threads`); it takes the place of the clause's own words. */
@@ -168,15 +173,34 @@ function classifyActivity(
     return classification;
 }
 
-/**
- * Summarizes finished calls by activity, in the order those activities first appear:
- * `Ran 18 commands, explored 3 files, 2 searches`. Counts distinct files and folders.
- */
-export function summarizeTools(calls: readonly ToolBody[]): string {
+type SummaryEntry = { kind: 'tool'; call: ToolBody; subagent: boolean } | { kind: 'threadNotice'; count: number };
+
+function summarizeEntries(entries: readonly SummaryEntry[]): string {
     const tallies = new Map<string | ClowdyClause, Tally>();
 
-    for (const call of calls) {
-        if (call.state === 'running') continue;
+    for (const entry of entries) {
+        if (entry.kind === 'threadNotice') {
+            const tally = tallies.get('threadNotice') ?? { clause: 'other', threadNotice: true, ...emptyTally() };
+
+            tallies.set('threadNotice', tally);
+            tally.calls += entry.count;
+
+            continue;
+        }
+
+        const { call, subagent } = entry;
+
+        if (subagent) {
+            const tally = tallies.get('subagent') ?? { clause: 'other', subagent: true, ...emptyTally() };
+
+            tallies.set('subagent', tally);
+            tally.calls++;
+
+            continue;
+        }
+
+        const clowdy = clowdyClause(call);
+        if (call.state === 'running' && clowdy !== m.desktop_tool_group_thread_spawn) continue;
 
         if (isBrowserCall(call.name)) {
             for (const kind of browserKinds(call)) {
@@ -199,7 +223,6 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
             continue;
         }
 
-        const clowdy = clowdyClause(call);
         const { activity, target, paths } = classifyActivity(call, Boolean(clowdy));
         const clause: Clause = CLAUSE_OF[activity];
         // The commands of the groups with no topic of their own (`board`, `git`) are one clause, `used Clowdy`.
@@ -220,6 +243,10 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
     }
 
     const clauses = [...tallies.values()].map(tally => {
+        if (tally.subagent) return m.desktop_tool_group_subagent({ count: tally.calls });
+
+        if (tally.threadNotice) return m.desktop_tool_group_thread_notice({ count: tally.calls });
+
         if (tally.view) return m.desktop_conversation_group_view_images({ count: tally.calls });
 
         if (tally.browser !== undefined)
@@ -246,6 +273,8 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
         }
     });
 
+    const calls = entries.flatMap(entry => (entry.kind === 'tool' ? [entry.call] : []));
+
     // A run of browser or Computer Use calls, none of them done, says no more than its surface.
     if (!clauses.length && calls.length && calls.every(call => isBrowserCall(call.name)))
         return calls.every(call => isComputerSurface(call.input))
@@ -253,4 +282,32 @@ export function summarizeTools(calls: readonly ToolBody[]): string {
             : m.desktop_conversation_used_the_browser();
 
     return clauses.length ? capitalize(clauses.join(', ')) : m.desktop_conversation_tools();
+}
+
+/**
+ * Summarizes finished calls (and live delegations) by activity, in the order those activities first appear:
+ * `Ran 18 commands, explored 3 files, 2 searches, ran 3 subagents`. Counts distinct files and folders.
+ */
+export function summarizeTools(calls: readonly ToolBody[]): string {
+    return summarizeEntries(calls.map(call => ({ kind: 'tool', call, subagent: isSubagentTool(call.name) })));
+}
+
+/** Summarizes a `ToolGroup`'s stream items, including linked native sub-agents and stopped thread notices. */
+export function summarizeGroup(items: readonly StreamItem[], childCalls?: ReadonlySet<string>): string {
+    const entries: SummaryEntry[] = [];
+
+    for (const item of items) {
+        if (item.body.kind === 'tool') {
+            entries.push({
+                kind: 'tool',
+                call: item.body,
+                subagent:
+                    isSubagentTool(item.body.name) || Boolean(childCalls?.has(`${item.runId}:${item.body.toolCallId}`)),
+            });
+        } else if (item.body.kind === 'user' && item.body.from?.kind === 'threadNotice') {
+            entries.push({ kind: 'threadNotice', count: Math.max(1, item.body.from.threads.length) });
+        }
+    }
+
+    return summarizeEntries(entries);
 }

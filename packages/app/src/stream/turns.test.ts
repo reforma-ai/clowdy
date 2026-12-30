@@ -503,7 +503,7 @@ describe('groupToolRuns', () => {
         ).toEqual([0, 3]);
     });
 
-    it("ends a run that holds a thought at a sub-agent's card or a compaction, the thought staying with the calls it follows or precedes", () => {
+    it('keeps sub-agents inside a run and ends the run at a compaction, with thoughts staying in the run', () => {
         const items = [
             user(0),
             tool(1000),
@@ -517,13 +517,7 @@ describe('groupToolRuns', () => {
             named('compact', 6000),
         ];
 
-        expect(shape(groupToolRuns(foldFinishedWork(items, true)))).toEqual([
-            'user',
-            'tools(3)',
-            'tool',
-            'tools(4)',
-            'tool',
-        ]);
+        expect(shape(groupToolRuns(foldFinishedWork(items, true)))).toEqual(['user', 'tools(8)', 'tool']);
     });
 
     it('ends a run at anything that is not a call: a note, an error, a question', () => {
@@ -551,7 +545,7 @@ describe('groupToolRuns', () => {
         ]);
     });
 
-    it("keeps a sub-agent's card and a compaction out of a run: each is a line of its own", () => {
+    it('folds sub-agents into a tool run while keeping compaction out as a line of its own', () => {
         const items = [
             user(0),
             tool(1000),
@@ -562,14 +556,65 @@ describe('groupToolRuns', () => {
             tool(6000),
         ];
 
-        expect(shape(groupToolRuns(foldFinishedWork(items, true)))).toEqual([
-            'user',
-            'tool',
-            'tool',
-            'tools(2)',
-            'tool',
-            'tool',
-        ]);
+        expect(shape(groupToolRuns(foldFinishedWork(items, true)))).toEqual(['user', 'tools(4)', 'tool', 'tool']);
+    });
+
+    it('folds thread notices into tool runs and into Worked once the turn finishes, while keeping an earlier answer visible', () => {
+        const singleNotice = (at: number, id = 'c-1') =>
+            item(
+                {
+                    kind: 'user',
+                    text: '',
+                    from: {
+                        kind: 'threadNotice',
+                        threads: [{ chatId: id, title: 'Worker', outcome: 'finished', text: 'Done' }],
+                    },
+                },
+                at
+            );
+        const batchNotice = (at: number) =>
+            item(
+                {
+                    kind: 'user',
+                    text: '',
+                    from: {
+                        kind: 'threadNotice',
+                        threads: [
+                            { chatId: 'c-1', title: 'One', outcome: 'finished' },
+                            { chatId: 'c-2', title: 'Two', outcome: 'finished' },
+                        ],
+                    },
+                },
+                at
+            );
+
+        // Multiple threads in one notice collapse into a single phase even with no other tools.
+        expect(shape(groupToolRuns(foldFinishedWork([batchNotice(1000)], true)))).toEqual(['tools(1)']);
+        // A single-thread notice stays one compact row alone, or joins adjacent tools into one phase.
+        expect(shape(groupToolRuns(foldFinishedWork([singleNotice(1000)], true)))).toEqual(['user']);
+        expect(shape(groupToolRuns(foldFinishedWork([singleNotice(1000), tool(2000)], true)))).toEqual(['tools(2)']);
+        // Back-to-back notices after a turn without an answer stay in the same phase.
+        expect(
+            shape(groupToolRuns(foldFinishedWork([user(0), tool(1000), singleNotice(2000), tool(3000)], true)))
+        ).toEqual(['user', 'tools(3)']);
+        // After an assistant answer, a notice opens a new turn and folds into Worked when that turn finishes.
+        expect(
+            shape(
+                groupToolRuns(
+                    foldFinishedWork(
+                        [
+                            user(0),
+                            tool(1000),
+                            said(2000, 'Started.'),
+                            singleNotice(3000),
+                            tool(4000),
+                            said(5000, 'All done.'),
+                        ],
+                        false
+                    )
+                )
+            )
+        ).toEqual(['user', 'worked(1): Worked for 2s', 'assistant', 'worked(2): Worked for 2s', 'assistant']);
     });
 
     it("keeps the step that makes the chat's worktree out of a run: a line of its own, with its log, before the agent's calls", () => {

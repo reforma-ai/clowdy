@@ -3378,6 +3378,28 @@
             }
         }
     ],
+    "desktop_tool_group_subagent": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "запустил {count} субагента",
+                "category=few": "запустил {count} субагента",
+                "category=*": "запустил {count} субагентов"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_notice": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "завершилась {count} ветка",
+                "category=few": "завершились {count} ветки",
+                "category=*": "завершилось {count} веток"
+            }
+        }
+    ],
     "desktop_tool_group_thread_spawn": [
         {
             "declarations": ["input count", "local category = count: plural"],

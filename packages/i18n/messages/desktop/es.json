@@ -3283,6 +3283,26 @@
             }
         }
     ],
+    "desktop_tool_group_subagent": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "ejecutó {count} subagente",
+                "category=*": "ejecutó {count} subagentes"
+            }
+        }
+    ],
+    "desktop_tool_group_thread_notice": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "finalizó {count} hilo",
+                "category=*": "finalizaron {count} hilos"
+            }
+        }
+    ],
     "desktop_tool_group_thread_spawn": [
         {
             "declarations": ["input count", "local category = count: plural"],
