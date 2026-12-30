@@ -1,6 +1,7 @@
 import * as m from '@clowdy/i18n/messages';
 import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 
+import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
 import { groupHelpEntries } from '../../hotkeys/helpEntries';
 import { shortcutEntries } from '../../shell/keymap';
 import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
@@ -962,7 +963,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         id: 'usage.sync',
         pageId: 'usage',
         targetId: 'usage.sync',
-        label: m.desktop_usage_sync,
+        label: () => m.desktop_usage_sync({ name: CLOUD_BACKEND_NAME }),
         description: m.desktop_usage_sync_description,
         keywords: 'privacy cloud statistics devices',
     },

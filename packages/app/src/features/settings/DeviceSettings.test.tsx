@@ -10,7 +10,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider, type SettingsPage } from '../../stores';
 import { Backends } from '../backends/backendsStore';
-import { CLOUD_IN, machine, mockBackends, ok } from '../backends/testing';
+import { CLOUD_IN, machine, mockBackends, ok, TEAM_BACKEND } from '../backends/testing';
 import { named } from './accessibleName';
 import { SettingsWindow } from './SettingsWindow';
 import { localDate } from './usage/usageView';
@@ -28,6 +28,7 @@ let mac: FixtureTransport;
 let server: FixtureTransport;
 let stop: (() => void) | undefined;
 let routes: Parameters<typeof mockBackends>[1];
+let bridge: ReturnType<typeof mockBackends>;
 
 beforeEach(async () => {
     const create = Modal.create.bind(Modal);
@@ -40,7 +41,8 @@ beforeEach(async () => {
         'GET /v1/spaces': ok([{ id: 'space_site', teamId: 'team', name: 'Website' }]),
         'GET /v1/teams': ok([]),
     };
-    const started = backends.start(mockBackends([CLOUD_IN], routes), mac);
+    bridge = mockBackends([CLOUD_IN], routes);
+    const started = backends.start(bridge, mac);
     stop = started.stop;
     await started.loaded;
     root = new RootStore(mac, {
@@ -264,12 +266,35 @@ describe('Usage', () => {
             expect(container.textContent).not.toContain('a removed device');
         });
 
-        it('offers the switch even when nothing could be read', async () => {
+        it('counts a device once that two backends keep, and switches each of them off alone', async () => {
+            const asked = vi.fn();
+            routes!['PATCH /v1/usage'] = request => {
+                asked(request.connectionId, request.body);
+                return ok({ sync: false });
+            };
+            await open('usage');
+            await act(async () => bridge.send([CLOUD_IN, TEAM_BACKEND]));
+            await vi.waitFor(() =>
+                expect(named<HTMLInputElement>(container, 'input', 'Keep usage in Design team')?.checked).toBe(true)
+            );
+            expect(isOn()).toBe(true);
+            expect(tile('Chats')?.textContent).toBe('Chats17');
+
+            await press(named<HTMLElement>(container, 'input', 'Keep usage in Design team')!);
+            await press([...document.querySelectorAll('button')].find(item => item.textContent === 'Stop and delete')!);
+            await vi.waitFor(() => expect(asked).toHaveBeenCalledWith('team', { sync: false }));
+            expect(asked).toHaveBeenCalledTimes(1);
+            expect(tile('Chats')?.textContent).toBe('Chats17');
+        });
+
+        it('shows zeros and the switch when nothing could be read', async () => {
             sync = false;
             vi.spyOn(mac, 'getUsage').mockRejectedValue(new Error('Broken'));
             await open('usage');
             await vi.waitFor(() => expect(container.textContent).toContain('Try again'));
             expect(isOn()).toBe(false);
+            expect(tile('Chats')?.textContent).toBe('Chats0');
+            expect(container.textContent).toContain('Tokens per day');
         });
     });
 

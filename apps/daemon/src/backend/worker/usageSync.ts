@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { DEFAULT_CLOUD_BACKEND_URL, isUsageName, USAGE_SYNC_LIMITS } from '@clowdy/protocol';
+import { isUsageName, USAGE_SYNC_LIMITS } from '@clowdy/protocol';
 
 import { usageRows, usageSource } from '../../db/usage';
 import { addUsage, USAGE_COUNTS } from '../../domain/usage';
@@ -58,19 +58,17 @@ function recordsOf(parts: readonly UsageRow[], spaces: ReadonlyMap<string, strin
         });
 }
 
-/** Sends the usage totals of this device to Clowdy Cloud, and to no other backend, while the account keeps them there. */
+/** Sends the usage totals of this device to every backend it is paired with, for the account that owns it there and as long as that account keeps them. */
 export class UsageSync {
     readonly #store: Store;
     readonly #worker: WorkerStore;
-    readonly #cloudOrigin: string;
     #timer: ReturnType<typeof setTimeout> | undefined;
     #running: Promise<void> | undefined;
     #isStopped = false;
 
-    constructor(store: Store, worker: WorkerStore, cloudUrl = process.env.CLOWDY_CLOUD_URL?.trim()) {
+    constructor(store: Store, worker: WorkerStore) {
         this.#store = store;
         this.#worker = worker;
-        this.#cloudOrigin = new URL(cloudUrl || DEFAULT_CLOUD_BACKEND_URL).origin;
     }
 
     start(): void {
@@ -83,7 +81,7 @@ export class UsageSync {
         clearTimeout(this.#timer);
     }
 
-    /** Sends what the cloud does not have yet. Never throws: the next time tries again. */
+    /** Sends what the backends do not have yet. Never throws: the next time tries again. */
     sync(): Promise<void> {
         this.#running ??= this.#run().finally(() => {
             this.#running = undefined;
@@ -103,7 +101,6 @@ export class UsageSync {
     async #run(): Promise<void> {
         for (const membership of this.#worker.memberships()) {
             if (this.#isStopped) return;
-            if (new URL(membership.url).origin !== this.#cloudOrigin) continue;
             try {
                 await this.#send(membership);
             } catch (error) {
@@ -146,7 +143,7 @@ export class UsageSync {
             } catch (error) {
                 // Periods that are refused must not hold back the later ones.
                 if (!(error instanceof CommandError) || error.code !== 'invalid') throw error;
-                console.warn('[clowdy] Clowdy Cloud refused usage totals:', error.message);
+                console.warn('[clowdy] A backend refused usage totals:', error.message);
             }
         }
     }

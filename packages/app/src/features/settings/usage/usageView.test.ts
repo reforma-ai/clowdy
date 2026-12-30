@@ -72,6 +72,14 @@ describe('usageBars', () => {
         expect(bars.map(({ messages }) => messages)).toEqual([0, 0, 0, 0, 4, 0, 0]);
     });
 
+    it('is as long as the period and empty when no device could be read', () => {
+        const nothing = combineUsage([]);
+
+        expect(nothing).toMatchObject({ startedAt: undefined, total: { messages: 0 } });
+        expect(usageBars(nothing, 7, now).bars).toHaveLength(7);
+        expect(usageBars(nothing, 'all', now).bars).toHaveLength(30);
+    });
+
     it('has no bars for the time before anything was collected', () => {
         expect(barsOf(journal('2026-12-28', []), 30).bars.map(({ from }) => from)).toEqual([
             '2026-12-28',
