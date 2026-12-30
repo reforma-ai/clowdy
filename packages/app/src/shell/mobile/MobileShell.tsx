@@ -13,6 +13,7 @@ import { newChatDraftKey } from '../../features/chats/composerDrafts';
 import { composerEngine } from '../../features/chats/composerEngine';
 import { ActivePlaceProvider, PanelTabItems, SidePanelContent, useSidePanel } from '../../features/sidePanel';
 import { PanelIcon } from '../../features/sidePanel/PanelIcon';
+import { visiblePanelTabs } from '../../features/sidePanel/panelOrder';
 import { ScreenLayoutContext } from '../../shared';
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
 import { RailItem } from '../../shared/RailItem';
@@ -26,6 +27,7 @@ import styles from './MobileShell.module.css';
 import { type MobileView, useViewSwipe } from './useViewSwipe';
 
 import type { SidebarLayoutProps } from '../../shared';
+import type { SidePanelTab } from '../../stores';
 
 /** How long a view takes to slide in or out, in milliseconds. The stylesheet has the same number. */
 const SLIDE = 240;
@@ -93,6 +95,7 @@ export const MobileShell = observer(function MobileShell() {
 
     useShellServices();
 
+    const showTab = (next: SidePanelTab) => root.selectedProjectUi?.openSidePanelTab(next);
     const show = (next: MobileView) => {
         const projectUi = root.selectedProjectUi;
 
@@ -110,6 +113,9 @@ export const MobileShell = observer(function MobileShell() {
         offsetOf: of =>
             of === 'list' ? (list.current?.offsetWidth ?? 0) : of === 'tools' ? -(track.current?.offsetWidth ?? 0) : 0,
         onShow: show,
+        tab,
+        tabs: visiblePanelTabs(ui),
+        onShowTab: showTab,
     });
     const drawsTools = useLinger(view === 'tools' || dragging) && available;
 
@@ -166,11 +172,7 @@ export const MobileShell = observer(function MobileShell() {
                                     onPress={() => show('chat')}
                                 />
                                 <ActivePlaceProvider>
-                                    <PanelTabItems
-                                        current={tab}
-                                        showLabels
-                                        onPress={next => root.selectedProjectUi?.openSidePanelTab(next)}
-                                    />
+                                    <PanelTabItems current={tab} showLabels onPress={showTab} />
                                 </ActivePlaceProvider>
                             </nav>
                         </>

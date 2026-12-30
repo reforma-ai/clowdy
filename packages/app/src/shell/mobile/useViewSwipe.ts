@@ -4,6 +4,7 @@ import { attachHorizontalSwipe } from '../../gestures/horizontalSwipe';
 import { swipeDecision } from '../../gestures/swipeTracker';
 
 import type { RefObject } from 'react';
+import type { SidePanelTab } from '../../stores';
 
 /** The views of a phone from left to right. */
 export type MobileView = 'list' | 'chat' | 'tools';
@@ -22,7 +23,8 @@ function movesInside(target: EventTarget | null): boolean {
 
 /**
  * Slides between the views with two fingers. From the chat, one finger can open the list from the left half or the tools from the right half, and close the list over the chat
- * beside it. While the track follows the fingers, the chat scales with either panel and darkens next to the list. Returns whether the fingers hold the track now.
+ * beside it. In the tools, one finger moves between tabs, with the chat before the first tab. The chat scales and darkens as either side opens.
+ * Returns whether the fingers hold the track now.
  */
 export function useViewSwipe(
     track: RefObject<HTMLElement | null>,
@@ -36,6 +38,9 @@ export function useViewSwipe(
         /** How far the track is from the chat with a view on show, in pixels. */
         offsetOf: (view: MobileView) => number;
         onShow: (view: MobileView) => void;
+        tab: SidePanelTab;
+        tabs: readonly SidePanelTab[];
+        onShowTab: (tab: SidePanelTab) => void;
     }
 ): boolean {
     const [dragging, setDragging] = useState(false);
@@ -48,6 +53,8 @@ export function useViewSwipe(
     useEffect(() => {
         const node = track.current;
         if (!node) return;
+
+        let swipeTab: SidePanelTab | undefined;
 
         const neighbor = (x: number): MobileView | undefined => {
             const next = VIEWS[VIEWS.indexOf(latest.current.view) - Math.sign(x)];
@@ -62,10 +69,11 @@ export function useViewSwipe(
 
             node.style.transform = `translateX(${offset}px)`;
             chat.current?.style.setProperty('--mobile-panel-progress', String(progress));
-            if (shade.current) shade.current.style.opacity = String(offset > 0 ? progress : 0);
+            if (shade.current) shade.current.style.opacity = String(progress);
         };
         const letGo = () => {
             const { chat, shade } = latest.current;
+            swipeTab = undefined;
             node.style.transform = '';
             chat.current?.style.removeProperty('--mobile-panel-progress');
             if (shade.current) shade.current.style.opacity = '';
@@ -76,17 +84,25 @@ export function useViewSwipe(
             node,
             {
                 start: touchTravel => {
-                    setDragging(true);
+                    if (!swipeTab) setDragging(true);
                     // Start at the current view even if the first touch move arrived past the threshold.
                     return -touchTravel;
                 },
                 move: x => {
+                    if (swipeTab) return;
                     const next = neighbor(x);
                     const span = next ? spanTo(next) : 0;
                     const shown = next ? Math.max(-span, Math.min(span, x)) : x * RESISTANCE;
                     place(latest.current.offsetOf(latest.current.view) + shown);
                 },
                 release: (x, velocity) => {
+                    if (swipeTab) {
+                        const tab = swipeTab;
+                        const { view, onShowTab } = latest.current;
+                        letGo();
+                        if (view === 'tools' && swipeDecision(x, velocity, node.offsetWidth)) onShowTab(tab);
+                        return;
+                    }
                     const next = neighbor(x);
                     const goes = next !== undefined && swipeDecision(x, velocity, spanTo(next)) !== 0;
                     letGo();
@@ -98,9 +114,14 @@ export function useViewSwipe(
                 fingers: 2,
                 touchSlop: 3,
                 alone: ({ x, target }, pull) => {
-                    const { view, has, offsetOf } = latest.current;
+                    const { view, has, offsetOf, tab, tabs } = latest.current;
                     if (view === 'list') return pull < 0 && x > offsetOf('list');
-                    if (view !== 'chat' || movesInside(target)) return false;
+                    if (movesInside(target)) return false;
+                    if (view === 'tools') {
+                        const next = tabs.indexOf(tab) - Math.sign(pull);
+                        swipeTab = tabs[next];
+                        return Boolean(swipeTab) || (next < 0 && has('chat'));
+                    }
 
                     const middle = node.offsetWidth / 2;
                     return pull > 0 ? x < middle : x > middle && has('tools');
