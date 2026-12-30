@@ -273,6 +273,13 @@ async function publish(): Promise<void> {
         .filter(name => /\.(dmg|zip|blockmap|exe|7z|yml)$/.test(name) && !name.startsWith('builder-'))
         .map(name => path.join(releaseDir, name));
 
+    const android = process.env.CLOWDY_ANDROID_RELEASE === 'true';
+    if (android) {
+        const apk = path.join(releaseDir, `Clowdy-${version}-android.apk`);
+        if (!(await stat(apk)).size) throw new Error('The Android release APK is empty');
+        files.push(apk);
+    }
+
     files.push(path.join(releaseDir, 'manifest.json'), path.join(releaseDir, archive), ...serverFiles);
 
     if (!files.some(file => file.endsWith('latest-mac.yml')) || !files.some(file => file.endsWith('latest.yml'))) {
@@ -287,7 +294,7 @@ async function publish(): Promise<void> {
     await createRelease({
         tag,
         title: `Clowdy ${version}`,
-        notes: `Clowdy ${version}. Download the .dmg for your Mac (arm64 for Apple silicon) or Clowdy-Setup.exe for Windows.`,
+        notes: `Clowdy ${version}. Download the .dmg for your Mac (arm64 for Apple silicon) or Clowdy-Setup.exe for Windows.${android ? ' Download the .apk for Android.' : ''}`,
         target: process.env.GITHUB_SHA ?? (await run('git', ['rev-parse', 'HEAD'], { cwd: repoRoot })).stdout.trim(),
         draft: true,
         files,
