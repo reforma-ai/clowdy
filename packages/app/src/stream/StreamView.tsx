@@ -131,7 +131,7 @@ export interface StreamViewProps {
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     /** Shown while there are no items. */
     emptyState?: ReactNode;
-    /** Rendered right after the stream blocks (before any idle or waiting notice). */
+    /** Rendered right after the stream blocks (before any idle or waiting notice); hidden while an open question owns the bottom of the stream. */
     afterBlocks?: ReactNode;
     /** Rendered right after an item, in the stream's own flow. */
     /** What the text may point at in the app: a task key becomes a chip that opens the task. */
@@ -719,7 +719,7 @@ export const StreamView = observer(function StreamView({
                                                 );
                                         }
                                     })}
-                                    {afterBlocks}
+                                    {!questionOpen && openQuestionId === undefined && afterBlocks}
                                     {showWorking && (
                                         <WorkingLine
                                             text={typeof working === 'string' ? working : undefined}
