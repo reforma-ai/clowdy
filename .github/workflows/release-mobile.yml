@@ -166,7 +166,8 @@ jobs:
                   distribution: temurin
                   java-version: '21'
             - name: Install Android SDK packages
-              run: sdkmanager 'platforms;android-37.0' 'build-tools;37.0.0'
+              run: |
+                  "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' 'build-tools;37.0.0'
             - run: bun install --frozen-lockfile
             - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
               with:
@@ -213,7 +214,8 @@ jobs:
                   distribution: temurin
                   java-version: '21'
             - name: Install Android signing tools
-              run: sdkmanager 'build-tools;37.0.0'
+              run: |
+                  "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
             - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
               with:
                   name: mobile-android-unsigned
