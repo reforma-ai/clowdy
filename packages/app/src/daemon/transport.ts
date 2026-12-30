@@ -128,6 +128,8 @@ import type {
     WorkerSpaceFolderResetRequest,
     WorkerSpaceFolderResetResult,
     WorkspaceId,
+    WorktreeCleanupDelay,
+    WorktreeCleanupSettings,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
 } from '@clowdy/protocol';
@@ -823,6 +825,8 @@ export interface Transport {
     setGitAutoSync: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     getGitSmartMode: () => Promise<GitSmartModeSettings>;
     setGitSmartMode: (update: GitSmartModeUpdate) => Promise<GitSmartModeSettings>;
+    getWorktreeCleanup: () => Promise<WorktreeCleanupSettings>;
+    setWorktreeCleanup: (delay: WorktreeCleanupDelay) => Promise<WorktreeCleanupSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     /** The release channel a managed Linux server updates from; `null` on a device that does not update itself that way. */

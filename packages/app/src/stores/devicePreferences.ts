@@ -3,6 +3,7 @@ import {
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_BRANCH_PREFIX,
     DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
+    DEFAULT_WORKTREE_CLEANUP_DELAY,
 } from '@clowdy/protocol';
 import { compareStructural, makeAutoObservable, reaction, runInAction, toJS } from 'mobx';
 
@@ -12,6 +13,7 @@ import {
     currentPullRequestAttribution,
     savePullRequestAttribution,
 } from '../features/changes/sourceControlPreferences';
+import { worktreeCleanupOf } from '../features/changes/worktreeCleanup';
 import { branchPrefix } from '../features/chats/branchPrefix';
 import { type AccountPreferences, accountPreferences, isSame } from './accountPreferences';
 import { followPreferences, offerPreference } from './followedPreferences';
@@ -24,6 +26,7 @@ import type {
     DelegationSettings,
     GitAutoUpdateInterval,
     ReleaseChannel,
+    WorktreeCleanupDelay,
     WorktreeStart,
 } from '@clowdy/protocol';
 import type { DesktopBridge } from '../bridge/bridge';
@@ -46,6 +49,7 @@ export interface DevicePreferenceValues {
     gitAutoSync: boolean;
     gitSmartMode: boolean;
     gitAutoUpdateInterval: GitAutoUpdateInterval;
+    worktreeCleanupDelay: WorktreeCleanupDelay;
     archiveRetention: ArchiveRetention;
     chatWidgets: boolean;
     releaseChannel: ReleaseChannel;
@@ -198,6 +202,21 @@ const PREFERENCES: { [K in Name]: DevicePreference<DevicePreferenceValues[K]> } 
             await smartMode.known();
             if (smartMode.unsupported) return;
             await smartMode.saveAutoUpdateInterval(autoUpdateInterval);
+        },
+    },
+    worktreeCleanupDelay: {
+        key: 'clowdy:devices-worktree-cleanup-delay',
+        unset: DEFAULT_WORKTREE_CLEANUP_DELAY,
+        read: async (_root, session) => {
+            const cleanup = worktreeCleanupOf(session.gatedTransport, session);
+            await cleanup.known();
+            return cleanup.unsupported ? undefined : cleanup.delay;
+        },
+        write: async (_root, session, delay) => {
+            const cleanup = worktreeCleanupOf(session.gatedTransport, session);
+            await cleanup.known();
+            if (cleanup.unsupported) return;
+            await cleanup.save(delay);
         },
     },
     archiveRetention: {

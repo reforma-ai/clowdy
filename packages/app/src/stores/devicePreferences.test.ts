@@ -59,6 +59,7 @@ beforeEach(async () => {
         vi.spyOn(transport, 'setArchiveRetention');
         vi.spyOn(transport, 'setGitAutoSync');
         vi.spyOn(transport, 'setGitSmartMode');
+        vi.spyOn(transport, 'setWorktreeCleanup');
         vi.spyOn(transport, 'setPullRequestAttribution');
     }
     const backends = new Backends();
@@ -119,6 +120,7 @@ test('a choice goes to every connected device of the person, and to one that con
     arrives('devices-git-auto-sync', false);
     arrives('devices-git-smart-mode', false);
     arrives('devices-git-auto-update-interval', '30m');
+    arrives('devices-worktree-cleanup-delay', '3d');
     arrives('devices-pull-request-attribution', false);
     arrives('devices-branch-prefix', 'max');
     arrives('devices-delegation', { review: [] });
@@ -129,6 +131,7 @@ test('a choice goes to every connected device of the person, and to one that con
     await vi.waitFor(async () =>
         expect(await mac.getGitSmartMode()).toEqual({ enabled: false, autoUpdateInterval: '30m' })
     );
+    await vi.waitFor(async () => expect(await mac.getWorktreeCleanup()).toEqual({ delay: '3d' }));
     expect(sent(mac, 'settings.setWorktreeStart')).toHaveLength(1);
     expect(branchPrefix.value).toBe('max');
 
@@ -141,6 +144,7 @@ test('a choice goes to every connected device of the person, and to one that con
         expect((await server!.getArchiveRetention()).value).toBe(7);
         expect((await server!.getGitAutoSync()).enabled).toBe(false);
         expect(await server!.getGitSmartMode()).toEqual({ enabled: false, autoUpdateInterval: '30m' });
+        expect(await server!.getWorktreeCleanup()).toEqual({ delay: '3d' });
         expect((await server!.getPullRequestAttribution()).enabled).toBe(false);
     });
 });
@@ -205,6 +209,7 @@ test('this computer gives an account without choices the ones it has, and no def
     expect(localStorage.getItem('clowdy:devices-git-auto-sync')).toBeNull();
     expect(localStorage.getItem('clowdy:devices-git-smart-mode')).toBeNull();
     expect(localStorage.getItem('clowdy:devices-git-auto-update-interval')).toBeNull();
+    expect(localStorage.getItem('clowdy:devices-worktree-cleanup-delay')).toBeNull();
     expect(localStorage.getItem('clowdy:devices-worktree-start')).toBeNull();
 });
 
