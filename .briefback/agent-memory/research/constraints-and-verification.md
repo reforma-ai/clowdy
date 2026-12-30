@@ -6,13 +6,13 @@
 - Process rules: commit by path, push after commit, in a worktree commit on its branch (`GITFLOW.md`); the full test suite runs only after merge and only with the user's approval outside autopilot. Git signing needs the owner (Touch ID) in agent sessions (user memory note).
 - Repository text is English; UI strings have no trailing period for single sentences; lists use the shared List components; a new package has `"license": "Apache-2.0"`; no new dependency without asking (a markdown editor already exists in `@clowdy/components`).
 - A schema change in the backend carries migration and backup obligations (README: upgrades v9 to v31 each take a private backup; unsupported schemas are refused; older binaries refuse newer schemas, so a rollout order matters for a Cloud with mixed daemon and desktop versions) and a Postgres twin.
-- Cloud is one backend process with in-memory worker routing (`.briefback/cloud-postgres/plan.md`): a memory feature adds no realtime fan-out; it polls.
+- Cloud is one backend process with in-memory worker routing ([Cloud PostgreSQL delivery plan](https://github.com/reforma-ai/clowdy/blob/fc03143dc71fe79c340ac93d1f6fe9e43432e03d/.briefback/cloud-postgres/plan.md)): a memory feature adds no realtime fan-out; it polls.
 - OTA bundles ship renderer, daemon and system skills together, but the Cloud backend is deployed separately: new routes must tolerate an older backend ("Absent on older backends" appears in `BackendResolvedSettings.canEditPolicy`). A client talking to a backend that lacks the memory routes needs a graceful off state, and a daemon too.
 - Windows was not examined: the shim, and loopback to the bridge, are unverified there.
 
 ## Related existing plans to read before planning
 
-`.briefback/canonical-spaces/plan.md`, `.briefback/distributed-backend/plan.md` and `research/` (ownership, topology, desktop-routing), `.briefback/cloud-postgres/plan.md`, `.briefback/clowdy-cli-presentation/`, `.briefback/delegation/` and `custom-delegation-roles/` (tool deny lists). Not read in full by me.
+[original Space migration plan](https://github.com/reforma-ai/clowdy/blob/fc03143dc71fe79c340ac93d1f6fe9e43432e03d/.briefback/canonical-spaces/plan.md), `.briefback/distributed-backend/plan.md` and `research/` (ownership, topology, desktop-routing), [Cloud PostgreSQL delivery plan](https://github.com/reforma-ai/clowdy/blob/fc03143dc71fe79c340ac93d1f6fe9e43432e03d/.briefback/cloud-postgres/plan.md), `.briefback/clowdy-cli-presentation/`, `.briefback/delegation/` and `custom-delegation-roles/` (tool deny lists). Not read in full by me.
 
 ## How this could be verified
 

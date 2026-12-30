@@ -1,6 +1,6 @@
 # Sidebar, new chat and stream: local and remote device differences
 
-Audit of `packages/app/src/features/agents`, `features/chats`, `stream`, `features/quickSearch` and `shell/shellCommands.ts` at `46cfadc0f`. Everything here comes from reading the code. Nothing was run and no app was driven. Draft routing findings from `.briefback/device-parity-audit` are not repeated.
+Audit of `packages/app/src/features/agents`, `features/chats`, `stream`, `features/quickSearch` and `shell/shellCommands.ts` at `46cfadc0f`. Everything here comes from reading the code. Nothing was run and no app was driven. Draft routing findings from [the earlier parity audit](https://github.com/reforma-ai/clowdy/tree/fc03143dc71fe79c340ac93d1f6fe9e43432e03d/.briefback/device-parity-audit) are not repeated.
 
 Paths are relative to `packages/app/src` unless they start with another folder. "Local" is this computer's daemon. "Device" is an enrolled daemon. "Web" is `cloudOnly`. Sizes: S is a few lines in one place, M is several files, L needs its own stage.
 

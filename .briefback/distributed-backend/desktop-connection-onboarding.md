@@ -1,4 +1,4 @@
-> Superseded by CLO-687, Stage 5 of CLO-682. The Direct onboarding, API-key listener and incoming-access controls described below are retired. These notes record historical implementation evidence. Existing records and credentials are preserved; backend enrollment is primary and SSH installation/tunnels remain supported. See `../unified-machine-connections/stage5-evidence.md` for current behavior and verification.
+> Superseded by CLO-687, Stage 5 of CLO-682. The Direct onboarding, API-key listener and incoming-access controls described below are retired. These notes record historical implementation evidence. Existing records and credentials are preserved; backend enrollment is primary and SSH installation/tunnels remain supported. See the [device transport map](../docs/map/device-transport.md) for current behavior.
 
 # Desktop machine connection onboarding
 

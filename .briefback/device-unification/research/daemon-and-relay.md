@@ -9,7 +9,7 @@ Read-only audit. Checked by running the production classifier on the requests th
   - **Relay:** the worker checks every frame against `packages/protocol/src/backendWorkspace.ts`. Anything not listed there is refused.
 - As a result, a feature can work over SSH and stop working when the same device is reached through the backend.
 - Reads, Git, files, servers, sign-ins, skills and MCP are at parity. The gaps are commands, one terminal read and machine-wide settings.
-- The refused commands date from an early rule that a remote workspace is a "local workspace core" (`.briefback/enrolled-machine-parity/stage2-workspace-actions-evidence.md:28-44`). Access is now owner-only, and many exclusions from that list were already lifted.
+- The refused commands date from an early rule that a remote workspace is a "local workspace core" ([earlier command checks](https://github.com/reforma-ai/clowdy/blob/fc03143dc71fe79c340ac93d1f6fe9e43432e03d/.briefback/enrolled-machine-parity/stage2-workspace-actions-evidence.md#L28-L44)). Access is now owner-only, and many exclusions from that list were already lifted.
 - The relay's refusal has no `requestId`, so the client does not recognise it as a command result. It sends the command three times, then shows "The daemon answered 400" (`packages/app/src/daemon/httpTransport.ts:202`, `:1805-1855`).
 
 ## Behavior bugs
