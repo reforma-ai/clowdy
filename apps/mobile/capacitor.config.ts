@@ -10,7 +10,7 @@ const config: CapacitorConfig = {
         CapacitorHttp: { enabled: false },
         SystemBars: { insetsHandling: 'css' },
         Keyboard: { resize: KeyboardResize.None, resizeOnFullScreen: false },
-        SplashScreen: { launchAutoHide: false, backgroundColor: '#242526' },
+        SplashScreen: { launchAutoHide: false },
     },
     ios: { contentInset: 'never', allowsLinkPreview: false, scrollEnabled: false },
     android: { backgroundColor: '#242526' },
