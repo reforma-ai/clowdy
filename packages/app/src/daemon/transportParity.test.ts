@@ -415,7 +415,7 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
             folders: [{ id: 'f_1', name: 'App', git: null, path: '/tmp/app' }],
         }),
     resetSpaceFolder: t =>
-        t.resetSpaceFolder({
+        t.resetSpaceFolder!({
             backendId: 'b_1',
             spaceId: 'spc_1',
             spaceName: 'Space',
@@ -450,7 +450,7 @@ const ADMITTED_HTTP_METHODS: Record<string, (t: TestHttpTransport) => Promise<un
     saveProjectWorktreeNames: t => t.saveProjectWorktreeNames('prj_1', { names: [{ keys: ['path'], name: 'Dev' }] }),
     getDatabaseInfo: t => t.getDatabaseInfo(),
     compactDatabase: t => t.compactDatabase(),
-    getUsage: t => t.getUsage({ days: 30, timeZone: 'UTC' }),
+    getUsage: t => t.getUsage(),
     getHealth: t => t.getHealth(),
     getAgents: t => t.getAgents(),
     getAgentModels: t => t.getAgentModels('claude', true),

@@ -51,11 +51,14 @@ export function pullRequestRows(
 export function BranchPullRequestList({
     projectId,
     rows,
+    isFollowed,
     provider,
     onOpen,
 }: {
     projectId: ProjectId;
     rows: readonly PullRequestRow[];
+    /** Whether the chat shows the CI of this one, which keeps it out of the archive. */
+    isFollowed?: (row: PullRequestRow) => boolean;
     /** `gitlab` for merge requests. */
     provider?: 'gitlab';
     onOpen?: () => void;
@@ -64,7 +67,7 @@ export function BranchPullRequestList({
     const [checksOf, setChecksOf] = useState<string>();
     /** The row whose checks are open: the popover stands at its edge, whatever is in the row. */
     const checksRow = useRef<Element | null>(null);
-    const { visible, archived } = partitionPullRequests(rows);
+    const { visible, archived } = partitionPullRequests(rows, isFollowed);
     const checked = rows.find(pr => pr.url === checksOf && hasChecks(pr.checks));
 
     // A push takes the checks away, and an archived row itself: the popover has nothing to stand at, and is not to open again by itself.

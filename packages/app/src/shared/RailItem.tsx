@@ -25,6 +25,8 @@ interface RailItemCommonProps {
     id?: string;
     dragHoverKey?: string;
     onPress: () => void;
+    onContextMenu?: ComponentProps<'button'>['onContextMenu'];
+    onKeyDown?: ComponentProps<'button'>['onKeyDown'];
 }
 
 export type RailItemProps = RailItemCommonProps &
@@ -51,6 +53,8 @@ export function RailItem({
     id,
     dragHoverKey,
     onPress,
+    onContextMenu,
+    onKeyDown,
 }: RailItemProps) {
     return (
         <Tooltip
@@ -68,6 +72,8 @@ export function RailItem({
                 aria-current={current ? 'page' : undefined}
                 data-drag-hover-key={dragHoverKey}
                 onClick={onPress}
+                onContextMenu={onContextMenu}
+                onKeyDown={onKeyDown}
             >
                 <span className={styles.glyph}>
                     {Icon ? <Icon width={size} height={size} aria-hidden /> : glyph}

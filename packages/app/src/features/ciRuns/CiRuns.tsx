@@ -28,7 +28,7 @@ export const CiRuns = observer(function CiRuns({
     const root = useRootStore();
     const project = useProjectState();
     const transport = usePlaceTransport();
-    const runs = useCiRuns(chat.id);
+    const runs = useCiRuns(project.id, chat.id);
     const stream = useChatStream(chat);
     const liveUserMessages = stream?.liveUserMessageCount ?? 0;
     const queueKey = (chat.queue ?? []).map(entry => entry.id).join('\0');

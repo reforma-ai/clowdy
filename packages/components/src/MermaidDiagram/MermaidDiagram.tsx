@@ -10,7 +10,38 @@ import styles from './MermaidDiagram.module.css';
 let sequence = 0;
 let queue = Promise.resolve();
 
-function renderDiagram(source: string, dark: boolean, signal: AbortSignal): Promise<string> {
+type ChatLook = 'classic' | 'handDrawn';
+
+function chatTheme(dark: boolean) {
+    const style = getComputedStyle(document.documentElement);
+    const color = (name: string) => style.getPropertyValue(name).trim();
+    const text = color('--color-text');
+    return {
+        darkMode: dark,
+        background: color('--color-background'),
+        primaryColor: color('--color-surface'),
+        primaryTextColor: text,
+        primaryBorderColor: text,
+        secondaryColor: color('--color-secondary-light'),
+        secondaryTextColor: text,
+        secondaryBorderColor: color('--color-secondary-border-hover'),
+        tertiaryColor: color('--color-surface-float'),
+        tertiaryTextColor: text,
+        tertiaryBorderColor: color('--color-secondary-border-hover'),
+        lineColor: color('--color-secondary-content'),
+        edgeLabelBackground: color('--color-background'),
+        textColor: text,
+        fontFamily: 'system-ui, sans-serif',
+        fontSize: '13px',
+    };
+}
+
+function renderDiagram(
+    source: string,
+    dark: boolean,
+    chatLook: ChatLook | undefined,
+    signal: AbortSignal
+): Promise<string> {
     // Do not let document-supplied settings override the application's render policy.
     if (source.length > 20_000 || /%%\s*\{|^\s*---\s*$/m.test(source)) {
         return Promise.reject(new Error(m.common_unsupported_diagram_configuration()));
@@ -24,7 +55,16 @@ function renderDiagram(source: string, dark: boolean, signal: AbortSignal): Prom
             startOnLoad: false,
             securityLevel: 'strict',
             htmlLabels: false,
-            theme: dark ? 'dark' : 'default',
+            ...(chatLook
+                ? {
+                      theme: 'base',
+                      themeVariables: chatTheme(dark),
+                      themeCSS: '.edgeLabel rect { opacity: 1; }',
+                      look: chatLook,
+                      handDrawnSeed: 1,
+                      flowchart: { padding: 8, nodeSpacing: 24, rankSpacing: 24 },
+                  }
+                : { theme: dark ? 'dark' : 'default' }),
             suppressErrorRendering: true,
             maxTextSize: 20_000,
             maxEdges: 500,
@@ -55,11 +95,14 @@ export const MermaidDiagram = observer(function MermaidDiagram({
     source,
     children,
     forceSource = false,
+    chatLook,
     onPreviewVisibilityChange,
 }: {
     source: string;
     children?: ReactNode;
     forceSource?: boolean;
+    /** Chat diagrams use the app palette and the selected look. */
+    chatLook?: ChatLook;
     /** Used by a ProseMirror node view, whose source DOM must remain outside React's ownership. */
     onPreviewVisibilityChange?: (visible: boolean) => void;
 }) {
@@ -76,7 +119,7 @@ export const MermaidDiagram = observer(function MermaidDiagram({
     useEffect(() => {
         const controller = new AbortController();
         const timer = setTimeout(() => {
-            void renderDiagram(source, dark, controller.signal).then(
+            void renderDiagram(source, dark, chatLook, controller.signal).then(
                 url => {
                     if (!controller.signal.aborted) setResult({ source, dark, url });
                 },
@@ -89,7 +132,7 @@ export const MermaidDiagram = observer(function MermaidDiagram({
             controller.abort();
             clearTimeout(timer);
         };
-    }, [source, dark]);
+    }, [source, dark, chatLook]);
 
     return (
         <div className={styles.root}>

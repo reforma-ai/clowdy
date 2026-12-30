@@ -12,6 +12,7 @@ import { BranchPullRequestList } from '../changes/BranchPullRequestList';
 import { gitFactsOf } from '../changes/gitFacts';
 import { registerComposer } from '../chats/composerBridge';
 import { openEffects } from '../openWith';
+import { checkBars } from './ciRun';
 import { pullRequestCiOf } from './pullRequestCi';
 import { CI_POLL_MS } from './usePullRequestCi';
 
@@ -63,7 +64,7 @@ describe('the checks of a pull request in its row', () => {
         await settle();
     };
     const counter = () => container.querySelector<HTMLElement>('button[aria-haspopup="dialog"]')!;
-    const count = (check: string) => container.querySelector(`[data-check="${check}"]`)?.textContent;
+    const bars = () => [...counter().querySelectorAll<HTMLElement>('[data-state]')].map(bar => bar.dataset.state);
     const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
     const prUrl = () => gitFactsOf(transport).of(PLACE).pr!.url;
     const button = (name: string) =>
@@ -93,13 +94,12 @@ describe('the checks of a pull request in its row', () => {
         vi.useRealTimers();
     });
 
-    it('reads the jobs only when the counter is pressed, and leaves the row to open the site', async () => {
+    it('reads the jobs only when the bars are pressed, and leaves the row to open the site', async () => {
         const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined as never);
         await draw('open');
         const read = vi.spyOn(transport, 'getPullRequestCi');
 
-        expect(count('failed')).toBe('1');
-        expect(count('running')).toBe('5/7');
+        expect(bars()).toEqual(['passed', 'passed', 'passed', 'failed', 'running', 'running', 'skipped']);
         expect(read).not.toHaveBeenCalled();
 
         await press(counter());
@@ -145,12 +145,11 @@ describe('the checks of a pull request in its row', () => {
         await draw('closed');
         const rows = vi.spyOn(transport, 'getGitPullRequest');
         await press(counter());
-        expect(count('failed')).toBe('1');
+        expect(bars()).toContain('failed');
 
         await press(button('Re-run failed'));
 
-        expect(count('failed')).toBeUndefined();
-        expect(count('running')).toBe('0/1');
+        expect(bars()).toEqual(['running']);
         expect(dialog()?.textContent).toContain('0 of 1 done');
         // The row heard it from the device and did not read on its own.
         expect(rows).not.toHaveBeenCalled();
@@ -164,7 +163,7 @@ describe('the checks of a pull request in its row', () => {
         await press(button('Re-run failed'));
 
         expect(toast.error).toHaveBeenCalledTimes(1);
-        expect(count('failed')).toBe('1');
+        expect(bars()).toContain('failed');
     });
 
     it('reads again while CI goes on, and stops when it is closed', async () => {
@@ -226,8 +225,22 @@ describe('the checks of a pull request in its row', () => {
 
         await act(async () => pullRequestCiOf(transport).note(url, { ...none, state: 'pending', pending: 1 }));
         await settle();
-        expect(count('running')).toBe('0/1');
+        expect(bars()).toEqual(['running']);
         expect(dialog()).toBeNull();
+    });
+
+    it('tells the checks that wait from those that run, and shows what the counts lack', () => {
+        const none = { passing: 0, failing: 0, pending: 0, skipped: 0 };
+        const states = (checks: Parameters<typeof checkBars>[0]) => checkBars(checks).map(({ state }) => state);
+
+        expect(states({ ...none, state: 'pending', passing: 1, pending: 3, waiting: 2 })).toEqual([
+            'passed',
+            'running',
+            'waiting',
+            'waiting',
+        ]);
+        expect(states({ ...none, state: 'pending' })).toEqual(['waiting']);
+        expect(states({ ...none, state: 'failing', passing: 1 })).toEqual(['passed', 'failed']);
     });
 
     it('keeps what the device said when a read does not know the checks', () => {

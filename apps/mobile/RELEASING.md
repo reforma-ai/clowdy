@@ -1,0 +1,55 @@
+# Release Clowdy for Android and iOS
+
+The [mobile release workflow](../../.github/workflows/release-mobile.yml) runs after a push to `main` that touches the mobile app or its shared build inputs. You can also run **Release mobile** from `main` in GitHub Actions. It builds the web bundle once, then packages Android and iOS in parallel. The mobile version uses the major and minor from `apps/mobile/package.json` and the first-parent commit count on `main` as the patch. That count is also the Android version code.
+
+The signed `Clowdy-<version>-android.apk` goes into the [mobile GitHub prerelease](https://github.com/reforma-ai/clowdy/releases/tag/mobile). The iOS job independently uploads the matching iPhone and iPad build to App Store Connect for TestFlight. Neither needs a desktop shell version bump.
+
+## Nightly from next
+
+The same workflow checks `next` each day at 06:00 in `America/Montevideo`. Choose **nightly** when running **Release mobile** manually from `main`. Nightly builds both platforms from the same selected commit. It skips Android if that revision already has an APK and skips iOS if that revision was uploaded to App Store Connect. If Apple rejects a build during processing, choose **Retry the selected Nightly revision if Apple rejected it after upload** on a manual Nightly run. The Nightly patch and Android version code count all commits reachable from `next`, including after a fast-forward through a merge on `main`.
+
+Nightly installs as **Clowdy Nightly** with ID `app.clowdy.mobile.nightly` on both platforms. It can run alongside Stable, with its own app data. The Nightly APK comes from the [mobile-nightly GitHub prerelease](https://github.com/reforma-ai/clowdy/releases/tag/mobile-nightly) and checks that channel for updates. On iOS, use the separate **Clowdy Nightly** TestFlight invitation.
+
+Create a `mobile-nightly-release` GitHub environment and restrict it to workflow runs on `main`. The unprivileged build jobs check out the selected `next` revision. Separate jobs on `main` sign and publish the APK and iOS archive from the build artifacts. Add the signing secrets below to the Nightly environment for the platforms you want to enable. Keep a dedicated long-lived Android Nightly keystore separate from Stable. For iOS, register `app.clowdy.mobile.nightly` and create its own App Store Connect app record and provisioning profile. Set `CLOWDY_ANDROID_NIGHTLY_RELEASE` and `CLOWDY_TESTFLIGHT_NIGHTLY_RELEASE` as repository Actions variables for the respective platforms.
+
+## Set up GitHub Actions
+
+For Stable, create the `mobile-release` environment in **Settings → Environments** and restrict deployments to the `main` branch. Put the signing secrets below in that environment. Set the enable switches as **repository** Actions variables after their platform is configured. An unset switch skips its platform.
+
+### Android
+
+Use the same private Android signing key for every release so an installed APK can be updated. If this is the first signed release, create a release keystore and keep a secure backup. For example, run `keytool -genkeypair -keystore clowdy-android.p12 -storetype PKCS12 -alias clowdy -keyalg RSA -keysize 3072 -validity 10000` outside the checkout.
+
+| Environment secret | Value |
+| --- | --- |
+| `ANDROID_KEYSTORE` | Base64 of the keystore file |
+| `ANDROID_KEYSTORE_PASSWORD` | Keystore password |
+| `ANDROID_KEY_ALIAS` | Signing key alias |
+| `ANDROID_KEY_PASSWORD` | Signing key password. Use the keystore password if the key has the same password |
+
+Set `CLOWDY_ANDROID_RELEASE` to `true`. The workflow aligns, signs and verifies the APK before publishing it. Download the highest-version APK from the mobile prerelease for the first installation.
+
+The APK from this workflow can check for updates in **Settings → About**. The mobile prerelease includes `Clowdy-android.json`, which gives the app the Android version code, size and checksum of the signed APK. The publisher uploads the APK before announcing it and keeps the ten most recent APKs. When an update is available, Clowdy downloads and verifies it, then opens Android's installer for confirmation. If Android asks to allow installs from Clowdy, enable that permission and return to tap **Update** again.
+
+Anyone upgrading from an APK built before in-app updates must first install a newer signed APK from GitHub. Android requires the installed app and its update to use the same signing key. The workflow enables this feature only for the APK it publishes directly; normal local Android builds omit the install permission.
+
+### iPhone and iPad
+
+Register the explicit `app.clowdy.mobile` App ID on the Apple Developer team and create an iOS app record for that ID in App Store Connect. Create an Apple Distribution certificate and an App Store Connect provisioning profile for that app and certificate. Export the certificate and private key together as a password-protected `.p12`.
+
+| Environment secret | Value |
+| --- | --- |
+| `IOS_DISTRIBUTION_CERTIFICATE` | Base64 of the Apple Distribution `.p12` |
+| `IOS_DISTRIBUTION_PASSWORD` | Password of the `.p12` |
+| `IOS_PROVISIONING_PROFILE` | Base64 of the `.mobileprovision` file |
+| `APPLE_API_KEY` | Base64 of the App Store Connect team API key `.p8`, with upload access to the app |
+| `APPLE_API_KEY_ID` | ID of that API key |
+| `APPLE_API_ISSUER` | Issuer ID from App Store Connect |
+
+Use the signing team's ID in the `APPLE_TEAM_ID` repository Actions variable. Set `CLOWDY_TESTFLIGHT_RELEASE` to `true`. The workflow archives using the supplied profile and uploads through Xcode. The App Store Connect build number includes the run number and attempt so a job can be retried with a fresh build number.
+
+After processing, assign the build to a group under **App Store Connect → Clowdy → TestFlight**. You can enable automatic distribution for an internal group once it has testers. External groups need Apple's first-build beta review. Complete export compliance information in App Store Connect if prompted.
+
+If a TestFlight upload fails, fix the credential or App Store Connect issue and re-run the failed job within three days while the web artifact is still available. After that, start a fresh mobile run from `main`. Android publication runs independently.
+
+See [Android APK signing](https://developer.android.com/tools/apksigner), [Apple build uploads](https://developer.apple.com/help/app-store-connect/manage-builds/upload-builds/), and [TestFlight internal testing](https://developer.apple.com/help/app-store-connect/test-a-beta-version/add-internal-testers/).

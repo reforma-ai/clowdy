@@ -5,6 +5,8 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useRef } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
+import { pullRequestKey } from '../ciRuns/pullRequestCi';
+import { useCiRuns } from '../ciRuns/useCiRuns';
 import { BranchPullRequestList, pullRequestRows } from './BranchPullRequestList';
 import { branchPullRequestsOf, useBranchPullRequests } from './branchPullRequests';
 import { createRepositoryButton } from './changesActions';
@@ -91,6 +93,9 @@ export const SourceControl = observer(function SourceControl({
     const hasOpenPullRequest = rows.some(row => row.state === 'open' || row.state === 'draft');
     const { items: linked, unlink } = useChatPullRequests({ projectId, chatId, refreshKey: generation });
     const displayRows = mergeChatPullRequestRows(rows, linked, url => void unlink(url));
+    const followed = new Set(
+        useCiRuns(projectId, chatId).flatMap(({ kind, url }) => (kind === 'checks' ? pullRequestKey(url) : []))
+    );
     const gitlab =
         facts?.provider === 'gitlab' || history?.value?.provider === 'gitlab' ? ('gitlab' as const) : undefined;
     const controls = useSourceControlRepository(projectId, place, facts, git, gitlab);
@@ -146,6 +151,7 @@ export const SourceControl = observer(function SourceControl({
                 key={JSON.stringify([projectId, folder.id, workspaceId, historyBranch])}
                 projectId={projectId}
                 rows={displayRows}
+                isFollowed={row => followed.has(pullRequestKey(row.url))}
                 provider={gitlab}
                 onOpen={onPullRequestOpen}
             />

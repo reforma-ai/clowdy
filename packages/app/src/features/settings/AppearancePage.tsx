@@ -4,6 +4,7 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
@@ -14,6 +15,7 @@ import { getLocaleChoice, setLocaleChoice } from '../../locale';
 import { useOptionalRootStore } from '../../stores';
 import { getTheme, setTheme } from '../../theme';
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
+import { diagramStylePreference } from '../chats/diagramStylePreference';
 import { colors, setMascotAppearance, shapes, useMascotAppearance } from '../sidePanel/mascotAppearance';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import styles from './AppearancePage.module.css';
@@ -123,6 +125,27 @@ export function AppearancePage() {
                                 />
                             ))}
                         </Box>
+                    </SettingsLayout.Row>
+                    <SettingsLayout.Row
+                        searchId="appearance.diagram-style"
+                        title={m.desktop_diagram_style()}
+                        description={m.desktop_diagram_style_description()}
+                    >
+                        <ToggleButtonGroup
+                            aria-label={m.desktop_diagram_style()}
+                            size="sm"
+                            selectedKeys={[diagramStylePreference.style]}
+                            onSelectionChange={keys => {
+                                diagramStylePreference.setStyle(keys.has('handDrawn') ? 'handDrawn' : 'classic');
+                            }}
+                        >
+                            <ToggleButtonGroupItem value="classic">
+                                {m.desktop_diagram_style_classic()}
+                            </ToggleButtonGroupItem>
+                            <ToggleButtonGroupItem value="handDrawn">
+                                {m.desktop_diagram_style_hand_drawn()}
+                            </ToggleButtonGroupItem>
+                        </ToggleButtonGroup>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         searchId="appearance.space-switcher"

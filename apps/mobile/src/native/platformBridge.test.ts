@@ -74,6 +74,7 @@ vi.mock('@capacitor/local-notifications', () => ({
     },
 }));
 vi.mock('@clowdy/app/theme', () => ({ onSystemBarThemeChange: () => () => undefined }));
+vi.mock('./androidUpdates', () => ({ androidUpdates: { check: async () => null } }));
 vi.mock('./clowdyNative', () => ({ isNativeMobile: () => true, ClowdyNative: { wsCloseAll: boundary.closeAll } }));
 vi.mock('./mobileBackends', () => ({ mobileBackends: { wakeSignInPoll: boundary.wakePoll } }));
 

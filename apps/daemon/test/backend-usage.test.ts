@@ -91,7 +91,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 machine,
                 admin: as(admin.token),
                 bob: as(bob.credential.token),
-                usage: async () => (await ada<AccountUsage>('GET', '/v1/usage?timeZone=UTC')).body,
+                usage: async () => (await ada<AccountUsage>('GET', '/v1/usage/counts')).body,
                 send: (period: string, letter: string, ...records: UsageRecord[]) =>
                     machine('PUT', `/v1/usage/sources/${SOURCE}`, {
                         startedAt: 5,
@@ -125,19 +125,18 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 sourceId: SOURCE,
                 machineId: paired.machine.id,
                 startedAt: 5,
-                months: [{ month: '2026-08', messages: 1, inputTokens: 7 }],
-                days: [{ date: '2026-09-01', messages: 5, chats: 2 }],
-                models: [{ engine: 'claude', model: 'opus', inputTokens: 7 }],
+                counts: [
+                    { period: '2026-08', messages: 1 },
+                    { period: '2026-08', spaceId: space.id, engine: 'claude', model: 'opus', inputTokens: 7 },
+                    { period: '2026-09-01', messages: 5 },
+                    { period: '2026-09-01', spaceId: 'space_gone', chats: 2 },
+                ],
             });
-            expect(sources[0]!.spaces.map(({ spaceId, name }) => [spaceId, name])).toEqual([
-                [undefined, undefined],
-                [space.id, 'Website'],
-                ['space_gone', undefined],
-            ]);
+            expect(sources[0]!.spaceNames).toEqual({ [space.id]: 'Website' });
 
-            expect((await bob<AccountUsage>('GET', '/v1/usage?timeZone=UTC')).body.sources).toEqual([]);
-            expect((await admin('GET', '/v1/usage?timeZone=UTC')).status).toBe(403);
-            expect((await machine('GET', '/v1/usage?timeZone=UTC')).status).toBe(403);
+            expect((await bob<AccountUsage>('GET', '/v1/usage/counts')).body.sources).toEqual([]);
+            expect((await admin('GET', '/v1/usage/counts')).status).toBe(403);
+            expect((await machine('GET', '/v1/usage/counts')).status).toBe(403);
             expect((await machine('PATCH', '/v1/usage', { sync: true })).status).toBe(403);
             expect((await ada('GET', `/v1/usage/sources/${SOURCE}`)).status).toBe(403);
         });
@@ -158,7 +157,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
         });
 
         test('refuses everything that is not a count', async () => {
-            const { send, usage, ada } = await backend();
+            const { send, usage } = await backend();
             for (const record of [
                 { messages: 1, title: 'Fix the login' },
                 { messages: -1 },
@@ -171,8 +170,6 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 expect((await send('2026-09-01', 'a', record)).status, JSON.stringify(record)).toBe(400);
             for (const period of ['2026-13', '2026-09-32', 'September', '2026'])
                 expect((await send(period, 'a', { messages: 1 })).status, period).toBe(400);
-            for (const query of ['', '?timeZone=Mars%2FBase', '?timeZone=UTC&days=0'])
-                expect((await ada('GET', `/v1/usage${query}`)).status, query).toBe(400);
             expect((await usage()).sources).toEqual([]);
         });
 
@@ -204,15 +201,12 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             await sync.sync();
             const [source] = (await usage()).sources;
             expect(source).toMatchObject(usageSource(db));
-            expect(source!.days.map(({ date, messages }) => [date, messages])).toEqual([
-                ['2026-08-01', 1],
-                ['2026-08-02', 2],
-                ['2026-12-30', 3],
+            expect(source!.counts).toEqual([
+                { period: '2026-08-01', spaceId: space.id, messages: 1 },
+                { period: '2026-08-02', messages: 2 },
+                { period: '2026-12-30', messages: 3 },
             ]);
-            expect(source!.spaces.map(({ spaceId, name, messages }) => [spaceId, name, messages])).toEqual([
-                [space.id, 'Website', 1],
-                [undefined, undefined, 5],
-            ]);
+            expect(source!.spaceNames).toEqual({ [space.id]: 'Website' });
 
             const requests = spyOn(globalThis, 'fetch');
             try {
@@ -229,8 +223,11 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 requests.mockRestore();
             }
             const [folded] = (await usage()).sources;
-            expect(folded!.days.map(({ date }) => date)).toEqual(['2026-12-30']);
-            expect(folded!.months).toMatchObject([{ month: '2026-08', messages: 3 }]);
+            expect(folded!.counts).toEqual([
+                { period: '2026-08', messages: 2 },
+                { period: '2026-08', spaceId: space.id, messages: 1 },
+                { period: '2026-12-30', messages: 3 },
+            ]);
         });
     });
 }

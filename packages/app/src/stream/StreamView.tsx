@@ -21,6 +21,7 @@ import {
     useState,
 } from 'react';
 
+import { ChatDiagramStyleContext, diagramStylePreference } from '../features/chats/diagramStylePreference';
 import { useOptionalProjectState } from '../stores/hooks';
 import { RevokeBlobUrlContext } from './blobUrlRetention';
 import { COMPACT_TOOL } from './compaction';
@@ -621,7 +622,7 @@ export const StreamView = observer(function StreamView({
         forkPoint !== undefined &&
         (block.kind === 'item' ? block.item.id === forkPoint : block.items.some(item => item.id === forkPoint));
 
-    return (
+    const content = (
         <StreamLinksContext value={links}>
             <ImageAttachmentsContext value={imageAttachments}>
                 <RevokeBlobUrlContext value={revokeBlobUrl}>
@@ -790,6 +791,7 @@ export const StreamView = observer(function StreamView({
             </ImageAttachmentsContext>
         </StreamLinksContext>
     );
+    return <ChatDiagramStyleContext value={diagramStylePreference.style}>{content}</ChatDiagramStyleContext>;
 });
 
 function WaitingNotice({ message, until }: { message: string; until?: number }) {

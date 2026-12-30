@@ -1170,7 +1170,7 @@ describe('the sidebar', () => {
         ).toBe('false');
 
         const pullRequest = sidebar.querySelector('[role="row"][aria-label^="Open PR 128"]')!;
-        const checks = pullRequest.querySelector('[data-check="failed"]')!;
+        const checks = pullRequest.querySelector('button[aria-haspopup="dialog"] [data-state="failed"]')!;
 
         open.mockClear();
         await press(checks.closest('button')!);

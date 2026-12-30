@@ -4,6 +4,7 @@ import { observer } from 'mobx-react-lite';
 import { commandTooltip } from '../../hotkeys';
 import { RailItem } from '../../shared/RailItem';
 import { useRootStore } from '../../stores';
+import { InfoPanelMenu, useInfoPanelMenu } from '../chats/InfoPanelMenu';
 import { SIDE_PANEL_TAB_LABELS, sidePanelTabCommand } from './commands';
 import styles from './PanelTabItems.module.css';
 import { visiblePanelTabs } from './panelOrder';
@@ -27,8 +28,9 @@ export const PanelTabItems = observer(function PanelTabItems({
     const { ui, secondaryDataReady } = useRootStore();
     const changes = useChangesSummary(secondaryDataReady);
     const terminal = useTerminalSummary(secondaryDataReady);
+    const infoMenu = useInfoPanelMenu();
 
-    return visiblePanelTabs(ui).map(tab => {
+    const items = visiblePanelTabs(ui).map(tab => {
         const label = SIDE_PANEL_TAB_LABELS[tab];
         const hint = commandTooltip(label, sidePanelTabCommand(tab));
         const details =
@@ -66,7 +68,15 @@ export const PanelTabItems = observer(function PanelTabItems({
                 }
                 tooltipPlacement="left"
                 onPress={() => onPress(tab)}
+                {...(tab === 'info' && infoMenu.triggerProps)}
             />
         );
     });
+
+    return (
+        <>
+            {items}
+            {infoMenu.isOpen && <InfoPanelMenu contextMenu={infoMenu} />}
+        </>
+    );
 });
