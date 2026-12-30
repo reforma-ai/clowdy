@@ -1,4 +1,5 @@
 .pathHeader {
+    min-block-size: var(--spacing-24);
     margin-block-end: var(--spacing-xxs);
 }
 

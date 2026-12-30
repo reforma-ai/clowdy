@@ -1725,7 +1725,6 @@
     "desktop_settings_space_added": "Se añadió {name}",
     "desktop_settings_space_opened_same_folders": "Se abrió {name} porque tiene las mismas carpetas",
     "desktop_settings_folder_use_default": "Restablecer la ubicación",
-    "desktop_settings_folder_undo_reset": "Deshacer el restablecimiento",
     "desktop_settings_clone_to": "Clonar en",
     "desktop_settings_clone_browse": "Examinar…",
     "desktop_settings_clone_invalid_url": "Introduce una URL válida del repositorio",

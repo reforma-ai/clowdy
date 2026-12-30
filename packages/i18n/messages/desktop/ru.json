@@ -1758,7 +1758,6 @@
     "desktop_settings_space_added": "Space «{name}» добавлен",
     "desktop_settings_space_opened_same_folders": "Открыт Space «{name}» с теми же папками",
     "desktop_settings_folder_use_default": "Сбросить путь",
-    "desktop_settings_folder_undo_reset": "Отменить сброс",
     "desktop_settings_clone_to": "Клонировать в",
     "desktop_settings_clone_browse": "Выбрать…",
     "desktop_settings_clone_invalid_url": "Введите корректный URL репозитория",

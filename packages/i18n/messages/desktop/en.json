@@ -1732,7 +1732,6 @@
     "desktop_settings_space_added": "Added {name}",
     "desktop_settings_space_opened_same_folders": "Opened {name}, it has the same folders",
     "desktop_settings_folder_use_default": "Reset to default",
-    "desktop_settings_folder_undo_reset": "Undo reset",
     "desktop_settings_clone_to": "Clone to",
     "desktop_settings_clone_browse": "Browse…",
     "desktop_settings_clone_invalid_url": "Enter a valid repository URL",

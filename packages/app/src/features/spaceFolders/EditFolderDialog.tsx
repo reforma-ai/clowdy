@@ -250,20 +250,20 @@ function EditFolderForm({
                     {reset ? (
                         <Box direction="row" align="center" justify="between" gap="sm" className={styles.pathHeader}>
                             <FormField.Label>{m.desktop_settings_folder_path()}</FormField.Label>
-                            <Button
-                                size="xs"
-                                variant="transparent"
-                                className={styles.pathAction}
-                                isDisabled={Boolean(pathBlocked) || isPending || isBrowsing}
-                                onPress={() => {
-                                    setUseDefault(!useDefault);
-                                    setPathError(undefined);
-                                }}
-                            >
-                                {useDefault
-                                    ? m.desktop_settings_folder_undo_reset()
-                                    : m.desktop_settings_folder_use_default()}
-                            </Button>
+                            {!useDefault && (
+                                <Button
+                                    size="xs"
+                                    variant="transparent"
+                                    className={styles.pathAction}
+                                    isDisabled={Boolean(pathBlocked) || isPending || isBrowsing}
+                                    onPress={() => {
+                                        setUseDefault(true);
+                                        setPathError(undefined);
+                                    }}
+                                >
+                                    {m.desktop_settings_folder_use_default()}
+                                </Button>
+                            )}
                         </Box>
                     ) : (
                         <FormField.Label>{m.desktop_settings_folder_path()}</FormField.Label>
@@ -299,12 +299,11 @@ function EditFolderForm({
                             <Text role="alert" variant="sm" color="danger" wrap="anywhere">
                                 {pathError}
                             </Text>
-                            {savePath && (
+                            {!useDefault && movePath && (
                                 <Button
                                     variant="filled"
                                     size="sm"
                                     onPress={() => {
-                                        setUseDefault(false);
                                         setPath(savedPath);
                                         setPathError(undefined);
                                     }}
