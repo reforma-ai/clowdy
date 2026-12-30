@@ -260,14 +260,16 @@ export class SpaceFolderSetup {
         id: string,
         path: string,
         { previousPath, create }: { previousPath?: string; create: boolean }
-    ): Promise<void> {
+    ): Promise<boolean> {
         const row = this.rows.find(item => item.folder.id === id);
-        if (this.busy || !this.isCurrent() || !row || !path.trim()) return;
+        if (this.busy || !this.isCurrent() || !row || !path.trim()) return false;
         this.busy = true;
         ++this.read;
         this.update(id, { failure: undefined });
+        let attached = false;
         try {
             await this.attach(row.folder, path.trim(), { previousPath, create });
+            attached = true;
         } catch (error) {
             if (this.isCurrent()) runInAction(() => this.update(id, { failure: reasonOf(error) }));
         } finally {
@@ -276,6 +278,7 @@ export class SpaceFolderSetup {
             });
         }
         await this.load();
+        return attached;
     }
 
     private attach(

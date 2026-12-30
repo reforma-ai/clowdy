@@ -470,9 +470,10 @@ it('cancels one clone from its row and leaves the other running', async () => {
     await vi.waitFor(() => expect(clone).toHaveBeenCalledTimes(2));
     // Git writes to the place of a folder being cloned, so it stays there.
     await press(byLabel(m.desktop_space_folders_more({ name: 'Docs' }), row('f_docs')));
-    const change = document.querySelector('[role="menuitem"][data-key="change"]');
-    expect(change?.getAttribute('aria-disabled')).toBe('true');
-    await press(byLabel(m.desktop_space_folders_more({ name: 'Docs' }), row('f_docs')));
+    await press(document.querySelector('[role="menuitem"][data-key="edit"]'));
+    const editor = Modal.opened.at(-1)!.windowEl!;
+    expect(byLabel(m.desktop_settings_clone_browse(), editor)).toBeNull();
+    await press(byLabel(m.common_cancel(), editor));
     await press(byLabel(m.common_cancel(), row('f_app')));
     await vi.waitFor(() => expect(cloneIn('f_app')).not.toBeNull());
     expect({
@@ -564,7 +565,7 @@ it('says that other files are in the way and moves them aside only when asked', 
     );
     await vi.waitFor(() => expect(byLabel(m.common_cancel(), row('f_app'))).toBeNull(), 5000);
 });
-it('takes a located path at once, as a new place only for a folder with nothing in it', async () => {
+it('locates a missing folder and validates a replacement checkout on Save', async () => {
     const { attach } = await open({ found: { f_docs: '/existing/docs' } });
     await vi.waitFor(() => expect(locate('Notes', row('f_plain'))?.disabled).toBe(false));
     attach.mockClear();
@@ -578,12 +579,12 @@ it('takes a located path at once, as a new place only for a folder with nothing 
         })
     );
     await press(byLabel(m.desktop_space_folders_more({ name: 'docs' }), row('f_docs')));
-    const change = () => document.querySelector<HTMLElement>('[role="menuitem"][data-key="change"]');
-    await vi.waitFor(() => expect(change()?.getAttribute('aria-disabled')).not.toBe('true'));
-    await press(change()!);
-    await vi.waitFor(() =>
-        expect(row('f_docs').querySelector('[role="alert"]')?.textContent).toContain('does not match')
-    );
+    await press(document.querySelector('[role="menuitem"][data-key="edit"]'));
+    const editor = Modal.opened.at(-1)!.windowEl!;
+    await press(byLabel(m.desktop_settings_clone_browse(), editor));
+    expect(attach).toHaveBeenCalledTimes(1);
+    await press(byLabel(m.common_save(), editor));
+    await vi.waitFor(() => expect(editor.querySelector('[role="alert"]')?.textContent).toContain('does not match'));
     expect({
         path: row('f_docs').getAttribute('data-folder-path'),
         attached: attach.mock.calls.map(([request]) => request.folders),
@@ -815,7 +816,7 @@ async function openChange() {
     await vi.waitFor(() => expect(byLabel(m.desktop_space_folders_more({ name: 'App' }), container)).not.toBeNull());
     await press(byLabel(m.desktop_space_folders_more({ name: 'App' }), container));
     const item = [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(el =>
-        el.textContent?.includes(m.desktop_space_folders_change_repository())
+        el.textContent?.includes(m.desktop_settings_copy_edit())
     )!;
     await press(item);
     const field = () =>
@@ -823,7 +824,7 @@ async function openChange() {
             `input[aria-label="${m.desktop_settings_copy_repository_address()}"]`
         )!;
     await vi.waitFor(() => expect(field()).not.toBeNull());
-    const submit = () => byLabel(m.desktop_space_folders_repository_submit(), document.body) as HTMLButtonElement;
+    const submit = () => byLabel(m.common_save(), document.body) as HTMLButtonElement;
     const type = (value: string) =>
         act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(field(), value);
@@ -832,7 +833,7 @@ async function openChange() {
     return { field, submit, type };
 }
 
-it('changes the repository of a folder for everybody, and of the same one in another Space', async () => {
+it.each([false, true])('updates matching repositories in other Spaces only when selected (%s)', async optIn => {
     const url = 'https://example.com/org/app.git';
     const next = 'https://git.example.com/org/app.git';
     const app: BackendFolder = { id: 'f_app', spaceId: 's1', name: 'App', git: { url, previous: [] } };
@@ -857,13 +858,17 @@ it('changes the repository of a folder for everybody, and of the same one in ano
     });
     const { field, submit, type } = await openChange();
     expect(field().value).toBe(url);
-    await vi.waitFor(() => expect(document.body.textContent).toContain('Other Space'));
     await type(next);
+    await vi.waitFor(() => expect(document.body.textContent).toContain('Other Space'));
+    const also = document.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+    expect(also.checked).toBe(false);
+    if (optIn) await press(also);
     await press(submit());
+    await vi.waitFor(() => expect(field()).toBeNull());
     await vi.waitFor(() =>
         expect(patched.mock.calls).toEqual([
             ['f_app', { gitUrl: next, replacesGitUrl: url }],
-            ['f_twin', { gitUrl: next, replacesGitUrl: 'git@example.com:org/app.git' }],
+            ...(optIn ? [['f_twin', { gitUrl: next, replacesGitUrl: 'git@example.com:org/app.git' }]] : []),
         ])
     );
 });

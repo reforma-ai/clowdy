@@ -67,24 +67,57 @@ describe('Space folders', () => {
         await open({}, ['/work/extra']);
 
         expect(rows()).toEqual([EXISTING, '/work/extra']);
-        expect((await folderMenu('extra')).map(item => item.textContent)).toEqual(['Rename', 'Hide folder', 'Remove…']);
+        expect((await folderMenu('extra')).map(item => item.textContent)).toEqual(['Edit', 'Hide folder', 'Remove…']);
         expect(button('Add from Git…')).toBeDefined();
         expect(button('Save')).toBeUndefined();
     });
 
-    it('saves a folder rename from the editor opened as a window', async () => {
+    it('applies the name and browsed path together when the folder editor is saved', async () => {
         const bounds = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
         vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...bounds, toJSON: () => bounds });
         vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
+        (window as { desktop?: unknown }).desktop = { chooseDirectories: async () => ['/work/clowdy'] };
         await open();
 
         await act(async () => (await folderMenu('clowdy'))[0]!.click());
         await settle();
         type(document.body.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!, 'Source');
+        await press('Browse…');
+        expect(saved()).toEqual([EXISTING]);
         await press('Save');
 
         expect(root.projectById(FIXTURE_EMPTY_PROJECT_ID)?.folders[0]?.settings?.name).toBe('Source');
+        expect(saved()).toEqual(['/work/clowdy']);
         expect(document.body.querySelector('button[aria-label="More actions for Source"]')).not.toBeNull();
+        expect(Modal.opened).toHaveLength(1);
+    });
+
+    it('can change the path again after the path saved but the name failed', async () => {
+        const bounds = { x: 0, y: 0, top: 0, left: 0, right: 400, bottom: 400, width: 400, height: 400 };
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockReturnValue({ ...bounds, toJSON: () => bounds });
+        vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([bounds] as unknown as DOMRectList);
+        const chooseDirectories = vi.fn(async () => [EXISTING]).mockResolvedValueOnce(['/work/clowdy']);
+        (window as { desktop?: unknown }).desktop = { chooseDirectories };
+        await open();
+        const send = root.commandFor.bind(root);
+        vi.spyOn(root, 'commandFor').mockImplementation((transport, command) =>
+            command.type === 'project.updateFolder'
+                ? Promise.reject(new Error('Device disconnected'))
+                : send(transport, command)
+        );
+        await act(async () => (await folderMenu('clowdy'))[0]!.click());
+        await settle();
+        type(document.body.querySelector<HTMLInputElement>('input[aria-label="Folder name"]')!, 'Source');
+        await press('Browse…');
+        await press('Save');
+        expect(saved()).toEqual(['/work/clowdy']);
+
+        vi.mocked(root.commandFor).mockRestore();
+        await press('Browse…');
+        await press('Save');
+
+        expect(saved()).toEqual([EXISTING]);
+        expect(root.projectById(FIXTURE_EMPTY_PROJECT_ID)?.folders[0]?.settings?.name).toBe('Source');
         expect(Modal.opened).toHaveLength(1);
     });
 

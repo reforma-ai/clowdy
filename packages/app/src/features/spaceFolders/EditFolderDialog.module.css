@@ -1,0 +1,12 @@
+.pathInput {
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.names {
+    padding-inline-start: var(--spacing-26);
+}
+
+.repositoryDetails {
+    margin-block-start: var(--spacing-sm);
+}
