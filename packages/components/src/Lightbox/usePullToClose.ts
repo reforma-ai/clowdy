@@ -55,7 +55,9 @@ export function usePullToClose(viewer: RefObject<HTMLElement | null>, close: () 
             if (start) goBack();
             // In a page zoomed with two fingers, one finger moves around it.
             const isZoomed = (window.visualViewport?.scale ?? 1) > 1.01;
-            if (event.touches.length !== 1 || isZoomed || isScrolled(event.target, overlay)) return;
+            // So it does around an image shown at its own size.
+            const isImageZoomed = overlay.querySelector('[data-zoomed]') !== null;
+            if (event.touches.length !== 1 || isZoomed || isImageZoomed || isScrolled(event.target, overlay)) return;
             start = { x: event.touches[0]!.clientX, y: event.touches[0]!.clientY };
         };
         const onMove = (event: TouchEvent) => {

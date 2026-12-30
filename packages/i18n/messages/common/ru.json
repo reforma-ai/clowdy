@@ -30,6 +30,8 @@
     "common_clear": "Очистить",
     "common_images": "Изображения",
     "common_couldn_t_load_image": "Не удалось загрузить изображение",
+    "common_zoom_in": "Увеличить",
+    "common_zoom_out": "Уменьшить",
     "common_front_matter": "Метаданные документа",
     "common_text": "Текст",
     "common_bold": "Полужирный",

@@ -293,6 +293,76 @@ describe('Lightbox', () => {
         });
     });
 
+    describe('with an image larger than the screen', () => {
+        const overlay = () => stage().closest<HTMLElement>('[data-modal-overlay]')!;
+        const zoom = () => document.body.querySelector<HTMLButtonElement>('[data-slot="lightbox-zoom"]')!;
+
+        async function renderSized(
+            [naturalWidth, naturalHeight]: [number, number],
+            clientWidth: number,
+            gallery?: LightboxImage[]
+        ) {
+            vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+            vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(naturalWidth);
+            vi.spyOn(HTMLImageElement.prototype, 'naturalHeight', 'get').mockReturnValue(naturalHeight);
+            vi.spyOn(HTMLImageElement.prototype, 'clientWidth', 'get').mockReturnValue(clientWidth);
+
+            await render(GALLERY[0]!.src, true, gallery);
+        }
+
+        it('shows a phone screenshot whole and lets a whole page scroll', async () => {
+            await renderSized([780, 1688], 374);
+            expect(stage().hasAttribute('data-long')).toBe(false);
+
+            await render(GALLERY[0]!.src, false);
+            await closeAll();
+            await renderSized([1000, 9000], 1000);
+            expect(stage().hasAttribute('data-long')).toBe(true);
+        });
+
+        it('switches a scaled down image between its own size and the fitted one', async () => {
+            await renderSized([780, 1688], 374);
+
+            act(() => zoom().click());
+            expect(stage().hasAttribute('data-zoomed')).toBe(true);
+
+            act(() => zoom().click());
+            expect(stage().hasAttribute('data-zoomed')).toBe(false);
+        });
+
+        it('does not zoom an image already at its own size', async () => {
+            await renderSized([780, 600], 780);
+
+            act(() => zoom().click());
+            expect(zoom().getAttribute('aria-disabled')).toBe('true');
+            expect(stage().hasAttribute('data-zoomed')).toBe(false);
+        });
+
+        it('fits the next image after a zoomed one', async () => {
+            await renderSized([780, 1688], 374, GALLERY);
+
+            act(() => zoom().click());
+            pressKey('ArrowRight');
+
+            expect(image().src).toBe(GALLERY[1]!.src);
+            expect(stage().hasAttribute('data-zoomed')).toBe(false);
+        });
+
+        it('scrolls with up and down instead of stepping, and still steps with left and right', async () => {
+            await renderSized([1000, 9000], 1000, GALLERY);
+            vi.spyOn(overlay(), 'scrollHeight', 'get').mockReturnValue(9000);
+            vi.spyOn(overlay(), 'clientHeight', 'get').mockReturnValue(900);
+            const scrollBy = vi.spyOn(overlay(), 'scrollBy').mockImplementation(() => undefined);
+
+            expect(pressKey('ArrowDown').defaultPrevented).toBe(true);
+            expect(scrollBy).toHaveBeenCalledWith({ top: 80 });
+            expect(image().src).toBe(GALLERY[0]!.src);
+
+            pressKey('ArrowRight');
+            expect(image().src).toBe(GALLERY[1]!.src);
+        });
+    });
+
     describe('with a finger', () => {
         const overlay = () => stage().closest<HTMLElement>('[data-modal-overlay]')!;
         const pullOf = () => overlay().style.getPropertyValue('--lightbox-pull');
