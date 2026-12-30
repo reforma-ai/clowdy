@@ -251,15 +251,18 @@ function EditFolderForm({
                         <Box direction="row" align="center" justify="between" gap="sm" className={styles.pathHeader}>
                             <FormField.Label>{m.desktop_settings_folder_path()}</FormField.Label>
                             <Button
-                                size="sm"
-                                variant="filled"
+                                size="xs"
+                                variant="transparent"
+                                className={styles.pathAction}
                                 isDisabled={Boolean(pathBlocked) || isPending || isBrowsing}
                                 onPress={() => {
                                     setUseDefault(!useDefault);
                                     setPathError(undefined);
                                 }}
                             >
-                                {useDefault ? m.desktop_conversation_undo() : m.desktop_settings_folder_use_default()}
+                                {useDefault
+                                    ? m.desktop_settings_folder_undo_reset()
+                                    : m.desktop_settings_folder_use_default()}
                             </Button>
                         </Box>
                     ) : (
