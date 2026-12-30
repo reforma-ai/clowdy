@@ -2,7 +2,9 @@
 
 Research snapshot: 2026-12-30. Clowdy revision `6c8c7b0d2`.
 
-Can a Clowdy agent draw an SVG, show a wireframe, or put a working prototype directly inside its answer? The recommended first release is a previewable Markdown block for self-contained SVG or HTML. The existing agent generates the source, the chat keeps it in the transcript, and the shared renderer presents it in place. OpenAI credentials, a second model, and a project dev server are unnecessary for this design.
+Can a Clowdy agent draw an SVG, show a wireframe, or put a working prototype directly inside its answer? A previewable Markdown block for self-contained SVG or HTML is the smallest way to cover freeform output. The existing agent generates the source, the chat keeps it in the transcript, and the shared renderer presents it in place. OpenAI credentials, a second model, and a project dev server are unnecessary for this design.
+
+The [BB Generative UI follow-up](bb-generative-ui.md) covers a fuller approach from an existing Apache-2.0 plugin. BB combines a declarative component renderer with sandboxed HTML apps. The plugin's compiler and evaluator run independently of BB, while its renderers and integrations need a host adapter. The follow-up compares reuse options and records a standalone probe.
 
 ## What OpenAI exposes
 
