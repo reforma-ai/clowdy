@@ -6,6 +6,7 @@ import { FixtureTransport } from '../daemon/fixtureTransport';
 import { Backends } from '../features/backends/backendsStore';
 import { CLOUD_IN, machine, mockBackends, ok } from '../features/backends/testing';
 import { projectsInfoOf } from '../features/openWith/projectsInfoStore';
+import { worktreeCache } from '../features/worktrees/worktreeCache';
 import { RootStore } from './RootStore';
 
 const SERVER = 'enrolled:cloud:m_server';
@@ -110,5 +111,81 @@ describe('the device to work on in a Space', () => {
         ]);
         await projectsInfoOf(transport).refreshProject(project.id);
         expect(root.newChatBinding(PROJECT)?.daemonId).toBe(SERVER);
+    });
+});
+
+describe('the last chat place remembered per Space', () => {
+    it('remembers device, folder, and worktree choice and degrades cleanly when device or worktree is gone', async () => {
+        const serverBinding = root.projectBindings(PROJECT).find(binding => binding.daemonId === SERVER)!;
+        const folderId = serverBinding.project.folders[0]!.id;
+
+        root.rememberSpaceChatPlace(PROJECT, SERVER, null, { mode: 'new', base: 'next' });
+        expect(root.lastSpaceChatPlace(PROJECT)).toMatchObject({
+            daemonId: SERVER,
+            folderId: null,
+            workspace: { mode: 'new' },
+        });
+
+        root.rememberSpaceChatPlace(PROJECT, SERVER, folderId, { mode: 'existing', path: '/wt/missing' });
+        const cache = worktreeCache(serverBinding.transport);
+        const repoEntry = cache.repositories.entry(JSON.stringify([serverBinding.project.id, folderId]));
+        cache.repositories.set(repoEntry, {
+            status: 'ready',
+            git: {
+                isRepository: true,
+                branch: 'main',
+                defaultBranch: 'main',
+                branches: [],
+                worktrees: [{ path: '/project', branch: 'main', head: 'abc1234', dirty: false, main: true }],
+            },
+        });
+        expect(root.lastSpaceChatPlace(PROJECT)).toMatchObject({
+            daemonId: SERVER,
+            folderId: null,
+            workspace: null,
+        });
+
+        root.rememberSpaceChatPlace(PROJECT, SERVER, folderId, { mode: 'existing', path: '/wt/prunable' });
+        const projectsEntry = cache.projects.entry(serverBinding.project.id);
+        cache.repositories.set(repoEntry, { status: 'loading' });
+        cache.projects.set(projectsEntry, {
+            failed: false,
+            refreshing: false,
+            worktreesSeq: 1,
+            folders: [
+                {
+                    folderId,
+                    name: 'project',
+                    isRepository: true,
+                    worktrees: [
+                        {
+                            path: '/wt/prunable',
+                            branch: 'clowdy/prunable',
+                            head: 'abc1234',
+                            main: false,
+                            missing: true,
+                            changes: 0,
+                            submodules: false,
+                            managed: true,
+                            chats: [],
+                        },
+                    ],
+                },
+            ],
+        });
+        expect(root.lastSpaceChatPlace(PROJECT)).toMatchObject({
+            daemonId: SERVER,
+            folderId: null,
+            workspace: null,
+        });
+
+        root.rememberSpaceChatPlace(PROJECT, SERVER, null, { mode: 'new' });
+        root.applyWorkspaceStatus({ daemonId: SERVER, status: 'offline' });
+        expect(root.lastSpaceChatPlace(PROJECT)).toEqual({
+            binding: undefined,
+            daemonId: undefined,
+            folderId: null,
+            workspace: { mode: 'new' },
+        });
     });
 });

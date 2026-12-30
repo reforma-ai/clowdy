@@ -626,6 +626,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_settings_extra_new_chat_worktree,
         description: m.desktop_settings_extra_where_the_new_chat_button_and_shortcut_start_a_chat,
         options: () => [
+            m.desktop_last_used(),
             m.desktop_settings_worktree_current_chat(),
             m.desktop_settings_worktree_folder_checkout(),
             m.desktop_settings_worktree_chat_new(),

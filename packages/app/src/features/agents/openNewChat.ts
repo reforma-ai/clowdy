@@ -61,7 +61,8 @@ export function openNewChat(
         target === main ? null : target,
         newChatDefaults.worktree === 'new'
             ? { mode: 'new' }
-            : newChatDefaults.worktree === 'current' && workspace?.folderId === target
+            : (newChatDefaults.worktree === 'current' || newChatDefaults.worktree === 'last') &&
+                workspace?.folderId === target
               ? { mode: 'existing', path: workspace.path }
               : null,
         null,
@@ -89,9 +90,14 @@ export function openNewChatIn(
     );
 }
 
-/** All Space entry points start beside the active place, including an unavailable device. */
+/** All Space entry points start beside the active place, or at the Space's last created chat place when Last used is active. */
 export function startNewChat(
-    root: Pick<RootStore, 'selectedProjectId' | 'selectedProject' | 'ui' | 'activePlaceBinding' | 'requestedDaemonId'>
+    root: Pick<
+        RootStore,
+        'selectedProjectId' | 'selectedProject' | 'ui' | 'activePlaceBinding' | 'requestedDaemonId'
+    > & {
+        lastSpaceChatPlace?: RootStore['lastSpaceChatPlace'];
+    }
 ): void {
     if (!root.selectedProjectId) return;
     const ui = root.ui.forProject(root.selectedProjectId);
@@ -99,6 +105,33 @@ export function startNewChat(
     const requested = root.requestedDaemonId(root.selectedProjectId);
     const daemonId = requested ?? binding?.daemonId;
     root.ui.closeSettings();
+    if (!ui.checkout && !ui.draft && newChatDefaults.worktree === 'last') {
+        const remembered = root.lastSpaceChatPlace?.(root.selectedProjectId);
+        if (remembered) {
+            if (remembered.binding) {
+                ui.openDraft([], remembered.folderId, remembered.workspace, null, remembered.binding.daemonId);
+                return;
+            }
+            const project = binding ? binding.state : requested ? undefined : root.selectedProject;
+            let fallbackFolder: FolderId | null = null;
+            if (project && project.project.folders.length > 0) {
+                const main = mainFolder(project.project).id;
+                const { chat } = resolveSelection(
+                    project.chats,
+                    visibleChats(project.chatList, ui.chatOrder),
+                    project.runs,
+                    ui.chatId,
+                    ui.runId,
+                    ui.draft
+                );
+                const activeFolder = chat && groupFolderOf(project.chats, project.project.folders, chat.id);
+                const target = activeFolder ?? main;
+                fallbackFolder = target === main ? null : target;
+            }
+            ui.openDraft([], fallbackFolder, remembered.workspace, null, daemonId ?? null);
+            return;
+        }
+    }
     openNewChat(
         binding ? binding.state : requested ? undefined : root.selectedProject,
         ui,

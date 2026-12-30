@@ -351,4 +351,5 @@ Float plate: `{colors.surface-float}`, 1px muted border, `--shadow-xl`, `--radiu
 - **Don't** clone Figma or Linear chrome.
 - **Don't** illustrate the product shell or make it playful.
 - **Don't** put drop shadows on cards, buttons, or rails.
+- **Don't** put tooltips over text that is already visible in full. Gate truncation or responsive-collapse tooltips on actual overflow or hidden state.
 - **Don't** invent a 16px body “for a11y” in the editor chrome.

@@ -5,7 +5,7 @@ import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
 import { ChevronRight } from '@clowdy/icons/8';
-import { GitFolder, Settings, WorktreeFolder } from '@clowdy/icons/14';
+import { AddWorktree, GitFolder, Settings, WorktreeFolder } from '@clowdy/icons/14';
 import { capitalize } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { type KeyboardEvent, useEffect, useRef, useState } from 'react';
@@ -156,9 +156,7 @@ interface WorkspaceChipProps extends FolderChoices {
     chats: ReadonlyMap<ChatId, Chat>;
     worktreeOrder: readonly string[];
     sidebarCards: readonly WorktreeCard[];
-    sidebarGrouped: boolean;
     draftWorktrees: readonly string[];
-    showUnusedWorktrees: boolean;
     /** The branch of the folder's own checkout: without it the row only says which branch the folder is on. */
     main?: MainBranchControls;
     onChoose: (choice: ChatWorkspaceChoice | null) => void;
@@ -193,9 +191,7 @@ const WorkspaceChip = observer(function WorkspaceChip({
     worktreeOrder,
     sidebarCards,
     worktreeName,
-    sidebarGrouped,
     draftWorktrees,
-    showUnusedWorktrees,
     main,
     onChoose,
     onManage,
@@ -244,35 +240,32 @@ const WorkspaceChip = observer(function WorkspaceChip({
     }, [isMenuOpen]);
 
     const worktrees = pickableWorktrees(git);
-    // Match the sidebar: visible cards first, then the saved card order, with Git order as the fallback.
+    // Used worktrees first (including open drafts), then unused ones, each in sidebar order with Git order as the fallback.
     const rank = new Map(worktreeOrder.map((key, index) => [key, index]));
     const cardOf = (worktree: { path: string }) => findWorktreeCard(sidebarCards, selectedFolderId, worktree.path);
     const nameOf = (worktree: { path: string }) => {
         const card = cardOf(worktree);
         return worktreeName(card?.path ?? worktree.path, card?.orderAliases ?? []);
     };
-    const visible = (worktree: GitWorktree) =>
-        sidebarGrouped &&
-        (showUnusedWorktrees ||
-            (cardOf(worktree)?.roots.length ?? 0) > 0 ||
-            draftWorktrees.some(path => samePath(path, worktree.path)));
-    const rankOf = (worktree: GitWorktree) => {
-        const card = cardOf(worktree);
-        return card
-            ? worktreeRank(card, rank)
-            : (rank.get(sidebarWorktreeKey(selectedFolderId, worktree.path)) ?? Infinity);
-    };
-    const orderedWorktrees = [...worktrees].sort(
-        (a, b) => Number(visible(b)) - Number(visible(a)) || rankOf(a) - rankOf(b)
-    );
-    const worktreeItem = (worktree: GitWorktree) => (
+    const rankOf = (worktree: GitWorktree, card: WorktreeCard | undefined) =>
+        card ? worktreeRank(card, rank) : (rank.get(sidebarWorktreeKey(selectedFolderId, worktree.path)) ?? Infinity);
+    const orderedWorktrees = worktrees
+        .map(worktree => {
+            const card = cardOf(worktree);
+            const chatCount = chatsUsing(chats.values(), worktree.path, card?.actual?.workspaceId).length;
+            const used =
+                Boolean(card?.used) || chatCount > 0 || draftWorktrees.some(path => samePath(path, worktree.path));
+            return { worktree, chatCount, used, rank: rankOf(worktree, card) };
+        })
+        .sort((a, b) => Number(b.used) - Number(a.used) || (a.rank === b.rank ? 0 : a.rank - b.rank));
+    const worktreeItem = ({ worktree, chatCount }: (typeof orderedWorktrees)[number]) => (
         <WorktreeMenuItem
             key={worktree.path}
             id={worktreeKey(worktree.path)}
             shouldCloseOnSelect
             worktree={worktree}
             name={nameOf(worktree)}
-            chatCount={chatsUsing(chats.values(), worktree.path, cardOf(worktree)?.actual?.workspaceId).length}
+            chatCount={chatCount}
         />
     );
     const known =
@@ -348,6 +341,7 @@ const WorkspaceChip = observer(function WorkspaceChip({
                   },
                   trail: base === undefined ? undefined : m.desktop_from_base({ base }),
                   tooltip: base === undefined ? undefined : m.desktop_from_base({ base }),
+                  tooltipWhenClipped: 'trail' as const,
                   ariaLabel: m.desktop_where_it_runs_new_worktree_detail({
                       detail: base === undefined ? '' : ` ${m.desktop_from_base({ base })}`,
                   }),
@@ -437,6 +431,7 @@ const WorkspaceChip = observer(function WorkspaceChip({
                     trail={'trail' in trigger ? trigger.trail : undefined}
                     aria-label={trigger.ariaLabel}
                     tooltip={'tooltip' in trigger ? trigger.tooltip : undefined}
+                    tooltipWhenClipped={'tooltipWhenClipped' in trigger ? trigger.tooltipWhenClipped : undefined}
                     missing={missing.has(selectedFolderId) || ('missing' in trigger && trigger.missing)}
                     isDisabled={disabled}
                     disabledReason={disabledReason}
@@ -524,7 +519,7 @@ const WorkspaceChip = observer(function WorkspaceChip({
                                     data-new-worktree=""
                                     // The row shuts the menu itself (`onAction`): a press on the base inside it must not.
                                     shouldCloseOnSelect={false}
-                                    icon={<WorktreeFolder aria-hidden="true" />}
+                                    icon={<AddWorktree aria-hidden="true" />}
                                     text={m.desktop_conversation_new_worktree()}
                                     stacked
                                     description={
@@ -667,9 +662,7 @@ export interface WorkspaceChipsProps extends FolderChoices {
     chats: ReadonlyMap<ChatId, Chat>;
     worktreeOrder: readonly string[];
     sidebarCards: readonly WorktreeCard[];
-    sidebarGrouped: boolean;
     draftWorktrees: readonly string[];
-    showUnusedWorktrees: boolean;
     /** The branch of the folder's own checkout (`useMainBranch`); without it the main worktree's row only says which branch the folder is on. */
     main?: MainBranchControls;
     onChoose: (choice: ChatWorkspaceChoice | null) => void;
@@ -699,9 +692,7 @@ export const WorkspaceChips = observer(function WorkspaceChips({
     worktreeOrder,
     sidebarCards,
     worktreeName,
-    sidebarGrouped,
     draftWorktrees,
-    showUnusedWorktrees,
     main,
     onChoose,
     onManage,
@@ -752,9 +743,7 @@ export const WorkspaceChips = observer(function WorkspaceChips({
                 worktreeOrder={worktreeOrder}
                 sidebarCards={sidebarCards}
                 worktreeName={worktreeName}
-                sidebarGrouped={sidebarGrouped}
                 draftWorktrees={draftWorktrees}
-                showUnusedWorktrees={showUnusedWorktrees}
                 main={main}
                 onChoose={onChoose}
                 onManage={onManage}

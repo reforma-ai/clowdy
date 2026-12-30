@@ -810,16 +810,72 @@ describe('Existing worktrees', () => {
             ]);
         });
 
-        it('treats every worktree as hidden when sidebar grouping is off', async () => {
+        it('still puts used worktrees first in sidebar order when sidebar grouping is off', async () => {
             const data = withFixtureWorkspace(createFixtureData());
+            const existing = data.chats.find(chat => chat.workspace)!;
+            data.chats.push({
+                ...structuredClone(existing),
+                id: 'c-second-worktree',
+                workspace: { ...existing.workspace!, id: 'w-second', path: '/Users/dev/trees/stale-two' },
+            });
             await start({ data, transport: withThree(data) });
-            await draw(() => ui().setChatListLayout('folder'));
+            await draw(() => {
+                ui().setChatListLayout('folder');
+                ui().setWorktreeOrder([
+                    worktreeKey('fld_car_rental', '/Users/dev/trees/stale-two'),
+                    worktreeKey('fld_car_rental', WORKTREE),
+                ]);
+            });
             await openWorktrees();
 
             expect(worktreeRows().map(row => row.textContent?.split('Used in')[0])).toEqual([
+                'worktree-agent-a2',
+                'clowdy/ab12cd34',
                 'worktree-agent-a1',
+            ]);
+        });
+
+        it('still puts used worktrees first when Show unused worktrees is on', async () => {
+            const data = withFixtureWorkspace(createFixtureData());
+            const { chatListPreferences } = await import('./chatListPreferences');
+            chatListPreferences.setShowUnusedWorktrees(true);
+            try {
+                await start({ data, transport: withThree(data) });
+                await draw(() =>
+                    ui().setWorktreeOrder([
+                        worktreeKey('fld_car_rental', '/Users/dev/trees/stale-one'),
+                        worktreeKey('fld_car_rental', WORKTREE),
+                    ])
+                );
+                await openWorktrees();
+
+                expect(worktreeRows().map(row => row.textContent?.split('Used in')[0])).toEqual([
+                    'clowdy/ab12cd34',
+                    'worktree-agent-a1',
+                    'worktree-agent-a2',
+                ]);
+            } finally {
+                chatListPreferences.setShowUnusedWorktrees(false);
+            }
+        });
+
+        it('treats a worktree used only by an active thread as used', async () => {
+            const data = withFixtureWorkspace(createFixtureData());
+            const rootChat = data.chats.find(chat => !chat.workspace && !chat.parentChatId)!;
+            const existing = data.chats.find(chat => chat.workspace)!;
+            data.chats.push({
+                ...structuredClone(existing),
+                id: 'c-thread-only',
+                parentChatId: rootChat.id,
+                workspace: { ...existing.workspace!, id: 'w-thread-only', path: '/Users/dev/trees/stale-two' },
+            });
+            await start({ data, transport: withThree(data) });
+            await openWorktrees();
+
+            expect(worktreeRows().map(row => row.textContent?.split('Used in')[0])).toEqual([
                 'clowdy/ab12cd34',
                 'worktree-agent-a2',
+                'worktree-agent-a1',
             ]);
         });
 

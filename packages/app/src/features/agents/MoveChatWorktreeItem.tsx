@@ -10,11 +10,11 @@ import { displayError } from '../../shared/i18nDaemon';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { openCreateWorktree } from '../worktrees/CreateWorktreeDialog';
 import { useProjectWorktreeFolders } from '../worktrees/useProjectWorktrees';
-import { folderById, orchestratorOf } from './agentTree';
+import { folderById, orchestratorOf, visibleChats } from './agentTree';
 import { useFolderRepository } from './useFolderRepository';
 import { WorktreeMenuItem } from './WorktreeMenuItem';
 import { chatsUsing, repositoryOf, samePath, worktreeLabel } from './workspaceChoice';
-import { findWorktreeCard, type WorktreeCard, worktreeCards, worktreeKey } from './worktreeCards';
+import { findWorktreeCard, type WorktreeCard, worktreeCards, worktreeKey, worktreeRank } from './worktreeCards';
 
 import type { Chat, FolderWorktrees, GitWorktree, ProjectFolder } from '@clowdy/protocol';
 
@@ -72,7 +72,15 @@ const MoveChatDestinations = observer(function MoveChatDestinations({
         tree => Boolean(current || !tree.main) && !samePath(tree.path, currentPath ?? current?.path ?? folder.path)
     );
     const chats = [...project.chats.values()];
-    const cards = group ? worktreeCards([], chats, project.project.folders, [group], undefined, []) : [];
+    const cards = worktreeCards(
+        visibleChats(chats),
+        chats,
+        project.project.folders,
+        group ? [group] : undefined,
+        undefined,
+        ui.worktreeOrder
+    );
+    const rank = new Map(ui.worktreeOrder.map((key, index) => [key, index]));
     const nameOf = (tree: GitWorktree, card: WorktreeCard | undefined) =>
         tree.main
             ? undefined
@@ -80,6 +88,29 @@ const MoveChatDestinations = observer(function MoveChatDestinations({
                   card?.key ?? worktreeKey(folder.id, tree.path),
                   ...(card?.orderAliases ?? []),
               ])?.name;
+    const rankOf = (tree: GitWorktree, card: WorktreeCard | undefined) =>
+        card ? worktreeRank(card, rank) : (rank.get(worktreeKey(folder.id, tree.path)) ?? Infinity);
+    const orderedDestinations = destinations
+        ?.map(tree => {
+            const card = findWorktreeCard(cards, folder.id, tree.path);
+            const count = tree.main
+                ? chats.filter(
+                      candidate =>
+                          !candidate.workspace &&
+                          candidate.archivedAt === undefined &&
+                          candidate.parentChatId === undefined &&
+                          folderById(project.project.folders, candidate.folderId).id === folder.id
+                  ).length
+                : chatsUsing(chats, tree.path, card?.actual?.workspaceId).length;
+            const used = Boolean(card?.used) || count > 0;
+            return { tree, card, count, used, rank: rankOf(tree, card) };
+        })
+        .sort(
+            (a, b) =>
+                Number(Boolean(b.tree.main)) - Number(Boolean(a.tree.main)) ||
+                Number(b.used) - Number(a.used) ||
+                (a.rank === b.rank ? 0 : a.rank - b.rank)
+        );
     const expected = { folderId: chat.folderId, workspaceId: chat.workspace?.id };
 
     const move = async (path: string) => {
@@ -127,30 +158,18 @@ const MoveChatDestinations = observer(function MoveChatDestinations({
                 <MenuItem id="new" icon={<Plus />}>
                     {m.desktop_workspace_new_worktree()}…
                 </MenuItem>
-                {destinations?.length ? <MenuSeparator /> : null}
+                {orderedDestinations?.length ? <MenuSeparator /> : null}
                 {repository.status === 'loading' && <MenuHeader>{m.desktop_worktree_loading()}</MenuHeader>}
                 {repository.status === 'failed' && <MenuHeader>{m.desktop_git_unavailable()}</MenuHeader>}
-                {destinations?.map(tree => {
-                    const card = findWorktreeCard(cards, folder.id, tree.path);
-                    const count = tree.main
-                        ? chats.filter(
-                              candidate =>
-                                  !candidate.workspace &&
-                                  candidate.archivedAt === undefined &&
-                                  candidate.parentChatId === undefined &&
-                                  folderById(project.project.folders, candidate.folderId).id === folder.id
-                          ).length
-                        : chatsUsing(chats, tree.path, card?.actual?.workspaceId).length;
-                    return (
-                        <WorktreeMenuItem
-                            key={tree.path}
-                            id={tree.path}
-                            worktree={tree}
-                            name={tree.main ? m.desktop_conversation_main_worktree() : nameOf(tree, card)}
-                            chatCount={count}
-                        />
-                    );
-                })}
+                {orderedDestinations?.map(({ tree, card, count }) => (
+                    <WorktreeMenuItem
+                        key={tree.path}
+                        id={tree.path}
+                        worktree={tree}
+                        name={tree.main ? m.desktop_conversation_main_worktree() : nameOf(tree, card)}
+                        chatCount={count}
+                    />
+                ))}
             </Menu>
         </PopoverScroll>
     );
