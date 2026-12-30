@@ -106,12 +106,15 @@
     inset: 0;
     border: 0;
     background-color: color-mix(in srgb, var(--color-modal-overlay) 50%, transparent);
-    /* It comes and goes with the list, as far as the list is out. */
+    /* The chat darkens as far as either panel is out. */
     transition: opacity var(--view-slide) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
-.scrim[inert] {
+.track[data-view='chat'] .scrim {
     opacity: 0;
+}
+
+.scrim[inert] {
     pointer-events: none;
 }
 

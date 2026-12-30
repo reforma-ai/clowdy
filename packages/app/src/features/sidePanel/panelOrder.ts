@@ -3,8 +3,9 @@ import { makeAutoObservable, observableRef } from 'mobx';
 import { followPreferences } from '../../stores/followedPreferences';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 import { SIDE_PANEL_TABS } from '../../stores/UiStore';
+import { isInfoPinned } from './alwaysShowInfo';
 
-import type { SidePanelTab } from '../../stores/UiStore';
+import type { SidePanelTab, UiStore } from '../../stores/UiStore';
 
 const KEY = 'clowdy:side-panel-order';
 
@@ -77,3 +78,8 @@ export class PanelOrder {
 }
 export const panelOrder = new PanelOrder(browserStorage());
 followPreferences([KEY], () => panelOrder.reload());
+
+/** The tabs available in the window, in the same order for the controls and swipe navigation. */
+export function visiblePanelTabs(ui: UiStore): SidePanelTab[] {
+    return panelOrder.order.filter(tab => ui.hasPanelTab(tab) && (tab !== 'info' || !isInfoPinned(ui)));
+}

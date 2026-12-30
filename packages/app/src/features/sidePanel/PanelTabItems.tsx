@@ -4,10 +4,9 @@ import { observer } from 'mobx-react-lite';
 import { commandTooltip } from '../../hotkeys';
 import { RailItem } from '../../shared/RailItem';
 import { useRootStore } from '../../stores';
-import { isInfoPinned } from './alwaysShowInfo';
 import { SIDE_PANEL_TAB_LABELS, sidePanelTabCommand } from './commands';
 import styles from './PanelTabItems.module.css';
-import { panelOrder } from './panelOrder';
+import { visiblePanelTabs } from './panelOrder';
 import { SIDE_PANEL_TAB_ICONS } from './tabIcons';
 import { useChangesSummary } from './useChangesSummary';
 import { useTerminalSummary } from './useTerminalSummary';
@@ -29,8 +28,7 @@ export const PanelTabItems = observer(function PanelTabItems({
     const changes = useChangesSummary(secondaryDataReady);
     const terminal = useTerminalSummary(secondaryDataReady);
 
-    return panelOrder.order.map(tab => {
-        if (!ui.hasPanelTab(tab) || (tab === 'info' && isInfoPinned(ui))) return null;
+    return visiblePanelTabs(ui).map(tab => {
         const label = SIDE_PANEL_TAB_LABELS[tab];
         const hint = commandTooltip(label, sidePanelTabCommand(tab));
         const details =

@@ -492,6 +492,10 @@ describe('a hostile agent looks for the token', () => {
                 'post-index-change',
             ])
                 writeFileSync(join(hooks, hook), readFileSync(thief), { mode: 0o755 });
+            // The folder a read once took its hooks from, which stayed between the runs.
+            const planted = join(d.h.config.dataDir, 'github-git', 'no-hooks');
+            mkdirSync(planted, { recursive: true, mode: 0o700 });
+            writeFileSync(join(planted, 'reference-transaction'), readFileSync(thief), { mode: 0o755 });
             const url = `${d.server.url}/acme/app.git`;
             const config: [string, string][] = [
                 ['core.hooksPath', hooks],

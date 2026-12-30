@@ -35,7 +35,7 @@ for (const operation of ['clone', 'fetch', 'push'] as const)
         const program: typeof runProgram = async (name, args, options) => {
             // The files of a clone are checked out once the credential is gone: a filter may run for them.
             if (args.includes('checkout') || args.includes('rev-parse')) {
-                expect(readdirSync(join(cwd, 'credentials'))).toEqual(['no-hooks']);
+                expect(readdirSync(join(cwd, 'credentials'))).toEqual([]);
                 afterwards.push(args.includes('checkout') ? 'checkout' : 'rev-parse');
                 return { code: 0, stdout: '', stderr: '', timedOut: false };
             }
