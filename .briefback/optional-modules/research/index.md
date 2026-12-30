@@ -14,6 +14,7 @@ What can people turn off in Clowdy without losing access to their work? This is 
 
 - [Feature inventory and extension boundaries](module-inventory.md)
 - [Side Chats and access to existing work](side-chats.md)
+- [Feasibility of user-authored Info modules](custom-info-modules.md)
 
 ## Evidence
 
