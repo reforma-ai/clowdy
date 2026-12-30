@@ -168,6 +168,8 @@ export interface DaemonOptions {
     sshKey?: SshKeyService;
     /** Replaces the GitHub App connection; tests use it to put a mocked GitHub and a store of their own in the place of the real ones. */
     githubApp?: GitHubAppAuth;
+    /** Stands in for `https://github.com` in the Git transport of the GitHub App; tests use a local smart-HTTP server. */
+    githubGitServer?: string;
     /** Replaces the environment of the git writes and its search for the signing agent; tests use it to put an `ssh` and a shell of their own in the place of the person's. */
     gitEnvironment?: WriteEnvironment;
     /** Replaces the runner of the agents' no-tools runs (commit messages); tests use it to give a run a limit of its own. */
@@ -276,11 +278,13 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             modes: githubModes,
             tokens: githubApp,
             directory: join(config.dataDir, 'github-git'),
+            server: options.githubGitServer,
         });
         const gitAppNetwork = new GitHubGitTransport({
             modes: { read: () => 'app', write: () => {} },
             tokens: githubApp,
             directory: join(config.dataDir, 'github-git'),
+            server: options.githubGitServer,
         });
         let gitRemote: GitRemote | undefined;
         let ciRuns: CiRuns | undefined;

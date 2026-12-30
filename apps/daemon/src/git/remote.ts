@@ -174,6 +174,16 @@ export function checkGitWrite(
     throw conflict(line, hint === undefined ? undefined : ({ hint } satisfies GitErrorDetails));
 }
 
+/** Whether whoever asked may have work done in another checkout of the repository, which a request reaches by naming its branch (`mayUseCheckout`). */
+export type CheckoutGuard = (path: string) => boolean;
+
+/** The refusal of a checkout that is not the caller's. It says nothing of where it is or whose. */
+export const othersCheckout = (branch: string) =>
+    conflict(`${branch} is checked out in a worktree you can't use`, undefined, {
+        key: 'daemon_git_others_checkout',
+        values: { branch },
+    });
+
 /** Where the place's HEAD is, as far as the actions need to know it, and where the branch is set to go. */
 interface Head {
     /** The branch checked out; absent on a detached HEAD. */
@@ -551,7 +561,8 @@ export class GitRemote {
         source: Place,
         target: GitSyncTarget,
         progress: (step: GitSyncProgress) => void,
-        finished: (place: Place) => Promise<void>
+        finished: (place: Place) => Promise<void>,
+        mayUse: CheckoutGuard = () => true
     ): Promise<GitSyncResult> {
         if (!(await workingTreeRoot(source.path))) throw invalid('The folder is not the root of a git repository');
 
@@ -561,12 +572,19 @@ export class GitRemote {
 
         if (path === undefined) throw conflict(`Check out ${branch} before syncing it`);
 
+        const guard = () => {
+            if (path !== source.path && !mayUse(path)) throw othersCheckout(branch);
+        };
+        guard();
+
         const place = path === source.path ? source : { folder: source.folder, path };
 
         try {
             return await this.#alone(place, async () => {
                 if (destination && (await checkoutOf(source.path, branch)) !== path)
                     throw conflict(`The checkout of ${branch} changed. Try again`);
+                // It may have become somebody else's while this waited.
+                guard();
                 if (!(await workingTreeRoot(place.path)) || (await switchRepositoryKey(place.path)) !== repo)
                     throw conflict(`The checkout of ${branch} moved`);
 

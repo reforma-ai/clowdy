@@ -156,6 +156,14 @@ export class TunnelRequestProxy {
         const spec = getBackendWorkspaceOperation(route.operation);
         if (spec.ownerOnly && access.access !== 'owner')
             throw new BackendError('forbidden', 'Only the machine owner can access this endpoint');
+        // The worker of an older device takes it from its owner alone, and would say only that.
+        if (access.access !== 'owner' && (peer.data.workspaceRevision ?? 0) < spec.memberSince)
+            return Response.json(
+                daemonFailureEnvelope('unavailable', 'This machine does not support this daemon request', undefined, {
+                    reason: 'unsupported',
+                }),
+                { status: 501, headers: { 'cache-control': 'no-store' } }
+            );
         if (spec.desktopOnly && !desktopClient)
             throw new BackendError('forbidden', 'Only an approved desktop client can access this endpoint');
 

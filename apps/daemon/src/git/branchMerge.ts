@@ -6,7 +6,7 @@ import { exclusive } from '../domain/workspaces';
 import { conflict, invalid, unavailable } from '../errors';
 import { disconnectedTransport } from '../github/gitTransport';
 import { writeLine } from './commit';
-import { checkGitWrite, runGitWrite } from './remote';
+import { type CheckoutGuard, checkGitWrite, othersCheckout, runGitWrite } from './remote';
 import { checkoutOf, workingTreeRoot } from './state';
 import { parseCommits } from './status';
 import { operationUnderWay, switchRepositoryKey } from './switch';
@@ -313,14 +313,23 @@ export class GitBranchMerge {
         this.#stopper.abort();
     }
 
-    async run(place: Place, request: GitBranchMergeRequest): Promise<GitBranchMergeResult> {
+    /** `mayUse` judges the checkout of the destination when it is not the place itself: a request reaches it by its branch alone. */
+    async run(
+        place: Place,
+        request: GitBranchMergeRequest,
+        mayUse: CheckoutGuard = () => true
+    ): Promise<GitBranchMergeResult> {
         const cwd = place.path;
+        const guard = (path: string | undefined, branch: string) => {
+            if (path !== undefined && path !== cwd && !mayUse(path)) throw othersCheckout(branch);
+        };
 
         if (!(await workingTreeRoot(cwd))) throw invalid('The folder is not the root of a git repository');
 
         if (request.action === 'preview') {
             const tips = await preview(cwd, request);
             const targetPath = await checkoutOf(cwd, tips.target);
+            guard(targetPath, tips.target);
 
             if (targetPath === undefined) return withCommitList(cwd, tips);
             if (!usesMergePolicy(tips, request) && !needsConflictCheck(tips, request))
@@ -346,6 +355,13 @@ export class GitBranchMerge {
 
         if (request.action !== 'merge') await checkName(cwd, target);
 
+        const targetCheckout = () =>
+            request.action === 'abort' && request.operation === 'rebase'
+                ? Promise.resolve(cwd)
+                : checkoutOf(cwd, target);
+        // Before anything is written: updating the source comes first.
+        guard(await targetCheckout(), target);
+
         // Same lock order as GitSwitch. The target may move to another checkout while waiting.
         const repo = await switchRepositoryKey(cwd);
         let updatedSource = false;
@@ -362,16 +378,13 @@ export class GitBranchMerge {
             updatedSource = preflight.updated;
         }
 
-        const targetCheckout = () =>
-            request.action === 'abort' && request.operation === 'rebase'
-                ? Promise.resolve(cwd)
-                : checkoutOf(cwd, target);
         const queuedPath = await targetCheckout();
         const inRepository = () =>
             exclusive(this.#store, repo, this.#stopper.signal, async () => {
                 const targetPath = await targetCheckout();
 
                 if (targetPath !== queuedPath) throw conflict(`The checkout of ${target} changed. Try again`);
+                guard(targetPath, target);
 
                 switch (request.action) {
                     case 'merge':

@@ -20,6 +20,7 @@ import {
     MAX_BACKEND_WORKSPACE_BATCH,
     MAX_BACKEND_WORKSPACE_JSON_BYTES,
     MAX_BACKEND_WORKSPACE_WRITE_BYTES,
+    memberRequestRevision,
     negotiateBackendWorkspaceOperations,
     parseBackendWorkspaceBody,
     validateBackendWorkspaceJsonBody,
@@ -176,14 +177,12 @@ describe('workspace route boundary', () => {
             ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],
             ['GET', '/v1/skills/briefback', 'http'],
             ['POST', '/v1/mcp/provider-config', 'http'],
-            ['GET', '/v1/git-auto-sync', 'http'],
             ['GET', '/v1/server-update', 'http'],
             ['POST', '/v1/server-update', 'http'],
             ['GET', '/v1/server-auto-update', 'http'],
             ['POST', '/v1/server-auto-update', 'http'],
             ['GET', '/v1/server-release-channel', 'http'],
             ['POST', '/v1/server-release-channel', 'http'],
-            ['GET', '/v1/pull-request-attribution', 'http'],
             ['GET', '/v1/power', 'http'],
             ['POST', '/v1/power', 'http'],
             ['GET', '/v1/archive-retention', 'http'],
@@ -855,6 +854,37 @@ describe('local repository writes', () => {
     });
 });
 
+test('the remote Git operations of a place are open to members since revision 6, and the accounts stay with the owner', () => {
+    const P = '/v1/projects/p1';
+    const opened = [
+        ...['fetch', 'pull', 'push', 'update', 'abort', 'merge', 'sync', 'message'].map(action => `${P}/git/${action}`),
+        `${P}/git/pull-request/create`,
+        `${P}/git/pull-request-ci/rerun`,
+        `${P}/chats/c1/ci/rerun`,
+    ];
+    for (const target of opened) {
+        expect(classifyBackendWorkspaceHttpRoute('POST', target)).toMatchObject({ target });
+        expect(classifyBackendWorkspaceHttpRoute('POST', target)?.ownerOnly).toBeUndefined();
+        expect(memberRequestRevision('POST', target)).toBe(6);
+    }
+    for (const target of ['/v1/git-auto-sync', '/v1/pull-request-attribution']) {
+        expect(memberRequestRevision('GET', target)).toBe(6);
+        expect(classifyBackendWorkspaceHttpRoute('POST', target)?.ownerOnly).toBe(true);
+    }
+    for (const [method, target] of [
+        ['GET', `${P}/git/github-access?folderId=f1`],
+        ['POST', `${P}/git/github-access`],
+        ['POST', `${P}/git/publish`],
+        ['POST', '/v1/git/clone'],
+        ['GET', '/v1/git/clone-target'],
+        ['GET', '/v1/github/app'],
+    ] as const)
+        expect(classifyBackendWorkspaceHttpRoute(method, target)?.ownerOnly).toBe(true);
+    // Open to members from the start, or unknown: no revision to ask for.
+    expect(memberRequestRevision('POST', `${P}/git/commit`)).toBe(0);
+    expect(memberRequestRevision('POST', `${P}/git/nothing`)).toBe(0);
+});
+
 test('ownerOnly gate marks remote Git routes and privileged commands cleanly', () => {
     expect(
         classifyBackendWorkspaceRoute('GET', '/v1/projects/p1/git/github-access?folderId=f1', 'http')?.ownerOnly
@@ -870,9 +900,7 @@ test('ownerOnly gate marks remote Git routes and privileged commands cleanly', (
     expect(classifyBackendWorkspaceRoute('GET', '/v1/projects/p1/folder-removal?folderId=f1', 'http')?.ownerOnly).toBe(
         true
     );
-    expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/push', 'http')?.ownerOnly).toBe(true);
     expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/publish', 'http')?.ownerOnly).toBe(true);
-    expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/sync', 'sse')?.ownerOnly).toBe(true);
     expect(classifyBackendWorkspaceRoute('POST', '/v1/projects/p1/git/commit', 'http')?.ownerOnly).toBeUndefined();
     expect(
         parseBackendWorkspaceBody(

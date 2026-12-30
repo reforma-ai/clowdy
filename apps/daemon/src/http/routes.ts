@@ -98,7 +98,7 @@ import {
 import { requireChat } from '../domain/chats';
 import { withGitReadSignal } from '../domain/git';
 import { streamHistoryChanges, streamItemPage, streamItems } from '../domain/items';
-import { resolvePlace, resolveWorkspacePlace } from '../domain/places';
+import { mayUseCheckout, resolvePlace, resolveWorkspacePlace } from '../domain/places';
 import { findProjectIcon } from '../domain/projectIcon';
 import { previewFolderRemoval, projectsInfo, requireProject } from '../domain/projects';
 import { projectSnapshot, rootSnapshot } from '../domain/snapshots';
@@ -183,11 +183,9 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
     /^\/v1\/projects\/[^/]+\/browser-tabs$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
-    /^\/v1\/git-auto-sync$/,
     /^\/v1\/server-update$/,
     /^\/v1\/server-auto-update$/,
     /^\/v1\/server-release-channel$/,
-    /^\/v1\/pull-request-attribution$/,
     /^\/v1\/shutdown$/,
     /^\/v1\/backend-worker(?:\/|$)/,
     /^\/v1\/git\//,
@@ -195,8 +193,11 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/github(?:\/|$)/,
     /^\/v1\/skills\/briefback(?:\/|$)/,
     /^\/v1\/mcp\/provider-config$/,
-    /^\/v1\/projects\/[^/]+\/git\/(?:github-access|publish|sync|fetch|pull|push|update|abort|merge|pull-request\/create|message)$/,
+    /^\/v1\/projects\/[^/]+\/git\/(?:github-access|publish)$/,
 ];
+
+/** Settings of the device that others read, to do as it is set, and only its owner changes. */
+const OWNER_ONLY_CHANGES: readonly RegExp[] = [/^\/v1\/git-auto-sync$/, /^\/v1\/pull-request-attribution$/];
 
 const PROJECT_ROUTE = /^\/v1\/projects\/([^/]+)(?:\/|$)/;
 
@@ -1972,21 +1973,22 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/git\/sync$/,
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitSyncBody);
-                const place = resolvePlace(
-                    store,
-                    requireProject(store, id),
-                    body.folderId,
-                    body.workspaceId,
-                    actorOf(request)
-                );
+                const actor = actorOf(request);
+                const project = requireProject(store, id);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actor);
+                const mayUse = (path: string) => mayUseCheckout(store, project, path, actor);
 
                 context.keepOpen(request);
 
                 return new Response(
                     gitSyncStream(progress =>
                         gitOperation(() =>
-                            services.gitRemote.sync(place, body, progress, target =>
-                                services.pullRequests.forget(target).catch(() => undefined)
+                            services.gitRemote.sync(
+                                place,
+                                body,
+                                progress,
+                                target => services.pullRequests.forget(target).catch(() => undefined),
+                                mayUse
                             )
                         )
                     ),
@@ -2055,19 +2057,16 @@ export function createRoutes(context: RouteContext): Route[] {
             pattern: /^\/v1\/projects\/([^/]+)\/git\/merge$/,
             handle: async (request, _url, [id]) => {
                 const body = await readJson(request, gitMergeBody);
-                const place = resolvePlace(
-                    store,
-                    requireProject(store, id),
-                    body.folderId,
-                    body.workspaceId,
-                    actorOf(request)
-                );
+                const actor = actorOf(request);
+                const project = requireProject(store, id);
+                const place = resolvePlace(store, project, body.folderId, body.workspaceId, actor);
+                const mayUse = (path: string) => mayUseCheckout(store, project, path, actor);
 
                 context.keepOpen(request);
 
                 return gitOperation(async () => {
                     try {
-                        const result = await services.gitBranchMerge.run(place, body);
+                        const result = await services.gitBranchMerge.run(place, body, mayUse);
                         if (body.action !== 'merge' || !body.autoSync || result.state !== 'done' || !result.canPush)
                             return json(result);
 
@@ -2079,7 +2078,8 @@ export function createRoutes(context: RouteContext): Route[] {
                                 step => {
                                     if (step.phase === 'push') syncCommit = step.commit;
                                 },
-                                target => services.pullRequests.forget(target).catch(() => undefined)
+                                target => services.pullRequests.forget(target).catch(() => undefined),
+                                mayUse
                             );
                             return json({ ...result, sync });
                         } catch (error) {
@@ -2734,7 +2734,11 @@ export function createRoutes(context: RouteContext): Route[] {
     return baseRoutes.map(route => ({
         ...route,
         handle: (request, url, params) => {
-            if (OWNER_ONLY_ROUTES.some(pattern => pattern.test(url.pathname))) {
+            const isOwnersAlone = (pattern: RegExp) => pattern.test(url.pathname);
+            if (
+                OWNER_ONLY_ROUTES.some(isOwnersAlone) ||
+                (request.method !== 'GET' && OWNER_ONLY_CHANGES.some(isOwnersAlone))
+            ) {
                 requireOwner(request);
             }
             if (url.pathname !== '/v1/projects/info') {
