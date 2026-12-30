@@ -2265,22 +2265,157 @@ export class FixtureTransport implements Transport {
         );
     }
 
-    /** A chat may remove its worktree when it is ready, shared only with its threads, and was created for a chat. */
+    /** The worktree of the chat as the folder's list has it, and the folder. */
+    #listedWorktree(chat: Chat) {
+        const { workspace } = chat;
+        const project = this.#data.projects.find(candidate => candidate.id === chat.projectId);
+        const folder = project?.folders.find(candidate => candidate.id === workspace?.folderId);
+        const row =
+            project &&
+            fixtureProjectWorktrees(project, this.#data)
+                .find(group => group.folderId === folder?.id)
+                ?.worktrees.find(worktree => worktree.path === workspace?.path);
+
+        return { folder, row };
+    }
+
+    /**
+     * What removing the chat's worktree with it would take, as the daemon says it: offered for the last active chat of a worktree Clowdy made, for a chat or on its own. Archived
+     * chats do not hold it. A worktree the fixture does not list is a clean one whose work is merged.
+     */
     #removal(chat: Chat): ChatWorkspaceRemoval {
         const { workspace } = chat;
 
         if (!workspace) return { removable: false };
 
+        const { folder, row } = this.#listedWorktree(chat);
+        const branch = workspace.branch ?? row?.branch;
+        const place = { path: workspace.path, ...(branch !== undefined && { branch }) };
+        const blocked = (blockedReason: string, eligible: boolean): ChatWorkspaceRemoval => ({
+            removable: false,
+            ...place,
+            eligible,
+            blockedReason,
+        });
+
+        if (!workspace.managed) return blocked('Clowdy did not make this worktree', false);
+
         const below = new Set([chat.id, ...this.#threadsBelow(chat).map(thread => thread.id)]);
-        const shared = this.#data.chats.some(
-            other => other.workspace?.id === workspace.id && other.archivedAt === undefined && !below.has(other.id)
+        const other = this.#data.chats.find(
+            each => each.workspace?.id === workspace.id && each.archivedAt === undefined && !below.has(each.id)
         );
 
+        if (other) return blocked(`The chat "${other.title}" works in this worktree too`, false);
+        if (!workspace.ready) return blocked('The worktree is gone from the disk', false);
+        if (!folder) return blocked('The folder of this worktree is gone', true);
+        if (row?.locked !== undefined) return blocked('The worktree is locked', true);
+        if (row?.active) return blocked('A run is still working in this worktree', true);
+        if (row?.blocked === 'other-space') return blocked('Another space or folder has chats in this worktree', true);
+
+        const head = this.#data.git[folder.path];
+        const git = fixtureFolderGit(
+            folder.path,
+            head,
+            folder.settings?.baseBranch,
+            this.#data.worktreeEdits?.[folder.path]
+        );
+
+        if (!git.isRepository) return blocked("Couldn't read the worktree from git", true);
+
+        const read =
+            branch === undefined || row?.missing
+                ? undefined
+                : fixtureGitPullRequest(head, this.#data.pullRequests[folder.path], { branch });
+        const found = read?.isRepository ? read.pullRequest : undefined;
+        const pullRequest = found?.head === branch ? found : undefined;
+        const base = row?.base ?? git.defaultBranch;
+        const changes = row?.changes ?? 0;
+        const submodules = row?.submodules ?? false;
+        const missing = row?.missing ?? false;
+        const branchIntegrated = (row?.merged ?? true) || pullRequest?.state === 'merged';
+        const isBaseBranch =
+            branch !== undefined &&
+            [base, git.defaultBranch, folder.settings?.baseBranch].some(
+                name => name === branch || name === `origin/${branch}`
+            );
+        const open = pullRequest?.state === 'open' || pullRequest?.state === 'draft';
+        // A branch with a pull request was pushed.
+        const hasOriginBranch =
+            branch !== undefined &&
+            (pullRequest !== undefined ||
+                Boolean(git.branches.some(each => each.remote && each.name === `origin/${branch}`)));
+        const safe = changes === 0 && !submodules && branchIntegrated && !open && !isBaseBranch;
+
         return {
-            removable: workspace.managed && workspace.ready && !shared && !this.#isStandaloneWorktree(workspace.path),
-            path: workspace.path,
-            ...(workspace.branch !== undefined && { branch: workspace.branch }),
+            removable: safe && !missing,
+            ...place,
+            eligible: true,
+            safe,
+            changes,
+            submodules,
+            missing,
+            ...(base !== undefined && { base }),
+            branchIntegrated,
+            isBaseBranch,
+            stranded: branch === undefined && !branchIntegrated,
+            hasOriginBranch,
+            unpushed: branch !== undefined && !branchIntegrated && !hasOriginBranch,
+            ...(pullRequest && {
+                pullRequest: {
+                    number: pullRequest.number,
+                    title: pullRequest.title,
+                    url: pullRequest.url,
+                    state: pullRequest.state,
+                },
+            }),
         };
+    }
+
+    /** Why `chat.delete` or `chat.setArchived` may not remove the chat's worktree, as the daemon refuses it; nothing when it may, or when it was not asked to. */
+    #removalProblem(
+        chat: Chat,
+        command: Pick<Extract<CommandInput, { type: 'chat.delete' }>, 'removeWorkspace' | 'workspaceRemoval'>
+    ): Outcome | undefined {
+        const { removeWorkspace, workspaceRemoval: options } = command;
+
+        if (removeWorkspace !== true)
+            return options && fail('invalid', 'The choices of a worktree removal need removeWorkspace');
+
+        const removal = this.#removal(chat);
+
+        if (!removal.eligible || removal.blockedReason !== undefined)
+            return fail('conflict', removal.blockedReason ?? 'This chat has no worktree to remove');
+
+        if (!options) return removal.removable ? undefined : fail('conflict', 'The worktree cannot be removed');
+
+        if (!options.discard && removal.changes)
+            return fail('conflict', 'The worktree has changes that are not committed');
+
+        if (!options.discard && removal.submodules) return fail('conflict', 'The worktree has submodules checked out');
+
+        return options.deleteBranch && removal.isBaseBranch
+            ? fail('conflict', `${removal.branch} is a base or default branch and cannot be deleted`)
+            : undefined;
+    }
+
+    /** The worktree goes, and its branch unless it is kept. The chats that still point at it, archived ones, are told that it is gone. */
+    #removeChatWorktree(chat: Chat, deleteBranch: boolean): void {
+        const { workspace } = chat;
+        const { folder, row } = this.#listedWorktree(chat);
+
+        if (!workspace || !folder) return;
+
+        const edits = this.#worktreeEdits(folder.path);
+        const branch = workspace.branch ?? row?.branch;
+
+        edits.removed.push(workspace.path);
+        if (branch !== undefined) (deleteBranch ? edits.deleted : edits.kept).push(branch);
+        this.#opened.delete(workspace.id);
+
+        for (const linked of this.#data.chats.filter(each => each.workspace?.id === workspace.id)) {
+            linked.workspace = { ...linked.workspace!, ready: false };
+            this.#emit(linked.projectId, { type: 'chat.upserted', chat: linked });
+        }
     }
 
     #worktreeEdits(path: string) {
@@ -4835,6 +4970,13 @@ export class FixtureTransport implements Transport {
 
                 if (!chat) return fail('not_found', 'No such chat');
 
+                if (!command.archived && (command.removeWorkspace || command.workspaceRemoval))
+                    return fail('invalid', 'A chat that is brought back keeps its worktree');
+
+                const problem = this.#removalProblem(chat, command);
+
+                if (problem) return problem;
+
                 if (command.archived && chat.archivedAt === undefined) {
                     const threads = this.#threadsBelow(chat);
 
@@ -4859,6 +5001,9 @@ export class FixtureTransport implements Transport {
                     this.#emit(chat.projectId, { type: 'chat.upserted', chat });
                 }
 
+                if (command.removeWorkspace)
+                    this.#removeChatWorktree(chat, command.workspaceRemoval?.deleteBranch ?? !command.workspaceRemoval);
+
                 return ok({ chat: structuredClone(chat) });
             }
             case 'chat.delete': {
@@ -4866,8 +5011,9 @@ export class FixtureTransport implements Transport {
 
                 if (!chat) return fail('not_found', 'No such chat');
 
-                if (command.removeWorkspace === true && !this.#removal(chat).removable)
-                    return fail('conflict', 'The worktree cannot be removed');
+                const problem = this.#removalProblem(chat, command);
+
+                if (problem) return problem;
 
                 // Like the daemon: the threads below go with it, archived ones too, once no agent of any of them works.
                 const gone = [...this.#threadsBelow(chat).reverse(), chat];
@@ -4877,6 +5023,9 @@ export class FixtureTransport implements Transport {
                         'conflict',
                         'The agents of this chat or of its threads are still working. Stop them first.'
                     );
+
+                if (command.removeWorkspace)
+                    this.#removeChatWorktree(chat, command.workspaceRemoval?.deleteBranch ?? !command.workspaceRemoval);
 
                 this.#deleteChats(gone);
 

@@ -2443,6 +2443,30 @@
         }
     ],
     "desktop_settings_chat_delete_worktree": "Quitar también el Worktree y su rama",
+    "desktop_settings_chat_delete_worktree_only": "Quitar también el Worktree",
+    "desktop_settings_chat_delete_branch": "Eliminar también la rama",
+    "desktop_settings_chat_checking_worktree": "Comprobando Worktree…",
+    "desktop_settings_chat_worktree_check_failed": "No se pudo comprobar el Worktree",
+    "desktop_settings_chat_worktree_base_branch_locked": "{branch} es una rama base o predeterminada y no se puede eliminar",
+    "desktop_settings_chat_worktree_open_pr_origin": "PR #{number} sigue abierto. Eliminar esta rama también la quitará de origin y cerrará el PR.",
+    "desktop_settings_chat_worktree_open_pr_local": "PR #{number} sigue abierto. Solo se eliminará la rama local.",
+    "desktop_settings_chat_worktree_branch_unpushed": "La rama {branch} tiene commits sin subir que no están en {base}",
+    "desktop_settings_chat_worktree_branch_unmerged_origin": "La rama {branch} tiene commits que no están en {base}. También se eliminará de origin.",
+    "desktop_settings_chat_worktree_branch_unmerged_base": "La rama {branch} tiene commits que no están en {base}",
+    "desktop_settings_chat_archive_title": "¿Archivar «{title}»?",
+    "desktop_settings_chat_archive_action": "Archivar chat",
+    "desktop_settings_chat_archive_consequences": "Puedes restaurarlo desde el Archivo en cualquier momento",
+    "desktop_settings_chat_archive_threads": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "También se archivará {count} hilo. Puedes restaurarlo desde el Archivo en cualquier momento.",
+                "category=*": "También se archivarán {count} hilos. Puedes restaurarlos desde el Archivo en cualquier momento."
+            }
+        }
+    ],
+    "desktop_settings_chat_archived_removed_worktree": "Chat archivado y Worktree eliminado",
     "desktop_settings_chat_delete_title": "¿Eliminar «{title}»?",
     "desktop_settings_mcp_env_count": [
         {

@@ -127,8 +127,8 @@ export interface RunPromptSuggestion {
  * GET  /v1/runs/:id/items?after=SEQ       -> StreamItem[] (a run's stream, also an orchestrator's chat)
  * GET  /v1/runs/:id/items/:itemId/images/:imageId -> image bytes (bearer authentication required)
  * GET  /v1/chats/:id/items?after=SEQ      -> StreamItem[] (the chat's orchestrator stream)
- * GET  /v1/chats/:id/workspace            -> ChatWorkspaceRemoval (whether the chat's worktree can be removed together with the chat, which is what `chat.delete`'s
- *                                            `removeWorkspace` asks for; `removable` is false for a chat with no worktree; `not_found` for no such chat)
+ * GET  /v1/chats/:id/workspace            -> ChatWorkspaceRemoval (whether the chat's worktree can be removed together with a delete or an archive of the chat, and what
+ *                                            would be lost with it; waits a moment for the forge at most; `removable` is false for a chat with no worktree; `not_found` for no such chat)
  * GET  /v1/projects/:id/workflow-runs?chatId=&limit=&cursor= -> WorkflowRunsPage (the project's workflow runs, newest first; `chatId` keeps those the chat started; `limit` 1 to 100,
  *                                            default 25; `cursor` is the `nextCursor` of the page before, which is absent on the last page; `not_found` for no such project.
  *                                            Runs are not in the snapshot, and a script's source is in no answer)
@@ -292,6 +292,7 @@ export const ROUTES = {
     hostedBrowserSetup: '/v1/browser-preview/setup',
     deviceBrowserTabs: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/browser-tabs`,
     gitAutoSync: '/v1/git-auto-sync',
+    gitSmartMode: '/v1/git-smart-mode',
     pullRequestAttribution: '/v1/pull-request-attribution',
     archiveRetention: '/v1/archive-retention',
     archiveRetentionPreview: (value: ArchiveRetention) => `/v1/archive-retention/preview?value=${value}`,
@@ -434,16 +435,58 @@ export const MAX_SETUP_COMMAND_LENGTH = 4000;
 /** The longest `ProjectSettings.icon`: a 64px PNG the app made is a few kilobytes as a data URL. */
 export const MAX_PROJECT_ICON_LENGTH = 64 * 1024;
 
-/** What `GET /v1/chats/:id/workspace` says: the chat's worktree and whether deleting the chat may remove it (and its branch) too. */
+/** The pull request of the branch a chat's worktree has checked out, as far as a removal needs to tell of it. */
+export interface ChatWorkspaceRemovalPullRequest {
+    number: number;
+    title: string;
+    url: string;
+    state: 'open' | 'draft' | 'merged' | 'closed';
+}
+
+/**
+ * What `GET /v1/chats/:id/workspace` says: the chat's worktree, and what removing it (and its branch) together with a delete or an archive of the chat would take. An older
+ * daemon answers `removable`, `path` and `branch` alone. The facts below `safe` are there only for a worktree that is `eligible` and not blocked.
+ */
 export interface ChatWorkspaceRemoval {
     /**
-     * True only for a worktree that Clowdy made, that is on the disk, that no chat outside this chat and the threads below it uses, in which nothing is uncommitted
-     * (a new file counts) and whose branch is contained in the ref it was started from, as last fetched. False when there is no worktree, and for any other reason.
+     * Whether `chat.delete` with `removeWorkspace` and no `workspaceRemoval` would remove the worktree and its branch: `safe`, and the worktree is on the disk. False when there
+     * is no worktree, and for any other reason.
      */
     removable: boolean;
-    /** The worktree's path and branch, when the chat has one. */
+    /** The worktree's path, when the chat has one. */
     path?: string;
+    /** The branch that `deleteBranch` deletes: the one checked out in the worktree, else the one it was made with. Absent when there is none to delete. */
     branch?: string;
+    /** Full commit OID of `branch` at inspection time, used to pin `expectedBranch` on removal. */
+    branchCommit?: string;
+    /**
+     * The chat is the last active one in a worktree Clowdy made (for a chat or on its own) that is on the disk or still listed by git: its removal is worth offering. Chats that
+     * are archived do not count, nor do the threads below this chat.
+     */
+    eligible?: boolean;
+    /** Why the worktree cannot be removed now, whatever the options. Together with `eligible` the removal is shown as locked. */
+    blockedReason?: string;
+    /** Nothing is lost by removing the worktree and its branch: it is clean, its work is in the base, no pull request is open, and the branch is no base branch. */
+    safe?: boolean;
+    /** How many files have changes that are not committed, a new file counted. */
+    changes?: number;
+    /** An initialised submodule is checked out in it, which goes only with `discard`. */
+    submodules?: boolean;
+    /** The folder is gone from the disk and git still lists the worktree: only `workspaceRemoval` removes what is left of it. */
+    missing?: boolean;
+    /** The ref the work was compared with (`origin/main`). */
+    base?: string;
+    /** The commit the worktree is on and the branch are both in the base: merged, squashed, rebased, or through a merged pull request. */
+    branchIntegrated?: boolean;
+    /** The branch is a base or default branch, which is never deleted. */
+    isBaseBranch?: boolean;
+    /** The worktree is on a detached HEAD whose commits are not in the base: no branch leads to them once it is gone. */
+    stranded?: boolean;
+    /** `origin` has a branch of this name, as last fetched. */
+    hasOriginBranch?: boolean;
+    pullRequest?: ChatWorkspaceRemovalPullRequest;
+    /** The branch has commits that are neither in the base nor on `origin`. */
+    unpushed?: boolean;
 }
 
 /** The most branches `GET /v1/projects/:id/git` lists: a repository with more is cut, local branches first, and `FolderGit.truncated` says so. */

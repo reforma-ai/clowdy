@@ -1196,8 +1196,9 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/chats\/([^/]+)\/workspace$/,
             handle: async (request, _url, [id]) => {
-                requireChat(store, id, actorOf(request));
-                return json(await workspaceRemoval(store, id));
+                const actor = actorOf(request);
+                requireChat(store, id, actor);
+                return json(await workspaceRemoval(store, id, { ...services, actor }));
             },
         },
         {

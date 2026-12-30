@@ -104,12 +104,14 @@ const asyncHandlers: AsyncHandlers = {
 };
 
 /**
- * When a command with both kinds of handler requires the async one: git removes the worktree for `chat.delete` with `removeWorkspace`, and reads
+ * When a command with both kinds of handler requires the async one: git removes the worktree for `chat.delete` and
+ * `chat.setArchived` with `removeWorkspace`, and reads
  * the repository or switches the checkout for `chat.create` with a `workspace`.
  */
 const waitsWhen: { [T in SometimesAsyncCommandType]: (command: CommandOf<T>) => boolean } = {
     'chat.create': command => command.workspace !== undefined,
-    'chat.delete': command => command.removeWorkspace === true,
+    'chat.setArchived': command => command.removeWorkspace === true || command.workspaceRemoval !== undefined,
+    'chat.delete': command => command.removeWorkspace === true || command.workspaceRemoval !== undefined,
 };
 
 /** Whether the command has no applicable synchronous handler. */

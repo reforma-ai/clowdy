@@ -1,19 +1,39 @@
+// @vitest-environment happy-dom
+import { openConfirmModal } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
 import { Archive } from '@clowdy/icons/14';
+import { act, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { createFixtureData, FIXTURE_PROJECT_ID, withFixtureWorkspace } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { undoStack } from '../../hotkeys/undo';
 import { RootStore } from '../../stores';
+import { gitAutoSyncOf } from '../changes/gitAutoSync';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { archiveChat, archiveRun, openChat, openRun, unarchiveChat } from './archiveChat';
 
 import type { KeyValueStorage } from '../../stores/storage';
 
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock('@clowdy/components/modals', () => ({ openConfirmModal: vi.fn() }));
 // The refusal of the daemon is a toast, which has no host here.
 vi.mock('@clowdy/components/Toast', () => ({
-    toast: { error: vi.fn(), info: vi.fn(), show: vi.fn(() => 'toast'), success: vi.fn(), queue: { close: vi.fn() } },
+    toast: {
+        error: vi.fn(),
+        info: vi.fn(),
+        warning: vi.fn(),
+        show: vi.fn(() => 'toast'),
+        success: vi.fn(),
+        queue: { close: vi.fn() },
+    },
 }));
 
 const memoryStorage = (): KeyValueStorage => {
@@ -347,5 +367,153 @@ describe('unarchiveChat', () => {
 
         expect(await unarchiveChat(store, project().chats.get('c-4')!)).toBe(true);
         await archived('c-4', false);
+    });
+});
+
+describe('archiveChat with a managed worktree', () => {
+    let container: HTMLDivElement;
+    let view: Root;
+
+    const settle = () =>
+        act(async () => {
+            await new Promise(resolve => setTimeout(resolve, 0));
+        });
+    async function show(message: ReactNode) {
+        await act(async () => view.render(message));
+        await settle();
+    }
+
+    beforeEach(() => {
+        vi.mocked(openConfirmModal).mockClear();
+        vi.mocked(toast.success).mockClear();
+        vi.mocked(toast.warning).mockClear();
+        vi.mocked(toast.show).mockClear();
+        container = document.createElement('div');
+        document.body.append(container);
+        view = createRoot(container);
+    });
+
+    afterEach(async () => {
+        await act(async () => view.unmount());
+        container.remove();
+    });
+
+    it('opens the Archive modal for the last active chat in a ready Clowdy worktree and removes the worktree when confirmed', async () => {
+        store.dispose();
+        const data = withFixtureWorkspace(createFixtureData());
+        const transport = new FixtureTransport({ data });
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await gitAutoSyncOf(transport).save(false);
+
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        const command = vi.spyOn(store, 'command');
+        ui().openChat(chat.id);
+
+        const promise = archiveChat(store, ui(), chat, true);
+        expect(openConfirmModal).toHaveBeenCalledTimes(1);
+
+        const modalOptions = vi.mocked(openConfirmModal).mock.calls[0]![0];
+        expect(modalOptions).toMatchObject({
+            title: `Archive “${chat.title}”?`,
+            confirmLabel: 'Archive chat',
+            errorIn: 'dialog',
+        });
+
+        await show(modalOptions.message);
+        // The fixture worktree has uncommitted changes and unmerged commits, so both switches start OFF.
+        const inputs = [...container.querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+        expect(inputs).toHaveLength(2);
+        expect(inputs[0]!.checked).toBe(false);
+        expect(inputs[1]!.checked).toBe(false);
+
+        // Turning branch deletion ON enables worktree removal too, with discard confirmed.
+        await act(async () => inputs[1]!.click());
+        expect(inputs[0]!.checked).toBe(true);
+        expect(inputs[1]!.checked).toBe(true);
+
+        await modalOptions.onConfirm();
+        await expect(promise).resolves.toBe(true);
+        await archived(chat.id, true);
+
+        expect(command).toHaveBeenCalledWith({
+            type: 'chat.setArchived',
+            chatId: chat.id,
+            archived: true,
+            removeWorkspace: true,
+            workspaceRemoval: { discard: true, deleteBranch: true },
+        });
+        expect(toast.success).toHaveBeenCalledWith({ message: 'Archived chat and removed worktree' });
+        expect(ui().chatId).not.toBe(chat.id);
+    });
+
+    it('archives with Undo when the user turns worktree removal OFF in the Archive modal', async () => {
+        store.dispose();
+        const data = withFixtureWorkspace(createFixtureData());
+        const transport = new FixtureTransport({ data });
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        vi.spyOn(transport, 'getChatWorkspaceRemoval').mockResolvedValue({
+            removable: true,
+            eligible: true,
+            safe: true,
+            path: chat.workspace!.path,
+            branch: chat.workspace!.branch,
+            changes: 0,
+            submodules: false,
+            missing: false,
+            branchIntegrated: true,
+        });
+        const command = vi.spyOn(store, 'command');
+
+        const promise = archiveChat(store, ui(), chat, false);
+        const modalOptions = vi.mocked(openConfirmModal).mock.calls[0]![0];
+        await show(modalOptions.message);
+
+        const toggle = container.querySelector<HTMLInputElement>('input[type="checkbox"]')!;
+        await act(async () => toggle.click());
+        expect(toggle.checked).toBe(false);
+
+        await modalOptions.onConfirm();
+        await expect(promise).resolves.toBe(true);
+        await archived(chat.id, true);
+
+        expect(command).toHaveBeenCalledWith({
+            type: 'chat.setArchived',
+            chatId: chat.id,
+            archived: true,
+        });
+        expect(undoStack.canUndo(FIXTURE_PROJECT_ID)).toBe(true);
+    });
+
+    it('resolves false without archiving when the Archive modal is cancelled', async () => {
+        store.dispose();
+        const data = withFixtureWorkspace(createFixtureData());
+        store = new RootStore(new FixtureTransport({ data }), { storage: memoryStorage() });
+        await store.load();
+
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        const promise = archiveChat(store, ui(), chat, false);
+        const dialogMeta = vi.mocked(openConfirmModal).mock.calls[0]![1];
+
+        dialogMeta?.onCancel?.({} as never);
+        await expect(promise).resolves.toBe(false);
+        expect(isArchived(chat.id)).toBe(false);
+    });
+
+    it('archives immediately without a modal when another active chat still uses the worktree', async () => {
+        store.dispose();
+        const data = withFixtureWorkspace(createFixtureData());
+        const source = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        data.chats.push({ ...source, id: 'c-other-active', title: 'Other active' });
+        store = new RootStore(new FixtureTransport({ data }), { storage: memoryStorage() });
+        await store.load();
+
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        await expect(archiveChat(store, ui(), chat, false)).resolves.toBe(true);
+        await archived(chat.id, true);
+        expect(openConfirmModal).not.toHaveBeenCalled();
     });
 });

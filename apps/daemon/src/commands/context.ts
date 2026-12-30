@@ -163,7 +163,7 @@ export type AsyncCommandType =
  * Commands with both a `Handlers` and an `AsyncHandlers` entry. `waitsWhen` (`commands/index.ts`) identifies the forms
  * that require the async entry even for a direct call. Network deletes use it to wait for retained sessions.
  */
-export type SometimesAsyncCommandType = 'chat.create' | 'chat.delete';
+export type SometimesAsyncCommandType = 'chat.create' | 'chat.setArchived' | 'chat.delete';
 
 /**
  * One handler per command type, run inside the transaction that also stores the command's result. Handlers are

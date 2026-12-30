@@ -286,7 +286,7 @@ test('keeps the checkout after a setup failure and retries setup in that same wo
     expect(git(repo, 'branch', '--show-current')).toBe('main');
     rmSync(join(path, 'ready.txt'));
     const removal = await h.fetch(`/v1/chats/${chat.id}/workspace`);
-    expect(await removal.json()).toMatchObject({ removable: false, path });
+    expect(await removal.json()).toMatchObject({ removable: true, eligible: true, path });
 });
 
 test.skipIf(process.platform === 'win32')(

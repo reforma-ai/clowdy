@@ -243,9 +243,13 @@ export function workspaceCommandRevision(command: {
     type?: unknown;
     backend?: unknown;
     removeWorkspace?: unknown;
+    workspaceRemoval?: unknown;
 }): number {
     if (command.type === 'project.add' && command.backend !== undefined) return 2;
+    if (command.type === 'chat.delete' && command.workspaceRemoval !== undefined) return 7;
     if (command.type === 'chat.delete' && command.removeWorkspace) return 2;
+    if (command.type === 'chat.setArchived' && (command.removeWorkspace || command.workspaceRemoval !== undefined))
+        return 7;
     if (typeof command.type !== 'string' || !Object.hasOwn(BACKEND_WORKSPACE_COMMAND_POLICY, command.type)) return 0;
     const policy: WorkspaceCommandPolicy = BACKEND_WORKSPACE_COMMAND_POLICY[command.type as CommandType];
     return policy.access === 'local-only' ? 0 : (policy.since ?? 0);

@@ -279,7 +279,8 @@ export function ArchiveList({
                                                                             chat,
                                                                             orchestratorOf(chat, project.runs) !==
                                                                                 undefined,
-                                                                            project.threadsBelow(chat.id).length
+                                                                            project.threadsBelow(chat.id).length,
+                                                                            project
                                                                         );
                                                                     }}
                                                                 />

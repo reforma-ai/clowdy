@@ -2517,6 +2517,31 @@
         }
     ],
     "desktop_settings_chat_delete_worktree": "Также удалить Worktree и его ветку",
+    "desktop_settings_chat_delete_worktree_only": "Также удалить Worktree",
+    "desktop_settings_chat_delete_branch": "Также удалить ветку",
+    "desktop_settings_chat_checking_worktree": "Проверка Worktree…",
+    "desktop_settings_chat_worktree_check_failed": "Не удалось проверить Worktree",
+    "desktop_settings_chat_worktree_base_branch_locked": "{branch} — базовая или основная ветка, её нельзя удалить",
+    "desktop_settings_chat_worktree_open_pr_origin": "PR #{number} ещё открыт. Удаление ветки также удалит её с origin и закроет PR.",
+    "desktop_settings_chat_worktree_open_pr_local": "PR #{number} ещё открыт. Будет удалена только локальная ветка.",
+    "desktop_settings_chat_worktree_branch_unpushed": "В ветке {branch} есть неотправленные коммиты, которых нет в {base}",
+    "desktop_settings_chat_worktree_branch_unmerged_origin": "В ветке {branch} есть коммиты, которых нет в {base}. Она также будет удалена с origin.",
+    "desktop_settings_chat_worktree_branch_unmerged_base": "В ветке {branch} есть коммиты, которых нет в {base}",
+    "desktop_settings_chat_archive_title": "Архивировать «{title}»?",
+    "desktop_settings_chat_archive_action": "Архивировать чат",
+    "desktop_settings_chat_archive_consequences": "Его можно восстановить из архива в любой момент",
+    "desktop_settings_chat_archive_threads": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "Также будет архивирован {count} тред. Его можно восстановить из архива в любой момент.",
+                "category=few": "Также будут архивированы {count} треда. Их можно восстановить из архива в любой момент.",
+                "category=*": "Также будут архивированы {count} тредов. Их можно восстановить из архива в любой момент."
+            }
+        }
+    ],
+    "desktop_settings_chat_archived_removed_worktree": "Чат архивирован, Worktree удалён",
     "desktop_settings_chat_delete_title": "Удалить «{title}»?",
     "desktop_settings_mcp_env_count": [
         {

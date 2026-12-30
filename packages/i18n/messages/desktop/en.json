@@ -2450,6 +2450,30 @@
         }
     ],
     "desktop_settings_chat_delete_worktree": "Also remove the worktree and its branch",
+    "desktop_settings_chat_delete_worktree_only": "Also remove the worktree",
+    "desktop_settings_chat_delete_branch": "Also delete the branch",
+    "desktop_settings_chat_checking_worktree": "Checking worktree…",
+    "desktop_settings_chat_worktree_check_failed": "Couldn’t check the worktree",
+    "desktop_settings_chat_worktree_base_branch_locked": "{branch} is a base or default branch and cannot be deleted",
+    "desktop_settings_chat_worktree_open_pr_origin": "PR #{number} is still open. Deleting this branch will also remove it from origin and close the PR.",
+    "desktop_settings_chat_worktree_open_pr_local": "PR #{number} is still open. Only the local branch will be deleted.",
+    "desktop_settings_chat_worktree_branch_unpushed": "Branch {branch} has unpushed commits that are not in {base}",
+    "desktop_settings_chat_worktree_branch_unmerged_origin": "Branch {branch} has commits not in {base}. Deleting it will also remove it from origin.",
+    "desktop_settings_chat_worktree_branch_unmerged_base": "Branch {branch} has commits not in {base}",
+    "desktop_settings_chat_archive_title": "Archive “{title}”?",
+    "desktop_settings_chat_archive_action": "Archive chat",
+    "desktop_settings_chat_archive_consequences": "You can restore it from Archive anytime",
+    "desktop_settings_chat_archive_threads": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "This will also archive {count} thread. You can restore it from Archive anytime.",
+                "category=*": "This will also archive {count} threads. You can restore them from Archive anytime."
+            }
+        }
+    ],
+    "desktop_settings_chat_archived_removed_worktree": "Archived chat and removed worktree",
     "desktop_settings_chat_delete_title": "Delete “{title}”?",
     "desktop_settings_mcp_env_count": [
         {
