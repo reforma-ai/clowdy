@@ -4066,9 +4066,17 @@ describe('worktree cards', () => {
         expect(start).not.toHaveBeenCalled();
     });
 
-    it('shows a running terminal button on worktree and folder headers and opens the running terminal on click', async () => {
+    it.each([
+        { source: 'another chat', chatId: 'c-4', runId: null, opensOverview: true },
+        { source: 'a chat in the worktree', chatId: FIXTURE_WORKSPACE_CHAT_ID, runId: null, opensOverview: false },
+        { source: 'a sub-agent elsewhere', chatId: FIXTURE_WORKSPACE_CHAT_ID, runId: 'r-na-04', opensOverview: true },
+    ])('opens a running terminal from $source', async ({ chatId, runId, opensOverview }) => {
         await restart();
-        await draw(() => ui().setGroupByWorktree(true));
+        await draw(() => {
+            ui().setGroupByWorktree(true);
+            ui().openChat(chatId);
+            if (runId) ui().openRun(runId);
+        });
         const terminals = terminalsStoreOf(store.transport);
         const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
         const start = vi.spyOn(store.transport, 'createTerminal');
@@ -4087,10 +4095,14 @@ describe('worktree cards', () => {
 
         start.mockClear();
         await press(indicator!);
+        await draw();
         expect(start).not.toHaveBeenCalled();
         expect(ui().sidePanelOpen).toBe(true);
         expect(ui().sidePanelTab).toBe('terminal');
-        expect(ui().sidePanelPlace?.workspace?.id).toBe(workspace.id);
+        expect(ui().sidePanelPlace).toBeNull();
+        expect(ui().chatId).toBe(opensOverview ? null : chatId);
+        expect(ui().checkout?.workspace?.id).toBe(opensOverview ? workspace.id : undefined);
+        expect(Boolean(overview())).toBe(opensOverview);
     });
 
     it('copies the full branch name from the overview copy button without opening the picker', async () => {
