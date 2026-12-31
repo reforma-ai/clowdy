@@ -13,6 +13,7 @@ import { observer } from 'mobx-react-lite';
 import { useOptionalPlaceTransport } from '../../daemon/usePlaceTransport';
 import { tildePath } from '../../shared/displayPath';
 import { homeFolder } from '../../shared/homeFolder';
+import { PathText } from '../../shared/PathText';
 import { CloneProgress, ProgressLine } from '../../shell/CloneProgress';
 import { GitHubAccessActions } from '../changes/GitHubAccessActions';
 import { openGitSetupModal } from '../changes/GitSetupModal';
@@ -20,6 +21,7 @@ import { canOpenPaths, chosenPrograms, OpenInSubmenu, openActions, openEffects, 
 import { isRemoteDaemon } from '../remote/useRemoteMode';
 import { type FolderView, siteName } from '../settings/projects/projectView';
 import { presentCloneError } from './cloneErrorCopy';
+import styles from './SpaceFolderRow.module.css';
 import { type FolderClone, spaceClones } from './spaceClones';
 
 import type { ReactNode } from 'react';
@@ -94,6 +96,8 @@ export function spaceFolderStatus(entry: SpaceFolderEntry): ReactNode {
         return <ProgressLine role="status">{m.desktop_settings_clone_pending()}</ProgressLine>;
     if (view?.setup && !row && setup?.status === 'loading')
         return <ProgressLine role="status">{m.desktop_space_folders_looking()}</ProgressLine>;
+    if (view?.setup?.cloneUrl && !view.setup.hasFiles && !copiesOf(entry).length && view.folder.path)
+        return <NotClonedFolder path={view.folder.path} />;
     const need = needOf(entry);
     return (
         need && (
@@ -109,6 +113,17 @@ function FolderError({ text, calm = false }: { text: string; calm?: boolean }) {
         <Text role="alert" variant="sm" color={calm ? 'warning' : 'danger'} wrap="anywhere">
             {text}
         </Text>
+    );
+}
+
+function NotClonedFolder({ path }: { path: string }) {
+    return (
+        <span role="status" className={styles.notCloned}>
+            <PathText path={path} variant="sm" color="secondary" className={styles.notClonedPath} />{' '}
+            <Text variant="sm" color="warning" className={styles.notClonedTag}>
+                {m.desktop_space_folders_not_cloned_tag()}
+            </Text>
+        </span>
     );
 }
 
