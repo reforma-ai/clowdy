@@ -162,6 +162,7 @@ export class DaemonSession {
     #cancelBanner?: () => void;
     #feedRecoveryTimer?: ReturnType<typeof setTimeout>;
     offlineStale = false;
+    wentOffline = false;
     unsubscribe?: () => void;
     resyncTimer?: ReturnType<typeof setTimeout>;
     offlineStaleTimer?: ReturnType<typeof setTimeout>;

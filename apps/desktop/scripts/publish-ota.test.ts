@@ -64,6 +64,25 @@ describe('decideOta', () => {
             'skip'
         );
     });
+
+    test.each([412, 500])('keeps OTA %s while making the earlier shell bundle available for Linux', published => {
+        expect(
+            decideOta({ bundle: BUNDLE, releases: RELEASES, shellChanged: false, published, mirrorShellPackages: true })
+                .decision
+        ).toBe('mirror');
+    });
+
+    test('requires a compatible shell even when mirroring Linux packages', () => {
+        expect(
+            decideOta({
+                bundle: BUNDLE,
+                releases: RELEASES,
+                shellChanged: true,
+                published: 500,
+                mirrorShellPackages: true,
+            }).decision
+        ).toBe('skip');
+    });
 });
 
 describe('bootstrap artifact verification', () => {
@@ -106,6 +125,15 @@ describe('bootstrap artifact verification', () => {
     });
     test('rejects an incompatible shell', async () => {
         await expect(verifyBootstrap(dir, publicKey, '0.1.4')).rejects.toThrow();
+    });
+    test('validates a released snapshot against its own protocol', async () => {
+        const file = path.join(dir, 'manifest.json');
+        const { body } = JSON.parse(readFileSync(file, 'utf8')) as { body: string };
+        const protocol = PROTOCOL_VERSION + 1;
+        writeFileSync(file, JSON.stringify(signManifest({ ...JSON.parse(body), protocol }, privateKey)));
+
+        await expect(verifyBootstrap(dir, publicKey, '0.1.3', protocol)).resolves.toBe('bundle-1.tar.gz');
+        await expect(verifyBootstrap(dir, publicKey, '0.1.3')).rejects.toThrow('Incompatible bootstrap bundle');
     });
     test('rejects a different public key', async () => {
         const other = generateKeyPairSync('ed25519').publicKey.export({ type: 'spki', format: 'pem' }).toString();

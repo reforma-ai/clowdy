@@ -789,6 +789,70 @@ describe('the new-chat row', () => {
         }
     });
 
+    it('opens the confirmed chat when the command responses arrive ahead of the feed', async () => {
+        const command = store.command.bind(store);
+        const chat = {
+            id: 'c-not-in-feed-yet',
+            projectId: FIXTURE_PROJECT_ID,
+            title: 'New chat',
+            mode: 'autopilot',
+            createdAt: Date.now(),
+            updatedAt: Date.now(),
+        } as const;
+        const history = vi.spyOn(store.transport, 'getItems').mockImplementationOnce(() => new Promise(() => {}));
+        vi.spyOn(store, 'command').mockImplementation(async (input, daemonId) => {
+            if (input.type === 'chat.create') return { ok: true, requestId: 'create', data: { chat } };
+            if (input.type === 'chat.send')
+                return { ok: true, requestId: 'send', data: { chatId: chat.id, runId: 'r-not-in-feed-yet' } };
+            return command(input, daemonId);
+        });
+        await draw(() => ui().openDraft());
+        type('First message');
+        await pressEnter();
+        await draw();
+
+        expect(container.querySelector('[data-testid="chat"]')?.getAttribute('data-chat-id')).toBe(chat.id);
+        expect(isSelected(chat.id)).toBe(true);
+        expect(history).toHaveBeenCalledWith({ runId: 'r-not-in-feed-yet' }, 0, expect.any(AbortSignal));
+    });
+
+    it('keeps just the draft row through creation and sending, then opens the chat before history loads', async () => {
+        let releaseCreate!: () => void;
+        let releaseSend!: () => void;
+        const creating = new Promise<void>(resolve => (releaseCreate = resolve));
+        const sending = new Promise<void>(resolve => (releaseSend = resolve));
+        const command = store.command.bind(store);
+        vi.spyOn(store, 'command').mockImplementation(async (input, daemonId) => {
+            if (input.type === 'chat.send') await sending;
+            const result = await command(input, daemonId);
+            if (input.type === 'chat.create') await creating;
+            return result;
+        });
+        const before = new Set(project().chats.keys());
+        await draw(() => ui().openDraft());
+        const draft = ui().draftId!;
+        type('First message');
+        await pressEnter();
+        const made = [...project().chats.keys()].find(id => !before.has(id))!;
+        expect(made).toBeDefined();
+        await draw();
+        expect(rowKeys()).toContain(`@draft:${draft}`);
+        expect(rowKeys()).not.toContain(made);
+
+        await act(async () => releaseCreate());
+        await draw();
+        expect(ui().newChatDrafts.get(draft)?.createdChat?.id).toBe(made);
+        expect(rowKeys()).not.toContain(made);
+
+        const history = vi.spyOn(store.transport, 'getItems').mockImplementationOnce(() => new Promise(() => {}));
+        await act(async () => releaseSend());
+        await draw();
+        expect(ui().chatId).toBe(made);
+        expect(history).toHaveBeenCalled();
+        expect(rowKeys()).toContain(made);
+        expect(rowKeys()).not.toContain(`@draft:${draft}`);
+    });
+
     it('locks a sending draft when returning to it and opens its chat after success', async () => {
         let release!: () => void;
         const original = store.command.bind(store);

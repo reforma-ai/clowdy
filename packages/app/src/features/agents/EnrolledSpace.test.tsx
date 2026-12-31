@@ -21,7 +21,7 @@ import { DeviceStatusToast } from '../../shell/DeviceStatusToast';
 import { deviceStatusBecomes, deviceStatusText } from '../../shell/deviceStatusText.testing';
 import { Shell } from '../../shell/Shell';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
-import { BANNER_DELAY_MS } from '../../stores/RootStore';
+import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS } from '../../stores/RootStore';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
 import { newChatDraftKey } from '../chats/composerDrafts';
@@ -1373,6 +1373,64 @@ describe('Enrolled machines in one Space', () => {
         await renderWebList([{ ...webBinding, status: 'connecting' }]);
         expect(container.querySelector('[aria-label="Agents"]')?.textContent).not.toContain('No chats yet');
         webRoot.dispose();
+    });
+
+    it('keeps the header of a device that stays offline after its chats are dropped, until they are back', async () => {
+        const daemonId = 'enrolled:team:machine_build';
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const ObservedScreen = observer(Screen);
+        const started = backends.start(bridge);
+        try {
+            await started.loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            const section = () => container.querySelector(`[data-device-section="${daemonId}"]`);
+            await vi.waitFor(() => expect(section()?.textContent).toContain('Remote deploy check'));
+
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+            try {
+                act(() => root.applyWorkspaceStatus({ daemonId, status: 'offline' }));
+                expect(section()?.textContent).toContain('Remote deploy check');
+                await act(async () => {
+                    vi.advanceTimersByTime(ENROLLED_OFFLINE_STALE_MS);
+                });
+            } finally {
+                vi.useRealTimers();
+            }
+            expect(root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)?.state).toBeUndefined();
+            expect(section()?.textContent).toContain('Build box');
+            expect(section()?.querySelector('[data-status="offline"]')?.textContent).toBe('Offline');
+            expect(section()?.textContent).not.toContain('Remote deploy check');
+            expect(section()?.querySelector('button[aria-expanded="true"]')).toBeNull();
+
+            // The cloud that stops answering too does not take the device away.
+            await act(async () => backends.apply([{ ...backends.connectionOf('team')!, status: 'unreachable' }]));
+            expect(section()?.querySelector('[data-status="offline"]')).not.toBeNull();
+            await act(async () => backends.apply([{ ...backends.connectionOf('team')!, status: 'connected' }]));
+
+            // Its place is kept while the chats load again.
+            act(() => root.applyWorkspaceStatus({ daemonId, status: 'connected' }));
+            expect(section()).not.toBeNull();
+            await vi.waitFor(() => expect(section()?.textContent).toContain('Remote deploy check'));
+            expect(section()?.querySelector('[data-status]')).toBeNull();
+        } finally {
+            root.dispose();
+            started.stop();
+        }
     });
 
     it('useOptionalPlaceTransport respects active draftDaemonId even while ui.chatId retains a local chat', async () => {

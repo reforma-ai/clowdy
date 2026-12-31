@@ -203,7 +203,7 @@ async function prepare(): Promise<void> {
     const hasChanges = desktop.kind !== 'none' || android.publish || ios.publish;
     const desktopSummary =
         desktop.kind === 'shell'
-            ? `New macOS and Windows installers (${desktop.version}), bootstrap bundle, and Linux packages`
+            ? `New macOS and Windows installers (${desktop.version}), Stable OTA, and Linux packages`
             : desktop.kind === 'ota'
               ? `OTA for shell ${publishedShell}, and Linux packages`
               : 'Inputs unchanged';

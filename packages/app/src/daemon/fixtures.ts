@@ -1,8 +1,10 @@
 import {
     createFixtureData,
+    FIXTURE_SETUP_SCRIPTS,
     withFixtureBrowser,
     withFixtureImages,
     withFixtureLastRun,
+    withFixtureSetup,
     withFixtureWorkspace,
     withFixtureWorktrees,
 } from './fixtureData';
@@ -16,7 +18,7 @@ import { fixtureServersOptions } from './fixtureServers';
 import { FIXTURE_SSH_KEY_SCRIPTS } from './fixtureSshKey';
 import { FixtureTransport } from './fixtureTransport';
 
-import type { FixturePullRequestScript } from './fixtureData';
+import type { FixturePullRequestScript, FixtureSetupScript } from './fixtureData';
 import type { FixtureBranchScript } from './fixtureGitBranches';
 import type { FixtureCloneScript } from './fixtureGitClone';
 import type { FixtureGitHubInstallScript, FixtureGitHubSignInScript } from './fixtureGitHubSetup';
@@ -61,6 +63,7 @@ export interface FixtureOptions {
     branches?: FixtureBranchScript[];
     clone?: FixtureCloneScript;
     servers?: FixtureServersOptions;
+    setup?: FixtureSetupScript;
 }
 
 /** The words the page's `&pr=` switch knows: what `GET git/pull-request` says of the fixture's worktree. */
@@ -89,6 +92,7 @@ const oneOf = <T extends string>(value: string | null, words: readonly T[]): T |
  * words joined by commas, says what the folder's branches and a switch from the Changes sidebar's branch button, or from the new chat's pill, are like: branches only origin has, branches that worktrees hold, a checkout with
  * changes, a switch that is refused for the chats working there, a switch that takes a while, a switch whose `post-checkout` hook failed after it, a merged worktree, and every chat at rest, which the new chat's pill needs to show a tree with changes alone: it counts the chats of the fixtures that work in the folder;
  * `&clone=slow|failed` says how a clone from Add from Git… ends: it stops at 42% and waits to be cancelled, or git fails with its line and a hint; without it the clone goes through;
+ * `&setup=running|failed|blocked|done|skipped` adds `?chat=c-9` with its worktree's setup going, failed at a command, failed at the checkout, over, or continued without the command;
  * `&servers=running,failed` says what the two preview servers of the Car Rental project (`buzz-api`, `buzz-web`) start as, each of `stopped`, `starting`, `running`, `external`, `failed` and `invalid`, and
  * `none` leaves the project with no server and no launch file, `problem` adds a launch file that cannot be read; without it both are stopped, and Play and Stop move them: see `fixtureServers.ts`). A word a switch does not know is left out.
  */
@@ -108,6 +112,7 @@ export function fixtureOptions(search: string): FixtureOptions {
     const remote = oneOf(params.get('remote'), FIXTURE_REMOTE_SCRIPTS);
     const clone = oneOf(params.get('clone'), FIXTURE_CLONE_SCRIPTS);
     const pr = oneOf(params.get('pr'), PULL_REQUEST_SCRIPTS);
+    const setup = oneOf(params.get('setup'), FIXTURE_SETUP_SCRIPTS);
     const branches = (params.get('branches') ?? '')
         .split(',')
         .flatMap(word => oneOf(word.trim(), FIXTURE_BRANCH_SCRIPTS) ?? []);
@@ -135,6 +140,7 @@ export function fixtureOptions(search: string): FixtureOptions {
         ...(pr && { pr }),
         ...(branches.length > 0 && { branches }),
         ...(clone && { clone }),
+        ...(setup && { setup }),
         ...(params.has('servers') && { servers: fixtureServersOptions(params.get('servers') ?? '') }),
     };
 }
@@ -166,7 +172,9 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         ? withFixtureWorktrees(createFixtureData())
         : options.worktree
           ? withFixtureLastRun(withFixtureWorkspace(createFixtureData()))
-          : createFixtureData();
+          : options.setup
+            ? withFixtureSetup(withFixtureWorkspace(createFixtureData()), options.setup)
+            : createFixtureData();
     const withBrowser = options.browser ? withFixtureBrowser(fixtures) : fixtures;
     const data = options.images ? withFixtureImages(withBrowser) : withBrowser;
 

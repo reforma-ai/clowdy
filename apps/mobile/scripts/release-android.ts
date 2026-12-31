@@ -21,8 +21,7 @@ import {
 
 import type { MobileReleaseChannel } from './release-channel';
 
-const apkNamePattern = /^Clowdy-\d+\.\d+\.(\d+)-android\.apk$/;
-const retainedApks = 10;
+const apkNamePattern = /^Clowdy-\d+\.\d+\.([1-9]\d*)-android\.apk$/;
 
 function apkVersionCode(name: string): number {
     return Number(apkNamePattern.exec(name)?.[1] ?? 0);
@@ -101,9 +100,14 @@ export async function publishAndroidRelease(
 
     const oldApks = assets
         .filter(asset => apkVersionCode(asset) > 0 && asset !== name)
-        .sort((a, b) => apkVersionCode(b) - apkVersionCode(a))
-        .slice(retainedApks - 1);
-    for (const asset of oldApks) {
+        .sort((a, b) => apkVersionCode(b) - apkVersionCode(a));
+    const previousVersion: unknown = previous ? JSON.parse(previous).version : undefined;
+    const previousName = typeof previousVersion === 'string' ? `Clowdy-${previousVersion}-android.apk` : undefined;
+    const keep =
+        oldApks.find(asset => asset === previousName && apkVersionCode(asset) === announcedCode) ??
+        oldApks.find(asset => apkVersionCode(asset) === announcedCode) ??
+        oldApks[0];
+    for (const asset of oldApks.filter(asset => asset !== keep)) {
         await deleteAsset(tag, asset).catch(error => console.warn(`Couldn't remove old APK ${asset}:`, error.message));
     }
     console.log(`Published Clowdy ${version} for Android in ${tag}`);

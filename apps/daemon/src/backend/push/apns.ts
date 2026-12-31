@@ -63,7 +63,7 @@ export class ApnsProvider implements PushProvider {
         return session;
     }
 
-    private ask(target: PushTarget, { title, body, data, sound }: PushMessage): Promise<PushAnswer> {
+    private ask(target: PushTarget, { title, body, data, sound, spaceName }: PushMessage): Promise<PushAnswer> {
         return new Promise((resolve, reject) => {
             const session = this.connection();
             const token = this.providerToken();
@@ -106,7 +106,13 @@ export class ApnsProvider implements PushProvider {
                 } else reject(new Error('APNs closed the connection'));
             });
             request.end(
-                JSON.stringify({ aps: { alert: { title, body }, ...(sound && { sound: 'default' }) }, ...data })
+                JSON.stringify({
+                    aps: {
+                        alert: { title, body, ...(spaceName && { subtitle: spaceName }) },
+                        ...(sound && { sound: 'default' }),
+                    },
+                    ...data,
+                })
             );
         });
     }

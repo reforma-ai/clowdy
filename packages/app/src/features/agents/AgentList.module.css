@@ -568,6 +568,10 @@
     transition: color var(--transition-duration-fast);
 }
 
+.deviceHeader:not([data-foldable]) {
+    cursor: default;
+}
+
 .deviceHeader[data-collapsed] {
     padding-block: var(--spacing-12);
 }
@@ -654,7 +658,7 @@
     pointer-events: auto;
 }
 
-.deviceHeader:is(:hover, :focus-within, [data-open]) .deviceIcon {
+.deviceHeader[data-foldable]:is(:hover, :focus-within, [data-open]) .deviceIcon {
     opacity: 0;
     pointer-events: none;
 }

@@ -9,6 +9,8 @@ export interface TransportCapabilities {
     hostedBrowserTargets?: boolean;
     /** Explicit hosted-browser-stream operation advertisement; absent means HTTP polling */
     hostedBrowserStream?: boolean;
+    /** The relay on the way takes `chat.retrySetup`. */
+    setupRetry?: boolean;
     localFilesystem: boolean;
     localClientTrust: boolean;
     healthRequiresAuth: boolean;

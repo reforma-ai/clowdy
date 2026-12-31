@@ -416,7 +416,7 @@ The service runs in the account's cgroup: stopping or restarting it ends its age
 
 ## Build and release
 
-`bun apps/daemon/scripts/server-bundle.ts <outdir> <version> <linux-x64|linux-arm64>` writes `clowdy-server-<version>-linux-<arch>.tar.gz` and its `.sha256` (`sha256sum -c` format). It downloads the pinned Bun and ripgrep once, checks them against the hashes in `apps/desktop/scripts/bun-runtime.ts` and `ripgrep.ts`, and reuses `apps/desktop/runtime/<target>`. The x64 package carries Bun's baseline build, which runs on CPUs without AVX2. `.github/workflows/release-ota.yml` (`apps/desktop/scripts/publish-ota.ts`) builds, signs, and publishes these packages with `server-manifest-<version>.json` under release tag `server-<version>`.
+`bun apps/daemon/scripts/server-bundle.ts <outdir> <version> <linux-x64|linux-arm64>` writes `clowdy-server-<version>-linux-<arch>.tar.gz` and its `.sha256` (`sha256sum -c` format). It downloads the pinned Bun and ripgrep once, checks them against the hashes in `apps/desktop/scripts/bun-runtime.ts` and `ripgrep.ts`, and reuses `apps/desktop/runtime/<target>`. The x64 package carries Bun's baseline build, which runs on CPUs without AVX2. `.github/workflows/release-ota.yml` (`apps/desktop/scripts/publish-ota.ts`) builds, signs, and publishes these packages with `server-manifest-<version>.json` under release tag `server-<version>`. A shell release carries the same signed Linux assets as a bootstrap. Stable OTA publication also copies those files to the versioned server release for existing installers and version-pinned installs.
 
 The files of the package:
 

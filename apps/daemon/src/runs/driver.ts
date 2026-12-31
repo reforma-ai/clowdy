@@ -1433,6 +1433,7 @@ export class RunDriver {
                 runId,
                 signal: stopped,
                 setupTimeoutMs: config.timings.setupMs,
+                offerContinue: true,
                 ...(this.deps.gitNetwork && { network: this.deps.gitNetwork }),
             });
             // A Stop that came while nothing was running git (the wait for another chat, the reads) must not start a session.

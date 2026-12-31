@@ -9,6 +9,7 @@ import {
 import { getChatOwner } from '../../actor';
 import { getChat } from '../../db/chats';
 import { getProjectChatReadState } from '../../db/clientState';
+import { getProject } from '../../db/projects';
 import { getRun } from '../../db/runs';
 
 import type { BackendPushEvent, BackendPushKind, Chat, ClowdyEvent, Run, RunStatus } from '@clowdy/protocol';
@@ -156,12 +157,16 @@ export class WorkerPushEvents {
             return undefined;
         // The agents under a chat that replied still work, and its own run may rest for them.
         if (kind === 'reply' && (isBusyRunStatus(status) || !this.isUnread(chat, 'reply', noticeId))) return undefined;
+        const spaceName = cutTitle(getProject(this.store.db, chat.projectId)?.name ?? '')
+            .replace(/\p{Cc}+/gu, ' ')
+            .trim();
         return {
             projectId: chat.projectId,
             chatId,
             kind,
             thread: chat.parentChatId !== undefined,
             title: cutTitle(chat.title || 'Chat'),
+            ...(spaceName && { spaceName }),
         };
     }
 

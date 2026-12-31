@@ -154,8 +154,24 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                 : m.desktop_conversation_chat_finished();
         const { notifications } = getMobilePlatformHooks();
         if (notifications && !window.desktop?.showNotification) {
+            const mobileBody = failed
+                ? m.desktop_notification_status_failed()
+                : kind === 'attention'
+                  ? m.desktop_notification_status_attention()
+                  : intermediate
+                    ? m.desktop_notification_status_replied()
+                    : m.desktop_notification_status_finished();
+            const spaceName = root.projectById(uiProjectId)?.name;
             void notifications
-                .show({ ...notification, body: localizedBody }, shouldPlaySound && sound !== 'none')
+                .show(
+                    {
+                        ...notification,
+                        body: mobileBody,
+                        status: intermediate ? 'reply' : notification.kind,
+                        ...(spaceName && { spaceName }),
+                    },
+                    shouldPlaySound && sound !== 'none'
+                )
                 .catch(() => undefined);
             return;
         }

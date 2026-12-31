@@ -46,6 +46,7 @@ export interface ConversationViewProps
         | 'forkedFrom'
         | 'emptyState'
         | 'errorAction'
+        | 'setupActions'
         | 'afterBlocks'
         | 'revealMessage'
         | 'onMessageRevealed'

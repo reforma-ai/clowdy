@@ -1,5 +1,5 @@
 import { isCompactScreen } from '@clowdy/lib/compactScreen';
-import { failureReadId, MAX_UI_ORDER_ITEMS } from '@clowdy/protocol';
+import { failureReadId, MAX_UI_ORDER_ITEMS, questionReadId } from '@clowdy/protocol';
 import {
     type IObservableValue,
     makeAutoObservable,
@@ -1127,13 +1127,21 @@ export class ProjectUi {
         if (this.#seenGenerations.get(chatId) !== generationId) this.#arrivedGenerations.set(chatId, generationId);
     }
 
+    /** System notification reads do not alter waiting or unread activity. */
+    hasSeenSystemNotification(targetKey: string, generationId: string): boolean {
+        return (
+            this.#seenGenerations.get(targetKey) === generationId ||
+            this.#syncedGenerations.get(targetKey) === generationId
+        );
+    }
+
     markChatCompletionSeen(
         chat: {
             id: string;
             projectId?: ProjectId;
             completion?: { id: string; at: number; runId: string; legacyFinishedAt?: number };
         },
-        run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined,
+        run: Pick<Run, 'id' | 'status' | 'finishedAt' | 'awaitingUser' | 'attentionSeq'> | undefined,
         supported: boolean,
         options?: { sync?: boolean }
     ): void {
@@ -1154,6 +1162,18 @@ export class ProjectUi {
                     generationId: chat.completion.id,
                 });
             }
+        }
+        // These marks suppress system pushes only. Waiting badges, attention and sounds keep their existing state.
+        const question = run && questionReadId(run);
+        const questionKey = `question:${chat.id}`;
+        if (question && options?.sync !== false && this.#syncedGenerations.get(questionKey) !== question) {
+            this.#syncedGenerations.set(questionKey, question);
+            this.#onMarkChatRead?.({
+                uiProjectId: this.projectId,
+                projectId: chat.projectId,
+                targetKey: questionKey,
+                generationId: question,
+            });
         }
         // Read by the daemon alone, for pushes: a failed chat has no unread mark here.
         const failure = run && failureReadId(run);

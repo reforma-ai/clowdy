@@ -204,6 +204,22 @@ export function installPlatformBridge(): () => void {
                         if ((await LocalNotifications.checkPermissions()).display !== 'granted') return;
                         if (android) await ensureAndroidNotificationChannels();
                         if (disposed) return;
+                        if (android) {
+                            await ClowdyNative.showStatusNotification({
+                                id: notificationId++ % 2_147_483_647,
+                                title: notification.title,
+                                body: notification.body,
+                                kind: notification.status ?? notification.kind ?? 'completion',
+                                ...(notification.spaceName && { space: notification.spaceName }),
+                                sound: playSound,
+                                extra: {
+                                    projectId: notification.projectId,
+                                    chatId: notification.chatId,
+                                    daemonId: notification.daemonId,
+                                },
+                            });
+                            return;
+                        }
                         await LocalNotifications.schedule({
                             notifications: [
                                 {
@@ -212,12 +228,7 @@ export function installPlatformBridge(): () => void {
                                     body: notification.body,
                                     foreground: true,
                                     autoCancel: true,
-                                    ...(android
-                                        ? {
-                                              channelId: playSound ? 'chat-activity' : 'chat-activity-silent',
-                                              isExactNotification: false,
-                                          }
-                                        : playSound && { sound: 'default' }),
+                                    ...(playSound && { sound: 'default' }),
                                     extra: {
                                         projectId: notification.projectId,
                                         chatId: notification.chatId,

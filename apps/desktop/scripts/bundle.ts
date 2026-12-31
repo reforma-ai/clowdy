@@ -28,14 +28,14 @@ const repoRoot = path.resolve(desktopRoot, '../..');
 const systemSkills = path.join(repoRoot, 'packages/system-skills');
 
 /** The bundle version of the checked-out commit. A shallow clone would count wrong, so it refuses one. */
-export async function bundleVersion(): Promise<number> {
+export async function bundleVersion(revision = 'HEAD'): Promise<number> {
     if ((await $`git rev-parse --is-shallow-repository`.cwd(repoRoot).text()).trim() === 'true') {
         throw new Error(
             'The bundle version counts commits, and this clone is shallow: fetch the full history (fetch-depth: 0)'
         );
     }
 
-    return Number((await $`git rev-list --count HEAD`.cwd(repoRoot).text()).trim());
+    return Number((await $`git rev-list --count ${revision}`.cwd(repoRoot).text()).trim());
 }
 
 export async function bundleInfo(): Promise<BundleInfo> {

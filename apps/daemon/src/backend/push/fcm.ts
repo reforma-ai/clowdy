@@ -43,7 +43,10 @@ export class FcmProvider implements PushProvider {
         return 'failed';
     }
 
-    private async ask(target: PushTarget, { title, body, data, sound }: PushMessage): Promise<PushAnswer> {
+    private async ask(
+        target: PushTarget,
+        { title, body, data, sound, kind, spaceName }: PushMessage
+    ): Promise<PushAnswer> {
         const access = await this.accessToken();
         const response = await fetch(
             `${this.options.apiUrl ?? API_URL}/v1/projects/${this.config.projectId}/messages:send`,
@@ -53,17 +56,21 @@ export class FcmProvider implements PushProvider {
                 body: JSON.stringify({
                     message: {
                         token: target.token,
-                        notification: { title, body },
-                        data,
+                        ...(!target.drawsStatus && { notification: { title, body } }),
+                        data: target.drawsStatus
+                            ? { ...data, title, body, kind, space: spaceName ?? '', sound: String(sound) }
+                            : data,
                         android: {
                             priority: 'HIGH',
                             ttl: `${PUSH_TTL_SECONDS}s`,
-                            notification: {
-                                tag: data.chatId,
-                                channel_id: sound ? 'chat-activity' : 'chat-activity-silent',
-                                // Android before 8 has no channels.
-                                ...(sound && { sound: 'default' }),
-                            },
+                            ...(!target.drawsStatus && {
+                                notification: {
+                                    tag: data.chatId,
+                                    channel_id: sound ? 'chat-activity' : 'chat-activity-silent',
+                                    // Android before 8 has no channels.
+                                    ...(sound && { sound: 'default' }),
+                                },
+                            }),
                         },
                     },
                 }),

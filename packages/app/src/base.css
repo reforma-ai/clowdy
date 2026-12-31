@@ -354,6 +354,31 @@ body:has([data-modal-overlay].shadow) [data-overlay-container] {
     z-index: var(--z-popover-elevated);
 }
 
+:root:active-view-transition-type(chat-composer) {
+    view-transition-name: none;
+}
+
+:root:active-view-transition-type(chat-composer)::view-transition {
+    pointer-events: none;
+}
+
+::view-transition-group(chat-composer) {
+    animation-duration: 280ms;
+    animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+::view-transition-image-pair(chat-composer) {
+    overflow: clip;
+}
+
+::view-transition-old(chat-composer) {
+    display: none;
+}
+
+::view-transition-new(chat-composer) {
+    animation: none;
+}
+
 /*
  * A switch of space (`shell/spaceSwitch.ts`): the page itself, with its plates and the list of chats, changes at once, while what
  * is on the chat's and the side panel's plates (`space-chat`, `space-panel`) fades out to nothing and the new space's fades in

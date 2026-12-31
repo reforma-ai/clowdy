@@ -68,7 +68,7 @@ import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
 import { replyQuoteOf, useReplyQuotesRevision } from '../chats/composerQuotes';
 import { DictationRowStatus, isDictatingChat } from '../chats/dictation/DictationRowStatus';
 import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
-import { isDraftSending } from '../chats/draftSending';
+import { useSendingDrafts } from '../chats/draftSending';
 import { hasQuestionDraftForChat } from '../chats/questionDraftStatus';
 import { type ChatActions, useChatActions } from '../chats/useChatActions';
 import { workspaceHead } from '../openWith/workspaceHead';
@@ -110,7 +110,14 @@ import { ChatIcon, ChatStatus } from './ChatIcon';
 import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
 import { DeviceMenu } from './DeviceMenu';
-import { chatActivityOf, folderHiddenKeys, loadedProjectBindings, showsDeviceHeader } from './hiddenFoldersView';
+import {
+    chatActivityOf,
+    folderHiddenKeys,
+    loadedProjectBindings,
+    lostProjectBindings,
+    showsDeviceHeader,
+    sortBindingsByDevice,
+} from './hiddenFoldersView';
 import { openNewChat, openNewChatIn, startNewChat } from './openNewChat';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
@@ -181,6 +188,9 @@ type ListEntry =
 
 interface DeviceSection {
     daemonId: string;
+    machineId?: string;
+    backendId?: string;
+    isLocal: boolean;
     machineName: string;
     status: DaemonMachineChoice['status'];
     error?: string;
@@ -241,6 +251,7 @@ export function AgentList({
     useDraftRevision();
     useDraftFilesRevision();
     useReplyQuotesRevision();
+    const sendingDrafts = useSendingDrafts();
     const project = useProjectState();
     const ui = useProjectUi();
 
@@ -347,6 +358,29 @@ export function AgentList({
         draft.daemonId
             ? loadedBindings.find(b => b.daemonId === draft.daemonId)
             : root.defaultPlaceBinding(ui.projectId);
+    // The creation feed and the response can arrive in either order. Keep the draft as
+    // the row for this chat until its first send hands it over to the conversation.
+    const chatsRepresentedByDrafts = new Map<string, Set<ChatId>>();
+    for (const draft of draftItems) {
+        const binding = bindingOfDraft(draft);
+        const id =
+            draft.createdChat?.id ??
+            (draft.operation?.type === 'chat.create' &&
+                binding?.state?.chatCreationRequests.get(draft.operation.requestId));
+        if (!binding || !id || id === openChatId) continue;
+        // If the send response was lost, a chat which already has a run must stay reachable.
+        if (!sendingDrafts.has(draftKeyOf(draft)) && binding.state?.chats.get(id)?.orchestratorRunId) continue;
+        const ids = chatsRepresentedByDrafts.get(binding.daemonId) ?? new Set<ChatId>();
+        ids.add(id);
+        chatsRepresentedByDrafts.set(binding.daemonId, ids);
+    }
+    const hasDraftRow = (chat: Chat, daemonId?: string) =>
+        daemonId !== undefined && chatsRepresentedByDrafts.get(daemonId)?.has(chat.id);
+    const listChats = (binding: DaemonProjectBinding & { state: ProjectState }) =>
+        visibleChats(
+            [...binding.state.chats.values()].filter(chat => !hasDraftRow(chat, binding.daemonId)),
+            ui.chatOrder
+        );
     const draftFolder = (draft: NewChatDraft) => {
         const targetFolders = bindingOfDraft(draft)?.project.folders ?? project.project.folders;
         return (targetFolders.find(folder => folder.id === draft.folderId) ?? mainFolder({ folders: targetFolders }))
@@ -394,7 +428,7 @@ export function AgentList({
             }
         }
         hiddenByDaemon.set(binding.daemonId, hiddenIds);
-        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
+        const bChats = listChats(binding);
         const {
             worktrees: bWorktrees,
             unsettledWorkspaces: bUnsettled,
@@ -534,7 +568,10 @@ export function AgentList({
             ? `${card.key}@${encodeURIComponent(card.daemonId)}`
             : card.key;
     const scopeDaemon = (daemonId: string) => (loadedBindings.length > 1 ? daemonId : undefined);
-    const orderedChats = visibleChats([...allChats.values()], ui.chatOrder);
+    const orderedChats = visibleChats(
+        [...allChats.values()].filter(chat => !hasDraftRow(chat, chatBinding.get(chat.id)?.daemonId)),
+        ui.chatOrder
+    );
     const pendingMoves = useRef(new Set<ChatId>());
     const moveTargets = new Map<
         string,
@@ -679,9 +716,7 @@ export function AgentList({
         );
         if (!isElsewhere || project.project.personal) return new Set();
         const used = new Set([
-            ...visibleChats([...binding.state.chats.values()], ui.chatOrder).map(chat =>
-                groupFolderOf(binding.state.chats, folders, chat.id)
-            ),
+            ...listChats(binding).map(chat => groupFolderOf(binding.state.chats, folders, chat.id)),
             ...draftItems.filter(draft => bindingOfDraft(draft) === binding).map(draftFolder),
         ]);
         return new Set(
@@ -694,6 +729,16 @@ export function AgentList({
         );
     };
     const loadedDevices: DeviceSection[] = [];
+    const sectionOf = (binding: DaemonProjectBinding) => ({
+        daemonId: binding.daemonId,
+        ...(binding.machineId && { machineId: binding.machineId }),
+        ...(binding.backendId && { backendId: binding.backendId }),
+        isLocal: binding.isLocal,
+        machineName: root.daemonLabel(binding.daemonId),
+        status: binding.status,
+        ...(binding.error && { error: binding.error }),
+        showHeader: showsDeviceHeader(root.cloudOnly, binding),
+    });
     const deviceDrafts = new Set<NewChatDraft>();
     let totalSimpleRows = 0;
 
@@ -703,7 +748,7 @@ export function AgentList({
         const hiddenIds = hiddenByDaemon.get(binding.daemonId) ?? new Set<FolderId>();
         const awayIds = awayFolders(binding);
         const awayCount = [...awayIds].filter(id => !hiddenIds.has(id)).length;
-        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
+        const bChats = listChats(binding);
         const visibleBChats =
             hiddenIds.size > 0
                 ? bChats.filter(chat => {
@@ -880,11 +925,7 @@ export function AgentList({
             });
 
         loadedDevices.push({
-            daemonId: binding.daemonId,
-            machineName: root.daemonLabel(binding.daemonId),
-            status: binding.status,
-            ...(binding.error && { error: binding.error }),
-            showHeader: showsDeviceHeader(root.cloudOnly, binding),
+            ...sectionOf(binding),
             entries: bEntries,
             archived: bArchived,
             state: binding.state,
@@ -924,12 +965,16 @@ export function AgentList({
         }
     }
 
-    const devices = loadedDevices
-        .filter(device => device.entries.length > 0)
-        .map(device => ({
+    const lostDevices = lostProjectBindings(root, bindings, project).map(
+        (binding): DeviceSection => ({ ...sectionOf(binding), entries: [], archived: [] })
+    );
+    const shownDevices = [...loadedDevices.filter(device => device.entries.length > 0), ...lostDevices];
+    const devices = (lostDevices.length ? sortBindingsByDevice(root, shownDevices, machineChoices) : shownDevices).map(
+        device => ({
             ...device,
-            isCollapsed: device.showHeader && ui.collapsedDevices.includes(device.daemonId),
-        }));
+            isCollapsed: device.showHeader && Boolean(device.state) && ui.collapsedDevices.includes(device.daemonId),
+        })
+    );
     const isSyncing =
         devicesLoading ||
         (!root.remoteDevicesPaused && Boolean(ensuringMachine)) ||
@@ -1411,7 +1456,7 @@ export function AgentList({
                 data-depth={0}
                 endAffix={
                     <span className={styles.draftActions}>
-                        {!isDraftSending(draftKey) &&
+                        {!sendingDrafts.has(draftKey) &&
                         !discardingDrafts.has(draft.id) &&
                         canDiscardNewChatDraft(draft) &&
                         isUntouched(draft) &&
@@ -1451,7 +1496,7 @@ export function AgentList({
                             </RowControls>
                         ) : null}
                         {address &&
-                        !isDraftSending(draftKey) &&
+                        !sendingDrafts.has(draftKey) &&
                         !discardingDrafts.has(draft.id) &&
                         !draft.deleting &&
                         draft.annotationCaptures?.length ? (
@@ -1987,7 +2032,7 @@ export function AgentList({
                                         isCollapsed={device.isCollapsed}
                                         project={project}
                                         deviceState={device.state}
-                                        onToggle={() => ui.toggleDeviceCollapsed(device.daemonId)}
+                                        onToggle={device.state && (() => ui.toggleDeviceCollapsed(device.daemonId))}
                                     />
                                     {device.isCollapsed ? null : device.entries.map(renderEntry)}
                                 </GridListSection>,
@@ -2276,7 +2321,8 @@ function DeviceSectionHeader({
     isCollapsed: boolean;
     project: ProjectState;
     deviceState: ProjectState | undefined;
-    onToggle: () => void;
+    /** Missing while the device has nothing to fold. */
+    onToggle: (() => void) | undefined;
 }) {
     const [menuOpen, setMenuOpen] = useState(false);
     const contextMenu = useContextMenu();
@@ -2285,7 +2331,8 @@ function DeviceSectionHeader({
         <GridListHeader
             className={styles.deviceHeader}
             data-device-header={daemonId}
-            data-collapsed={isCollapsed || undefined}
+            data-foldable={Boolean(onToggle) || undefined}
+            data-collapsed={isCollapsed || !onToggle || undefined}
             data-open={menuOpen || contextMenu.isOpen || undefined}
             onClick={event => {
                 if (
@@ -2294,7 +2341,7 @@ function DeviceSectionHeader({
                 ) {
                     return;
                 }
-                onToggle();
+                onToggle?.();
             }}
             onContextMenu={event => {
                 if (!event.currentTarget.contains(event.target as Node)) return;
@@ -2307,15 +2354,17 @@ function DeviceSectionHeader({
                     <span className={styles.deviceIcon}>
                         <DeviceIcon daemonId={daemonId} />
                     </span>
-                    <button
-                        type="button"
-                        className={styles.deviceToggle}
-                        aria-label={`${isCollapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${machineName}`}
-                        aria-expanded={!isCollapsed}
-                        onClick={onToggle}
-                    >
-                        {isCollapsed ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
-                    </button>
+                    {onToggle && (
+                        <button
+                            type="button"
+                            className={styles.deviceToggle}
+                            aria-label={`${isCollapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${machineName}`}
+                            aria-expanded={!isCollapsed}
+                            onClick={onToggle}
+                        >
+                            {isCollapsed ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+                        </button>
+                    )}
                 </span>
                 <span className={styles.deviceName}>{machineName}</span>
                 {statusLabel &&

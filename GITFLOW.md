@@ -174,9 +174,9 @@ Use **Actions → Prepare Stable release → Run workflow** on `main`, or ask an
 
 Review the generated PR and merge it with a merge commit. It records the exact tested source, the planned targets and the changes since the last published builds. Later commits in `main` stay out of that release. If the source requires a new desktop shell, the PR includes the version bump. The workflow cannot open a PR until [release preparation permissions](apps/desktop/RELEASING.md#3-prepare-a-stable-release) are configured.
 
-- **Desktop and Linux.** Compatible changes publish a desktop OTA and Linux packages. A change to the installed shell increments its patch version and publishes Mac and Windows installers with the compatible desktop bundle and Linux packages.
+- **Desktop and Linux.** Compatible changes publish a desktop OTA and Linux packages. A change to the installed shell increments its patch version and publishes Mac and Windows installers with the compatible desktop bundle and Linux packages. After the shell is available, the same signed bundle also goes to Stable OTA.
 - **Mobile.** Changed, enabled platforms get a new Android APK or TestFlight upload. Their jobs publish independently. See [Mobile releases](apps/mobile/RELEASING.md).
 - **Nightly.** Each push to `main` checks the desktop, Linux and mobile inputs. Nightly publishes changes from that revision. Desktop Nightly uses the latest compatible shell.
 - **Cloud Preview.** Changes to the server, web pages or shared inputs on `main` deploy to `cloud.clowdy.app`.
 
-Retry failed targets from the same **Release Stable** run. Published versions are kept. When a version was allocated to a concurrent release, prepare a new PR from the updated `main`.
+Use **Re-run failed jobs** on the same **Release Stable** run while its build artifacts are retained. The Windows test retry can reuse the successful Mac and Windows installers and the prepared bootstrap for up to three days. A test failure that needs a code change requires a new approved revision. Successful publications retain the current and previous builds in each channel. Git tags stay available after older release files are removed. When a version was allocated to a concurrent release, prepare a new PR from the updated `main`.

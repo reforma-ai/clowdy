@@ -25,10 +25,15 @@ export interface MobileAppUpdates {
 
 export type MobileNotificationPermission = 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale';
 
+export interface MobileNotification extends DesktopNotification {
+    status?: 'completion' | 'attention' | 'failure' | 'reply';
+    spaceName?: string;
+}
+
 export interface MobileNotifications {
     getPermission(): Promise<MobileNotificationPermission>;
     requestPermission(): Promise<MobileNotificationPermission>;
-    show(notification: DesktopNotification, playSound: boolean): Promise<void>;
+    show(notification: MobileNotification, playSound: boolean): Promise<void>;
 }
 
 /** What a native mobile shell does instead of the browser. Each one is optional, and the desktop and web apps register none. */
