@@ -241,47 +241,48 @@ describe('the popover', () => {
         expect(dialog()).toBeNull();
     });
 
-    it("takes the pill's rectangle once for as long as it is open, and again at the next opening", async () => {
+    it('keeps the horizontal anchor while open, follows vertical anchor shifts, and resets on reopen', async () => {
         await setup(opus);
 
-        // What the popover itself asks of the pill is not what the popover's anchor is: count the asks that come from the picker.
-        let taken = 0;
+        let rect = { left: 200, top: 360, width: 120, height: 30 };
 
-        vi.spyOn(trigger(), 'getBoundingClientRect').mockImplementation(() => {
-            if (new Error().stack?.includes('ModelPicker.tsx')) taken += 1;
+        vi.spyOn(trigger(), 'getBoundingClientRect').mockImplementation(() => ({
+            ...rect,
+            right: rect.left + rect.width,
+            bottom: rect.top + rect.height,
+            x: rect.left,
+            y: rect.top,
+            toJSON: () => ({}),
+        }));
 
-            return {
-                left: 0,
-                top: 500,
-                width: 120,
-                height: 30,
-                right: 120,
-                bottom: 530,
-                x: 0,
-                y: 500,
-                toJSON: () => ({}),
-            };
-        });
+        const popover = () => dialog()!.closest<HTMLElement>('[data-modal-clickout-layer]')!;
 
         await open();
+        const initialLeft = popover().style.left;
+        const initialBottom = Number.parseFloat(popover().style.bottom);
 
-        expect(taken).toBe(1);
-
-        // The pill's label changes width as a model is chosen and the popover is placed again; it must not follow the pill.
+        // Changing model width moves the pill horizontally, but the open popover stays horizontally anchored.
+        rect = { ...rect, left: 230, width: 90 };
         await act(async () => {
             window.dispatchEvent(new Event('resize'));
         });
+        expect(popover().style.left).toBe(initialLeft);
+        expect(Number.parseFloat(popover().style.bottom)).toBe(initialBottom);
 
-        expect(taken).toBe(1);
+        // Closing a soft keyboard moves the composer down; the popover follows vertically instead of staying at the top.
+        rect = { ...rect, top: 540 };
+        await act(async () => {
+            window.dispatchEvent(new Event('resize'));
+        });
+        expect(popover().style.left).toBe(initialLeft);
+        expect(Number.parseFloat(popover().style.bottom)).toBe(initialBottom - 180);
 
+        // Closing and reopening takes the pill's new horizontal position.
         await key(document.activeElement!, 'Escape');
         await settle();
+        rect = { left: 260, top: 540, width: 90, height: 30 };
         await open();
-        await act(async () => {
-            window.dispatchEvent(new Event('resize'));
-        });
-
-        expect(taken).toBe(2);
+        expect(popover().style.left).not.toBe(initialLeft);
     });
 });
 
