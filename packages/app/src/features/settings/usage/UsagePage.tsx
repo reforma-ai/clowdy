@@ -454,7 +454,11 @@ export const UsagePage = observer(function UsagePage({ headerTarget }: { headerT
                 )}
                 {usage.startedAt !== undefined && (
                     <div className={styles.notes}>
-                        {[m.desktop_usage_since({ date: fullDate(usage.startedAt) }), ...notes].map(note => (
+                        {[
+                            m.desktop_usage_since({ date: fullDate(usage.startedAt) }),
+                            m.desktop_usage_privacy_note(),
+                            ...notes,
+                        ].map(note => (
                             <Text key={note} variant="sm" color="secondary">
                                 {note}
                             </Text>

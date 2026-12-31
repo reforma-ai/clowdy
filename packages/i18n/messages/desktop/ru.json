@@ -4952,6 +4952,7 @@
     "desktop_usage_unknown_model": "Неизвестная модель",
     "desktop_usage_removed_spaces": "Удалённые Spaces",
     "desktop_usage_since": "Данные собираются с {date}",
+    "desktop_usage_privacy_note": "Хранятся только числа, без текстов, названий, путей и конкретных PR",
     "desktop_usage_loading": "Считаем статистику",
     "desktop_usage_failed": "Не удалось прочитать статистику",
     "desktop_usage_empty": "За этот период ничего нет",
