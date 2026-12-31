@@ -35,6 +35,7 @@ A feature works the same on this computer and on any other device: both are a co
 | `apps/desktop` | Electron app for macOS and Windows: main, preload, and the React + Vite renderer. Read its `AGENTS.md` first. |
 | `apps/mobile` | Capacitor app for iPhone, iPad and Android, bundling `@clowdy/app` with explicit native transport and secure credential storage. Native projects live under `ios/` and `android/`. |
 | `apps/web` | The web pages the collaboration backend serves, built into the Linux server package (`apps/daemon/server/README.md`, Web pages). Browser only: no Electron, no Node. |
+| `apps/demo` | The interactive demo of the app for the website: the real renderer on made-up data, built into a static folder. Read its `README.md`. |
 | `packages/components` | Design system components (React Aria based). Read its `AGENTS.md` before writing UI. |
 | `packages/styles` | Design tokens, reset, fonts, UnoCSS config. |
 | `packages/file-manager` | File tree and text editor over any file system provider (forked from Reforma): the side panel's Files tab. Read its `AGENTS.md`. |

@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-31
+
+- An interactive demo of the app for the website: the real interface on made-up data, with Spaces, agents of several providers at work, questions with mockups, worktrees, pull requests, CI and other devices. It is a static folder and one `<clowdy-demo>` element for any page (awaiting integration, not on the website yet).
+
 ## 2026-12-30
 
 - Choose how a single message reaches a working agent: right-click Send, or hold it on a phone, and pick **Steer** or **Add to queue**. Enter keeps the way set in Settings → Chat (awaiting integration).
