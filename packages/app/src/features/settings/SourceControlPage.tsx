@@ -30,6 +30,7 @@ import { isUsableProvider } from './providers/providerView';
 import { SettingsDaemonScope } from './SettingsDaemonScope';
 import { settingReadError } from './settingReadError';
 import { SshKeySection } from './sshKey/SshKeyCard';
+import { WorktreeCleanupRow } from './WorktreeCleanupRow';
 import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
 import { WorktreeStartRow } from './WorktreeStartRow';
 
@@ -358,6 +359,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
             <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
                 <SettingsLayout.Card>
                     <WorktreeStartRow />
+                    <WorktreeCleanupRow />
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
         </>

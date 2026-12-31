@@ -103,8 +103,8 @@ function parseFilePath(href: string): ParsedFileUrl | undefined {
     const rawPath = hashAt < 0 ? href : href.slice(0, hashAt);
     if (rawPath.includes('?')) return undefined;
 
+    // A document heading still links to the file. Only numeric fragments identify source lines.
     const match = hashAt < 0 ? LINE_SUFFIX.exec(rawPath) : LINE_HASH.exec(href.slice(hashAt));
-    if (hashAt >= 0 && !match) return undefined;
 
     const path = decodePath(hashAt < 0 && match ? rawPath.slice(0, match.index) : rawPath);
     if (!path || /[\0\r\n]/.test(path)) return undefined;

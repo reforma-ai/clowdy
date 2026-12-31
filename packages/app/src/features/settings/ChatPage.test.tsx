@@ -222,7 +222,7 @@ describe('ChatPage', () => {
     it('offers how a message sent while the agent works goes, steering by default', () => {
         expect(checked(LABEL)).toBe('Steer');
         expect(container.textContent).toContain(
-            'Steer it into the current turn, or queue it for the next one. Press Ctrl+Enter to use the other option.'
+            'Steer it into the current turn, or queue it for the next one. Press Ctrl+Enter to use the other option, or right-click or hold Send to choose.'
         );
         // The tips of the choices are tooltips, not text under the row.
         expect(container.textContent).not.toContain('Steer sends your message');

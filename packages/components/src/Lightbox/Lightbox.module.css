@@ -8,7 +8,8 @@
 
 /* The picture is under the finger while it is pulled down. */
 .overlay:global([data-lightbox-pulling]):before,
-.overlay:global([data-lightbox-pulling]) .viewer {
+.overlay:global([data-lightbox-pulling]) .viewer,
+.overlay:global([data-modal-clickout-ignore]) .viewer {
     transition: none;
 }
 
@@ -23,6 +24,7 @@
     --lightbox-description-height: 6rem;
 
     padding: var(--lightbox-inset-y) var(--lightbox-inset);
+    touch-action: pan-x pan-y;
 }
 
 .overlay:global([data-modal-overlay]) .window:global([data-modal-window]) {

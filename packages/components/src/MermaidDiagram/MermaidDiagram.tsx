@@ -60,8 +60,7 @@ function renderDiagram(
                       theme: 'base',
                       themeVariables: chatTheme(dark),
                       themeCSS: '.edgeLabel rect { opacity: 1; }',
-                      look: chatLook,
-                      handDrawnSeed: 1,
+                      look: 'classic',
                       flowchart: { padding: 8, nodeSpacing: 24, rankSpacing: 24 },
                   }
                 : { theme: dark ? 'dark' : 'default' }),
@@ -75,6 +74,10 @@ function renderDiagram(
         const root = image.documentElement;
         if (root.localName !== 'svg') {
             throw new Error(m.common_invalid_diagram_image());
+        }
+        if (chatLook === 'handDrawn') {
+            const { drawByHand } = await import('./drawByHand');
+            drawByHand(root);
         }
         const [, , width, height] = (root.getAttribute('viewBox') ?? '').split(/\s+/).map(Number);
         if (Number.isFinite(width) && width > 0 && Number.isFinite(height) && height > 0) {

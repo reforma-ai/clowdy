@@ -8,6 +8,7 @@ import {
     branchPrefixProblem,
     DEFAULT_ARCHIVE_RETENTION,
     DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
+    DEFAULT_WORKTREE_CLEANUP_DELAY,
     delegationProfiles,
     delegationSettingsSchema,
     type GitAutoUpdateInterval,
@@ -18,6 +19,8 @@ import {
     mergeToolDeny,
     normalizeAutopilotProfiles,
     parseArchiveRetention,
+    type WorktreeCleanupDelay,
+    worktreeCleanupDelaySchema,
 } from '@clowdy/protocol';
 
 import { conflict, invalid } from '../errors';
@@ -207,6 +210,26 @@ export function writeWorktreeStart(db: Database, value: import('@clowdy/protocol
         "INSERT INTO app_settings (key, value) VALUES ('worktreeStart', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
     ).run(value);
     return value;
+}
+
+/** How long an idle integrated worktree waits before automatic background cleanup reclaims it (`DEFAULT_WORKTREE_CLEANUP_DELAY` until changed). */
+export function readWorktreeCleanupDelay(db: Database): WorktreeCleanupDelay {
+    const value = db
+        .query<{ value: string }, []>("SELECT value FROM app_settings WHERE key = 'worktreeCleanupDelay'")
+        .get()?.value;
+    if (value === undefined) return DEFAULT_WORKTREE_CLEANUP_DELAY;
+    const parsed = worktreeCleanupDelaySchema.safeParse(value);
+    if (!parsed.success) throw invalid('Worktree cleanup delay setting could not be read');
+    return parsed.data;
+}
+
+export function writeWorktreeCleanupDelay(db: Database, delay: WorktreeCleanupDelay): WorktreeCleanupDelay {
+    const parsed = worktreeCleanupDelaySchema.safeParse(delay);
+    if (!parsed.success) throw invalid('Worktree cleanup delay is not valid');
+    db.query(
+        "INSERT INTO app_settings (key, value) VALUES ('worktreeCleanupDelay', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value"
+    ).run(parsed.data);
+    return readWorktreeCleanupDelay(db);
 }
 
 /** Whether agents may work on this computer: on until the app switches it off (`settings.setLocalWork`). */

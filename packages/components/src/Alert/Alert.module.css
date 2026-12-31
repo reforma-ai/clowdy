@@ -7,8 +7,10 @@
 
         display: flex;
         flex-direction: row;
+        flex-wrap: wrap;
         align-items: center;
-        gap: var(--spacing-md);
+        row-gap: var(--spacing-lg);
+        column-gap: var(--spacing-md);
         width: 100%;
         padding: var(--spacing-xl);
         border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
@@ -42,12 +44,25 @@
         --clowdy-alert-fg: var(--color-danger-text);
     }
 
+    .lead {
+        display: flex;
+        flex: 1 1 11rem;
+        align-items: flex-start;
+        gap: var(--spacing-md);
+        min-width: min(100%, 11rem);
+    }
+
     .icon {
         display: inline-flex;
         flex-shrink: 0;
         align-items: center;
         justify-content: center;
+        height: var(--leading-sm);
         color: currentColor;
+    }
+
+    .lead:has(.title) .icon {
+        height: var(--leading-md);
     }
 
     .body {
@@ -65,5 +80,6 @@
 
     .action {
         flex-shrink: 0;
+        max-width: 100%;
     }
 }

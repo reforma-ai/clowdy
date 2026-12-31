@@ -29,7 +29,7 @@ import {
     Robot2,
     Summary,
 } from '@clowdy/icons/14';
-import { cn } from '@clowdy/lib';
+import { cn, useMediaQuery } from '@clowdy/lib';
 import { folderNames, isTerminalRunStatus, mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
 import {
     type CSSProperties,
@@ -37,6 +37,7 @@ import {
     type MouseEvent,
     memo,
     type ReactNode,
+    type RefObject,
     useCallback,
     useEffect,
     useRef,
@@ -235,6 +236,8 @@ export function AgentList({
 }) {
     const root = useRootStore();
     const { compact } = root.ui;
+    const hasTouchPointer = useMediaQuery('(any-pointer: coarse)');
+    const touchList = compact || hasTouchPointer;
     useDraftRevision();
     useDraftFilesRevision();
     useReplyQuotesRevision();
@@ -252,6 +255,7 @@ export function AgentList({
     // The chat whose `⋯` menu is open: its row keeps the hover plate while the pointer is in the menu.
     const [menuOpenId, setMenuOpenId] = useState<ChatId | null>(null);
     const list = useRef<HTMLDivElement>(null);
+    const scrollportRef = useRef<HTMLDivElement>(null);
     const contextMenu = useContextMenu();
     const transport = usePlaceTransport({ projectId: project.id });
     const loadedBindings = loadedProjectBindings(root, bindings, machineChoices);
@@ -1103,7 +1107,9 @@ export function AgentList({
 
     // Right-click anywhere on a chat's row, or on the row of a sub-agent that is over: the rows are the list's own elements, so the click is found by its row's key.
     const openContextMenu = (event: MouseEvent) => {
-        const key = (event.target as Element).closest('[role="row"]')?.getAttribute('data-key');
+        const target = event.target as Element;
+        if (target.closest('[data-renaming]')) return;
+        const key = target.closest('[role="row"]')?.getAttribute('data-key');
         const chat = key ? allChats.get(key) : undefined;
         const row = key ? visibleRows.get(key) : undefined;
         const ownerRuns = chat
@@ -1158,7 +1164,12 @@ export function AgentList({
     const onKeyDownCapture = (event: KeyboardEvent<HTMLDivElement>) => {
         const { target } = event;
 
-        if (!(target instanceof HTMLElement) || target.getAttribute('role') !== 'row') return;
+        if (
+            !(target instanceof HTMLElement) ||
+            target.getAttribute('role') !== 'row' ||
+            target.hasAttribute('data-renaming')
+        )
+            return;
 
         // Enter or Space on the row of the chat that is open selects nothing new, and the list reports no selection: the chat is still wanted on screen.
         if ((event.key === 'Enter' || event.key === ' ') && target.dataset.key === selectedId) showSelected();
@@ -1177,7 +1188,7 @@ export function AgentList({
     // The grid does not report a selection when the open row is pressed again.
     const onClick = (event: MouseEvent) => {
         const target = event.target as Element;
-        if (target.closest('button')) return;
+        if (target.closest('button, [data-renaming]')) return;
         const key = target.closest('[role="row"]')?.getAttribute('data-key');
         if (key && key === selectedId) showSelected();
     };
@@ -1636,7 +1647,11 @@ export function AgentList({
                             collapsed={entry.isCollapsed}
                             activity={cardActivity(entry.card)}
                             onToggle={() => ui.toggleWorktreeCollapsed(entry.card.key)}
-                            onDragStart={event => order.startCard(event, entry.card.key, entry.card.daemonId)}
+                            onDragStart={
+                                touchList
+                                    ? undefined
+                                    : event => order.startCard(event, entry.card.key, entry.card.daemonId)
+                            }
                         />
                         {entry.drafts.map(renderDraft)}
                         {entry.rows.map(row => renderAgentRow(row, entry.card))}
@@ -1858,12 +1873,17 @@ export function AgentList({
                 data-drop-position={order.drop?.indicatorId === chat.id ? order.drop.position : undefined}
             >
                 {renamingId === chat.id ? (
-                    <RenameField chat={chat} onDone={() => setRenamingId(null)} saveRename={saveRename} />
+                    <RenameField
+                        chat={chat}
+                        onDone={() => setRenamingId(null)}
+                        saveRename={saveRename}
+                        scrollportRef={touchList ? scrollportRef : undefined}
+                    />
                 ) : (
                     <span
                         className={styles.title}
-                        draggable={row.depth === 0 ? true : undefined}
-                        onDragStart={row.depth === 0 ? event => order.start(event, chat.id) : undefined}
+                        draggable={!touchList && row.depth === 0 ? true : undefined}
+                        onDragStart={!touchList && row.depth === 0 ? event => order.start(event, chat.id) : undefined}
                         onDoubleClick={() => setRenamingId(chat.id)}
                     >
                         {chat.title}
@@ -1880,7 +1900,7 @@ export function AgentList({
                 <ProjectMenu size={compact ? 'md' : 'sm'} />
             </SidebarHeading>
 
-            <PanelContent contentClass={styles.content}>
+            <PanelContent contentClass={styles.content} containerRef={scrollportRef}>
                 <Button
                     variant="bordered"
                     size="sm"
@@ -1897,7 +1917,7 @@ export function AgentList({
                     onClickCapture={onClick}
                     onContextMenu={openContextMenu}
                     onKeyDownCapture={onKeyDownCapture}
-                    {...order.handlers}
+                    {...(touchList ? undefined : order.handlers)}
                 >
                     <GridList
                         aria-label={m.desktop_conversation_agents()}
@@ -1922,7 +1942,7 @@ export function AgentList({
                         onSelectionChange={keys => {
                             const [id] = keys === 'all' ? [] : keys;
 
-                            if (id !== undefined) select(String(id));
+                            if (id !== undefined && id !== renamingId) select(String(id));
                         }}
                     >
                         {orphanDrafts.map(renderDraft)}
@@ -2357,15 +2377,56 @@ function RenameField({
     chat,
     onDone,
     saveRename,
+    scrollportRef,
 }: {
     chat: Chat;
     onDone: () => void;
     saveRename: { current: () => void };
+    scrollportRef?: RefObject<HTMLDivElement | null>;
 }) {
     const root = useRootStore();
     const [title, setTitle] = useState(chat.title);
     const finished = useRef(false);
     const inputRef = useRef<HTMLInputElement>(null);
+
+    useEffect(() => {
+        const scrollport = scrollportRef?.current;
+        const input = inputRef.current;
+        const row = input?.closest('[role="row"]');
+        if (!scrollport || !input || !row) return;
+
+        const viewport = window.visualViewport;
+        const reveal = () => {
+            if (document.activeElement !== input) return;
+            const bounds = scrollport.getBoundingClientRect();
+            const item = row.getBoundingClientRect();
+            const viewportTop = viewport?.offsetTop ?? 0;
+            const top = Math.max(bounds.top, viewportTop);
+            const bottom = Math.min(bounds.bottom, viewportTop + (viewport?.height ?? window.innerHeight));
+            if (bottom <= top) return;
+
+            if (item.top < top) scrollport.scrollTop += item.top - top;
+            else if (item.bottom > bottom) scrollport.scrollTop += item.bottom - bottom;
+        };
+
+        // The keyboard can resize the viewport after focus. Reveal the row inside the list without scrolling the app.
+        const focus = window.setTimeout(() => {
+            input.focus({ preventScroll: true });
+            // With the title selected, a tap inside the selection can leave it selected on touch screens.
+            input.setSelectionRange(input.value.length, input.value.length);
+            reveal();
+        }, 50);
+        const resize = new ResizeObserver(reveal);
+        resize.observe(scrollport);
+        viewport?.addEventListener('resize', reveal);
+        viewport?.addEventListener('scroll', reveal);
+        return () => {
+            window.clearTimeout(focus);
+            resize.disconnect();
+            viewport?.removeEventListener('resize', reveal);
+            viewport?.removeEventListener('scroll', reveal);
+        };
+    }, [scrollportRef]);
 
     const commit = () => {
         if (finished.current) return;
@@ -2390,20 +2451,26 @@ function RenameField({
     }, inputRef);
 
     return (
-        <Input
-            type="text"
-            variant="inline"
-            aria-label={m.desktop_conversation_chat_title()}
-            autoFocus
-            autoSelect
-            inputRef={inputRef}
-            value={title}
-            onChange={setTitle}
-            onFocus={edit.onFocus}
-            onBlur={event => {
-                edit.onBlur(event);
-                commit();
-            }}
-        />
+        <RowControls className="w-full">
+            <Input
+                type="text"
+                variant="inline"
+                aria-label={m.desktop_conversation_chat_title()}
+                autoFocus={!scrollportRef}
+                autoSelect={!scrollportRef}
+                inputRef={inputRef}
+                value={title}
+                onChange={setTitle}
+                onFocus={event => {
+                    // React Aria otherwise restores focus to the selected row when focus enters the grid.
+                    event.stopPropagation();
+                    edit.onFocus(event);
+                }}
+                onBlur={event => {
+                    edit.onBlur(event);
+                    commit();
+                }}
+            />
+        </RowControls>
     );
 }

@@ -350,6 +350,31 @@ describe('the list', () => {
         expect(rowKeys()).toEqual([MAIN_GROUP, 'c-4', 'c-5', 'c-3', 'c-6', 'c-1', 'c-2']);
     });
 
+    it.each(['c-1', 'c-2'])('keeps the mobile list open when pressing the title editor for %s', async chatId => {
+        await draw(() => {
+            ui().openChat('c-1');
+            store.ui.setCompact(true);
+            store.ui.setChatListOpen(true);
+        });
+        await act(async () => {
+            rowOf(chatId).dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }));
+        });
+        await press(menuItem(m.common_rename()));
+
+        const field = () => rowOf(chatId).querySelector<HTMLInputElement>('input');
+        await vi.waitFor(async () => {
+            await act(async () => {});
+            expect(document.activeElement).toBe(field());
+        });
+        await press(field()!);
+
+        expect({
+            sidebarOpen: store.ui.chatListOpen,
+            chat: container.querySelector('[data-testid="chat"]')?.getAttribute('data-chat-id'),
+            editing: document.activeElement === field(),
+        }).toEqual({ sidebarOpen: true, chat: 'c-1', editing: true });
+    });
+
     it('marks a started chat with its provider and an unstarted chat with the speech bubble', async () => {
         const providerOf = (key: string) => rowOf(key).querySelector('[data-provider]')?.getAttribute('data-provider');
 

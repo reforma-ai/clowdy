@@ -41,7 +41,69 @@
 }
 
 .serverForm {
+    gap: var(--spacing-xl);
+}
+
+/* Keep long localized headings clear of the top-right close button without narrowing the description below. */
+.serverForm h2 {
+    padding-inline-end: var(--spacing-24);
+}
+
+.serverField {
     display: flex;
     flex-direction: column;
-    gap: var(--spacing-md);
+    gap: var(--spacing-6);
+}
+
+/* Auth pages keep the 100% root size on phones, so the server trigger and bottom drawer scale their controls explicitly. */
+@media (max-width: 767px), (pointer: coarse) and (max-height: 500px) {
+    .serverTrigger {
+        --clowdy-button-size: var(--spacing-36);
+        --clowdy-button-radius: var(--radius-lg);
+    }
+
+    .serverDialog[data-modal-drawer] > [data-modal-close] {
+        --clowdy-button-size: var(--spacing-36);
+        --clowdy-button-radius: var(--radius-lg);
+    }
+
+    /* Put the heading on the close button's row so top inset matches the drawer's sides and bottom. */
+    .serverDialog[data-modal-drawer] > [data-modal-data] {
+        margin-top: 0;
+    }
+
+    .serverForm {
+        padding-top: var(--spacing-12);
+    }
+
+    .serverForm h2 {
+        padding-inline-end: var(--spacing-32);
+        font-size: 1.25rem;
+        line-height: 1.625rem;
+    }
+
+    .serverDescription {
+        font-size: 0.9375rem;
+        line-height: 1.375rem;
+    }
+
+    .serverForm [role='group'][data-variant] {
+        --clowdy-input-height: var(--spacing-44);
+        --clowdy-input-padding-inline: var(--spacing-12);
+        --clowdy-input-padding-block: var(--spacing-10);
+        font-size: 1rem;
+        line-height: 1.375rem;
+    }
+
+    .serverForm button[data-size='md'] {
+        --clowdy-button-size: var(--spacing-44);
+        font-size: 0.9375rem;
+        line-height: var(--leading-lg);
+        font-weight: 500;
+    }
+
+    .serverField [role='alert'] {
+        font-size: 0.875rem;
+        line-height: var(--leading-lg);
+    }
 }

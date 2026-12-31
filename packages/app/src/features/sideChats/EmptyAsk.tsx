@@ -57,64 +57,68 @@ export function EmptyAsk() {
             : undefined;
     return (
         <div className={styles.empty}>
-            <ChatGreeting />
-            <ContentColumn className={styles.emptyComposer}>
-                <Composer
-                    chat={undefined}
-                    run={undefined}
-                    simplified
-                    minLines={3}
-                    onSendMessage={() => {
-                        selectionVersion.current = side.beginDraftSend();
-                    }}
-                    start={{
-                        projectId: project.id,
-                        sideChat: true,
-                        draftKey: key,
-                        draftDoc: current.doc,
-                        folderId: draft.folderId ?? undefined,
-                        workspace: draft.workspace ?? undefined,
-                        defaults: {
-                            ...startingChoice(newChatDefaults),
-                            ...(engine && { engine }),
-                            ...(source.chat?.mode && { mode: source.chat.mode }),
-                        },
-                        ...(engine && model && { initialModel: { engine, model, effort, fast } }),
-                        ...(workspace && !workspace.ready && { waiting: 'Wait until the worktree is ready' }),
-                        onModelPick: choice =>
-                            drafts.updateHandoffChoice(
-                                draft.id,
-                                choice.engine,
-                                choice.model,
-                                choice.effort,
-                                choice.fast
-                            ),
-                        onDraftChange: doc => {
-                            saveDraft(key, doc);
-                            drafts.updateDoc(draft.id, doc);
-                        },
-                        journal: {
-                            key,
-                            get: () => drafts.get(draft.id),
-                            set: (operation, chat, firstMessage, attachments, reply) =>
-                                drafts.updateOperation(draft.id, operation, chat, firstMessage, attachments, reply),
-                            clearRefused: () => drafts.clearRefused(draft.id),
-                            setReply: reply => drafts.updateReply(draft.id, reply),
-                        },
-                        onStarted: chatId => {
-                            if (!drafts.remove(draft.id)) return false;
-                            side.add(
-                                chatId,
-                                false,
-                                selectionVersion.current !== undefined &&
-                                    side.isCurrentSelection(selectionVersion.current)
-                            );
-                            return true;
-                        },
-                        onOpenBoundChat: chatId => side.add(chatId, false),
-                    }}
-                />
-            </ContentColumn>
+            <div className={styles.emptyCenter}>
+                <div className={styles.emptyGreetingSlot}>
+                    <ChatGreeting className={styles.emptyGreeting} />
+                </div>
+                <ContentColumn className={styles.emptyComposer}>
+                    <Composer
+                        chat={undefined}
+                        run={undefined}
+                        simplified
+                        minLines={3}
+                        onSendMessage={() => {
+                            selectionVersion.current = side.beginDraftSend();
+                        }}
+                        start={{
+                            projectId: project.id,
+                            sideChat: true,
+                            draftKey: key,
+                            draftDoc: current.doc,
+                            folderId: draft.folderId ?? undefined,
+                            workspace: draft.workspace ?? undefined,
+                            defaults: {
+                                ...startingChoice(newChatDefaults),
+                                ...(engine && { engine }),
+                                ...(source.chat?.mode && { mode: source.chat.mode }),
+                            },
+                            ...(engine && model && { initialModel: { engine, model, effort, fast } }),
+                            ...(workspace && !workspace.ready && { waiting: 'Wait until the worktree is ready' }),
+                            onModelPick: choice =>
+                                drafts.updateHandoffChoice(
+                                    draft.id,
+                                    choice.engine,
+                                    choice.model,
+                                    choice.effort,
+                                    choice.fast
+                                ),
+                            onDraftChange: doc => {
+                                saveDraft(key, doc);
+                                drafts.updateDoc(draft.id, doc);
+                            },
+                            journal: {
+                                key,
+                                get: () => drafts.get(draft.id),
+                                set: (operation, chat, firstMessage, attachments, reply) =>
+                                    drafts.updateOperation(draft.id, operation, chat, firstMessage, attachments, reply),
+                                clearRefused: () => drafts.clearRefused(draft.id),
+                                setReply: reply => drafts.updateReply(draft.id, reply),
+                            },
+                            onStarted: chatId => {
+                                if (!drafts.remove(draft.id)) return false;
+                                side.add(
+                                    chatId,
+                                    false,
+                                    selectionVersion.current !== undefined &&
+                                        side.isCurrentSelection(selectionVersion.current)
+                                );
+                                return true;
+                            },
+                            onOpenBoundChat: chatId => side.add(chatId, false),
+                        }}
+                    />
+                </ContentColumn>
+            </div>
         </div>
     );
 }

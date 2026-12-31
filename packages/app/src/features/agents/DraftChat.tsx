@@ -379,7 +379,9 @@ export const DraftChat = observer(function DraftChat({
         <ChatDropZone disabled={locked || !deviceReady} onFiles={files => composer.current?.addFiles(files)}>
             <div className={styles.draft}>
                 <div className={styles.center}>
-                    <ChatGreeting />
+                    <div className={styles.greetingSlot}>
+                        <ChatGreeting className={styles.greeting} />
+                    </div>
 
                     <ContentColumn className={styles.composerSlot}>
                         {!!savedDraft?.annotationCaptures?.length && (

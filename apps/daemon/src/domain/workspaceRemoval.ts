@@ -388,26 +388,32 @@ async function isBaseBranch(folder: ProjectFolder, record: WorkspaceRecord, bran
     return bases.some(base => base === branch || base === `origin/${branch}`);
 }
 
-/** The pull request of the branch a worktree has checked out. Bounded, and nothing when the forge cannot be asked: a removal never waits for the network or fails with it. */
+/** The pull request of the branch a worktree has checked out, and whether the forge could be checked (`known`). Bounded: never blocks manual dialogs indefinitely. */
 async function pullRequestOf(
     { pullRequests }: ChatRemovalServices,
     place: Place,
     branch: string
-): Promise<GitPullRequest | undefined> {
-    if (!pullRequests) return undefined;
+): Promise<{ pullRequest?: GitPullRequest; known: boolean }> {
+    if (!pullRequests) return { known: false };
 
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const late = new Promise<undefined>(done => {
-        timer = setTimeout(() => done(undefined), PULL_REQUEST_TIMEOUT_MS);
+    const late = new Promise<'timeout'>(done => {
+        timer = setTimeout(() => done('timeout'), PULL_REQUEST_TIMEOUT_MS);
     });
 
     try {
         const info = await Promise.race([pullRequests.read(place), late]);
-        const found = info?.isRepository ? info.pullRequest : undefined;
+        if (info === 'timeout' || !info.isRepository) return { known: false };
+        if (info.access === 'no_remote' || info.access === 'unsupported') return { known: true };
+        if (info.access !== 'ready') return { known: false };
 
-        return found?.head === branch ? found : undefined;
+        const found = info.pullRequest;
+        return {
+            known: true,
+            ...(found?.head === branch && { pullRequest: found }),
+        };
     } catch {
-        return undefined;
+        return { known: false };
     } finally {
         clearTimeout(timer);
     }
@@ -436,8 +442,11 @@ interface Assessment {
     isBaseBranch: boolean;
     stranded: boolean;
     hasOriginBranch: boolean;
+    originCommit?: string;
+    originIntegrated: boolean;
     unpushed: boolean;
     pullRequest?: GitPullRequest;
+    pullRequestKnown: boolean;
     safe: boolean;
 }
 
@@ -454,14 +463,15 @@ async function assess(
     const cwd = folder.path;
     const { branch, head, changes, submodules } = verdict;
     const names = [...new Set([record.base, await baseOf(folder)])].filter(name => name !== undefined);
-    const [resolved, pullRequest, protectedBranch, origin] = await Promise.all([
+    const [resolved, pullRequestResult, protectedBranch, origin] = await Promise.all([
         Promise.all(names.map(name => resolveRef(cwd, name))),
         branch && !verdict.missing
             ? pullRequestOf(services, { folder, workspace: record, path: record.path }, branch.name)
-            : undefined,
+            : Promise.resolve<{ pullRequest?: GitPullRequest; known: boolean }>({ known: true }),
         branch ? isBaseBranch(folder, record, branch.name) : false,
         branch ? commitOf(cwd, `refs/remotes/origin/${branch.name}`) : null,
     ]);
+    const { pullRequest, known: pullRequestKnown } = pullRequestResult;
     const bases = resolved.filter(base => base !== undefined);
     const integrated = async (commit: string): Promise<boolean> => {
         for (const base of bases) {
@@ -475,6 +485,7 @@ async function assess(
     };
     const headIntegrated = await integrated(head);
     const tipIntegrated = !branch || (branch.commit === head ? headIntegrated : await integrated(branch.commit));
+    const originIntegrated = !origin || (origin === branch?.commit ? tipIntegrated : await integrated(origin));
     const open = pullRequest?.state === 'open' || pullRequest?.state === 'draft';
     const base = bases[0]?.name ?? record.base;
 
@@ -485,8 +496,11 @@ async function assess(
         isBaseBranch: protectedBranch,
         stranded: verdict.detached && !headIntegrated,
         hasOriginBranch: Boolean(origin),
+        ...(origin && { originCommit: origin }),
+        originIntegrated,
         unpushed: Boolean(branch) && !tipIntegrated && !(origin && (await isMerged(cwd, branch!.commit, origin))),
         ...(pullRequest && { pullRequest }),
+        pullRequestKnown,
         safe: changes === 0 && submodules === false && headIntegrated && tipIntegrated && !open && !protectedBranch,
     };
 }
@@ -1294,18 +1308,15 @@ function sameIds(first: ReadonlySet<string>, second: ReadonlySet<string>): boole
     return first.size === second.size && [...first].every(id => second.has(id));
 }
 
-/** Only chat-created worktrees with a recorded branch and old archived history are automatic candidates. */
+/** Clowdy-managed worktrees whose linked chats are all long-archived (or standalone with no linked chats and old enough) are automatic candidates. */
 export function idleArchivedWorktree(store: Store, record: WorkspaceRecord | undefined, cutoff: number): boolean {
-    if (!record?.managed || !record.ready || !record.branch || !record.base || isStandaloneWorktree(record))
-        return false;
+    if (!record?.managed || !record.ready) return false;
     const { ids } = affectedChats(store, record);
-    return (
-        ids.size > 0 &&
-        [...ids].every(id => {
-            const chat = getChat(store.db, id);
-            return chat?.archivedAt !== undefined && chat.archivedAt <= cutoff && chat.updatedAt <= cutoff;
-        })
-    );
+    if (ids.size === 0) return isStandaloneWorktree(record) && record.createdAt <= cutoff;
+    return [...ids].every(id => {
+        const chat = getChat(store.db, id);
+        return chat?.archivedAt !== undefined && chat.archivedAt <= cutoff && chat.updatedAt <= cutoff;
+    });
 }
 
 /** An explicit run cwd can use a worktree without a workspace row (e.g. a thread started in a hand-made checkout). */
@@ -1378,7 +1389,16 @@ export interface WorktreeRemovalHooks {
     /** Runs in the same Store transaction as archive/delete. */
     afterLocalDisposition?: () => void;
     /** Internal daemon-only cleanup guard, never accepted from a workspace.remove command. */
-    idleCleanup?: { workspaceId: string; cutoff: number; inUse: () => boolean; signal: AbortSignal };
+    idleCleanup?: {
+        workspaceId: string;
+        /** Returns the live idle cutoff timestamp, or `undefined` when automatic cleanup was turned off. */
+        cutoffOf: () => number | undefined;
+        inUse: () => boolean;
+        signal: AbortSignal;
+        services?: ChatRemovalServices;
+        /** Reads whether Source Control Sync is currently enabled for origin branch deletion. */
+        deleteOriginOf?: () => boolean;
+    };
 
     /**
      * Called with the root chats that a removal with a `chatDisposition` is about to archive or delete, once the worktree is known to be removable and before their
@@ -1393,6 +1413,8 @@ export interface RemovedWorktree {
     path: string;
     /** The branch was deleted too. */
     branchDeleted: boolean;
+    /** The matching `origin` branch to delete after local removal when automatic cleanup has Sync enabled. */
+    origin?: RemovedChatWorkspace['origin'];
 }
 
 /**
@@ -1485,14 +1507,16 @@ export async function removeWorktree(
     const initial = affectedChats(store, first);
     const automatic = hooks.idleCleanup;
     const assertIdle = (record: WorkspaceRecord | undefined) => {
+        if (!automatic) return;
+        const cutoff = automatic.cutoffOf();
         if (
-            automatic &&
-            (automatic.signal.aborted ||
-                record?.id !== automatic.workspaceId ||
-                record.branch !== first?.branch ||
-                record.base !== first?.base ||
-                !idleArchivedWorktree(store, record, automatic.cutoff) ||
-                automatic.inUse())
+            cutoff === undefined ||
+            automatic.signal.aborted ||
+            record?.id !== automatic.workspaceId ||
+            record.branch !== first?.branch ||
+            record.base !== first?.base ||
+            !idleArchivedWorktree(store, record, cutoff) ||
+            automatic.inUse()
         ) {
             throw conflict('The worktree is no longer idle');
         }
@@ -1538,12 +1562,26 @@ export async function removeWorktree(
                 verdict = checked;
             }
 
-            const tidyBase =
-                request.tidy && verdict ? await checkTidy(verdict, folder, recordOf(), !automatic) : undefined;
-            if (automatic) {
-                // Do not remove a checkout that has changed to a different or detached branch.
-                const branch = await gitRead(request.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
-                if (!branch.ok || branch.stdout.trim() !== first?.branch) throw conflict('The worktree branch changed');
+            let tidyBase: string | undefined;
+            let automaticAssessment: Assessment | undefined;
+            if (automatic && verdict) {
+                const currentRecord = recordOf();
+                if (!currentRecord) throw conflict('The worktree is no longer idle');
+                if (first?.branch !== undefined) {
+                    // Do not remove a checkout that has changed to a different or detached branch.
+                    const branch = await gitRead(request.path, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
+                    if (!branch.ok || branch.stdout.trim() !== first.branch)
+                        throw conflict('The worktree branch changed');
+                }
+                automaticAssessment = await assess(automatic.services ?? {}, verdict, currentRecord, folder);
+                if (!automaticAssessment.safe) {
+                    throw conflict(unsafe(verdict, automaticAssessment) ?? 'The worktree is not safe to remove');
+                }
+                if (automaticAssessment.hasOriginBranch && !automaticAssessment.pullRequestKnown) {
+                    throw conflict('Pull request state could not be verified');
+                }
+            } else if (request.tidy && verdict) {
+                tidyBase = await checkTidy(verdict, folder, recordOf(), true);
             }
             const current = target();
             const affected = affectedChats(store, current.record);
@@ -1611,6 +1649,25 @@ export async function removeWorktree(
             assertIdle(record);
             if (record) mark(record.id);
 
+            const expectedBranch =
+                request.expectedBranch ??
+                (automatic && verdict?.branch
+                    ? { name: verdict.branch.name, commit: verdict.branch.commit }
+                    : undefined);
+            const candidateOrigin =
+                automatic?.deleteOriginOf?.() &&
+                record &&
+                verdict?.branch &&
+                automaticAssessment?.hasOriginBranch &&
+                automaticAssessment.originIntegrated
+                    ? await originOf(store, record, verdict.branch.name)
+                    : undefined;
+            // Only delete origin if the pinned commit still matches the commit assess() verified as integrated.
+            const origin =
+                candidateOrigin?.pin && candidateOrigin.pin.commit === automaticAssessment?.originCommit
+                    ? candidateOrigin
+                    : undefined;
+
             let release = reserveRemoval(
                 store,
                 project.id,
@@ -1618,25 +1675,25 @@ export async function removeWorktree(
                 request.chatDisposition || automatic ? affected.ids : new Set()
             );
             try {
-                if (request.expectedBranch) {
+                if (expectedBranch) {
                     const listed = await gitRead(folder.path, ['worktree', 'list', '--porcelain', '-z']);
                     const entry =
                         listed.ok && parseWorktrees(listed.stdout).find(row => samePlace(row.path, request.path));
-                    const tip = await commitOf(folder.path, `refs/heads/${request.expectedBranch.name}`);
+                    const tip = await commitOf(folder.path, `refs/heads/${expectedBranch.name}`);
                     const symbolic = await gitRead(folder.path, [
                         'symbolic-ref',
                         '-q',
-                        `refs/heads/${request.expectedBranch.name}`,
+                        `refs/heads/${expectedBranch.name}`,
                     ]);
                     if (symbolic.ok || symbolic.reason === 'unavailable')
                         throw conflict('The branch cannot be verified. Try again');
                     if (
-                        verdict?.branch?.name !== request.expectedBranch.name ||
-                        verdict?.branch?.commit !== request.expectedBranch.commit ||
+                        verdict?.branch?.name !== expectedBranch.name ||
+                        verdict?.branch?.commit !== expectedBranch.commit ||
                         !entry ||
-                        entry.branch !== request.expectedBranch.name ||
-                        entry.head !== request.expectedBranch.commit ||
-                        tip !== request.expectedBranch.commit
+                        entry.branch !== expectedBranch.name ||
+                        entry.head !== expectedBranch.commit ||
+                        tip !== expectedBranch.commit
                     ) {
                         throw conflict('The branch or worktree changed. Close and reopen the dialog');
                     }
@@ -1644,8 +1701,13 @@ export async function removeWorktree(
                 const disposeChats = () => {
                     if (automatic && record) {
                         store.tx(() => {
+                            const linked = chatsOfWorkspace(store.db, record.id);
+                            if (linked.length === 0) {
+                                deleteWorkspace(store.db, record.id);
+                                return;
+                            }
                             updateWorkspace(store.db, record.id, { ready: false });
-                            for (const id of chatsOfWorkspace(store.db, record.id)) {
+                            for (const id of linked) {
                                 const chat = requireChat(store, id);
                                 store.emit(chat.projectId, { type: 'chat.upserted', chat });
                             }
@@ -1680,7 +1742,7 @@ export async function removeWorktree(
                             ...(tidyBase && {
                                 tidyBase: { name: tidyBase, recorded: record?.base, projectId: project.id, folder },
                             }),
-                            expectedBranch: request.expectedBranch,
+                            expectedBranch,
                         },
                         () => {
                             hooks.afterTreeRemoved?.();
@@ -1695,7 +1757,11 @@ export async function removeWorktree(
             }
 
             // Git prints `C:/work/app` on Windows; the app's paths are written as the machine writes them.
-            return { path: resolve(verdict?.listedPath ?? request.path), branchDeleted: verdict?.branch !== undefined };
+            return {
+                path: resolve(verdict?.listedPath ?? request.path),
+                branchDeleted: verdict?.branch !== undefined,
+                ...(origin && { origin }),
+            };
         });
     } finally {
         if (marked !== undefined) {

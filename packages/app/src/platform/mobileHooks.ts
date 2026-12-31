@@ -19,14 +19,21 @@ export interface MobileAppUpdates {
     check(): Promise<MobileAppUpdate | null>;
 }
 
+export type MobileNotificationPermission = 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale';
+
+export interface MobileNotifications {
+    getPermission(): Promise<MobileNotificationPermission>;
+    requestPermission(): Promise<MobileNotificationPermission>;
+    show(notification: DesktopNotification, playSound: boolean): Promise<void>;
+}
+
 /** What a native mobile shell does instead of the browser. Each one is optional, and the desktop and web apps register none. */
 export interface MobilePlatformHooks {
     openExternalUrl?: (url: string) => Promise<void> | void;
     /** Offers the file to save or share. False when the person dismissed the sheet, which is no error. */
     saveOrShareFile?: (file: { name: string; mediaType: string; bytes: Uint8Array }) => Promise<boolean>;
     writeClipboard?: (text: string) => Promise<void>;
-    /** Shows a notification of the system. False when it was not shown, and the app shows a toast instead. */
-    notifyLocal?: (notification: DesktopNotification) => Promise<boolean>;
+    notifications?: MobileNotifications;
     triggerHaptic?: (style: HapticStyle) => void;
     /** Where the shell serves the page of `@clowdy/protocol/previewFrame`. */
     previewFramePath?: string;

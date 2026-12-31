@@ -11,6 +11,7 @@ import { useRootStore } from '../../stores';
 import { devicePreferences } from '../../stores/devicePreferences';
 import { FolderWorktreesList } from '../worktrees';
 import { DeviceSettingsSection } from './SettingsDaemonScope';
+import { WorktreeCleanupRow } from './WorktreeCleanupRow';
 import { WorktreeDefaultsCard } from './WorktreeDefaultsCard';
 import { WorktreeStartRow } from './WorktreeStartRow';
 
@@ -62,6 +63,7 @@ export const WorktreesPage = observer(function WorktreesPage({
 
             <DeviceSettingsSection isShared={devicePreferences.isShared}>
                 <WorktreeStartRow />
+                <WorktreeCleanupRow />
             </DeviceSettingsSection>
 
             <Separator spacing={0} />

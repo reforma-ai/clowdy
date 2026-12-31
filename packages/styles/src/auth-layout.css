@@ -117,12 +117,16 @@
     .auth-page {
         grid-template-columns: minmax(0, 1fr);
     }
+    .auth-column {
+        width: 100%;
+        max-width: 500px;
+        justify-self: center;
+    }
+    .auth-body {
+        width: 100%;
+    }
     .auth-presentation {
         display: none;
-    }
-    .auth-brand {
-        justify-self: center;
-        text-align: center;
     }
 }
 
