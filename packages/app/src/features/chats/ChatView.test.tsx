@@ -10,9 +10,13 @@ import {
     FIXTURE_APPROVALS_CHAT_ID,
     FIXTURE_FORK_CHAT_ID,
     FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
     type FixtureData,
+    type FixtureSetupScript,
     withFixtureApprovals,
     withFixtureFork,
+    withFixtureSetup,
+    withFixtureWorkspace,
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
@@ -552,6 +556,63 @@ describe('a chat that can be written to', () => {
 
         expect(notice()).toBeNull();
         expect(field()).not.toBeNull();
+    });
+});
+
+describe('a worktree setup that failed', () => {
+    const button = (text: string) =>
+        [...container.querySelectorAll('button')].find(candidate => candidate.textContent === text);
+    const failing = (script: FixtureSetupScript) => (fixture: FixtureData) => {
+        withFixtureSetup(withFixtureWorkspace(fixture), script);
+    };
+
+    it('is tried again from its card, for the same message', async () => {
+        await start(undefined, failing('failed'));
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+
+        const command = vi.spyOn(store, 'command');
+
+        expect(container.querySelector('[role="alert"]')).toBeNull();
+        await act(async () => button('Try again')!.click());
+        expect(command).toHaveBeenCalledWith({ type: 'chat.retrySetup', chatId: FIXTURE_WORKSPACE_CHAT_ID });
+
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        expect(button('Try again')).toBeUndefined();
+        expect(container.textContent?.split('Add the weekend surcharge')).toHaveLength(2);
+        expect(container.textContent).toContain('Prepared the worktree');
+    });
+
+    it('is left out by Continue anyway, which only a failed command offers', async () => {
+        await start(undefined, failing('failed'));
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+
+        const command = vi.spyOn(store, 'command');
+
+        await act(async () => button('Continue anyway')!.click());
+        expect(command).toHaveBeenCalledWith({
+            type: 'chat.retrySetup',
+            chatId: FIXTURE_WORKSPACE_CHAT_ID,
+            skipFailed: true,
+        });
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        expect(container.textContent).toContain('Prepared without setup');
+    });
+
+    it('offers only another try when there is no worktree to go on in', async () => {
+        await start(undefined, failing('blocked'));
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+
+        expect(button('Try again')).toBeDefined();
+        expect(button('Continue anyway')).toBeUndefined();
+    });
+
+    it('offers nothing through a relay that does not know the command', async () => {
+        await start(undefined, failing('failed'));
+        Object.defineProperty(store.transport, 'capabilities', { value: { setupRetry: false }, configurable: true });
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+
+        expect(button('Show log')).toBeDefined();
+        expect(button('Try again')).toBeUndefined();
     });
 });
 
