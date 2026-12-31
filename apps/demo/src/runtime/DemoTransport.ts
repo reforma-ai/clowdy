@@ -16,8 +16,10 @@ import {
 import { createShell } from './shell';
 
 import type { FixtureData } from '@clowdy/app/daemon/fixtureData';
+import type { FixtureTurn } from '@clowdy/app/daemon/fixtureTransport';
 import type { ProjectFileSystem } from '@clowdy/app/daemon/transport';
 import type {
+    Chat,
     ChatCiRun,
     ChatPullRequestItem,
     CiRun,
@@ -49,6 +51,7 @@ import type {
     ServerInfo,
     ServerList,
     StreamItem,
+    StreamItemBody,
     WorkerBackendLink,
     WorkerBackendState,
     WorktreeInfo,
@@ -83,8 +86,7 @@ export interface DemoDevice {
 }
 
 const NOT_HERE = "The demo can't do this. Install Clowdy to try it on your own code";
-const REPLY =
-    'In the app I would start on this now. This is a demo, so there is no agent behind it. [Install Clowdy](https://clowdy.app) and I will do it on your own code.';
+const IDLE: readonly Run['status'][] = ['succeeded', 'failed', 'cancelled', 'interrupted'];
 /** How long a job that is started again takes. */
 const RERUN_MS = 12_000;
 const COMMITTED_BY = { author: 'Alex Rivera', authorEmail: 'alex@northwind.example' };
@@ -100,16 +102,29 @@ export class DemoTransport extends FixtureTransport {
     readonly #events: ClowdyEvent[] = [];
     readonly #listeners = new Set<(event: ClowdyEvent) => void>();
     readonly #fileSystems = new Map<string, MemoryFileSystem>();
+    /** The worktrees that the visitor made, by the path: each keeps its own changes. */
+    readonly #made = new Map<string, DemoCheckout>();
     readonly #fetchedAt = new Map<string, number>();
     /** Told of each command that went through, so the script can go on from an answer. */
     onCommand?: (command: CommandInput) => void;
+    /** Writes the turn that a visitor's message starts (`FixtureTransportOptions.onTurn`). */
+    onTurn?: (turn: FixtureTurn) => boolean;
     #cursor = 1000;
     #watched = false;
 
     constructor(device: DemoDevice, { isLocal, firstId }: { isLocal: boolean; firstId?: number }) {
         super({
             data: device.data,
-            reply: REPLY,
+            onTurn: turn =>
+                this.onTurn?.({
+                    ...turn,
+                    end: () => {
+                        if (turn.run.status !== 'running') return;
+
+                        this.#complete(turn.chat, turn.run);
+                        turn.end();
+                    },
+                }) ?? false,
             shell: createShell(device.home),
             chatCompletions: true,
             firstId,
@@ -212,21 +227,90 @@ export class DemoTransport extends FixtureTransport {
         this.#publish(run.projectId, { type: 'stream.item', item: written });
     }
 
-    /** Ends the turn of a chat, for the script: the answer is there to read, and the next message of the queue goes in. */
-    endTurn(runId: string): void {
-        const chat = this.device.data.chats.find(candidate => candidate.orchestratorRunId === runId);
-        if (!chat) return;
+    /** Starts a turn of a chat that rests, for the script: what woke the agent is in the stream. Answers the run, or nothing when the chat is busy or gone. */
+    beginTurn(chatId: string, message: StreamItemBody): string | undefined {
+        const chat = this.device.data.chats.find(candidate => candidate.id === chatId);
+        const run = chat?.orchestratorRunId === undefined ? undefined : this.run(chat.orchestratorRunId);
+        if (!chat || !run || chat.archivedAt !== undefined || !IDLE.includes(run.status)) return undefined;
 
         const at = Date.now();
 
-        this.updateRun(runId, { status: 'succeeded', statusReason: undefined, finishedAt: at });
-        chat.completion = { id: `done-${chat.id}-${at}`, at, runId };
+        this.updateRun(run.id, { status: 'running', startedAt: at, activeSince: at, finishedAt: undefined });
+        chat.runTiming = { startedAt: at };
+        chat.updatedAt = at;
+        this.#publish(chat.projectId, { type: 'chat.upserted', chat });
+        this.writeItem(run.id, { id: `${run.id}-woken-${at}`, body: message });
+
+        return run.id;
+    }
+
+    /** Ends the turn of a chat, for the script: the answer is there to read, and the next message of the queue goes in. */
+    endTurn(runId: string): void {
+        const chat = this.device.data.chats.find(candidate => candidate.orchestratorRunId === runId);
+        const run = this.run(runId);
+        if (!chat || !run) return;
+
+        this.updateRun(runId, { status: 'succeeded', statusReason: undefined, finishedAt: Date.now() });
+        this.#complete(chat, run);
+
+        const next = chat.queue?.[0];
+        if (next) void this.command({ type: 'chat.sendQueued', chatId: chat.id, itemId: next.id });
+    }
+
+    /** The chat has something new to read, and its provider has a little less left. */
+    #complete(chat: Chat, run: Run): void {
+        const at = Date.now();
+
+        chat.completion = { id: `done-${chat.id}-${at}`, at, runId: run.id };
         chat.runTiming = { startedAt: chat.runTiming?.startedAt ?? at, endedAt: at };
         chat.updatedAt = at;
         this.#publish(chat.projectId, { type: 'chat.upserted', chat });
 
-        const next = chat.queue?.[0];
-        if (next) void this.command({ type: 'chat.sendQueued', chatId: chat.id, itemId: next.id });
+        const [window] = this.device.data.agents.find(({ id }) => id === run.engine)?.usage?.windows ?? [];
+        if (!window) return;
+
+        window.usedPercent = Math.min(100, window.usedPercent + 1);
+        for (const { id } of this.device.data.projects) this.#publish(id, { type: 'agents.changed' });
+    }
+
+    /** Writes a file in a working tree, for the script: it is there to read and to commit. */
+    async writeFile(
+        projectId: string,
+        place: PlaceRef & { folderId: string },
+        path: string,
+        text: string
+    ): Promise<void> {
+        const { checkout } = this.#place(projectId, place);
+        const files = this.fileSystem(projectId, place.folderId, place.workspaceId) as MemoryFileSystem;
+        const before = await files.read(path).then(
+            file => (file.kind === 'text' ? file.text : null),
+            () => null
+        );
+
+        await files.write(path, text);
+        if (!checkout) return;
+
+        const known = checkout.uncommitted.find(file => file.path === path);
+
+        if (known) known.after = text;
+        else checkout.uncommitted.push({ path, before, after: text });
+        this.#changed(projectId, place);
+    }
+
+    /** Changes a pull request, for the script. */
+    updatePullRequest(projectId: string, url: string, change: Partial<GitPullRequest>): void {
+        const checkout = this.#checkoutOfRequest(url);
+
+        if (checkout?.pullRequest) Object.assign(checkout.pullRequest, change);
+
+        for (const [chatId, requests] of Object.entries(this.device.chatPullRequests))
+            for (const request of requests)
+                if (request.url === url) {
+                    Object.assign(request, change);
+                    this.#publish(projectId, { type: 'chat.pullRequests.changed', chatId });
+                }
+
+        this.#publish(projectId, { type: 'git.changed' });
     }
 
     /** Changes the checks of a pull request, for the script. */
@@ -310,11 +394,17 @@ export class DemoTransport extends FixtureTransport {
         const repository = known ?? this.#repository(this.#folder(projectId, place.folderId).path);
         const worktree = repository?.worktrees.find(candidate => candidate.path === path);
         const branch = this.device.data.chats.find(chat => chat.workspace?.path === path)?.workspace?.branch;
-        const checkout =
-            worktree?.checkout ??
-            (known || !repository
-                ? repository?.checkout
-                : { branch: branch ?? 'main', commits: [], history: repository.checkout.history, uncommitted: [] });
+        let checkout = worktree?.checkout ?? repository?.checkout;
+
+        if (!known && repository) {
+            checkout = this.#made.get(path) ?? {
+                branch: branch ?? 'main',
+                commits: [],
+                history: repository.checkout.history,
+                uncommitted: [],
+            };
+            this.#made.set(path, checkout);
+        }
 
         return { path, repository, checkout, isWorktree: path !== repository?.path };
     }

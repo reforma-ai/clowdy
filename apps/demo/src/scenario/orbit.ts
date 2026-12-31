@@ -163,6 +163,11 @@ const timezone: DemoCheckout = {
 
 const VIEWS_TREE = worktree('wks_views', FOLDER, `${TREES}/saved-views`, 'saved-views');
 const SSO_TREE = worktree('wks_sso', FOLDER, `${TREES}/sso`, 'sso');
+const DARK_TREE = worktree('wks_dark', FOLDER, `${TREES}/dark-charts`, 'dark-charts');
+export const DARK_CHAT = 'cht_dark';
+export const DARK_PLACE = { projectId: ORBIT, folderId: FOLDER, workspaceId: DARK_TREE.id };
+export const ORBIT_PLACE = { projectId: ORBIT, folderId: FOLDER };
+export const SERVER_CHAT = 'cht_load';
 const TIMEZONE_TREE = worktree('wks_timezone', FOLDER, `${TREES}/timezone-fix`, 'timezone-fix');
 
 const PLAN_DOC = `# New dashboard
@@ -225,6 +230,10 @@ export function addOrbit(computer: DeviceBuilder, link: { backendId: string; spa
                 { path: VIEWS_TREE.path, checkout: views },
                 { path: SSO_TREE.path, checkout: sso },
                 { path: TIMEZONE_TREE.path, checkout: timezone },
+                {
+                    path: DARK_TREE.path,
+                    checkout: { branch: 'dark-charts', commits: [], history: HISTORY, uncommitted: [] },
+                },
             ],
             files: ORBIT_FILES,
             icon: ORBIT_ICON,
@@ -679,6 +688,38 @@ function addQuestions(computer: DeviceBuilder): void {
 }
 
 function addWorktrees(computer: DeviceBuilder): void {
+    computer.chat({
+        id: DARK_CHAT,
+        projectId: ORBIT,
+        workspace: DARK_TREE,
+        title: 'Dark theme for the charts',
+        engine: 'grok',
+        model: 'grok-code',
+        status: 'running',
+        run: {
+            context: { used: 31_000, size: 256_000 },
+            workPlan: {
+                steps: [
+                    { title: 'Find where the colors are', status: 'completed' },
+                    { title: 'Add the dark colors', activeTitle: 'Adding the dark colors', status: 'in_progress' },
+                    { title: 'Let the charts follow them', activeTitle: 'Changing the charts', status: 'pending' },
+                    { title: 'Test and commit', activeTitle: 'Testing', status: 'pending' },
+                ],
+            },
+        },
+        entries: [
+            [2, user('The dashboard is blinding at night. Make it follow the dark theme of the system, charts too.')],
+            [1.9, prepared(DARK_TREE, `${MERGE.shortSha} ${MERGE.subject}`)],
+            [1.4, grep('#[0-9a-f]{6}', 'src styles', 'styles/tokens.css:2\nstyles/tokens.css:3\nstyles/tokens.css:5')],
+            [
+                0.6,
+                says(
+                    'All the colors are in one file, so the page is easy. The charts are drawn on a canvas and need to read them.'
+                ),
+            ],
+            [0.2, tool('Read', { file_path: 'styles/tokens.css' }, { state: 'running', toolCallId: 'dark-read' })],
+        ],
+    });
     computer.chat({
         id: 'cht_views',
         projectId: ORBIT,

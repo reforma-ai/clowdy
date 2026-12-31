@@ -12,7 +12,9 @@ import { mount } from '@clowdy/lib/react';
 import { watchScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 
 import { bootDemo, projectsOf } from './runtime/boot';
+import { watchScreen } from './runtime/clock';
 import { followSite, keepFocusOutside } from './runtime/embedded';
+import { followLanguage } from './runtime/languages';
 import { installLinks } from './runtime/links';
 import { playDemo } from './scenario/live';
 import { createWorld } from './scenario/world';
@@ -25,10 +27,13 @@ watchScreenKeyboard();
 installLinks();
 
 void initLocale().then(async () => {
+    await followLanguage();
+
     const world = createWorld();
     const demo = await bootDemo(world, new URLSearchParams(location.search).get('chat') ?? undefined);
 
     mount(() => <App root={demo.root} />, '#root');
+    watchScreen();
     playDemo(demo);
     followSite(
         demo.root,

@@ -534,6 +534,37 @@ app.listen(4000, () => console.log('The API is on http://localhost:4000'));
 `,
 };
 
+/* Dark charts, which an agent writes while the visitor looks on */
+
+export const DARK_TOKENS = `
+@media (prefers-color-scheme: dark) {
+    :root {
+        --surface: #17181c;
+        --text: #eceef2;
+        --muted: #9aa1ad;
+        --accent: #8f8ff0;
+    }
+}
+`;
+export const CHART_COLORS = `/** The charts are drawn on a canvas, so they read the colors of the page themselves. */
+export function chartColors(root: Element = document.documentElement) {
+    const styles = getComputedStyle(root);
+    const color = (name: string) => styles.getPropertyValue(name).trim();
+
+    return { line: color('--accent'), grid: color('--muted'), label: color('--text') };
+}
+`;
+export const CHART_COLORS_TEST = `import { expect, it } from 'vitest';
+
+import { chartColors } from './colors';
+
+it('follows the page', () => {
+    document.documentElement.style.setProperty('--accent', '#8f8ff0');
+
+    expect(chartColors().line).toBe('#8f8ff0');
+});
+`;
+
 /* The shop */
 
 const CART_BEFORE = `export function cartTotal(items: CartItem[], coupon?: Coupon) {

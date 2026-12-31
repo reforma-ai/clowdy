@@ -1,109 +1,21 @@
-/** What moves in the demo: the first chat finishes its work, a pull request gets its checks, and an answer has a continuation. */
+/**
+ * What moves in the demo, as a backend with agents behind it would: the first chat finishes its work while another agent works beside it, a pull request
+ * passes and is merged, a release is published, a load test ends, and an answer has a continuation. The first minutes have something new every few seconds.
+ */
 
+import { seconds } from '../runtime/clock';
 import launchResult from './answers/launch-result.md?raw';
-import { ciJobs, NOW, says, tool, write } from './build';
-import { LAUNCH_CHAT, ORBIT, SSO_CI, SSO_PR } from './orbit';
+import { bash, ciJobs, edit, NOW, tool, user } from './build';
+import { SERVER } from './cloud';
+import { CHART_COLORS, CHART_COLORS_TEST, DARK_TOKENS, ORBIT_FILES } from './code';
+import { DARK_CHAT, DARK_PLACE, LAUNCH_CHAT, ORBIT, ORBIT_PLACE, SERVER_CHAT, SSO_CI, SSO_PR } from './orbit';
+import { RELEASE_CHAT, RELEASE_CI } from './spaces';
+import { report, Turn } from './turn';
+import { answerVisitors } from './visitor';
 
-import type { RunStatus, StreamItemBody } from '@clowdy/protocol';
+import type { ChatCiRun, CiRun } from '@clowdy/protocol';
 import type { Demo } from '../runtime/boot';
 import type { DemoTransport } from '../runtime/DemoTransport';
-
-const seconds = (count: number) => new Promise<void>(resolve => setTimeout(resolve, count * 1000));
-
-let writtenItems = 0;
-
-/** Writes the turn of one chat. Every step waits, and nothing more is written once the run has stopped, also when a new message starts it again. */
-class Turn {
-    isOn = true;
-
-    constructor(
-        private readonly transport: DemoTransport,
-        private readonly runId: string
-    ) {
-        // Only what happens from now on.
-        const leave = transport.subscribe(
-            Number.POSITIVE_INFINITY,
-            ({ data }) => {
-                if (data.type !== 'run.upserted' || data.run.id !== runId || data.run.status === 'running') return;
-
-                this.isOn = false;
-                leave();
-            },
-            () => undefined
-        );
-    }
-
-    #write(body: StreamItemBody, id = `live-${++writtenItems}`): string {
-        if (this.isOn) this.transport.writeItem(this.runId, { id, body });
-
-        return id;
-    }
-
-    /** A tool call that takes this long. */
-    async call(body: Extract<StreamItemBody, { kind: 'tool' }>, length: number): Promise<void> {
-        const { output, images, ...rest } = body;
-        const id = this.#write({ ...rest, state: 'running' });
-
-        await seconds(length);
-        this.#write(body, id);
-        await seconds(0.4);
-    }
-
-    /** An answer, as the agent writes it. */
-    async say(text: string): Promise<void> {
-        const words = text.split(/(?<=\s)/);
-        let id: string | undefined;
-
-        for (let end = 6; end < words.length && this.isOn; end += 6) {
-            id = this.#write({ kind: 'assistant', text: words.slice(0, end).join(''), done: false }, id);
-            await seconds(0.12);
-        }
-
-        this.#write(says(text), id);
-    }
-
-    /** Moves the work progress on to this step. */
-    progress(current: number): void {
-        const plan = this.transport.run(this.runId)?.workPlan;
-        if (!plan || !this.isOn) return;
-
-        this.transport.updateRun(this.runId, {
-            workPlan: {
-                ...plan,
-                steps: plan.steps.map((step, index) => ({
-                    ...step,
-                    status: index < current ? 'completed' : index === current ? 'in_progress' : 'pending',
-                })),
-            },
-        });
-    }
-
-    end(): void {
-        if (this.isOn) this.transport.endTurn(this.runId);
-    }
-}
-
-/** Ends a sub-agent with its report, unless the person has stopped it. */
-function report(transport: DemoTransport, id: string, call: string, result: string): void {
-    const run = transport.run(id);
-    if (run?.status !== 'running') return;
-
-    for (const { id: itemId, body } of [...(transport.device.data.items[id] ?? [])])
-        if (body.kind === 'tool' && body.state === 'running')
-            transport.writeItem(id, { id: itemId, body: { ...body, state: 'done' } });
-
-    transport.writeItem(id, { id: `${id}-report`, body: says(result) });
-    transport.updateRun(id, { status: 'succeeded' as RunStatus, result, finishedAt: Date.now() });
-
-    const parent = transport.device.data.items[run.parentRunId!]?.find(
-        ({ body }) => body.kind === 'tool' && body.toolCallId === call
-    );
-    if (parent?.body.kind === 'tool')
-        transport.writeItem(run.parentRunId!, {
-            id: parent.id,
-            body: { ...parent.body, state: 'done', output: result },
-        });
-}
 
 async function launch(transport: DemoTransport): Promise<void> {
     const runId = `run-${LAUNCH_CHAT}`;
@@ -161,15 +73,106 @@ async function launch(transport: DemoTransport): Promise<void> {
     turn.end();
 }
 
+const TOKENS = 'styles/tokens.css';
+const PRICING = `import { plans } from '../../server/billing/plans';
+
+export function Pricing() {
+    return (
+        <main className="pricing">
+            {plans.map(plan => (
+                <PlanCard key={plan.id} plan={plan} />
+            ))}
+        </main>
+    );
+}
+`;
+
+/** Another agent, in a worktree of its own: its changes grow in the list of chats, and end in a commit. */
+async function dark(transport: DemoTransport): Promise<void> {
+    const runId = `run-${DARK_CHAT}`;
+    const turn = new Turn(transport, runId);
+    const reading = transport.device.data.items[runId]?.find(
+        ({ body }) => body.kind === 'tool' && body.toolCallId === 'dark-read'
+    );
+
+    await seconds(3);
+    if (reading?.body.kind === 'tool' && turn.isOn)
+        transport.writeItem(runId, {
+            id: reading.id,
+            body: { ...reading.body, state: 'done', output: ORBIT_FILES[TOKENS]! },
+        });
+
+    await turn.change(
+        DARK_PLACE,
+        TOKENS,
+        ORBIT_FILES[TOKENS]! + DARK_TOKENS,
+        5,
+        edit(TOKENS, '    --radius: 12px;\n}', `    --radius: 12px;\n}\n${DARK_TOKENS.trimEnd()}`)
+    );
+    turn.progress(2);
+    await turn.say(
+        'The page is dark now. The charts keep their light colors, because a canvas does not know about CSS.'
+    );
+    await turn.change(DARK_PLACE, 'src/charts/colors.ts', CHART_COLORS, 6);
+    await turn.change(DARK_PLACE, 'src/charts/colors.test.ts', CHART_COLORS_TEST, 4);
+    turn.progress(3);
+    await turn.call(bash('bun run test charts', 'Run the tests of the charts', '7 passed (0.44s)'), 5);
+    if (!turn.isOn) return;
+
+    const { shortSha } = await transport.commitGit(
+        ORBIT,
+        DARK_PLACE,
+        [TOKENS, 'src/charts/colors.ts', 'src/charts/colors.test.ts'],
+        'feat(charts): follow the dark theme of the system'
+    );
+
+    await turn.call(
+        bash(
+            'git commit -m "feat(charts): follow the dark theme of the system"',
+            'Commit the change',
+            `[dark-charts ${shortSha}] 3 files changed`
+        ),
+        1.5
+    );
+    turn.progress(4);
+    await turn.say(
+        'The dashboard and its charts follow the system now, and switch without a reload. It is one commit on `dark-charts`, ready for a pull request.'
+    );
+    turn.end();
+}
+
+const pass = (startedAt: number, name: string, work: string) =>
+    ciJobs(startedAt, [{ name, state: 'passed', seconds: Math.round((Date.now() - startedAt) / 1000), work }])[0]!;
+
+/** What woke the agent of a chat, and what it says to that. A chat that is busy with the visitor is left alone. */
+async function wake(
+    transport: DemoTransport,
+    chatId: string,
+    { title, url }: Pick<CiRun, 'title' | 'url'>,
+    text: string,
+    merged?: true
+): Promise<void> {
+    const runId = transport.beginTurn(
+        chatId,
+        user('', { from: { kind: 'ci', title, url, state: 'passed', ...(merged && { merged }) } })
+    );
+    if (runId === undefined) return;
+
+    const turn = new Turn(transport, runId);
+
+    await seconds(2);
+    await turn.say(text);
+    turn.end();
+}
+
+/** The pull request gets its checks and a review, is merged, and goes live. */
 async function checks(transport: DemoTransport): Promise<void> {
-    const job = (name: string) => SSO_CI.jobs.find(candidate => candidate.name === name)!;
-    const passed = (name: string, startedAt: number, work: string) =>
-        ciJobs(startedAt, [{ name, state: 'passed', seconds: Math.round((Date.now() - startedAt) / 1000), work }])[0]!;
     const done = SSO_CI.jobs.slice(0, 3);
+    const e2eAt = SSO_CI.jobs.find(({ name }) => name === 'e2e-tests')?.startedAt ?? NOW;
 
     await seconds(34);
 
-    const tested = passed('e2e-tests', job('e2e-tests').startedAt ?? NOW, 'Run the browser tests');
+    const tested = pass(e2eAt, 'e2e-tests', 'Run the browser tests');
     const previewAt = Date.now();
 
     transport.updateChecks(
@@ -178,7 +181,7 @@ async function checks(transport: DemoTransport): Promise<void> {
         { ...SSO_CI, jobs: [...done, tested, ...ciJobs(previewAt, [{ name: 'preview', state: 'running' }])] },
         { state: 'pending', passing: 4, failing: 0, pending: 1, skipped: 0 }
     );
-    await seconds(22);
+    await seconds(16);
     transport.updateChecks(
         ORBIT,
         SSO_PR.url,
@@ -186,17 +189,113 @@ async function checks(transport: DemoTransport): Promise<void> {
             ...SSO_CI,
             state: 'passed',
             finishedAt: Date.now(),
-            jobs: [...done, tested, passed('preview', previewAt, 'Deploy the preview')],
+            jobs: [...done, tested, pass(previewAt, 'preview', 'Deploy the preview')],
         },
         { state: 'passing', passing: 5, failing: 0, pending: 0, skipped: 0 }
     );
+    await wake(
+        transport,
+        'cht_sso',
+        SSO_CI,
+        'All five checks pass, and the preview is up. It waits for a review now, and I go on when it is merged.'
+    );
+
+    await seconds(14);
+    transport.updatePullRequest(ORBIT, SSO_PR.url, {
+        state: 'merged',
+        reviewDecision: 'approved',
+        mergeability: undefined,
+        updatedAt: Date.now(),
+    });
+
+    const deployAt = Date.now();
+    const deploy = (change: Partial<ChatCiRun>) =>
+        transport.updateCi('ci_sso', ({ finishedAt: _finishedAt, ...known }) => ({
+            ...known,
+            afterMerge: true,
+            mergedInto: 'main',
+            startedAt: deployAt,
+            ...change,
+        }));
+
+    deploy({ state: 'running', jobs: ciJobs(deployAt, [{ name: 'deploy', state: 'running' }]) });
+    await seconds(20);
+    deploy({
+        state: 'passed',
+        finishedAt: Date.now(),
+        jobs: [pass(deployAt, 'deploy', 'Deploy to production')],
+    });
+    await wake(
+        transport,
+        'cht_sso',
+        SSO_CI,
+        'Mia approved it, it is merged, and it is live. Workspaces on the Scale plan see **Continue with SSO** on the sign-in page.',
+        true
+    );
+}
+
+/** The release in another Space is published meanwhile. */
+async function release(transport: DemoTransport): Promise<void> {
+    const change = (name: string, jobs: ChatCiRun['jobs'], rest: Partial<ChatCiRun> = {}) =>
+        transport.updateCi(RELEASE_CI, run => ({
+            ...run,
+            ...rest,
+            jobs: [...run.jobs.filter(job => job.name !== name && job.name !== 'publish'), ...jobs],
+        }));
+    const run = transport.device.ci.find(({ id }) => id === RELEASE_CI);
+    if (!run) return;
+
+    const macosAt = run.jobs.find(({ name }) => name === 'macos')?.startedAt ?? NOW;
+
+    await seconds(18);
+
+    const publishAt = Date.now();
+    const macos = pass(macosAt, 'macos', 'Sign and notarize');
+
+    change('macos', [macos, ...ciJobs(publishAt, [{ name: 'publish', state: 'running' }])]);
+    await seconds(9);
+    change('macos', [macos, pass(publishAt, 'publish', 'Publish the release')], {
+        state: 'passed',
+        finishedAt: Date.now(),
+    });
+    await wake(
+        transport,
+        RELEASE_CHAT,
+        run,
+        'Tidepool 2.0.0 is published for macOS, Windows and Linux. The notes are on the release page.'
+    );
+}
+
+/** The commands in the background of the build server end. */
+async function load(transport: DemoTransport): Promise<void> {
+    const runId = `run-${SERVER_CHAT}`;
+
+    await seconds(95);
+    if (transport.run(runId)?.status !== 'waiting_background') return;
+
+    transport.updateRun(runId, { status: 'running', statusReason: undefined, background: undefined });
+
+    const turn = new Turn(transport, runId);
+
+    await turn.call(
+        bash(
+            'tail -n 4 load/overnight.log',
+            'Read the result',
+            'requests: 4,512,907\nfailed: 0\np95: 84 ms\nmemory: 312 MB'
+        ),
+        2
+    );
+    await turn.say(
+        'The load test is over: **4.5 million requests**, none failed, and 95% were answered within 84 ms. The memory went from 310 to 312 MB, so nothing leaks.'
+    );
+    turn.end();
 }
 
 /** How the chats that wait for the person go on. */
 function continuations(): Record<string, (turn: Turn, decision?: string) => Promise<void>> {
     return {
         'run-cht_pricing': async turn => {
-            await turn.call(write('src/pricing/Pricing.tsx', 'export function Pricing() {\n    // ...\n}'), 2);
+            await turn.change(ORBIT_PLACE, 'src/pricing/Pricing.tsx', PRICING, 2);
             await turn.call(
                 tool('Bash', { command: 'bun run typecheck', description: 'Check the types' }, { output: '' }),
                 1.5
@@ -206,11 +305,10 @@ function continuations(): Record<string, (turn: Turn, decision?: string) => Prom
             );
         },
         'run-cht_import': async turn => {
-            await turn.call(
-                write(
-                    '.briefback/import/plan.md',
-                    '# CSV import\n\n- [ ] Read the file in a job\n- [ ] Match the columns\n- [ ] List the rows that were skipped'
-                ),
+            await turn.change(
+                ORBIT_PLACE,
+                '.briefback/import/plan.md',
+                '# CSV import\n\n- [ ] Read the file in a job\n- [ ] Match the columns\n- [ ] List the rows that were skipped\n',
                 2
             );
             await turn.say(
@@ -272,7 +370,16 @@ function goOn(transport: DemoTransport): void {
 }
 
 export function playDemo({ computer, devices }: Demo): void {
+    const server = devices[SERVER];
+
     void launch(computer);
+    void dark(computer);
     void checks(computer);
-    for (const transport of [computer, ...Object.values(devices)]) goOn(transport);
+    void release(computer);
+    if (server) void load(server);
+
+    for (const transport of [computer, ...Object.values(devices)]) {
+        goOn(transport);
+        answerVisitors(transport);
+    }
 }

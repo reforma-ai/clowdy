@@ -22,7 +22,7 @@ import {
     withFixtureFork,
     withFixtureWorkspace,
 } from './fixtureData';
-import { FixtureTransport } from './fixtureTransport';
+import { FixtureTransport, type FixtureTurn } from './fixtureTransport';
 
 beforeEach(() => {
     vi.useFakeTimers();
@@ -48,6 +48,26 @@ async function connected(options: ConstructorParameters<typeof FixtureTransport>
 }
 
 describe('FixtureTransport', () => {
+    it('leaves a turn to its host, which ends it once', async () => {
+        const turns: FixtureTurn[] = [];
+        const { transport } = await connected({ onTurn: turn => turns.push(turn) > 0 });
+        const created = await transport.command({ type: 'chat.create', projectId: FIXTURE_PERSONAL_PROJECT_ID });
+        const { chat } = (created as { data: { chat: Chat } }).data;
+
+        await transport.command({ type: 'chat.send', chatId: chat.id, text: 'Hello' });
+        await vi.advanceTimersByTimeAsync(10_000);
+
+        const [{ run, end }] = turns as [FixtureTurn];
+
+        expect(run.status).toBe('running');
+        expect((await transport.getItems({ runId: run.id })).map(({ body }) => body.kind)).not.toContain('assistant');
+        end();
+        expect(run.status).toBe('succeeded');
+        run.status = 'cancelled';
+        end();
+        expect(run.status).toBe('cancelled');
+    });
+
     it('covers the states of a chat and its sub-agents, and every task status, with dependencies and assigned runs', async () => {
         const transport = new FixtureTransport();
         const snapshot = await transport.getProjectSnapshot(FIXTURE_PROJECT_ID);

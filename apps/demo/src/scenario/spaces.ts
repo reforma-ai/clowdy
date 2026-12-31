@@ -259,6 +259,8 @@ const TIDE_HISTORY = [
     commit(60 * 26, 'docs: explain the new config', [], 'sam'),
 ];
 const releaseStart = NOW - 7 * 60_000;
+export const RELEASE_CHAT = 'cht_release';
+export const RELEASE_CI = 'ci_release';
 
 export function addTidepool(computer: DeviceBuilder, link: Link): void {
     computer.space(
@@ -278,7 +280,7 @@ export function addTidepool(computer: DeviceBuilder, link: Link): void {
         }
     );
     computer.chat({
-        id: 'cht_release',
+        id: RELEASE_CHAT,
         projectId: TIDEPOOL,
         folderId: TIDE,
         title: 'Release 2.0',
@@ -288,7 +290,7 @@ export function addTidepool(computer: DeviceBuilder, link: Link): void {
         status: 'succeeded',
         ci: [
             {
-                id: 'ci_release',
+                id: RELEASE_CI,
                 kind: 'run',
                 url: 'https://github.com/alexrivera/tidepool/actions/runs/20',
                 title: 'Release 2.0.0',

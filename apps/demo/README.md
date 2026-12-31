@@ -13,8 +13,15 @@ The demo makes no requests outside its own folder, and it keeps nothing between 
 <clowdy-demo></clowdy-demo>
 ```
 
-It is a custom element, so React, Vue, Astro and plain HTML use it the same way. It loads the app when it comes near the screen and sets its own height.
+It is a custom element, so React, Vue, Astro and plain HTML use it the same way, and it sets its own height.
 A wide page shows the desktop window, scaled to fit. Below 760 px it shows the app as it is on a phone.
+
+The app is about 1.5 MB compressed with Brotli, so it never holds up the page it is on:
+
+- On a computer or a tablet it starts by itself, once the page has loaded and the demo is near the screen. It can sit on the first screen.
+- On a phone it waits for a tap on **Try the demo**, or for a call of `show`.
+
+Serve the folder with Brotli or gzip, and let browsers keep `assets/` for good: its names change with the content. The other files keep their names.
 
 | Attribute | What it does |
 | --- | --- |
@@ -22,6 +29,7 @@ A wide page shows the desktop window, scaled to fit. Below 760 px it shows the a
 | `chat` | The chat on show first. Can change later |
 | `lang` | The language of the interface, such as `es`. English without it |
 | `label` | The name of the frame for screen readers |
+| `start-label` | The text of the button on a phone. `Try the demo` without it |
 | `src` | The address of `app.html`, when it is not beside the script |
 
 A page can lead the visitor with its own buttons:
@@ -50,20 +58,25 @@ Two things about the host:
 | Orbit | `cht_pricing` | A question with live mockups |
 | Orbit | `cht_import` | Three questions, one with several answers |
 | Orbit | `cht_revenue` | A chart with a filter, a table and a calculator in the answers |
+| Orbit | `cht_dark` | Grok at work in a worktree. Its changes grow and end in a commit after about 40 seconds |
 | Orbit | `cht_views` | A worktree with commits and changes that are not committed |
-| Orbit | `cht_sso` | An open pull request whose checks finish in a minute |
+| Orbit | `cht_sso` | An open pull request. Its checks pass in a minute, then it is merged and deployed |
 | Orbit | `cht_timezone` | A merged pull request and its deploy |
 | Orbit, Build server | `cht_postgres` | A command that waits for approval |
-| Orbit, Build server | `cht_load` | Commands in the background |
+| Orbit, Build server | `cht_load` | Commands in the background, which end after a minute and a half |
 | Orbit, Build server | `cht_cache` | A pull request with a failed test |
 | Orbit, Mac mini | `cht_ios` | A finished build |
 | Storefront | `cht_checkout` | A working HTML mockup in an answer |
 | Storefront | `cht_art` | Generated images |
 | Storefront | `cht_cart` | The browser before and after a fix, a GitLab merge request |
 | Storefront | `cht_catalog` | A run that failed |
-| Tidepool | `cht_release` | A release pipeline |
+| Tidepool | `cht_release` | A release pipeline that publishes after half a minute |
 | Tidepool | `cht_triage` | A table with a filter and a diagram |
 | Personal | `cht_lisbon`, `cht_wifi` | Everyday questions, a timeline |
+
+The backend is mocked in memory and goes on by itself, as the table says. Its time stands still while the demo is off the screen. A visitor's own message gets a
+turn of its own: the agent reads files of that Space, writes the request into `docs/request.md`, where it can be read and committed, and says that no model
+read it.
 
 The side panel has diffs, files, documents, tasks, a terminal with a few commands and a browser with the pages of the running servers. What needs a real
 repository, such as opening a pull request, says that it is not in the demo.
@@ -81,8 +94,9 @@ The build compiles the message catalogs first, which takes minutes. Set `CLOWDY_
 
 | Path | What |
 | --- | --- |
-| `src/scenario` | The people, code, chats and tasks. `live.ts` is what moves by itself |
+| `src/scenario` | The people, code, chats and tasks. `live.ts` is what moves by itself, and `visitor.ts` answers messages |
 | `src/runtime` | `DemoTransport` (a device: `FixtureTransport` with working trees of its own), the account, and what the frame does differently |
 | `src/embed` | The `<clowdy-demo>` element |
+| `plugins` | What keeps the first download small: other languages, rare file icons, Settings, the terminal and the editors are loaded when they are needed |
 
 The page is public. Every company, person, address and line of code in the scenario is invented, and has to stay so.

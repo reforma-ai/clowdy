@@ -1,5 +1,6 @@
 /**
- * Opens the built demo in Chromium the way the site does, in its frame, shows every chat of the scenario, and opens Settings and the side panel's tabs. Fails on
+ * Opens the built demo in Chromium the way the site does, in its frame, shows every chat of the scenario, opens Settings and the side panel's tabs, sends a
+ * message, and starts it on a phone and in Spanish. Fails on
  * an error in the console, a request that leaves the page, a chat that stays empty, or a page that loses its place or its focus to the frame.
  *
  *     bun run build && bun run check
@@ -152,6 +153,8 @@ async function askEarly(): Promise<void> {
     const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
 
     await page.goto(`${origin}${FOLDER}`, { waitUntil: 'commit' });
+    // The page has to hear the click: its script runs right after the element's.
+    await page.waitForFunction(() => customElements.get('clowdy-demo') !== undefined);
     await page.locator('[data-chat="cht_sso"]').click();
     await page
         .frameLocator('clowdy-demo iframe')
@@ -161,7 +164,71 @@ async function askEarly(): Promise<void> {
         .catch(() => problems.add('A chat that was asked for while the demo loaded is not on show'));
 }
 
-const around = Promise.all([lookAround(), askEarly()]);
+/** On a phone nothing of the app is loaded before a tap, and then it all is. */
+async function tapOnPhone(): Promise<void> {
+    const context = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        screen: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+    });
+    const page = await context.newPage();
+    const loaded: string[] = [];
+
+    page.on('request', request => loaded.push(new URL(request.url()).pathname));
+    await page.goto(`${origin}${FOLDER}`);
+    await page.waitForTimeout(SETTLE_MS * 2);
+    if (loaded.some(path => path.endsWith('app.html'))) problems.add('A phone loads the app before a tap');
+
+    await page.getByRole('button', { name: 'Try the demo' }).tap();
+    await page
+        .frameLocator('clowdy-demo iframe')
+        .getByText('Both parts are in and fit together')
+        .waitFor({ timeout: 15_000 })
+        .catch(() => problems.add('A tap on a phone does not open the demo'));
+}
+
+/** Another language is in a file of its own, for a page in that language and for a visitor who changes it. */
+async function readInSpanish(): Promise<void> {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+
+    await page.goto(`${origin}${FOLDER}app.html?lang=es`);
+    await page
+        .getByRole('button', { name: 'Nuevo chat' })
+        .first()
+        .waitFor({ timeout: 15_000 })
+        .catch(() => problems.add('The demo is not in Spanish with lang=es'));
+}
+
+/** The visitor's own message gets a turn, and its change is there to commit. */
+async function writeMessage(): Promise<void> {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+
+    page.on('pageerror', error => problems.add(`Error: ${error.message.slice(0, 300)}`));
+    await page.goto(`${origin}${FOLDER}app.html?chat=cht_views`);
+
+    const box = page.locator('[data-testid="main"] [contenteditable="true"]').last();
+
+    await box.click();
+    await page.keyboard.type('Sort the saved views by name');
+    await page.keyboard.press('Enter');
+    await page
+        .getByText('no model read your message')
+        .first()
+        .waitFor({ timeout: 30_000 })
+        .catch(() => problems.add('A message of the visitor has no answer'));
+    await page
+        .getByRole('button', { name: /^Changes/ })
+        .last()
+        .click();
+    await page
+        .getByText('request.md')
+        .last()
+        .waitFor({ timeout: 8000 })
+        .catch(() => problems.add('The change of the answer is not in Changes'));
+}
+
+const around = Promise.all([lookAround(), askEarly(), tapOnPhone(), readInSpanish(), writeMessage()]);
 
 await Promise.all([first, ...(await Promise.all(Array.from({ length: PAGES - 1 }, openPage)))].map(visit));
 await around;

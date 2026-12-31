@@ -4,7 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-31
 
-- An interactive demo of the app for the website: the real interface on made-up data, with Spaces, agents of several providers at work, questions with mockups, worktrees, pull requests, CI and other devices. It is a static folder and one `<clowdy-demo>` element for any page (awaiting integration, not on the website yet).
+- An interactive demo of the app for the website: the real interface on made-up data, with Spaces, agents of several providers at work, questions with mockups, worktrees, pull requests, CI and other devices. Its mocked backend keeps the agents moving and answers a visitor's messages. It is a static folder and one `<clowdy-demo>` element for any page (awaiting integration, not on the website yet).
 
 ## 2026-12-30
 

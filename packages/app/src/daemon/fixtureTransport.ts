@@ -283,6 +283,8 @@ export interface FixtureTransportOptions {
     shell?: FixtureShellScript;
     /** What the agent says to a message: `REPLY` unless a script says otherwise. */
     reply?: string;
+    /** Takes over the turn that a message starts, and calls `end` when it is over. Answers `false` to leave the turn to `reply`. */
+    onTurn?: (turn: FixtureTurn) => boolean;
     /** The number the ids of what is made here count from: a page with several devices gives each its own, so no two chats share an id. */
     firstId?: number;
     /** Advertises durable chat completion generations on `ActivitySnapshot`. */
@@ -297,6 +299,15 @@ export interface FixtureTransportOptions {
     newChatDrafts?: readonly SyncedNewChatDraft[];
     /** Seeds initial per-actor sidebar worktree and root chat order by project ID. */
     uiOrders?: Record<ProjectId, ProjectUiOrder>;
+}
+
+/** A turn that has begun: its message is in the stream and nothing is said yet. */
+export interface FixtureTurn {
+    chat: Chat;
+    run: Run;
+    message: StreamItemBody;
+    /** Ends the turn as the agent's own end does. Does nothing once the turn was stopped or another one began. */
+    end: () => void;
 }
 
 /** What the fixture keeps of a file: its bytes, and whether a message carries it already. */
@@ -509,6 +520,7 @@ export class FixtureTransport implements Transport {
     /** The CI of the pull requests that a row has shown, by address. */
     readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
     readonly #reply: string;
+    readonly #onTurn: FixtureTransportOptions['onTurn'];
     readonly #chatCompletions: boolean;
     readonly #readSyncEnabled: boolean;
     readonly #readStates = new Map<ProjectId, ChatReadState>();
@@ -530,6 +542,7 @@ export class FixtureTransport implements Transport {
         servers,
         shell,
         reply = REPLY,
+        onTurn,
         firstId = 100,
         chatCompletions = false,
         readStates,
@@ -542,6 +555,7 @@ export class FixtureTransport implements Transport {
         this.#timeline = timeline;
         this.#terminals = new FixtureTerminals(shell);
         this.#reply = reply;
+        this.#onTurn = onTurn;
         this.#idCounter = firstId;
         this.#chatCompletions = chatCompletions;
         this.#readSyncEnabled = readStates !== undefined;
@@ -6139,12 +6153,17 @@ export class FixtureTransport implements Transport {
 
         this.#appendItem(run, body);
         this.#prepareWorkspace(chat, run);
-        this.#later(400, () => this.#streamReply(run, reply));
-        this.#later(TURN_MS, () => {
+
+        const end = () => {
             if (this.#turns.get(run.id) !== turn || run.status !== 'running') return;
 
             this.#endTurn(chat, run);
-        });
+        };
+
+        if (this.#onTurn?.({ chat, run, message: body, end })) return;
+
+        this.#later(400, () => this.#streamReply(run, reply));
+        this.#later(TURN_MS, end);
     }
 
     /**
