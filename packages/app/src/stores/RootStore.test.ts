@@ -17,6 +17,7 @@ import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { BackendTaskSource } from '../features/backends/taskSource';
 import { CLOUD_IN, CLOUD_OUT, mockBackends, ok, TEAM_BACKEND } from '../features/backends/testing';
+import { composerDraftSync } from '../features/chats/draftSync';
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { BUILD, mockBridge } from '../features/remote/testing';
 import { ProjectState } from './ProjectState';
@@ -303,6 +304,28 @@ describe('RootStore', () => {
 
         expect(root.selectedProject?.status).toBe('failed');
         expect(root.showsProjectScreen).toBe(false);
+    });
+
+    it('tells the draft sync when a snapshot was asked for, so a late one does not clear newer drafts', async () => {
+        // The clock of these tests stands still, so the two readings are the same.
+        const reconcile = vi.spyOn(composerDraftSync, 'reconcileProjectSnapshot');
+        const transport = new FixtureTransport();
+        let asked = -1;
+        const root = new RootStore(
+            overrideTransport(transport, {
+                getProjectSnapshot: async (...args) => {
+                    asked = performance.now();
+                    return { ...(await transport.getProjectSnapshot(...args)), composerDrafts: [] };
+                },
+            }),
+            { storage: memoryStorage() }
+        );
+
+        await root.load();
+        await settle();
+
+        expect(reconcile.mock.lastCall?.[4]).toBe(asked);
+        reconcile.mockRestore();
     });
 
     it("loads the projects with the personal space first, and selects the first project of the person's own, with its snapshot", async () => {

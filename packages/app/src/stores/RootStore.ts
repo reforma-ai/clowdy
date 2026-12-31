@@ -2811,7 +2811,7 @@ export class RootStore {
         };
     }
 
-    #onProjectSnapshot(daemonId: string, snapshot: ProjectSnapshot): void {
+    #onProjectSnapshot(daemonId: string, snapshot: ProjectSnapshot, requestedAt: number | undefined): void {
         if (this.disposed || (this.remoteDevicesPaused && !this.#isLocalDaemon(daemonId))) return;
         const projectId = snapshot.project.id;
         for (const chat of snapshot.chats) {
@@ -2824,7 +2824,13 @@ export class RootStore {
         }
         if (snapshot.composerDrafts !== undefined) {
             const chatIds = new Set(snapshot.chats.map(chat => chat.id));
-            composerDraftSync.reconcileProjectSnapshot(daemonId, projectId, snapshot.composerDrafts, chatIds);
+            composerDraftSync.reconcileProjectSnapshot(
+                daemonId,
+                projectId,
+                snapshot.composerDrafts,
+                chatIds,
+                requestedAt
+            );
         }
         if (snapshot.newChatDrafts !== undefined) {
             this.projectUi(projectId).reconcileRemoteNewChatDrafts(daemonId, projectId, snapshot.newChatDrafts);
@@ -4043,8 +4049,8 @@ export class RootStore {
     #prepareSessionProject(session: DaemonSession, project: Project): ProjectState {
         let state = session.states.get(project.id);
         if (!state) {
-            state = new ProjectState(session.gatedTransport, project, snapshot =>
-                this.#onProjectSnapshot(session.daemonId, snapshot)
+            state = new ProjectState(session.gatedTransport, project, (snapshot, requestedAt) =>
+                this.#onProjectSnapshot(session.daemonId, snapshot, requestedAt)
             );
             this.#syncSessionSource(session, state);
             session.states.set(project.id, state);

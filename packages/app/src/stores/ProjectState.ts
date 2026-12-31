@@ -177,7 +177,7 @@ export class ProjectState implements TaskHost {
     constructor(
         readonly transport: Transport,
         project: Project,
-        private readonly onSnapshot?: (snapshot: ProjectSnapshot) => void
+        private readonly onSnapshot?: (snapshot: ProjectSnapshot, requestedAt: number | undefined) => void
     ) {
         this.id = project.id;
         this.project = project;
@@ -217,6 +217,8 @@ export class ProjectState implements TaskHost {
 
         if (this.status !== 'ready') this.status = 'loading';
 
+        const requestedAt = performance.now();
+
         try {
             const snapshot = await this.transport.getProjectSnapshot(this.id, {
                 omitResults: true,
@@ -224,7 +226,7 @@ export class ProjectState implements TaskHost {
             });
 
             // A newer load took over while this one was in flight.
-            if (loadId === this.#loadId) this.applySnapshot(snapshot);
+            if (loadId === this.#loadId) this.applySnapshot(snapshot, requestedAt);
 
             return true;
         } catch (error) {
@@ -268,7 +270,7 @@ export class ProjectState implements TaskHost {
         else if (!current) this.chats.set(chat.id, chat);
     }
 
-    applySnapshot(snapshot: ProjectSnapshot): void {
+    applySnapshot(snapshot: ProjectSnapshot, requestedAt?: number): void {
         this.project = keepEqual(this.project, snapshot.project);
         this.chats = keepMap(
             this.chats,
@@ -316,7 +318,7 @@ export class ProjectState implements TaskHost {
         this.commentsReload++;
         this.eventsReload++;
         this.chatExtrasReload++;
-        this.onSnapshot?.(snapshot);
+        this.onSnapshot?.(snapshot, requestedAt);
 
         const queued = this.#queue.splice(0);
 

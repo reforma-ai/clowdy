@@ -1,5 +1,10 @@
 import { type ComposerDoc, emptyComposerDoc } from '@clowdy/components/RichInput';
-import { chatIdFromComposerDraftKey, isValidSyncedComposerDoc, syncedComposerDocHasContent } from '@clowdy/protocol';
+import {
+    chatIdFromComposerDraftKey,
+    isValidSyncedComposerDoc,
+    QUESTION_ANSWERED_REASON,
+    syncedComposerDocHasContent,
+} from '@clowdy/protocol';
 
 import { TransportError } from '../../daemon/transport';
 import { existingState, listExistingDraftKeys, updateExisting } from './existingChatJournal';
@@ -38,8 +43,6 @@ interface LocalSyncBridge {
     syncReply?: () => void;
 }
 
-type DeferredRemote = { kind: 'upsert'; draft: SyncedComposerDraft } | { kind: 'delete' };
-
 interface KeySyncState {
     lastRevision: number;
     dirty: boolean;
@@ -47,8 +50,11 @@ interface KeySyncState {
     pendingImmediate: boolean;
     localVersion: number;
     timer?: ReturnType<typeof setTimeout>;
-    deferredRemote?: DeferredRemote;
+    /** A remote draft that came while this device had its own edit or request under way. */
+    deferredRemote?: { draft: SyncedComposerDraft; daemonId?: string };
     knownRemote?: boolean;
+    /** When the daemon last told of this draft, by an answer or an event (`performance.now`). A snapshot asked for earlier is older. */
+    heardAt?: number;
 }
 
 /** Extracts only uploaded ready attachments into protocol `SyncedDraftFile` entries (never `uploading`, `error`, `source`, or `preview`). */
@@ -114,6 +120,11 @@ export function toSyncedComposerDoc(doc: ComposerDoc | undefined): SyncedCompose
     return emptyComposerDoc() as SyncedComposerDoc;
 }
 
+/** What a stored draft would be saved as. */
+function localContent({ doc, files, reply }: ReturnType<typeof existingState>) {
+    return { doc: toSyncedComposerDoc(doc), files: toSyncedDraftFiles(files), reply: toSyncedReplyMessage(reply) };
+}
+
 /** Whether the synced portion of a composer draft has no text/mentions, no ready files, and no reply quote. */
 export function isSyncedComposerDraftEmpty(
     doc: SyncedComposerDoc,
@@ -121,6 +132,15 @@ export function isSyncedComposerDraftEmpty(
     reply: SyncedReplyMessage | undefined
 ): boolean {
     return !syncedComposerDocHasContent(doc) && files.length === 0 && reply === undefined;
+}
+
+/** The same text for the same synced content, whatever order the daemon gives the fields in. */
+function draftContent({ doc, files, reply }: Pick<SyncedComposerDraft, 'doc' | 'files' | 'reply'>): string {
+    return JSON.stringify([
+        doc,
+        files.map(file => [file.key, file.attachment.id]),
+        reply && [reply.role, reply.text, reply.itemId, reply.chatId],
+    ]);
 }
 
 export function mergeRemoteDraftFiles(
@@ -182,6 +202,12 @@ export function flushComposerDraft(key: string): void {
     for (const listener of flushListeners) listener(key);
 }
 
+/** The daemon refuses a draft of a question that has its answer: what is left here is a copy of what was sent, or words nobody can send. */
+const isAnsweredQuestion = (error: unknown): boolean =>
+    error instanceof TransportError &&
+    error.status === 409 &&
+    (error.details as { reason?: unknown } | undefined)?.reason === QUESTION_ANSWERED_REASON;
+
 const localBridge: LocalSyncBridge = {};
 
 export function registerComposerDraftBridge(patch: LocalSyncBridge): void {
@@ -236,6 +262,9 @@ export class ComposerDraftSync {
 
     /** Records a local user edit to an existing-chat or `question:*` draft and schedules or flushes sync. */
     notifyLocalChange(key: string, { immediate = false }: { immediate?: boolean } = {}): void {
+        // First of all, so that an edit made with no daemon to send it to is not taken for a saved one later.
+        const { synced } = existingState(key);
+        if (synced && !synced.edited) updateExisting(key, { synced: { ...synced, edited: true } });
         const chatId = chatIdFromComposerDraftKey(key);
         if (!chatId) return;
         const resolved = this.#resolveAdapterAndTarget(chatId);
@@ -275,8 +304,7 @@ export class ComposerDraftSync {
         if (!state.inFlight && state.deferredRemote) {
             const deferred = state.deferredRemote;
             state.deferredRemote = undefined;
-            if (deferred.kind === 'upsert') this.applyRemoteDraft(deferred.draft);
-            else this.applyRemoteDelete(key);
+            this.#applyDraft(deferred.draft, deferred.daemonId);
         }
     }
 
@@ -298,10 +326,7 @@ export class ComposerDraftSync {
         }
 
         const { adapter, target } = resolved;
-        const local = existingState(key);
-        const doc = toSyncedComposerDoc(local.doc);
-        const files = toSyncedDraftFiles(local.files);
-        const reply = toSyncedReplyMessage(local.reply);
+        const { doc, files, reply } = localContent(existingState(key));
         const empty = isSyncedComposerDraftEmpty(doc, files, reply);
 
         // If the draft is empty and was never known to exist remotely, skip a redundant DELETE.
@@ -314,6 +339,7 @@ export class ComposerDraftSync {
         state.dirty = false;
         state.pendingImmediate = false;
         state.inFlight = true;
+        let answered = false;
 
         try {
             if (empty) {
@@ -323,6 +349,8 @@ export class ComposerDraftSync {
                 await deleteFn.call(target.transport, target.projectId, key);
                 state.lastRevision = 0;
                 state.knownRemote = false;
+                state.heardAt = performance.now();
+                if (state.localVersion === sendVersion) updateExisting(key, { synced: undefined, sending: undefined });
                 this.#remoteKeysByProject.get(`${target.daemonId}\0${target.projectId}`)?.delete(key);
             } else {
                 const upsertFn = target.transport.upsertComposerDraft;
@@ -333,14 +361,31 @@ export class ComposerDraftSync {
                     files,
                     ...(reply !== undefined && { reply }),
                 };
+                updateExisting(key, { sending: { daemonId: target.daemonId, content: draftContent(body) } });
                 const saved = await upsertFn.call(target.transport, target.projectId, key, body);
                 state.lastRevision = Math.max(state.lastRevision, saved.revision);
                 state.knownRemote = true;
+                // The echo of this save can come before its response. Kept, it would bring the draft back after a delete resets the revision.
+                if (state.deferredRemote && state.deferredRemote.draft.revision <= saved.revision) {
+                    state.deferredRemote = undefined;
+                }
+                state.heardAt = performance.now();
+                updateExisting(key, {
+                    synced: {
+                        daemonId: target.daemonId,
+                        revision: saved.revision,
+                        updatedAt: saved.updatedAt,
+                        ...(state.localVersion !== sendVersion && { edited: true }),
+                    },
+                    sending: undefined,
+                });
                 this.#trackRemoteKey(target.daemonId, target.projectId, key);
                 adapter.onLocalDraftSynced?.(saved);
             }
         } catch (error) {
-            if (
+            if (isAnsweredQuestion(error)) {
+                answered = true;
+            } else if (
                 error instanceof TransportError &&
                 error.status === 404 &&
                 !error.message.includes('Chat') &&
@@ -378,15 +423,16 @@ export class ComposerDraftSync {
             return;
         }
 
+        if (answered) {
+            this.#applyDelete(key, target.daemonId, target.projectId, true);
+            return;
+        }
+
         // Apply any newer remote update that arrived while our request was in flight.
         if (state.deferredRemote && !state.dirty) {
             const deferred = state.deferredRemote;
             state.deferredRemote = undefined;
-            if (deferred.kind === 'upsert') {
-                if (deferred.draft.revision > state.lastRevision) this.applyRemoteDraft(deferred.draft);
-            } else if (!state.knownRemote) {
-                this.applyRemoteDelete(key);
-            }
+            this.#applyDraft(deferred.draft, deferred.daemonId);
         }
     }
 
@@ -400,8 +446,20 @@ export class ComposerDraftSync {
         keys.add(key);
     }
 
-    /** Hydrates a remote `SyncedComposerDraft` from a snapshot or `composerDraft.upserted` event safely. */
+    /** Takes in a `composerDraft.upserted` event. */
     applyRemoteDraft(draft: SyncedComposerDraft, daemonId?: string): boolean {
+        this.#stateOf(draft.key).heardAt = performance.now();
+        return this.#applyDraft(draft, daemonId);
+    }
+
+    /** Takes in a `composerDraft.deleted` event. */
+    applyRemoteDelete(key: string, daemonId?: string, projectId?: ProjectId): boolean {
+        this.#stateOf(key).heardAt = performance.now();
+        return this.#applyDelete(key, daemonId, projectId);
+    }
+
+    /** Hydrates a remote `SyncedComposerDraft` from a snapshot or an event safely. */
+    #applyDraft(draft: SyncedComposerDraft, daemonId?: string): boolean {
         const state = this.#stateOf(draft.key);
         if (draft.revision <= state.lastRevision) return false;
 
@@ -411,17 +469,29 @@ export class ComposerDraftSync {
         // Pending unsent local edits (focused or debouncing), in-flight syncs, and local PendingSend recovery
         // must never be clobbered by a remote echo or update.
         if (state.inFlight || state.dirty || existingState(draft.key).pending) {
-            if (
-                !state.deferredRemote ||
-                state.deferredRemote.kind === 'delete' ||
-                draft.revision > state.deferredRemote.draft.revision
-            ) {
-                state.deferredRemote = { kind: 'upsert', draft };
+            if (!state.deferredRemote || draft.revision > state.deferredRemote.draft.revision) {
+                state.deferredRemote = { draft, daemonId };
             }
             return false;
         }
 
         const current = existingState(draft.key);
+
+        // The app closed before it saved the last edit, and the daemon still has the draft that edit was made to: the edit goes on, words or none.
+        const { synced, sending } = current;
+        const editedHere =
+            synced?.edited &&
+            synced.daemonId === daemonId &&
+            synced.revision === draft.revision &&
+            synced.updatedAt === draft.updatedAt;
+        const content = draftContent(draft);
+        const savedHere = sending?.daemonId === daemonId && sending?.content === content;
+        if (editedHere || (savedHere && draftContent(localContent(current)) !== content)) {
+            state.lastRevision = draft.revision;
+            this.notifyLocalChange(draft.key, { immediate: true });
+            return false;
+        }
+
         const nextDoc = toSyncedComposerDoc(draft.doc);
         const nextFiles = mergeRemoteDraftFiles(current.files, draft.files);
         const nextReply = draft.reply ? { ...draft.reply } : undefined;
@@ -431,6 +501,8 @@ export class ComposerDraftSync {
             doc: nextDoc,
             files: nextFiles,
             reply: nextReply,
+            synced: daemonId ? { daemonId, revision: draft.revision, updatedAt: draft.updatedAt } : undefined,
+            sending: undefined,
         });
         localBridge.syncDoc?.(draft.key, nextDoc);
         localBridge.syncFiles?.(draft.key, nextFiles);
@@ -438,13 +510,14 @@ export class ComposerDraftSync {
         return true;
     }
 
-    /** Applies a remote `composerDraft.deleted` event without clobbering active unsent edits or recovery state. */
-    applyRemoteDelete(key: string, daemonId?: string, projectId?: ProjectId): boolean {
+    /** Clears a draft the daemon no longer has without clobbering unsaved edits or recovery state. `discard`: its question is answered, so edits go too. */
+    #applyDelete(key: string, daemonId?: string, projectId?: ProjectId, discard = false): boolean {
         if (daemonId && projectId) {
             this.#remoteKeysByProject.get(`${daemonId}\0${projectId}`)?.delete(key);
         }
         const state = this.#stateOf(key);
         state.knownRemote = false;
+        state.deferredRemote = undefined;
 
         if (state.inFlight || state.dirty || existingState(key).pending) {
             state.lastRevision = 0;
@@ -453,18 +526,22 @@ export class ComposerDraftSync {
 
         state.lastRevision = 0;
         const current = existingState(key);
+        const local = localContent(current);
+        // Words the app closed on before saving them were never in the draft that is gone.
+        if (!discard && current.synced?.edited && !isSyncedComposerDraftEmpty(local.doc, local.files, local.reply)) {
+            this.notifyLocalChange(key, { immediate: true });
+            return false;
+        }
         const uploading = current.files.filter(file => file.status === 'uploading');
         const empty = emptyComposerDoc();
         // The echo of this device's own delete finds the box empty, and the person may be writing the message anew; words taken away here went elsewhere.
-        const takenAway = !isSyncedComposerDraftEmpty(
-            toSyncedComposerDoc(current.doc),
-            toSyncedDraftFiles(current.files),
-            toSyncedReplyMessage(current.reply)
-        );
+        const takenAway = !isSyncedComposerDraftEmpty(local.doc, local.files, local.reply);
         updateExisting(key, {
             doc: empty,
             files: uploading,
             reply: undefined,
+            synced: undefined,
+            sending: undefined,
             ...(takenAway && { queuePlace: undefined }),
         });
         localBridge.syncDoc?.(key, empty);
@@ -475,45 +552,58 @@ export class ComposerDraftSync {
 
     /**
      * Hydrates `ProjectSnapshot.composerDrafts`, removes previously-synced drafts that vanished between snapshots,
-     * and performs one-time migration of non-empty local drafts that the daemon does not yet hold.
+     * and performs one-time migration of non-empty local drafts that the daemon does not yet hold. `requestedAt` (`performance.now`) is when the
+     * snapshot was asked for: it says nothing of a draft the daemon told of since.
      */
     reconcileProjectSnapshot(
         daemonId: string,
         projectId: ProjectId,
         remoteDrafts: readonly SyncedComposerDraft[],
-        chatIds: ReadonlySet<ChatId>
+        chatIds: ReadonlySet<ChatId>,
+        requestedAt = Infinity
     ): void {
         const projectKey = `${daemonId}\0${projectId}`;
         const previousRemote = this.#remoteKeysByProject.get(projectKey);
         const remoteByKey = new Map<string, SyncedComposerDraft>();
 
+        const newerHere = (key: string) => (this.#keys.get(key)?.heardAt ?? -1) > requestedAt;
+        const remoteKeys = new Set([...(previousRemote ?? [])].filter(newerHere));
+
         for (const draft of remoteDrafts) {
             remoteByKey.set(draft.key, draft);
-            this.applyRemoteDraft(draft, daemonId);
+            if (newerHere(draft.key)) continue;
+            remoteKeys.add(draft.key);
+            this.#applyDraft(draft, daemonId);
         }
 
         // Keys that existed remotely on an earlier snapshot and are now gone were deleted elsewhere.
         if (previousRemote) {
             for (const key of [...previousRemote]) {
-                if (!remoteByKey.has(key)) {
-                    this.applyRemoteDelete(key, daemonId, projectId);
+                if (!remoteByKey.has(key) && !newerHere(key)) {
+                    this.#applyDelete(key, daemonId, projectId);
                 }
             }
         }
-        this.#remoteKeysByProject.set(projectKey, new Set(remoteByKey.keys()));
+        this.#remoteKeysByProject.set(projectKey, remoteKeys);
 
         // One-time migration of non-empty local drafts belonging to loaded chats in this project.
         if (!this.#migratedProjects.has(projectKey)) {
             this.#migratedProjects.add(projectKey);
             for (const draftKey of listExistingDraftKeys()) {
-                if (remoteByKey.has(draftKey)) continue;
+                if (remoteByKey.has(draftKey) || newerHere(draftKey)) continue;
                 const chatId = chatIdFromComposerDraftKey(draftKey);
                 if (!chatId || !chatIds.has(chatId)) continue;
+                // A chat two daemons know keeps its drafts on one of them, and only that one can say a draft is gone.
+                const target = this.#resolveAdapterAndTarget(chatId)?.target;
+                if (target && target.daemonId !== daemonId) continue;
                 const local = existingState(draftKey);
-                const doc = toSyncedComposerDoc(local.doc);
-                const files = toSyncedDraftFiles(local.files);
-                const reply = toSyncedReplyMessage(local.reply);
+                const { doc, files, reply } = localContent(local);
                 if (isSyncedComposerDraftEmpty(doc, files, reply)) continue;
+                // The daemon had this draft and it is gone: it was sent or cleared while this device was away.
+                if (local.synced?.daemonId === daemonId && !local.synced.edited) {
+                    this.#applyDelete(draftKey, daemonId, projectId);
+                    continue;
+                }
                 this.notifyLocalChange(draftKey, { immediate: true });
             }
         }
