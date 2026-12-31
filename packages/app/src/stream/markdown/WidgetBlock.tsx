@@ -1,5 +1,6 @@
 import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { remPixels } from '@clowdy/lib/css-units';
+import { OPENDIL_RUNTIME_DIRECTORY } from '@clowdy/protocol/previewFrame';
 import { DilRenderer } from '@snackbit/opendil';
 import { useEffect, useState } from 'react';
 
@@ -59,6 +60,9 @@ const themeTokens: Record<`--${string}`, `--${string}`> = {
     '--chart-8': '--color-danger-600',
 };
 
+/** Where the build puts the widget runtime: beside the page, also for a build that is not served from the root of its host. */
+const RUNTIME_BASE_URL = `${import.meta.env.BASE_URL}${OPENDIL_RUNTIME_DIRECTORY}/`;
+
 /** The tokens that the frame's stylesheet uses. */
 const styleTokens = new Set([...frameStyles.matchAll(/var\((--[\w-]+)/g)].map(([, name]) => name));
 
@@ -117,6 +121,7 @@ export default function WidgetBlock({ source, streaming, fallback }: WidgetBlock
     return (
         <DilRenderer
             mode="isolated"
+            runtimeBaseUrl={RUNTIME_BASE_URL}
             text={source}
             isStreaming={streaming}
             showStatus={false}

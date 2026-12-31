@@ -86,7 +86,7 @@ import { FIXTURE_GEN_PREFIX, FIXTURE_SHOT_PREFIX, fixtureScreenshot } from './fi
 import { FixtureServers, type FixtureServersOptions } from './fixtureServers';
 import { FixtureSshKey } from './fixtureSshKey';
 import { FixtureTasks } from './fixtureTasks';
-import { FixtureTerminals } from './fixtureTerminals';
+import { type FixtureShellScript, FixtureTerminals } from './fixtureTerminals';
 import {
     type CommandInput,
     type FeedStatus,
@@ -279,6 +279,10 @@ export interface FixtureTransportOptions {
     sshKey?: FixtureSshKeyScript;
     /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
     servers?: FixtureServersOptions;
+    /** What the terminals print: an echo that runs nothing unless a script says otherwise. */
+    shell?: FixtureShellScript;
+    /** What the agent says to a message: `REPLY` unless a script says otherwise. */
+    reply?: string;
     /** Advertises durable chat completion generations on `ActivitySnapshot`. */
     chatCompletions?: boolean;
     /** Enables synced per-actor read states in `ActivitySnapshot` and seeds initial per-project read states. */
@@ -477,7 +481,7 @@ export class FixtureTransport implements Transport {
     /** The daemon's rules for tasks, their archive and their comments. */
     readonly #tasks: FixtureTasks;
     /** The shells, which run nothing: see `fixtureTerminals.ts`. */
-    readonly #terminals = new FixtureTerminals();
+    readonly #terminals: FixtureTerminals;
     /** The preview servers of the fixture project, whose terminals are among the shells: see `fixtureServers.ts`. */
     readonly #servers: FixtureServers;
     /** What the commits made here took out of each place's uncommitted files. */
@@ -502,6 +506,7 @@ export class FixtureTransport implements Transport {
     #ciRuns: ChatCiRun[] = fixtureCiRuns(Date.now());
     /** The CI of the pull requests that a row has shown, by address. */
     readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
+    readonly #reply: string;
     readonly #chatCompletions: boolean;
     readonly #readSyncEnabled: boolean;
     readonly #readStates = new Map<ProjectId, ChatReadState>();
@@ -521,6 +526,8 @@ export class FixtureTransport implements Transport {
         gitLab,
         sshKey,
         servers,
+        shell,
+        reply = REPLY,
         chatCompletions = false,
         readStates,
         draftSync,
@@ -530,6 +537,8 @@ export class FixtureTransport implements Transport {
     }: FixtureTransportOptions = {}) {
         this.#data = data;
         this.#timeline = timeline;
+        this.#terminals = new FixtureTerminals(shell);
+        this.#reply = reply;
         this.#chatCompletions = chatCompletions;
         this.#readSyncEnabled = readStates !== undefined;
         this.#draftSyncEnabled = Boolean(draftSync || composerDrafts !== undefined || newChatDrafts !== undefined);
@@ -6111,7 +6120,7 @@ export class FixtureTransport implements Transport {
     }
 
     /** A turn of a chat's orchestrator: the message that starts it, a canned reply, and the end of the turn, after which the queue gives the next one. */
-    #startTurn(chat: Chat, run: Run, body: StreamItemBody, reply = REPLY): void {
+    #startTurn(chat: Chat, run: Run, body: StreamItemBody, reply = this.#reply): void {
         const turn = (this.#turns.get(run.id) ?? 0) + 1;
 
         this.#turns.set(run.id, turn);
@@ -6287,7 +6296,8 @@ export class FixtureTransport implements Transport {
             if (!agent?.canCompact && chat.queue?.length) {
                 this.#settleQueue(chat);
             }
-        } else this.#startTurn(chat, run, userBody(item), item.from?.kind === 'threadNotice' ? NOTICE_REPLY : REPLY);
+        } else
+            this.#startTurn(chat, run, userBody(item), item.from?.kind === 'threadNotice' ? NOTICE_REPLY : this.#reply);
     }
 
     /** The agent took a steer: it leaves the queue, and its bubble goes where the agent got it. */
