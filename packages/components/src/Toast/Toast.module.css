@@ -147,6 +147,11 @@
         min-width: 0;
     }
 
+    /* When column 2 holds an action (or the close button in the two-action layout), keep the same breathing room after the text as after the leading tile. */
+    .toast:has(.actions) .body {
+        margin-inline-end: calc(var(--toast-gap) - var(--spacing-xs));
+    }
+
     /* The tile uses the toast's text color unless its type supplies a status color. */
     .mark {
         display: flex;
