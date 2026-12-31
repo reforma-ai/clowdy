@@ -1,0 +1,568 @@
+import { existsSync, statSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { delimiter, join, win32 } from 'node:path';
+
+import { conflict, errorMessage, invalid } from '../errors';
+import { inheritedEnv } from '../process/env';
+import { runProgram } from '../process/run';
+import { outputLog, outputTail, SECRET_NAMES } from '../providers/updater';
+import { type FetchLike, installArchiveTool } from './archive';
+import {
+    MANAGED_TOOL_BY_ID,
+    MANAGED_TOOLS,
+    type ManagedToolId,
+    parseToolVersion,
+    SOURCE_CONTROL_PROGRAMS,
+    type ToolCatalogEntry,
+} from './catalog';
+import { readIgnoredTools, writeIgnoredTool } from './ignored';
+import { detectMachine, type LibcInfo, type ToolMachine } from './machine';
+import { ensureShellProfilePath, withToolPaths } from './paths';
+import { type ToolInstallPlan, toolInstallPlan } from './plans';
+
+import type { Database } from 'bun:sqlite';
+import type {
+    AgentMaintenance,
+    DeviceTool,
+    DeviceToolId,
+    DeviceTools,
+    GitHubSetup,
+    GitLabSetup,
+    TerminalInfo,
+} from '@clowdy/protocol';
+import type { RunResult } from '../process/run';
+import type { OperationRunner } from '../providers/maintenance';
+
+type Env = Record<string, string | undefined>;
+
+const KEEP_DONE_MS = 10 * 60_000;
+const INSTALL_TIMEOUT_MS = 20 * 60_000;
+const PROBE_TIMEOUT_MS = 10_000;
+const PROGRESS_EVERY_MS = 1000;
+
+interface Job {
+    state: AgentMaintenance['state'];
+    message?: string;
+    terminal?: TerminalInfo;
+    output: string;
+    announcedAt: number;
+    doneAt?: number;
+}
+
+export interface ToolsServiceOptions {
+    db: Database;
+    /** Delegated source control services so `git`, `gh` and `glab` share one install job everywhere. */
+    github: {
+        read(): Promise<GitHubSetup>;
+        install(tool: 'git' | 'gh'): Promise<void>;
+    };
+    gitlab: {
+        read(): Promise<GitLabSetup>;
+        install(): Promise<void>;
+    };
+    operationRunner?: OperationRunner;
+    announce: () => void;
+    /** Called after an install finishes so agent discovery refreshes its cached PATH. */
+    onInstalled?: () => void;
+    /** Returns the user's own search PATH (login shell + daemon + user tool dirs, excluding private Node). */
+    searchPath?: () => Promise<string>;
+    /** Reads the user's login shell PATH to decide whether a shell profile PATH block is needed. */
+    loginPath?: () => Promise<string | undefined>;
+    env?: () => Env;
+    platform?: NodeJS.Platform;
+    arch?: string;
+    home?: string;
+    root?: boolean;
+    libcInfo?: LibcInfo;
+    fetcher?: FetchLike;
+    now?: () => number;
+}
+
+function isFile(path: string): boolean {
+    try {
+        return existsSync(path) && statSync(path).isFile();
+    } catch {
+        return false;
+    }
+}
+
+function windowsCandidates(dir: string, name: string): string[] {
+    if (/\.(exe|cmd|bat|com)$/i.test(name)) return [win32.join(dir, name)];
+    return [
+        win32.join(dir, `${name}.exe`),
+        win32.join(dir, `${name}.cmd`),
+        win32.join(dir, `${name}.bat`),
+        win32.join(dir, name),
+    ];
+}
+
+/** Lists every executable matching `name` across `searchPath`, in PATH order without duplicates. */
+function findAllOnPath(name: string, searchPath: string, platform: NodeJS.Platform): string[] {
+    const sepChar = platform === 'win32' ? win32.delimiter : delimiter;
+    const found: string[] = [];
+    const seen = new Set<string>();
+
+    const primary = Bun.which(name, { PATH: searchPath });
+    if (primary) {
+        seen.add(primary);
+        found.push(primary);
+    }
+
+    for (const dir of searchPath.split(sepChar).filter(Boolean)) {
+        const candidates = platform === 'win32' ? windowsCandidates(dir, name) : [join(dir, name)];
+        for (const candidate of candidates) {
+            if (seen.has(candidate) || !isFile(candidate)) continue;
+            seen.add(candidate);
+            found.push(candidate);
+        }
+    }
+
+    return found;
+}
+
+/**
+ * Discovers developer tools on the machine the daemon runs on, persists per-device ignored choices,
+ * installs missing tools for the user's account, and refreshes daemon search paths without a restart.
+ */
+export class ToolsService {
+    readonly #db: Database;
+    readonly #github: ToolsServiceOptions['github'];
+    readonly #gitlab: ToolsServiceOptions['gitlab'];
+    readonly #operationRunner: OperationRunner | undefined;
+    readonly #announce: () => void;
+    readonly #onInstalled: () => void;
+    readonly #searchPath: (() => Promise<string>) | undefined;
+    readonly #loginPath: (() => Promise<string | undefined>) | undefined;
+    readonly #env: () => Env;
+    readonly #platform: NodeJS.Platform;
+    readonly #arch: string;
+    readonly #home: string | undefined;
+    readonly #root: boolean;
+    readonly #libcInfo: LibcInfo | undefined;
+    readonly #fetcher: FetchLike;
+    readonly #now: () => number;
+    readonly #jobs = new Map<ManagedToolId, Job>();
+    readonly #stopper = new AbortController();
+
+    constructor(options: ToolsServiceOptions) {
+        this.#db = options.db;
+        this.#github = options.github;
+        this.#gitlab = options.gitlab;
+        this.#operationRunner = options.operationRunner;
+        this.#announce = options.announce;
+        this.#onInstalled = options.onInstalled ?? (() => {});
+        this.#searchPath = options.searchPath;
+        this.#loginPath = options.loginPath;
+        this.#env = options.env ?? (() => process.env);
+        this.#platform = options.platform ?? process.platform;
+        this.#arch = options.arch ?? process.arch;
+        this.#home = options.home;
+        this.#root = options.root ?? (typeof process.getuid === 'function' && process.getuid() === 0);
+        this.#libcInfo = options.libcInfo;
+        this.#fetcher = options.fetcher ?? ((input, init) => fetch(input, init));
+        this.#now = options.now ?? Date.now;
+    }
+
+    stop(): void {
+        this.#stopper.abort();
+    }
+
+    /** `GET /v1/tools`: full catalog in canonical order, with installed status, versions, install plans and ignored flags. */
+    async read(): Promise<DeviceTools> {
+        const ignored = readIgnoredTools(this.#db);
+        const searchPath = await this.#effectivePath();
+        const machine = this.#machine(searchPath);
+        const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(searchPath) : true;
+
+        const [managed, github, gitlab] = await Promise.all([
+            Promise.all(
+                MANAGED_TOOLS.map(entry => this.#probeManaged(entry, machine, searchPath, cltInstalled, ignored))
+            ),
+            this.#github.read(),
+            this.#gitlab.read(),
+        ]);
+
+        const sourceControl: DeviceTool[] = [
+            this.#fromSourceControl('git', github.git, ignored),
+            this.#fromSourceControl('gh', github.gh, ignored),
+            this.#fromSourceControl('glab', gitlab.glab, ignored),
+        ];
+
+        return { tools: [...managed, ...sourceControl] };
+    }
+
+    /** `POST /v1/tools/install`: starts installing `tool` for the user's account and answers at once. */
+    async install(tool: DeviceToolId): Promise<void> {
+        if (tool === 'git' || tool === 'gh') {
+            await this.#github.install(tool);
+            return;
+        }
+        if (tool === 'glab') {
+            await this.#gitlab.install();
+            return;
+        }
+
+        const entry = MANAGED_TOOL_BY_ID.get(tool);
+        if (!entry) throw invalid(`Unknown tool: ${tool}`);
+
+        const previous = this.#jobs.get(tool);
+        if (previous?.state === 'running') throw conflict(`${entry.name} is being installed already`);
+
+        const searchPath = await this.#effectivePath();
+        const machine = this.#machine(searchPath);
+        const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(searchPath) : true;
+        const currentState = await this.#probeManaged(entry, machine, searchPath, cltInstalled, new Set());
+        if (currentState.installed) throw invalid(`${entry.name} is installed already`);
+
+        const plan = this.#runnablePlan(tool, machine);
+        if (!plan) throw invalid(`Clowdy has no installer for ${entry.name} on this machine`);
+
+        const currentJob = this.#jobs.get(tool);
+        if (currentJob && currentJob !== previous) throw conflict(`${entry.name} installation status has changed`);
+
+        if (
+            (tool === 'python' && this.#jobs.get('uv')?.state === 'running') ||
+            (tool === 'uv' && this.#jobs.get('python')?.state === 'running')
+        ) {
+            throw conflict('A Python or uv installation is already running');
+        }
+
+        const job: Job = { state: 'running', output: '', announcedAt: 0 };
+        this.#jobs.set(tool, job);
+        this.#announce();
+        void this.#runJob(entry, plan, job).catch(error => this.#fail(tool, job, errorMessage(error)));
+    }
+
+    /** `POST /v1/tools/ignore`: stores whether `tool` is ignored on this device and announces `tools.changed`. */
+    setIgnored(tool: DeviceToolId, ignored: boolean): void {
+        writeIgnoredTool(this.#db, tool, ignored);
+        this.#announce();
+    }
+
+    #homeDir(): string {
+        const env = this.#env();
+        return this.#home ?? (this.#platform === 'win32' ? env.USERPROFILE : env.HOME) ?? homedir();
+    }
+
+    async #effectivePath(): Promise<string> {
+        const baseEnv = inheritedEnv(this.#env());
+        const basePath = this.#searchPath ? await this.#searchPath() : baseEnv.PATH;
+        const withTools = withToolPaths(
+            { ...baseEnv, ...(basePath !== undefined && { PATH: basePath }) },
+            { platform: this.#platform, home: this.#homeDir() }
+        );
+        return withTools.PATH ?? '';
+    }
+
+    #machine(searchPath: string): ToolMachine {
+        return detectMachine({
+            platform: this.#platform,
+            arch: this.#arch,
+            home: this.#homeDir(),
+            root: this.#root,
+            path: searchPath,
+            libcInfo: this.#libcInfo,
+        });
+    }
+
+    #runnablePlan(tool: ManagedToolId, machine: ToolMachine): ToolInstallPlan | undefined {
+        const plan = toolInstallPlan(tool, machine);
+        if (!plan) return undefined;
+        if (plan.kind !== 'archive' && !this.#operationRunner) return undefined;
+        return plan;
+    }
+
+    #exec(
+        program: string,
+        args: readonly string[],
+        searchPath: string,
+        timeoutMs = PROBE_TIMEOUT_MS
+    ): Promise<RunResult> {
+        const env = withToolPaths(
+            { ...inheritedEnv(this.#env()), PATH: searchPath },
+            { platform: this.#platform, home: this.#homeDir() }
+        );
+        return runProgram(program, [...args], {
+            env,
+            cwd: tmpdir(),
+            timeoutMs,
+            signal: this.#stopper.signal,
+        });
+    }
+
+    /** Checks `xcode-select -p` on macOS so probing `/usr/bin/python3` never opens an Xcode install dialog. */
+    async #macosCltInstalled(searchPath: string): Promise<boolean> {
+        const xcode = Bun.which('xcode-select', { PATH: searchPath }) ?? '/usr/bin/xcode-select';
+        if (!isFile(xcode)) return false;
+        return (await this.#exec(xcode, ['-p'], searchPath)).code === 0;
+    }
+
+    async #probeProgram(
+        entry: ToolCatalogEntry,
+        searchPath: string,
+        cltInstalled: boolean
+    ): Promise<{ installed: boolean; version?: string }> {
+        const primaryName = entry.programs[0]!;
+        const candidates = findAllOnPath(primaryName, searchPath, this.#platform);
+
+        let workingPath: string | undefined;
+        let version: string | undefined;
+
+        for (const candidate of candidates) {
+            if (this.#platform === 'darwin' && candidate === '/usr/bin/python3' && !cltInstalled) continue;
+
+            const run = await this.#exec(candidate, entry.versionArgs, searchPath);
+            if (run.code !== 0) continue;
+
+            workingPath = candidate;
+            version = parseToolVersion(run.stdout || run.stderr);
+            break;
+        }
+
+        if (!workingPath) return { installed: false };
+
+        if (entry.requiredPrograms && entry.requiredPrograms.length > 1) {
+            for (const req of entry.requiredPrograms) {
+                if (req === primaryName) continue;
+                if (!Bun.which(req, { PATH: searchPath })) return { installed: false };
+            }
+        }
+
+        return { installed: true, ...(version && { version }) };
+    }
+
+    async #probeManaged(
+        entry: ToolCatalogEntry,
+        machine: ToolMachine,
+        searchPath: string,
+        cltInstalled: boolean,
+        ignored: ReadonlySet<DeviceToolId>
+    ): Promise<DeviceTool> {
+        const probed = await this.#probeProgram(entry, searchPath, cltInstalled);
+        const plan = probed.installed ? undefined : this.#runnablePlan(entry.id, machine);
+
+        const base: DeviceTool = {
+            id: entry.id,
+            name: entry.name,
+            programs: [...entry.programs],
+            ...(entry.required && { required: true }),
+            installed: probed.installed,
+            ...(probed.version && { version: probed.version }),
+            ...(ignored.has(entry.id) && { ignored: true }),
+            ...(plan && { canInstall: true, installCommand: plan.command }),
+            installGuide: entry.installGuide,
+            ...(plan?.note && { note: plan.note }),
+        };
+
+        return this.#decorate(base, entry.id);
+    }
+
+    #fromSourceControl(
+        id: 'git' | 'gh' | 'glab',
+        tool: GitHubSetup['git'] | GitHubSetup['gh'] | GitLabSetup['glab'],
+        ignored: ReadonlySet<DeviceToolId>
+    ): DeviceTool {
+        return {
+            id,
+            name: tool.name,
+            programs: [...SOURCE_CONTROL_PROGRAMS[id]],
+            installed: tool.installed,
+            ...(tool.version && { version: tool.version }),
+            ...(ignored.has(id) && { ignored: true }),
+            ...(tool.canInstall && { canInstall: true, installCommand: tool.installCommand }),
+            installGuide: tool.installGuide,
+            ...(tool.maintenance && { maintenance: tool.maintenance }),
+        };
+    }
+
+    #decorate(tool: DeviceTool, id: ManagedToolId): DeviceTool {
+        const job = this.#jobs.get(id);
+        if (!job) return tool;
+
+        if (job.state === 'done' && job.doneAt !== undefined && this.#now() - job.doneAt > KEEP_DONE_MS) {
+            this.#jobs.delete(id);
+            return tool;
+        }
+        if (job.state === 'failed' && tool.installed) {
+            this.#jobs.delete(id);
+            return tool;
+        }
+
+        const maintenance = {
+            state: job.state,
+            action: 'install',
+            ...(job.message !== undefined && { message: job.message }),
+            ...(job.terminal && { terminal: job.terminal }),
+            ...(job.output && { log: outputLog(job.output) }),
+        } as AgentMaintenance;
+
+        return { ...tool, maintenance };
+    }
+
+    #appendOutput(job: Job, text: string, forceMessage?: string): void {
+        if (this.#stopper.signal.aborted) return;
+
+        job.output = `${job.output}${text}`.slice(-8192);
+        const message = forceMessage ?? outputTail(job.output);
+        if (job.state !== 'running' || !message) return;
+
+        if (!forceMessage && this.#now() - job.announcedAt < PROGRESS_EVERY_MS) return;
+
+        job.announcedAt = this.#now();
+        job.message = message;
+        this.#announce();
+    }
+
+    #fail(tool: ManagedToolId, job: Job, message: string): void {
+        if (this.#stopper.signal.aborted || this.#jobs.get(tool) !== job) return;
+        job.state = 'failed';
+        job.message = message;
+        this.#announce();
+    }
+
+    async #runTerminalCommand(
+        job: Job,
+        command: { program: string; args: string[]; extraEnv?: Record<string, string> },
+        searchPath: string
+    ): Promise<void> {
+        this.#stopper.signal.throwIfAborted();
+        const signal = AbortSignal.any([this.#stopper.signal, AbortSignal.timeout(INSTALL_TIMEOUT_MS)]);
+        const baseEnv = withToolPaths(
+            {
+                ...inheritedEnv(this.#env()),
+                ...(this.#home && this.#platform !== 'win32' && { HOME: this.#home }),
+                PATH: searchPath,
+            },
+            { platform: this.#platform, home: this.#homeDir() }
+        );
+        const env = Object.fromEntries(
+            Object.entries({ ...baseEnv, ...command.extraEnv }).filter(([name]) => !SECRET_NAMES.test(name))
+        );
+
+        let code: number;
+        try {
+            code = await this.#operationRunner!(
+                {
+                    program: command.program,
+                    args: command.args,
+                    cwd: tmpdir(),
+                    env,
+                    onOutput: text => this.#appendOutput(job, text),
+                },
+                signal,
+                terminal => {
+                    job.terminal = terminal;
+                    this.#announce();
+                }
+            );
+        } catch (error) {
+            const interrupted = error instanceof Error && error.message === 'The operation was interrupted';
+            const tooLong = interrupted && signal.aborted && !this.#stopper.signal.aborted;
+            throw new Error(
+                tooLong
+                    ? 'The installation took too long'
+                    : interrupted
+                      ? 'The installation was interrupted'
+                      : errorMessage(error)
+            );
+        }
+
+        if (code !== 0) {
+            throw new Error(outputTail(job.output) || `The installer ended with exit code ${code}`);
+        }
+    }
+
+    async #updateShellProfile(profileDirs: readonly string[] | undefined): Promise<void> {
+        if (!profileDirs || profileDirs.length === 0 || this.#platform === 'win32') return;
+        const env = this.#env();
+        const existingShellPath = this.#loginPath ? await this.#loginPath().catch(() => undefined) : env.PATH;
+        try {
+            ensureShellProfilePath({
+                home: this.#homeDir(),
+                platform: this.#platform,
+                shell: env.SHELL,
+                neededDirs: profileDirs,
+                existingShellPath,
+            });
+        } catch {
+            // A read-only home profile should not fail an otherwise completed installation.
+        }
+    }
+
+    async #runJob(entry: ToolCatalogEntry, plan: ToolInstallPlan, job: Job): Promise<void> {
+        const searchPath = await this.#effectivePath();
+        const machine = this.#machine(searchPath);
+
+        if (plan.kind === 'archive') {
+            const signal = AbortSignal.any([this.#stopper.signal, AbortSignal.timeout(INSTALL_TIMEOUT_MS)]);
+            await installArchiveTool({
+                tool: plan.tool,
+                machine,
+                fetcher: this.#fetcher,
+                signal,
+                path: searchPath,
+                onProgress: message => this.#appendOutput(job, `${message}\n`, message),
+            });
+            await this.#updateShellProfile(plan.profileDirs);
+        } else if (plan.kind === 'uv-python') {
+            let currentPath = searchPath;
+            let uvBin = Bun.which('uv', { PATH: currentPath });
+
+            if (!uvBin) {
+                const uvPlan = this.#runnablePlan('uv', machine);
+                if (!uvPlan || (uvPlan.kind !== 'script' && uvPlan.kind !== 'command')) {
+                    throw new Error('Clowdy cannot install uv on this machine to set up Python');
+                }
+                this.#appendOutput(job, 'Installing uv\n', 'Installing uv');
+                await this.#runTerminalCommand(
+                    job,
+                    {
+                        program: uvPlan.program,
+                        args: uvPlan.args,
+                        ...(uvPlan.kind === 'script' && uvPlan.extraEnv && { extraEnv: uvPlan.extraEnv }),
+                    },
+                    currentPath
+                );
+                await this.#updateShellProfile(uvPlan.profileDirs);
+                this.#onInstalled();
+                currentPath = await this.#effectivePath();
+                uvBin = Bun.which('uv', { PATH: currentPath });
+                if (!uvBin) throw new Error('The uv installer finished, but uv was not found');
+            }
+
+            this.#appendOutput(job, 'Installing Python\n', 'Installing Python');
+            await this.#runTerminalCommand(
+                job,
+                { program: uvBin, args: ['python', 'install', '--default'] },
+                currentPath
+            );
+            await this.#updateShellProfile(plan.profileDirs);
+        } else {
+            await this.#runTerminalCommand(
+                job,
+                {
+                    program: plan.program,
+                    args: plan.args,
+                    ...(plan.kind === 'script' && plan.extraEnv && { extraEnv: plan.extraEnv }),
+                },
+                searchPath
+            );
+            await this.#updateShellProfile(plan.profileDirs);
+        }
+
+        this.#stopper.signal.throwIfAborted();
+        this.#onInstalled();
+
+        const afterPath = await this.#effectivePath();
+        const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(afterPath) : true;
+        const after = await this.#probeProgram(entry, afterPath, cltInstalled);
+        if (!after.installed) {
+            throw new Error(`The installer finished, but ${entry.name} was not found`);
+        }
+
+        job.state = 'done';
+        job.message = after.version ? `Installed ${after.version}` : 'Installed';
+        job.doneAt = this.#now();
+        this.#announce();
+    }
+}

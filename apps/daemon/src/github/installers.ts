@@ -53,9 +53,10 @@ const BREW: Record<ToolId, string> = { gh: 'gh', git: 'git', glab: 'glab' };
 
 /**
  * How `tool` is installed on this machine, with what the machine has: Homebrew on macOS (and the command line tools of the system for `git` where there is no Homebrew), winget on
- * Windows, the distribution's package manager on Linux. Nothing where there is none, which is a person's job with the tool's guide: no script from the internet is run, and no
- * package source is added. A package manager that the distribution's repositories do not serve the package from (an old release without `gh`) fails in the terminal the person
- * watches, with its own words.
+ * Windows, the distribution's package manager on Linux. Nothing where there is none, which is a person's job with the tool's guide: no script from the internet is run for Git,
+ * `gh` or `glab`, and no package source is added. The device tools catalog (`apps/daemon/src/tools/`) is the sole exception: it runs only the fixed official HTTPS addresses in its
+ * own table after an install request, in a terminal the user watches. A package manager that the distribution's repositories do not serve the package from (an old release without
+ * `gh`) fails in the terminal the person watches, with its own words.
  */
 export function installPlan(tool: ToolId, machine: Machine): InstallPlan | undefined {
     const { platform, root, which } = machine;
