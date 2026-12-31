@@ -2452,6 +2452,32 @@ describe('the setup of a new worktree', () => {
     );
 
     test.skipIf(!posix)(
+        'names the command that was not found instead of the exit code, and keeps the code when the shell named none',
+        async () => {
+            const { make, send, configure } = await setup();
+            const chat = await make({ mode: 'new' });
+
+            configure({ setup: { command: 'clowdy-no-such-tool install' } });
+            expect((await send(chat, 'Tool', 'failed')).error).toBe(
+                'The setup command failed: clowdy-no-such-tool is not installed or not on the PATH'
+            );
+
+            configure({ setup: { command: "echo 'zsh:1: command not found: pnpm'; exit 127" } });
+            expect((await send(chat, 'Zsh', 'failed')).error).toBe(
+                'The setup command failed: pnpm is not installed or not on the PATH'
+            );
+
+            configure({ setup: { command: './no-such-script.sh' } });
+            expect((await send(chat, 'Script', 'failed')).error).toBe(
+                'The setup command failed: ./no-such-script.sh was not found'
+            );
+
+            configure({ setup: { command: 'exit 127' } });
+            expect((await send(chat, 'Silent', 'failed')).error).toBe('The setup command failed with exit code 127');
+        }
+    );
+
+    test.skipIf(!posix)(
         'runs .clowdy/config.json when folder settings have no setup, prefers the worktree copy over main checkout, and falls back when absent',
         async () => {
             const { repo, root, make, send, chatOf } = await setup();
