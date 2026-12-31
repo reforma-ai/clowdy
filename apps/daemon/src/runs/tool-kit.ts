@@ -35,10 +35,10 @@ export interface ToolDeps {
     gitRemote?: Pick<GitRemote, 'push'>;
     /** The network commands of the agent's git where the repository uses the GitHub App. */
     agentGit?: Pick<AgentGit, 'carry'>;
-    /** Opens the pull request the agent wrote, where the repository uses the GitHub App. */
-    pullRequests?: Pick<CreatePullRequests, 'open' | 'usesApp'>;
+    /** Pull request and workflow operations through the Clowdy GitHub App. */
+    pullRequests?: Pick<CreatePullRequests, 'open' | 'list' | 'merge' | 'dispatchWorkflow' | 'usesApp'>;
     /** Merges the pull request the agent was told is ready, through Clowdy's GitHub access. */
-    prTriage?: Pick<PrTriageService, 'mergeReady'>;
+    prTriage?: Pick<PrTriageService, 'mergeReady' | 'isMergeWhenReadyEnabled'>;
     ciRuns?: Pick<CiRuns, 'follow' | 'unfollow'>;
     mcp?: McpService;
     store: Store;

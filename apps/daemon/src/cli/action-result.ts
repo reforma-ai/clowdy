@@ -54,8 +54,23 @@ export function actionResultText(tool: string, result: unknown): string | undefi
             return '';
         case 'git_pr_create':
             return typeof value.url === 'string' ? value.url : undefined;
+        case 'git_pr_list': {
+            if (!Array.isArray(value.pullRequests)) return undefined;
+            if (value.pullRequests.length === 0) return 'No pull requests found';
+            return value.pullRequests
+                .map(entry => {
+                    const pr = entry as Record<string, unknown>;
+                    const tag = pr.draft === true ? 'draft' : String(pr.state ?? 'open');
+                    return `#${pr.number} [${tag}] ${pr.title} (${pr.head} -> ${pr.base}, sha ${pr.sha}) ${pr.url}`;
+                })
+                .join('\n');
+        }
         case 'git_pr_merge':
             return typeof value.sha === 'string' ? `Merged ${value.url} as ${value.sha}` : undefined;
+        case 'git_workflow_run':
+            return typeof value.workflow === 'string' && typeof value.ref === 'string'
+                ? `Dispatched ${value.workflow} on ${value.ref}${typeof value.url === 'string' ? ` (${value.url})` : ''}`
+                : undefined;
         default:
             return undefined;
     }

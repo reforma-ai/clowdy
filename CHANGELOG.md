@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-31
 
+- Agents on repositories using the Clowdy GitHub App can list pull requests (`clowdy git pr-list`), merge open pull requests (`clowdy git pr-merge`) when authorized by shell approval or Merge when ready, and trigger `workflow_dispatch` GitHub Actions runs (`clowdy git workflow-run`) without needing `gh` signed in (awaiting integration).
 - Open a folder or worktree to see chats that need attention, running work, and Git and pull request status for that checkout. Start a new chat from the overview or jump straight to the work that needs you (awaiting integration).
 - **Merge when ready** in Full Autopilot can use the Clowdy GitHub App connection for a linked PR. A Team installation needs an administrator to allow merges for the repository, and GitHub checks the reviewed commit and the branch rules before merging (awaiting integration).
 - Customize Clowdy's color scheme in Settings → Appearance: pick Reforma or curated Light and Dark VS Code presets independently (including separate Light and Dark choices in System mode) with synced chat and editor syntax highlighting, auto-tuned window translucency and a translucency slider on desktop, one account-synced custom Light and Dark slot with Accent, Background and Contrast controls, and copy/paste theme strings (awaiting integration).

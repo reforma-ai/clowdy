@@ -290,6 +290,7 @@ describe('isSafeClowdyCommand', () => {
         for (const line of [
             'clowdy git pr-create --title x --body y',
             'clowdy git pr-merge https://github.com/acme/app/pull/1 --sha abc --method merge',
+            'clowdy git workflow-run prepare-stable-release.yml --ref main',
             'clowdy git-carry push',
             'clowdy g"it" carry --args push',
             `"${posixShim}" git pr-create --title x`,
@@ -303,6 +304,7 @@ describe('isSafeClowdyCommand', () => {
 
     test('allows single clowdy, $CLOWDY_CLI, and exact shim command invocations on POSIX', () => {
         expect(isSafeClowdyCommand('clowdy git pr-attribution', posixShim, 'darwin')).toBe(true);
+        expect(isSafeClowdyCommand('clowdy git pr-list --head next --base main', posixShim, 'darwin')).toBe(true);
         expect(isSafeClowdyCommand('clowdy', posixShim, 'darwin')).toBe(true);
         expect(isSafeClowdyCommand('"$CLOWDY_CLI" git pr-attribution', posixShim, 'darwin')).toBe(true);
         expect(isSafeClowdyCommand('$CLOWDY_CLI task list --roots', posixShim, 'darwin')).toBe(true);
