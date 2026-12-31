@@ -72,6 +72,25 @@ describe('host packages', () => {
         });
     });
 
+    test.each([
+        ['root', 0, 'daemon', true],
+        ['a regular user', 1000, 'daemon', false],
+        ['root', 0, 'backend', false],
+    ])('a fresh install as %s (%i) of the %s: recommends a regular user: %p', (_, uid, role, warned) => {
+        const pkg = join(home, 'package');
+        mkdirSync(pkg);
+        writeFileSync(join(pkg, 'VERSION'), '2.0.0\n');
+        const result = sh(
+            `RELEASE_DIR='${pkg}'; check_release_dir() { :; }; flock() { :; };
+             id() { if [ "$1" = -u ]; then echo ${uid}; else echo fixture; fi; }
+             cmd_install --roles ${role} --no-service`,
+            { CLOWDY_SERVER_DIR: join(home, 'server') }
+        );
+
+        expect(result.code).toBe(0);
+        expect(result.err.includes('a regular user with sudo rights is recommended')).toBe(warned);
+    });
+
     test('missing package privileges leave a fresh install ready to retry', () => {
         const pkg = join(home, 'package');
         const serverDir = join(home, 'server');

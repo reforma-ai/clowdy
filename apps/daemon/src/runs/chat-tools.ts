@@ -510,7 +510,12 @@ function chatShareImageTool(store: Store, run: Run): ToolDefinition {
             signal.throwIfAborted();
 
             const label = title ?? basename(path);
-            const image = { id: randomUUID(), mimeType: file.mimeType, original: true } as const;
+            const image = {
+                id: randomUUID(),
+                mimeType: file.mimeType,
+                dimensions: file.dimensions,
+                original: true,
+            } as const;
             return store.tx(() => {
                 const active = getRun(store.db, run.id);
                 if (!active || isTerminalRunStatus(active.status)) throw conflict('The chat run is no longer active');
