@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { onThemeChange, syncThemeToDocument } from '../theme';
+
 import type { CSSProperties, ReactNode } from 'react';
 
 /** Keep the layout anchor in the app while its contents are above native browser views. */
@@ -81,7 +83,7 @@ export function NativeSurface({
                 'html,body{margin:0!important;background:transparent!important;overflow:hidden!important}' +
                 '[data-native-surface-content]>img{width:100%!important;height:100%!important;max-height:none!important}';
             popup.document.head.append(style);
-            popup.document.documentElement.className = document.documentElement.className;
+            syncThemeToDocument(popup.document);
             setChild(popup);
         };
         popup.addEventListener('load', loaded, { once: true });
@@ -96,14 +98,17 @@ export function NativeSurface({
             }, 0);
         };
         popup.addEventListener('unload', closed);
-        const theme = new MutationObserver(() => {
-            if (!popup.closed) popup.document.documentElement.className = document.documentElement.className;
-        });
-        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+        const syncTheme = () => {
+            if (!popup.closed) syncThemeToDocument(popup.document);
+        };
+        const theme = new MutationObserver(syncTheme);
+        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-color-scheme'] });
+        const stopTheme = onThemeChange(syncTheme);
         return () => {
             disposed = true;
             window.clearTimeout(timeout);
             theme.disconnect();
+            stopTheme();
             popup.removeEventListener('load', loaded);
             popup.removeEventListener('unload', closed);
             void bridge.setBounds(id, null).catch(console.error);

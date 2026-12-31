@@ -19,6 +19,7 @@ import { diagramStylePreference } from '../chats/diagramStylePreference';
 import { colors, setMascotAppearance, shapes, useMascotAppearance } from '../sidePanel/mascotAppearance';
 import { railLabels } from '../sidePanel/railLabelsPreference';
 import styles from './AppearancePage.module.css';
+import { ColorSchemeControls } from './ColorSchemeControls';
 import { PanelOrderSettings } from './PanelOrderSettings';
 import { ThemePreview } from './ThemePreview';
 
@@ -126,6 +127,7 @@ export function AppearancePage() {
                             ))}
                         </Box>
                     </SettingsLayout.Row>
+                    <ColorSchemeControls theme={theme} />
                     <SettingsLayout.Row
                         searchId="appearance.diagram-style"
                         title={m.desktop_diagram_style()}

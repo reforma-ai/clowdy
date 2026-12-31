@@ -4,7 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-31
 
-- An interactive demo of the app for the website: the real interface on made-up data, with Spaces, agents of several providers at work, questions with mockups, worktrees, pull requests, CI and other devices. Its mocked backend keeps the agents moving and answers a visitor's messages. It is a static folder and one `<clowdy-demo>` element for any page (awaiting integration, not on the website yet).
+- Customize Clowdy's color scheme in Settings → Appearance: pick curated Light and Dark presets, adjust Base, Accent and Contrast independently for each mode with live previews, and copy or paste shareable theme strings (awaiting integration).
 - Installed mobile Home Screen PWAs on iPhone, iPad and Android can receive background Web Push notifications for agent activity, open the tapped chat, and clear read notifications when active. Regular browser tabs never register background push and show Home Screen install steps alongside a link to the mobile app in Settings → Notifications. Servers auto-generate and persist their VAPID keys in the database with optional environment overrides (awaiting integration).
 - See developer tools for each device in Settings, install missing tools or ignore them, and install a missing tool from a failed worktree setup card before it retries the same message automatically (awaiting integration).
 - Android chat notifications show a colored status icon, a short status and the Space name, including notifications shown while the app is running. They disappear when their chat is read or no longer needs attention (awaiting integration, needs a new Android build and server update).
@@ -19,6 +19,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 - The Cursor agent is no longer supported: it is gone from Providers, the model picker, image generation and Git text. A chat that ran on it still opens, but takes no new messages. Opening folders and files in the Cursor editor works as before.
 - Clowdy for Android can receive push notifications while the app is closed. When a chat finishes, fails or needs an answer and stays unread for about 30 seconds, Clowdy Cloud sends its title to your phone, and a tap opens the chat. iPhone and iPad follow once their TestFlight release is set up. Self-hosted servers keep notifications while the app is running.
 - On a wide phone or unfolded foldable, open tools from a rail on the right and see both panes of Changes, Files, Docs and Tasks wherever they fit. A short landscape chat shows the conversation and message box side by side.
+- An interactive demo of the app for the website: the real interface on made-up data, with Spaces, agents of several providers at work, questions with mockups, worktrees, pull requests, CI and other devices. Its mocked backend keeps the agents moving and answers a visitor's messages. It is a static folder and one `<clowdy-demo>` element for any page (awaiting integration, not on the website yet).
 
 ## 2026-12-30
 

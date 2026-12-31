@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { hotkeys, installDispatcher } from '../../hotkeys';
 import shellStyles from '../../shell/Shell.module.css';
+import { onThemeChange, syncThemeToDocument } from '../../theme';
 
 import type { RefObject } from 'react';
 
@@ -53,7 +54,7 @@ export function useNativeAskOverlay(
             style.textContent =
                 'html, body { margin: 0 !important; background: transparent !important; overflow: hidden !important; }';
             doc.head.append(style);
-            doc.documentElement.className = document.documentElement.className;
+            syncThemeToDocument(doc);
             // Ask normally inherits the shell’s layout tokens; keep the same scope in its child document.
             doc.body.classList.add(shellStyles.shell);
             setChild(popup);
@@ -66,14 +67,17 @@ export function useNativeAskOverlay(
             }, 0);
         };
         popup.addEventListener('unload', onClose);
-        const theme = new MutationObserver(() => {
-            if (!popup.closed) popup.document.documentElement.className = document.documentElement.className;
-        });
-        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
+        const syncTheme = () => {
+            if (!popup.closed) syncThemeToDocument(popup.document);
+        };
+        const theme = new MutationObserver(syncTheme);
+        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'data-color-scheme'] });
+        const stopTheme = onThemeChange(syncTheme);
         return () => {
             disposed = true;
             if (loadTimer !== undefined) window.clearTimeout(loadTimer);
             theme.disconnect();
+            stopTheme();
             popup.removeEventListener('load', loaded);
             popup.removeEventListener('unload', onClose);
             removeDispatcher?.();
