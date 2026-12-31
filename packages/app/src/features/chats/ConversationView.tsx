@@ -75,6 +75,8 @@ export interface ConversationViewProps
      */
     backgroundLine?: string;
     compactComposer?: boolean;
+    /** Allow a separate column for the composer on a phone in landscape. */
+    splitComposer?: boolean;
     /** Whether the step checklist banner renders above the composer (`true` unless Settings > Chat hides it). */
     showWorkProgress?: boolean;
     ref?: Ref<StreamViewHandle>;
@@ -98,6 +100,7 @@ export function ConversationView({
     bottom,
     backgroundLine,
     compactComposer = false,
+    splitComposer = false,
     showWorkProgress = true,
     ref,
     ...streamProps
@@ -115,6 +118,7 @@ export function ConversationView({
         []
     );
     useEffect(() => stream?.watchEntrances(), [stream]);
+    const transcript = useRef<HTMLDivElement>(null);
     const overlay = useRef<HTMLDivElement>(null);
     const overlayContent = useRef<HTMLDivElement>(null);
     const bannerStack = useRef<HTMLDivElement>(null);
@@ -127,9 +131,16 @@ export function ConversationView({
 
         if (!element || !stack) return;
         const bounds = element.getBoundingClientRect();
+        const transcriptBounds = transcript.current?.getBoundingClientRect();
+        const separateColumn =
+            transcriptBounds &&
+            transcriptBounds.width > 0 &&
+            (bounds.left >= transcriptBounds.right || bounds.right <= transcriptBounds.left);
 
-        setComposerInset(bounds.height);
-        setComposerSurfaceInset(stack.hidden ? 0 : bounds.bottom - stack.getBoundingClientRect().bottom);
+        setComposerInset(separateColumn ? 0 : bounds.height);
+        setComposerSurfaceInset(
+            separateColumn || stack.hidden ? 0 : bounds.bottom - stack.getBoundingClientRect().bottom
+        );
     }, []);
     useLayoutEffect(() => {
         const element = overlay.current;
@@ -143,6 +154,7 @@ export function ConversationView({
 
         measure();
         observer.observe(element, { box: 'border-box' });
+        if (transcript.current) observer.observe(transcript.current);
         if (overlayContent.current) observer.observe(overlayContent.current);
         if (bannerStack.current) observer.observe(bannerStack.current);
 
@@ -284,88 +296,99 @@ export function ConversationView({
 
     return (
         <ConversationPromptJumpContext value={promptJump}>
-            {/* The stream keeps itself clear of the box; the states in its place (loading, failed) centre in what the box leaves free. */}
-            <div className={styles.page} style={streamMounted ? undefined : { paddingBottom: composerInset }}>
+            <div className={styles.page}>
                 {top}
 
-                {stream?.status === 'failed' && (
-                    <div className={styles.center}>
-                        <Alert color="danger" className={styles.alert}>
-                            <AlertIcon>
-                                <AttentionCircle />
-                            </AlertIcon>
-                            <AlertDescription>{`The messages could not be loaded. ${stream.error}`}</AlertDescription>
-                            <AlertAction>
-                                <Button size="sm" variant="bordered" onPress={() => void retryStream()}>
-                                    {m.common_retry()}
-                                </Button>
-                            </AlertAction>
-                        </Alert>
-                    </div>
-                )}
-
-                {((stream && (stream.status === 'idle' || stream.status === 'loading') && !hasItems) || holding) && (
-                    <PanelLoadingState label={m.desktop_conversation_loading_messages()} />
-                )}
-
-                {streamMounted && (
-                    <CancelledAnswerContext value={cancelledAnswer}>
-                        <OwnAnswerContext value={ownAnswer}>
-                            <StreamView
-                                {...streamProps}
-                                history={
-                                    stream?.olderBefore === undefined
-                                        ? undefined
-                                        : {
-                                              loading: stream.loadingOlder,
-                                              error: stream.error,
-                                              load: () => stream.loadOlder(),
-                                          }
-                                }
-                                onMessageRevealed={found => {
-                                    if (!found && stream?.olderBefore !== undefined) return;
-                                    streamProps.onMessageRevealed?.(found);
-                                }}
-                                onCanJumpToLastPromptChange={setCanJumpToLastPrompt}
-                                idleNoticeAfter={cacheTtl}
-                                ref={internalStreamRef}
-                                questionOpen={ownAnswer !== undefined}
-                                composerInset={composerInset}
-                                composerSurfaceInset={composerSurfaceInset}
-                                items={items}
-                                entranceIds={stream?.entranceIds}
-                                onEntrancesShown={stream ? ids => stream.consumeEntrances(ids) : undefined}
-                                active={isRunActive(run)}
-                                working={working}
-                                waitingNotice={usageLimit}
-                                waitingUntil={usageLimit ? run?.usageLimitUntil : undefined}
-                                links={links}
-                                onAnswer={onAnswer}
-                                onAnswerQuestions={onAnswerQuestions}
-                                onDecide={onDecide}
-                            />
-                        </OwnAnswerContext>
-                    </CancelledAnswerContext>
-                )}
-
-                <ContentColumn
-                    ref={overlay}
-                    className={styles.overlay}
-                    data-compact={compactComposer || undefined}
-                    onScroll={event => {
-                        const element = event.currentTarget;
-                        overlayAtBottom.current = element.scrollHeight - element.clientHeight - element.scrollTop < 2;
-                        measureOverlay();
-                    }}
+                <div
+                    className={styles.body}
+                    data-split-composer={(splitComposer && ownAnswer === undefined) || undefined}
                 >
-                    <div ref={overlayContent}>
-                        <div ref={bannerStack} hidden={ownAnswer !== undefined}>
-                            {banners}
-                            {run && workPlan && <WorkProgressBanner key={run.id} run={run} plan={workPlan} />}
-                        </div>
-                        {bottom}
+                    {/* The stream clears the overlay itself. Its loading and error states use the same inset. */}
+                    <div
+                        ref={transcript}
+                        className={styles.transcript}
+                        style={streamMounted ? undefined : { paddingBottom: composerInset }}
+                    >
+                        {stream?.status === 'failed' && (
+                            <div className={styles.center}>
+                                <Alert color="danger" className={styles.alert}>
+                                    <AlertIcon>
+                                        <AttentionCircle />
+                                    </AlertIcon>
+                                    <AlertDescription>{`The messages could not be loaded. ${stream.error}`}</AlertDescription>
+                                    <AlertAction>
+                                        <Button size="sm" variant="bordered" onPress={() => void retryStream()}>
+                                            {m.common_retry()}
+                                        </Button>
+                                    </AlertAction>
+                                </Alert>
+                            </div>
+                        )}
+
+                        {((stream && (stream.status === 'idle' || stream.status === 'loading') && !hasItems) ||
+                            holding) && <PanelLoadingState label={m.desktop_conversation_loading_messages()} />}
+
+                        {streamMounted && (
+                            <CancelledAnswerContext value={cancelledAnswer}>
+                                <OwnAnswerContext value={ownAnswer}>
+                                    <StreamView
+                                        {...streamProps}
+                                        history={
+                                            stream?.olderBefore === undefined
+                                                ? undefined
+                                                : {
+                                                      loading: stream.loadingOlder,
+                                                      error: stream.error,
+                                                      load: () => stream.loadOlder(),
+                                                  }
+                                        }
+                                        onMessageRevealed={found => {
+                                            if (!found && stream?.olderBefore !== undefined) return;
+                                            streamProps.onMessageRevealed?.(found);
+                                        }}
+                                        onCanJumpToLastPromptChange={setCanJumpToLastPrompt}
+                                        idleNoticeAfter={cacheTtl}
+                                        ref={internalStreamRef}
+                                        questionOpen={ownAnswer !== undefined}
+                                        composerInset={composerInset}
+                                        composerSurfaceInset={composerSurfaceInset}
+                                        items={items}
+                                        entranceIds={stream?.entranceIds}
+                                        onEntrancesShown={stream ? ids => stream.consumeEntrances(ids) : undefined}
+                                        active={isRunActive(run)}
+                                        working={working}
+                                        waitingNotice={usageLimit}
+                                        waitingUntil={usageLimit ? run?.usageLimitUntil : undefined}
+                                        links={links}
+                                        onAnswer={onAnswer}
+                                        onAnswerQuestions={onAnswerQuestions}
+                                        onDecide={onDecide}
+                                    />
+                                </OwnAnswerContext>
+                            </CancelledAnswerContext>
+                        )}
                     </div>
-                </ContentColumn>
+
+                    <ContentColumn
+                        ref={overlay}
+                        className={styles.overlay}
+                        data-compact={compactComposer || undefined}
+                        onScroll={event => {
+                            const element = event.currentTarget;
+                            overlayAtBottom.current =
+                                element.scrollHeight - element.clientHeight - element.scrollTop < 2;
+                            measureOverlay();
+                        }}
+                    >
+                        <div ref={overlayContent} className={styles.overlayContent}>
+                            <div ref={bannerStack} className={styles.bannerStack} hidden={ownAnswer !== undefined}>
+                                {banners}
+                                {run && workPlan && <WorkProgressBanner key={run.id} run={run} plan={workPlan} />}
+                            </div>
+                            <div>{bottom}</div>
+                        </div>
+                    </ContentColumn>
+                </div>
             </div>
         </ConversationPromptJumpContext>
     );

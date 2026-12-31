@@ -2,6 +2,10 @@
 
 Major product additions by date, newest first. Dates describe implementation milestones rather than desktop shell releases. Features awaiting integration are marked accordingly. Preview features may have platform or deployment limitations; availability in the latest installer can differ. Routine fixes, styling changes and internal refactors are omitted.
 
+## 2026-12-31
+
+- On a wide phone or unfolded foldable, open tools from a rail on the left and see both panes of Changes, Files, Docs and Tasks wherever they fit. A short landscape chat shows the conversation and message box side by side (awaiting integration).
+
 ## 2026-12-30
 
 - Choose how a single message reaches a working agent: right-click Send, or hold it on a phone, and pick **Steer** or **Add to queue**. Enter keeps the way set in Settings → Chat (awaiting integration).

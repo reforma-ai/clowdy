@@ -6,7 +6,7 @@
     display: flex;
     flex-direction: column;
     min-width: 0;
-    margin: 0 var(--spacing-lg);
+    margin: 0 var(--composer-banner-inline-inset, var(--spacing-lg));
     padding-block: var(--spacing-2);
     border-top-left-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
     border-top-right-radius: calc(var(--radius-md) * var(--squircle-radius-factor));

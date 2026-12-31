@@ -1,7 +1,8 @@
 import { openConfirmModal } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { useCommands, useHotkeyScope } from '../../hotkeys';
 import { ListCursor } from '../../hotkeys/listCursor';
@@ -39,7 +40,7 @@ import { useTasksScope } from './useTasksScope';
 
 import type { OpenConfirmModalOptions } from '@clowdy/components/modals';
 import type { Task, TaskId } from '@clowdy/protocol';
-import type { FocusEvent, KeyboardEvent, MouseEvent, PointerEvent } from 'react';
+import type { FocusEvent, KeyboardEvent, MouseEvent, PointerEvent, ReactNode } from 'react';
 
 /** The card or row the target is in or is. */
 const itemAt = (target: EventTarget | null) =>
@@ -89,6 +90,15 @@ export function Screen({ inPanel = false }: { inPanel?: boolean } = {}) {
     const [isFilterOpen, setFilterOpen] = useState(false);
     const screen = useRef<HTMLDivElement>(null);
     const [isTaskPage, setTaskPage] = useState(false);
+    // A task can move between the drawer and an inline pane while a local editor in it has a draft.
+    const [detailHost] = useState(() => document.createElement('div'));
+    const closingDrawerDetail = useRef<ReactNode>(null);
+    const placeDetail = useCallback(
+        (slot: HTMLDivElement | null) => {
+            if (slot) slot.append(detailHost);
+        },
+        [detailHost]
+    );
     useLayoutEffect(() => {
         if (!screen.current || typeof ResizeObserver === 'undefined') return;
         const observer = new ResizeObserver(([entry]) => setTaskPage(entry.contentRect.width < 720));
@@ -451,6 +461,7 @@ export function Screen({ inPanel = false }: { inPanel?: boolean } = {}) {
     );
 
     const showsDetail = !waiting && !unavailable && hasDetail;
+    const inlineTaskOnMobile = root.ui.compact && !isTaskPage;
     const detail = (
         <>
             {!waiting && !unavailable && selected && (
@@ -484,11 +495,16 @@ export function Screen({ inPanel = false }: { inPanel?: boolean } = {}) {
             )}
         </>
     );
+    const drawsTaskDrawer = root.ui.compact && isTaskPage;
+    if (drawsTaskDrawer && showsDetail) closingDrawerDetail.current = detail;
+    const visibleDetail =
+        drawsTaskDrawer && !showsDetail && detailHost.isConnected ? closingDrawerDetail.current : detail;
 
     return (
         <div
             ref={screen}
             className={styles.screen}
+            data-inline-task={inlineTaskOnMobile || undefined}
             data-task-open={hasDetail || undefined}
             onKeyDownCapture={onKeyDownCapture}
             onBlur={onBlur}
@@ -621,20 +637,21 @@ export function Screen({ inPanel = false }: { inPanel?: boolean } = {}) {
                 </div>
             </div>
 
-            {root.ui.compact ? (
+            {drawsTaskDrawer ? (
                 <TaskDrawer
                     label={selected ? m.desktop_task_named({ key: selected.key }) : m.desktop_workspace_task()}
                     // The tools slide away with the task still open in them.
                     open={showsDetail && (!inPanel || (ui.sidePanelOpen && ui.sidePanelTab === 'tasks'))}
                     onClose={() => nav.openTask(null)}
                 >
-                    {detail}
+                    <div ref={placeDetail} className={styles.detailSlot} />
                 </TaskDrawer>
             ) : (
                 <div className={styles.detail} hidden={!showsDetail}>
-                    {detail}
+                    <div ref={placeDetail} className={styles.detailSlot} />
                 </div>
             )}
+            {createPortal(visibleDetail, detailHost)}
 
             {!waiting && !unavailable && picker && (
                 <PickerPopover anchor={picker.anchor} {...picker.request} onClose={() => setPicker(null)} />

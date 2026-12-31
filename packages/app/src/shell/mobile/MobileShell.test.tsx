@@ -23,13 +23,15 @@ let container: HTMLDivElement;
 let reactRoot: Root;
 let store: RootStore;
 let phone = true;
+let wideTouch = false;
 const screenListeners = new Set<() => void>();
 
 beforeEach(async () => {
     phone = true;
+    wideTouch = false;
     vi.stubGlobal('matchMedia', (query: string) => ({
         get matches() {
-            return query.includes('767px') && phone;
+            return (query.includes('767px') && phone) || (wideTouch && /1023px|720px/.test(query));
         },
         media: query,
         addEventListener: (_: string, listener: () => void) => screenListeners.add(listener),
@@ -109,6 +111,29 @@ const swipe = (
     });
 
 describe('MobileShell', () => {
+    it('keeps a chat mounted when the wide touch rail opens Info or Changes', async () => {
+        wideTouch = true;
+        await resize(false);
+
+        const chat = track().querySelector('main');
+        const rail = container.querySelector<HTMLElement>('[data-side-navigation] > nav')!;
+        expect(rail).not.toBeNull();
+
+        await press('Info', rail);
+        expect(track().hasAttribute('data-info-beside-chat')).toBe(true);
+        expect(store.selectedProjectUi?.sidePanelCoversChat).toBe(false);
+        expect(chat?.inert).toBe(false);
+
+        await press('Changes', rail);
+        expect(track().hasAttribute('data-info-beside-chat')).toBe(false);
+        expect(store.selectedProjectUi?.sidePanelCoversChat).toBe(true);
+        expect(chat?.inert).toBe(true);
+
+        await press(m.desktop_conversation_chat(), rail);
+        expect(track().querySelector('main')).toBe(chat);
+        expect(chat?.inert).toBe(false);
+    });
+
     it('opens on the chat, and the list and the tools are a press away', async () => {
         expect(view()).toBe('chat');
 

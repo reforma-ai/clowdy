@@ -1,8 +1,13 @@
 @reference '@clowdy/styles/rulesets';
 
-/* Takes the place the page's parts had, so they lay out as before; the box overlays the bottom of it. */
 .page {
     position: relative;
+    container-type: inline-size;
+}
+
+.page,
+.body,
+.transcript {
     display: flex;
     flex: 1;
     flex-direction: column;
@@ -39,4 +44,58 @@
 
 .overlay[data-compact] {
     padding: 0 var(--spacing-md) var(--spacing-md);
+}
+
+/* A landscape phone has room for two equal columns below the conversation header. */
+@media (pointer: coarse) and (orientation: landscape) and (max-height: 500px) {
+    @container (min-width: 570px) {
+        :global([data-landscape-display]) .body[data-split-composer] {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            grid-template-rows: minmax(0, 1fr);
+        }
+
+        :global([data-landscape-display]) .body[data-split-composer] .transcript {
+            --stream-end-padding: var(--spacing-xxl);
+
+            position: relative;
+        }
+
+        :global([data-landscape-display]) .body[data-split-composer] .transcript::after {
+            content: '';
+            position: absolute;
+            inset: 0 0 auto;
+            height: var(--spacing-sm);
+            pointer-events: none;
+            background: linear-gradient(var(--color-surface), transparent);
+        }
+
+        :global([data-landscape-display]) .body[data-split-composer] .overlay {
+            position: relative;
+            max-width: none;
+            min-height: 0;
+            border-inline-start: 1px solid var(--color-surface-border);
+            padding-block-start: var(--spacing-md);
+
+            @media (max-height: 260px) {
+                padding-block-end: var(--spacing-4);
+            }
+        }
+
+        :global([data-landscape-display]) .body[data-split-composer] .overlayContent {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: var(--spacing-sm);
+            min-height: 100%;
+        }
+
+        :global([data-landscape-display]) .body[data-split-composer] .bannerStack {
+            --composer-banner-inline-inset: 0px;
+
+            border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+            corner-shape: superellipse(var(--squircle-value));
+            overflow: clip;
+        }
+    }
 }

@@ -441,6 +441,7 @@ type PanelPlace = Place & { daemonId?: string };
 export interface ProjectWindow {
     readonly windowFitsHalf: boolean;
     readonly compact: boolean;
+    readonly mobileInfoBesideChat: boolean;
     /** The tool on show on a phone, one for the window. It is not kept, so a phone starts on the chat and leaves the panels remembered for a wide window alone. */
     readonly compactPanel: SidePanelState;
     hasPanelTab: (tab: SidePanelTab) => boolean;
@@ -451,6 +452,7 @@ export interface ProjectWindow {
 const WIDE_WINDOW: ProjectWindow = {
     windowFitsHalf: true,
     compact: false,
+    mobileInfoBesideChat: false,
     compactPanel: { open: false, tab: 'info', expandedTabs: {} },
     hasPanelTab: () => true,
     setChatListOpen: () => {},
@@ -1832,9 +1834,9 @@ export class ProjectUi {
         return TREE_TABS.includes(this.sidePanelTab);
     }
 
-    /** The panel is, or comes back, in the place of the chat: on a phone always, else when the project has it expanded or the tab is a full one. */
+    /** The panel is, or comes back, in the place of the chat. Info can sit beside the chat on a wide phone. */
     get sidePanelIsFull(): boolean {
-        if (this.#window.compact) return true;
+        if (this.#window.compact) return this.sidePanelTab !== 'info' || !this.#window.mobileInfoBesideChat;
 
         return this.sidePanelTab !== 'info' && (this.sidePanelExpanded || this.sidePanelTabIsFull);
     }
@@ -2099,8 +2101,9 @@ export class UiStore {
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, and for Info to stand there by itself (`isInfoPinned`), which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
-    /** The window is a phone's: the list of chats, the chat and the tools are three views, one on show at a time, and some tools are not there. It follows the screen (`shell/AppShell.tsx`). */
+    /** The mobile shell supplies navigation and limits which tools are available. It follows the screen (`shell/AppShell.tsx`). */
     compact = isCompactScreen();
+    mobileInfoBesideChat = false;
     readonly compactPanel: SidePanelState;
     /** On a phone: the list of chats is on show, over whatever of the project was. */
     chatListOpen = false;
@@ -2219,8 +2222,9 @@ export class UiStore {
         this.windowFitsHalf = fits;
     }
 
-    setCompact(compact: boolean): void {
+    setCompact(compact: boolean, mobileInfoBesideChat = false): void {
         this.compact = compact;
+        this.mobileInfoBesideChat = mobileInfoBesideChat;
         if (!compact) this.chatListOpen = false;
     }
 

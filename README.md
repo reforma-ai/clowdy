@@ -253,7 +253,7 @@ Clowdy starts with one developer and a team of agents. The ambition is to bring 
 Here's where we want to take it:
 
 - **Teams and Clowdy Cloud:** Build together in shared Spaces, coordinate people and agents on the same tasks, and manage access to shared repositories and execution machines. Build on the self-hosted collaboration preview with a managed cloud option.
-- **Mobile app:** Check on your agents, answer their questions and steer development from your phone, while the work continues elsewhere.
+- **Mobile app (development preview):** Check on your agents, answer their questions and steer work from your phone. Side-by-side chat and tool panes for wide phones and foldables are awaiting integration.
 - **Software factories:** Turn a ready backlog into an engineering pipeline. Set rules that trigger agents when tasks are ready, coordinate implementation and review, and keep delivery under your control.
 - **Scheduled automations:** Run recurring or one-off agent jobs, with execution history, progress, and the ability to stop them.
 - **A built-in engineering knowledge base:** Create rich, nested documents attached directly to tasks, like a lightweight Confluence. Bring specs, research, plans, decisions and handoffs into one place where people and agents can collaborate. Deepen the integration with Briefback and other specification workflows.

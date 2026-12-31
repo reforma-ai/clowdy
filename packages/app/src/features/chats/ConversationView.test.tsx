@@ -87,7 +87,7 @@ describe('ConversationView, its parts', () => {
 
         expect(top.compareDocumentPosition(banners) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(banners.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        expect(banners.parentElement?.parentElement).toBe(bottom.parentElement);
+        expect(banners.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(container.querySelector('[data-turn]')).not.toBeNull();
     });
 

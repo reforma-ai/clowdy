@@ -58,6 +58,7 @@ function currentTranslateX(node: HTMLElement | null, fallback: number): number {
 export function useViewSwipe(
     track: RefObject<HTMLElement | null>,
     options: {
+        enabled?: boolean;
         view: MobileView;
         /** What darkens the chat beside the list. */
         shade: RefObject<HTMLElement | null>;
@@ -83,7 +84,7 @@ export function useViewSwipe(
         target?: SidePanelTab;
     }>({ sliding: false });
     const latest = useRef(options);
-    const { shade, toolTrack, slideDuration, view, tab } = options;
+    const { enabled = true, shade, toolTrack, slideDuration, view, tab } = options;
 
     useEffect(() => {
         latest.current = options;
@@ -121,7 +122,7 @@ export function useViewSwipe(
 
     useEffect(() => {
         const node = track.current;
-        if (!node) return;
+        if (!enabled || !node) return;
 
         let swipeTab: SidePanelTab | undefined;
         let drag: { offsets: Record<MobileView, number>; offset: number; destination: MobileView } | undefined;
@@ -302,10 +303,11 @@ export function useViewSwipe(
         window.addEventListener('resize', swipe.cancel);
         return () => {
             window.removeEventListener('resize', swipe.cancel);
+            swipe.cancel();
             swipe.dispose();
             cancelFrame();
         };
-    }, [shade, toolTrack, track]);
+    }, [enabled, shade, toolTrack, track]);
 
     return {
         view: destination,

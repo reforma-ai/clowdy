@@ -27,6 +27,15 @@
     transition: transform var(--view-slide) cubic-bezier(0.22, 1, 0.36, 1);
 }
 
+.shell[data-side-navigation] {
+    display: flex;
+}
+
+.shell[data-side-navigation] .track {
+    flex: 1;
+    min-width: 0;
+}
+
 .track[data-view='list'] {
     transform: translate3d(var(--list-width), 0, 0);
 }
@@ -66,6 +75,28 @@
     left: 100%;
 }
 
+.shell[data-side-navigation] :is(.list, .chat, .tools) {
+    padding-left: 0;
+}
+
+.track[data-info-beside-chat] {
+    --info-width: min(44%, 380px);
+
+    transform: none;
+}
+
+.track[data-info-beside-chat] .chat {
+    width: calc(100% - var(--info-width));
+    padding-right: 0;
+}
+
+.track[data-info-beside-chat] .tools {
+    left: auto;
+    right: 0;
+    width: var(--info-width);
+    border-inline-start: 1px solid var(--color-surface-border);
+}
+
 /* A view that is away is not drawn, once it has slid out. */
 .list,
 .tools {
@@ -102,6 +133,7 @@
 }
 
 .scrim[inert] {
+    opacity: 0;
     pointer-events: none;
 }
 
@@ -252,6 +284,23 @@
 
 .toolBar > button {
     flex: 1;
+}
+
+.toolRail {
+    position: relative;
+    z-index: var(--z-raised);
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-height: 0;
+    padding: calc(env(safe-area-inset-top, 0px) + var(--spacing-xs)) var(--spacing-xs)
+        calc(env(safe-area-inset-bottom, 0px) + var(--spacing-xs))
+        calc(env(safe-area-inset-left, 0px) + var(--spacing-xs));
+    overflow-y: auto;
+    scrollbar-width: none;
+    border-inline-end: 1px solid var(--color-surface-border);
+    background-color: var(--color-surface);
 }
 
 @media (prefers-reduced-motion: reduce) {
