@@ -2,6 +2,13 @@
     "version": "0.0.1",
     "configurations": [
         {
+            "name": "Website demo",
+            "runtimeExecutable": "sh",
+            "runtimeArgs": ["-c", "[ -f dist/index.html ] || bun run build; exec bun run preview"],
+            "cwd": "apps/demo",
+            "port": 5278
+        },
+        {
             "name": "IP Peek: IP address and domain lookup",
             "url": "https://ip.reforma.run/"
         },

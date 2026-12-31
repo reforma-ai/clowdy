@@ -87,6 +87,7 @@ repository, such as opening a pull request, says that it is not in the demo.
 ```sh
 bun run dev      # http://localhost:5277/ and /app.html?chat=cht_sso&theme=dark
 bun run build
+bun run preview  # the build at http://localhost:5278/, also Website demo in the app's Commands and links
 bun run check    # opens the build in Chrome and visits every chat
 bun run test
 ```
