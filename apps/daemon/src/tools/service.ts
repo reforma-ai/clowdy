@@ -27,6 +27,7 @@ import {
     withToolPaths,
 } from './paths';
 import { type ToolInstallPlan, toolInstallPlan } from './plans';
+import { findAndroidSdk, flutterSdkOf } from './sdks';
 
 import type { Database } from 'bun:sqlite';
 import type {
@@ -63,6 +64,20 @@ interface Blocked {
     note: string;
     message: MessageDescriptor;
 }
+
+interface Probe {
+    installed: boolean;
+    version?: string;
+    blocked?: Blocked;
+    /** What a program that is there said when it did not run. */
+    failure?: string;
+}
+
+const XCODE_APP = '/Applications/Xcode.app';
+const XCODE_NOT_SELECTED: Blocked = {
+    note: `Xcode is installed, but the command line uses other tools. Run sudo xcode-select -s ${XCODE_APP} in a terminal.`,
+    message: { key: 'daemon_tool_xcode_not_selected', values: { path: XCODE_APP } },
+};
 
 interface Job {
     state: AgentMaintenance['state'];
@@ -120,6 +135,15 @@ function windowsCandidates(dir: string, name: string): string[] {
     ];
 }
 
+/** What a program that would not start says of it: its first lines, before a stack trace. */
+function whyNotRunning(output: string): string | undefined {
+    const lines = output
+        .split('\n')
+        .map(line => line.trim())
+        .filter(line => line && !/^at\s/.test(line));
+    return lines.slice(0, 2).join(' ').slice(0, 300) || undefined;
+}
+
 /** Lists every executable matching `name` across `searchPath`, in PATH order without duplicates. */
 function findAllOnPath(name: string, searchPath: string, platform: NodeJS.Platform): string[] {
     const sepChar = platform === 'win32' ? win32.delimiter : delimiter;
@@ -153,6 +177,8 @@ const SHIM_PATTERNS: ReadonlyArray<{ name: string; pattern: RegExp }> = [
     { name: 'rtx', pattern: /[/\\]\.rtx[/\\]shims[/\\]/i },
     { name: 'goenv', pattern: /[/\\]\.goenv[/\\]shims[/\\]/i },
     { name: 'jenv', pattern: /[/\\]\.jenv[/\\]shims[/\\]/i },
+    { name: 'rbenv', pattern: /[/\\]\.rbenv[/\\]shims[/\\]/i },
+    { name: 'phpenv', pattern: /[/\\]\.phpenv[/\\]shims[/\\]/i },
 ];
 
 /** The variable that moves a manager's folder, and where its shims are in it. */
@@ -164,6 +190,8 @@ const SHIM_HOMES: ReadonlyArray<{ name: string; variable: string; dir: string }>
     { name: 'Volta', variable: 'VOLTA_HOME', dir: 'bin' },
     { name: 'goenv', variable: 'GOENV_ROOT', dir: 'shims' },
     { name: 'jenv', variable: 'JENV_ROOT', dir: 'shims' },
+    { name: 'rbenv', variable: 'RBENV_ROOT', dir: 'shims' },
+    { name: 'phpenv', variable: 'PHPENV_ROOT', dir: 'shims' },
 ];
 
 /** Identifies a version manager shim (asdf, mise, pyenv, nodenv, Volta, Corepack) from its path, link target or output. */
@@ -228,6 +256,8 @@ export class ToolsService {
     readonly #libcInfo: LibcInfo | undefined;
     readonly #fetcher: FetchLike;
     readonly #now: () => number;
+    /** The tools this system can have. */
+    readonly #entries: readonly ToolCatalogEntry[];
     readonly #jobs = new Map<ManagedToolId, Job>();
     readonly #stopper = new AbortController();
     #probeCache?: { at: number; results: Map<ManagedToolId, ProbedManaged> };
@@ -247,6 +277,7 @@ export class ToolsService {
         this.#env = options.env ?? (() => process.env);
         this.#platform = options.platform ?? process.platform;
         this.#arch = options.arch ?? process.arch;
+        this.#entries = MANAGED_TOOLS.filter(entry => entry.platforms?.includes(this.#platform) ?? true);
         this.#home = options.home;
         this.#root = options.root ?? (typeof process.getuid === 'function' && process.getuid() === 0);
         this.#libcInfo = options.libcInfo;
@@ -278,9 +309,10 @@ export class ToolsService {
         const managedRunning = [...this.#jobs.values()].some(job => job.state === 'running');
         const probed = await this.#managedProbes(managedRunning || sourceControlRunning);
 
-        const managed: DeviceTool[] = MANAGED_TOOLS.map(entry => {
+        const managed: DeviceTool[] = this.#entries.map(entry => {
             const state = probed.get(entry.id) ?? { installed: false };
-            const note = state.blocked?.note ?? state.plan?.note;
+            const note =
+                state.blocked?.note ?? state.plan?.note ?? (state.installed || state.plan ? undefined : entry.note);
             const noteMessage = state.blocked?.message ?? (note ? TOOL_NOTE_MESSAGES[note] : undefined);
             const base: DeviceTool = {
                 id: entry.id,
@@ -297,6 +329,7 @@ export class ToolsService {
                 installGuide: entry.installGuide,
                 ...(note && { note }),
                 ...(noteMessage && { noteMessage }),
+                ...(state.plan && entry.licenseUrl && { licenseUrl: entry.licenseUrl }),
             };
             return this.#decorate(base, entry.id);
         });
@@ -310,8 +343,8 @@ export class ToolsService {
         return { tools: [...managed, ...sourceControl] };
     }
 
-    /** `POST /v1/tools/install`: starts installing `tool` for the user's account and answers at once. */
-    async install(tool: DeviceToolId): Promise<void> {
+    /** `POST /v1/tools/install`: starts installing `tool` for the user's account and answers at once. A tool with terms is refused until the person accepted them. */
+    async install(tool: DeviceToolId, licenseAccepted = false): Promise<void> {
         if (tool === 'git' || tool === 'gh') {
             await this.#github.install(tool);
             this.#wasSourceControlRunning = true;
@@ -324,14 +357,21 @@ export class ToolsService {
         }
 
         const entry = MANAGED_TOOL_BY_ID.get(tool);
-        if (!entry) throw invalid(`Unknown tool: ${tool}`);
+        if (!entry || !this.#entries.includes(entry)) throw invalid(`Unknown tool: ${tool}`);
+        // An app from before the question sends none, and the installer would accept the terms by itself.
+        if (entry.licenseUrl && !licenseAccepted) {
+            throw invalid(`Update Clowdy to accept the license of ${entry.name} before it is installed`, undefined, {
+                key: 'daemon_tool_license',
+                values: { name: entry.name },
+            });
+        }
 
         const previous = this.#jobs.get(tool);
         if (previous?.state === 'running') throw conflict(`${entry.name} is being installed already`);
 
         const searchPath = await this.#effectivePath();
-        const machine = this.#machine(searchPath);
         const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(searchPath) : true;
+        const machine = this.#machine(searchPath, cltInstalled);
         const currentState = await this.#probeProgram(entry, searchPath, cltInstalled);
         if (currentState.installed) throw invalid(`${entry.name} is installed already`);
         if (currentState.blocked) throw invalid(currentState.blocked.note, undefined, currentState.blocked.message);
@@ -387,8 +427,8 @@ export class ToolsService {
         return withTools.PATH ?? '';
     }
 
-    #machine(searchPath: string): ToolMachine {
-        return detectMachine({
+    #machine(searchPath: string, cltInstalled: boolean): ToolMachine {
+        const machine = detectMachine({
             platform: this.#platform,
             arch: this.#arch,
             home: this.#homeDir(),
@@ -397,6 +437,14 @@ export class ToolsService {
             env: this.#env(),
             libcInfo: this.#libcInfo,
         });
+        if (cltInstalled) return machine;
+
+        // Without the command line tools `/usr/bin/git` is a stub that opens the system's install window.
+        const which = (name: string) => {
+            const path = machine.which(name);
+            return path === '/usr/bin/git' ? undefined : path;
+        };
+        return { ...machine, which };
     }
 
     #runnablePlan(tool: ManagedToolId, machine: ToolMachine): ToolInstallPlan | undefined {
@@ -431,20 +479,24 @@ export class ToolsService {
         return (await this.#exec(xcode, ['-p'], searchPath)).code === 0;
     }
 
-    async #probeProgram(
-        entry: ToolCatalogEntry,
-        searchPath: string,
-        cltInstalled: boolean
-    ): Promise<{ installed: boolean; version?: string; blocked?: Blocked }> {
+    async #probeProgram(entry: ToolCatalogEntry, searchPath: string, cltInstalled: boolean): Promise<Probe> {
+        if (entry.id === 'android') return this.#probeAndroid(searchPath);
+
         const primaryName = entry.programs[0]!;
         const candidates = findAllOnPath(primaryName, searchPath, this.#platform);
 
         let workingPath: string | undefined;
         let version: string | undefined;
         let shimBlock: Blocked | undefined;
+        let failure: string | undefined;
 
         for (const candidate of candidates) {
             if (this.#platform === 'darwin' && candidate === '/usr/bin/python3' && !cltInstalled) continue;
+            // The same stub: without any developer tools it opens the install dialog.
+            if (entry.id === 'xcode' && !cltInstalled) continue;
+
+            const flutter = entry.id === 'flutter' ? flutterSdkOf(candidate) : undefined;
+            if (flutter) return { installed: true, ...(flutter.version && { version: flutter.version }) };
 
             const run = await this.#exec(candidate, entry.versionArgs, searchPath);
             if (run.code === 0) {
@@ -452,6 +504,9 @@ export class ToolsService {
                 version = parseToolVersion(run.stdout || run.stderr);
                 break;
             }
+            failure ??= whyNotRunning(run.stderr || run.stdout);
+
+            if (entry.id === 'xcode' && existsSync(XCODE_APP)) return { installed: false, blocked: XCODE_NOT_SELECTED };
 
             // macOS ships a /usr/bin/java stub that exits non-zero when no JDK is installed; keep looking and allow install.
             if (this.#platform === 'darwin' && candidate === '/usr/bin/java') continue;
@@ -476,7 +531,11 @@ export class ToolsService {
         }
 
         if (!workingPath) {
-            return shimBlock ? { installed: false, blocked: shimBlock } : { installed: false };
+            return {
+                installed: false,
+                ...(shimBlock && { blocked: shimBlock }),
+                ...(failure && { failure }),
+            };
         }
 
         if (entry.requiredPrograms && entry.requiredPrograms.length > 1) {
@@ -501,6 +560,19 @@ export class ToolsService {
         return { installed: true, ...(version && { version }) };
     }
 
+    #probeAndroid(searchPath: string): Probe {
+        const sdk = findAndroidSdk({
+            home: this.#homeDir(),
+            platform: this.#platform,
+            env: this.#env(),
+            programs: {
+                adb: findAllOnPath('adb', searchPath, this.#platform),
+                sdkmanager: findAllOnPath('sdkmanager', searchPath, this.#platform),
+            },
+        });
+        return sdk ? { installed: true, ...(sdk.version && { version: sdk.version }) } : { installed: false };
+    }
+
     #invalidateProbes(): void {
         this.#probeCache = undefined;
         this.#probeInflight = undefined;
@@ -517,10 +589,10 @@ export class ToolsService {
         const generation = this.#probeGeneration;
         const flight = (async () => {
             const searchPath = await this.#effectivePath();
-            const machine = this.#machine(searchPath);
             const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(searchPath) : true;
+            const machine = this.#machine(searchPath, cltInstalled);
             const entries = await Promise.all(
-                MANAGED_TOOLS.map(async entry => {
+                this.#entries.map(async entry => {
                     const probed = await this.#probeProgram(entry, searchPath, cltInstalled);
                     const plan = probed.installed || probed.blocked ? undefined : this.#runnablePlan(entry.id, machine);
                     return [
@@ -702,7 +774,7 @@ export class ToolsService {
 
     async #runJob(entry: ToolCatalogEntry, plan: ToolInstallPlan, job: Job): Promise<void> {
         const searchPath = await this.#effectivePath();
-        const machine = this.#machine(searchPath);
+        const machine = this.#machine(searchPath, true);
         let profileWarning: string | undefined;
 
         if (plan.kind === 'archive') {
@@ -774,7 +846,11 @@ export class ToolsService {
         const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(afterPath) : true;
         const after = await this.#probeProgram(entry, afterPath, cltInstalled);
         if (!after.installed) {
-            throw new Error(`The installer finished, but ${entry.name} was not found`);
+            throw new Error(
+                after.failure
+                    ? `${entry.name} was installed, but it does not run: ${after.failure}`
+                    : `The installer finished, but ${entry.name} was not found`
+            );
         }
 
         const baseMessage = after.version ? `Installed ${after.version}` : 'Installed';

@@ -448,7 +448,7 @@ export interface Transport {
     /** Developer tools on the machine the daemon runs on (`GET /v1/tools`). */
     getDeviceTools: () => Promise<DeviceTools>;
     /** Installs a missing developer tool for the user's account (`POST /v1/tools/install`) and answers at once; progress is `DeviceTool.maintenance`. */
-    installDeviceTool: (tool: DeviceToolId) => Promise<void>;
+    installDeviceTool: (tool: DeviceToolId, licenseAccepted?: boolean) => Promise<void>;
     /** Marks or unmarks a developer tool as ignored on this device (`POST /v1/tools/ignore`). */
     ignoreDeviceTool: (tool: DeviceToolId, ignored: boolean) => Promise<void>;
     /** Who the commits made on the daemon's machine are by (`GET /v1/git-identity`): git's own setting, else an account Clowdy fills in. */

@@ -1938,6 +1938,7 @@ export class FixtureTransport implements Transport {
                 ...(extra.required && { required: true }),
                 ...(extra.note && { note: extra.note }),
                 ...(extra.noteMessage && { noteMessage: extra.noteMessage }),
+                ...(!installed && extra.licenseUrl && { licenseUrl: extra.licenseUrl }),
                 ...(this.#toolMaintenance.has(id) && { maintenance: this.#toolMaintenance.get(id) }),
                 ...(this.#toolsScript === 'no_installer' && { canInstall: false, installCommand: undefined }),
                 ...(this.#toolsScript === 'partial' &&
@@ -2020,6 +2021,51 @@ export class FixtureTransport implements Transport {
                     note: 'Docker Desktop has its own license terms and may require administrator rights',
                     noteMessage: { key: 'daemon_tool_docker_desktop' },
                 }),
+                entry('xcode', 'Xcode', ['xcodebuild'], 'https://apps.apple.com/app/xcode/id497799835', {
+                    version: '27.3',
+                    note: 'Install from the App Store with your Apple ID',
+                    noteMessage: { key: 'daemon_tool_xcode' },
+                }),
+                entry('cocoapods', 'CocoaPods', ['pod'], 'https://guides.cocoapods.org/using/getting-started.html', {
+                    version: '1.17.0',
+                    canInstall: true,
+                    installCommand: 'brew install cocoapods',
+                }),
+                entry(
+                    'android',
+                    'Android SDK',
+                    ['adb', 'sdkmanager', 'avdmanager'],
+                    'https://developer.android.com/tools/agents/android-cli',
+                    {
+                        version: '37.0.3',
+                        canInstall: true,
+                        installCommand: 'android sdk install platform-tools cmdline-tools/latest',
+                        licenseUrl: 'https://developer.android.com/studio/terms',
+                    }
+                ),
+                entry('flutter', 'Flutter and Dart', ['flutter', 'dart'], 'https://docs.flutter.dev/install', {
+                    version: '3.50.4',
+                    canInstall: true,
+                    installCommand: 'git clone --filter=blob:none -b stable https://github.com/flutter/flutter.git',
+                }),
+                entry(
+                    'ruby',
+                    'Ruby',
+                    ['ruby', 'gem', 'bundle'],
+                    'https://www.ruby-lang.org/en/documentation/installation/',
+                    { version: '4.1.0', canInstall: true, installCommand: 'brew install ruby' }
+                ),
+                entry('php', 'PHP', ['php'], 'https://www.php.net/manual/en/install.php', {
+                    version: '8.6.1',
+                    canInstall: true,
+                    installCommand: 'brew install php',
+                }),
+                entry('dotnet', '.NET SDK', ['dotnet'], 'https://dotnet.microsoft.com/download', {
+                    version: '10.0.405',
+                    canInstall: true,
+                    installCommand:
+                        "curl --proto '=https' --tlsv1.2 -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel LTS --install-dir ~/.dotnet",
+                }),
                 fromSourceControl('git', ['git'], github.git),
                 fromSourceControl('gh', ['gh'], github.gh),
                 fromSourceControl('glab', ['glab'], gitlab.glab),
@@ -2027,7 +2073,7 @@ export class FixtureTransport implements Transport {
         };
     }
 
-    async installDeviceTool(tool: DeviceToolId): Promise<void> {
+    async installDeviceTool(tool: DeviceToolId, _licenseAccepted?: boolean): Promise<void> {
         if (tool === 'git' || tool === 'gh') {
             this.#gitHub.install(tool);
             return;
