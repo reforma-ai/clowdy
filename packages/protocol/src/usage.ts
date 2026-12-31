@@ -18,6 +18,10 @@ export interface UsageTotals {
     /** Agent runs started: chats, threads and native sub-agents. */
     runs: number;
     worktrees: number;
+    /** Pull requests and merge requests created directly in Clowdy (via UI or `clowdy git pr-create`). */
+    pullRequests: number;
+    /** The part of `pullRequests` opened by agents (`clowdy git pr-create`). */
+    agentPullRequests: number;
 }
 
 /**

@@ -1002,11 +1002,13 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         options: () => [
             m.desktop_usage_tokens(),
             m.desktop_usage_cost(),
+            m.desktop_usage_pull_requests(),
             m.desktop_workspace_chats(),
             m.desktop_usage_messages(),
             m.desktop_usage_runs(),
+            'Worktrees',
         ],
-        keywords: 'statistics stats chart graph analytics spend money price',
+        keywords: 'statistics stats chart graph analytics spend money price pr',
     },
     {
         id: 'usage.sync',

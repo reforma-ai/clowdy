@@ -90,7 +90,7 @@ import {
 import { getProject } from '../db/projects';
 import { childResults, getRun } from '../db/runs';
 import { getToolImage, getToolImageSource } from '../db/toolImages';
-import { usageStatistics } from '../db/usage';
+import { recordUsage, usageStatistics } from '../db/usage';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
@@ -2297,6 +2297,7 @@ export function createRoutes(context: RouteContext): Route[] {
                                 return { place: latest, options: await gitBaseOf(latest) };
                             }
                         );
+                        recordUsage(store.db, { projectId: id, at: Date.now(), pullRequests: 1 });
                         if (place.workspace?.id) {
                             const ownerChatId = chatsOfWorkspace(store.db, place.workspace.id)[0];
                             if (ownerChatId) {

@@ -3597,33 +3597,38 @@ export class FixtureTransport implements Transport {
                 const day = new Date();
                 day.setDate(day.getDate() - (kept - 1 - index));
                 const period = day.toLocaleDateString('en-CA');
-                return shares.flatMap(({ id: projectId, share }, spaceIndex) => [
-                    {
-                        period,
-                        projectId,
-                        chats: Math.round(70 * wave(index, 1.7) * share),
-                        threads: Math.round(43 * wave(index, 1.7) * share),
-                        messages: Math.round(230 * wave(index, 1.1) * share),
-                        runs: Math.round(150 * wave(index, 0.8) * share),
-                        worktrees: Math.round(9 * wave(index, 2.1) * share),
-                    },
-                    ...models.map(({ engine, model, ...part }, modelIndex) => {
-                        // Each day has another order of models and Spaces.
-                        const tokens =
-                            wave(index, 1.3) * share * part.share * 2 * wave(index + modelIndex, 1.9 + spaceIndex);
-                        return {
+                return shares.flatMap(({ id: projectId, share }, spaceIndex) => {
+                    const pullRequests = Math.round(6 * wave(index, 1.4) * share);
+                    return [
+                        {
                             period,
                             projectId,
-                            engine,
-                            model,
-                            inputTokens: Math.round(1.4e9 * tokens),
-                            cacheInputTokens: Math.round(1.4e9 * tokens),
-                            cacheReadTokens: Math.round(1.36e9 * tokens),
-                            outputTokens: Math.round(5e6 * tokens),
-                            costUsd: 240 * wave(index, 0.9) * share * part.cost,
-                        };
-                    }),
-                ]);
+                            chats: Math.round(70 * wave(index, 1.7) * share),
+                            threads: Math.round(43 * wave(index, 1.7) * share),
+                            messages: Math.round(230 * wave(index, 1.1) * share),
+                            runs: Math.round(150 * wave(index, 0.8) * share),
+                            worktrees: Math.round(9 * wave(index, 2.1) * share),
+                            pullRequests,
+                            agentPullRequests: Math.round(pullRequests * 0.65),
+                        },
+                        ...models.map(({ engine, model, ...part }, modelIndex) => {
+                            // Each day has another order of models and Spaces.
+                            const tokens =
+                                wave(index, 1.3) * share * part.share * 2 * wave(index + modelIndex, 1.9 + spaceIndex);
+                            return {
+                                period,
+                                projectId,
+                                engine,
+                                model,
+                                inputTokens: Math.round(1.4e9 * tokens),
+                                cacheInputTokens: Math.round(1.4e9 * tokens),
+                                cacheReadTokens: Math.round(1.36e9 * tokens),
+                                outputTokens: Math.round(5e6 * tokens),
+                                costUsd: 240 * wave(index, 0.9) * share * part.cost,
+                            };
+                        }),
+                    ];
+                });
             }).flat(),
             spaceNames: Object.fromEntries(spaces.map(({ id, name }) => [id, name])),
         };

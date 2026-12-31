@@ -130,6 +130,10 @@ function noteOf(root: RootStore, metric: UsageMetric, { total, models }: Combine
             return m.desktop_usage_runs_note();
         case 'worktrees':
             return m.desktop_usage_worktrees_note();
+        case 'pullRequests':
+            return m.desktop_usage_pull_requests_note({
+                count: formatMetric('pullRequests', total.agentPullRequests),
+            });
     }
 }
 

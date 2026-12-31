@@ -16,15 +16,24 @@ const THIN_BARS = 20;
 
 /** What the count of a bar is made of, where it has parts worth telling. */
 function partsOf(metric: UsageMetric, bar: UsageBar): { label: string; value: string }[] {
-    if (metric !== 'tokens') return [];
-    return [
-        { label: m.desktop_usage_cached(), value: formatMetric('tokens', bar.cacheReadTokens) },
-        {
-            label: m.desktop_usage_not_cached(),
-            value: formatMetric('tokens', Math.max(0, bar.inputTokens - bar.cacheReadTokens)),
-        },
-        { label: m.desktop_usage_output(), value: formatMetric('tokens', bar.outputTokens) },
-    ];
+    if (metric === 'tokens')
+        return [
+            { label: m.desktop_usage_cached(), value: formatMetric('tokens', bar.cacheReadTokens) },
+            {
+                label: m.desktop_usage_not_cached(),
+                value: formatMetric('tokens', Math.max(0, bar.inputTokens - bar.cacheReadTokens)),
+            },
+            { label: m.desktop_usage_output(), value: formatMetric('tokens', bar.outputTokens) },
+        ];
+    if (metric === 'pullRequests')
+        return [
+            { label: m.desktop_usage_by_agents(), value: formatMetric('pullRequests', bar.agentPullRequests) },
+            {
+                label: m.desktop_usage_manual(),
+                value: formatMetric('pullRequests', Math.max(0, bar.pullRequests - bar.agentPullRequests)),
+            },
+        ];
+    return [];
 }
 
 /**
