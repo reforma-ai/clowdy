@@ -1638,6 +1638,7 @@ describe("clowdy in an agent's shell, against a daemon", () => {
             'git_post_commit',
             'git_pr_attribution',
             'git_pr_create',
+            'git_pr_merge',
             'image_generate',
             'lock_acquire',
             'lock_release',

@@ -793,7 +793,7 @@ describe('granular Autopilot policies', () => {
         expect(told.startsWith('Three')).toBe(true);
         expect(told).toContain(notice);
         expect(told).toContain('Autopilot Full mode');
-        expect(told).toContain('Clowdy never merges the PR itself');
+        expect(told).toContain('use the merge command from the message');
         expect(await turn('Four')).not.toContain(notice);
     });
 
@@ -1060,7 +1060,7 @@ describe('granular Autopilot policies', () => {
             },
         });
         expect(fullAutoMergePrompt).toContain('merge when ready: enabled');
-        expect(fullAutoMergePrompt).toContain('merge it yourself and follow what the merge starts');
+        expect(fullAutoMergePrompt).toContain('use the merge command from the message');
         expect(fullPrompt).not.toContain('merge it yourself');
 
         const localOnlyPrompt = systemPrompt(

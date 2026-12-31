@@ -251,6 +251,8 @@ describe('toolsFor and the system prompt follow the stored switch', () => {
         writeFileSync(join(dir, 'skills', 'computer-use', 'SKILL.md'), '# Computer use');
         const on = computerUsePrompt(dir, true);
         expect(on).toContain('For website interaction');
+        expect(on).toContain('interaction with a macOS app');
+        expect(on).toContain('unless the user chose another browser');
         expect(computerUsePrompt(dir, true, true)).toBe(on);
         const off = computerUsePrompt(dir, true, false);
         expect(off).toContain(join(dir, 'skills', 'computer-use', 'SKILL.md'));

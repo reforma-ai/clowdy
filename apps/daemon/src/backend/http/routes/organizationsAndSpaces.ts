@@ -33,7 +33,8 @@ import { AfterBackendCommit } from './types';
 import type { BackendInvitationInput } from '@clowdy/protocol';
 import type { BackendRouteServices, RouteEntry } from './types';
 
-const githubOperationSchema = z.enum(['clone', 'fetch', 'push', 'create_pull_request']);
+const githubGrantOperationSchema = z.enum(['clone', 'fetch', 'push', 'create_pull_request', 'merge_pull_request']);
+const githubAuthorizeOperationSchema = z.enum(['clone', 'fetch', 'push', 'create_pull_request']);
 
 const bindGitHubInstallationSchema = z.strictObject({
     installationId: safePositiveInt,
@@ -44,7 +45,7 @@ const putGitHubGrantSchema = z.strictObject({
     repository: z.string(),
     installationId: safePositiveInt,
     repositoryId: safePositiveInt,
-    operations: z.array(githubOperationSchema),
+    operations: z.array(githubGrantOperationSchema),
     // Validated against stored revision inside github.put so missing/stale values both return 409 conflict.
     revision: z.unknown().optional(),
 });
@@ -52,7 +53,7 @@ const putGitHubGrantSchema = z.strictObject({
 const authorizeGitHubSchema = z.strictObject({
     identity: z.literal('team'),
     machineId: z.string(),
-    operation: githubOperationSchema,
+    operation: githubAuthorizeOperationSchema,
     repository: z.string(),
 });
 

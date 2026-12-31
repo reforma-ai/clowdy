@@ -306,7 +306,7 @@ function isSafeWin32ClowdyCommand(trimmed: string, shimCommand: string | undefin
 }
 
 /** The `clowdy` commands that send something to the repository's host. */
-const PUBLISHES = /(?:clowdy(?:\.cmd)?|CLOWDY_CLI\}?%?)\s+git[\s-]+(?:carry|pr-create)\b/i;
+const PUBLISHES = /(?:clowdy(?:\.cmd)?|CLOWDY_CLI\}?%?)\s+git[\s-]+(?:carry|pr-create|pr-merge)\b/i;
 
 /**
  * Reports whether `command` is a single, unchained invocation of Clowdy's own CLI (`clowdy`, `$CLOWDY_CLI`, or `shimCommand`),
@@ -319,7 +319,7 @@ export function isSafeClowdyCommand(
 ): boolean {
     const trimmed = command.trim();
     if (!trimmed || /[\0\r\n]/.test(trimmed)) return false;
-    // What leaves the device is asked about like `git push` and `gh pr create`, however its words are quoted.
+    // What leaves the device is asked about like `git push`, `gh pr create` and `gh pr merge`, however its words are quoted.
     if (PUBLISHES.test(trimmed.replace(/["'\\]/g, ''))) return false;
     if (platform === 'win32') return isSafeWin32ClowdyCommand(trimmed, shimCommand);
 

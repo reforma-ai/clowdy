@@ -54,6 +54,8 @@ export function actionResultText(tool: string, result: unknown): string | undefi
             return '';
         case 'git_pr_create':
             return typeof value.url === 'string' ? value.url : undefined;
+        case 'git_pr_merge':
+            return typeof value.sha === 'string' ? `Merged ${value.url} as ${value.sha}` : undefined;
         default:
             return undefined;
     }
