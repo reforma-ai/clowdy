@@ -90,6 +90,21 @@ describe('colorScheme', () => {
         expect(
             contrastRatio(hexToRgb(blackOnWhite['--color-primary-muted-content']), compositedLight20)
         ).toBeGreaterThanOrEqual(4.5);
+
+        // Vivid saturated backgrounds stay faithful to the picked hex while keeping text and secondary plates readable.
+        const electricBlue = generateModeTokens({ base: '#006dff', accent: '#d97348', contrast: 54 }, 'dark');
+        expect(electricBlue['--color-surface']).toBe('#006dff');
+        expect(electricBlue['--color-text']).toBe('#ffffff');
+        expect(
+            contrastRatio(hexToRgb(electricBlue['--color-text']), hexToRgb(electricBlue['--color-surface']))
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(electricBlue['--color-background']).not.toBe('#006dff');
+
+        // Pure OLED black stays pure black while stepping elevated layers slightly lighter for separation.
+        const oledBlack = generateModeTokens({ base: '#000000', accent: '#d97348', contrast: 50 }, 'dark');
+        expect(oledBlack['--color-surface']).toBe('#000000');
+        expect(oledBlack['--color-background']).not.toBe('#000000');
+        expect(oledBlack['--color-surface-float']).not.toBe('#000000');
     });
 
     it('increases surface and text separation when contrast rises', () => {

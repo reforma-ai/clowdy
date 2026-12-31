@@ -349,13 +349,12 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
     const t = contrast / 100;
     const spread = 0.55 + t * 1.15;
 
-    const baseLch = rgbToOklch(hexToRgb(baseHex));
+    const baseRgb = hexToRgb(baseHex);
+    const baseLch = rgbToOklch(baseRgb);
     const accentRgb = hexToRgb(accentHex);
     const accentLch = rgbToOklch(accentRgb);
 
-    const neutralC = Math.min(baseLch.c, 0.085);
     const h = baseLch.h;
-
     const tokens: Record<string, string> = {};
 
     const accentLight = oklchToHex({
@@ -386,43 +385,61 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
 
     const primaryContent = pickReadableForeground(accentHex);
 
-    if (mode === 'light') {
-        const surfaceL = clamp(baseLch.l, 0.86, 0.995);
-        const surfaceC = neutralC * 0.65;
-        const surface = oklchToHex({ l: surfaceL, c: surfaceC, h });
-        const floatL = Math.min(1, surfaceL + 0.025 * spread);
-        const surfaceFloat = oklchToHex({ l: floatL, c: surfaceC * 0.25, h });
+    // Keep the user's chosen background color faithful (no silent desaturation or lightness crush),
+    // and choose light vs dark text polarity from the actual surface so any picked color stays readable.
+    const surface = baseHex;
+    const surfaceL = baseLch.l;
+    const surfaceC = baseLch.c;
+    const isLightSurface =
+        contrastRatio(baseRgb, { r: 20, g: 20, b: 20 }) > contrastRatio(baseRgb, { r: 255, g: 255, b: 255 });
+
+    if (isLightSurface) {
+        const floatL = Math.min(1, surfaceL + 0.03 * spread);
+        const surfaceFloat = oklchToHex({
+            l: floatL,
+            c: surfaceC * (surfaceL > 0.9 ? 0.35 : 0.85),
+            h,
+        });
         const background = oklchToHex({
-            l: clamp(surfaceL - 0.032 * spread, 0.76, surfaceL - 0.012),
-            c: neutralC * 0.78,
+            l: clamp(surfaceL - 0.036 * spread, 0.08, Math.max(0.08, surfaceL - 0.014)),
+            c: surfaceC,
             h,
         });
 
-        const sec50 = oklchToHex({ l: Math.min(0.998, surfaceL + 0.012), c: surfaceC * 0.45, h });
+        const sec50 = oklchToHex({ l: Math.min(0.998, surfaceL + 0.014), c: surfaceC * 0.6, h });
         const sec100 = background;
         const sec200 = oklchToHex({
-            l: clamp(surfaceL - 0.052 * spread, 0.72, surfaceL - 0.02),
-            c: neutralC * 0.85,
+            l: clamp(surfaceL - 0.052 * spread, 0.06, Math.max(0.06, surfaceL - 0.02)),
+            c: surfaceC * 0.96,
             h,
         });
         const sec300 = oklchToHex({
-            l: clamp(surfaceL - 0.105 * spread, 0.62, surfaceL - 0.04),
-            c: neutralC * 0.88,
+            l: clamp(surfaceL - 0.105 * spread, 0.05, Math.max(0.05, surfaceL - 0.04)),
+            c: surfaceC * 0.92,
             h,
         });
         const sec400 = oklchToHex({
-            l: clamp(surfaceL - 0.16 * spread, 0.52, surfaceL - 0.065),
-            c: neutralC * 0.82,
+            l: clamp(surfaceL - 0.16 * spread, 0.04, Math.max(0.04, surfaceL - 0.065)),
+            c: surfaceC * 0.85,
             h,
         });
-        const sec500 = oklchToHex({ l: clamp(surfaceL - 0.25 * spread, 0.44, 0.78), c: neutralC * 0.55, h });
-        const sec600 = oklchToHex({ l: clamp(0.62 - t * 0.1, 0.48, 0.64), c: neutralC * 0.45, h });
-        const sec700 = oklchToHex({ l: clamp(0.49 - t * 0.1, 0.36, 0.52), c: neutralC * 0.38, h });
-        const sec800 = oklchToHex({ l: clamp(0.36 - t * 0.08, 0.24, 0.38), c: neutralC * 0.32, h });
-        const sec900 = oklchToHex({ l: clamp(0.28 - t * 0.1, 0.16, 0.3), c: Math.min(neutralC * 0.28, 0.016), h });
-        const sec950 = oklchToHex({ l: clamp(0.24 - t * 0.12, 0.11, 0.25), c: Math.min(neutralC * 0.22, 0.014), h });
+        const sec500 = oklchToHex({
+            l: clamp(surfaceL - 0.25 * spread, 0.32, Math.max(0.32, surfaceL - 0.12)),
+            c: Math.min(surfaceC * 0.6, 0.08),
+            h,
+        });
+        const sec600 = oklchToHex({ l: clamp(0.62 - t * 0.1, 0.42, 0.64), c: Math.min(surfaceC * 0.45, 0.05), h });
+        const sec700 = oklchToHex({ l: clamp(0.49 - t * 0.1, 0.32, 0.52), c: Math.min(surfaceC * 0.38, 0.04), h });
+        const sec800 = oklchToHex({ l: clamp(0.36 - t * 0.08, 0.22, 0.38), c: Math.min(surfaceC * 0.32, 0.03), h });
+        const vividLight = surfaceL < 0.78;
+        const sec900 = vividLight
+            ? '#141414'
+            : oklchToHex({ l: clamp(0.28 - t * 0.1, 0.16, 0.3), c: Math.min(surfaceC * 0.25, 0.016), h });
+        const sec950 = vividLight
+            ? '#0c0c0c'
+            : oklchToHex({ l: clamp(0.24 - t * 0.12, 0.11, 0.25), c: Math.min(surfaceC * 0.2, 0.014), h });
 
-        const tintRgb = oklchToRgb({ l: 0.34, c: Math.min(neutralC * 1.15, 0.055), h });
+        const tintRgb = oklchToRgb({ l: 0.22, c: Math.min(surfaceC * 0.6, 0.06), h });
         const alphaScale = 0.65 + t * 0.95;
 
         tokens['--color-light'] = surface;
@@ -453,10 +470,10 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         for (const [name, alpha] of ALPHA_STEPS) {
             tokens[`--color-dark-${name}`] = rgbaString(tintRgb, Math.min(0.95, alpha * alphaScale));
         }
-        tokens['--color-dark'] = oklchToHex({ l: 0.34, c: Math.min(neutralC * 1.15, 0.055), h });
+        tokens['--color-dark'] = oklchToHex({ l: 0.22, c: Math.min(surfaceC * 0.6, 0.06), h });
         tokens['--color-dark-a100'] = tokens['--color-dark'];
 
-        const mutedTextAlpha = clamp(0.46 + t * 0.34, 0.46, 0.8);
+        const mutedTextAlpha = vividLight ? clamp(0.68 + t * 0.24, 0.68, 0.92) : clamp(0.46 + t * 0.34, 0.46, 0.8);
         const inkRgb = hexToRgb(sec950);
 
         tokens['--color-surface'] = surface;
@@ -487,12 +504,11 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-chat-composer-header'] = tokens['--color-primary-a8'];
         tokens['--color-chat-message'] = tokens['--color-primary-a15'];
         tokens['--color-chat-message-content'] = sec950;
-        tokens['--color-chat-overlay'] = rgbaString(hexToRgb(surface), 0.25);
+        tokens['--color-chat-overlay'] = rgbaString(baseRgb, 0.25);
 
-        const surfaceRgb = hexToRgb(surface);
-        const mutedLightBgHex = rgbToHex(compositeOver(accentRgb, 0.08, surfaceRgb));
+        const mutedLightBgHex = rgbToHex(compositeOver(accentRgb, 0.08, baseRgb));
         let mutedStrongAlpha = 0.2;
-        let mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, surfaceRgb));
+        let mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, baseRgb));
         const readablePrimaryText = ensureContrast(accentLch, surface, 4.5, true);
         let readableMutedContent = ensureContrast(accentLch, mutedStrongBgHex, 4.5, true);
         const meetsLightMuted = (fgHex: string, strongHex: string) =>
@@ -503,7 +519,7 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
             readableMutedContent = pickReadableForeground(mutedLightBgHex);
             while (!meetsLightMuted(readableMutedContent, mutedStrongBgHex) && mutedStrongAlpha > 0.08) {
                 mutedStrongAlpha = Math.max(0.08, Math.round((mutedStrongAlpha - 0.02) * 100) / 100);
-                mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, surfaceRgb));
+                mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, baseRgb));
             }
         }
 
@@ -521,54 +537,53 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-primary-muted-text'] = rgbaString(hexToRgb(readablePrimaryText), 0.72);
         tokens['--color-focus-ring'] = tokens['--color-primary-muted-border'];
     } else {
-        const surfaceL = clamp(baseLch.l, 0.13, 0.3);
-        const surfaceC = neutralC * 0.8;
-        const surface = oklchToHex({ l: surfaceL, c: surfaceC, h });
-        const background = oklchToHex({
-            l: clamp(surfaceL - 0.042 * spread, 0.07, surfaceL - 0.014),
-            c: surfaceC * 0.9,
-            h,
-        });
-        const surfaceFloat = oklchToHex({
-            l: clamp(surfaceL - 0.036 * spread, 0.08, surfaceL - 0.012),
-            c: surfaceC * 0.92,
-            h,
-        });
+        const nearBlack = surfaceL < 0.14;
+        const vividDark = surfaceL > 0.35;
+        const liftedDarkL = Math.max(surfaceL, 0.14);
+        const background = nearBlack
+            ? oklchToHex({ l: clamp(liftedDarkL + 0.025 * spread, 0.15, 0.22), c: surfaceC * 0.9, h })
+            : oklchToHex({ l: clamp(surfaceL - 0.048 * spread, 0.04, surfaceL - 0.016), c: surfaceC, h });
+        const surfaceFloat = nearBlack
+            ? oklchToHex({ l: clamp(liftedDarkL + 0.045 * spread, 0.17, 0.26), c: surfaceC * 0.92, h })
+            : oklchToHex({ l: clamp(surfaceL - 0.038 * spread, 0.06, surfaceL - 0.012), c: surfaceC, h });
 
         const sec950 = background;
         const sec900 = surface;
-        const sec800 = oklchToHex({
-            l: clamp(surfaceL + 0.072 * spread, surfaceL + 0.03, 0.44),
-            c: surfaceC * 0.88,
+        // On vivid mid-dark surfaces (e.g. #006DFF), step secondary plates slightly darker so white text keeps high contrast.
+        const sec800 = vividDark
+            ? oklchToHex({ l: clamp(surfaceL - 0.065 * spread, 0.18, surfaceL - 0.03), c: surfaceC, h })
+            : oklchToHex({ l: clamp(liftedDarkL + 0.072 * spread, liftedDarkL + 0.03, 0.52), c: surfaceC * 0.92, h });
+        const sec700 = vividDark
+            ? oklchToHex({ l: clamp(surfaceL + 0.12 * spread, surfaceL + 0.06, 0.82), c: surfaceC * 0.82, h })
+            : oklchToHex({ l: clamp(liftedDarkL + 0.148 * spread, liftedDarkL + 0.07, 0.62), c: surfaceC * 0.82, h });
+        const sec600 = vividDark
+            ? oklchToHex({ l: clamp(surfaceL + 0.2 * spread, surfaceL + 0.12, 0.88), c: surfaceC * 0.68, h })
+            : oklchToHex({ l: clamp(liftedDarkL + 0.23 * spread, liftedDarkL + 0.12, 0.72), c: surfaceC * 0.65, h });
+        const sec500 = oklchToHex({
+            l: clamp(surfaceL + 0.34 * spread, Math.min(0.86, surfaceL + 0.2), 0.88),
+            c: Math.min(surfaceC * 0.45, 0.08),
             h,
         });
-        const sec700 = oklchToHex({
-            l: clamp(surfaceL + 0.148 * spread, surfaceL + 0.07, 0.54),
-            c: surfaceC * 0.78,
-            h,
-        });
-        const sec600 = oklchToHex({
-            l: clamp(surfaceL + 0.23 * spread, surfaceL + 0.12, 0.66),
-            c: surfaceC * 0.62,
-            h,
-        });
-        const sec500 = oklchToHex({ l: clamp(surfaceL + 0.34 * spread, 0.58, 0.76), c: surfaceC * 0.45, h });
-        const sec400 = oklchToHex({ l: clamp(0.76 + t * 0.06, 0.74, 0.84), c: surfaceC * 0.32, h });
-        const sec300 = oklchToHex({ l: clamp(0.84 + t * 0.06, 0.82, 0.92), c: surfaceC * 0.26, h });
-        const sec200 = oklchToHex({ l: clamp(0.9 + t * 0.06, 0.88, 0.97), c: surfaceC * 0.22, h });
-        const sec100 = oklchToHex({ l: clamp(0.93 + t * 0.05, 0.92, 0.985), c: surfaceC * 0.18, h });
-        const sec50 = oklchToHex({ l: clamp(0.96 + t * 0.035, 0.95, 0.995), c: surfaceC * 0.14, h });
+        const sec400 = oklchToHex({ l: clamp(0.76 + t * 0.06, 0.74, 0.84), c: Math.min(surfaceC * 0.3, 0.04), h });
+        const sec300 = oklchToHex({ l: clamp(0.84 + t * 0.06, 0.82, 0.92), c: Math.min(surfaceC * 0.25, 0.03), h });
+        const sec200 = vividDark
+            ? '#ffffff'
+            : oklchToHex({ l: clamp(0.9 + t * 0.06, 0.88, 0.97), c: Math.min(surfaceC * 0.2, 0.02), h });
+        const sec100 = vividDark
+            ? '#ffffff'
+            : oklchToHex({ l: clamp(0.93 + t * 0.05, 0.92, 0.985), c: Math.min(surfaceC * 0.16, 0.015), h });
+        const sec50 = vividDark
+            ? '#ffffff'
+            : oklchToHex({ l: clamp(0.96 + t * 0.035, 0.95, 0.995), c: Math.min(surfaceC * 0.12, 0.012), h });
 
-        const lightTintRgb = oklchToRgb({
-            l: clamp(0.94 + t * 0.05, 0.93, 0.99),
-            c: Math.min(neutralC * 0.25, 0.012),
-            h,
-        });
-        const lightHex = oklchToHex({
-            l: clamp(0.94 + t * 0.05, 0.93, 0.99),
-            c: Math.min(neutralC * 0.25, 0.012),
-            h,
-        });
+        const lightHex = vividDark
+            ? '#ffffff'
+            : oklchToHex({
+                  l: clamp(0.94 + t * 0.05, 0.93, 0.99),
+                  c: Math.min(surfaceC * 0.2, 0.012),
+                  h,
+              });
+        const lightTintRgb = hexToRgb(lightHex);
         const alphaScale = 0.65 + t * 1.1;
 
         tokens['--color-light'] = lightHex;
@@ -590,7 +605,7 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-secondary-900'] = sec900;
         tokens['--color-secondary-950'] = sec950;
 
-        const mutedTextAlpha = clamp(0.52 + t * 0.32, 0.52, 0.84);
+        const mutedTextAlpha = vividDark ? clamp(0.76 + t * 0.2, 0.76, 0.96) : clamp(0.52 + t * 0.32, 0.52, 0.84);
 
         tokens['--color-surface'] = surface;
         tokens['--color-surface-float'] = surfaceFloat;
@@ -599,8 +614,12 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-secondary'] = sec800;
         tokens['--color-secondary-light'] = sec800;
         tokens['--color-secondary-lighten'] = sec700;
-        tokens['--color-secondary-border'] = sec700;
-        tokens['--color-secondary-border-hover'] = sec600;
+        tokens['--color-secondary-border'] = vividDark
+            ? rgbaString(lightTintRgb, Math.min(0.45, 0.26 * alphaScale))
+            : sec700;
+        tokens['--color-secondary-border-hover'] = vividDark
+            ? rgbaString(lightTintRgb, Math.min(0.62, 0.38 * alphaScale))
+            : sec600;
         tokens['--color-secondary-content'] = sec200;
         tokens['--color-secondary-muted'] = rgbaString(lightTintRgb, Math.min(0.34, 0.16 * alphaScale));
         tokens['--color-secondary-muted-light'] = rgbaString(lightTintRgb, Math.min(0.22, 0.09 * alphaScale));
@@ -622,10 +641,9 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-chat-message-content'] = lightHex;
         tokens['--color-chat-overlay'] = 'rgba(0, 0, 0, 0.2)';
 
-        const surfaceRgb = hexToRgb(surface);
-        const mutedLightBgHex = rgbToHex(compositeOver(accentRgb, 0.2, surfaceRgb));
+        const mutedLightBgHex = rgbToHex(compositeOver(accentRgb, 0.2, baseRgb));
         let mutedStrongAlpha = 0.4;
-        let mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, surfaceRgb));
+        let mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, baseRgb));
         const readablePrimaryText = ensureContrast(
             { l: Math.max(accentLch.l, 0.72), c: accentLch.c * 0.9, h: accentLch.h },
             surface,
@@ -651,7 +669,7 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
             mutedStrongAlpha > 0.2
         ) {
             mutedStrongAlpha = Math.max(0.2, Math.round((mutedStrongAlpha - 0.02) * 100) / 100);
-            mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, surfaceRgb));
+            mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, baseRgb));
         }
 
         tokens['--color-primary'] = accentHex;
