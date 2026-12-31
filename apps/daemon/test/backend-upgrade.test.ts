@@ -361,6 +361,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             actor: { kind: 'system' },
             detail: { from: 48, to: 49, backup: expect.stringMatching(/^backend\.v48-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 49, to: 50, backup: expect.stringMatching(/^backend\.v49-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.
@@ -841,6 +846,7 @@ test('v36 upgrades cleanly through v37 with persistent idempotency_keys table an
         { detail: expect.stringContaining('"from":46,"to":47') },
         { detail: expect.stringContaining('"from":47,"to":48') },
         { detail: expect.stringContaining('"from":48,"to":49') },
+        { detail: expect.stringContaining('"from":49,"to":50') },
     ]);
 
     const actual = withSqlite(
@@ -973,8 +979,8 @@ test('v43 upgrades to v45 with preserved sessions, desktop metadata, icons and e
     legacy.close();
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(SCHEMA_VERSION).toBe(49);
-    expect(versionOf(path)).toBe(49);
+    expect(SCHEMA_VERSION).toBe(50);
+    expect(versionOf(path)).toBe(50);
     expect(versionOf(store.upgradeBackup!)).toBe(43);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(withSqlite(store, db => db.query('SELECT * FROM session_metadata').all())).toEqual([
@@ -1133,7 +1139,7 @@ test('v44 upgrades to v45 preserving existing machine resource access rows and e
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(dbPath)).toBe(49);
+    expect(versionOf(dbPath)).toBe(50);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(44);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 
@@ -1211,7 +1217,7 @@ test('v45 upgrades to v46 by backfilling Backlog first on existing Spaces withou
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(path)).toBe(49);
+    expect(versionOf(path)).toBe(50);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(45);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 
@@ -1286,7 +1292,7 @@ test('v48 phones retain plain pushes until they register status drawing', async 
 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(versionOf(path)).toBe(49);
+    expect(versionOf(path)).toBe(50);
     expect(
         withSqlite(store, db =>
             db
@@ -1310,4 +1316,46 @@ test('v48 phones retain plain pushes until they register status drawing', async 
     expect(withSqlite(again, db => db.query('SELECT drawsStatus FROM push_registrations').all())).toEqual([
         { drawsStatus: 1 },
     ]);
+});
+
+test('v49 without push delivery tables upgrades cleanly to v50', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-upgrade-v49-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const initial = await BackendStore.openSqlite(directory);
+    await initial.close();
+    const path = join(directory, 'backend.sqlite');
+    const old = new Database(path);
+    old.exec(`
+        DROP TABLE IF EXISTS push_deliveries;
+        DROP TABLE IF EXISTS push_sync_state;
+        INSERT INTO users (id,name) VALUES ('ada','Ada');
+        INSERT INTO credentials VALUES ('hash','{}');
+        INSERT INTO credential_lifecycle VALUES ('hash','phone','ada',NULL);
+        INSERT INTO push_registrations VALUES ('phone','android','app','token','en','chats',0,1,1,5,1);
+        PRAGMA user_version=49;
+    `);
+    old.close();
+
+    const store = await BackendStore.openSqlite(directory);
+    cleanup.push(() => store.close());
+    expect(versionOf(path)).toBe(50);
+    expect(versionOf(store.upgradeBackup!)).toBe(49);
+    expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
+    expect(
+        withSqlite(store, db =>
+            db
+                .query(
+                    "SELECT name FROM sqlite_master WHERE name IN ('push_deliveries','push_sync_state') ORDER BY name"
+                )
+                .all()
+        )
+    ).toEqual([{ name: 'push_deliveries' }, { name: 'push_sync_state' }]);
+    expect(withSqlite(store, db => db.query('SELECT token,drawsStatus FROM push_registrations').all())).toEqual([
+        { token: 'token', drawsStatus: 1 },
+    ]);
+    await store.close();
+    cleanup.pop();
+    const again = await BackendStore.openSqlite(directory);
+    cleanup.push(() => again.close());
+    expect(again.upgradeBackup).toBeUndefined();
 });
