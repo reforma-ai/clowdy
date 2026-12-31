@@ -36,7 +36,7 @@ XDG_DATA_HOME. The probe environment was built from scratch, without inherited
 provider tokens. The working directory was temporary too. PATH contained harmless
 opener scripts to record attempted launches without opening a real browser.
 Processes were terminated as process groups after 7–12 seconds of waiting. No code
-was submitted, account was signed out, token was copied, or login was completed.
+was submitted and no account was signed out. No tokens were copied and no login was completed.
 Temporary directories were removed afterward. No authorization URLs or user codes
 are retained in this note.
 
