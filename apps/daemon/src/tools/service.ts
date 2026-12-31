@@ -39,6 +39,14 @@ const KEEP_DONE_MS = 10 * 60_000;
 const INSTALL_TIMEOUT_MS = 20 * 60_000;
 const PROBE_TIMEOUT_MS = 10_000;
 const PROGRESS_EVERY_MS = 1000;
+/** Short TTL for idle reads so Check again still picks up tools installed outside Clowdy. */
+const PROBE_CACHE_TTL_MS = 3000;
+
+interface ProbedManaged {
+    installed: boolean;
+    version?: string;
+    plan?: ToolInstallPlan;
+}
 
 interface Job {
     state: AgentMaintenance['state'];
@@ -143,6 +151,10 @@ export class ToolsService {
     readonly #now: () => number;
     readonly #jobs = new Map<ManagedToolId, Job>();
     readonly #stopper = new AbortController();
+    #probeCache?: { at: number; results: Map<ManagedToolId, ProbedManaged> };
+    #probeInflight?: Promise<Map<ManagedToolId, ProbedManaged>>;
+    #probeGeneration = 0;
+    #wasSourceControlRunning = false;
 
     constructor(options: ToolsServiceOptions) {
         this.#db = options.db;
@@ -170,17 +182,39 @@ export class ToolsService {
     /** `GET /v1/tools`: full catalog in canonical order, with installed status, versions, install plans and ignored flags. */
     async read(): Promise<DeviceTools> {
         const ignored = readIgnoredTools(this.#db);
-        const searchPath = await this.#effectivePath();
-        const machine = this.#machine(searchPath);
-        const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(searchPath) : true;
+        const [github, gitlab] = await Promise.all([this.#github.read(), this.#gitlab.read()]);
 
-        const [managed, github, gitlab] = await Promise.all([
-            Promise.all(
-                MANAGED_TOOLS.map(entry => this.#probeManaged(entry, machine, searchPath, cltInstalled, ignored))
-            ),
-            this.#github.read(),
-            this.#gitlab.read(),
-        ]);
+        const sourceControlRunning =
+            github.git.maintenance?.state === 'running' ||
+            github.gh.maintenance?.state === 'running' ||
+            gitlab.glab.maintenance?.state === 'running';
+
+        if (!sourceControlRunning && this.#wasSourceControlRunning) {
+            this.#wasSourceControlRunning = false;
+            this.#invalidateProbes();
+        } else if (sourceControlRunning) {
+            this.#wasSourceControlRunning = true;
+        }
+
+        const managedRunning = [...this.#jobs.values()].some(job => job.state === 'running');
+        const probed = await this.#managedProbes(managedRunning || sourceControlRunning);
+
+        const managed: DeviceTool[] = MANAGED_TOOLS.map(entry => {
+            const state = probed.get(entry.id) ?? { installed: false };
+            const base: DeviceTool = {
+                id: entry.id,
+                name: entry.name,
+                programs: [...entry.programs],
+                ...(entry.required && { required: true }),
+                installed: state.installed,
+                ...(state.version && { version: state.version }),
+                ...(ignored.has(entry.id) && { ignored: true }),
+                ...(state.plan && { canInstall: true, installCommand: state.plan.command }),
+                installGuide: entry.installGuide,
+                ...(state.plan?.note && { note: state.plan.note }),
+            };
+            return this.#decorate(base, entry.id);
+        });
 
         const sourceControl: DeviceTool[] = [
             this.#fromSourceControl('git', github.git, ignored),
@@ -195,10 +229,12 @@ export class ToolsService {
     async install(tool: DeviceToolId): Promise<void> {
         if (tool === 'git' || tool === 'gh') {
             await this.#github.install(tool);
+            this.#wasSourceControlRunning = true;
             return;
         }
         if (tool === 'glab') {
             await this.#gitlab.install();
+            this.#wasSourceControlRunning = true;
             return;
         }
 
@@ -211,7 +247,7 @@ export class ToolsService {
         const searchPath = await this.#effectivePath();
         const machine = this.#machine(searchPath);
         const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(searchPath) : true;
-        const currentState = await this.#probeManaged(entry, machine, searchPath, cltInstalled, new Set());
+        const currentState = await this.#probeProgram(entry, searchPath, cltInstalled);
         if (currentState.installed) throw invalid(`${entry.name} is installed already`);
 
         const plan = this.#runnablePlan(tool, machine);
@@ -331,30 +367,49 @@ export class ToolsService {
         return { installed: true, ...(version && { version }) };
     }
 
-    async #probeManaged(
-        entry: ToolCatalogEntry,
-        machine: ToolMachine,
-        searchPath: string,
-        cltInstalled: boolean,
-        ignored: ReadonlySet<DeviceToolId>
-    ): Promise<DeviceTool> {
-        const probed = await this.#probeProgram(entry, searchPath, cltInstalled);
-        const plan = probed.installed ? undefined : this.#runnablePlan(entry.id, machine);
+    #invalidateProbes(): void {
+        this.#probeCache = undefined;
+        this.#probeInflight = undefined;
+        this.#probeGeneration++;
+    }
 
-        const base: DeviceTool = {
-            id: entry.id,
-            name: entry.name,
-            programs: [...entry.programs],
-            ...(entry.required && { required: true }),
-            installed: probed.installed,
-            ...(probed.version && { version: probed.version }),
-            ...(ignored.has(entry.id) && { ignored: true }),
-            ...(plan && { canInstall: true, installCommand: plan.command }),
-            installGuide: entry.installGuide,
-            ...(plan?.note && { note: plan.note }),
-        };
+    async #managedProbes(installRunning: boolean): Promise<Map<ManagedToolId, ProbedManaged>> {
+        if (this.#probeCache && (installRunning || this.#now() - this.#probeCache.at < PROBE_CACHE_TTL_MS)) {
+            return this.#probeCache.results;
+        }
 
-        return this.#decorate(base, entry.id);
+        if (this.#probeInflight) return this.#probeInflight;
+
+        const generation = this.#probeGeneration;
+        const flight = (async () => {
+            const searchPath = await this.#effectivePath();
+            const machine = this.#machine(searchPath);
+            const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(searchPath) : true;
+            const entries = await Promise.all(
+                MANAGED_TOOLS.map(async entry => {
+                    const probed = await this.#probeProgram(entry, searchPath, cltInstalled);
+                    const plan = probed.installed ? undefined : this.#runnablePlan(entry.id, machine);
+                    return [
+                        entry.id,
+                        {
+                            installed: probed.installed,
+                            ...(probed.version && { version: probed.version }),
+                            ...(plan && { plan }),
+                        } satisfies ProbedManaged,
+                    ] as const;
+                })
+            );
+            const results = new Map<ManagedToolId, ProbedManaged>(entries);
+            if (this.#probeGeneration === generation) {
+                this.#probeCache = { at: this.#now(), results };
+            }
+            return results;
+        })().finally(() => {
+            if (this.#probeInflight === flight) this.#probeInflight = undefined;
+        });
+
+        this.#probeInflight = flight;
+        return flight;
     }
 
     #fromSourceControl(
@@ -415,6 +470,7 @@ export class ToolsService {
 
     #fail(tool: ManagedToolId, job: Job, message: string): void {
         if (this.#stopper.signal.aborted || this.#jobs.get(tool) !== job) return;
+        this.#invalidateProbes();
         job.state = 'failed';
         job.message = message;
         this.#announce();
@@ -481,6 +537,7 @@ export class ToolsService {
                 home: this.#homeDir(),
                 platform: this.#platform,
                 shell: env.SHELL,
+                zdotdir: env.ZDOTDIR,
                 neededDirs: profileDirs,
                 existingShellPath,
             });
@@ -552,6 +609,7 @@ export class ToolsService {
 
         this.#stopper.signal.throwIfAborted();
         this.#onInstalled();
+        this.#invalidateProbes();
 
         const afterPath = await this.#effectivePath();
         const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(afterPath) : true;

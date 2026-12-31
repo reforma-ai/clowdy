@@ -190,6 +190,27 @@ export interface BinaryLinkSpec {
 }
 
 /**
+ * Checks that none of `names` in `binDir` is occupied by a file or symlink Clowdy did not create.
+ * Called both before downloading an archive and again at link time.
+ */
+export function assertLinkSlotsAvailable(binDir: string, managedRoot: string, names: readonly string[]): void {
+    for (const name of names) {
+        const linkPath = join(binDir, name);
+        let occupied = false;
+        try {
+            lstatSync(linkPath);
+            occupied = true;
+        } catch (error) {
+            if ((error as { code?: string }).code !== 'ENOENT') throw error;
+        }
+
+        if (occupied && !isClowdyLink(linkPath, managedRoot)) {
+            throw new Error(`Cannot link ${name} into ${binDir} because a file Clowdy did not create is already there`);
+        }
+    }
+}
+
+/**
  * Links `specs` into `binDir` (`~/.local/bin`), atomically replacing only symlinks that Clowdy previously created
  * under `managedRoot`. Any file or symlink not created by Clowdy is never replaced: if a required link is occupied
  * by a non-Clowdy file, throws before modifying anything; an optional link occupied by a non-Clowdy file is skipped.
@@ -201,27 +222,29 @@ export function linkBinaries(
 ): { linked: string[]; skipped: string[] } {
     mkdirSync(binDir, { recursive: true, mode: 0o755 });
 
+    assertLinkSlotsAvailable(
+        binDir,
+        managedRoot,
+        specs.filter(spec => spec.required !== false).map(spec => spec.name)
+    );
+
     const toLink: BinaryLinkSpec[] = [];
     const skipped: string[] = [];
 
     for (const spec of specs) {
-        const linkPath = join(binDir, spec.name);
-        let occupied = false;
-        try {
-            lstatSync(linkPath);
-            occupied = true;
-        } catch (error) {
-            if ((error as { code?: string }).code !== 'ENOENT') throw error;
-        }
-
-        if (occupied && !isClowdyLink(linkPath, managedRoot)) {
-            if (spec.required !== false) {
-                throw new Error(
-                    `Cannot link ${spec.name} into ${binDir} because a file Clowdy did not create is already there`
-                );
+        if (spec.required === false) {
+            const linkPath = join(binDir, spec.name);
+            let occupied = false;
+            try {
+                lstatSync(linkPath);
+                occupied = true;
+            } catch (error) {
+                if ((error as { code?: string }).code !== 'ENOENT') throw error;
             }
-            skipped.push(spec.name);
-            continue;
+            if (occupied && !isClowdyLink(linkPath, managedRoot)) {
+                skipped.push(spec.name);
+                continue;
+            }
         }
 
         toLink.push(spec);
@@ -247,38 +270,25 @@ export function linkBinaries(
 /**
  * Ensures `npm install -g` with a Clowdy-installed Node.js works without sudo and lands in `~/.npm-global/bin`:
  * - Creates `~/.npm-global/bin`.
- * - If `~/.npmrc` does not exist, creates it atomically (`wx`) with `prefix=~/.npm-global`.
- * - Never overwrites or modifies an existing `~/.npmrc`.
- * - Also sets `prefix=~/.npm-global` in Node's own bundled `lib/node_modules/npm/npmrc` (lower precedence than
- *   `~/.npmrc`), so an existing `~/.npmrc` that only sets a registry token still gets a writable user prefix while
- *   any user-configured `prefix=` in `~/.npmrc` continues to win.
+ * - Writes `prefix=~/.npm-global` only into Node's own bundled `lib/node_modules/npm/npmrc`.
+ * - Never creates or modifies `~/.npmrc`, so nvm and any other Node.js installation on the machine are unaffected
+ *   and any user-configured `prefix=` in an existing `~/.npmrc` still takes precedence.
  */
-export function ensureNpmUserPrefix(home: string, nodeInstallDir?: string): { createdNpmrc: boolean; binDir: string } {
+export function ensureNpmUserPrefix(home: string, nodeInstallDir: string): { prefix: string; binDir: string } {
     const prefix = npmGlobalDir(home);
     const binDir = npmGlobalBinDir(home);
     mkdirSync(binDir, { recursive: true, mode: 0o755 });
 
-    let createdNpmrc = false;
-    const userNpmrc = join(home, '.npmrc');
-    try {
-        writeFileSync(userNpmrc, `prefix=${prefix}\n`, { flag: 'wx', mode: 0o600 });
-        createdNpmrc = true;
-    } catch (error) {
-        if ((error as { code?: string }).code !== 'EEXIST') throw error;
-    }
-
-    if (nodeInstallDir) {
-        const builtinNpmrc = join(nodeInstallDir, 'lib', 'node_modules', 'npm', 'npmrc');
-        if (existsSync(dirname(builtinNpmrc))) {
-            const existing = existsSync(builtinNpmrc) ? readFileSync(builtinNpmrc, 'utf8') : '';
-            if (!/^\s*prefix\s*=/m.test(existing)) {
-                const sepLine = existing && !existing.endsWith('\n') ? '\n' : '';
-                writeFileSync(builtinNpmrc, `${existing}${sepLine}prefix=${prefix}\n`, { mode: 0o644 });
-            }
+    const builtinNpmrc = join(nodeInstallDir, 'lib', 'node_modules', 'npm', 'npmrc');
+    if (existsSync(dirname(builtinNpmrc))) {
+        const existing = existsSync(builtinNpmrc) ? readFileSync(builtinNpmrc, 'utf8') : '';
+        if (!/^\s*prefix\s*=/m.test(existing)) {
+            const sepLine = existing && !existing.endsWith('\n') ? '\n' : '';
+            writeFileSync(builtinNpmrc, `${existing}${sepLine}prefix=${prefix}\n`, { mode: 0o644 });
         }
     }
 
-    return { createdNpmrc, binDir };
+    return { prefix, binDir };
 }
 
 export type ShellKind = 'zsh' | 'bash' | 'fish' | 'sh';
@@ -287,13 +297,24 @@ export type ShellKind = 'zsh' | 'bash' | 'fish' | 'sh';
 export function shellProfileTarget(
     home: string,
     platform: NodeJS.Platform,
-    shellPath?: string
+    shellPath?: string,
+    options: { zdotdir?: string; exists?: (path: string) => boolean } = {}
 ): { kind: ShellKind; file: string } {
     const name = basename(shellPath || (platform === 'darwin' ? '/bin/zsh' : '/bin/bash')).toLowerCase();
+    const exists = options.exists ?? existsSync;
 
-    if (name === 'zsh') return { kind: 'zsh', file: join(home, '.zshrc') };
+    if (name === 'zsh') {
+        const dir = options.zdotdir?.trim() || home;
+        return { kind: 'zsh', file: join(dir, '.zshrc') };
+    }
     if (name === 'bash') {
-        return { kind: 'bash', file: join(home, platform === 'darwin' ? '.bash_profile' : '.bashrc') };
+        if (platform === 'darwin') {
+            // Login bash reads the first of these that exists; creating .bash_profile would shadow an existing .bash_login or .profile.
+            const candidates = [join(home, '.bash_profile'), join(home, '.bash_login'), join(home, '.profile')];
+            const existing = candidates.find(candidate => exists(candidate));
+            return { kind: 'bash', file: existing ?? candidates[0]! };
+        }
+        return { kind: 'bash', file: join(home, '.bashrc') };
     }
     if (name === 'fish') return { kind: 'fish', file: join(home, '.config', 'fish', 'config.fish') };
     return { kind: 'sh', file: join(home, '.profile') };
@@ -359,6 +380,7 @@ export function ensureShellProfilePath(options: {
     home: string;
     platform: NodeJS.Platform;
     shell?: string;
+    zdotdir?: string;
     neededDirs: readonly string[];
     /** PATH reported by the user's login shell (or daemon fallback); dirs already in it are not added. */
     existingShellPath?: string;
@@ -378,7 +400,7 @@ export function ensureShellProfilePath(options: {
 
     if (missing.length === 0) return { changed: false, added: [] };
 
-    const target = shellProfileTarget(options.home, options.platform, options.shell);
+    const target = shellProfileTarget(options.home, options.platform, options.shell, { zdotdir: options.zdotdir });
     const current = existsSync(target.file) ? readFileSync(target.file, 'utf8') : '';
 
     const startIdx = current.indexOf(PROFILE_START);

@@ -70,14 +70,17 @@ describe('toolInstallPlan', () => {
         expect(toolInstallPlan('bun', mac)).toMatchObject({
             kind: 'script',
             command: 'curl -fsSL https://bun.com/install | env SHELL=/bin/sh bash',
+            args: ['-c', expect.stringContaining('-o "$tmp" && env SHELL=/bin/sh bash "$tmp"')],
         });
         expect(toolInstallPlan('pnpm', mac)).toMatchObject({
             kind: 'script',
             command: 'curl -fsSL https://get.pnpm.io/install.sh | env PNPM_NO_MODIFY_PATH=1 sh -',
+            args: ['-c', expect.stringContaining('-o "$tmp" && env PNPM_NO_MODIFY_PATH=1 sh "$tmp"')],
         });
         expect(toolInstallPlan('uv', mac)).toMatchObject({
             kind: 'script',
             command: 'curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh',
+            args: ['-c', expect.stringContaining('-o "$tmp" && env UV_NO_MODIFY_PATH=1 sh "$tmp"')],
         });
         expect(toolInstallPlan('python', mac)).toMatchObject({
             kind: 'uv-python',
@@ -87,6 +90,7 @@ describe('toolInstallPlan', () => {
             kind: 'script',
             command:
                 "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal",
+            args: ['-c', expect.stringContaining('-o "$tmp" && sh "$tmp" -y --no-modify-path --profile minimal')],
         });
 
         const docker = toolInstallPlan('docker', mac);

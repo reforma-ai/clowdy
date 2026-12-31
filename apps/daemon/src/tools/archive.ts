@@ -18,7 +18,14 @@ import { runProgram } from '../process/run';
 import { pickRelease, scanArchive, sumOf, type TarEntry, whyNodeDoesNotRun } from '../providers/node-runtime';
 import { readLimited } from '../providers/updater';
 import { OFFICIAL_URLS, parseToolVersion } from './catalog';
-import { type BinaryLinkSpec, ensureNpmUserPrefix, linkBinaries, localBinDir, managedToolsRoot } from './paths';
+import {
+    assertLinkSlotsAvailable,
+    type BinaryLinkSpec,
+    ensureNpmUserPrefix,
+    linkBinaries,
+    localBinDir,
+    managedToolsRoot,
+} from './paths';
 
 import type { ReadableStream as WebReadableStream } from 'node:stream/web';
 import type { ToolMachine } from './machine';
@@ -576,6 +583,14 @@ export interface InstallArchiveOptions {
     archiveLimit?: number;
 }
 
+const REQUIRED_ARCHIVE_BINS: Record<ArchiveToolId, readonly string[]> = {
+    node: ['node', 'npm'],
+    ripgrep: ['rg'],
+    jq: ['jq'],
+    java: ['java'],
+    go: ['go'],
+};
+
 /**
  * Installs an official archive or standalone binary into `~/.local/share/clowdy-tools/<tool>/<version>`
  * and links its programs into `~/.local/bin` (never replacing files Clowdy did not create).
@@ -585,6 +600,9 @@ export async function installArchiveTool(options: InstallArchiveOptions): Promis
     const toolsRoot = managedToolsRoot(machine.home);
     const toolRoot = join(toolsRoot, tool);
     const binDir = localBinDir(machine.home);
+
+    // Fail before any network request if a required ~/.local/bin slot belongs to a file Clowdy did not create.
+    assertLinkSlotsAvailable(binDir, toolsRoot, REQUIRED_ARCHIVE_BINS[tool]);
 
     mkdirSync(toolRoot, { recursive: true, mode: 0o755 });
 
@@ -676,7 +694,7 @@ export async function installArchiveTool(options: InstallArchiveOptions): Promis
             );
         }
 
-        // Verify ~/.local/bin target slots are not occupied by non-Clowdy files before publishing.
+        // Re-check ~/.local/bin at link time in case a non-Clowdy file appeared during the download.
         onProgress?.(`Linking ${tool} ${asset.version} into ~/.local/bin`);
         rmSync(dest, { recursive: true, force: true });
         renameSync(staged, dest);

@@ -163,7 +163,7 @@ describe('downloadAndVerify and parseSingleSha256', () => {
 });
 
 describe('installArchiveTool (offline synthetic archives)', () => {
-    test('installs Node.js archive, verifies SHA-256, links ~/.local/bin, and sets ~/.npmrc without overwriting', async () => {
+    test('installs Node.js archive, verifies SHA-256, links ~/.local/bin, and sets bundled npmrc without creating ~/.npmrc', async () => {
         const home = makeTemp('clowdy-node-archive-');
         const machine = fakeMachine(home, { platform: 'linux', arch: 'x64', libc: 'glibc' });
         const top = 'node-v26.15.1-linux-x64';
@@ -199,17 +199,20 @@ describe('installArchiveTool (offline synthetic archives)', () => {
         expect(installed.dir).toBe(join(managedToolsRoot(home), 'node', '26.15.1'));
         expect(readlinkSync(join(localBinDir(home), 'node'))).toBe(join(installed.dir, 'bin', 'node'));
         expect(readlinkSync(join(localBinDir(home), 'npm'))).toBe(join(installed.dir, 'bin', 'npm'));
-        expect(readFileSync(join(home, '.npmrc'), 'utf8')).toBe(`prefix=${join(home, '.npm-global')}\n`);
+        expect(existsSync(join(home, '.npmrc'))).toBe(false);
+        expect(readFileSync(join(installed.dir, 'lib', 'node_modules', 'npm', 'npmrc'), 'utf8')).toBe(
+            `prefix=${join(home, '.npm-global')}\n`
+        );
     });
 
-    test('installs jq single binary and refuses overwriting a non-Clowdy ~/.local/bin/jq', async () => {
+    test('installs jq single binary, refuses occupied ~/.local/bin before downloading, and re-checks at link time', async () => {
         const home = makeTemp('clowdy-jq-bin-');
         const machine = fakeMachine(home, { platform: 'darwin', arch: 'arm64', libc: 'none' });
         const binary = Buffer.from('#!/bin/sh\necho jq-1.8.2\n', 'utf8');
         const url = 'https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-macos-arm64';
         const sumUrl = 'https://github.com/jqlang/jq/releases/download/jq-1.8.2/sha256sum.txt';
 
-        const fetcher = mockFetcher({
+        const routes = {
             [OFFICIAL_URLS.jqLatestApi]: {
                 body: JSON.stringify({
                     tag_name: 'jq-1.8.2',
@@ -221,7 +224,8 @@ describe('installArchiveTool (offline synthetic archives)', () => {
             },
             [sumUrl]: { body: `${sha256(binary)}  jq-macos-arm64\n` },
             [url]: { body: binary },
-        });
+        };
+        const fetcher = mockFetcher(routes);
 
         const installed = await installArchiveTool({
             tool: 'jq',
@@ -234,21 +238,49 @@ describe('installArchiveTool (offline synthetic archives)', () => {
         expect(installed.version).toBe('1.8.2');
         expect(readlinkSync(join(localBinDir(home), 'jq'))).toBe(join(managedToolsRoot(home), 'jq', '1.8.2', 'jq'));
 
-        // A second home with an existing user-owned ~/.local/bin/jq refuses to overwrite it.
+        // A home with an existing user-owned ~/.local/bin/jq fails BEFORE making any fetch request.
         const protectedHome = makeTemp('clowdy-jq-protected-');
         mkdirSync(localBinDir(protectedHome), { recursive: true });
         writeFileSync(join(localBinDir(protectedHome), 'jq'), 'custom-user-jq');
+        let fetches = 0;
+        const countingFetcher: FetchLike = async (input, init) => {
+            fetches++;
+            return fetcher(input, init);
+        };
 
         await expect(
             installArchiveTool({
                 tool: 'jq',
                 machine: fakeMachine(protectedHome, { platform: 'darwin', arch: 'arm64', libc: 'none' }),
-                fetcher,
+                fetcher: countingFetcher,
                 signal: AbortSignal.timeout(15_000),
                 path: process.env.PATH ?? '/usr/bin:/bin',
             })
         ).rejects.toThrow('file Clowdy did not create');
+        expect(fetches).toBe(0);
         expect(readFileSync(join(localBinDir(protectedHome), 'jq'), 'utf8')).toBe('custom-user-jq');
+
+        // A foreign file that appears mid-download is still caught at link time without replacing it.
+        const raceHome = makeTemp('clowdy-jq-race-');
+        const racingFetcher: FetchLike = async (input, init) => {
+            const target = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url;
+            if (target === url) {
+                mkdirSync(localBinDir(raceHome), { recursive: true });
+                writeFileSync(join(localBinDir(raceHome), 'jq'), 'appeared-mid-download');
+            }
+            return fetcher(input, init);
+        };
+
+        await expect(
+            installArchiveTool({
+                tool: 'jq',
+                machine: fakeMachine(raceHome, { platform: 'darwin', arch: 'arm64', libc: 'none' }),
+                fetcher: racingFetcher,
+                signal: AbortSignal.timeout(15_000),
+                path: process.env.PATH ?? '/usr/bin:/bin',
+            })
+        ).rejects.toThrow('file Clowdy did not create');
+        expect(readFileSync(join(localBinDir(raceHome), 'jq'), 'utf8')).toBe('appeared-mid-download');
     });
 
     test('installs ripgrep, Temurin Java (macOS layout), and Go archives', async () => {

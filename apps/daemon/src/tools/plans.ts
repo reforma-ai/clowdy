@@ -111,6 +111,14 @@ function fallbackPackagePlan(tool: ManagedToolId, machine: ToolMachine, note?: s
 const isSupportedUnixArch = (arch: string): arch is 'x64' | 'arm64' => arch === 'x64' || arch === 'arm64';
 
 /**
+ * Downloads an official installer script to a temporary file before executing it so that a `curl` failure
+ * aborts with curl's own exit code and error message instead of being masked by `| sh` exiting 0.
+ */
+function checkedScriptShell(curlCommand: string, runWithTmp: string): string {
+    return `tmp=$(mktemp "\${TMPDIR:-/tmp}/clowdy-install.XXXXXX") && trap 'status=$?; rm -f "$tmp"; exit "$status"' EXIT && ${curlCommand} -o "$tmp" && ${runWithTmp}`;
+}
+
+/**
  * Chooses how to install `tool` on `machine` based on platform, architecture, libc and available helpers.
  * - Windows: winget for every tool (using `wingetInstall`).
  * - Docker: package manager plans (Homebrew cask, winget, Linux distro package) with license/admin notes, else guide only.
@@ -226,7 +234,13 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 return {
                     kind: 'script',
                     program: sh,
-                    args: ['-c', command],
+                    args: [
+                        '-c',
+                        checkedScriptShell(
+                            `curl -fsSL ${OFFICIAL_URLS.bunInstallScript}`,
+                            'env SHELL=/bin/sh bash "$tmp"'
+                        ),
+                    ],
                     command,
                     profileDirs: [join(machine.home, '.bun', 'bin')],
                 };
@@ -240,7 +254,13 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 return {
                     kind: 'script',
                     program: sh,
-                    args: ['-c', command],
+                    args: [
+                        '-c',
+                        checkedScriptShell(
+                            `curl -fsSL ${OFFICIAL_URLS.pnpmInstallScript}`,
+                            'env PNPM_NO_MODIFY_PATH=1 sh "$tmp"'
+                        ),
+                    ],
                     command,
                     profileDirs: [pnpmBinDirs(machine.home, machine.platform)[0]!],
                 };
@@ -254,7 +274,13 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 return {
                     kind: 'script',
                     program: sh,
-                    args: ['-c', command],
+                    args: [
+                        '-c',
+                        checkedScriptShell(
+                            `curl -LsSf ${OFFICIAL_URLS.uvInstallScript}`,
+                            'env UV_NO_MODIFY_PATH=1 sh "$tmp"'
+                        ),
+                    ],
                     command,
                     profileDirs: [localBinDir(machine.home)],
                 };
@@ -280,7 +306,13 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 return {
                     kind: 'script',
                     program: sh,
-                    args: ['-c', command],
+                    args: [
+                        '-c',
+                        checkedScriptShell(
+                            `curl --proto '=https' --tlsv1.2 -sSf ${OFFICIAL_URLS.rustupInstallScript}`,
+                            'sh "$tmp" -y --no-modify-path --profile minimal'
+                        ),
+                    ],
                     command,
                     profileDirs: [join(machine.home, '.cargo', 'bin')],
                 };

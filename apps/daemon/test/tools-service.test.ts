@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { DEVICE_TOOL_IDS, type DeviceTools, ROUTES } from '@clowdy/protocol';
 
 import { openDatabase } from '../src/db/connection';
+import { runProgram } from '../src/process/run';
 import { ToolsService } from '../src/tools/service';
 import { startHarness } from './helpers';
 
@@ -219,7 +220,8 @@ describe('ToolsService', () => {
             expect(after.maintenance?.state).toBe('done');
             expect(after.maintenance?.terminal?.id).toBe('trm_test');
             expect(refreshed).toBe(1);
-            expect(ranCommands[0]?.args[1]).toBe('curl -fsSL https://bun.com/install | env SHELL=/bin/sh bash');
+            expect(ranCommands[0]?.args[1]).toContain('https://bun.com/install');
+            expect(ranCommands[0]?.args[1]).toContain('env SHELL=/bin/sh bash "$tmp"');
 
             // Shell profile received the single marked block for ~/.bun/bin.
             const zshrc = readFileSync(join(home, '.zshrc'), 'utf8');
@@ -280,6 +282,200 @@ describe('ToolsService', () => {
             const tools = (await service.read()).tools;
             expect(tools.find(t => t.id === 'uv')?.installed).toBe(true);
             expect(tools.find(t => t.id === 'python')).toMatchObject({ installed: true, version: '3.15.3' });
+        } finally {
+            service.stop();
+            db.close();
+        }
+    });
+
+    test('keeps cached probes during running installs (including git/gh/glab), drops when done, and expires quickly when idle', async () => {
+        const root = makeTemp('clowdy-tools-cache-');
+        const home = join(root, 'home');
+        const bin = join(root, 'bin');
+        const probeLog = join(root, 'probes.log');
+        mkdirSync(home, { recursive: true });
+        mkdirSync(bin, { recursive: true });
+        // A counting `go` binary records every version probe invocation.
+        writeFileSync(
+            join(bin, 'go'),
+            `#!/bin/sh\necho probed >> ${JSON.stringify(probeLog)}\necho "go version go1.27.5 linux/arm64"\n`,
+            { mode: 0o755 }
+        );
+        makeFakeExecutable(bin, 'curl', 'curl 8.0');
+        makeFakeExecutable(bin, 'sh', 'sh');
+        makeFakeExecutable(bin, 'bash', 'bash');
+        makeFakeExecutable(bin, 'unzip', 'unzip');
+
+        const probeCount = () => {
+            try {
+                return readFileSync(probeLog, 'utf8').trim().split('\n').filter(Boolean).length;
+            } catch {
+                return 0;
+            }
+        };
+
+        let clock = 10_000;
+        let releaseInstall!: () => void;
+        let emitProgress!: (text: string) => void;
+        let ghRunning = false;
+
+        const db = openDatabase(join(root, 'clowdy.db'));
+        const service = new ToolsService({
+            db,
+            github: {
+                async read() {
+                    return {
+                        git: {
+                            id: 'git',
+                            name: 'Git',
+                            installed: true,
+                            version: '2.49.0',
+                            installGuide: 'https://git-scm.com/downloads',
+                        },
+                        gh: {
+                            id: 'gh',
+                            name: 'GitHub CLI',
+                            installed: false,
+                            canInstall: true,
+                            installCommand: 'brew install gh',
+                            installGuide: 'https://github.com/cli/cli#installation',
+                            ...(ghRunning && {
+                                maintenance: {
+                                    state: 'running' as const,
+                                    action: 'install' as const,
+                                    message: 'Installing gh',
+                                },
+                            }),
+                        },
+                    };
+                },
+                async install() {
+                    ghRunning = true;
+                },
+            },
+            gitlab: fakeGitLab([]),
+            operationRunner: async command => {
+                emitProgress = text => command.onOutput?.(text);
+                await new Promise<void>(resolve => {
+                    releaseInstall = resolve;
+                });
+                makeFakeExecutable(join(home, '.bun', 'bin'), 'bun', '1.5.0');
+                return 0;
+            },
+            announce: () => {},
+            loginPath: async () => bin,
+            env: () => ({ PATH: bin, HOME: home, SHELL: '/bin/zsh' }),
+            platform: 'darwin',
+            arch: 'arm64',
+            home,
+            libcInfo: { libc: 'none', isAlpine: false },
+            now: () => clock,
+        });
+
+        try {
+            // Initial read probes once.
+            await service.read();
+            expect(probeCount()).toBe(1);
+
+            // Start bun install and simulate multiple 1-second progress announcements over 10 seconds.
+            await service.install('bun');
+            await waitUntil(() => Boolean(emitProgress));
+
+            for (let i = 1; i <= 5; i++) {
+                clock += 2000;
+                emitProgress(`step ${i}\n`);
+                const mid = (await service.read()).tools.find(t => t.id === 'bun');
+                expect(mid?.maintenance?.state).toBe('running');
+            }
+            // Zero new version probes ran during all progress announcements.
+            expect(probeCount()).toBe(1);
+
+            // Finishing the install drops the cache so the next read probes fresh.
+            releaseInstall();
+            await waitUntil(
+                async () => (await service.read()).tools.find(t => t.id === 'bun')?.maintenance?.state === 'done'
+            );
+            expect(probeCount()).toBe(2);
+
+            // A source-control install (gh) also holds the cache across >10s while running, then drops it when done.
+            await service.install('gh');
+            clock += 10_000;
+            await service.read();
+            expect(probeCount()).toBe(2);
+
+            ghRunning = false;
+            await service.read();
+            expect(probeCount()).toBe(3);
+
+            // Outside a running install, a Check again read after the short TTL picks up a tool installed outside Clowdy.
+            makeFakeExecutable(bin, 'jq', 'jq-1.8.2');
+            expect((await service.read()).tools.find(t => t.id === 'jq')?.installed).toBe(false);
+            clock += 5000;
+            expect((await service.read()).tools.find(t => t.id === 'jq')).toMatchObject({
+                installed: true,
+                version: '1.8.2',
+            });
+            expect(probeCount()).toBe(4);
+        } finally {
+            service.stop();
+            db.close();
+        }
+    });
+
+    test('surfaces curl failure reason instead of masking exit code through a pipe', async () => {
+        const root = makeTemp('clowdy-tools-curl-fail-');
+        const home = join(root, 'home');
+        const bin = join(root, 'bin');
+        mkdirSync(home, { recursive: true });
+        mkdirSync(bin, { recursive: true });
+
+        // Fake curl that fails with a real curl-style network error on stderr.
+        writeFileSync(join(bin, 'curl'), '#!/bin/sh\necho "curl: (6) Could not resolve host: bun.com" >&2\nexit 6\n', {
+            mode: 0o755,
+        });
+        // Symlink minimal POSIX helpers so the real `sh -c` script wrapper executes genuinely.
+        for (const util of ['sh', 'bash', 'env', 'mktemp', 'rm', 'unzip']) {
+            const real = Bun.which(util, { PATH: '/usr/bin:/bin' });
+            if (real) {
+                writeFileSync(join(bin, util), `#!/bin/sh\nexec ${JSON.stringify(real)} "$@"\n`, { mode: 0o755 });
+            }
+        }
+
+        const db = openDatabase(join(root, 'clowdy.db'));
+        const service = new ToolsService({
+            db,
+            github: fakeGitHub([]),
+            gitlab: fakeGitLab([]),
+            operationRunner: async (command, signal) => {
+                const res = await runProgram(command.program, command.args, {
+                    cwd: command.cwd,
+                    env: command.env,
+                    timeoutMs: 10_000,
+                    signal,
+                });
+                if (res.stdout) command.onOutput?.(res.stdout);
+                if (res.stderr) command.onOutput?.(res.stderr);
+                return res.code ?? 1;
+            },
+            announce: () => {},
+            loginPath: async () => bin,
+            env: () => ({ PATH: bin, HOME: home, SHELL: '/bin/sh' }),
+            platform: 'darwin',
+            arch: 'arm64',
+            home,
+            libcInfo: { libc: 'none', isAlpine: false },
+        });
+
+        try {
+            await service.install('bun');
+            await waitUntil(
+                async () => (await service.read()).tools.find(t => t.id === 'bun')?.maintenance?.state === 'failed'
+            );
+
+            const bun = (await service.read()).tools.find(t => t.id === 'bun')!;
+            expect(bun.maintenance?.state).toBe('failed');
+            expect(bun.maintenance?.message).toContain('Could not resolve host: bun.com');
+            expect(bun.maintenance?.message).not.toContain('was not found');
         } finally {
             service.stop();
             db.close();
