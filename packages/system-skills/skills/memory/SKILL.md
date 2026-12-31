@@ -14,7 +14,7 @@ Clowdy keeps notes that outlive a chat. The system prompt lists them under Memor
 
 1. Never save secrets: no passwords, tokens, keys, private URLs with credentials, personal data the user did not ask you to keep. A Space note is visible to every member.
 2. Save only what will matter in a later chat and cannot be read from the code, the docs, git history or the task list. The repository is the record of the work; memory is what is not in it.
-3. Update instead of duplicating: before saving, look at the index for a note on the same subject and rewrite that one.
+3. Choose and pass `--scope` explicitly. Use `personal` for individual preferences and `space` for information meant for the Space. Look for an existing note on the subject in the chosen scope and update it when found.
 4. Verify before relying: a note can be out of date. Check a note that names a file, a command, a flag or a person's role against the current state before you act on it. When it is wrong, fix or delete it.
 5. Only the main chat writes. A thread reads notes and reports what is worth keeping to its parent.
 6. Save when the user asks you to remember something, or when they correct you in a way that should hold next time. Do not save on your own initiative more than a few notes per chat.
@@ -55,8 +55,8 @@ The payments API is frozen from 2027-01-15 until the audit ends.
 **Why:** the user said the auditors need a stable build.
 **How to apply:** do not merge or deploy changes under services/payments; flag them instead.
 EOF
-clowdy memory write payments-freeze --description "Payments freeze moved to 2027-02-01"   # update: fields left out stay
-clowdy memory delete payments-freeze
+clowdy memory write payments-freeze --scope space --description "Payments freeze moved to 2027-02-01"   # update: fields left out stay
+clowdy memory delete payments-freeze --scope space
 ```
 
 `write` creates the note when the name is new in the scope (type, description and body are required then) and updates it when the name exists. Without a scope it writes to the Space when the project has Space memory, otherwise to personal memory. The index in the system prompt is cut at 150 notes per scope and says how many are left out; `clowdy memory list --scope <scope>` shows them all.

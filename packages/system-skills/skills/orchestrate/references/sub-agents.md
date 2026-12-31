@@ -20,9 +20,10 @@ Goal: <one sentence, in product terms>.
 Question or edit: <what to find out or change>. Read-only: <yes | no>.
 Read first: the project guide (AGENTS.md or similar), <relevant project documents>, <code paths>.
 Decisions already made: <paths of the settled records, with the reason in a few words>.
+Report evidence that contradicts a settled assumption and explain how it affects the result.
 Owns: <paths>. Do not edit anything else; report changes needed elsewhere.
 Contract with other agents: <endpoint, types, format>.
-Run: <needed checks or none until integration; valid evidence to reuse>. Do not install dependencies, regenerate lockfiles, commit or touch git.
+Run: <needed checks or none until integration; valid evidence to reuse; applicable testing and review limits>. Do not install dependencies, regenerate lockfiles, commit or touch git.
 Where: work in <cwd>. Documents, read only: <relevant paths>.
 Answer: at most 15 lines: what changed or what you found, with file paths, the commands you ran and their results, open questions.
 ```
