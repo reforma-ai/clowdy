@@ -1,4 +1,4 @@
-import { ACTIVE_RUN_STATUSES } from '@clowdy/protocol';
+import { ACTIVE_RUN_STATUSES, shownRunStatus } from '@clowdy/protocol';
 
 import { type ActorContext, sqlChatOwnerCondition } from '../actor';
 import { clean, parseJson, toJson } from './json';
@@ -111,10 +111,26 @@ const toRun = (row: RunRow): Run =>
 
 const ACTIVE = ACTIVE_RUN_STATUSES.map(status => `'${status}'`).join(', ');
 
+/** Only waiting runs inspect the stream through the existing (run_id, seq) index. */
+export function withRunAttentionSeq<T extends Pick<Run, 'id' | 'status' | 'awaitingUser' | 'attentionSeq'>>(
+    db: Database,
+    run: T
+): Omit<T, 'attentionSeq'> & Pick<Run, 'attentionSeq'> {
+    const { attentionSeq: _previous, ...rest } = run;
+    if (shownRunStatus(run) !== 'waiting_user') return rest;
+    const latest = db
+        .query(`SELECT seq FROM stream_items
+            WHERE run_id = ? AND json_extract(body, '$.kind') IN ('question', 'approval')
+                AND COALESCE(json_extract(body, '$.state'), '') <> 'preparing'
+        ORDER BY seq DESC LIMIT 1`)
+        .get(run.id) as { seq: number } | null;
+    return latest ? { ...rest, attentionSeq: latest.seq } : rest;
+}
+
 export function getRun(db: Database, id: string): Run | undefined {
     const row = db.query('SELECT * FROM runs WHERE id = ?').get(id) as RunRow | null;
 
-    return row ? toRun(row) : undefined;
+    return row ? withRunAttentionSeq(db, toRun(row)) : undefined;
 }
 
 /** A run's status alone, for the checks that read nothing else of it (the turn's hot path asks for every chunk); `undefined` when there is no such run. */
@@ -157,7 +173,7 @@ export function listRuns(db: Database, projectId: string, actor?: ActorContext):
     if (!actor) {
         return (
             db.query('SELECT * FROM runs WHERE project_id = ? ORDER BY created_at, id').all(projectId) as RunRow[]
-        ).map(toRun);
+        ).map(row => withRunAttentionSeq(db, toRun(row)));
     }
 
     const owner = sqlChatOwnerCondition(actor, 'c');
@@ -172,7 +188,7 @@ export function listRuns(db: Database, projectId: string, actor?: ActorContext):
             ORDER BY runs.created_at, runs.id
         `)
             .all(projectId, ...owner.params) as RunRow[]
-    ).map(toRun);
+    ).map(row => withRunAttentionSeq(db, toRun(row)));
 }
 
 /** What the sub-agents this run started reported, by their ids. */
@@ -271,7 +287,7 @@ export function clearAwaitingUser(db: Database): void {
 
 export function listActiveRuns(db: Database): Run[] {
     return (db.query(`SELECT * FROM runs WHERE status IN (${ACTIVE}) ORDER BY created_at, id`).all() as RunRow[]).map(
-        toRun
+        row => withRunAttentionSeq(db, toRun(row))
     );
 }
 

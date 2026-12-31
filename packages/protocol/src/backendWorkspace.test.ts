@@ -1135,7 +1135,7 @@ describe('client state sync routes and bodies', () => {
     test('validates canonical JSON bodies and rejects malformed or oversized structures', () => {
         const readBody = {
             seedSince: 1000,
-            seen: { cht_1: 'gen_1', 'reply:cht_1': 'gen_2', 'failure:cht_1': 'run_1:5' },
+            seen: { cht_1: 'gen_1', 'reply:cht_1': 'gen_2', 'failure:cht_1': 'run_1:5', 'question:cht_1': 'run_1:9' },
         };
         expect(JSON.parse(parseBackendWorkspaceBody('chat-read-put', JSON.stringify(readBody))!)).toEqual(readBody);
         expect(parseBackendWorkspaceBody('chat-read-put', JSON.stringify({}))).toBeNull();
