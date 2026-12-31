@@ -129,11 +129,20 @@
     margin-block: calc(var(--spacing-2) * -1);
 }
 
+/* Lowered so the letters, not their line box, are as far from the bottom of the popover as from its left side, and the button is as far from the bottom as from the right. */
 .note {
     display: flex;
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-lg);
+    margin-block-end: calc(var(--spacing-4) * -1);
+}
+
+/* Pulled out like the refresh button above it, so the plates share their right edge. The button does not make the line taller than its text. */
+.signIn {
+    flex-shrink: 0;
+    margin-inline-end: calc((var(--spacing-30) - 14px) / -2);
+    margin-block: calc((var(--spacing-30) - 14px) / -2);
 }
 
 .group[data-compact] .reset {

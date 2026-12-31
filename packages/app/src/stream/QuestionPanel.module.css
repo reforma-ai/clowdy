@@ -397,6 +397,24 @@
     corner-shape: superellipse(var(--squircle-value));
 }
 
+.roundNote[data-answered] {
+    gap: var(--spacing-md);
+}
+
+.roundNoteLabel {
+    padding-inline: var(--spacing-xxs);
+}
+
+/* Matches the filled plate of picked option rows above while keeping attachments inset against the outer card. */
+.roundNoteText {
+    min-width: 0;
+    padding: var(--spacing-md) var(--spacing-lg);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted);
+    color: var(--color-secondary-content);
+}
+
 /* Closer to the last card than a question is: it belongs to the whole form and opens the note in its place. */
 .addNote {
     align-self: flex-start;

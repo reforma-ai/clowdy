@@ -68,6 +68,7 @@ export function OperationDialog({
             width={720}
             isOpen={isOpen}
             onCancel={() => onOpenChange(false)}
+            shadow
             closeButton
             closeOnEscape
             clickOut

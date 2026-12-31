@@ -9,6 +9,7 @@ import { buildAgentEnv, withRtk } from '../src/engine/acp/env';
 import { AgentRegistry, AgentRegistryError } from '../src/engine/acp/registry';
 import { windowsScriptCommand } from '../src/process/windows-command';
 import { PROVIDERS } from '../src/providers/builtin';
+import { fullAccessEffect } from '../src/providers/claude';
 
 import type { AgentPermissions } from '@clowdy/protocol';
 
@@ -1426,6 +1427,21 @@ describe('AgentRegistry', () => {
             expect(full.sessionMeta).toEqual({
                 claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } },
             });
+        });
+
+        test('Claude Code gets the variable that opens Full access to root, on that preset alone', async () => {
+            program('claude', '2.1.325 (Claude Code)');
+
+            expect(fullAccessEffect(0)).toEqual({ env: { IS_SANDBOX: '1' } });
+            expect(fullAccessEffect(1000)).toEqual({});
+
+            const reg = registry();
+
+            expect('IS_SANDBOX' in (await start(reg, 'claude')).env).toBe(process.geteuid?.() === 0);
+
+            reg.update('claude', { permission: 'auto' });
+
+            expect('IS_SANDBOX' in (await start(reg, 'claude')).env).toBe(false);
         });
 
         test("a custom agent on the client's pair is answered by Clowdy and sent no mode", async () => {
