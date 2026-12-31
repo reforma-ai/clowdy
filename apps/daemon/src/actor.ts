@@ -41,6 +41,9 @@ export function actingFor<T>(owner: boolean, work: () => T, member?: ChatOwner):
 /** Whether what runs now is known to be the owner's. False for work nobody asked for, so what only the owner may use stays out of it. */
 export const isOwnersWork = (): boolean => whoseWork.getStore()?.owner === true;
 
+/** Whether what runs now is known to be for somebody other than the owner, also when it is not known for whom. */
+export const isSomeoneElsesWork = (): boolean => whoseWork.getStore()?.owner === false;
+
 /** The member what runs now is for. Nothing for the owner's work and for work nobody asked for. */
 export const actingMember = (): ChatOwner | undefined => whoseWork.getStore()?.member;
 

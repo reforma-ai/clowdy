@@ -119,3 +119,18 @@ it('cancels the running login when the window is dismissed', async () => {
     await act(async () => Modal.opened[0]!.cancel());
     expect(props.onCancel).toHaveBeenCalledOnce();
 });
+
+it('dims the page when it opens straight over it, and leaves the dimming to the window it opens above', async () => {
+    const window = () => Modal.opened.find(modal => modal.name === 'test-sign-in')!;
+    await draw({});
+    expect(window().isModal).toBe(true);
+
+    await draw({ isOpen: false });
+    for (const modal of Modal.opened) await modal.close(false);
+    const settings = await act(async () => Modal.create({ name: 'settings', type: 'overlay', shadow: true }));
+    await draw({ isOpen: true });
+    expect({ backdrop: window().isModal, parent: window().options.fromModal === settings }).toEqual({
+        backdrop: false,
+        parent: true,
+    });
+});

@@ -73,8 +73,8 @@ export class WriteEnvironment {
     readonly #home: string;
     readonly #sshTimeoutMs: number;
     readonly #shellTimeoutMs: number;
-    /** What the environment says of whom git works for, when that is not the owner of the machine (`memberGitEnv`). Set by the daemon, which knows. */
-    identity?: () => Record<string, string>;
+    /** What the environment says of whom git works for: a member (`memberGitEnv`), or the owner where git does not know them (`CommitIdentity`). Set by the daemon, which knows. */
+    identity?: () => Record<string, string> | Promise<Record<string, string>>;
     /** The socket `ssh -G` named for a host (`''` for a place with no origin), or none. */
     readonly #fromSsh = new Map<string, Promise<string | undefined>>();
     #fromShell: Promise<string | undefined> | undefined;
@@ -105,7 +105,7 @@ export class WriteEnvironment {
     async of(cwd: string, address?: string): Promise<Record<string, string>> {
         // A repository's hooks run in it.
         const base = inheritedEnv(this.#env());
-        const env = { ...base, GIT_TERMINAL_PROMPT: '0', LANGUAGE: 'C', ...this.identity?.() };
+        const env = { ...base, GIT_TERMINAL_PROMPT: '0', LANGUAGE: 'C', ...(await this.identity?.()) };
 
         // Windows' OpenSSH keeps its agent on a named pipe that git finds by itself.
         if (this.#platform === 'win32') return env;

@@ -7,7 +7,7 @@ import {
 } from '@clowdy/components/Collapsible';
 import { Lightbox, type LightboxImage } from '@clowdy/components/Lightbox';
 import { Scrollable } from '@clowdy/components/Scrollable';
-import { Shimmer } from '@clowdy/components/Shimmer';
+import { Shimmer, ShimmerBlock } from '@clowdy/components/Shimmer';
 import { Text } from '@clowdy/components/Text';
 import { Tooltip } from '@clowdy/components/Tooltip';
 import * as m from '@clowdy/i18n/messages';
@@ -66,7 +66,8 @@ import {
     WorktreeFolder,
 } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { Fragment, use, useCallback, useEffect, useRef, useState } from 'react';
+import { MAX_TOOL_IMAGE_BYTES } from '@clowdy/protocol';
+import { Fragment, use, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../daemon/usePlaceTransport';
 import { i18nDaemon } from '../shared/i18nDaemon';
@@ -85,6 +86,7 @@ import { type ShellActivity, shellActivity, shellActivityLabel } from './shellAc
 import { shellResult } from './shellResult';
 import { isSubagentTool, subagentLabel, subagentName, subagentTitle } from './subagents';
 import styles from './ToolCard.module.css';
+import { cachedToolPreview, cacheToolPreview, discardToolPreview } from './toolPreviewCache';
 import {
     commandOf,
     describeTool,
@@ -466,62 +468,97 @@ export function ToolImage({
     const transport = usePlaceTransport();
     const { machineContentUnavailable } = use(StreamLinksContext);
     const revokeBlobUrl = useRevokeBlobUrl();
-    const [src, setSrc] = useState<string>();
+    const [loaded, setLoaded] = useState<{ src: string; entry: ReturnType<typeof cacheToolPreview> }>();
+    const [decodedSize, setDecodedSize] = useState<ToolImageRef['dimensions']>();
     const [failed, setFailed] = useState(false);
     const [attempt, setAttempt] = useState(0);
     const opening = useRef<AbortController | null>(null);
+    const { mimeType } = image;
+    const requestKey = `tool:${item.runId}:${item.id}:${image.id}`;
+    const src = loaded?.src;
 
-    useEffect(() => {
+    useLayoutEffect(() => {
         let cancelled = false;
         let url: string | undefined;
 
-        setSrc(undefined);
+        setLoaded(undefined);
+        setDecodedSize(undefined);
         setFailed(false);
-        if (
-            machineContentUnavailable ||
-            !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(image.mimeType)
-        ) {
+        if (machineContentUnavailable || !['image/png', 'image/jpeg', 'image/gif', 'image/webp'].includes(mimeType)) {
             setFailed(true);
-            return () => {
-                cancelled = true;
-            };
+            return;
         }
 
-        const request = requestPreview(transport, `tool:${item.runId}:${item.id}:${image.id}`, signal =>
-            transport.getToolImage(item.runId, item.id, image.id, signal)
-        );
-        void request.promise.then(
-            blob => {
-                if (cancelled) return;
-                if (blob.type !== image.mimeType || blob.size === 0 || blob.size > 4 * 1024 * 1024) {
-                    setFailed(true);
-                    return;
+        const show = (entry: ReturnType<typeof cacheToolPreview>) => {
+            url = URL.createObjectURL(entry.blob);
+            setDecodedSize(entry.dimensions);
+            setLoaded({ src: url, entry });
+        };
+        const cached = cachedToolPreview(transport, requestKey);
+        const hit = cached?.blob.type === mimeType ? cached : undefined;
+        const request = hit
+            ? undefined
+            : requestPreview(transport, requestKey, signal =>
+                  transport.getToolImage(item.runId, item.id, image.id, signal)
+              );
+        if (hit) show(hit);
+        if (request) {
+            void request.promise.then(
+                blob => {
+                    if (cancelled) return;
+                    if (blob.type !== mimeType || blob.size === 0 || blob.size > MAX_TOOL_IMAGE_BYTES) {
+                        setFailed(true);
+                        return;
+                    }
+                    show(cacheToolPreview(transport, requestKey, blob));
+                },
+                () => {
+                    if (!cancelled) setFailed(true);
                 }
-                url = URL.createObjectURL(blob);
-                setSrc(url);
-            },
-            () => {
-                if (!cancelled) setFailed(true);
-            }
-        );
+            );
+        }
 
         return () => {
             cancelled = true;
-            request.cancel();
+            request?.cancel();
             opening.current?.abort();
             opening.current = null;
             if (url) revokeBlobUrl(url);
         };
-    }, [transport, machineContentUnavailable, item.runId, item.id, image.id, image.mimeType, attempt, revokeBlobUrl]);
+    }, [
+        transport,
+        machineContentUnavailable,
+        item.runId,
+        item.id,
+        image.id,
+        mimeType,
+        attempt,
+        revokeBlobUrl,
+        requestKey,
+    ]);
 
     const sourceKey = JSON.stringify([item.runId, item.id, image.id, index]);
     useEffect(() => {
         if (src && !failed) onSourceChange?.(sourceKey, src);
-        return () => {
-            onSourceChange?.(sourceKey);
-            onDimensionsChange?.(sourceKey);
-        };
-    }, [src, failed, sourceKey, onSourceChange, onDimensionsChange]);
+        return () => onSourceChange?.(sourceKey);
+    }, [src, failed, sourceKey, onSourceChange]);
+    useLayoutEffect(() => {
+        if (decodedSize) onDimensionsChange?.(sourceKey, decodedSize);
+        return () => onDimensionsChange?.(sourceKey);
+    }, [decodedSize, sourceKey, onDimensionsChange]);
+
+    const fail = () => {
+        discardToolPreview(transport, requestKey, loaded?.entry);
+        setFailed(true);
+    };
+    const previewSize = decodedSize ?? image.dimensions;
+    const previewStyle =
+        previewSize &&
+        ({
+            '--preview-natural-width': `${previewSize.width}px`,
+            '--preview-ratio': previewSize.width / previewSize.height,
+        } as CSSProperties);
+    const shimmer = <ShimmerBlock className={styles.previewShimmer} />;
 
     if (machineContentUnavailable)
         return <span role="status">{m.desktop_image_unavailable({ number: index + 1 })}</span>;
@@ -566,14 +603,25 @@ export function ToolImage({
                 <ProgressLoader size={14} aria-hidden />
             </span>
         );
+    if (!src && preview)
+        return (
+            <div
+                className={styles.preview}
+                style={previewStyle}
+                role="status"
+                aria-label={m.desktop_image_loading({ number: index + 1 })}
+            >
+                {shimmer}
+            </div>
+        );
     if (!src) return <span role="status">{m.desktop_image_loading({ number: index + 1 })}</span>;
 
-    if (plain) return <img className={styles.plain} src={src} alt="" onError={() => setFailed(true)} />;
+    if (plain) return <img className={styles.plain} src={src} alt="" onError={fail} />;
 
     if (preview) {
         const label = typeof preview === 'string' ? preview : m.desktop_action_screenshot({ number: index + 1 });
         const openPreview = async (open: () => void) => {
-            if (!image.original) {
+            if (!image.original || gallery?.some(entry => entry.src === src && entry.verify)) {
                 open();
                 return;
             }
@@ -585,7 +633,7 @@ export function ToolImage({
                 await transport.getToolImage(item.runId, item.id, image.id, controller.signal);
                 if (!controller.signal.aborted) open();
             } catch {
-                if (!controller.signal.aborted) setFailed(true);
+                if (!controller.signal.aborted) fail();
             } finally {
                 if (opening.current === controller) opening.current = null;
             }
@@ -596,6 +644,7 @@ export function ToolImage({
                     <button
                         type="button"
                         className={styles.preview}
+                        style={previewStyle}
                         onClick={() => void openPreview(open)}
                         aria-label={m.desktop_image_view_label({
                             image: typeof preview === 'string' ? label : label.toLowerCase(),
@@ -606,14 +655,14 @@ export function ToolImage({
                             alt=""
                             onLoad={event => {
                                 const { naturalWidth, naturalHeight } = event.currentTarget;
-                                if (naturalWidth > 0 && naturalHeight > 0)
-                                    onDimensionsChange?.(sourceKey, { width: naturalWidth, height: naturalHeight });
+                                if (!loaded || naturalWidth <= 0 || naturalHeight <= 0) return;
+                                const dimensions = { width: naturalWidth, height: naturalHeight };
+                                loaded.entry.dimensions = dimensions;
+                                setDecodedSize(dimensions);
                             }}
-                            onError={() => {
-                                onDimensionsChange?.(sourceKey);
-                                setFailed(true);
-                            }}
+                            onError={fail}
                         />
+                        {!decodedSize && shimmer}
                     </button>
                 )}
             </Lightbox>
@@ -628,11 +677,11 @@ export function ToolImage({
                 action={action}
                 viewed={viewed}
                 gallery={gallery}
-                onError={() => setFailed(true)}
+                onError={fail}
             />
         );
 
-    return <img className={styles.image} src={src} alt={`Tool result ${index + 1}`} onError={() => setFailed(true)} />;
+    return <img className={styles.image} src={src} alt={`Tool result ${index + 1}`} onError={fail} />;
 }
 
 /** Reuses an already loaded image for the activity strip without another daemon request. */

@@ -138,7 +138,7 @@ export function SignInWindow({
             </CopyButton>
         ));
     return (
-        <Dialog name={name} width={480} isOpen={isOpen} onCancel={onCancel} closeButton closeOnEscape>
+        <Dialog name={name} width={480} isOpen={isOpen} onCancel={onCancel} shadow closeButton closeOnEscape>
             <DialogLayout title={title}>
                 {problem ? (
                     <div className={styles.problem}>

@@ -1756,6 +1756,8 @@ export interface ToolImageData {
 export interface ToolImageRef {
     id: string;
     mimeType: ToolImageMime;
+    /** The size of the source raster before display scaling, when recorded with the stream item. */
+    dimensions?: { width: number; height: number };
     /** Read from the agent's original file, which can disappear after the preview loads. */
     original?: true;
 }

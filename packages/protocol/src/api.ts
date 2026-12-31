@@ -185,6 +185,8 @@ export interface RunPromptSuggestion {
  * POST /v1/gitlab/sign-in/cancel   -> { ok: true } (ends the sign-in that runs)
  * POST /v1/gitlab/hosts            -> GitLabSetup (body `GitLabHostRequest`: adds a self-managed GitLab host; 400 for a hostname that is not one, GitLab.com or GitHub's)
  * DELETE /v1/gitlab/hosts?host=    -> GitLabSetup (removes a self-managed host; 400 for GitLab.com)
+ * GET  /v1/git-identity -> GitIdentitySetup (who the commits made on this machine are by; described in `gitIdentity.ts`)
+ * POST /v1/git-identity -> GitIdentitySetup (body `GitIdentity`: saves the author in git's own configuration of this account; 400 for a name or an email git cannot take)
  * GET  /v1/ssh-key?type= -> SshKeySetup (the public SSH key git signs in with on this machine; described in `sshKey.ts`)
  * POST /v1/ssh-key -> SshKeySetup (body `SshKeyRequest`: creates one when there is none, and never replaces a key; 409 when its file is taken, 503 without `ssh-keygen`)
  * GET  /v1/github -> GitHubSetup (Git installation and maintenance on the daemon machine)
@@ -357,6 +359,7 @@ export const ROUTES = {
     gitlabSignIn: '/v1/gitlab/sign-in',
     gitlabSignInCancel: '/v1/gitlab/sign-in/cancel',
     gitlabHosts: '/v1/gitlab/hosts',
+    gitIdentity: '/v1/git-identity',
     sshKey: '/v1/ssh-key',
     github: '/v1/github',
     githubInstall: '/v1/github/install',

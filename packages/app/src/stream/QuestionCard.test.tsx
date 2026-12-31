@@ -97,7 +97,10 @@ describe('QuestionCard', () => {
         expect(container.querySelector('form')).toBeNull();
         expect(container.querySelector('h6')?.textContent).toBe('Who can export orders?');
         expect(container.textContent).toContain('Additional note');
-        expect(container.textContent).toContain('Revisit after launch');
+        expect(container.querySelector('[data-slot="question-note"]')?.hasAttribute('data-answered')).toBe(true);
+        expect(container.querySelector('[data-slot="question-note-text"]')?.textContent).toContain(
+            'Revisit after launch'
+        );
         expect(container.querySelector('[data-slot="attachment"][aria-label="rollout.txt"]')).not.toBeNull();
 
         const rows = () => [...container.querySelectorAll<HTMLElement>('[role="row"]')];
@@ -128,6 +131,20 @@ describe('QuestionCard', () => {
 
         expect(toggle()?.textContent).toContain('Show not accepted options');
         expect(rows()).toHaveLength(1);
+    });
+
+    it('omits the nested text plate when an answered note only has attachments', async () => {
+        await draw({
+            answer: 'Admins only',
+            note: {
+                text: '   ',
+                attachments: [{ id: 'note-file', name: 'rollout.txt', mediaType: 'text/plain', size: 12 }],
+            },
+        });
+
+        expect(container.querySelector('[data-slot="question-note"]')).not.toBeNull();
+        expect(container.querySelector('[data-slot="question-note-text"]')).toBeNull();
+        expect(container.querySelector('[data-slot="attachment"][aria-label="rollout.txt"]')).not.toBeNull();
     });
 
     it('renders multiple answered questions inline with multi-select selections and attachments', async () => {

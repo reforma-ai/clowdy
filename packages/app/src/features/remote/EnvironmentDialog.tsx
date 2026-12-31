@@ -179,9 +179,19 @@ export function EnvironmentFormFields({ form }: { form: ReturnType<typeof useEnv
                     leave('host')();
                 }}
             />
-            <div className={styles.pair}>
-                <Field label={m.desktop_connections_user()} placeholder="root" {...field('user')} />
-                <Field label={m.desktop_connections_port()} placeholder="22" inputMode="numeric" {...field('port')} />
+            <div className={styles.account}>
+                <div className={styles.pair}>
+                    <Field label={m.desktop_connections_user()} placeholder="deploy" {...field('user')} />
+                    <Field
+                        label={m.desktop_connections_port()}
+                        placeholder="22"
+                        inputMode="numeric"
+                        {...field('port')}
+                    />
+                </div>
+                <Text variant="sm" color="secondary">
+                    {m.desktop_connections_regular_user_recommended()}
+                </Text>
             </div>
             <Field
                 label={m.desktop_connections_identity_file()}
