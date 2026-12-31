@@ -74,7 +74,9 @@ export class FcmProvider implements PushProvider {
             await response.body?.cancel();
             return { status: 200 };
         }
-        if (response.status === 401) this.access = undefined;
+        const isRefused = response.status === 401;
+        // Another push may have a new one already.
+        if (isRefused && this.access?.token === access) this.access = undefined;
         const error = ((await response.json().catch(() => null)) as FcmErrorBody | null)?.error;
         const details = Array.isArray(error?.details) ? error.details : [];
         const retryAfter = Number(response.headers.get('retry-after') ?? Number.NaN);
@@ -82,6 +84,7 @@ export class FcmProvider implements PushProvider {
             status: response.status,
             reason: details.find(detail => typeof detail?.errorCode === 'string')?.errorCode ?? error?.status,
             ...(retryAfter >= 0 && { retryAfterMs: retryAfter * 1000 }),
+            isRenewed: isRefused,
         };
     }
 

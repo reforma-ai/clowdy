@@ -126,6 +126,20 @@ describe('FCM', () => {
         }
     });
 
+    test('signs in again once when Google refuses the access token', async () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+        try {
+            const refused = fcmError(401, 'UNAUTHENTICATED');
+            const { provider, sent, assertions } = fcm([refused, { status: 200 }, refused, refused]);
+            expect(await provider.send(android, message())).toBe('sent');
+            expect(sent.map(({ authorization }) => authorization)).toEqual(['Bearer access_1', 'Bearer access_2']);
+            expect(await provider.send(android, message())).toBe('failed');
+            expect([sent.length, assertions.length]).toEqual([4, 3]);
+        } finally {
+            warn.mockRestore();
+        }
+    });
+
     test('asks once more when Google is busy, and no more than that', async () => {
         const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
         try {
@@ -238,6 +252,27 @@ describe('APNs', () => {
         const tokens = sent.map(({ headers }) => headers.authorization);
         expect(tokens[1]).toBe(tokens[0]!);
         expect(tokens[2]).not.toBe(tokens[0]!);
+    });
+
+    test('renews a refused provider token once, and not more often than Apple allows', async () => {
+        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+        const expired = { status: 403, reason: 'ExpiredProviderToken' };
+        const { provider, sent } = await apns([{ status: 200 }, expired, { status: 200 }, expired]);
+        const now = Date.now();
+        const clock = spyOn(Date, 'now').mockReturnValue(now);
+        try {
+            await provider.send(ios, message());
+            clock.mockReturnValue(now + 21 * 60_000);
+            expect(await provider.send(ios, message())).toBe('sent');
+            expect(sent).toHaveLength(3);
+            expect(sent[2]!.headers.authorization).not.toBe(sent[1]!.headers.authorization);
+            // The new token is refused as well: another one so soon would be too much.
+            expect(await provider.send(ios, message())).toBe('failed');
+            expect(sent).toHaveLength(4);
+        } finally {
+            clock.mockRestore();
+            warn.mockRestore();
+        }
     });
 
     test('knows a phone that is gone, and asks once more when Apple is busy', async () => {

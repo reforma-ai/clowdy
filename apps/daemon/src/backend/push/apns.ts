@@ -19,6 +19,7 @@ export interface ApnsOptions {
 const ORIGIN = 'https://api.push.apple.com';
 /** Apple takes a provider token for an hour and refuses a new one more often than every 20 minutes. */
 const TOKEN_LIFETIME_MS = 50 * 60_000;
+const TOKEN_MIN_AGE_MS = 20 * 60_000;
 const MAX_ANSWER_LENGTH = 4096;
 
 const encode = (value: unknown) => Buffer.from(JSON.stringify(value)).toString('base64url');
@@ -40,7 +41,6 @@ export class ApnsProvider implements PushProvider {
         const answer = await askTwice(() => this.ask(target, message), this.options.retryDelayMs);
         if (answer.status === 200) return 'sent';
         if (answer.status === 410 || (answer.status === 400 && answer.reason === 'BadDeviceToken')) return 'gone';
-        if (answer.reason === 'ExpiredProviderToken') this.provider = undefined;
         reportFailure('APNs', answer);
         return 'failed';
     }
@@ -66,10 +66,11 @@ export class ApnsProvider implements PushProvider {
     private ask(target: PushTarget, { title, body, data, sound }: PushMessage): Promise<PushAnswer> {
         return new Promise((resolve, reject) => {
             const session = this.connection();
+            const token = this.providerToken();
             const request = session.request({
                 ':method': 'POST',
                 ':path': `/3/device/${target.token}`,
-                authorization: `bearer ${this.providerToken()}`,
+                authorization: `bearer ${token}`,
                 'content-type': 'application/json',
                 'apns-topic': target.appId,
                 'apns-push-type': 'alert',
@@ -99,13 +100,22 @@ export class ApnsProvider implements PushProvider {
             });
             request.on('close', () => {
                 clearTimeout(timer);
-                if (status) resolve({ status, reason: reasonOf(answer) });
-                else reject(new Error('APNs closed the connection'));
+                if (status) {
+                    const reason = reasonOf(answer);
+                    resolve({ status, reason, isRenewed: reason === 'ExpiredProviderToken' && this.renew(token) });
+                } else reject(new Error('APNs closed the connection'));
             });
             request.end(
                 JSON.stringify({ aps: { alert: { title, body }, ...(sound && { sound: 'default' }) }, ...data })
             );
         });
+    }
+
+    /** Whether there is, or may be, a newer token than the one Apple refused. */
+    private renew(refused: string): boolean {
+        if (this.provider?.token === refused && Date.now() - this.provider.at >= TOKEN_MIN_AGE_MS)
+            this.provider = undefined;
+        return this.provider?.token !== refused;
     }
 
     private providerToken(): string {

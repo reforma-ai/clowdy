@@ -16,6 +16,7 @@ import { WorkerStore } from '../src/backend/worker/store';
 import { BackendWorker } from '../src/backend/worker/worker';
 import { getChat } from '../src/db/chats';
 import { upsertChatReadState } from '../src/db/clientState';
+import { interactiveClient } from './backend-interactive-helper';
 import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
 import type { BackendPushEvent, BackendPushRegistration } from '@clowdy/protocol';
@@ -205,6 +206,23 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             await waitFor(() => machine.states.length === 3, 'the sign-out');
             expect(machine.states).toEqual([false, true, false]);
             expect(android.sent).toHaveLength(1);
+        });
+
+        test('the live socket of the app tells the machine as well', async () => {
+            const { url, pair, connect, signIn, rows } = await backend();
+            const machine = await connect(await pair());
+            await waitFor(() => machine.states.length === 1, 'the first state');
+            const client = await interactiveClient(url, await signIn());
+            cleanup.push(() => client.socket.close());
+            expect(await client.request('PUT', '/v1/session/push', phone())).toMatchObject({
+                status: 200,
+                body: { active: true },
+            });
+            await waitFor(() => machine.states.length === 2, 'the phone');
+            expect(await client.request('DELETE', '/v1/session/push')).toMatchObject({ status: 200 });
+            await waitFor(() => machine.states.length === 3, 'the phone to leave');
+            expect(machine.states).toEqual([false, true, false]);
+            expect(await rows()).toEqual([]);
         });
 
         test('sends the title, the words of the app in the language of the phone, and its sound', async () => {

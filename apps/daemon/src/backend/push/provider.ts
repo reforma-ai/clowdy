@@ -34,9 +34,11 @@ export interface PushAnswer {
     /** The provider's own error code. */
     reason?: string;
     retryAfterMs?: number;
+    /** The provider refused an expired credential, and there is another one now. */
+    isRenewed?: boolean;
 }
 
-/** Asks once more when the provider is busy, broken or did not answer. */
+/** Asks once more when the provider is busy, broken or did not answer, or when its credential was renewed. */
 export async function askTwice(ask: () => Promise<PushAnswer>, retryDelayMs = RETRY_DELAY_MS): Promise<PushAnswer> {
     const attempt = () =>
         ask().catch(
@@ -44,6 +46,7 @@ export async function askTwice(ask: () => Promise<PushAnswer>, retryDelayMs = RE
             (error): PushAnswer => ({ status: 503, reason: error instanceof Error ? error.name : 'unknown' })
         );
     const answer = await attempt();
+    if (answer.isRenewed) return attempt();
     if (answer.status !== 429 && answer.status < 500) return answer;
     await Bun.sleep(Math.min(answer.retryAfterMs ?? retryDelayMs, MAX_RETRY_DELAY_MS));
     return attempt();
