@@ -2713,7 +2713,6 @@
     "desktop_image_unavailable": "Imagen {number} no disponible",
     "desktop_screenshot_unavailable": "Captura {number} no disponible",
     "desktop_task_comment_edited_at": "Editado el {time}",
-    "desktop_settings_provider_setup_selected": "Configurar {provider} en Proveedores",
     "desktop_settings_provider_selected_unavailable": "{provider} (no disponible)",
     "desktop_settings_panel_toggle_tooltip": "Usa {shortcut} para mostrar u ocultar el panel",
     "desktop_settings_repo_publish_create_first": "Crea el repositorio vacío {repo} en GitHub, concede acceso y vuelve a publicar",

@@ -2787,7 +2787,6 @@
     "desktop_image_unavailable": "Изображение {number} недоступно",
     "desktop_screenshot_unavailable": "Снимок экрана {number} недоступен",
     "desktop_task_comment_edited_at": "Изменён {time}",
-    "desktop_settings_provider_setup_selected": "Настроить {provider} в разделе «Провайдеры»",
     "desktop_settings_provider_selected_unavailable": "{provider} (недоступен)",
     "desktop_settings_panel_toggle_tooltip": "Нажмите {shortcut}, чтобы показать или скрыть панель",
     "desktop_settings_repo_publish_create_first": "Создайте пустой репозиторий {repo} на GitHub, предоставьте доступ и повторите публикацию",

@@ -2711,7 +2711,6 @@
     "desktop_image_unavailable": "Image {number} unavailable",
     "desktop_screenshot_unavailable": "Screenshot {number} unavailable",
     "desktop_task_comment_edited_at": "Edited {time}",
-    "desktop_settings_provider_setup_selected": "Set up {provider} in Providers",
     "desktop_settings_provider_selected_unavailable": "{provider} (unavailable)",
     "desktop_settings_panel_toggle_tooltip": "Use {shortcut} to toggle the panel",
     "desktop_settings_repo_publish_create_first": "Create {repo} empty on GitHub, then grant access and retry publishing",
