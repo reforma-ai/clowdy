@@ -201,7 +201,7 @@ describe('custom color schemes and account sync', () => {
 
     it('syncs active class and custom color scheme stylesheet into a child document and resets on storage clear', () => {
         setTheme('dark');
-        setModeThemeSelection('dark', 'midnight');
+        saveCustomTheme('dark', { base: '#121824', accent: '#4f8cf5', contrast: 48 });
 
         const childDoc = document.implementation.createHTMLDocument('popup');
         syncThemeToDocument(childDoc);

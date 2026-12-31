@@ -53,20 +53,10 @@ export const CUSTOM_THEME_ID = 'custom';
 
 export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
     { id: 'default', config: { base: '#f8f7f5', accent: '#d97348', contrast: 40 } },
-    { id: 'high-contrast', config: { base: '#ffffff', accent: '#c95428', contrast: 85 } },
-    { id: 'pure', config: { base: '#ffffff', accent: '#5e6ad2', contrast: 45 } },
-    { id: 'nordic', config: { base: '#f4f6f9', accent: '#4f83f3', contrast: 45 } },
-    { id: 'botanical', config: { base: '#f4f7f4', accent: '#3f8a5c', contrast: 42 } },
-    { id: 'blossom', config: { base: '#faf5f6', accent: '#d44d7a', contrast: 42 } },
 ];
 
 export const DARK_PRESETS: readonly ColorSchemePreset[] = [
     { id: 'default', config: { base: '#242526', accent: '#d97348', contrast: 40 } },
-    { id: 'high-contrast', config: { base: '#111214', accent: '#f08b65', contrast: 85 } },
-    { id: 'linear', config: { base: '#14151a', accent: '#6c79f2', contrast: 45 } },
-    { id: 'midnight', config: { base: '#121824', accent: '#4f8cf5', contrast: 48 } },
-    { id: 'evergreen', config: { base: '#141d18', accent: '#52b074', contrast: 45 } },
-    { id: 'velvet', config: { base: '#1c1622', accent: '#a975f7', contrast: 46 } },
 ];
 
 export function presetsForMode(mode: ThemeMode): readonly ColorSchemePreset[] {

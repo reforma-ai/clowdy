@@ -41,24 +41,6 @@ function presetLabel(id: string): string {
     switch (id) {
         case 'default':
             return m.desktop_color_scheme_preset_default();
-        case 'high-contrast':
-            return m.desktop_color_scheme_preset_high_contrast();
-        case 'pure':
-            return m.desktop_color_scheme_preset_pure();
-        case 'nordic':
-            return m.desktop_color_scheme_preset_nordic();
-        case 'botanical':
-            return m.desktop_color_scheme_preset_botanical();
-        case 'blossom':
-            return m.desktop_color_scheme_preset_blossom();
-        case 'linear':
-            return m.desktop_color_scheme_preset_linear();
-        case 'midnight':
-            return m.desktop_color_scheme_preset_midnight();
-        case 'evergreen':
-            return m.desktop_color_scheme_preset_evergreen();
-        case 'velvet':
-            return m.desktop_color_scheme_preset_velvet();
         default:
             return id;
     }

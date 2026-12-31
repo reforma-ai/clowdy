@@ -26,7 +26,8 @@ describe('colorScheme', () => {
 
     it('emits only the customized mode block inside @layer tokens and restores Reforma primitives on nested default previews', () => {
         const state = defaultState();
-        state.selection.dark = 'linear';
+        state.customThemes.dark = { base: '#14151a', accent: '#6c79f2', contrast: 45 };
+        state.selection.dark = 'custom';
 
         const css = buildColorSchemeCss(state);
         expect(css).toContain('@layer tokens');
@@ -39,7 +40,8 @@ describe('colorScheme', () => {
 
     it('scopes custom light overrides with :not(.dark) and restores Reforma primitives on nested default dark previews', () => {
         const state = defaultState();
-        state.selection.light = 'nordic';
+        state.customThemes.light = { base: '#f4f6f9', accent: '#4f83f3', contrast: 45 };
+        state.selection.light = 'custom';
 
         const css = buildColorSchemeCss(state);
         expect(css).toContain(":root[data-color-scheme]:not(.dark), [data-color-scheme] [data-theme='light']");
@@ -185,12 +187,12 @@ describe('colorScheme', () => {
 
         const legacy = sanitizeSelection(
             {
-                light: { preset: 'nordic', custom: { base: '#f8f7f5', accent: '#d97348', contrast: 40 } },
+                light: { preset: 'default', custom: { base: '#f8f7f5', accent: '#d97348', contrast: 40 } },
                 dark: { preset: 'custom', custom: { base: '#14151a', accent: '#6c79f2', contrast: 55 } },
             },
             {}
         );
-        expect(legacy.selection).toEqual({ light: 'nordic', dark: 'custom' });
+        expect(legacy.selection).toEqual({ light: 'default', dark: 'custom' });
         expect(legacy.migratedCustoms).toEqual({
             dark: { base: '#14151a', accent: '#6c79f2', contrast: 55 },
         });
