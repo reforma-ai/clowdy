@@ -101,6 +101,7 @@ export function installPlatformBridge(): () => void {
             previewFramePath: '/preview-frame.html',
             ...(android && { appUpdates: androidUpdates }),
             ...(native && {
+                getAppVersion: async () => (await App.getInfo()).version,
                 openExternalUrl: async (url: string) => {
                     const target = new URL(url);
                     if (target.protocol !== 'https:' && target.protocol !== 'http:')

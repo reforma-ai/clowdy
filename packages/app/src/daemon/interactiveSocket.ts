@@ -159,6 +159,8 @@ interface Subscription {
     onEvent: (event: ClowdyEvent) => void;
     onStatus: FeedStatusListener;
     live: boolean;
+    /** True while the daemon is replaying missed events up to `subscribed.head` before sending `caught-up`. */
+    catchingUp?: boolean;
     /** When the `subscribe` went out on the current socket; a subscription unconfirmed past `SOCKET_PROBE_TIMEOUT_MS` drops the socket. */
     sentAt?: number;
     retry?: ReturnType<typeof setTimeout>;
@@ -552,7 +554,27 @@ export class InteractiveSocket {
                 subscription.live = true;
                 subscription.sentAt = undefined;
                 this.#retries = 0;
-                return subscription.onStatus('connected', frame.itemsSkipped);
+                if (frame.head !== undefined) {
+                    const catchingUp = frame.head > frame.cursor;
+                    subscription.catchingUp = catchingUp;
+                    return subscription.onStatus('connected', frame.itemsSkipped, { head: frame.head, catchingUp });
+                }
+                subscription.catchingUp = false;
+                return subscription.onStatus('connected', frame.itemsSkipped, { catchingUp: false, legacy: true });
+            }
+            case 'caught-up': {
+                const subscription = this.#subscriptions.get(frame.id);
+                if (!subscription) return;
+                subscription.cursor = Math.max(subscription.cursor, frame.cursor);
+                if (subscription.catchingUp) {
+                    subscription.catchingUp = false;
+                    subscription.onStatus('connected', undefined, {
+                        head: frame.cursor,
+                        catchingUp: false,
+                        caughtUp: true,
+                    });
+                }
+                return;
             }
             case 'event': {
                 const subscription = this.#subscriptions.get(frame.id);
@@ -677,6 +699,7 @@ export class InteractiveSocket {
 
     #sendSubscribe(subscription: Subscription): void {
         subscription.live = false;
+        subscription.catchingUp = false;
         subscription.sentAt = this.#now();
         this.#send(
             JSON.stringify({
@@ -692,6 +715,7 @@ export class InteractiveSocket {
     #subscriptionFailed(subscription: Subscription, message: string): void {
         console.error(`[connection] The change feed could not follow (${this.#options.name}): ${message}`);
         subscription.live = false;
+        subscription.catchingUp = false;
         subscription.sentAt = undefined;
         subscription.onStatus('reconnecting');
         clearTimeout(subscription.retry);
@@ -719,6 +743,7 @@ export class InteractiveSocket {
         this.#inFlight.clear();
         for (const subscription of this.#subscriptions.values()) {
             clearTimeout(subscription.retry);
+            subscription.catchingUp = false;
             subscription.sentAt = undefined;
             if (wasReady) subscription.onStatus('reconnecting');
         }
@@ -740,7 +765,10 @@ export class InteractiveSocket {
 
     #failedOpen(cause: unknown): void {
         this.#detach();
-        for (const subscription of this.#subscriptions.values()) subscription.onStatus('reconnecting');
+        for (const subscription of this.#subscriptions.values()) {
+            subscription.catchingUp = false;
+            subscription.onStatus('reconnecting');
+        }
         const unreachable = () => {
             if (!this.#hasConnected) {
                 this.#rejectQueue(
@@ -839,7 +867,10 @@ export class InteractiveSocket {
             }
         }
         this.#rejectQueue(error);
-        for (const subscription of this.#subscriptions.values()) subscription.onStatus('reconnecting');
+        for (const subscription of this.#subscriptions.values()) {
+            subscription.catchingUp = false;
+            subscription.onStatus('reconnecting');
+        }
     }
 
     #rejectQueue(error: unknown): void {

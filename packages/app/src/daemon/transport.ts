@@ -164,8 +164,19 @@ export type StreamTarget = { runId: RunId } | { chatId: ChatId };
  */
 export type FeedStatus = 'connected' | 'reconnecting' | 'resync';
 
+export interface FeedConnectedInfo {
+    /** The server's newest cursor when the subscription started, or when catch-up completed. */
+    head?: number;
+    /** True while missed events up to `head` are still streaming in before a `caught-up` signal. */
+    catchingUp?: boolean;
+    /** True once the daemon has sent or skipped every missed event up to `head`. */
+    caughtUp?: boolean;
+    /** True when the daemon omitted `head` on `subscribed` (older daemon without server-side replay caps or `caught-up`). */
+    legacy?: boolean;
+}
+
 /** `itemsSkipped` comes with `connected`: the gap was long, so its `stream.item` events are not sent and the streams on screen have to be read again. */
-export type FeedStatusListener = (status: FeedStatus, itemsSkipped?: boolean) => void;
+export type FeedStatusListener = (status: FeedStatus, itemsSkipped?: boolean, info?: FeedConnectedInfo) => void;
 
 /** Safe, aggregate diagnostics; never includes request paths, bodies, credentials or file names. */
 export interface CommunicationRequest {

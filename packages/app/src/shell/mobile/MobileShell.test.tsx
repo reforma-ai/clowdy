@@ -257,6 +257,142 @@ describe('MobileShell', () => {
             }
         });
 
+        it('tracks one-finger tab swipes in the tools panel and slides into the target or back on cancel', async () => {
+            const order = panelOrder.order;
+            try {
+                await act(async () => panelOrder.setOrder(['info', 'changes', 'files', 'docs', 'tasks']));
+                await press(m.desktop_conversation_tools());
+                await press('Info', tools());
+
+                const tabTrack = () => tools().querySelector<HTMLElement>('[data-tool-track]')!;
+                const panes = () =>
+                    [...tools().querySelectorAll<HTMLElement>('[data-tool-pane]')].map(pane => pane.dataset.toolPane);
+                const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+                const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+                expect(panes()).toEqual(['info']);
+
+                let paint: FrameRequestCallback | undefined;
+                await act(() => {
+                    touch(tools(), 'touchstart', 260, 0, 1);
+                    touch(tools(), 'touchmove', 200, 40, 1);
+                    paint = frames.mock.lastCall![0];
+                    const scheduled = frames.mock.calls.length;
+                    touch(tools(), 'touchmove', 140, 60, 1);
+                    touch(tools(), 'touchmove', 100, 80, 1);
+                    expect(frames).toHaveBeenCalledTimes(scheduled);
+                });
+
+                expect(tabTrack().hasAttribute('data-dragging')).toBe(true);
+                expect(track().hasAttribute('data-dragging')).toBe(false);
+                expect(panes()).toEqual(['info', 'changes']);
+                expect(tools().querySelector<HTMLElement>('[data-tool-pane="changes"]')!.inert).toBe(true);
+
+                paint!(100);
+                expect(tabTrack().style.transform).toBe('translate3d(-100px, 0, 0)');
+
+                await act(() => {
+                    touch(tools(), 'touchmove', 90, 90, 1);
+                    touch(tools(), 'touchend', 90, 100, 0);
+                });
+                expect(cancel).toHaveBeenCalledWith(1);
+                expect(toolTab()).toBe('changes');
+                expect(tabTrack().hasAttribute('data-dragging')).toBe(false);
+                expect(tabTrack().hasAttribute('data-sliding')).toBe(true);
+                expect(tabTrack().style.transform).toBe('');
+                expect(tabTrack().style.getPropertyValue('--tab-index')).toBe('1');
+                expect(panes()).toEqual(['info', 'changes']);
+                expect(tools().querySelector<HTMLElement>('[data-tool-pane="info"]')!.inert).toBe(true);
+
+                // Tapping a distant tab in the bar cancels the in-flight slide immediately instead of animating across unmounted tabs.
+                await press('Tasks', tools());
+                expect(toolTab()).toBe('tasks');
+                expect(tabTrack().hasAttribute('data-sliding')).toBe(false);
+                expect(panes()).toEqual(['tasks']);
+
+                // A short pull that cancels keeps the peeking neighbor mounted until the snap-back ends.
+                await act(() => {
+                    touch(tools(), 'touchstart', 40, 0, 1);
+                    touch(tools(), 'touchmove', 70, 80, 1);
+                    paint = frames.mock.lastCall![0];
+                });
+                paint!(120);
+                expect(panes()).toEqual(['docs', 'tasks']);
+                await act(() => {
+                    touch(tools(), 'touchend', 70, 200, 0);
+                });
+                expect(toolTab()).toBe('tasks');
+                expect(tabTrack().hasAttribute('data-sliding')).toBe(true);
+                expect(panes()).toEqual(['docs', 'tasks']);
+
+                await act(async () => {
+                    await new Promise(resolve => setTimeout(resolve, 260));
+                });
+                expect(tabTrack().hasAttribute('data-sliding')).toBe(false);
+                expect(panes()).toEqual(['tasks']);
+            } finally {
+                await act(async () => panelOrder.setOrder(order));
+            }
+        });
+
+        it('catches an in-flight tab settle without jumping and ignores stale drag frames if tools close mid-drag', async () => {
+            const order = panelOrder.order;
+            const OriginalMatrix = globalThis.DOMMatrixReadOnly;
+            try {
+                await act(async () => panelOrder.setOrder(['info', 'changes', 'files']));
+                await press(m.desktop_conversation_tools());
+                await press('Info', tools());
+
+                const tabTrack = () => tools().querySelector<HTMLElement>('[data-tool-track]')!;
+                const panes = () =>
+                    [...tools().querySelectorAll<HTMLElement>('[data-tool-pane]')].map(pane => pane.dataset.toolPane);
+                const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+
+                // Commit Info -> Changes so Info is still settling out.
+                await swipe(260, 60, { count: 1, target: tools() });
+                expect(toolTab()).toBe('changes');
+                expect(panes()).toEqual(['info', 'changes']);
+
+                // Simulate catching the CSS transition mid-flight at -220px while starting Changes -> Files.
+                vi.stubGlobal(
+                    'DOMMatrixReadOnly',
+                    class {
+                        m41 = -220;
+                    }
+                );
+                const computed = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+                    transform: 'matrix(1, 0, 0, 1, -220, 0)',
+                } as CSSStyleDeclaration);
+
+                let paint: FrameRequestCallback | undefined;
+                await act(() => {
+                    touch(tools(), 'touchstart', 260, 0, 1);
+                    touch(tools(), 'touchmove', 200, 40, 1);
+                    paint = frames.mock.lastCall![0];
+                });
+                computed.mockRestore();
+
+                // Both the still-visible leaving pane (info) and the incoming pane (files) stay mounted at the caught offset.
+                expect(panes()).toEqual(['info', 'changes', 'files']);
+                expect(tabTrack().style.transform).toBe('translate3d(-220px, 0, 0)');
+
+                // If the tools view closes while that animation frame is pending, running the stale frame must not leave an inline transform behind.
+                await act(() => {
+                    store.selectedProjectUi!.closeSidePanel();
+                });
+                expect(view()).toBe('chat');
+                paint!(100);
+                expect(tabTrack().style.transform).toBe('');
+                await act(() => {
+                    touch(tools(), 'touchend', 200, 60, 0);
+                });
+                expect(tabTrack().style.transform).toBe('');
+            } finally {
+                vi.stubGlobal('DOMMatrixReadOnly', OriginalMatrix);
+                await act(async () => panelOrder.setOrder(order));
+            }
+        });
+
         it('stays on the chat when the finger comes back past its start', async () => {
             await swipe(120, 200, { count: 1, back: 5 });
             expect(view()).toBe('chat');

@@ -1,3 +1,4 @@
+import { reaction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createUnavailableTransport } from '../daemon/config';
@@ -12,6 +13,7 @@ import { overrideTransport } from '../daemon/testing';
 import { Backends } from '../features/backends/backendsStore';
 import { keyOf } from '../features/backends/sharedSpaceDirectory';
 import { CLOUD_IN, machine, mockBackends, ok } from '../features/backends/testing';
+import { LEGACY_CATCHUP_SETTLE_MS, MAX_LEGACY_CATCHUP_EVENTS } from './DaemonSession';
 import { FEED_RECOVERY_MS, RESYNC_STALL_MS, RootStore } from './RootStore';
 
 import type {
@@ -24,7 +26,7 @@ import type {
     Run,
 } from '@clowdy/protocol';
 import type { BackendWorkspaceStatus } from '../bridge/backends';
-import type { FeedStatus, Transport } from '../daemon/transport';
+import type { FeedConnectedInfo, FeedStatus, Transport } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
 
 const SERVER = 'enrolled:cloud:m_server';
@@ -65,7 +67,7 @@ function device(isLocal: boolean, chats: Chat[] = [], runs: Run[] = []) {
         runs: runs as ActivityRun[],
         read: {} as Record<string, string>,
         cursor: 100,
-        status: (_status: FeedStatus, _itemsSkipped?: boolean): void => undefined,
+        status: (_status: FeedStatus, _itemsSkipped?: boolean, _info?: FeedConnectedInfo): void => undefined,
         connects: true,
         stopped: false,
         subscribed: (_cursor: number): void => undefined,
@@ -450,6 +452,234 @@ describe('a feed that was lost', () => {
             expect(announced).toHaveBeenCalledTimes(1);
             expect(root.activity.chats.get('c1')?.completion?.id).toBe('g1');
         });
+    });
+
+    it('applies short catch-up events atomically after caught-up so transient chats never flash in the sidebar', async () => {
+        const { root, mac } = await setup({ stored: PROJECT });
+        await root.load();
+        await pause(200);
+        const state = root.selectedProject!;
+        const base = state.cursor;
+        const initialChats = [...state.chats.keys()];
+        const observed: string[][] = [];
+        const stop = reaction(
+            () => [...state.chats.keys()],
+            keys => observed.push(keys)
+        );
+        cleanups.push(stop);
+
+        mac.status('reconnecting');
+        mac.cursor = base + 5;
+        mac.status('connected', false, { head: base + 5, catchingUp: true });
+        // RootSnapshot returns BEFORE the replayed events finish streaming.
+        await pause();
+        expect(observed).toEqual([]);
+
+        const tempChat = { ...chat, id: 'c_temp', title: 'Temporary', orchestratorRunId: 'r_temp' } as Chat;
+        const keptChat = { ...chat, id: 'c_keep', title: 'Draft', orchestratorRunId: 'r_keep' } as Chat;
+        mac.push(base + 1, { type: 'chat.upserted', chat: tempChat });
+        mac.push(base + 2, { type: 'chat.upserted', chat: keptChat });
+        mac.push(base + 3, { type: 'chat.upserted', chat: { ...tempChat, title: 'Renamed temp' } });
+        mac.push(base + 4, { type: 'chat.deleted', chatId: 'c_temp', runIds: ['r_temp'] });
+        mac.push(base + 5, { type: 'chat.upserted', chat: { ...keptChat, title: 'Final' } });
+        expect(observed).toEqual([]);
+        expect(state.chats.has('c_temp')).toBe(false);
+        expect(state.chats.has('c_keep')).toBe(false);
+
+        mac.status('connected', undefined, { head: base + 5, catchingUp: false, caughtUp: true });
+        expect(observed).toEqual([[...initialChats, 'c_keep']]);
+        expect(state.chats.has('c_temp')).toBe(false);
+        expect(state.chats.get('c_keep')?.title).toBe('Final');
+    });
+
+    it('coalesces repeated skills, mcp and agent refresh events across a catch-up batch', async () => {
+        const { root, mac } = await setup({ stored: PROJECT });
+        await root.load();
+        await pause(200);
+        const skillsBefore = root.skillsRevision;
+        const mcpBefore = root.mcpRevision;
+
+        mac.status('reconnecting');
+        mac.cursor = 106;
+        mac.status('connected', false, { head: 106, catchingUp: true });
+        await pause();
+        mac.push(101, { type: 'skills.changed' });
+        mac.push(102, { type: 'skills.changed' });
+        mac.push(103, { type: 'mcp.changed' });
+        mac.push(104, { type: 'mcp.changed' });
+        mac.push(105, { type: 'skills.changed' });
+        expect([root.skillsRevision, root.mcpRevision]).toEqual([skillsBefore, mcpBefore]);
+
+        mac.status('connected', undefined, { head: 106, catchingUp: false, caughtUp: true });
+        expect([root.skillsRevision, root.mcpRevision]).toEqual([skillsBefore + 1, mcpBefore + 1]);
+    });
+
+    it('falls back to a full resync when an older daemon without caught-up is far behind even without itemsSkipped', async () => {
+        const { root, mac } = await setup({ stored: PROJECT });
+        await root.load();
+        await pause(200);
+        const { snapshots, feeds } = mac;
+
+        mac.status('reconnecting');
+        mac.cursor = 100 + MAX_LEGACY_CATCHUP_EVENTS + 50;
+        // Older daemon omits head on subscribed (legacy: true) and has <100 stream.item events so itemsSkipped is false.
+        mac.status('connected', false, { catchingUp: false, legacy: true });
+        await pause(200);
+        // One snapshot for catch-up probe + one for the triggered resync reload, and a fresh subscription at head.
+        expect(mac.snapshots).toBe(snapshots + 2);
+        expect(mac.feeds).toBe(feeds + 1);
+    });
+
+    it('buffers delayed replay from a legacy daemon until snapshot.cursor or settle timeout so transient chats never flash', async () => {
+        const { root, mac } = await setup({ stored: PROJECT });
+        mac.cursor = 1000;
+        await root.load();
+        await pause(200);
+        const state = root.selectedProject!;
+        const base = state.cursor;
+        const initialChats = [...state.chats.keys()];
+        const observed: string[][] = [];
+        const stop = reaction(
+            () => [...state.chats.keys()],
+            keys => observed.push(keys)
+        );
+        cleanups.push(stop);
+
+        mac.status('reconnecting');
+        mac.cursor = base + 4;
+        // Older daemon omits head and itemsSkipped; RootSnapshot resolves BEFORE replay arrives.
+        mac.status('connected', false, { catchingUp: false, legacy: true });
+        await pause();
+        expect(observed).toEqual([]);
+
+        const tempChat = { ...chat, id: 'c_legacy_temp', title: 'Temp', orchestratorRunId: 'r_lt' } as Chat;
+        const keptChat = { ...chat, id: 'c_legacy_keep', title: 'Keep', orchestratorRunId: 'r_lk' } as Chat;
+        mac.push(base + 1, { type: 'chat.upserted', chat: tempChat });
+        mac.push(base + 2, { type: 'chat.upserted', chat: keptChat });
+        mac.push(base + 3, { type: 'chat.deleted', chatId: 'c_legacy_temp', runIds: ['r_lt'] });
+        expect(observed).toEqual([]);
+        expect(state.chats.has('c_legacy_temp')).toBe(false);
+
+        // Reaching snapshot.cursor flushes immediately in one MobX reaction.
+        mac.push(base + 4, { type: 'chat.upserted', chat: { ...keptChat, title: 'Settled' } });
+        expect(observed).toEqual([[...initialChats, 'c_legacy_keep']]);
+        expect(state.chats.has('c_legacy_temp')).toBe(false);
+        expect(state.chats.get('c_legacy_keep')?.title).toBe('Settled');
+
+        // If a slow legacy replay pauses past LEGACY_CATCHUP_SETTLE_MS before reaching snapshot.cursor, resync instead of flushing partial state and playing the rest live.
+        observed.length = 0;
+        const { snapshots, feeds } = mac;
+        mac.status('reconnecting');
+        mac.cursor = base + 10;
+        mac.status('connected', false, { catchingUp: false, legacy: true });
+        await pause();
+        const delayedTemp = { ...chat, id: 'c_legacy_delayed', title: 'Delayed', orchestratorRunId: 'r_ld' } as Chat;
+        mac.push(base + 6, { type: 'chat.upserted', chat: delayedTemp });
+        expect(state.chats.has('c_legacy_delayed')).toBe(false);
+        expect(observed).toEqual([]);
+
+        // Pausing past the settle window triggers a full resync (closing the old feed and reloading snapshots) instead of revealing delayedTemp.
+        let unsubscribed = false;
+        const prevUnsubscribe = root.primarySession!.unsubscribe;
+        root.primarySession!.unsubscribe = () => {
+            unsubscribed = true;
+            prevUnsubscribe?.();
+        };
+        await pause(LEGACY_CATCHUP_SETTLE_MS);
+        expect(unsubscribed).toBe(true);
+        expect(mac.snapshots).toBe(snapshots + 2);
+        expect(mac.feeds).toBe(feeds + 1);
+        expect(state.chats.has('c_legacy_delayed')).toBe(false);
+        expect(observed.some(keys => keys.includes('c_legacy_delayed'))).toBe(false);
+        // Any remaining historical events delivered after the resync never make delayedTemp flash either.
+        observed.length = 0;
+        mac.push(base + 7, { type: 'chat.deleted', chatId: 'c_legacy_delayed', runIds: ['r_ld'] });
+        expect(observed).toEqual([]);
+    });
+
+    it('falls back to a full resync when an older daemon floods more than MAX_LEGACY_CATCHUP_EVENTS events before snapshot returns', async () => {
+        const { root, mac } = await setup({ stored: PROJECT });
+        await root.load();
+        await pause(200);
+        const { snapshots, feeds } = mac;
+        let releaseSnapshot = () => undefined as void;
+        mac.gate = new Promise<void>(resolve => (releaseSnapshot = resolve));
+
+        mac.status('reconnecting');
+        // Older daemon omits head on subscribed and starts streaming a huge backlog while RootSnapshot is still in flight.
+        mac.status('connected', false, { catchingUp: false, legacy: true });
+        for (let i = 1; i <= MAX_LEGACY_CATCHUP_EVENTS + 1; i++) {
+            mac.push(100 + i, { type: 'skills.changed' });
+        }
+        mac.gate = undefined;
+        releaseSnapshot();
+        await pause(200);
+        expect(mac.snapshots).toBe(snapshots + 2);
+        expect(mac.feeds).toBe(feeds + 1);
+    });
+
+    it('keeps a resuming enrolled peer hidden until both caught-up and snapshot finish across all orderings', async () => {
+        const { root, server } = await setup({ web: true, stored: SPACE_KEY });
+        await root.load();
+        const peer = await open(root);
+        await pause(200);
+        const state = peer.states.get(PROJECT)!;
+        const [firstDoomed, secondDoomed] = [...state.chats.values()];
+        expect(firstDoomed && secondDoomed).toBeTruthy();
+
+        const observedVisible: Array<{ first: boolean; second: boolean }> = [];
+        const stop = reaction(
+            () =>
+                peer.phase === 'ready'
+                    ? { first: state.chats.has(firstDoomed!.id), second: state.chats.has(secondDoomed!.id) }
+                    : null,
+            visible => {
+                if (visible !== null) observedVisible.push(visible);
+            }
+        );
+        cleanups.push(stop);
+
+        // Ordering A: caught-up AND a live event arrive BEFORE getRootSnapshot() resolves.
+        server.connects = false;
+        root.applyWorkspaceStatus({ daemonId: SERVER, status: 'offline' });
+        let releaseA = () => undefined as void;
+        server.gate = new Promise<void>(resolve => (releaseA = resolve));
+        const nextA = state.cursor + 1;
+        root.applyWorkspaceStatus({ daemonId: SERVER, status: 'connected' });
+        server.cursor = nextA;
+        server.status('connected', false, { head: nextA, catchingUp: true });
+        server.push(nextA, { type: 'chat.deleted', chatId: firstDoomed!.id, runIds: [] });
+        server.status('connected', undefined, { head: nextA, catchingUp: false, caughtUp: true });
+        // A live event arrives while RootSnapshot is still in flight; peer must stay hidden.
+        server.push(nextA + 1, { type: 'skills.changed' });
+        expect(peer.phase).toBe('unreachable');
+        expect(observedVisible).toEqual([]);
+
+        server.gate = undefined;
+        releaseA();
+        await pause();
+        expect(peer.phase).toBe('ready');
+        expect(observedVisible).toEqual([{ first: false, second: true }]);
+
+        // Ordering B: subscribed already at head while getRootSnapshot() is still in flight.
+        root.applyWorkspaceStatus({ daemonId: SERVER, status: 'offline' });
+        let releaseB = () => undefined as void;
+        server.gate = new Promise<void>(resolve => (releaseB = resolve));
+        root.applyWorkspaceStatus({ daemonId: SERVER, status: 'connected' });
+        server.cursor = nextA + 1;
+        server.status('connected', false, { head: nextA + 1, catchingUp: false });
+        expect(peer.phase).toBe('unreachable');
+        server.push(nextA + 2, { type: 'chat.deleted', chatId: secondDoomed!.id, runIds: [] });
+        expect(peer.phase).toBe('unreachable');
+
+        server.gate = undefined;
+        releaseB();
+        await pause();
+        expect(peer.phase).toBe('ready');
+        expect(observedVisible).toEqual([
+            { first: false, second: true },
+            { first: false, second: false },
+        ]);
     });
 });
 

@@ -1529,4 +1529,14 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 86,
+        up(db) {
+            // Partial indexes for non-message events so replay-cap checks and skipItems catch-ups never scan stream.item history.
+            db.run(`
+                CREATE INDEX IF NOT EXISTS events_non_item ON events(cursor) WHERE type <> 'stream.item';
+                CREATE INDEX IF NOT EXISTS events_project_non_item ON events(project_id, cursor) WHERE type <> 'stream.item';
+            `);
+        },
+    },
 ];
