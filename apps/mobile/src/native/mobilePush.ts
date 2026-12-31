@@ -66,6 +66,7 @@ export class MobilePushController {
     readonly #active = new Map<string, boolean>();
     readonly #lastSent = new Map<string, string>();
     readonly #needsRetry = new Set<string>();
+    readonly #legacyRegistrations = new Set<string>();
     readonly #everRegistered = new Set<string>();
     readonly #deleted = new Map<string, string>();
     readonly #sequence = new Map<string, number>();
@@ -220,6 +221,8 @@ export class MobilePushController {
             await this.#ensureRegistered();
             return;
         }
+        // A server that rejected the capability may have upgraded while the app was away.
+        for (const id of this.#legacyRegistrations) this.#lastSent.delete(id);
         await this.#syncAll({ retryInactive: !wasNotGranted });
     }
 
@@ -255,6 +258,7 @@ export class MobilePushController {
         this.#active.clear();
         this.#lastSent.clear();
         this.#needsRetry.clear();
+        this.#legacyRegistrations.clear();
         this.#everRegistered.clear();
         this.#bumpAllSequences();
         const connected = [...this.#connections.values()].filter(connection => connection.status === 'connected');
@@ -322,6 +326,7 @@ export class MobilePushController {
         this.#active.delete(connectionId);
         this.#lastSent.delete(connectionId);
         this.#needsRetry.delete(connectionId);
+        this.#legacyRegistrations.delete(connectionId);
         this.#everRegistered.delete(connectionId);
         this.#deleted.delete(connectionId);
         this.#sequence.set(connectionId, (this.#sequence.get(connectionId) ?? 0) + 1);
@@ -395,6 +400,7 @@ export class MobilePushController {
 
             const body: BackendPushRegistration = {
                 platform: this.#platform,
+                ...(this.#platform === 'android' && { drawsStatus: true }),
                 appId,
                 token: this.#token,
                 locale: this.#getLocale(),
@@ -408,6 +414,7 @@ export class MobilePushController {
             if (this.#lastSent.get(connection.id) === key && !this.#needsRetry.has(connection.id)) return;
 
             let response: BackendResponse<{ active?: boolean }>;
+            let legacyRegistration = false;
             try {
                 response = await this.#backends.request<{ active?: boolean }>({
                     connectionId: connection.id,
@@ -415,6 +422,18 @@ export class MobilePushController {
                     path: '/v1/session/push',
                     body,
                 });
+                if (!response.ok && response.status === 400 && body.drawsStatus) {
+                    if (this.#disposed || this.#sequence.get(connection.id) !== seq || this.#permission !== 'granted')
+                        return;
+                    const { drawsStatus: _drawsStatus, ...legacyBody } = body;
+                    response = await this.#backends.request<{ active?: boolean }>({
+                        connectionId: connection.id,
+                        method: 'PUT',
+                        path: '/v1/session/push',
+                        body: legacyBody,
+                    });
+                    legacyRegistration = response.ok;
+                }
             } catch {
                 if (this.#disposed || this.#sequence.get(connection.id) !== seq || this.#permission !== 'granted')
                     return;
@@ -429,6 +448,8 @@ export class MobilePushController {
             if (!latest || latest.status !== 'connected' || (latest.user?.id ?? '') !== userId) return;
 
             if (response.ok) {
+                if (legacyRegistration) this.#legacyRegistrations.add(connection.id);
+                else this.#legacyRegistrations.delete(connection.id);
                 this.#active.set(connection.id, response.body?.active === true);
                 this.#lastSent.set(connection.id, key);
                 this.#needsRetry.delete(connection.id);
