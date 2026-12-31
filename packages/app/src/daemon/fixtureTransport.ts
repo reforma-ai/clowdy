@@ -77,6 +77,7 @@ import { applyFolderSettings } from './fixtureFolderSettings';
 import { type FixtureBranchPlace, type FixtureBranchScript, FixtureGitBranches } from './fixtureGitBranches';
 import { type FixtureCloneScript, FixtureGitClone } from './fixtureGitClone';
 import { FixtureGitHubSetup, fixtureMachine } from './fixtureGitHubSetup';
+import { FixtureGitIdentity } from './fixtureGitIdentity';
 import { FixtureGitLab } from './fixtureGitLabSetup';
 import { FixtureGitPublish } from './fixtureGitPublish';
 import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
@@ -163,6 +164,8 @@ import type {
     GitHubRepositoryAccess,
     GitHubSetup,
     GitHubToolId,
+    GitIdentity,
+    GitIdentitySetup,
     GitInitResult,
     GitLabAccountResult,
     GitLabSetup,
@@ -256,6 +259,7 @@ import type {
     WorktreeNamesUpdate,
 } from '@clowdy/protocol';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
+import type { FixtureGitIdentityScript } from './fixtureGitIdentity';
 import type { FixtureGitLabScript } from './fixtureGitLabSetup';
 import type { FixtureSshKeyScript } from './fixtureSshKey';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -277,6 +281,8 @@ export interface FixtureTransportOptions {
     gitLab?: FixtureGitLabScript;
     /** What `~/.ssh` of the machine has (`fixtureSshKey.ts`): nothing yet unless a script says otherwise. */
     sshKey?: FixtureSshKeyScript;
+    /** Whom the machine commits as (`fixtureGitIdentity.ts`): git's own setting unless a script says otherwise. */
+    author?: FixtureGitIdentityScript;
     /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
     servers?: FixtureServersOptions;
     /** Advertises durable chat completion generations on `ActivitySnapshot`. */
@@ -490,6 +496,7 @@ export class FixtureTransport implements Transport {
     /** The GitLab CLI, its hosts and logins, and what publishing a project to GitLab does (`fixtureGitLabSetup.ts`). */
     readonly #gitLab: FixtureGitLab;
     readonly #sshKey: FixtureSshKey;
+    readonly #gitIdentity: FixtureGitIdentity;
     readonly #branches: FixtureGitBranches;
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
@@ -521,6 +528,7 @@ export class FixtureTransport implements Transport {
         gitHub,
         gitLab,
         sshKey,
+        author,
         servers,
         chatCompletions = false,
         readStates,
@@ -587,6 +595,7 @@ export class FixtureTransport implements Transport {
             this.#data.projects.forEach(project => this.#emit(project.id, { type: 'gitlab.changed' }))
         );
         this.#sshKey = new FixtureSshKey(sshKey);
+        this.#gitIdentity = new FixtureGitIdentity(author);
         this.#branches = new FixtureGitBranches(branches);
         this.#gitClone = new FixtureGitClone(clone);
 
@@ -1856,6 +1865,14 @@ export class FixtureTransport implements Transport {
 
     removeGitLabHost(host: string): Promise<GitLabSetup> {
         return this.#gitLab.removeHost(host);
+    }
+
+    async getGitIdentity(): Promise<GitIdentitySetup> {
+        return structuredClone(this.#gitIdentity.read());
+    }
+
+    async saveGitIdentity(identity: GitIdentity): Promise<GitIdentitySetup> {
+        return structuredClone(this.#gitIdentity.save(identity));
     }
 
     async getSshKey(type?: SshKeyType): Promise<SshKeySetup> {

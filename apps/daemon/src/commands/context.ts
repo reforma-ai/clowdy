@@ -16,6 +16,7 @@ import type { AgentGit } from '../git/agentGit';
 import type { GitBranchMerge } from '../git/branchMerge';
 import type { GitClone } from '../git/clone';
 import type { GitWrites } from '../git/commit';
+import type { CommitIdentity } from '../git/commitIdentity';
 import type { CreatePullRequests } from '../git/createPullRequest';
 import type { GitDiscard } from '../git/discard';
 import type { GitInit } from '../git/init';
@@ -139,6 +140,7 @@ export interface Services {
     github: GitHubSetupService;
     /** The install of `glab`, the GitLab hosts and the sign-ins to them, for Settings > Source control. */
     gitlab: GitLabSetupService;
+    commitIdentity: CommitIdentity;
     sshKey: SshKeyService;
     /** The user's own `glab`, the one door to GitLab. */
     glab: Glab;

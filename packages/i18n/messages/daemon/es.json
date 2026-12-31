@@ -188,5 +188,9 @@
     "daemon_text_storage_full": "Esta organización no tiene más espacio para tareas y comentarios. Elimina los antiguos para añadir otros.",
     "daemon_too_many_requests": "Demasiadas solicitudes. Inténtalo de nuevo en un minuto.",
     "daemon_device_limit": "Esta cuenta ha alcanzado su límite de dispositivos ({limit}). Quita uno que ya no uses para añadir otro.",
+    "daemon_git_author_email_invalid": "Introduce un correo electrónico válido",
+    "daemon_git_author_name_invalid": "Introduce un nombre que Git pueda usar",
+    "daemon_git_no_commit_author": "Git no tiene un nombre ni un correo para tus commits. Añádelos en Configuración > Control de versiones.",
+    "daemon_git_no_commit_author_member": "Git no tiene un nombre ni un correo para los commits en este dispositivo. Pide a su propietario que los añada.",
     "daemon_git_others_checkout": "{branch} está abierta en un árbol de trabajo que no puedes usar"
 }

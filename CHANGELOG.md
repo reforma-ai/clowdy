@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-31
 
+- A device with no name and email in Git can commit, merge and pull right away: the commits carry the name of your connected GitHub account, or of your Clowdy account. **Commit author** in Settings → Source control shows who that is and lets you change it (awaiting integration).
 - Signing in to a provider, GitHub or GitLab opens a window with numbered steps: open the page, copy or paste the code, done. The message box and the usage popover open it in place, without a trip to Settings (awaiting integration).
 - Grok Build runs on version 2, with its own account and usage readings (awaiting integration).
 - The Cursor agent is no longer supported: it is gone from Providers, the model picker, image generation and Git text. A chat that ran on it still opens, but takes no new messages. Opening folders and files in the Cursor editor works as before (awaiting integration).

@@ -1483,6 +1483,14 @@ const OPERATION_SPECS = [
         required: ['host'],
         ownerOnly: true,
     }),
+    defineOp({ operation: 'git-identity-get', method: 'GET', path: '/v1/git-identity', ownerOnly: true }),
+    defineOp({
+        operation: 'git-identity-set',
+        method: 'POST',
+        path: '/v1/git-identity',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ name: z.string().max(200), email: z.string().max(320) }),
+    }),
     defineOp({
         operation: 'ssh-key-get',
         method: 'GET',

@@ -173,6 +173,8 @@ describe('workspace route boundary', () => {
         for (const ownerTarget of [
             ['GET', '/v1/github', 'http'],
             ['GET', '/v1/gitlab', 'http'],
+            ['GET', '/v1/git-identity', 'http'],
+            ['POST', '/v1/git-identity', 'http'],
             ['GET', '/v1/ssh-key', 'http'],
             ['POST', '/v1/ssh-key', 'http'],
             ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],

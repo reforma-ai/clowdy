@@ -200,7 +200,7 @@ export interface BackendIdentity {
     backendId: BackendId;
     protocol: typeof BACKEND_PROTOCOL_VERSION;
     principal: BackendPrincipal;
-    /** Present for client credentials on current backends so the desktop shows name, email and avatar without a second query. */
+    /** The account behind the credential, so the desktop shows name, email and avatar without a second query. For a machine it is its owner, whose commits are made there. Absent on older backends. */
     user?: BackendUser;
 }
 

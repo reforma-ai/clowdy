@@ -1838,6 +1838,21 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
+            pattern: /^\/v1\/git-identity$/,
+            handle: async () => json(await services.commitIdentity.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/git-identity$/,
+            handle: async request =>
+                json(
+                    await services.commitIdentity.save(
+                        await readJson(request, z.object({ name: z.string().max(200), email: z.string().max(320) }))
+                    )
+                ),
+        },
+        {
+            method: 'GET',
             pattern: /^\/v1\/ssh-key$/,
             handle: async (_request, url) => {
                 const type = z.enum(SSH_KEY_TYPES).optional().catch(undefined);

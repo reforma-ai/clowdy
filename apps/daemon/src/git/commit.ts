@@ -6,6 +6,7 @@ import { exclusive, pathKey, placeOf } from '../domain/workspaces';
 import { conflict, invalid, unavailable } from '../errors';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
 import { COMMIT_ATTRIBUTION } from '../runs/prompts';
+import { missingIdentity } from './commitIdentity';
 import { selectChanged } from './selection';
 import { rebaseUnderWay } from './state';
 import { namesSigningKey, SIGNING_HINT, WriteEnvironment } from './writeEnv';
@@ -312,6 +313,9 @@ export class GitWrites {
 
         if (NOTHING_TO_COMMIT.test(run.stdout) || NOTHING_TO_COMMIT.test(run.stderr))
             throw invalid('Nothing to commit');
+
+        const nobody = missingIdentity(run.stderr);
+        if (nobody) throw nobody;
 
         const line = failureLine(run.stderr, run.stdout);
 

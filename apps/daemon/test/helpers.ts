@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { executeCommand, executeCommandAsync } from '../src/commands';
 import { startDaemon } from '../src/daemon';
@@ -10,6 +10,7 @@ import { appendItem } from '../src/domain/items';
 import { REMOVED_DIR } from '../src/domain/removedTrees';
 import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
+import { standInFile } from '../src/git/commitIdentity';
 import { firstMessage, PULL_REQUEST_ATTRIBUTION_TURN, taskMessage } from '../src/runs/prompts';
 import { taskBackend } from './task-backend';
 
@@ -59,6 +60,8 @@ export async function cleanTempDirs(): Promise<void> {
     const directories = roots.splice(0);
     for (const close of backendCleanups.splice(0)) await close();
     for (const dir of directories) {
+        // Root's daemon keeps this one outside its data folder.
+        rmSync(dirname(standInFile(join(dir, 'data'))), { recursive: true, force: true });
         rmSync(dir, { recursive: true, force: true });
     }
 }

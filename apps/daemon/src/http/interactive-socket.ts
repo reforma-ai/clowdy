@@ -128,6 +128,8 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     write('POST', '/v1/github/app/(?:authorize|authorize/cancel|disconnect)'),
     write('POST', '/v1/gitlab/hosts'),
     write('DELETE', '/v1/gitlab/hosts'),
+    read('/v1/git-identity'),
+    write('POST', '/v1/git-identity'),
     read('/v1/ssh-key'),
     write('POST', '/v1/ssh-key'),
     read(`/v1/projects/${ID}/(?:docs|files|annotation-draft-state|annotation-drafts)`),

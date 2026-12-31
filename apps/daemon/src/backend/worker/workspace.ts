@@ -17,6 +17,7 @@ import {
     WORKSPACE_CONTRACT_REVISION,
 } from '@clowdy/protocol';
 
+import { gitProfile } from '../../git/memberIdentity';
 import {
     Credit,
     type CreditedStream,
@@ -76,20 +77,6 @@ interface Active {
     upload?: CreditedStream;
 }
 
-/** The profile as git can take it: a name or an email with a line break or an angle bracket would end up as something else in a commit. */
-function parseProfile(raw: unknown): MemberProfile | null | undefined {
-    if (raw === undefined) return undefined;
-    if (!raw || typeof raw !== 'object') return null;
-    const { name, email } = raw as { name?: unknown; email?: unknown };
-    // biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this takes out
-    const clean = (value: unknown) => String(value ?? '').replace(/[\u0000-\u001f\u007f<>]/g, '');
-    const address = clean(email).trim();
-    if (!/^[^\s@]+@[^\s@]+$/.test(address) || address.length > 320) return null;
-    const words = clean(name).trim().slice(0, 200);
-    // Git refuses a name with nothing but punctuation in it.
-    return { name: /[\p{L}\p{N}]/u.test(words) ? words : address.split('@')[0]!, email: address };
-}
-
 function parseActor(raw: unknown, executionGrantVersion: number): TunnelActor | null {
     if (!raw || typeof raw !== 'object') return null;
     const candidate = raw as {
@@ -108,7 +95,7 @@ function parseActor(raw: unknown, executionGrantVersion: number): TunnelActor | 
     if (candidate.clientId !== undefined && (executionGrantVersion < 1 || !isOpaqueClientId(candidate.clientId))) {
         return null;
     }
-    const profile = candidate.owner ? undefined : parseProfile(candidate.profile);
+    const profile = candidate.owner || candidate.profile === undefined ? undefined : gitProfile(candidate.profile);
     return {
         userId: candidate.userId,
         owner: candidate.owner,
