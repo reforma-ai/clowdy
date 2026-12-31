@@ -250,6 +250,90 @@ describe('the pull request of a branch in the chat list', () => {
         expect(card()?.textContent).toContain('Last known status');
     });
 
+    it('shows the unpushed commit pill beside an open PR and notes it in the hover card', async () => {
+        const project = root.selectedProject!;
+        const folder = project.project.folders.find(candidate => candidate.id === 'fld_car_rental')!;
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <ProjectProvider value={project}>
+                        <PlaceTransportProvider value={transport}>
+                            <div role="row">
+                                <Badge
+                                    branchKey={{
+                                        projectId: FIXTURE_PROJECT_ID,
+                                        folderId: 'fld_car_rental',
+                                        branch: 'clowdy/ab12cd34',
+                                    }}
+                                    worktree={{
+                                        branch: 'clowdy/ab12cd34',
+                                        comparisonAhead: { base: 'origin/main', count: 12 },
+                                        upstreamAhead: 1,
+                                    }}
+                                    aheadMenu={{
+                                        projectId: FIXTURE_PROJECT_ID,
+                                        folder,
+                                        transport,
+                                        main: true,
+                                    }}
+                                    visible
+                                    crossWorktree={false}
+                                />
+                            </div>
+                        </PlaceTransportProvider>
+                    </ProjectProvider>
+                </RootStoreProvider>
+            )
+        );
+        await vi.waitFor(() => expect(badge()).not.toBeNull());
+
+        const unpushed = container.querySelector<HTMLButtonElement>('button[data-upstream-ahead]');
+        expect(unpushed).not.toBeNull();
+        expect(unpushed!.getAttribute('aria-label')).toBe('1 commit not pushed to origin');
+        expect(unpushed!.querySelector('[data-commit-count="up"]')?.textContent).toBe('1');
+        expect(unpushed!.querySelector('[data-tone="warning"]')).not.toBeNull();
+        expect(container.querySelector('[data-comparison-ahead]')).toBeNull();
+        expect(badge().getAttribute('aria-label')).toBe('Open PR #128, 1 commit not pushed to origin');
+
+        await hover();
+        await wait();
+        expect(card()?.textContent).toContain('1 commit not pushed to origin');
+    });
+
+    it('omits the unpushed commit pill when the branch PR is already merged', async () => {
+        const data = withFixtureWorkspace(createFixtureData());
+        for (const path of Object.keys(data.git)) data.pullRequests[path] = { worktree: 'merged' };
+        const mergedTransport = new FixtureTransport({ data });
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={root}>
+                    <ProjectProvider value={root.selectedProject!}>
+                        <PlaceTransportProvider value={mergedTransport}>
+                            <div role="row">
+                                <Badge
+                                    branchKey={{
+                                        projectId: FIXTURE_PROJECT_ID,
+                                        folderId: 'fld_car_rental',
+                                        branch: 'clowdy/ab12cd34',
+                                    }}
+                                    worktree={{
+                                        branch: 'clowdy/ab12cd34',
+                                        upstreamAhead: 2,
+                                    }}
+                                    visible
+                                    crossWorktree={false}
+                                />
+                            </div>
+                        </PlaceTransportProvider>
+                    </ProjectProvider>
+                </RootStoreProvider>
+            )
+        );
+        await vi.waitFor(() => expect(badge()).not.toBeNull());
+        expect(badge().getAttribute('data-pr-state')).toBe('merged');
+        expect(container.querySelector('[data-upstream-ahead]')).toBeNull();
+    });
+
     it('asks the device the branch is on', async () => {
         const other = new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) });
         const here = vi.spyOn(transport, 'getPullRequestCi');

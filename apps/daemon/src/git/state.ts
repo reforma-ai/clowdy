@@ -118,22 +118,25 @@ export interface RefsSnapshot {
     branches: GitBranch[];
     heads: Map<string, string>;
     remotes: Map<string, string>;
+    /** Full upstream ref (`refs/remotes/origin/<name>`) configured for each local branch that has one. */
+    upstreams: Map<string, string>;
     /** True when `for-each-ref` ran without stderr warnings (broken refs), so absence in `heads`/`remotes` is authoritative. */
     clean: boolean;
 }
 
 const COMMIT_OID = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 
-/** Parses `git for-each-ref --format=%(refname)%00%(objectname)%00%(symref:short) refs/heads refs/remotes`. */
+/** Parses `git for-each-ref --format=%(refname)%00%(objectname)%00%(symref:short)%00%(upstream) refs/heads refs/remotes`. */
 export function parseRefsSnapshot(output: string, clean = true): RefsSnapshot {
     const branches: GitBranch[] = [];
     const heads = new Map<string, string>();
     const remotes = new Map<string, string>();
+    const upstreams = new Map<string, string>();
     let originHead: string | undefined;
 
     for (const line of output.split('\n')) {
         if (!line) continue;
-        const [ref = '', oid = '', symref = ''] = line.split('\0');
+        const [ref = '', oid = '', symref = '', upstream = ''] = line.split('\0');
         if (ref === 'refs/remotes/origin/HEAD') {
             if (symref) originHead = symref;
         }
@@ -141,6 +144,7 @@ export function parseRefsSnapshot(output: string, clean = true): RefsSnapshot {
             const name = ref.slice('refs/heads/'.length);
             branches.push({ name, remote: false });
             if (COMMIT_OID.test(oid)) heads.set(name, oid);
+            if (upstream) upstreams.set(name, upstream);
         } else if (ref.startsWith('refs/remotes/')) {
             const name = ref.slice('refs/remotes/'.length);
             // A remote's `HEAD` is no branch to list, but it is a base a worktree may have been made from.
@@ -149,17 +153,17 @@ export function parseRefsSnapshot(output: string, clean = true): RefsSnapshot {
         }
     }
 
-    return { ...(originHead !== undefined && { originHead }), branches, heads, remotes, clean };
+    return { ...(originHead !== undefined && { originHead }), branches, heads, remotes, upstreams, clean };
 }
 
 /**
- * Reads every local and remote branch, its commit OID, and `refs/remotes/origin/HEAD` in a single `for-each-ref` call.
+ * Reads every local and remote branch, its commit OID, configured upstream, and `refs/remotes/origin/HEAD` in a single `for-each-ref` call.
  * Throws `unavailable` when git cannot answer.
  */
 export async function readRefsSnapshot(folder: string): Promise<RefsSnapshot> {
     const args = [
         'for-each-ref',
-        '--format=%(refname)%00%(objectname)%00%(symref:short)',
+        '--format=%(refname)%00%(objectname)%00%(symref:short)%00%(upstream)',
         'refs/heads',
         'refs/remotes',
     ];

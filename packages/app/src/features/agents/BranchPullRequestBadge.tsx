@@ -26,7 +26,7 @@ import { ComparisonAheadMenu, type ComparisonAheadMenuTarget } from './Compariso
 
 import type { Chat, ChatPullRequestItem, GitPullRequestSummary, WorktreeInfo } from '@clowdy/protocol';
 
-export type BranchComparison = Pick<WorktreeInfo, 'branch' | 'comparisonAhead'>;
+export type BranchComparison = Pick<WorktreeInfo, 'branch' | 'comparisonAhead' | 'upstreamAhead'>;
 
 /** A chat whose own pull request shows when its branch has none. */
 export interface LinkedChat {
@@ -83,8 +83,17 @@ export function BranchPullRequestBadge({
     const target = ofBranch ?? ofChat?.pr;
     const ahead = worktree?.comparisonAhead;
     const branch = worktree?.branch;
+    const matchingBranch = Boolean(branch && (!branchKey || branchKey.branch === branch));
+    const unpushedCount =
+        ofBranch &&
+        (ofBranch.state === 'open' || ofBranch.state === 'draft') &&
+        matchingBranch &&
+        worktree?.upstreamAhead &&
+        worktree.upstreamAhead > 0
+            ? worktree.upstreamAhead
+            : undefined;
     const showingAheadButton = Boolean(
-        visible && !target && ahead && branch && (!branchKey || branchKey.branch === branch) && aheadMenu
+        visible && aheadMenu && (unpushedCount !== undefined || (!target && ahead && matchingBranch))
     );
     const onOpenChangeRef = useRef(aheadMenu?.onOpenChange);
     onOpenChangeRef.current = aheadMenu?.onOpenChange;
@@ -102,7 +111,7 @@ export function BranchPullRequestBadge({
     useEffect(() => () => onOpenChangeRef.current?.(false), []);
     if (!visible) return null;
     const marker = (branchKey || linked) && <span ref={setAnchor} hidden />;
-    if (!target && ahead && branch && (!branchKey || branchKey.branch === branch)) {
+    if (!target && ahead && matchingBranch && branch) {
         const label = m.desktop_workspace_comparison_base_ahead({
             current: branch,
             base: baseDisplayName(ahead.base),
@@ -167,12 +176,54 @@ export function BranchPullRequestBadge({
     const summary = `${PULL_REQUEST_STATE_LABEL[state]} ${pullRequestNumber(target.number, provider)}`;
     const stale = ofChat ? ofChat.stale : fact?.stale;
     const projectId = branchKey?.projectId ?? linked?.chat.projectId;
-    const prLabel = stale ? `${summary}, ${m.desktop_git_request_last_known_status()}` : summary;
+    const unpushedLabel =
+        unpushedCount !== undefined ? m.desktop_workspace_unpushed_commits({ count: unpushedCount }) : undefined;
+    const prDetails = [summary, unpushedLabel, stale ? m.desktop_git_request_last_known_status() : undefined]
+        .filter(Boolean)
+        .join(', ');
     const placeNote = crossWorktree ? m.desktop_conversation_thread_works_in_a_different_worktree() : undefined;
 
     return (
         <>
             {marker}
+            {unpushedCount !== undefined &&
+                unpushedLabel &&
+                (aheadMenu ? (
+                    <PopoverTrigger isOpen={menuOpen} onOpenChange={onMenuOpenChange}>
+                        <Button
+                            variant="transparent"
+                            color="secondary"
+                            size="unset"
+                            preventFocusOnPress
+                            className={className}
+                            data-hover-only={hoverOnly || undefined}
+                            data-upstream-ahead
+                            aria-label={unpushedLabel}
+                            tooltip={unpushedLabel}
+                            tooltipDisabled={menuOpen}
+                        >
+                            <CommitCountBadge ahead={unpushedCount} tone="warning" />
+                        </Button>
+                        <Popover placement="bottom end" spacing="xs">
+                            <ComparisonAheadMenu
+                                target={{ ...aheadMenu, hasOpenPullRequest: true }}
+                                onClose={closeMenu}
+                            />
+                        </Popover>
+                    </PopoverTrigger>
+                ) : (
+                    <Tooltip content={unpushedLabel} nonInteractiveTrigger>
+                        <span
+                            className={className}
+                            data-hover-only={hoverOnly || undefined}
+                            data-upstream-ahead
+                            role="img"
+                            aria-label={unpushedLabel}
+                        >
+                            <CommitCountBadge ahead={unpushedCount} tone="warning" />
+                        </span>
+                    </Tooltip>
+                ))}
             <Button
                 variant="filling"
                 color="secondary"
@@ -183,7 +234,7 @@ export function BranchPullRequestBadge({
                 data-hover-only={hoverOnly || undefined}
                 data-pr-state={state}
                 data-stale={stale || undefined}
-                aria-label={placeNote ? `${placeNote}\n${prLabel}` : prLabel}
+                aria-label={placeNote ? `${placeNote}\n${prDetails}` : prDetails}
                 onPress={() => openEffects.openUrl(target.url)}
             >
                 <MergeInto size={12} aria-hidden="true" />
@@ -194,6 +245,7 @@ export function BranchPullRequestBadge({
                             pr={target}
                             provider={provider}
                             stale={stale}
+                            warning={unpushedLabel}
                             note={placeNote}
                         />
                     </HoverCard>

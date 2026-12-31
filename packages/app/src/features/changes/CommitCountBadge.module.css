@@ -12,6 +12,11 @@
     white-space: nowrap;
 }
 
+.badge[data-tone='warning'] {
+    background: var(--color-warning-muted-light);
+    color: var(--color-warning-text);
+}
+
 .count {
     display: inline-flex;
     align-items: center;
