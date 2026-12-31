@@ -398,11 +398,12 @@
 }
 
 .roundNote[data-answered] {
-    gap: var(--spacing-md);
+    gap: var(--spacing-xs);
+    padding: var(--spacing-xs);
 }
 
 .roundNoteLabel {
-    padding-inline: var(--spacing-xxs);
+    padding: var(--spacing-xs) var(--spacing-sm);
 }
 
 /* Matches the filled plate of picked option rows above while keeping attachments inset against the outer card. */
