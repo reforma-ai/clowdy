@@ -150,8 +150,8 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
                         </Button>
                     </>
                 ) : sourceControl ? (
-                    <Button size="sm" onPress={() => root.ui.showSettingsPage('source-control')}>
-                        {m.desktop_tools_source_control_settings()}
+                    <Button size="sm" variant="bordered" onPress={() => root.ui.showSettingsPage('source-control')}>
+                        {m.desktop_tools_manage_in_source_control()}
                     </Button>
                 ) : null}
             </RowControls>

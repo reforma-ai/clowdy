@@ -4903,5 +4903,5 @@
     "desktop_tools_unsupported": "Update Clowdy on this device to see and install developer tools",
     "desktop_tools_install_for_user": "Install for your account on this device",
     "desktop_tools_installing_output": "Installing, show output",
-    "desktop_tools_source_control_settings": "Source Control settings"
+    "desktop_tools_manage_in_source_control": "Manage in Source Control"
 }

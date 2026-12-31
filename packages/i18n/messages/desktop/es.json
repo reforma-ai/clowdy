@@ -4906,5 +4906,5 @@
     "desktop_tools_unsupported": "Actualiza Clowdy en este dispositivo para ver e instalar herramientas de desarrollo",
     "desktop_tools_install_for_user": "Instalar para tu cuenta en este dispositivo",
     "desktop_tools_installing_output": "Instalando, ver salida",
-    "desktop_tools_source_control_settings": "Ajustes de control de código fuente"
+    "desktop_tools_manage_in_source_control": "Gestionar en Control de versiones"
 }
