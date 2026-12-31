@@ -1904,13 +1904,27 @@ export interface QuestionOption {
     consequence?: string;
     /** True when the agent recommends this option (supports multiple on multi-select). */
     recommended?: boolean;
-    /** What the option would look like: a Markdown text (ASCII art, code) or an HTML fragment, told apart by `isHtmlPreview`. */
+    /** What the option would look like: Markdown (including `clowdy-ui`, `clowdy-preview`, Mermaid, code, or legacy ASCII) or a raw HTML fragment. */
     preview?: string;
 }
 
-/** An option's preview is an HTML fragment when it starts with a tag; anything else is Markdown. */
+const PREVIEW_FENCE =
+    /^\s*(`{3,}|~{3,})[ \t]*clowdy-preview(?:[ \t][^\r\n]*)?[ \t]*\r?\n([\s\S]*?)\r?\n[ \t]*\1[ \t]*$/i;
+
+/** Extracts the HTML fragment from a raw HTML preview or a standalone `clowdy-preview` fence. */
+export function extractHtmlPreview(preview: string): string | undefined {
+    const fenced = preview.match(PREVIEW_FENCE);
+    if (fenced) {
+        const closing = new RegExp(`^[ \\t]*${fenced[1]![0]}{${fenced[1]!.length},}[ \\t]*$`, 'm');
+        if (!closing.test(fenced[2]!)) return fenced[2]!;
+    }
+    if (/^\s*<(?:!--|!doctype\b|[a-z][a-z0-9-]*[\s/>])/i.test(preview)) return preview;
+    return undefined;
+}
+
+/** An option's preview is an HTML preview when it starts with a tag or wraps one in a standalone `clowdy-preview` fence; anything else is Markdown. */
 export function isHtmlPreview(preview: string): boolean {
-    return /^\s*<(?:!--|!doctype\b|[a-z][a-z0-9-]*[\s/>])/i.test(preview);
+    return extractHtmlPreview(preview) !== undefined;
 }
 
 export interface QuestionEntry {

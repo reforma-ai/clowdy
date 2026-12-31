@@ -33,6 +33,7 @@ import { ComposerButtonRing } from '../shared/ComposerButtonRing';
 import { isPicture } from '../shared/pictures';
 import { AskOptionMarker } from './AskOptionMarker';
 import { Markdown } from './Markdown';
+import { WidgetStreamingContext } from './markdown/widgetContext';
 import { OptionPreview, OptionPreviewDialog, type PreviewedOption } from './OptionPreviews';
 import { OwnAnswerContext } from './ownAnswerContext';
 import { personMarkdown } from './personMarkdown';
@@ -117,7 +118,9 @@ export function QuestionProse({
                     {label}
                 </Chip>
             )}
-            <Markdown text={body} />
+            <WidgetStreamingContext value={false}>
+                <Markdown text={body} />
+            </WidgetStreamingContext>
             <Show when={note}>
                 {text => (
                     <Text variant="sm" color="secondary">

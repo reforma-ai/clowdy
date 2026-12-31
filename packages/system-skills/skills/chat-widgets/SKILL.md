@@ -5,7 +5,7 @@ description: "Draw an interactive widget, card, table, chart, node graph, schema
 
 # Chat widgets
 
-Write an ordinary Markdown answer and put each visual block in an explicit fence on its own lines. Close the fence before continuing the answer. Use an ordinary `dil` or `html` fence when the reader should see source code.
+Write an ordinary Markdown answer and put each visual block in an explicit fence on its own lines. Close the fence before continuing the answer. Use an ordinary `dil` or `html` fence when the reader should see source code. The same `clowdy-ui` and `clowdy-preview` fences also work in `ask_user` descriptions and option previews (scaled down in side-by-side option cards and interactive when expanded).
 
 ## Pick the right surface
 
