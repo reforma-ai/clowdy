@@ -59,6 +59,8 @@ export function useViewSwipe(
     track: RefObject<HTMLElement | null>,
     options: {
         enabled?: boolean;
+        /** The stationary frame around the track, inside the horizontal safe area. */
+        viewport: RefObject<HTMLElement | null>;
         view: MobileView;
         /** What darkens the chat beside the list. */
         shade: RefObject<HTMLElement | null>;
@@ -84,7 +86,7 @@ export function useViewSwipe(
         target?: SidePanelTab;
     }>({ sliding: false });
     const latest = useRef(options);
-    const { enabled = true, shade, toolTrack, slideDuration, view, tab } = options;
+    const { enabled = true, shade, toolTrack, slideDuration, view, tab, viewport } = options;
 
     useEffect(() => {
         latest.current = options;
@@ -285,7 +287,8 @@ export function useViewSwipe(
                 touchSlop: 3,
                 alone: ({ x, target }, pull) => {
                     const { view: currentView, has, offsetOf, tab: currentTab, tabs } = latest.current;
-                    if (currentView === 'list') return pull < 0 && x > offsetOf('list');
+                    const localX = x - (viewport.current?.getBoundingClientRect().left ?? 0);
+                    if (currentView === 'list') return pull < 0 && localX > offsetOf('list');
                     if (movesInside(target)) return false;
                     if (currentView === 'tools') {
                         const next = tabs.indexOf(currentTab) - Math.sign(pull);
@@ -294,7 +297,7 @@ export function useViewSwipe(
                     }
 
                     const middle = node.offsetWidth / 2;
-                    return pull > 0 ? x < middle : x > middle && has('tools');
+                    return pull > 0 ? localX < middle : localX > middle && has('tools');
                 },
             }
         );
@@ -307,7 +310,7 @@ export function useViewSwipe(
             swipe.dispose();
             cancelFrame();
         };
-    }, [enabled, shade, toolTrack, track]);
+    }, [enabled, shade, toolTrack, track, viewport]);
 
     return {
         view: destination,

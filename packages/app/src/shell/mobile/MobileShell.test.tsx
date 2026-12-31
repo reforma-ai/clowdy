@@ -236,6 +236,19 @@ describe('MobileShell', () => {
             expect(view()).toBe('chat');
         });
 
+        it('uses the usable left edge to interpret swipes with a side inset', async () => {
+            vi.spyOn(track().parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(60, 0, 300, 600));
+
+            await swipe(190, 390, { count: 1 });
+            expect(view()).toBe('list');
+
+            await swipe(340, 140, { count: 1 });
+            expect(view()).toBe('list');
+
+            await swipe(400, 200, { count: 1 });
+            expect(view()).toBe('chat');
+        });
+
         it('paints the latest list position once per frame without mounting the tools', async () => {
             const node = track();
             const shade = node.querySelector<HTMLButtonElement>(':scope > button')!;

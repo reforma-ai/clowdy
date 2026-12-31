@@ -12,11 +12,9 @@ export const AppShell = observer(function AppShell() {
     const { ui } = useRootStore();
     const compactScreen = useCompactScreen();
     const wideTouch = useMediaQuery('(pointer: coarse) and (min-width: 640px) and (max-width: 1023px)');
-    const infoFitsBesideChat = useMediaQuery('(min-width: 720px)');
     const compact = compactScreen || wideTouch;
-    const mobileInfoBesideChat = wideTouch && infoFitsBesideChat;
 
-    useLayoutEffect(() => ui.setCompact(compact, mobileInfoBesideChat), [ui, compact, mobileInfoBesideChat]);
+    useLayoutEffect(() => ui.setCompact(compact), [ui, compact]);
 
     return compact ? <MobileShell wideTouch={wideTouch} /> : <Shell />;
 });

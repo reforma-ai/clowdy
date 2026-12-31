@@ -2234,10 +2234,16 @@ export class UiStore {
         this.windowFitsHalf = fits;
     }
 
-    setCompact(compact: boolean, mobileInfoBesideChat = false): void {
+    setCompact(compact: boolean): void {
         this.compact = compact;
-        this.mobileInfoBesideChat = mobileInfoBesideChat;
-        if (!compact) this.chatListOpen = false;
+        if (!compact) {
+            this.mobileInfoBesideChat = false;
+            this.chatListOpen = false;
+        }
+    }
+
+    setMobileInfoBesideChat(fits: boolean): void {
+        this.mobileInfoBesideChat = fits;
     }
 
     setChatListOpen(open: boolean): void {
