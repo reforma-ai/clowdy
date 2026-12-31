@@ -46,7 +46,7 @@ export interface GitHubResponse {
 
 /** A request on the API with the token of the callback it was given to. `path` starts with `/` and is resolved against `GITHUB_API_ORIGIN` only. */
 export type GitHubCall = (
-    method: 'GET' | 'POST',
+    method: 'GET' | 'POST' | 'PUT',
     path: string,
     body?: Record<string, unknown>,
     headers?: Record<string, string>
@@ -225,7 +225,7 @@ export class GitHubApi {
 
     async #request(
         token: string | undefined,
-        method: 'GET' | 'POST',
+        method: 'GET' | 'POST' | 'PUT',
         path: string,
         body: Record<string, unknown> | undefined,
         signal: AbortSignal | undefined,
@@ -308,7 +308,12 @@ export function failureMessage(response: GitHubResponse, fallback = UNREADABLE):
 
 /** A GraphQL read: its `data`, with a rate limit, a repository GitHub does not show and an answer that is no GraphQL turned into `unavailable` in our words. */
 export async function graphql(
-    call: GitHubCall,
+    call: (
+        method: 'POST',
+        path: string,
+        body?: Record<string, unknown>,
+        headers?: Record<string, string>
+    ) => Promise<GitHubResponse>,
     query: string,
     variables: Record<string, unknown>
 ): Promise<{ data: Record<string, unknown> | undefined; errors: unknown[] }> {
