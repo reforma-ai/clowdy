@@ -59,9 +59,8 @@ export interface RigOptions {
     systemPromptEnv?: ResolvedAgent['systemPromptEnv'];
     /** The daemon's data directory, where the file of such a prompt is written. */
     dataDir?: string;
-    /** What the agent is told it can do in `initialize`, as the built-in catalog gives it to Cursor. */
+    /** What the agent is told it can do in `initialize`, as the built-in catalog gives it to Copilot. */
     clientMeta?: Record<string, unknown>;
-    v1Subagents?: ResolvedAgent['v1Subagents'];
     nativeImages?: ResolvedAgent['nativeImages'];
     /** The agent supports `session/fork` on ACP (`AgentSpec.fork`, e.g. Antigravity on v1). */
     fork?: boolean;
@@ -97,7 +96,6 @@ export function rig(options: RigOptions = {}): Rig {
                 ...(options.systemPromptMeta && { systemPromptMeta: options.systemPromptMeta }),
                 ...(options.systemPromptEnv && { systemPromptEnv: options.systemPromptEnv }),
                 ...(options.clientMeta && { clientMeta: options.clientMeta }),
-                ...(options.v1Subagents && { v1Subagents: options.v1Subagents }),
                 ...(options.nativeImages && { nativeImages: options.nativeImages }),
                 ...(options.fork && { fork: true }),
                 ...(options.permission && { permission: options.permission }),

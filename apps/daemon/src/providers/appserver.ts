@@ -32,7 +32,7 @@ export class RpcTimeout extends Error {}
 const METHOD_NOT_FOUND = -32601;
 
 /**
- * Starts `<program> app-server` (or the program with `args`, as Cursor's `acp`: JSON-RPC, one message per line on standard input and output), lets `run` talk to it, and
+ * Starts `<program> app-server` (or the program with `args`, as `acp`: JSON-RPC, one message per line on standard input and output), lets `run` talk to it, and
  * stops it. The whole conversation has one deadline. Rejects with what failed, with the end of the program's stderr when
  * that helps. Used for reads only: the program does its own authentication, so nothing here touches a token.
  */

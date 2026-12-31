@@ -183,7 +183,6 @@
     "daemon_claude_no_plan_limits": "No se muestran cuotas del plan porque Claude Code no usa una cuenta con suscripción",
     "daemon_codex_no_plan_limits": "No se muestran cuotas del plan porque la sesión de Codex no está vinculada a ChatGPT",
     "daemon_codex_no_reported_limits": "Codex no informó de cuotas para este plan",
-    "daemon_cursor_login_unavailable": "Clowdy no pudo leer la sesión de Cursor. No se muestran las cuotas.",
     "daemon_copilot_text_cost": "Cada mensaje de commit, descripción de PR o título de chat cuenta como una solicitud premium",
     "daemon_copilot_commit_message_desc": "Envía los archivos modificados a GitHub Copilot CLI para redactar el mensaje del commit. Cada mensaje de commit, descripción de PR o título de chat cuenta como una solicitud premium.",
     "daemon_text_storage_full": "Esta organización no tiene más espacio para tareas y comentarios. Elimina los antiguos para añadir otros.",

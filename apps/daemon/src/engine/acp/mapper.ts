@@ -91,8 +91,6 @@ export interface MapperOptions {
     model?: string;
     /** The tool names the runtime handed this agent, to recognize calls to them under whatever name the agent shows. */
     toolNames: readonly string[];
-    /** Child mappers on v1 sub-agent routes keep checklist calls visible instead of dropping parent-scoped plans. */
-    suppressPlanRows?: boolean;
     /** Existing run checklist when resuming or continuing across turns so partial native updates preserve state. */
     initialWorkPlan?: WorkPlan;
     /** Reads the live run checklist after a `clowdy plan update` CLI command completes. */
@@ -120,7 +118,7 @@ export class UpdateMapper {
     /** The session's own reasoning. A sub-agent's is not shown. */
     private thought = new Thought();
     private tools: ToolLedger;
-    private workPlans?: NativeWorkPlanTracker;
+    private workPlans: NativeWorkPlanTracker;
     private children = new Map<string, Child>();
     private gauges: Gauges;
     /** The compaction the person asked for failed: how the turn ends, since the prompt itself still answers `end_turn`. */
@@ -129,14 +127,8 @@ export class UpdateMapper {
 
     constructor(private options: MapperOptions) {
         this.message = new Message(Boolean(options.fork));
-        const suppressPlan = options.suppressPlanRows !== false;
-        this.workPlans = suppressPlan ? new NativeWorkPlanTracker(options.initialWorkPlan) : undefined;
-        this.tools = new ToolLedger(
-            options.toolNames,
-            suppressPlan ? ['plan_update'] : [],
-            this.workPlans,
-            suppressPlan ? options.getWorkPlan : undefined
-        );
+        this.workPlans = new NativeWorkPlanTracker(options.initialWorkPlan);
+        this.tools = new ToolLedger(options.toolNames, ['plan_update'], this.workPlans, options.getWorkPlan);
         this.gauges = new Gauges(options.log, options.compactWindow, options.model);
     }
 
@@ -155,10 +147,6 @@ export class UpdateMapper {
         return this.message.result();
     }
 
-    toolInput(id: string): unknown {
-        return this.tools.get(id)?.input;
-    }
-
     update(update: SessionUpdate): EngineEvent[] {
         const agentId = this.ownerOf(update);
 
@@ -169,17 +157,17 @@ export class UpdateMapper {
         switch (update.sessionUpdate) {
             case 'plan': {
                 const event = workPlanOf(update.entries);
-                this.workPlans?.sync(event.plan);
+                this.workPlans.sync(event.plan);
                 return [event];
             }
             case 'plan_update': {
                 const event = workPlanOf(update.plan.type === 'items' ? update.plan.entries : [], update.plan.planId);
-                this.workPlans?.sync(event.plan);
+                this.workPlans.sync(event.plan);
                 return [event];
             }
             case 'plan_removed': {
                 const event = workPlanOf([], update.planId);
-                this.workPlans?.sync(event.plan);
+                this.workPlans.sync(event.plan);
                 return [event];
             }
             case 'agent_message_chunk':

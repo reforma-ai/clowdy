@@ -33,14 +33,14 @@ const naming = (title: string): Script =>
         yield { type: 'done', result: 'ok' };
     };
 
-/** Claude and Codex stand for agents that name chats well, Cursor for one that does not; every turn goes to the engine given. */
+/** Claude and Codex stand for agents that name chats well, Kimi Code for one that does not; every turn goes to the engine given. */
 async function setup(script: Script) {
     const engine = new ScriptEngine(script);
     const engines = new Map<string, AgentEngine>([
         ['fake', engine],
         ['claude', engine],
         ['codex', engine],
-        ['cursor', engine],
+        ['kimi', engine],
     ]);
     const h = await startHarness({}, { engines });
 
@@ -192,9 +192,9 @@ describe('the title of a chat', () => {
         expect(titleOf(h, chatId)).toBe('Fix it');
     });
 
-    test('takes the title of any agent that gives one, Cursor as well as Claude Code', async () => {
+    test('takes the title of any agent that gives one, Kimi Code as well as Claude Code', async () => {
         const { h, engine, project } = await setup(naming("Agent's name"));
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'kimi' });
 
         h.ok('chat.send', { chatId: chat.id, text: FIRST });
         await waitFor(() => engine.closed === 1, 'the turn to end');
@@ -234,7 +234,7 @@ describe('the title of a chat', () => {
             yield { type: 'done', result: 'ok' };
         };
         const { h, engine, project } = await setup(hermesLike);
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'kimi' });
 
         h.ok('chat.send', { chatId: chat.id, text: FIRST });
         await waitFor(() => engine.closed === 1, 'the turn to end');
@@ -272,7 +272,7 @@ describe('the title of a chat', () => {
             yield { type: 'done', result: 'ok' };
         };
         const { h, engine, project } = await setup(later);
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'kimi' });
 
         h.ok('chat.send', { chatId: chat.id, text: FIRST });
         await waitFor(() => engine.closed === 1, 'the first turn to end');
@@ -284,7 +284,7 @@ describe('the title of a chat', () => {
 
     test('takes a title that names Clowdy when the person wrote about it', async () => {
         const { h, engine, project } = await setup(naming('Rename the Clowdy logo'));
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'kimi' });
 
         h.ok('chat.send', { chatId: chat.id, text: 'Make the logo of Clowdy bigger in the header, please' });
         await waitFor(() => engine.closed === 1, 'the turn to end');
@@ -293,7 +293,7 @@ describe('the title of a chat', () => {
 
     test('is told, once its chat has a name, to keep it, whatever the agent', async () => {
         const { h, engine, project } = await setup(silent);
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'kimi' });
 
         h.ok('chat.send', { chatId: chat.id, text: FIRST });
         await waitFor(() => engine.closed === 1, 'the first turn to end');

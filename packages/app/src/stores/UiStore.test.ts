@@ -1749,9 +1749,9 @@ describe('UiStore', () => {
         it('stays when the folder of the page changes: the agent is no choice about a folder', () => {
             const ui = new UiStore().forProject('p1');
 
-            ui.openDraft([], 'fld-api', null, 'cursor');
+            ui.openDraft([], 'fld-api', null, 'grok');
             ui.setDraftFolder('fld-notes');
-            expect(ui.draftEngine).toBe('cursor');
+            expect(ui.draftEngine).toBe('grok');
         });
     });
 

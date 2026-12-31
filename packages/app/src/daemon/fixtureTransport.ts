@@ -305,14 +305,14 @@ interface StoredFile {
 const FIXTURE_PROGRAMS: Record<string, string> = {
     claude: '/Users/dev/.local/bin/claude',
     codex: '/opt/homebrew/bin/codex',
-    cursor: '/Users/dev/.local/bin/cursor-agent',
+    grok: '/Users/dev/.local/bin/grok',
 };
 
 /** The sign-in link each fixture agent prints, and when the scripted sign-in prints it and ends. */
 const FIXTURE_SIGN_IN_LINKS: Record<string, string> = {
     claude: 'https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a&response_type=code',
     codex: 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73',
-    cursor: 'https://cursor.com/loginDeepControl?challenge=3f9c1e&mode=login',
+    grok: 'https://cursor.com/api/auth/login?surface=grok-build',
 };
 const SIGN_IN_LINK_MS = 400;
 const SIGN_IN_DONE_MS = 4000;

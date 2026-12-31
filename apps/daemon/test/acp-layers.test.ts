@@ -115,7 +115,7 @@ describe('the protocol of an agent', () => {
 
     test('Claude Code and Codex are on v2, and every other built-in agent stays on v1', () => {
         expect(SPECS.filter(spec => spec.protocol === 'v2').map(spec => spec.id)).toEqual(['claude', 'codex']);
-        expect(SPECS.find(spec => spec.id === 'cursor')?.protocol).toBeUndefined();
+        expect(SPECS.find(spec => spec.id === 'kimi')?.protocol).toBeUndefined();
     });
 
     test('Codex starts no turn to report background work that ended, so the runtime tells it, and Claude Code does start one', () => {

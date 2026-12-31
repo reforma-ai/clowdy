@@ -36,7 +36,7 @@ describe('the provider modules', () => {
                 'pi-text.ts',
                 'claude/index.ts',
                 'codex/index.ts',
-                'cursor/index.ts',
+                'grok/index.ts',
             ])
         );
 

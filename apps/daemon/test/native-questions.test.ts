@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { codexWithoutQuestions } from '../src/providers/codex/questions';
-import { cursor } from '../src/providers/cursor';
 import { grok } from '../src/providers/grok';
 import { hermes } from '../src/providers/hermes';
 import { kimi, kimiWithoutQuestions } from '../src/providers/kimi';
@@ -74,13 +73,11 @@ describe("an agent's own question tool", () => {
         expect(grok.spec.env).toEqual({ GROK_ASK_USER_QUESTION: '0' });
     });
 
-    test('Cursor, Kimi and Hermes: a question that comes as a permission request is dismissed, a real one is not', () => {
+    test('Kimi and Hermes: a question that comes as a permission request is dismissed, a real one is not', () => {
         const allow = { optionId: 'a', name: 'A', kind: 'allow_once' as const };
-        const skip = { optionId: '__ask_question_skip__', name: 'Skip', kind: 'reject_once' as const };
         const command = { toolCall: { toolCallId: 'call-1', title: 'ls' }, options: [allow] };
-        for (const { spec } of [cursor, kimi, hermes]) expect(spec.cancelPermissionRequest?.(command)).toBe(false);
+        for (const { spec } of [kimi, hermes]) expect(spec.cancelPermissionRequest?.(command)).toBe(false);
 
-        expect(cursor.spec.cancelPermissionRequest?.({ ...command, options: [allow, skip] })).toBe(true);
         expect(
             kimi.spec.cancelPermissionRequest?.({ ...command, toolCall: { toolCallId: 'q', title: 'AskUserQuestion' } })
         ).toBe(true);

@@ -276,8 +276,8 @@ describe('image generation', () => {
                             input: {
                                 prompt: 'Diagram',
                                 count: 1,
-                                provider: 'cursor',
-                                providerName: 'Cursor',
+                                provider: 'antigravity',
+                                providerName: 'Antigravity',
                                 fallbackFrom: 'Codex',
                             },
                             state: 'done',
@@ -289,7 +289,7 @@ describe('image generation', () => {
             )
         );
         expect(container.textContent).toContain('Generated image');
-        expect(container.textContent).toContain('Cursor');
+        expect(container.textContent).toContain('Antigravity');
         expect(container.textContent).toContain('Instead of Codex');
 
         await act(async () =>

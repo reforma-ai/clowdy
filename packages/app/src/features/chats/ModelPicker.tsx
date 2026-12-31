@@ -113,7 +113,7 @@ function holdOf(choice: ModelChoice, providers: readonly PickerProvider[]): Held
     };
 }
 
-/** The key of a row: models of two providers may share an id (Claude Code's `default`, Cursor's `default`). */
+/** The key of a row: models of two providers may share an id (Codex's `gpt-5.5`, Copilot's `gpt-5.5`). */
 const rowKey = (engine: string, model: string) => `${engine}:${model}`;
 
 /** The rows a provider offers, once its list has been read. */

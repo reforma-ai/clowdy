@@ -200,15 +200,15 @@ describe('engine limits', () => {
     test('an agent with no cap of its own gets the default one, lowered and restored like any other, and its pause survives a restart', () => {
         const { limits, advance, now } = clocked();
 
-        expect(limits.capOf('cursor')).toBe(4);
-        limits.warn('cursor');
-        expect(limits.capOf('cursor')).toBe(2);
-        limits.transientFailure('cursor');
+        expect(limits.capOf('kimi')).toBe(4);
+        limits.warn('kimi');
+        expect(limits.capOf('kimi')).toBe(2);
+        limits.transientFailure('kimi');
         expect(limits.nextChange()).toBe(now() + 5 * MINUTE);
         advance(5 * MINUTE);
-        expect(limits.capOf('cursor')).toBe(2);
+        expect(limits.capOf('kimi')).toBe(2);
         advance(5 * MINUTE);
-        expect(limits.capOf('cursor')).toBe(4);
+        expect(limits.capOf('kimi')).toBe(4);
 
         const restarted = new EngineLimits(
             { claude: 6 },

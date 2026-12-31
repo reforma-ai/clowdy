@@ -215,10 +215,10 @@ describe('the ring', () => {
         expect(ring()).toBeNull();
     });
 
-    it('is not drawn when the run has no reading, as for Cursor, which sends none', async () => {
+    it('is not drawn when the run has no reading, as for an agent that sends none', async () => {
         await mount({
-            chat: chatOn({ engine: 'cursor', model: 'default' }),
-            run: runOf({ engine: 'cursor', context: undefined }),
+            chat: chatOn({ engine: 'grok', model: 'default' }),
+            run: runOf({ engine: 'grok', context: undefined }),
         });
 
         expect(ring()).toBeNull();
@@ -366,7 +366,7 @@ describe('its tooltip', () => {
 });
 
 describe('compaction from the readout', () => {
-    it.each(['claude', 'codex', 'cursor'])('sends chat.compact directly for %s', async engine => {
+    it.each(['claude', 'codex', 'grok'])('sends chat.compact directly for %s', async engine => {
         const chat = chatOn({ engine });
         await mount({ chat, run: runOf({ engine }) });
         await focusRing();

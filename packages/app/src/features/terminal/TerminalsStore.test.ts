@@ -30,7 +30,7 @@ describe('the terminal of a sign-in', () => {
     const withTerminalLogin = () => {
         const data = createFixtureData();
 
-        Object.assign(data.agents.find(agent => agent.id === 'cursor')!, {
+        Object.assign(data.agents.find(agent => agent.id === 'grok')!, {
             canSignIn: false,
             canSignInInTerminal: true,
         });
@@ -42,11 +42,11 @@ describe('the terminal of a sign-in', () => {
         const transport = withTerminalLogin();
         const store = new TerminalsStore(transport);
         const open = vi.spyOn(transport, 'createSignInTerminal');
-        const session = await store.startSignIn('cursor');
+        const session = await store.startSignIn('grok');
 
-        expect(open).toHaveBeenCalledWith('cursor', { cols: 80, rows: 24 });
+        expect(open).toHaveBeenCalledWith('grok', { cols: 80, rows: 24 });
         expect(session?.info).toMatchObject({ state: 'running', cwd: '/Users/dev/Clowdy/Personal' });
-        expect(store.signIns.get('cursor')).toBe(session);
+        expect(store.signIns.get('grok')).toBe(session);
         // A shell of the personal space like the others, but none that a place has chosen.
         expect(store.sessions).toContain(session);
         expect(store.chosen.size).toBe(0);
@@ -56,27 +56,27 @@ describe('the terminal of a sign-in', () => {
         const transport = withTerminalLogin();
         const store = new TerminalsStore(transport);
         const open = vi.spyOn(transport, 'createSignInTerminal');
-        const first = await store.startSignIn('cursor');
+        const first = await store.startSignIn('grok');
 
-        expect(await store.startSignIn('cursor')).toBe(first);
+        expect(await store.startSignIn('grok')).toBe(first);
         expect(open).toHaveBeenCalledOnce();
 
         first!.update({ state: 'exited', exitCode: 0 });
 
-        const second = await store.startSignIn('cursor');
+        const second = await store.startSignIn('grok');
 
         expect(second).not.toBe(first);
         expect(open).toHaveBeenCalledTimes(2);
 
         await store.close(second!);
 
-        expect(store.signIns.has('cursor')).toBe(false);
+        expect(store.signIns.has('grok')).toBe(false);
     });
 
     it('keeps what the daemon said when it refuses, and has no terminal then', async () => {
         const store = new TerminalsStore(new FixtureTransport());
 
-        expect(await store.startSignIn('cursor')).toBeUndefined();
+        expect(await store.startSignIn('grok')).toBeUndefined();
         expect(store.error).toContain('has no sign-in to run in a terminal');
         expect(store.signIns.size).toBe(0);
     });

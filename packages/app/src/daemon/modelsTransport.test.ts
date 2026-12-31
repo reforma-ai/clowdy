@@ -57,7 +57,7 @@ describe('getAgentModels', () => {
         const models = [
             ...(await transport.getAgentModels('claude')).models,
             ...(await transport.getAgentModels('codex')).models,
-            ...(await transport.getAgentModels('cursor')).models,
+            ...(await transport.getAgentModels('grok')).models,
         ];
 
         expect(models.some(model => model.efforts === undefined)).toBe(true);
@@ -203,8 +203,8 @@ describe("the fixture daemon's chat model", () => {
         expect(moved).not.toHaveProperty('model');
         expect(moved).not.toHaveProperty('effort');
         expect(
-            chat((await run({ type: 'chat.setModel', chatId: id, engine: 'cursor', model: 'composer-2.5' })).result)
-        ).toMatchObject({ engine: 'cursor', model: 'composer-2.5' });
+            chat((await run({ type: 'chat.setModel', chatId: id, engine: 'grok', model: 'grok-code-fast-1' })).result)
+        ).toMatchObject({ engine: 'grok', model: 'grok-code-fast-1' });
 
         await run({ type: 'chat.send', chatId: id, text: 'hello' });
 
@@ -212,9 +212,9 @@ describe("the fixture daemon's chat model", () => {
 
         expect(refused.result).toMatchObject({ ok: false, error: { code: 'conflict' } });
         expect(refused.events).toEqual([]);
-        expect(chat((await run({ type: 'chat.setModel', chatId: id, engine: 'cursor' })).result)).toMatchObject({
-            engine: 'cursor',
-            model: 'composer-2.5',
+        expect(chat((await run({ type: 'chat.setModel', chatId: id, engine: 'grok' })).result)).toMatchObject({
+            engine: 'grok',
+            model: 'grok-code-fast-1',
         });
     });
 
@@ -335,17 +335,17 @@ describe("the fixture daemon's chat model", () => {
 
         it('queues a handoff compact request for an agent without a native compact command', async () => {
             const { run, chat, transport } = await connected();
-            const cursor = chat(
-                (await run({ type: 'chat.create', projectId: FIXTURE_PROJECT_ID, engine: 'cursor' })).result
+            const grok = chat(
+                (await run({ type: 'chat.create', projectId: FIXTURE_PROJECT_ID, engine: 'grok' })).result
             )!;
-            await run({ type: 'chat.send', chatId: cursor.id, text: 'hello' });
+            await run({ type: 'chat.send', chatId: grok.id, text: 'hello' });
 
-            expect((await run({ type: 'chat.compact', chatId: cursor.id })).result).toMatchObject({
+            expect((await run({ type: 'chat.compact', chatId: grok.id })).result).toMatchObject({
                 ok: true,
-                data: { chatId: cursor.id },
+                data: { chatId: grok.id },
             });
             const snapshot = await transport.getProjectSnapshot(FIXTURE_PROJECT_ID);
-            expect(snapshot.chats.find(candidate => candidate.id === cursor.id)?.queue).toEqual([
+            expect(snapshot.chats.find(candidate => candidate.id === grok.id)?.queue).toEqual([
                 {
                     id: expect.any(String),
                     mode: 'queue',

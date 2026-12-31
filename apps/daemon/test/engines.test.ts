@@ -14,7 +14,7 @@ describe('the engines of a daemon', () => {
 
         expect(engines.get('fake')).toBeInstanceOf(FakeEngine);
 
-        for (const id of ['claude', 'codex', 'cursor', 'opencode']) {
+        for (const id of ['claude', 'codex', 'kimi', 'opencode']) {
             expect(engines.has(id)).toBe(true);
             expect(engines.get(id)).toBeInstanceOf(AcpEngine);
             expect(engines.get(id)?.id).toBe(id);
@@ -47,7 +47,7 @@ describe('the engines of a daemon', () => {
         expect(engines.get('codex')?.canFork).toBe(true);
         expect(engines.get('antigravity')?.canFork).toBe(true);
 
-        for (const id of ['cursor', 'kimi', 'opencode', 'copilot', 'grok', 'hermes']) {
+        for (const id of ['kimi', 'opencode', 'copilot', 'grok', 'hermes']) {
             expect(engines.get(id)?.canFork).toBe(false);
         }
 

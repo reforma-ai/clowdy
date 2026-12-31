@@ -150,14 +150,16 @@ it('can recheck repository access from the compact connection after authorizatio
     expect(onChanged).toHaveBeenCalledTimes(2);
 });
 
-it('puts the code in place of the intro of the compact card', async () => {
+it('shows the code of the compact card in the window, and cancels with it', async () => {
     const base = new FixtureTransport({ gitWrites: { github: 'not_signed_in' }, gitHub: { signin: 'running' } });
+    const cancel = vi.spyOn(base, 'cancelGitHubAppAuthorization');
+    const dialog = () => document.querySelector<HTMLElement>('[role="dialog"]');
     await act(async () => root.render(<GitHubAppConnection transport={base} compact intro="Not there yet" />));
     await press('Connect GitHub App');
-    expect(container.textContent).toContain('ABCD-1234');
-    expect(container.textContent).not.toContain('Not there yet');
-    await press('Cancel authorization');
+    await vi.waitFor(() => expect(dialog()?.textContent).toContain('ABCD-1234'));
     expect(container.textContent).toContain('Not there yet');
+    await act(async () => Modal.opened[0]!.cancel());
+    await vi.waitFor(() => expect(cancel).toHaveBeenCalledOnce());
 });
 
 it('refreshes after returning from GitHub and reports a failed status read with retry', async () => {

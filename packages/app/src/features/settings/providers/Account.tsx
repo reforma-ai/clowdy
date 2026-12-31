@@ -3,6 +3,7 @@ import { Button } from '@clowdy/components/Button';
 import { Badge } from '@clowdy/components/Tag';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
 import { useTargetTransport } from '../../../stores/daemonScope';
@@ -71,7 +72,7 @@ export function signInControlKind(agent: AgentInfo): SignInControlKind | undefin
 }
 
 /** The compact card action opens the same sign-in window, including an already running session */
-export function SignInAction({ agent }: { agent: AgentInfo }) {
+export const SignInAction = observer(function SignInAction({ agent }: { agent: AgentInfo }) {
     const transport = useTargetTransport();
     const terminals = useTerminalsStore();
     const [open, setOpen] = useState(false);
@@ -95,4 +96,4 @@ export function SignInAction({ agent }: { agent: AgentInfo }) {
             {open && <ProviderSignInDialog agentId={agent.id} transport={transport} onClose={() => setOpen(false)} />}
         </>
     );
-}
+});

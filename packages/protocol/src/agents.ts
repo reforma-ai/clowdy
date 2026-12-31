@@ -53,7 +53,7 @@ export interface AgentInfo {
     maintenance?: AgentMaintenance;
     /** The Node.js an npm install of this client needs, as the selected environment has it. Present for the clients Clowdy installs with npm. */
     node?: AgentNode;
-    /** How the daemon starts it, as a command line: `cursor-agent acp`, `bun x --bun @agentclientprotocol/codex-acp@2.13.0`. */
+    /** How the daemon starts it, as a command line: `opencode acp`, `bun x --bun @agentclientprotocol/codex-acp@2.13.0`. */
     launch: string;
     /** The package fetched on first start (an adapter), when there is one. Needs network once. */
     fetches?: string;
@@ -384,7 +384,7 @@ export function writesCommitMessages(agent: AgentInfo | undefined): boolean {
 
 /** One model an agent offers, as its own program lists it on this machine and account. */
 export interface AgentModel {
-    /** What a run's `model` takes: Claude Code's `opus`, Codex's `gpt-5.5`, a Cursor model family such as `claude-opus-4-8` (its level is `effort`; an older Cursor lists variants such as `gpt-5.3-codex-high`). */
+    /** What a run's `model` takes: Claude Code's `opus`, Codex's `gpt-5.5` (its level is `effort`). */
     id: string;
     name: string;
     description?: string;
