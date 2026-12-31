@@ -15,6 +15,7 @@ import type { Store } from '../store';
 import type { WorkflowService } from '../workflows/service';
 import type { CiRuns } from './ciRuns';
 import type { ImageToolDeps } from './image-tools';
+import type { PrTriageService } from './prTriage';
 import type { RunService } from './service';
 import type { ThreadService } from './threads';
 
@@ -36,6 +37,8 @@ export interface ToolDeps {
     agentGit?: Pick<AgentGit, 'carry'>;
     /** Opens the pull request the agent wrote, where the repository uses the GitHub App. */
     pullRequests?: Pick<CreatePullRequests, 'open' | 'usesApp'>;
+    /** Merges the pull request the agent was told is ready, through Clowdy's GitHub access. */
+    prTriage?: Pick<PrTriageService, 'mergeReady'>;
     ciRuns?: Pick<CiRuns, 'follow' | 'unfollow'>;
     mcp?: McpService;
     store: Store;

@@ -174,6 +174,7 @@ export function toolDeps({
     gitRemote,
     agentGit,
     createPullRequests,
+    prTriage,
 }: Daemon['services']): ToolDeps {
     return {
         store,
@@ -184,6 +185,7 @@ export function toolDeps({
         gitRemote,
         agentGit,
         pullRequests: createPullRequests,
+        prTriage,
     };
 }
 

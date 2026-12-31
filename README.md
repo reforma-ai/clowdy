@@ -163,6 +163,8 @@ Use native Git and the GitHub CLI (`gh`) with your existing account, or opt into
 
 ![Demo of switching between the main checkout and a feature worktree, reviewing a diff and opening Git actions](./assets/readme-worktrees.gif)
 
+With **Merge when ready** in Full Autopilot, a chat can merge a linked PR through its Clowdy GitHub App connection once the PR is ready. A Team installation needs an explicit merge grant for the repository (awaiting integration).
+
 ### Multi-agent workflows
 
 For repeatable jobs, define a scripted workflow using the providers and models you choose: fan out research, implement in parallel, run independent review, collect structured results or move each item through a pipeline.

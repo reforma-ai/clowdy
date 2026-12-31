@@ -347,6 +347,14 @@ For local testing only, set `CLOWDY_BACKEND_MAIL_DEVELOPMENT=1` and either
 `CLOWDY_BACKEND_MAIL=file` with an absolute `CLOWDY_BACKEND_MAIL_DIR`. Never
 use development mail settings for real accounts.
 
+## Team GitHub App merges
+
+Full Autopilot can merge a linked PR through a Team installation when **Merge when ready** is on and an Organization administrator has allowed the operation for the repository in that Space.
+
+Configure the collaboration backend with `CLOWDY_BACKEND_GITHUB_APP_ID` and `CLOWDY_BACKEND_GITHUB_PRIVATE_KEY`, the path to the App's private key file. Keep the file readable only by the backend account. The GitHub App installation needs access to the repository and **Contents: Read and write** for merging. On devices using only the Team installation, the backend also needs read access to **Pull requests**, **Checks** and **Actions** to see when a PR is ready. The installation is bound to the Organization through `POST /v1/github/installations`.
+
+Read the Space's current grants with `GET /v1/spaces/:space/github`. To opt in a repository, update its grant with `PUT /v1/spaces/:space/github` using the current revision and add `merge_pull_request` to the existing operations. Removing that operation withdraws the permission. The App performs a direct PR merge through GitHub's REST API, subject to the repository's checks and branch rules.
+
 ## Push notifications
 
 A backend with keys for Google or Apple tells a signed-in phone about a chat that finished, failed or needs an answer while the app is closed. Without keys the phones keep the notifications they show themselves. The keys must belong to the project and the team that the phone apps are built with, so this is for Clowdy Cloud and not for a backend that serves the published apps.

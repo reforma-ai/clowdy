@@ -11,7 +11,7 @@ Respect the chat's Delivery policy first:
 
 ## A repository that uses the Clowdy GitHub App
 
-Some repositories are reached through the Clowdy GitHub App. Type plain `git push`, `git pull` and `git fetch` there too: Clowdy runs them, for the current branch and `origin` only, and says so when it refuses another form. `gh` has no access to them, so open the pull request with `clowdy git pr-create --title "<title>" --body-file -` (add `--base <branch>` or `--draft` when needed) after pushing. It prints the address and links it to the chat. Everywhere else use `gh` or `glab`.
+Some repositories are reached through the Clowdy GitHub App. Type plain `git push`, `git pull` and `git fetch` there too: Clowdy runs them, for the current branch and `origin` only, and says so when it refuses another form. Open the pull request with `clowdy git pr-create --title "<title>" --body-file -` (add `--base <branch>` or `--draft` when needed) after pushing. It prints the address and links it to the chat. When Merge when ready gives you a `clowdy git pr-merge` command, use it to merge the linked PR through Clowdy's GitHub access. Otherwise follow the GitHub or GitLab command in the merge message.
 
 ## Screenshots in a pull request
 
@@ -19,10 +19,10 @@ When a GitHub pull request changes the interface and you already have screenshot
 
 ## Merging a pull request
 
-With `Merge when ready` on, Clowdy messages you when a linked pull request looks ready. It never merges the PR itself, so the merge and what follows are yours:
+With `Merge when ready` on, Clowdy messages you when a linked pull request looks ready. Review the PR, use the merge command from the message, and follow what the merge starts.
 
 1. **Before:** read the PR and its comments again, and hold the merge if one asks for it. Make sure the checks you expect have run, not only that none failed, and wait for any that have not started. Review commits you do not know and correct the description.
-2. **Merge** the way the project's rules say (merge commit, squash or rebase), pinned to the commit you checked: `gh pr merge <n> --merge --match-head-commit <sha>` (or `--squash`, `--rebase`), or `glab mr merge <n> --sha <sha> --auto-merge=false --yes`. Never bypass branch protection or a required approval. If the merge is refused, report why and stop.
+2. **Merge** the way the project's rules say (merge commit, squash or rebase), pinned to the commit you checked. Use `clowdy git pr-merge <url> --sha <sha> --method merge` (or `--method squash`, `--method rebase`) when told to use Clowdy's GitHub access. For native access use `gh pr merge <n> --merge --match-head-commit <sha>` (or `--squash`, `--rebase`), or `glab mr merge <n> --sha <sha> --auto-merge=false --yes`. Never bypass branch protection or a required approval. If the merge is refused, report why and stop.
 3. **Let Clowdy follow what it starts:** end your turn. You get one message when all of it has ended, or when it started nothing ([Following CI](#following-ci)). When your prompt says that CI wakes are off or come for failures only, or you need the end of one run before the others, find the runs of the merge commit (`gh run list --commit <sha>`, on GitLab `glab ci list --sha <sha>`; a run may take a minute to appear) and hand each one that matters to `clowdy chat ci-follow <run url>`. Check deployments, releases and published packages once the runs ended. Investigate a failure, then fix it with a new PR or report it.
 4. **Finish the release:** when the project needs another PR to release, such as the version PR of Changesets, link it with `clowdy chat pr-link` and take it through the same steps. Do the project's other steps after a merge, such as updating branches. Leave a step the project's rules give to the user to them, and say so.
 5. **Report** what was merged, what ran after it and how it ended.
