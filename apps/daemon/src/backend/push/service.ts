@@ -33,6 +33,7 @@ export const pushRegistrationSchema = z.discriminatedUnion('platform', [
         ...registration,
         platform: z.literal('android'),
         token: z.string().regex(/^[\w:.-]{16,1024}$/),
+        drawsStatus: z.literal(true).optional(),
     }),
     // Neither does Apple, whose tokens have 32 bytes today.
     z.strictObject({
@@ -57,6 +58,11 @@ const eventSchema = z.object({
         .string()
         .max(MAX_PUSH_TITLE_LENGTH)
         .transform(title => title.replace(/\p{Cc}+/gu, ' ').trim() || 'Chat'),
+    spaceName: z
+        .string()
+        .max(MAX_PUSH_TITLE_LENGTH)
+        .transform(name => name.replace(/\p{Cc}+/gu, ' ').trim() || undefined)
+        .optional(),
 });
 
 interface PushRow {
@@ -69,6 +75,7 @@ interface PushRow {
     replies: number;
     completionSound: number;
     attentionSound: number;
+    drawsStatus: number;
     updatedAt: number;
 }
 
@@ -90,10 +97,10 @@ function wants({ scope, replies }: PushRow, event: BackendPushEvent): boolean {
 }
 
 const BODIES = {
-    completion: messages.desktop_conversation_chat_finished,
-    reply: messages.desktop_conversation_chat_replied,
-    attention: messages.desktop_conversation_chat_needs_your_attention,
-    failure: messages.desktop_conversation_chat_failed,
+    completion: messages.desktop_notification_status_finished,
+    reply: messages.desktop_notification_status_replied,
+    attention: messages.desktop_notification_status_attention,
+    failure: messages.desktop_notification_status_failed,
 };
 
 /** Phones registered for pushes, and what machines have to tell them. */
@@ -119,8 +126,8 @@ export class BackendPush {
         await tx.execute('DELETE FROM push_registrations WHERE token=$1', [input.token]);
         await tx.execute(
             `INSERT INTO push_registrations
-                ("credentialId",platform,"appId",token,locale,scope,replies,"completionSound","attentionSound","updatedAt")
-                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+                ("credentialId",platform,"appId",token,locale,scope,replies,"completionSound","attentionSound","updatedAt","drawsStatus")
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
             [
                 credentialId,
                 input.platform,
@@ -132,6 +139,7 @@ export class BackendPush {
                 Number(input.completionSound),
                 Number(input.attentionSound),
                 Date.now(),
+                Number(input.platform === 'android' && input.drawsStatus === true),
             ]
         );
         const registered = await queryAll<{ credentialId: string }>(
@@ -195,7 +203,7 @@ export class BackendPush {
         const rows = await this.store.db.read(tx =>
             queryAll<PushRow>(tx, `SELECT r.* ${LIVE} AND m.id=$2`, [Date.now(), machineId])
         );
-        const { projectId, chatId, kind, title } = event;
+        const { projectId, chatId, kind, title, spaceName } = event;
         const gone: PushRow[] = [];
         await Promise.all(
             rows
@@ -206,6 +214,8 @@ export class BackendPush {
                         body: BODIES[kind]({}, { locale: row.locale }),
                         data: { projectId, chatId, machineId },
                         sound: (asksForAttention(event) ? row.attentionSound : row.completionSound) === 1,
+                        kind,
+                        ...(spaceName && { spaceName }),
                     });
                     if (result === 'gone') gone.push(row);
                 })

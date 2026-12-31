@@ -33,8 +33,8 @@ class FakeProvider implements PushProvider {
     result: PushResult = 'sent';
     gate: Promise<void> | undefined;
 
-    async send({ appId, token }: PushTarget, message: PushMessage): Promise<PushResult> {
-        this.sent.push({ appId, token, ...message });
+    async send({ appId, token, drawsStatus }: PushTarget, message: PushMessage): Promise<PushResult> {
+        this.sent.push({ appId, token, drawsStatus, ...message });
         await this.gate;
         return this.result;
     }
@@ -238,22 +238,37 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 appId: 'app.clowdy.mobile',
                 token: TOKEN,
                 title: 'Fix the login',
-                body: 'Чат завершён',
+                body: 'Готово',
+                kind: 'completion',
+                drawsStatus: 0,
                 data: { projectId: 'prj_1', chatId: 'cht_1', machineId: paired.machine.id },
                 sound: true,
             });
             expect(android.sent.map(({ body, sound }) => [body, sound])).toEqual([
-                ['Чат завершён', true],
-                ['Чат ответил', true],
-                ['Загляните в чат', false],
-                ['Ошибка чата', false],
+                ['Готово', true],
+                ['Ответил', true],
+                ['Нужен твой ответ', false],
+                ['Ошибка', false],
             ]);
-            expect(ios.sent.map(({ body }) => body)).toEqual([
-                'Chat finished',
-                'Chat needs your attention',
-                'Chat failed',
-            ]);
+            expect(ios.sent.map(({ body }) => body)).toEqual(['Finished', 'Needs your answer', 'Failed']);
             expect(ios.sent[0]!.token).toBe('ab'.repeat(32));
+        });
+
+        test('uses the registered drawing capability and passes only the cleaned Space name', async () => {
+            const { pair, connect, signIn, register, android } = await backend();
+            const token = await signIn();
+            await register(token, { drawsStatus: true });
+            const machine = await connect(await pair());
+            machine.push({ ...news({ spaceName: '  Clowdy\napp\u0000 ' }), text: 'Never send the message' });
+            await waitFor(() => android.sent.length === 1, 'the status push');
+            expect(android.sent[0]).toMatchObject({ drawsStatus: 1, spaceName: 'Clowdy app' });
+            expect(android.sent[0]).not.toHaveProperty('text');
+            // An old app registering the same session restores plain FCM presentation.
+            await register(token);
+            machine.push(news());
+            await waitFor(() => android.sent.length === 2, 'the plain push');
+            expect(android.sent[1]).toMatchObject({ drawsStatus: 0 });
+            expect(android.sent[1]).not.toHaveProperty('spaceName');
         });
 
         test('follows what each phone wants to hear', async () => {
@@ -390,6 +405,8 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 { locale: 'not a locale' },
                 { scope: 'all' },
                 { extra: true },
+                { drawsStatus: false },
+                { platform: 'ios', token: 'ab'.repeat(32), drawsStatus: true },
             ])
                 expect((await register(token, fields as never)).status, JSON.stringify(fields)).toBe(400);
             const browser = await store.db.write(tx => auth.openSession(tx, user.id, url));
@@ -431,6 +448,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 null,
                 'text',
                 news({ title: 'x'.repeat(MAX_PUSH_TITLE_LENGTH + 1) }),
+                news({ spaceName: 'x'.repeat(MAX_PUSH_TITLE_LENGTH + 1) }),
                 news({ kind: 'advert' as never }),
                 news({ chatId: '../etc' }),
                 { ...news(), thread: 'yes' },
@@ -466,7 +484,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             expect(await rows()).toHaveLength(1);
         });
 
-        test('never writes a title or a token to the journal, and keeps no title', async () => {
+        test('never logs a title, Space name or token, and keeps no title or Space name', async () => {
             const spies = (['log', 'warn', 'error'] as const).map(name =>
                 spyOn(console, name).mockImplementation(() => undefined)
             );
@@ -477,14 +495,16 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 android.send = async () => {
                     throw new Error(`Fix the login to ${TOKEN}`);
                 };
-                machine.push();
+                machine.push(news({ spaceName: 'Private Space' }));
                 await machine.settle();
                 const written = JSON.stringify(spies.flatMap(({ mock }) => mock.calls));
                 expect(written).toContain('A push was not delivered');
                 expect(written).not.toContain('Fix the login');
                 expect(written).not.toContain(TOKEN);
+                expect(written).not.toContain('Private Space');
                 const audit = await store.db.read(tx => tx.all('SELECT detail FROM audit_events'));
                 expect(JSON.stringify(audit)).not.toContain('Fix the login');
+                expect(JSON.stringify(audit)).not.toContain('Private Space');
             } finally {
                 for (const spy of spies) spy.mockRestore();
             }
@@ -556,7 +576,8 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             const chatId = chatIn('Fix the login');
             await waitFor(() => android.sent.length === 1, 'the push');
             expect(android.sent[0]).toMatchObject({
-                body: 'Chat finished',
+                body: 'Finished',
+                spaceName: 'Personal',
                 data: { projectId: h.personal.id, chatId, machineId: paired.machine.id },
             });
 

@@ -15,3 +15,8 @@ export const PUSH_SCHEMA = `
         updatedAt INTEGER NOT NULL
     );
 `;
+
+/** v49: old phone registrations keep FCM's plain notification until the app registers its drawing capability. */
+export const PUSH_STATUS_SCHEMA = `
+    ALTER TABLE push_registrations ADD COLUMN drawsStatus INTEGER NOT NULL DEFAULT 0 CHECK(drawsStatus IN (0,1));
+`;

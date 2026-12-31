@@ -1,10 +1,11 @@
-import type { BackendPushData, BackendPushRegistration } from '@clowdy/protocol';
+import type { BackendPushData, BackendPushKind, BackendPushRegistration } from '@clowdy/protocol';
 
 export type PushPlatform = BackendPushRegistration['platform'];
 
 export interface PushTarget {
     appId: string;
     token: string;
+    drawsStatus?: boolean | number;
 }
 
 export interface PushMessage {
@@ -12,6 +13,8 @@ export interface PushMessage {
     body: string;
     data: BackendPushData;
     sound: boolean;
+    kind: BackendPushKind;
+    spaceName?: string;
 }
 
 /** `gone`: the token leads to no phone any more, so its registration goes too. */

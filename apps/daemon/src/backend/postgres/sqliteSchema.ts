@@ -1,4 +1,4 @@
-/** Schema 48 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 49 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -670,7 +670,7 @@ export const SQLITE_SCHEMA = [
         type: 'table',
         name: 'push_registrations',
         tbl_name: 'push_registrations',
-        sql: "CREATE TABLE push_registrations (\n        credentialId TEXT PRIMARY KEY REFERENCES credential_lifecycle(id) ON DELETE CASCADE,\n        platform TEXT NOT NULL CHECK(platform IN ('android','ios')),\n        appId TEXT NOT NULL,\n        token TEXT NOT NULL UNIQUE,\n        locale TEXT NOT NULL,\n        scope TEXT NOT NULL,\n        replies INTEGER NOT NULL,\n        completionSound INTEGER NOT NULL,\n        attentionSound INTEGER NOT NULL,\n        updatedAt INTEGER NOT NULL\n    )",
+        sql: "CREATE TABLE push_registrations (\n        credentialId TEXT PRIMARY KEY REFERENCES credential_lifecycle(id) ON DELETE CASCADE,\n        platform TEXT NOT NULL CHECK(platform IN ('android','ios')),\n        appId TEXT NOT NULL,\n        token TEXT NOT NULL UNIQUE,\n        locale TEXT NOT NULL,\n        scope TEXT NOT NULL,\n        replies INTEGER NOT NULL,\n        completionSound INTEGER NOT NULL,\n        attentionSound INTEGER NOT NULL,\n        updatedAt INTEGER NOT NULL\n    , drawsStatus INTEGER NOT NULL DEFAULT 0 CHECK(drawsStatus IN (0,1)))",
     },
     {
         type: 'table',
@@ -3062,6 +3062,7 @@ export const TABLES: {
             { name: 'completionSound', type: 'INTEGER', pk: 0 },
             { name: 'attentionSound', type: 'INTEGER', pk: 0 },
             { name: 'updatedAt', type: 'INTEGER', pk: 0 },
+            { name: 'drawsStatus', type: 'INTEGER', pk: 0 },
         ],
     },
 ];
