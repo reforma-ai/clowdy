@@ -1,0 +1,10 @@
+{
+    "source": "8d85c8f52e495f121ca5d3445337fef9dd2faa26",
+    "desktop": {
+        "kind": "shell",
+        "version": "0.1.19"
+    },
+    "android": true,
+    "ios": false,
+    "notes": "- feat(app): show unpushed commit count beside open pull requests (aa7ebf674)\n- fix(backend): migrate schema 49 to 50 for push delivery tables (5607f184a)\n- feat(devices): show server update status and target version in menu (0205265d0)\n- fix(devices): close device menu and stack server update dialog above popovers (849b26314)\n- fix(changes): show both pull and push counts on one line (873248eb7)\n- feat(daemon): add worktree-scoped board broadcast (ce600056d)\n- fix(daemon): strip provider attribution in test prompt helper (ac6c1e7cf)\n- feat(stream): unify ask_user previews with chat widgets (65542caad)\n- feat(app): open the existing pull request from the merge dialog (b74b3a828)\n- feat(usage): note that only numeric totals are kept (c382b09a8)\n- feat(usage): track pull requests created in clowdy (d0e3398ad)\n- fix(drafts): stop sent drafts from coming back as unsent (e0167e400)\n- fix(app): remove left rule and indent from expanded note line (f70a22875)\n- test(app): let one fixture stand for any device again (4ca5be9a6)\n- fix(git): sync published branches during background updates (0f5f83f7c)\n- fix(app): color the archive button by what it deletes (de343963a)\n- fix(worktrees): count work in the chosen comparison branch as merged (61d75da24)\n- fix(app): separate commits and changed files in info (15d64a319)\n- test(release): do not sign fixture commits (555e50caf)\n- fix(app): remove stale new-chat drafts after device moves (0bf5df474)\n- fix(components): dim backdrop by default for standalone modals (836ce9c76)\n- fix(app): open the worktree with its running terminal (f4cbe2b11)\n- test: match the current schema, device branches and updater call (df24302f9)"
+}
