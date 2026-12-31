@@ -246,7 +246,7 @@ A phone is `COMPACT_SCREEN_QUERY` in `@clowdy/lib/compactScreen`: a screen under
 - The web app installs to the home screen without the browser's address bar (`apps/web/src/public/app.webmanifest`). The phone's status bar and the strip with the gesture handle have the color of the page behind the views, `--color-surface`, and follow the theme (`theme.ts` keeps `theme-color` at it). Chrome on Android does not draw an installed app under that strip yet, so a view that reaches the edge of the screen has this color there.
 - Fields have 16px text in Safari on iOS, below which it zooms into them. Other browsers keep the size of the text around them.
 - An action shown on hover is always shown on `(hover: none)`, or has another way there. A chevron that takes the place of an icon stands beside it. Hover cards ignore a finger and open for `:focus-visible` only.
-- In Settings a select, a field and a segmented control are always under their text, as wide as the row, and a switch is always at its end. `SettingsLayout.Row` and `Section` do this.
+- In Settings a select, a field and a segmented control are always under their text, as wide as the row, and a switch is always at its end. `SettingsLayout.Row` and `Section` do this. The title of a page is `heading-3` there, one step down from the desktop, and the line under it is as large as the text of the rows.
 - A popover that opens at the side of its trigger, a submenu for one, opens under it on a narrow screen. `Popover` does this.
 - Text selected with a finger has the system's own menu over it, which a page can neither move nor hide. Our buttons for a selection stand at the top of the chat instead. With a mouse they are at the words and follow the scroll. `SelectionReply` does this.
 

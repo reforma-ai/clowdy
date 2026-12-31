@@ -261,7 +261,7 @@
 
     /* The first line of the title is level with the arrow, also when the title takes two. */
     .compactTitle .title {
-        padding-block: calc((var(--spacing-30) - 1.75rem) / 2);
+        padding-block: calc((var(--spacing-30) - var(--leading-xl)) / 2);
         overflow-wrap: anywhere;
     }
 
