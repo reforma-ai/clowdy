@@ -1,0 +1,9 @@
+{
+    "source": "97f1de77203e9b2e8ee95c64b7e8d90f76063934",
+    "desktop": {
+        "kind": "ota"
+    },
+    "android": true,
+    "ios": false,
+    "notes": "- feat(daemon): add GitHub App PR list, ad-hoc PR merge, and workflow dispatch CLI (48b1140d4)\n- feat(app): auto-tune window translucency per theme, add slider, remove SynthWave (dc3d2959f)\n- feat(side-chats): move side chats to main list from tab menu (393928259)\n- fix(app): trim duplicate light presets and replace Everforest Light with Vitesse (3adab6da4)\n- fix(app): center diagram style previews with symmetric inset and corners (fcaa47172)\n- fix(app): show only actionable thread alerts in checkout overview (84d35e322)\n- fix(app): remove the checkout toolbar divider (aa660ba87)\n- feat(app): add curated VS Code color presets and sync code syntax themes (568958c11)\n- fix(app): put archive next to new chat (3f9070548)\n- fix(app): align checkout overview with browser cards (ed6bcb96d)\n- feat(app): add mobile, ruby, php and dotnet developer tools (4020df132)\n- feat(app): add mobile, ruby, php and dotnet developer tools (f36f41e25)\n- fix(app): center the checkout overview (e59e1afaf)\n- fix(app): align pull request status to the trailing edge (3e936c652)\n- fix(app): use filling refine button with preset-aware tooltip (a9741eb1e)\n- feat(app): show folder and worktree activity (9f8b96294)\n- fix(skills): align guidance with runtime policy (d1a79fdae)\n- fix(app): prioritize unpushed commits over the pull request badge (74b1f6ee5)\n- docs(skills): put UI mockup guidance in grill (f6fdbc30c)\n- test(lib): use a DOM style in viewport fixtures (6c2514479)\n- feat(app): show what side chats are doing on the ask button (4ded75006)\n- feat(backend): authorize Team GitHub App merges (bb0c7639e)"
+}
