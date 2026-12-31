@@ -1,14 +1,17 @@
 import { App as ClowdyWorkspaceApp } from '@clowdy/app/App';
 import { createWebBackendsBridge } from '@clowdy/app/features/backends';
+import { notificationPreferences, registerMobilePlatformHooks } from '@clowdy/app/platform/mobileHooks';
 import { createWebRoot } from '@clowdy/app/root';
 import { ScreenLoader } from '@clowdy/app/shared/ScreenLoader';
 import * as m from '@clowdy/i18n/messages';
-import { reaction } from 'mobx';
+import { observable, reaction, runInAction } from 'mobx';
 import { useEffect, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 
 import { AuthError, auth, type Session } from './auth';
+import { detectWebPushEnvironment, WebPushController } from './webPush';
 
+import type { NotificationTarget } from '@clowdy/app/bridge/bridge';
 import type { WebAuthBridge, WebAuthCapabilities } from '@clowdy/app/bridge/webAuth';
 import type { RootStore } from '@clowdy/app/stores';
 
@@ -52,6 +55,32 @@ export function WebWorkspace({
             sessionRef.current.backendId === expectedBackendId &&
             sessionRef.current.userId === expectedUserId;
 
+        const webPushEnv = detectWebPushEnvironment();
+        let webPush: WebPushController | undefined;
+        let unregisterMobileHooks: (() => void) | undefined;
+        let stopWebPush: (() => void) | undefined;
+        let stopChatWatch: (() => void) | undefined;
+        let stopVisibilityWatch: (() => void) | undefined;
+
+        const notificationListeners = new Set<(target: NotificationTarget) => void>();
+        let pendingNotification: NotificationTarget | undefined;
+        const dispatchNotificationTarget = (target: NotificationTarget) => {
+            if (!active) return;
+            if (!notificationListeners.size) pendingNotification = target;
+            for (const listener of notificationListeners) listener(target);
+        };
+        const onNotificationClick = (listener: (target: NotificationTarget) => void) => {
+            notificationListeners.add(listener);
+            if (pendingNotification) {
+                const target = pendingNotification;
+                pendingNotification = undefined;
+                listener(target);
+            }
+            return () => {
+                notificationListeners.delete(listener);
+            };
+        };
+
         const controller = createWebBackendsBridge({
             origin: window.location.origin,
             initialSession: { backendId: session.backendId, userId: session.userId },
@@ -62,7 +91,15 @@ export function WebWorkspace({
                     : Promise.resolve(null),
             onSignOut: async () => {
                 if (!isCurrentSession()) return;
-                await auth('logout', {}, sessionRef.current.csrf);
+                await webPush?.signOut();
+                try {
+                    await auth('logout', {}, sessionRef.current.csrf);
+                } catch (error) {
+                    if (isCurrentSession() && !(error instanceof AuthError && error.status === 401)) {
+                        void webPush?.resumeAfterFailedSignOut();
+                    }
+                    throw error;
+                }
                 latest.current.onSignedOut();
             },
             onOpenAdministration: scope => {
@@ -81,6 +118,35 @@ export function WebWorkspace({
             },
         });
 
+        if (webPushEnv.mode === 'mobile-pwa') {
+            webPush = new WebPushController({
+                bridge: controller.bridge,
+                onTap: dispatchNotificationTarget,
+                onPushShown: ({ chatId }) => {
+                    const store = rootRef.current;
+                    if (
+                        !store ||
+                        document.visibilityState !== 'visible' ||
+                        !document.hasFocus() ||
+                        notificationPreferences.notificationInOpenChat ||
+                        !store.showsProjectScreen
+                    ) {
+                        return;
+                    }
+                    const ui = store.selectedProjectUi;
+                    if (!ui || ui.draft || ui.sidePanelCoversChat || ui.runId || ui.chatId !== chatId) return;
+                    void webPush?.clearDeliveredForChat(chatId);
+                },
+            });
+            unregisterMobileHooks = registerMobilePlatformHooks({
+                notifications: webPush.createNotificationsHook(),
+            });
+        } else if (webPushEnv.mode === 'mobile-browser') {
+            unregisterMobileHooks = registerMobilePlatformHooks({
+                webPushInstallHint: { platform: webPushEnv.platform },
+            });
+        }
+
         const webAuth: WebAuthBridge = {
             get session() {
                 const current = sessionRef.current;
@@ -94,9 +160,21 @@ export function WebWorkspace({
             get capabilities() {
                 return latest.current.capabilities;
             },
-            request: (path, body) => {
+            request: <T = unknown>(path: string, body?: object): Promise<T> => {
                 if (!isCurrentSession()) return Promise.reject(new AuthError(401));
-                return auth(path, body, body ? sessionRef.current.csrf : undefined);
+                const csrf = body ? sessionRef.current.csrf : undefined;
+                if (webPush && (path === 'logout' || path === 'revoke-all')) {
+                    const activeWebPush = webPush;
+                    return activeWebPush.signOut().then(() =>
+                        auth<T>(path, body, csrf).catch(error => {
+                            if (isCurrentSession() && !(error instanceof AuthError && error.status === 401)) {
+                                void activeWebPush.resumeAfterFailedSignOut();
+                            }
+                            throw error;
+                        })
+                    );
+                }
+                return auth<T>(path, body, csrf);
             },
             onSignedOut: () => {
                 if (active) latest.current.onSignedOut();
@@ -114,15 +192,47 @@ export function WebWorkspace({
                 latest.current.onTokenChange(nextToken => {
                     if (isCurrentSession()) listener(nextToken);
                 }),
+            ...(webPush && { onNotificationClick }),
         });
         rootRef.current = created.root;
         setRoot(created.root);
+
+        if (webPush) {
+            const activeWebPush = webPush;
+            stopWebPush = activeWebPush.start();
+            const pageVisible = observable.box(document.visibilityState !== 'hidden');
+            const updateVisibility = () => {
+                runInAction(() => pageVisible.set(document.visibilityState !== 'hidden'));
+            };
+            document.addEventListener('visibilitychange', updateVisibility);
+            window.addEventListener('focus', updateVisibility);
+            stopVisibilityWatch = () => {
+                document.removeEventListener('visibilitychange', updateVisibility);
+                window.removeEventListener('focus', updateVisibility);
+            };
+            stopChatWatch = reaction(
+                () => {
+                    if (!pageVisible.get() || !created.root.showsProjectScreen) return undefined;
+                    const ui = created.root.selectedProjectUi;
+                    if (!ui || ui.draft || !ui.chatId) return undefined;
+                    return ui.chatId;
+                },
+                chatId => {
+                    if (chatId) void activeWebPush.remove({ chatId });
+                },
+                { fireImmediately: true }
+            );
+        }
 
         return () => {
             active = false;
             appliedRouteRef.current = null;
             rootRef.current = null;
             setRoot(null);
+            stopChatWatch?.();
+            stopVisibilityWatch?.();
+            stopWebPush?.();
+            unregisterMobileHooks?.();
             created.dispose();
         };
     }, [session.backendId, session.userId]);

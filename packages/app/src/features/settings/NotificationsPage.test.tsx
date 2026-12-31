@@ -94,6 +94,33 @@ describe('notification settings', () => {
         }
     });
 
+    it.each(['ios', 'android'] as const)(
+        'shows PWA install instructions and mobile app link on regular %s mobile browser tabs',
+        async platform => {
+            const unregister = registerMobilePlatformHooks({
+                webPushInstallHint: { platform },
+            });
+            try {
+                await draw();
+                expect(element.textContent).toContain('System notifications');
+                expect(element.textContent).toContain('Add to Home Screen');
+                expect(element.textContent).toContain('Add to Home screen');
+                expect(element.textContent).toContain('mobile app');
+                expect(trigger('System notification')).toBeUndefined();
+                expect(trigger('In-app toast')).toBeUndefined();
+
+                const link = element.querySelector<HTMLAnchorElement>(
+                    'a[href="https://github.com/reforma-ai/clowdy/releases/tag/mobile"]'
+                );
+                expect(link).not.toBeNull();
+                expect(link!.textContent).toBe('Get mobile app');
+                expect(link!.target).toBe('_blank');
+            } finally {
+                unregister();
+            }
+        }
+    );
+
     it.each([
         ['darwin', true, true, 'In menu bar'],
         ['darwin', false, false, 'In menu bar'],
