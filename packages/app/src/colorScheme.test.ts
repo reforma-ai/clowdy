@@ -51,31 +51,6 @@ describe('colorScheme', () => {
         expect(css).toContain('--color-primary-500: #d97348;');
     });
 
-    it('emits scoped sidebar tokens and chrome background when separate sidebar colors are configured', () => {
-        const state: ColorSchemeState = {
-            selection: { light: 'custom-reforma', dark: 'default' },
-            customThemes: [
-                {
-                    id: 'custom-reforma',
-                    name: 'Reforma warm',
-                    mode: 'light',
-                    config: {
-                        base: '#f7f7f4',
-                        accent: '#d87347',
-                        contrast: 25,
-                        sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
-                    },
-                },
-            ],
-        };
-
-        const css = buildColorSchemeCss(state);
-        expect(css).toContain('--color-background: #efece7;');
-        expect(css).toContain(':root[data-color-scheme]:not(.dark) [data-sidebar-drawer]');
-        expect(css).toContain(':root[data-color-scheme]:not(.dark) [data-settings-sidebar]');
-        expect(colorSchemeSignature(state)).toBe('l:#F7F7F4,#D87347,25,#EFECE7,#D87347,30|d:default');
-    });
-
     it('generates accessible primary text, button foreground, and muted content even for extreme accents', () => {
         const lightTokens = generateModeTokens({ base: '#ffffff', accent: '#f5dc42', contrast: 45 }, 'light');
         expect(lightTokens['--color-primary-content']).toBe('#141414');
@@ -136,7 +111,7 @@ describe('colorScheme', () => {
         expect(highBorderRatio).toBeGreaterThan(lowBorderRatio);
     });
 
-    it('formats and parses 3-part, 6-part sidebar, 2-part, legacy Linear, and JSON theme strings', () => {
+    it('formats and parses 3-part, 2-part, 6-part, legacy Linear, and JSON theme strings', () => {
         const formatted = formatThemeString({ base: '#14151a', accent: '#6c79f2', contrast: 45 });
         expect(formatted).toBe('#14151A,#6C79F2,45');
         expect(parseThemeString(formatted)).toEqual({
@@ -144,20 +119,9 @@ describe('colorScheme', () => {
             inferredMode: 'dark',
         });
 
-        const withSidebar = formatThemeString({
-            base: '#f7f7f4',
-            accent: '#d87347',
-            contrast: 25,
-            sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
-        });
-        expect(withSidebar).toBe('#F7F7F4,#D87347,25,#EFECE7,#D87347,30');
-        expect(parseThemeString(withSidebar)).toEqual({
-            config: {
-                base: '#f7f7f4',
-                accent: '#d87347',
-                contrast: 25,
-                sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
-            },
+        // Trailing sidebar values from older 6-part strings are accepted and ignored cleanly.
+        expect(parseThemeString('#F7F7F4,#D87347,25,#EFECE7,#D87347,30')).toEqual({
+            config: { base: '#f7f7f4', accent: '#d87347', contrast: 25 },
             inferredMode: 'light',
         });
 
@@ -166,14 +130,9 @@ describe('colorScheme', () => {
             inferredMode: 'light',
         });
 
-        // Legacy Linear 6-hex string (linear.style Ash theme) extracts distinct sidebar color at index 2.
+        // Legacy Linear 6-hex string (linear.style Ash theme) extracts base and accent.
         expect(parseThemeString('#FFFFFF,#44494D,#EDEEF3,#44494D,#475BA1,#FFFFFF')).toEqual({
-            config: {
-                base: '#ffffff',
-                accent: '#475ba1',
-                contrast: 45,
-                sidebar: { base: '#edeef3', accent: '#475ba1', contrast: 45 },
-            },
+            config: { base: '#ffffff', accent: '#475ba1', contrast: 45 },
             inferredMode: 'light',
         });
 

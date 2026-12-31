@@ -1,11 +1,10 @@
 import { Button } from '@clowdy/components/Button';
-import { CopyButton, copyWithFeedback } from '@clowdy/components/CopyButton';
+import { copyWithFeedback } from '@clowdy/components/CopyButton';
 import { Input } from '@clowdy/components/Input';
 import { ListBoxItem, Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { Popover } from '@clowdy/components/Popover';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
-import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -17,11 +16,9 @@ import {
     type ColorSchemeConfig,
     type CustomTheme,
     customThemesForMode,
-    defaultSidebarConfig,
     findCustomTheme,
     formatThemeString,
     nextUniqueThemeName,
-    parseThemeString,
     presetsForMode,
     resolveActiveId,
     resolveModeConfig,
@@ -90,14 +87,6 @@ function ThemeBadge({ config }: { config: ColorSchemeConfig }) {
     );
 }
 
-interface EditorDraft {
-    /** Existing custom theme ID when editing one, or undefined when creating a new custom theme. */
-    id?: string;
-    mode: ThemeMode;
-    name: string;
-    config: ColorSchemeConfig;
-}
-
 interface ThemeSelectOption {
     id: string;
     label: string;
@@ -110,90 +99,83 @@ export interface ColorSchemeControlsProps {
 
 /**
  * Linear-style color scheme controls inside Settings -> Appearance -> Theme.
- * Keeps active per-mode selection local to the device while syncing saved custom themes to the user's account.
+ * Applies and saves edits immediately; active per-mode selection stays device-local while custom themes sync to the account.
  */
 export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
     const schemeState = useColorSchemeState();
-    const [draft, setDraft] = useState<EditorDraft | null>(null);
-    const [pasteTarget, setPasteTarget] = useState<'editor' | ThemeMode | null>(null);
+    const [editingMode, setEditingMode] = useState<ThemeMode | null>(null);
+    const [nameInput, setNameInput] = useState('');
+    const [pasteTarget, setPasteTarget] = useState<ThemeMode | null>(null);
     const [pasteDraft, setPasteDraft] = useState('');
-    const editorPasteButtonRef = useRef<HTMLButtonElement>(null);
     const lightRowAnchorRef = useRef<HTMLDivElement>(null);
     const darkRowAnchorRef = useRef<HTMLDivElement>(null);
 
-    // Drive live preview across the entire app while editing; revert cleanly on Cancel, Save, or unmount.
+    const activeEditingMode: ThemeMode | null =
+        editingMode && (theme === 'system' || theme === editingMode) ? editingMode : null;
+    const editingActiveId = activeEditingMode ? resolveActiveId(schemeState, activeEditingMode) : null;
+    const editingCustom =
+        activeEditingMode && editingActiveId
+            ? findCustomTheme(schemeState.customThemes, editingActiveId, activeEditingMode)
+            : undefined;
+    const editingConfig = activeEditingMode ? resolveModeConfig(schemeState, activeEditingMode) : null;
+    const suggestedNewName = activeEditingMode
+        ? nextUniqueThemeName(defaultCustomName(activeEditingMode), schemeState.customThemes, activeEditingMode)
+        : '';
+
+    // Keep the Theme name input synced when opening/switching modes or selecting another theme.
+    const syncedName = editingCustom ? editingCustom.name : suggestedNewName;
+    const editingTargetKey = activeEditingMode ? `${activeEditingMode}:${editingCustom?.id ?? 'preset'}` : '';
+    const lastTargetKeyRef = useRef('');
     useEffect(() => {
-        if (!draft) {
+        if (lastTargetKeyRef.current !== editingTargetKey) {
+            lastTargetKeyRef.current = editingTargetKey;
+            setNameInput(syncedName);
+        }
+    }, [editingTargetKey, syncedName]);
+
+    // While editing the inactive mode in System mode, temporarily force that mode so edits are visible live.
+    useEffect(() => {
+        if (!activeEditingMode || !editingConfig) {
             setColorSchemePreview(null);
             return;
         }
         const naturalDark =
             theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
         const naturalMode: ThemeMode = naturalDark ? 'dark' : 'light';
-        setColorSchemePreview({
-            mode: draft.mode,
-            config: draft.config,
-            forceMode: draft.mode !== naturalMode,
-        });
-    }, [draft, theme]);
+        if (activeEditingMode !== naturalMode) {
+            setColorSchemePreview({ mode: activeEditingMode, config: editingConfig, forceMode: true });
+        } else {
+            setColorSchemePreview(null);
+        }
+    }, [activeEditingMode, editingConfig, theme]);
 
     useEffect(() => () => setColorSchemePreview(null), []);
 
-    const openEdit = (mode: ThemeMode) => {
-        const activeId = resolveActiveId(schemeState, mode);
-        const existingCustom = findCustomTheme(schemeState.customThemes, activeId, mode);
-        if (existingCustom) {
-            setDraft({
-                id: existingCustom.id,
-                mode,
-                name: existingCustom.name,
-                config: {
-                    ...existingCustom.config,
-                    ...(existingCustom.config.sidebar && { sidebar: { ...existingCustom.config.sidebar } }),
-                },
-            });
-            return;
-        }
-
-        const baseConfig = resolveModeConfig(schemeState, mode);
-        setDraft({
-            mode,
-            name: nextUniqueThemeName(defaultCustomName(mode), schemeState.customThemes, mode),
-            config: {
-                ...baseConfig,
-                ...(baseConfig.sidebar && { sidebar: { ...baseConfig.sidebar } }),
-            },
-        });
+    const toggleEdit = (mode: ThemeMode) => {
+        setEditingMode(prev => (prev === mode ? null : mode));
     };
 
-    const openCreate = (mode: ThemeMode) => {
+    const createAndEdit = (mode: ThemeMode) => {
         const baseConfig = resolveModeConfig(schemeState, mode);
-        setDraft({
-            mode,
-            name: nextUniqueThemeName(defaultCustomName(mode), schemeState.customThemes, mode),
-            config: {
-                ...baseConfig,
-                ...(baseConfig.sidebar && { sidebar: { ...baseConfig.sidebar } }),
-            },
-        });
+        const name = nextUniqueThemeName(defaultCustomName(mode), schemeState.customThemes, mode);
+        const saved = saveCustomTheme({ name, mode, config: { ...baseConfig } }, { select: true });
+        if (saved) setEditingMode(mode);
     };
 
-    const handleSave = () => {
-        if (!draft) return;
-        const saved = saveCustomTheme(
+    const commitEdit = (patch: { name?: string; config?: ColorSchemeConfig }) => {
+        if (!activeEditingMode || !editingConfig) return;
+        const nextConfig = patch.config ?? editingConfig;
+        const rawName = patch.name ?? nameInput;
+        const nextName = rawName.trim() || syncedName;
+        saveCustomTheme(
             {
-                id: draft.id,
-                name: draft.name,
-                mode: draft.mode,
-                config: draft.config,
+                id: editingCustom?.id,
+                name: nextName,
+                mode: activeEditingMode,
+                config: nextConfig,
             },
             { select: true }
         );
-        if (saved) setDraft(null);
-    };
-
-    const handleCancel = () => {
-        setDraft(null);
     };
 
     const applyPastedIntoRow = (raw: string): boolean => {
@@ -209,46 +191,12 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
         return true;
     };
 
-    const applyPastedIntoEditor = (raw: string): boolean => {
-        const parsed = parseThemeString(raw);
-        if (!parsed || !draft) {
-            toast.error({ message: m.desktop_color_scheme_paste_invalid() });
-            return false;
-        }
-        // If pasting a theme of the opposite mode while editing an existing saved theme, detach `id`
-        // so saving creates a new theme for the pasted mode instead of moving the original theme.
-        const modeChanged = parsed.inferredMode !== draft.mode;
-        setDraft({
-            ...draft,
-            id: modeChanged ? undefined : draft.id,
-            mode: parsed.inferredMode,
-            name:
-                parsed.name ??
-                (modeChanged
-                    ? nextUniqueThemeName(
-                          defaultCustomName(parsed.inferredMode),
-                          schemeState.customThemes,
-                          parsed.inferredMode
-                      )
-                    : draft.name),
-            config: parsed.config,
-        });
-        toast.success({
-            message:
-                parsed.inferredMode === 'dark'
-                    ? m.desktop_color_scheme_pasted_dark()
-                    : m.desktop_color_scheme_pasted_light(),
-        });
-        return true;
-    };
-
-    const triggerClipboardPaste = async (target: 'editor' | ThemeMode) => {
+    const triggerClipboardPaste = async (target: ThemeMode) => {
         if (typeof navigator !== 'undefined' && navigator.clipboard?.readText) {
             try {
                 const clip = await navigator.clipboard.readText();
                 if (clip.trim()) {
-                    if (target === 'editor') applyPastedIntoEditor(clip);
-                    else applyPastedIntoRow(clip);
+                    applyPastedIntoRow(clip);
                     return;
                 }
             } catch {
@@ -293,7 +241,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                                 ? {
                                       text: m.desktop_color_scheme_create(),
                                       icon: <Plus />,
-                                      onAction: () => openCreate(mode),
+                                      onAction: () => createAndEdit(mode),
                                   }
                                 : undefined
                         }
@@ -311,8 +259,9 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                     <Button
                         variant="filled"
                         size="sm"
+                        aria-expanded={activeEditingMode === mode}
                         isDisabled={!activeCustom && !allowCreate}
-                        onPress={() => openEdit(mode)}
+                        onPress={() => toggleEdit(mode)}
                     >
                         {m.desktop_color_scheme_edit()}
                     </Button>
@@ -351,7 +300,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                                             { select: true }
                                         );
                                     } else if (key === 'delete' && activeCustom) {
-                                        if (draft?.id === activeCustom.id) setDraft(null);
+                                        if (activeEditingMode === mode) setEditingMode(null);
                                         deleteCustomTheme(activeCustom.id);
                                     }
                                 }}
@@ -382,7 +331,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
         );
     };
 
-    const baseSwatches = draft?.mode === 'dark' ? DARK_BASE_SWATCHES : LIGHT_BASE_SWATCHES;
+    const baseSwatches = activeEditingMode === 'dark' ? DARK_BASE_SWATCHES : LIGHT_BASE_SWATCHES;
 
     return (
         <>
@@ -405,17 +354,14 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                 )
             )}
 
-            {draft && (
+            {activeEditingMode && editingConfig && (
                 <SettingsLayout.Block>
                     <div className={styles.editor}>
                         <div className={styles.editorHeader}>
                             <Text variant="sm" weight="medium">
                                 {m.desktop_color_scheme_edit_title({
-                                    name: draft.name.trim() || defaultCustomName(draft.mode),
+                                    name: nameInput.trim() || syncedName,
                                 })}
-                            </Text>
-                            <Text variant="sm" color="secondary">
-                                {m.desktop_color_scheme_edit_description()}
                             </Text>
                         </div>
 
@@ -425,14 +371,20 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                                     {m.desktop_color_scheme_name()}
                                 </Text>
                                 <div className={`${styles.editorControl} ${styles.nameControl}`}>
-                                    <ThemeBadge config={draft.config} />
+                                    <ThemeBadge config={editingConfig} />
                                     <Input
                                         type="text"
                                         size="sm"
                                         className={styles.nameInput}
                                         aria-label={m.desktop_color_scheme_name()}
-                                        value={draft.name}
-                                        onChange={name => setDraft({ ...draft, name })}
+                                        value={nameInput}
+                                        onChange={name => {
+                                            setNameInput(name);
+                                            if (name.trim()) commitEdit({ name });
+                                        }}
+                                        onBlur={() => {
+                                            if (!nameInput.trim()) setNameInput(syncedName);
+                                        }}
                                     />
                                 </div>
                             </div>
@@ -444,9 +396,9 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                                 <div className={styles.editorControl}>
                                     <ColorBarPicker
                                         label={m.desktop_color_scheme_accent()}
-                                        value={draft.config.accent}
+                                        value={editingConfig.accent}
                                         quickSwatches={ACCENT_SWATCHES}
-                                        onChange={accent => setDraft({ ...draft, config: { ...draft.config, accent } })}
+                                        onChange={accent => commitEdit({ config: { ...editingConfig, accent } })}
                                     />
                                 </div>
                             </div>
@@ -458,9 +410,9 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                                 <div className={styles.editorControl}>
                                     <ColorBarPicker
                                         label={m.desktop_color_scheme_background()}
-                                        value={draft.config.base}
+                                        value={editingConfig.base}
                                         quickSwatches={baseSwatches}
-                                        onChange={base => setDraft({ ...draft, config: { ...draft.config, base } })}
+                                        onChange={base => commitEdit({ config: { ...editingConfig, base } })}
                                     />
                                 </div>
                             </div>
@@ -475,164 +427,23 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                                         min={0}
                                         max={100}
                                         step={1}
-                                        value={draft.config.contrast}
+                                        value={editingConfig.contrast}
                                         aria-label={m.desktop_color_scheme_contrast()}
                                         className={styles.slider}
-                                        style={{ '--slider-pct': `${draft.config.contrast}%` } as CSSProperties}
+                                        style={{ '--slider-pct': `${editingConfig.contrast}%` } as CSSProperties}
                                         onChange={event =>
-                                            setDraft({
-                                                ...draft,
+                                            commitEdit({
                                                 config: {
-                                                    ...draft.config,
+                                                    ...editingConfig,
                                                     contrast: Number(event.currentTarget.value),
                                                 },
                                             })
                                         }
                                     />
                                     <Text variant="sm" color="secondary" className={styles.sliderValue}>
-                                        {draft.config.contrast}
+                                        {editingConfig.contrast}
                                     </Text>
                                 </div>
-                            </div>
-
-                            <div className={styles.editorDivider} />
-
-                            <div className={styles.editorRow}>
-                                <Text variant="sm" className={styles.editorLabel}>
-                                    {m.desktop_color_scheme_separate_sidebar()}
-                                </Text>
-                                <div className={`${styles.editorControl} ${styles.editorSwitchControl}`}>
-                                    <Switch
-                                        aria-label={m.desktop_color_scheme_separate_sidebar()}
-                                        isSelected={Boolean(draft.config.sidebar)}
-                                        onChange={enabled =>
-                                            setDraft({
-                                                ...draft,
-                                                config: {
-                                                    ...draft.config,
-                                                    sidebar: enabled
-                                                        ? (draft.config.sidebar ??
-                                                          defaultSidebarConfig(draft.config, draft.mode))
-                                                        : undefined,
-                                                },
-                                            })
-                                        }
-                                    />
-                                </div>
-                            </div>
-
-                            {draft.config.sidebar && (
-                                <>
-                                    <div className={styles.editorRow}>
-                                        <Text variant="sm" className={styles.editorLabel}>
-                                            {m.desktop_color_scheme_sidebar_accent()}
-                                        </Text>
-                                        <div className={styles.editorControl}>
-                                            <ColorBarPicker
-                                                label={m.desktop_color_scheme_sidebar_accent()}
-                                                value={draft.config.sidebar.accent}
-                                                quickSwatches={ACCENT_SWATCHES}
-                                                onChange={accent =>
-                                                    setDraft({
-                                                        ...draft,
-                                                        config: {
-                                                            ...draft.config,
-                                                            sidebar: { ...draft.config.sidebar!, accent },
-                                                        },
-                                                    })
-                                                }
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div className={styles.editorRow}>
-                                        <Text variant="sm" className={styles.editorLabel}>
-                                            {m.desktop_color_scheme_sidebar_background()}
-                                        </Text>
-                                        <div className={styles.editorControl}>
-                                            <ColorBarPicker
-                                                label={m.desktop_color_scheme_sidebar_background()}
-                                                value={draft.config.sidebar.base}
-                                                quickSwatches={
-                                                    draft.mode === 'dark' ? DARK_BASE_SWATCHES : LIGHT_BASE_SWATCHES
-                                                }
-                                                onChange={base =>
-                                                    setDraft({
-                                                        ...draft,
-                                                        config: {
-                                                            ...draft.config,
-                                                            sidebar: { ...draft.config.sidebar!, base },
-                                                        },
-                                                    })
-                                                }
-                                            />
-                                        </div>
-                                    </div>
-
-                                    <div className={styles.editorRow}>
-                                        <Text variant="sm" className={styles.editorLabel}>
-                                            {m.desktop_color_scheme_sidebar_contrast()}
-                                        </Text>
-                                        <div className={`${styles.editorControl} ${styles.sliderRow}`}>
-                                            <input
-                                                type="range"
-                                                min={0}
-                                                max={100}
-                                                step={1}
-                                                value={draft.config.sidebar.contrast}
-                                                aria-label={m.desktop_color_scheme_sidebar_contrast()}
-                                                className={styles.slider}
-                                                style={
-                                                    {
-                                                        '--slider-pct': `${draft.config.sidebar.contrast}%`,
-                                                    } as CSSProperties
-                                                }
-                                                onChange={event =>
-                                                    setDraft({
-                                                        ...draft,
-                                                        config: {
-                                                            ...draft.config,
-                                                            sidebar: {
-                                                                ...draft.config.sidebar!,
-                                                                contrast: Number(event.currentTarget.value),
-                                                            },
-                                                        },
-                                                    })
-                                                }
-                                            />
-                                            <Text variant="sm" color="secondary" className={styles.sliderValue}>
-                                                {draft.config.sidebar.contrast}
-                                            </Text>
-                                        </div>
-                                    </div>
-                                </>
-                            )}
-                        </div>
-
-                        <div className={styles.editorFooter}>
-                            <div className={styles.footerGroup}>
-                                <CopyButton variant="filled" size="sm" value={formatThemeString(draft.config)}>
-                                    {m.desktop_color_scheme_copy()}
-                                </CopyButton>
-                                <Button
-                                    ref={editorPasteButtonRef}
-                                    variant="filled"
-                                    size="sm"
-                                    onPress={() => {
-                                        void triggerClipboardPaste('editor');
-                                    }}
-                                >
-                                    <Paste />
-                                    {m.desktop_color_scheme_paste()}
-                                </Button>
-                            </div>
-                            <div className={styles.footerGroup}>
-                                <Button variant="bordered" size="sm" onPress={handleCancel}>
-                                    {m.desktop_color_scheme_cancel()}
-                                </Button>
-                                <Button variant="filled" color="primary" size="sm" onPress={handleSave}>
-                                    {m.desktop_color_scheme_save()}
-                                </Button>
                             </div>
                         </div>
                     </div>
@@ -640,13 +451,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
             )}
 
             <Popover
-                triggerRef={
-                    pasteTarget === 'editor'
-                        ? editorPasteButtonRef
-                        : pasteTarget === 'dark'
-                          ? darkRowAnchorRef
-                          : lightRowAnchorRef
-                }
+                triggerRef={pasteTarget === 'dark' ? darkRowAnchorRef : lightRowAnchorRef}
                 isOpen={pasteTarget !== null}
                 onOpenChange={open => {
                     if (!open) setPasteTarget(null);
@@ -665,11 +470,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                         value={pasteDraft}
                         onChange={setPasteDraft}
                         onSubmit={() => {
-                            const ok =
-                                pasteTarget === 'editor'
-                                    ? applyPastedIntoEditor(pasteDraft)
-                                    : applyPastedIntoRow(pasteDraft);
-                            if (ok) setPasteTarget(null);
+                            if (applyPastedIntoRow(pasteDraft)) setPasteTarget(null);
                         }}
                     />
                     <Button
@@ -677,11 +478,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                         color="primary"
                         size="sm"
                         onPress={() => {
-                            const ok =
-                                pasteTarget === 'editor'
-                                    ? applyPastedIntoEditor(pasteDraft)
-                                    : applyPastedIntoRow(pasteDraft);
-                            if (ok) setPasteTarget(null);
+                            if (applyPastedIntoRow(pasteDraft)) setPasteTarget(null);
                         }}
                     >
                         {m.desktop_color_scheme_apply()}

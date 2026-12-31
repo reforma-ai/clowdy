@@ -94,11 +94,6 @@
     flex: none;
 }
 
-.editorSwitchControl {
-    display: flex;
-    justify-content: flex-end;
-}
-
 .nameControl {
     display: flex;
     align-items: center;
@@ -177,26 +172,6 @@
     text-align: right;
 }
 
-.editorDivider {
-    height: 1px;
-    background: var(--color-surface-border);
-}
-
-.editorFooter {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-sm);
-    flex-wrap: wrap;
-    padding-top: var(--spacing-xs);
-}
-
-.footerGroup {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-}
-
 .pastePopover {
     display: flex;
     align-items: center;
@@ -218,9 +193,5 @@
 
     .editorControl {
         width: 100%;
-    }
-
-    .editorSwitchControl {
-        justify-content: flex-start;
     }
 }

@@ -15,15 +15,6 @@ import {
 
 export type ThemeMode = 'light' | 'dark';
 
-export interface SidebarColorConfig {
-    /** Sidebar / chrome base hex color (#rrggbb). */
-    base: string;
-    /** Sidebar / chrome accent hex color (#rrggbb). */
-    accent: string;
-    /** Sidebar / chrome relative contrast level (0..100). */
-    contrast: number;
-}
-
 export interface ColorSchemeConfig {
     /** Base chrome/surface hex color (#rrggbb). */
     base: string;
@@ -31,8 +22,6 @@ export interface ColorSchemeConfig {
     accent: string;
     /** Relative contrast level (0..100, default 40). */
     contrast: number;
-    /** Optional independent colors for the sidebar and outer window chrome. */
-    sidebar?: SidebarColorConfig;
 }
 
 export interface ColorSchemePreset {
@@ -94,52 +83,12 @@ export function defaultModeConfig(mode: ThemeMode): ColorSchemeConfig {
     return { ...presetsForMode(mode)[0].config };
 }
 
-export function defaultSidebarConfig(config: ColorSchemeConfig, mode: ThemeMode): SidebarColorConfig {
-    const baseLch = rgbToOklch(hexToRgb(config.base));
-    const shiftedBase =
-        mode === 'light'
-            ? oklchToHex({ l: clamp(baseLch.l - 0.032, 0.78, 0.96), c: Math.min(baseLch.c, 0.06), h: baseLch.h })
-            : oklchToHex({ l: clamp(baseLch.l - 0.035, 0.08, 0.28), c: Math.min(baseLch.c, 0.06), h: baseLch.h });
-
-    return {
-        base: shiftedBase,
-        accent: config.accent,
-        contrast: config.contrast,
-    };
-}
-
 export function defaultSelection(): ActiveColorSchemeSelection {
     return { light: DEFAULT_PRESET_ID, dark: DEFAULT_PRESET_ID };
 }
 
-export function isSameSidebarConfig(a?: SidebarColorConfig, b?: SidebarColorConfig): boolean {
-    if (!a && !b) return true;
-    if (!a || !b) return false;
-
-    return a.base === b.base && a.accent === b.accent && a.contrast === b.contrast;
-}
-
 export function isSameColorConfig(a: ColorSchemeConfig, b: ColorSchemeConfig): boolean {
-    return (
-        a.base === b.base &&
-        a.accent === b.accent &&
-        a.contrast === b.contrast &&
-        isSameSidebarConfig(a.sidebar, b.sidebar)
-    );
-}
-
-function sanitizeSidebarConfig(raw: unknown, fallback: SidebarColorConfig): SidebarColorConfig {
-    if (!raw || typeof raw !== 'object') return { ...fallback };
-    const candidate = raw as Record<string, unknown>;
-    const base = typeof candidate.base === 'string' ? (normalizeHex(candidate.base) ?? fallback.base) : fallback.base;
-    const accent =
-        typeof candidate.accent === 'string' ? (normalizeHex(candidate.accent) ?? fallback.accent) : fallback.accent;
-    const contrast =
-        typeof candidate.contrast === 'number' && Number.isFinite(candidate.contrast)
-            ? Math.round(clamp(candidate.contrast, 0, 100))
-            : fallback.contrast;
-
-    return { base, accent, contrast };
+    return a.base === b.base && a.accent === b.accent && a.contrast === b.contrast;
 }
 
 export function sanitizeConfig(raw: unknown, fallback: ColorSchemeConfig): ColorSchemeConfig {
@@ -152,12 +101,8 @@ export function sanitizeConfig(raw: unknown, fallback: ColorSchemeConfig): Color
         typeof candidate.contrast === 'number' && Number.isFinite(candidate.contrast)
             ? Math.round(clamp(candidate.contrast, 0, 100))
             : fallback.contrast;
-    const sidebar =
-        candidate.sidebar && typeof candidate.sidebar === 'object'
-            ? sanitizeSidebarConfig(candidate.sidebar, { base, accent, contrast })
-            : undefined;
 
-    return sidebar ? { base, accent, contrast, sidebar } : { base, accent, contrast };
+    return { base, accent, contrast };
 }
 
 export function defaultCustomThemeName(mode: ThemeMode): string {
@@ -297,14 +242,6 @@ export function formatThemeString(config: ColorSchemeConfig): string {
     const accent = (normalizeHex(config.accent) ?? '#d97348').toUpperCase();
     const contrast = Math.round(clamp(config.contrast, 0, 100));
 
-    if (config.sidebar) {
-        const sBase = (normalizeHex(config.sidebar.base) ?? base).toUpperCase();
-        const sAccent = (normalizeHex(config.sidebar.accent) ?? accent).toUpperCase();
-        const sContrast = Math.round(clamp(config.sidebar.contrast, 0, 100));
-
-        return `${base},${accent},${contrast},${sBase},${sAccent},${sContrast}`;
-    }
-
     return `${base},${accent},${contrast}`;
 }
 
@@ -316,10 +253,9 @@ export interface ParsedThemeString {
 
 /**
  * Parses a pasted theme string:
- * - Clowdy / Linear 3-part: `#F8F7F5,#D97348,40` (or 2-part `#F8F7F5,#D97348`)
- * - Clowdy 6-part with sidebar: `#F7F7F4,#D87347,25,#EFECE7,#D87347,30`
+ * - Clowdy / Linear 3-part: `#F8F7F5,#D97348,40` (or 2-part `#F8F7F5,#D97348`, or 6-part strings where trailing sidebar values are ignored)
  * - Legacy Linear 6-hex string (e.g. from linear.style): `#bg,#text,#sidebar,#sidebarText,#accent,#accentText`
- * - JSON object: `{ "base": "#...", "accent": "#...", "contrast": 40, "sidebar"?: {...} }`
+ * - JSON object: `{ "base": "#...", "accent": "#...", "contrast": 40 }`
  */
 export function parseThemeString(raw: string): ParsedThemeString | null {
     const text = raw.trim();
@@ -335,15 +271,11 @@ export function parseThemeString(raw: string): ParsedThemeString | null {
                 typeof parsed.contrast === 'number' && Number.isFinite(parsed.contrast)
                     ? Math.round(clamp(parsed.contrast, 0, 100))
                     : DEFAULT_CONTRAST;
-            const sidebar =
-                parsed.sidebar && typeof parsed.sidebar === 'object'
-                    ? sanitizeSidebarConfig(parsed.sidebar, { base, accent, contrast })
-                    : undefined;
             const name =
                 typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim().slice(0, 48) : undefined;
 
             return {
-                config: sidebar ? { base, accent, contrast, sidebar } : { base, accent, contrast },
+                config: { base, accent, contrast },
                 inferredMode: inferModeFromBase(base),
                 ...(name && { name }),
             };
@@ -363,12 +295,10 @@ export function parseThemeString(raw: string): ParsedThemeString | null {
     // Legacy Linear 6-hex format: `#bg,#text,#sidebar,#sidebarText,#accent,#accentText`.
     if (parts.length >= 5 && hexes[0] && hexes[1] && hexes[2] && hexes[3] && hexes[4]) {
         const base = hexes[0];
-        const sidebarBase = hexes[2];
         const accent = hexes[4];
-        const sidebar = sidebarBase !== base ? { base: sidebarBase, accent, contrast: 45 } : undefined;
 
         return {
-            config: sidebar ? { base, accent, contrast: 45, sidebar } : { base, accent, contrast: 45 },
+            config: { base, accent, contrast: 45 },
             inferredMode: inferModeFromBase(base),
         };
     }
@@ -382,26 +312,6 @@ export function parseThemeString(raw: string): ParsedThemeString | null {
         const parsedNumber = Number(parts[2].replace(/%$/, ''));
         if (!Number.isFinite(parsedNumber)) return null;
         contrast = Math.round(clamp(parsedNumber, 0, 100));
-    }
-
-    // 6-part Clowdy string with separate sidebar: `#base,#accent,contrast,#sBase,#sAccent,sContrast`.
-    if (parts.length >= 5 && hexes[3] && hexes[4]) {
-        let sContrast = contrast;
-        if (parts[5] !== undefined) {
-            const parsedSidebarContrast = Number(parts[5].replace(/%$/, ''));
-            if (!Number.isFinite(parsedSidebarContrast)) return null;
-            sContrast = Math.round(clamp(parsedSidebarContrast, 0, 100));
-        }
-
-        return {
-            config: {
-                base,
-                accent,
-                contrast,
-                sidebar: { base: hexes[3], accent: hexes[4], contrast: sContrast },
-            },
-            inferredMode: inferModeFromBase(base),
-        };
     }
 
     return {
@@ -552,7 +462,7 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-surface'] = surface;
         tokens['--color-surface-float'] = surfaceFloat;
         tokens['--color-surface-border'] = sec200;
-        tokens['--color-background'] = config.sidebar ? (normalizeHex(config.sidebar.base) ?? background) : background;
+        tokens['--color-background'] = background;
         tokens['--color-secondary'] = sec200;
         tokens['--color-secondary-light'] = sec100;
         tokens['--color-secondary-lighten'] = sec50;
@@ -685,7 +595,7 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-surface'] = surface;
         tokens['--color-surface-float'] = surfaceFloat;
         tokens['--color-surface-border'] = rgbaString(lightTintRgb, Math.min(0.32, 0.1 * alphaScale));
-        tokens['--color-background'] = config.sidebar ? (normalizeHex(config.sidebar.base) ?? background) : background;
+        tokens['--color-background'] = background;
         tokens['--color-secondary'] = sec800;
         tokens['--color-secondary-light'] = sec800;
         tokens['--color-secondary-lighten'] = sec700;
@@ -855,18 +765,6 @@ export interface ColorSchemePreviewOverride {
     forceMode?: boolean;
 }
 
-function buildSidebarCssBlock(rootSelector: string, sidebar: SidebarColorConfig): string {
-    const sidebarMode = inferModeFromBase(sidebar.base);
-    const tokens = generateModeTokens(sidebar, sidebarMode);
-    const selector = `${rootSelector} [data-sidebar-drawer], ${rootSelector} [data-settings-sidebar]`;
-
-    return serializeBlock(
-        selector,
-        tokens,
-        '    background-color: var(--color-surface);\n    color: var(--color-text);'
-    );
-}
-
 /**
  * Produces a scoped `@layer tokens` stylesheet for active non-default modes (and any live edit preview).
  * Specificity `(0,2,0)` via `[data-color-scheme]` deterministically overrides `theme.css`'s `(0,1,0)`
@@ -887,9 +785,6 @@ export function buildColorSchemeCss(state: ColorSchemeState, preview?: ColorSche
         blocks.push(
             serializeBlock(":root[data-color-scheme]:not(.dark), [data-color-scheme] [data-theme='light']", lightTokens)
         );
-        if (config.sidebar) {
-            blocks.push(buildSidebarCssBlock(':root[data-color-scheme]:not(.dark)', config.sidebar));
-        }
     } else {
         blocks.push(serializeBlock("[data-color-scheme] [data-theme='light']", WARM_WORKSHOP_PRIMITIVES));
     }
@@ -898,9 +793,6 @@ export function buildColorSchemeCss(state: ColorSchemeState, preview?: ColorSche
         const config = darkPreview ?? resolveModeConfig(state, 'dark');
         const darkTokens = generateModeTokens(config, 'dark');
         blocks.push(serializeBlock(".dark[data-color-scheme], [data-color-scheme] [data-theme='dark']", darkTokens));
-        if (config.sidebar) {
-            blocks.push(buildSidebarCssBlock('.dark[data-color-scheme]', config.sidebar));
-        }
     } else {
         blocks.push(serializeBlock("[data-color-scheme] [data-theme='dark']", WARM_WORKSHOP_PRIMITIVES));
     }
