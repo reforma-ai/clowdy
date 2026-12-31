@@ -4,7 +4,6 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { WorktreeFolder } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useState } from 'react';
 
@@ -65,7 +64,6 @@ export const WorktreeStartRow = observer(function WorktreeStartRow() {
     return (
         <SettingsLayout.Row
             searchId="worktrees.start-from"
-            icon={<WorktreeFolder size={16} />}
             title={m.desktop_settings_copy_start_from()}
             description={m.desktop_settings_extra_branch_for_new_worktrees_including_those_created_by_agents()}
         >

@@ -28,7 +28,6 @@ it('defaults to 12 hours and persists the selected automatic cleanup delay', asy
         );
         const button = () => named<HTMLButtonElement>(container, 'button', 'Auto-clean worktrees')!;
         await vi.waitFor(() => expect(button().textContent).toBe('After 12 hours'));
-        expect(container.querySelector('[data-settings-search-id="worktrees.auto-cleanup"] svg')).not.toBeNull();
 
         await act(async () => button().click());
         const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];

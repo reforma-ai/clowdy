@@ -13,6 +13,10 @@
     view-transition-name: space-chat;
 }
 
+:global(:root:active-view-transition-type(chat-composer)) .main:not([data-covered]) [data-message-composer] {
+    view-transition-name: chat-composer;
+}
+
 /* Under the expanded side panel: still laid out, so the chat keeps its width and its scroll, and not seen or reached. */
 .main[data-covered] {
     visibility: hidden;

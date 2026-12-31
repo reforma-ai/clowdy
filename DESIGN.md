@@ -319,6 +319,7 @@ In both:
 - **The text or the control sets the height, not both.** A button or key capsule taller than the heading gets a negative margin or a fixed head height, so it does not push the heading down.
 - **A corner control has equal room at the top and at the right**, measured to its hover plate, not to its glyph.
 - **One left line** for the heading, the icons of the rows and the text of a note; **one left line** for the texts after the icons, also when a row has a dot in place of an icon.
+- **Icons on every row of a settings card, or on none.** A plain setting has none: an icon stands for a thing (a device, a provider, an organization). One row with an icon among rows without moves its text off their line. The head of a card, as of a provider with its hosts under it, is not a row.
 - **One centre line** for every control at the right end, whatever its size: a 24px and a 30px button share the middle, so the larger one has 3px less inset.
 - **The room that shows is what counts.** The line box adds about 4px above the capitals and nested paddings add up: compare the distance from the card's edge to the letters with the distance to the left edge and to the first row.
 

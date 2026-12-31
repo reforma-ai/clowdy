@@ -63,7 +63,7 @@ export type EventData =
     | { type: 'project.deleted' }
     | { type: 'settings.worktreeStart.changed'; value: WorktreeStart }
     | { type: 'settings.autopilotProfiles.changed'; profiles: Partial<AutopilotLevelProfiles> }
-    | { type: 'chat.upserted'; chat: Chat }
+    | { type: 'chat.upserted'; chat: Chat; creationRequestId?: string }
     /** The chat and `runIds` (its orchestrator and every run below it, with their streams and task links) are gone. */
     | { type: 'chat.deleted'; chatId: string; runIds: string[] }
     /** Pull requests linked to `chatId` (or discovered from its descendant threads) changed. */

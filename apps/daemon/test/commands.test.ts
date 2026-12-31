@@ -32,7 +32,11 @@ describe('a repeated request id', () => {
 
         expect(second).toEqual(first);
         expect((h.store.db.query('SELECT COUNT(*) AS n FROM chats').get() as { n: number }).n).toBe(1);
-        expect(h.events().filter(event => event.data.type === 'chat.upserted')).toHaveLength(1);
+        expect(h.events().filter(event => event.data.type === 'chat.upserted')).toEqual([
+            expect.objectContaining({
+                data: expect.objectContaining({ creationRequestId: first.requestId }),
+            }),
+        ]);
     });
 
     test('a failed command is remembered too, and leaves no effects', () => {
