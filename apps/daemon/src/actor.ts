@@ -67,6 +67,12 @@ export function actorKey(actor: ActorContext = LOCAL_OWNER_ACTOR): string {
     return `${actor.backendId}\0${actor.userId}`;
 }
 
+/** The owner of what is stored under an `actorKey`, as `actorChatOwner` says it for the actor itself. */
+export function chatOwnerOfActorKey(key: string): ChatOwner | undefined {
+    const [backendId, userId] = key.split('\0');
+    return backendId && userId ? { backendId, userId } : undefined;
+}
+
 export function actorChatOwner(actor: ActorContext = LOCAL_OWNER_ACTOR): ChatOwner | undefined {
     if (actor.owner || !actor.backendId || !actor.userId) return undefined;
 

@@ -39,6 +39,13 @@ interface State {
     /** The draft was a queued message: sending it puts it back in its place. */
     queuePlace?: QueuePlace;
     reply?: ReplyMessage;
+    /**
+     * The draft as a daemon last held it here: what this device saved there or received (`draftSync`), `edited` once it changed on this device since. An
+     * unedited draft the daemon no longer has was sent or cleared elsewhere, and an edited one is still to be saved.
+     */
+    synced?: { daemonId: string; revision: number; updatedAt: number; edited?: true };
+    /** What was last sent to the daemon and not answered yet: if the answer is lost, the draft the daemon has is still known as this device's own. */
+    sending?: { daemonId: string; content: string };
 }
 const states = new Map<string, State>();
 const EXISTING_PREFIX = 'clowdy:existing-composer:';

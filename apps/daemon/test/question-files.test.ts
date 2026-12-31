@@ -1,8 +1,10 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { MAX_ATTACHMENTS_PER_MESSAGE } from '@clowdy/protocol';
+import { MAX_ATTACHMENTS_PER_MESSAGE, QUESTION_ANSWERED_REASON, ROUTES } from '@clowdy/protocol';
 
+import { listProjectComposerDrafts } from '../src/db/clientState';
+import { MIGRATIONS } from '../src/db/migrations';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { resultFiles } from '../src/engine/tool-result';
 import { conversationRecord } from '../src/runs/history';
@@ -394,6 +396,62 @@ describe('an answer that carries files (the question outlived the agent session)
             `The user's answer: Attached files:\n${listing(h, file)}\n\nUse this answer in the current work.`
         );
         expect(questionsOf(h, runId)[0]).toMatchObject({ answer: '', attachments: [file] });
+    });
+
+    test('the answer deletes the drafts of its question and later copies of them are refused', async () => {
+        const { h, project, chat, runId, question } = await durable();
+        const base = `question:${chat.id}:${question.questionId}`;
+        const kept = [chat.id, `${base}0:`];
+        const put = (key: string) =>
+            h.fetch(ROUTES.projectComposerDraft(project.id, key), {
+                method: 'PUT',
+                body: JSON.stringify({ chatId: chat.id, doc: { type: 'doc', content: [] }, files: [] }),
+                headers: { 'content-type': 'application/json' },
+            });
+        const keys = () => listProjectComposerDrafts(h.store.db, project.id).map(draft => draft.key);
+
+        for (const key of [base, `${base}:q1`, `${base}:`, ...kept]) expect((await put(key)).status).toBe(200);
+        const cursor = h.store.headCursor();
+        expect(answer(h, runId, question, 'Blue').ok).toBe(true);
+
+        expect(keys().sort()).toEqual([...kept].sort());
+        const deleted = h.store
+            .eventsAfter(cursor, project.id, 100)
+            .flatMap(({ data }) => (data.type === 'composerDraft.deleted' ? [data.key] : []));
+        expect(deleted.sort()).toEqual([base, `${base}:`, `${base}:q1`].sort());
+
+        const refused = await put(`${base}:`);
+        expect(refused.status).toBe(409);
+        expect(((await refused.json()) as { error: { details: unknown } }).error.details).toEqual({
+            reason: QUESTION_ANSWERED_REASON,
+        });
+        expect(keys().sort()).toEqual([...kept].sort());
+
+        // What an older daemon let back in goes with the upgrade.
+        for (const key of [`${base}:`, `${base}:q1`]) {
+            h.store.db
+                .query(`INSERT INTO composer_drafts VALUES (?, ?, 'owner', ?, '{"type":"doc"}', '[]', NULL, 1, 1)`)
+                .run(project.id, chat.id, key);
+        }
+        MIGRATIONS.find(migration => migration.version === 87)!.up(h.store.db);
+        expect(keys().sort()).toEqual([...kept].sort());
+    });
+
+    test('a cancelled question keeps its drafts', async () => {
+        const { h, project, chat, runId, question } = await durable();
+        const key = `question:${chat.id}:${question.questionId}:`;
+        const put = () =>
+            h.fetch(ROUTES.projectComposerDraft(project.id, key), {
+                method: 'PUT',
+                body: JSON.stringify({ chatId: chat.id, doc: { type: 'doc', content: [] }, files: [] }),
+                headers: { 'content-type': 'application/json' },
+            });
+
+        expect((await put()).status).toBe(200);
+        h.ok('run.cancelQuestion', { runId, questionId: question.questionId });
+        expect((await put()).status).toBe(200);
+        MIGRATIONS.find(migration => migration.version === 87)!.up(h.store.db);
+        expect(listProjectComposerDrafts(h.store.db, project.id).map(draft => draft.key)).toEqual([key]);
     });
 
     test('words alone read as they did, with no list', async () => {

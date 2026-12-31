@@ -637,4 +637,228 @@ describe('chat draft persistence', () => {
             vi.useRealTimers();
         }
     });
+
+    /** A daemon that keeps the drafts, for one app start after another. */
+    function draftDaemon() {
+        type Draft = import('@clowdy/protocol').SyncedComposerDraft;
+        const held = new Map<string, Draft>();
+        const upserts: string[] = [];
+        const transport = {
+            upsertComposerDraft: vi.fn(async (projectId: string, key: string, body: Partial<Draft>) => {
+                upserts.push(key);
+                const draft = { key, projectId, ...body, revision: (held.get(key)?.revision ?? 0) + 1, updatedAt: 1 };
+                held.set(key, draft as Draft);
+                return draft as Draft;
+            }),
+            deleteComposerDraft: vi.fn(async (_projectId: string, key: string) => void held.delete(key)),
+        };
+        const start = async (chats = ['chat-a']) => {
+            vi.resetModules();
+            const drafts = await import('./composerDrafts');
+            const { composerDraftSync } = await import('./draftSync');
+            composerDraftSync.registerAdapter({
+                resolveTarget: () => ({
+                    daemonId: 'local',
+                    projectId: 'p1',
+                    transport: transport as unknown as import('../../daemon/transport').Transport,
+                }),
+            });
+            const snapshot = () =>
+                composerDraftSync.reconcileProjectSnapshot('local', 'p1', [...held.values()], new Set(chats));
+            return {
+                drafts,
+                sync: composerDraftSync,
+                snapshot,
+                text: (key: string) => drafts.messageOf(drafts.draftOf(key)),
+            };
+        };
+        return { held, upserts, transport, start };
+    }
+
+    it('drops a saved draft that was sent elsewhere while the app was closed, and keeps an edit that was never saved', async () => {
+        const daemon = draftDaemon();
+        const first = await daemon.start();
+        first.snapshot();
+        first.drafts.saveDraft('chat-a', plainTextToDoc('Sent from the phone'));
+        await first.sync.flushKey('chat-a');
+        expect(daemon.upserts).toEqual(['chat-a']);
+
+        daemon.held.clear();
+        const second = await daemon.start();
+        second.snapshot();
+        expect(second.text('chat-a')).toBe('');
+        expect(daemon.upserts).toEqual(['chat-a']);
+
+        // Typed after the last save and closed before the next one: the daemon never had these words.
+        second.drafts.saveDraft('chat-a', plainTextToDoc('Saved'));
+        await second.sync.flushKey('chat-a');
+        second.drafts.saveDraft('chat-a', plainTextToDoc('Saved and more'));
+        daemon.held.clear();
+        const third = await daemon.start();
+        third.snapshot();
+        expect(third.text('chat-a')).toBe('Saved and more');
+        await vi.waitFor(() => expect(daemon.upserts).toHaveLength(3));
+    });
+
+    it('keeps an edit the app closed before saving, though the daemon still has the draft before it', async () => {
+        const daemon = draftDaemon();
+        const first = await daemon.start();
+        first.drafts.saveDraft('chat-a', plainTextToDoc('Saved'));
+        await first.sync.flushKey('chat-a');
+        first.drafts.saveDraft('chat-a', plainTextToDoc('Saved and more'));
+
+        const second = await daemon.start();
+        second.snapshot();
+        expect(second.text('chat-a')).toBe('Saved and more');
+        await vi.waitFor(() => expect(second.drafts.messageOf(daemon.held.get('chat-a')!.doc)).toBe('Saved and more'));
+
+        // A draft another device changed since is the daemon's to tell.
+        const held = daemon.held.get('chat-a')!;
+        second.drafts.saveDraft('chat-a', plainTextToDoc('Unsaved'));
+        daemon.held.set('chat-a', {
+            ...held,
+            doc: plainTextToDoc('Newer') as import('@clowdy/protocol').SyncedComposerDoc,
+            revision: held.revision + 1,
+        });
+        const third = await daemon.start();
+        third.snapshot();
+        expect(third.text('chat-a')).toBe('Newer');
+    });
+
+    it('knows its own save whose answer was lost, for longer words and for a sent message', async () => {
+        const daemon = draftDaemon();
+        const save = daemon.transport.upsertComposerDraft.getMockImplementation()!;
+        const loseAnswer = () =>
+            daemon.transport.upsertComposerDraft.mockImplementationOnce(async (...args) => {
+                await save(...args);
+                throw new Error('offline');
+            });
+        const first = await daemon.start();
+        loseAnswer();
+        first.drafts.saveDraft('chat-a', plainTextToDoc('One'));
+        await first.sync.flushKey('chat-a');
+        first.drafts.saveDraft('chat-a', plainTextToDoc('One and offline'));
+
+        const second = await daemon.start();
+        second.snapshot();
+        expect(second.text('chat-a')).toBe('One and offline');
+        await vi.waitFor(() => expect(daemon.held.get('chat-a')!.revision).toBe(2));
+        await Promise.resolve();
+
+        loseAnswer();
+        second.drafts.saveDraft('chat-a', plainTextToDoc('Sent'));
+        await second.sync.flushKey('chat-a');
+        daemon.transport.deleteComposerDraft.mockRejectedValueOnce(new Error('offline'));
+        second.drafts.dropDraft('chat-a');
+        await vi.waitFor(() => expect(daemon.transport.deleteComposerDraft).toHaveBeenCalledTimes(1));
+
+        const third = await daemon.start();
+        third.snapshot();
+        expect(third.text('chat-a')).toBe('');
+        await vi.waitFor(() => expect(daemon.held.size).toBe(0));
+    });
+
+    it('keeps an edit left unsaved when the draft before it is deleted elsewhere', async () => {
+        const daemon = draftDaemon();
+        const first = await daemon.start();
+        first.drafts.saveDraft('chat-a', plainTextToDoc('One'));
+        await first.sync.flushKey('chat-a');
+        first.drafts.saveDraft('chat-a', plainTextToDoc('One and unsaved'));
+
+        daemon.held.clear();
+        const second = await daemon.start();
+        second.sync.applyRemoteDelete('chat-a', 'local', 'p1');
+        expect(second.text('chat-a')).toBe('One and unsaved');
+        await vi.waitFor(() => expect(daemon.held.size).toBe(1));
+    });
+
+    it('does not take a snapshot asked for before the last save or delete for news', async () => {
+        const daemon = draftDaemon();
+        const { drafts, sync, text } = await daemon.start();
+        const chats = new Set(['chat-a']);
+
+        // Asked for with no draft, and it comes after one was typed and saved.
+        const beforeSave = performance.now() - 1;
+        drafts.saveDraft('chat-a', plainTextToDoc('Just typed'));
+        await sync.flushKey('chat-a');
+        const [saved] = daemon.held.values();
+        sync.reconcileProjectSnapshot('local', 'p1', [], chats, beforeSave);
+        expect(text('chat-a')).toBe('Just typed');
+
+        // Asked for with the draft, and it comes after the message went.
+        drafts.dropDraft('chat-a');
+        await vi.waitFor(() => expect(daemon.held.size).toBe(0));
+        await Promise.resolve();
+        sync.reconcileProjectSnapshot('local', 'p1', [saved!], chats, beforeSave);
+        expect(text('chat-a')).toBe('');
+    });
+
+    it('leaves the drafts of a chat another daemon keeps to that daemon', async () => {
+        const daemon = draftDaemon();
+        const first = await daemon.start();
+        first.drafts.saveDraft('chat-a', plainTextToDoc('Sent'));
+        await first.sync.flushKey('chat-a');
+
+        daemon.held.clear();
+        const second = await daemon.start();
+        second.sync.reconcileProjectSnapshot('other', 'p1', [], new Set(['chat-a']));
+        second.snapshot();
+        expect(second.text('chat-a')).toBe('');
+        expect(daemon.upserts).toHaveLength(1);
+    });
+
+    it('drops a draft received from the daemon and deleted while the app was closed', async () => {
+        const daemon = draftDaemon();
+        daemon.held.set('chat-a', {
+            key: 'chat-a',
+            projectId: 'p1',
+            chatId: 'chat-a',
+            doc: plainTextToDoc('From another device') as import('@clowdy/protocol').SyncedComposerDoc,
+            files: [],
+            revision: 4,
+            updatedAt: 1,
+        });
+        const first = await daemon.start();
+        first.snapshot();
+        expect(first.text('chat-a')).toBe('From another device');
+
+        daemon.held.clear();
+        const second = await daemon.start();
+        second.snapshot();
+        expect(second.text('chat-a')).toBe('');
+        expect(daemon.upserts).toEqual([]);
+    });
+
+    it('does not bring a cleared draft back from the echo of its own save', async () => {
+        const daemon = draftDaemon();
+        const { drafts, sync, text } = await daemon.start();
+        const save = daemon.transport.upsertComposerDraft.getMockImplementation()!;
+        daemon.transport.upsertComposerDraft.mockImplementation(async (...args) => {
+            const saved = await save(...args);
+            // The person sends, then the event of the save comes before its response.
+            drafts.dropDraft('chat-a');
+            sync.applyRemoteDraft(saved, 'local');
+            return saved;
+        });
+
+        drafts.saveDraft('chat-a', plainTextToDoc('Sent'));
+        await sync.flushKey('chat-a');
+        await vi.waitFor(() => expect(daemon.held.size).toBe(0));
+        await Promise.resolve();
+        expect(text('chat-a')).toBe('');
+    });
+
+    it('clears the local copy when the daemon says its question is answered', async () => {
+        const daemon = draftDaemon();
+        const { drafts, snapshot, text } = await daemon.start();
+        const { TransportError } = await import('../../daemon/transport');
+        daemon.transport.upsertComposerDraft.mockRejectedValue(
+            new TransportError('Answered', 409, undefined, { reason: 'question-answered' })
+        );
+
+        drafts.saveDraft('question:chat-a:q1:', plainTextToDoc('Sent note'));
+        snapshot();
+        await vi.waitFor(() => expect(text('question:chat-a:q1:')).toBe(''));
+        expect(daemon.transport.upsertComposerDraft).toHaveBeenCalledTimes(1);
+    });
 });
