@@ -13,7 +13,13 @@ export interface ToolCatalogEntry {
     /** Arguments passed to the primary binary to read its version. */
     versionArgs: readonly string[];
     required?: true;
+    /** The only systems the tool exists on; every system when absent. */
+    platforms?: readonly NodeJS.Platform[];
     installGuide: string;
+    /** What to know of a missing tool Clowdy has no installer for. */
+    note?: string;
+    /** Terms the installer accepts without asking, so the person has to before it starts. */
+    licenseUrl?: string;
     /** Package names per Linux package manager, used as fallback where no official home-folder build fits (or for Docker). */
     linuxPackages?: Partial<Record<'apt-get' | 'dnf' | 'pacman' | 'zypper' | 'apk', readonly string[]>>;
     /** Homebrew formula or cask fallback on macOS. */
@@ -38,17 +44,23 @@ export const OFFICIAL_URLS = {
     goDownloadsJson: 'https://go.dev/dl/?mode=json',
     goDownloadsBase: 'https://go.dev/dl',
     rustupInstallScript: 'https://sh.rustup.rs',
+    dotnetInstallScript: 'https://dot.net/v1/dotnet-install.sh',
+    /** Followed by `/<system>_<arch>/install.sh`. */
+    androidCli: 'https://dl.google.com/android/cli/latest',
+    flutterRepository: 'https://github.com/flutter/flutter.git',
 } as const;
 
 export const DOCKER_DESKTOP_NOTE = 'Docker Desktop has its own license terms and may require administrator rights';
 export const ADMIN_RIGHTS_NOTE = 'Requires administrator rights';
 export const WINGET_ADMIN_NOTE = 'May require administrator rights';
+export const XCODE_NOTE = 'Install from the App Store with your Apple ID';
 
 /** The translation of each note of the catalog. */
 export const TOOL_NOTE_MESSAGES: Readonly<Record<string, MessageDescriptor>> = {
     [DOCKER_DESKTOP_NOTE]: { key: 'daemon_tool_docker_desktop' },
     [ADMIN_RIGHTS_NOTE]: { key: 'daemon_tool_admin' },
     [WINGET_ADMIN_NOTE]: { key: 'daemon_tool_admin_may' },
+    [XCODE_NOTE]: { key: 'daemon_tool_xcode' },
 };
 
 /**
@@ -218,6 +230,80 @@ export const MANAGED_TOOLS: readonly ToolCatalogEntry[] = [
         },
         brew: { name: 'docker-desktop', cask: true },
         winget: { id: 'Docker.DockerDesktop', note: DOCKER_DESKTOP_NOTE },
+    },
+    {
+        id: 'xcode',
+        name: 'Xcode',
+        programs: ['xcodebuild'],
+        versionArgs: ['-version'],
+        platforms: ['darwin'],
+        installGuide: 'https://apps.apple.com/app/xcode/id497799835',
+        note: XCODE_NOTE,
+    },
+    {
+        id: 'cocoapods',
+        name: 'CocoaPods',
+        programs: ['pod'],
+        versionArgs: ['--version'],
+        platforms: ['darwin'],
+        installGuide: 'https://guides.cocoapods.org/using/getting-started.html',
+        brew: { name: 'cocoapods' },
+    },
+    {
+        id: 'android',
+        name: 'Android SDK',
+        programs: ['adb', 'sdkmanager', 'avdmanager'],
+        versionArgs: ['--version'],
+        installGuide: 'https://developer.android.com/tools/agents/android-cli',
+        licenseUrl: 'https://developer.android.com/studio/terms',
+    },
+    {
+        id: 'flutter',
+        name: 'Flutter and Dart',
+        programs: ['flutter', 'dart'],
+        versionArgs: ['--version'],
+        installGuide: 'https://docs.flutter.dev/install',
+    },
+    {
+        id: 'ruby',
+        name: 'Ruby',
+        programs: ['ruby', 'gem', 'bundle'],
+        versionArgs: ['--version'],
+        installGuide: 'https://www.ruby-lang.org/en/documentation/installation/',
+        linuxPackages: {
+            'apt-get': ['ruby-full'],
+            dnf: ['ruby', 'ruby-devel'],
+            pacman: ['ruby'],
+            zypper: ['ruby', 'ruby-devel'],
+            apk: ['ruby', 'ruby-dev', 'ruby-bundler'],
+        },
+        brew: { name: 'ruby' },
+        winget: { id: 'RubyInstallerTeam.RubyWithDevKit.4.0' },
+    },
+    {
+        id: 'php',
+        name: 'PHP',
+        programs: ['php'],
+        versionArgs: ['--version'],
+        installGuide: 'https://www.php.net/manual/en/install.php',
+        linuxPackages: {
+            'apt-get': ['php-cli'],
+            dnf: ['php-cli'],
+            pacman: ['php'],
+            zypper: ['php8-cli'],
+            apk: ['php85'],
+        },
+        brew: { name: 'php' },
+        winget: { id: 'PHP.PHP.8.6' },
+    },
+    {
+        id: 'dotnet',
+        name: '.NET SDK',
+        programs: ['dotnet'],
+        versionArgs: ['--version'],
+        installGuide: 'https://dotnet.microsoft.com/download',
+        linuxPackages: { apk: ['dotnet10-sdk'] },
+        winget: { id: 'Microsoft.DotNet.SDK.10', note: WINGET_ADMIN_NOTE },
     },
 ];
 

@@ -9,7 +9,17 @@ import {
     OFFICIAL_URLS,
 } from './catalog';
 import { meetsGlibc, type ToolMachine } from './machine';
-import { bunBinDir, cargoBinDir, localBinDir, npmGlobalBinDir, pnpmBinDirs } from './paths';
+import {
+    androidBinDirs,
+    androidSdkDir,
+    bunBinDir,
+    cargoBinDir,
+    dotnetDir,
+    localBinDir,
+    managedFlutterDir,
+    npmGlobalBinDir,
+    pnpmBinDirs,
+} from './paths';
 
 export type ArchiveToolId = 'node' | 'ripgrep' | 'jq' | 'java' | 'go';
 
@@ -127,9 +137,83 @@ function officialScript(sh: string, curl: string, runner: string, flags = '') {
     };
 }
 
+/** What an Android build needs before Gradle fetches the rest by itself: the accepted license, `adb`, and the tools Flutter and React Native look for. */
+const ANDROID_PACKAGES = 'platform-tools cmdline-tools/latest';
+
+/**
+ * Google's Android CLI, put into `~/.local/bin` by its own script when the machine has none, and the SDK it installs. It accepts the SDK license without asking
+ * (`licenseUrl` of the catalog). Google has no platform tools for Linux on arm64 or musl.
+ */
+function androidPlan(sh: string, machine: ToolMachine): ToolInstallPlan | undefined {
+    const env = machine.env ?? {};
+    const system =
+        machine.platform === 'darwin'
+            ? `darwin_${machine.arch === 'arm64' ? 'arm64' : 'x86_64'}`
+            : machine.arch === 'x64' && machine.libc === 'glibc'
+              ? 'linux_x86_64'
+              : undefined;
+    if (!system) return undefined;
+
+    const sdk = androidSdkDir(machine.home, machine.platform, env);
+    const profileDirs = [localBinDir(machine.home), ...androidBinDirs(machine.home, machine.platform, env)];
+    const install = (cli: string) => `"${cli}" --no-metrics --sdk="$1" sdk install ${ANDROID_PACKAGES}`;
+    const shown = (cli: string) => `${cli} --sdk="${sdk}" sdk install ${ANDROID_PACKAGES}`;
+
+    const own = machine.which('android');
+    if (own) {
+        return {
+            kind: 'command',
+            program: own,
+            args: ['--no-metrics', `--sdk=${sdk}`, 'sdk', 'install', ...ANDROID_PACKAGES.split(' ')],
+            command: shown('android'),
+            profileDirs,
+        };
+    }
+    if (!machine.which('curl') || !machine.which('bash')) return undefined;
+
+    // The script edits a shell profile unless its folder is on the PATH. Clowdy keeps that line itself.
+    const script = officialScript(
+        sh,
+        `-fsSL ${OFFICIAL_URLS.androidCli}/${system}/install.sh`,
+        'env PATH="$HOME/.local/bin:$PATH" bash'
+    );
+
+    return {
+        ...script,
+        args: ['-c', `${script.args[1]} && ${install('$HOME/.local/bin/android')}`, 'sh', sdk],
+        command: `${script.command} && ${shown('~/.local/bin/android')}`,
+        profileDirs,
+    };
+}
+
+/**
+ * Flutter's stable branch in a folder of Clowdy's own, which `flutter upgrade` keeps current. Its first run fetches Dart. It gets its place
+ * only as a whole clone, and loses it when that run fails, so half an SDK never counts as installed, not even after the install was killed.
+ */
+function flutterPlan(sh: string, machine: ToolMachine): ToolInstallPlan | undefined {
+    const fits = machine.platform === 'darwin' || (machine.arch === 'x64' && machine.libc === 'glibc');
+    if (!fits || !['git', 'curl', 'unzip', 'bash'].every(name => machine.which(name))) return undefined;
+
+    const dest = managedFlutterDir(machine.home);
+    const clone = `git clone --filter=blob:none -b stable ${OFFICIAL_URLS.flutterRepository}`;
+
+    return {
+        kind: 'script',
+        program: sh,
+        args: [
+            '-c',
+            `rm -rf "$1" "$1.part" && ${clone} "$1.part" && mv "$1.part" "$1" && { "$1/bin/flutter" --suppress-analytics --version || { rm -rf "$1"; exit 1; }; }`,
+            'sh',
+            dest,
+        ],
+        command: `${clone} "${dest}"`,
+        profileDirs: [join(dest, 'bin')],
+    };
+}
+
 /**
  * Chooses how to install `tool` on `machine` based on platform, architecture, libc and available helpers.
- * - Windows: winget for every tool (using `wingetInstall`).
+ * - Windows: winget for every tool that has a package there (using `wingetInstall`), else guide only.
  * - Docker: package manager plans (Homebrew cask, winget, Linux distro package) with license/admin notes, else guide only.
  * - macOS & Linux: official home-folder builds without sudo where supported by platform/arch/libc, falling back to the
  *   platform package manager when no official build fits, else `undefined` (guide only).
@@ -315,5 +399,38 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
             }
             return undefined;
         }
+
+        case 'android':
+            return supportedArch ? androidPlan(sh, machine) : undefined;
+
+        case 'flutter':
+            return supportedArch ? flutterPlan(sh, machine) : undefined;
+
+        case 'dotnet': {
+            if (machine.isAlpine) {
+                const apkPlan = linuxPackagePlan('dotnet', machine);
+                if (apkPlan) return apkPlan;
+            }
+            if (supportedArch && curl && bash) {
+                return {
+                    ...officialScript(
+                        sh,
+                        `-fsSL ${OFFICIAL_URLS.dotnetInstallScript}`,
+                        'bash',
+                        '--channel LTS --install-dir ~/.dotnet'
+                    ),
+                    profileDirs: [dotnetDir(machine.home), join(dotnetDir(machine.home), 'tools')],
+                };
+            }
+            return undefined;
+        }
+
+        case 'cocoapods':
+        case 'ruby':
+        case 'php':
+            return fallbackPackagePlan(tool, machine);
+
+        case 'xcode':
+            return undefined;
     }
 }

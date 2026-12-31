@@ -100,7 +100,7 @@ describe('setup installation', () => {
         bun.maintenance = { state: 'done', action: 'install' };
         await update();
         await update();
-        expect(install).toHaveBeenCalledWith('bun');
+        expect(install).toHaveBeenCalledWith('bun', undefined);
         expect(root.command).toHaveBeenCalledTimes(1);
         expect(root.command).toHaveBeenCalledWith(
             { type: 'chat.retrySetup', chatId: 'c-9' },

@@ -55,7 +55,16 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'developer-tools.languages',
         label: m.desktop_tools_languages,
         description: m.desktop_tools_description,
-        keywords: 'node npm npx python java go rust cargo rustup runtime install ignore version',
+        keywords:
+            'node npm npx python java go rust cargo rustup dotnet .net csharp php ruby gem bundle runtime install ignore version',
+    },
+    {
+        id: 'developer-tools.mobile',
+        pageId: 'developer-tools',
+        targetId: 'developer-tools.mobile',
+        label: m.desktop_tools_mobile,
+        description: m.desktop_tools_description,
+        keywords: 'xcode ios iphone ipad cocoapods pod android sdk adb sdkmanager flutter dart install ignore version',
     },
     {
         id: 'developer-tools.package-managers',

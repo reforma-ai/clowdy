@@ -82,8 +82,8 @@ export class DeviceToolsStore {
         });
     }
 
-    async install(tool: DeviceToolId): Promise<void> {
-        await this.transport.installDeviceTool(tool);
+    async install(tool: DeviceToolId, licenseAccepted?: boolean): Promise<void> {
+        await this.transport.installDeviceTool(tool, licenseAccepted);
         await this.refresh();
     }
 
