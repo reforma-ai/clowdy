@@ -1,5 +1,11 @@
 import * as m from '@clowdy/i18n/messages';
-import { shownRunStatus } from '@clowdy/protocol';
+import {
+    chatIdFromReadTargetKey,
+    failureReadId,
+    isBusyRunStatus,
+    questionReadId,
+    shownRunStatus,
+} from '@clowdy/protocol';
 
 import { getMobilePlatformHooks } from '../../platform/mobileHooks';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
@@ -26,6 +32,49 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                   ? { runId: data.run.id, ...(data.run.chatId && { chatId: data.run.chatId }) }
                   : {}),
         });
+    const mobile = getMobilePlatformHooks().notifications;
+    const remove = (chatId: string) => {
+        void mobile?.remove?.({ chatId, daemonId: sourceDaemonId, revision: event.cursor }).catch(() => undefined);
+    };
+    if (mobile?.remove) {
+        if (data.type === 'chatRead.upserted') {
+            for (const [key, generation] of Object.entries(data.readState.seen)) {
+                const chatId = chatIdFromReadTargetKey(key);
+                const chat = chatId && root.activity.chats.get(chatId);
+                if (!chat) continue;
+                const run = chat.orchestratorRunId && root.activity.runs.get(chat.orchestratorRunId);
+                // Reading an earlier answer does not answer a question that is open now.
+                const question = key.startsWith('question:');
+                if (!question && run && shownRunStatus(run) === 'waiting_user') continue;
+                const current = question
+                    ? run && questionReadId(run)
+                    : key.startsWith('reply:')
+                      ? chat.intermediateReply?.id
+                      : key.startsWith('failure:')
+                        ? run && failureReadId(run)
+                        : chat.completion?.id;
+                if (generation === current) remove(chat.id);
+            }
+            return;
+        }
+        if (data.type === 'chat.deleted') {
+            remove(data.chatId);
+            return;
+        }
+        if (data.type === 'chat.upserted' && data.chat.archivedAt !== undefined) remove(data.chat.id);
+        if (data.type === 'run.upserted' && data.run.chatId && !data.run.parentRunId) {
+            const before = root.activity.runs.get(data.run.id);
+            if (
+                shownRunStatus(data.run) !== 'waiting_user' &&
+                (isBusyRunStatus(data.run.status) ||
+                    (before &&
+                        shownRunStatus(before) === 'waiting_user' &&
+                        data.run.status !== 'succeeded' &&
+                        data.run.status !== 'failed'))
+            )
+                remove(data.run.chatId);
+        }
+    }
     const chatCompletions = root.activity.chatCompletionsForDaemon(sourceDaemonId);
     let kind: 'completion' | 'attention';
     let chatId: string | undefined;
@@ -154,6 +203,12 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                 : m.desktop_conversation_chat_finished();
         const { notifications } = getMobilePlatformHooks();
         if (notifications && !window.desktop?.showNotification) {
+            const seenQuestion = question && questionReadId(question);
+            if (
+                seenQuestion &&
+                root.projectUi(event.projectId).hasSeenSystemNotification(`question:${chatId}`, seenQuestion)
+            )
+                return;
             const mobileBody = failed
                 ? m.desktop_notification_status_failed()
                 : kind === 'attention'
@@ -168,6 +223,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                         ...notification,
                         body: mobileBody,
                         status: intermediate ? 'reply' : notification.kind,
+                        revision: event.cursor,
                         ...(spaceName && { spaceName }),
                     },
                     shouldPlaySound && sound !== 'none'
