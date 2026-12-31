@@ -211,6 +211,40 @@ describe('provider sign-in window', () => {
         expect(toasts.success).not.toHaveBeenCalled();
     });
 
+    it('starts anew in a window reopened before the first start answered', async () => {
+        const source = new FixtureTransport();
+        let release!: () => void;
+        const hold = new Promise<void>(resolve => {
+            release = resolve;
+        });
+        const sent: string[] = [];
+        const transport = overrideTransport(source, {
+            command: async command => {
+                sent.push(command.type);
+                if (command.type === 'agent.signIn' && sent.length === 1) await hold;
+                return source.command(command);
+            },
+        });
+        await start('codex', undefined, transport);
+        await act(async () => Modal.opened[0]!.cancel());
+        await act(async () =>
+            reactRoot.render(
+                <RootStoreProvider value={store}>
+                    <ProviderSignInDialog key="again" agentId="codex" transport={store.transport} onClose={close} />
+                </RootStoreProvider>
+            )
+        );
+        await act(async () => release());
+        await tick(500);
+        expect(sent.filter(type => type !== 'agents.refresh')).toEqual([
+            'agent.signIn',
+            'agent.cancelSignIn',
+            'agent.signIn',
+        ]);
+        expect((await source.getAgents()).find(agent => agent.id === 'codex')?.signInSession?.step).toBe('waiting');
+        expect(dialog().querySelector('a')).not.toBeNull();
+    });
+
     it('keeps a failed terminal available and retries on request', async () => {
         await start('codex', agent => {
             agent.canSignIn = false;

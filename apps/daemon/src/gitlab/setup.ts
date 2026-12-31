@@ -348,7 +348,7 @@ export class GitLabSetupService {
             );
         } catch (error) {
             const interrupted = error instanceof Error && error.message === 'The operation was interrupted';
-            const tooLong = interrupted && signal.aborted && !this.#stopper.signal.aborted;
+            const tooLong = interrupted && signal.reason?.name === 'TimeoutError';
 
             this.#fail(job, tooLong ? words.tooLong : interrupted ? words.interrupted : errorMessage(error));
 

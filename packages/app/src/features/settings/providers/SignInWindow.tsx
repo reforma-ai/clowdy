@@ -46,7 +46,10 @@ function Step({ title, children }: { title: string; children?: ReactNode }) {
     );
 }
 
-/** Instructions stay visible while the program waits for the user's next action */
+/**
+ * Instructions stay visible while the program waits for the user's next action. A click outside does not close it: closing ends the login, and the user comes back
+ * from the browser with a code for it.
+ */
 export function SignInWindow({
     name,
     title,
@@ -80,7 +83,16 @@ export function SignInWindow({
         (!starting && session?.step === 'failed'
             ? session.message || m.desktop_settings_account_sign_in_failed()
             : undefined);
+    // Cancelled from another window or device, or lost with the daemon: nothing here would ever finish.
+    const stopped = isOpen && !starting && !command && (!session || session.step === 'cancelled');
+    const problem = failure || (stopped ? session?.message || m.desktop_settings_account_sign_in_failed() : undefined);
     const paste = session?.pasteCode;
+    const retry = () => {
+        setCode('');
+        setSubmitError(undefined);
+        setOpenedUrl(undefined);
+        onRetry();
+    };
     const submit = async () => {
         const value = code.trim();
         if (!value || submitting || !onSubmitCode) return;
@@ -126,14 +138,14 @@ export function SignInWindow({
             </CopyButton>
         ));
     return (
-        <Dialog name={name} width={480} isOpen={isOpen} onCancel={onCancel} closeButton closeOnEscape clickOut>
+        <Dialog name={name} width={480} isOpen={isOpen} onCancel={onCancel} closeButton closeOnEscape>
             <DialogLayout title={title}>
-                {failure ? (
+                {problem ? (
                     <div className={styles.problem}>
                         <Text variant="sm" color="danger" role="alert">
-                            {failure}
+                            {problem}
                         </Text>
-                        <Button size="sm" variant="filled" onPress={onRetry}>
+                        <Button size="sm" variant="filled" onPress={retry}>
                             {m.desktop_try_again()}
                         </Button>
                     </div>

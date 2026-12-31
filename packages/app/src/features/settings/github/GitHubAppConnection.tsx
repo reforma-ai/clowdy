@@ -141,8 +141,8 @@ export const GitHubAppConnection = observer(function GitHubAppConnection({
             site="GitHub"
             isOpen={open}
             session={signInSession}
-            starting={(pending || status?.authorizing) && !signInSession}
-            error={error || failure}
+            starting={(pending || status?.authorizing || status?.connected) && !signInSession}
+            error={error || (pending ? undefined : failure)}
             onRetry={start}
             onCancel={() => {
                 setOpen(false);

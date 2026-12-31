@@ -17,6 +17,15 @@ import type { Transport } from '../../../daemon/transport';
 
 const SignInTerminal = lazy(() => import('./SignInTerminal'));
 
+/** The start of each agent's sign-in that has not settled yet, with the cancel that follows a window closed meanwhile: a window opened after it waits for its end. */
+const unsettled = new WeakMap<Transport, Map<string, Promise<void>>>();
+
+function unsettledOf(transport: Transport) {
+    let starts = unsettled.get(transport);
+    if (!starts) unsettled.set(transport, (starts = new Map()));
+    return starts;
+}
+
 /** A sign-in belongs to the caller's device, including when opened above a chat or Settings */
 export function ProviderSignInDialog(props: { agentId: string; transport: Transport; onClose: () => void }) {
     return (
@@ -40,23 +49,39 @@ const ProviderSignIn = observer(function ProviderSignIn({
     const agent = daemonAgentsState(root, transport).agents.find(item => item.id === agentId);
     const terminals = terminalsStoreOf(transport);
     const terminal = terminals.signIns.get(agentId);
-    const [starting, setStarting] = useState(false);
+    const session = agent?.signInSession;
+    const commandOnly = agent && !agent.canSignIn && !agent.canSignInInTerminal;
+    const starts = unsettledOf(transport);
+    const startsOnOpen = () => !commandOnly && (starts.has(agentId) || (!isSignInRunning(session) && !terminal));
+    const [starting, setStarting] = useState(startsOnOpen);
     const [error, setError] = useState<string>();
     const started = useRef(false);
     const cancelled = useRef(false);
     const inFlight = useRef<Promise<void> | undefined>(undefined);
     const onCloseRef = useRef(onClose);
     onCloseRef.current = onClose;
-    const session = agent?.signInSession;
     const previousDone = useRef(session?.step === 'done' ? session.startedAt : undefined);
-    const commandOnly = agent && !agent.canSignIn && !agent.canSignInInTerminal;
+
+    const stop = async () => {
+        const active = terminals.signIns.get(agentId);
+        if (active) await terminals.close(active);
+        else {
+            await daemonCommand(root, transport, { type: 'agent.cancelSignIn', id: agentId });
+            await daemonRefreshAgents(root, transport);
+        }
+    };
 
     const start = () => {
         if (!agent || inFlight.current) return;
         setStarting(true);
         setError(undefined);
+        const earlier = starts.get(agentId);
         const run = async () => {
             try {
+                await earlier;
+                const current = daemonAgentsState(root, transport).agents.find(item => item.id === agentId);
+                if (cancelled.current || isSignInRunning(current?.signInSession) || terminals.signIns.get(agentId))
+                    return;
                 if (agent.canSignIn) {
                     const result = await daemonCommand(root, transport, { type: 'agent.signIn', id: agentId });
                     if (!result.ok) setError(displayError(result.error));
@@ -71,20 +96,23 @@ const ProviderSignIn = observer(function ProviderSignIn({
             } finally {
                 setStarting(false);
                 inFlight.current = undefined;
-                if (cancelled.current) {
-                    const active = terminals.signIns.get(agentId);
-                    if (active) await terminals.close(active);
-                    else await daemonCommand(root, transport, { type: 'agent.cancelSignIn', id: agentId });
-                }
+                if (cancelled.current) await stop();
             }
         };
-        inFlight.current = run();
+        const settled: Promise<void> = run()
+            .catch(() => {})
+            .finally(() => {
+                if (starts.get(agentId) === settled) starts.delete(agentId);
+            });
+        inFlight.current = settled;
+        starts.set(agentId, settled);
     };
 
     useEffect(() => {
         if (started.current || !agent) return;
         started.current = true;
-        if (!isSignInRunning(session) && !terminal && !commandOnly) start();
+        if (startsOnOpen()) start();
+        else setStarting(false);
     }, [agent]);
 
     // Observe completion before a signed-out-only parent (a read-only notice or usage badge) disappears.
@@ -144,7 +172,10 @@ const ProviderSignIn = observer(function ProviderSignIn({
                     session={terminal}
                     commands={commands}
                     onClose={onClose}
-                    onRetry={() => void terminals.close(terminal).then(start)}
+                    onRetry={() => {
+                        setStarting(true);
+                        void terminals.close(terminal).then(start);
+                    }}
                     onSuccess={() => {
                         void terminals.close(terminal);
                         const current = daemonAgentsState(root, transport).agents.find(item => item.id === agentId);

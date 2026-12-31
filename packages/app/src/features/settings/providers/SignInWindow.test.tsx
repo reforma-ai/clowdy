@@ -105,6 +105,15 @@ it('keeps a failure in the window and retries on request', async () => {
     expect(props.onRetry).toHaveBeenCalledOnce();
 });
 
+it.each([
+    ['was cancelled elsewhere', { step: 'cancelled' as const, url: 'https://example.com/login' }],
+    ['was lost', undefined],
+])('offers to try again when the sign-in %s, instead of waiting for it', async (_, session) => {
+    await draw({ session });
+    const retry = [...dialog().querySelectorAll('button')].find(item => item.textContent === m.desktop_try_again());
+    expect({ retry: !!retry, steps: dialog().querySelectorAll('li').length }).toEqual({ retry: true, steps: 0 });
+});
+
 it('cancels the running login when the window is dismissed', async () => {
     await draw({ session: { step: 'starting' } });
     await act(async () => Modal.opened[0]!.cancel());

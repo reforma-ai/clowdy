@@ -23,7 +23,12 @@ Asked by the user on 2026-12-31. They are the only user of Clowdy, so nothing he
 
 ## Stages
 
-- [ ] Sign-in window (thread, own worktree): app, `apps/daemon/src/providers/login.ts`
-- [x] Grok 2.0 (coordinating chat): `apps/daemon/src/providers/grok/`. Signed-in behavior still to check
-- [ ] Remove Cursor, after the footprint research: everything else
-- [ ] Integrate, visual check, review
+- [x] Sign-in window: app, `apps/daemon/src/providers/login.ts`. `551e5aa0d`, review fixes in the commit that ticks this line
+- [x] Grok 2.0: `apps/daemon/src/providers/grok/`. `bc0aba526`. Signed-in behavior still to check
+- [x] Remove Cursor. Merged in `f70f816f5`
+- [x] Integrate, visual check, review. An independent review found six defects in the window, all fixed. Cursor and the order were clean
+
+## Left open
+
+- A real login was not run to its end for any provider: only fixtures and a signed-out Grok.
+- On Windows the login programs still open the browser themselves, so Open can lead to a second tab.

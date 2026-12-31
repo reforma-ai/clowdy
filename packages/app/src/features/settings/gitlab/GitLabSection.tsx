@@ -289,10 +289,7 @@ function TerminalSignIn({
             title={m.desktop_sign_in_to_name({ name: gitLabHostName(host.host) })}
             running={terminal.state === 'running'}
             isOpen={open}
-            onOpenChange={value => {
-                setOpen(value);
-                if (!value && terminal.state === 'running') void commands.cancelSignIn();
-            }}
+            onOpenChange={setOpen}
             maintenance={terminal}
             instruction={m.desktop_gitlab_answer_in_terminal()}
             onRetry={() => {
