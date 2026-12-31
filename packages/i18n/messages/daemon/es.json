@@ -188,5 +188,10 @@
     "daemon_text_storage_full": "Esta organización no tiene más espacio para tareas y comentarios. Elimina los antiguos para añadir otros.",
     "daemon_too_many_requests": "Demasiadas solicitudes. Inténtalo de nuevo en un minuto.",
     "daemon_device_limit": "Esta cuenta ha alcanzado su límite de dispositivos ({limit}). Quita uno que ya no uses para añadir otro.",
-    "daemon_git_others_checkout": "{branch} está abierta en un árbol de trabajo que no puedes usar"
+    "daemon_git_others_checkout": "{branch} está abierta en un árbol de trabajo que no puedes usar",
+    "daemon_tool_docker_desktop": "Docker Desktop tiene sus propios términos de licencia y puede requerir permisos de administrador",
+    "daemon_tool_admin": "Requiere permisos de administrador",
+    "daemon_tool_admin_may": "Puede requerir permisos de administrador",
+    "daemon_tool_managed_by": "{name} lo gestiona {manager} ({path}). Instala o elige una versión allí.",
+    "daemon_tool_incomplete": "{name} ya está instalado en {path}, pero falta {program}"
 }

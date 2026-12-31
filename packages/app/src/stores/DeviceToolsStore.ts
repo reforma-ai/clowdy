@@ -1,5 +1,6 @@
 import { makeAutoObservable, runInAction } from 'mobx';
 
+import { isUnknownRequest, TransportError } from '../daemon/transport';
 import { displayError } from '../shared/i18nDaemon';
 
 import type { DeviceTool, DeviceToolId } from '@clowdy/protocol';
@@ -9,8 +10,8 @@ import type { Transport } from '../daemon/transport';
 export class DeviceToolsStore {
     /** The last answer. It stays while a later read fails or runs. */
     tools: DeviceTool[] | undefined = undefined;
-    /** `idle` until the first ask; `failed` when the last read failed (`tools` then keeps what was known). */
-    status: 'idle' | 'loading' | 'ready' | 'failed' = 'idle';
+    /** `idle` until the first ask; `failed` when the last read failed (`tools` then keeps what was known); `unsupported` when the device is from before the tools. */
+    status: 'idle' | 'loading' | 'ready' | 'failed' | 'unsupported' = 'idle';
     errorData: unknown = '';
     get error(): string {
         return displayError(this.errorData);
@@ -57,8 +58,14 @@ export class DeviceToolsStore {
         } catch (error) {
             if (request !== this.#seq) return;
 
+            // A daemon reached directly says only by its answer that it has no such route.
+            const unsupported =
+                isUnknownRequest(error) ||
+                (error instanceof TransportError && error.status === 404 && error.message.startsWith('No route '));
+
             runInAction(() => {
-                this.status = 'failed';
+                if (unsupported) this.tools = undefined;
+                this.status = unsupported ? 'unsupported' : 'failed';
                 this.error = error;
             });
         }

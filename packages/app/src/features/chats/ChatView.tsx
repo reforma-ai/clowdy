@@ -222,6 +222,13 @@ export function ChatView({
         run?.status === 'failed' && writable && transport.capabilities?.setupRetry !== false
             ? lastFailedSetup(stream?.items ?? [])?.id
             : undefined;
+    const failureOf = useCallback(() => {
+        const current = project.chats.get(chat.id);
+        const last = current?.orchestratorRunId ? project.runs.get(current.orchestratorRunId) : undefined;
+        return current && !current.archivedAt && last?.status === 'failed'
+            ? `${last.id}:${last.finishedAt}`
+            : undefined;
+    }, [project, chat.id]);
     const setupActions = useCallback(
         (item: StreamItem) =>
             item.id === failedSetup && item.body.kind === 'tool' ? (
@@ -229,10 +236,11 @@ export function ChatView({
                     chatId={chat.id}
                     canContinue={item.body.setup?.canContinue === true}
                     missingProgram={item.body.setup?.steps.find(step => step.state === 'error')?.missingProgram}
+                    failureOf={failureOf}
                     transport={transport}
                 />
             ) : null,
-        [failedSetup, chat.id, transport]
+        [failedSetup, chat.id, failureOf, transport]
     );
     const followLatest = useCallback(() => streamView.current?.followLatest(), []);
     // The question the orchestrator waits on is answered in the stream, where its card draws the fields of these boxes; the message box is out of the way meanwhile.

@@ -228,6 +228,12 @@ const withRevision = (channel: ChannelConfig, revision: number | undefined): Cha
               },
           };
 
+/** A connection that lists its operations says whether the device has the tools. A direct one lists none and may ask: an older daemon answers that it has no such route. */
+const takesDeviceTools = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
+    operations
+        ? ['tools-get', 'tools-install', 'tools-ignore'].every(operation => operations.includes(operation))
+        : channel.kind !== 'cloud-web';
+
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
 const headersFor = (token: string, channel: ChannelConfig): Record<string, string> => ({
@@ -526,6 +532,13 @@ export class HttpTransport implements Transport {
         this.#workspaceTurnPinning = workspaceTurnPinning;
         this.#workspaceRevision = workspaceRevision;
         this.#channel = resolveChannelConfig({ channel, isLocal, backendTunnel });
+        this.#channel = {
+            ...this.#channel,
+            capabilities: {
+                ...this.#channel.capabilities,
+                deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
+            },
+        };
         if (workspaceOperations)
             this.#channel = {
                 ...this.#channel,
@@ -533,9 +546,6 @@ export class HttpTransport implements Transport {
                     ...this.#channel.capabilities,
                     spaceCloneTarget: workspaceOperations.includes('git-space-clone-target'),
                     spaceFolderReset: workspaceOperations.includes('space-folder-reset'),
-                    deviceTools: ['tools-get', 'tools-install', 'tools-ignore'].every(operation =>
-                        workspaceOperations.includes(operation)
-                    ),
                     deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                         operation => workspaceOperations.includes(operation)
                     ),
@@ -944,9 +954,7 @@ export class HttpTransport implements Transport {
                 ...this.#channel.capabilities,
                 spaceCloneTarget: workspaceOperations?.includes('git-space-clone-target'),
                 spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
-                deviceTools: ['tools-get', 'tools-install', 'tools-ignore'].every(operation =>
-                    workspaceOperations?.includes(operation)
-                ),
+                deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
                 deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                     operation => workspaceOperations?.includes(operation)
                 ),

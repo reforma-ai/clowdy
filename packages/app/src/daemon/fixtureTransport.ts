@@ -1935,6 +1935,7 @@ export class FixtureTransport implements Transport {
                 installGuide,
                 ...(extra.required && { required: true }),
                 ...(extra.note && { note: extra.note }),
+                ...(extra.noteMessage && { noteMessage: extra.noteMessage }),
                 ...(this.#toolMaintenance.has(id) && { maintenance: this.#toolMaintenance.get(id) }),
                 ...(this.#toolsScript === 'no_installer' && { canInstall: false, installCommand: undefined }),
                 ...(this.#toolsScript === 'partial' &&
@@ -2011,6 +2012,7 @@ export class FixtureTransport implements Transport {
                     canInstall: true,
                     installCommand: 'brew install --cask docker-desktop',
                     note: 'Docker Desktop has its own license terms and may require administrator rights',
+                    noteMessage: { key: 'daemon_tool_docker_desktop' },
                 }),
                 fromSourceControl('git', ['git'], github.git),
                 fromSourceControl('gh', ['gh'], github.gh),

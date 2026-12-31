@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
 import { FixtureTransport } from '../daemon/fixtureTransport';
+import { TransportError } from '../daemon/transport';
 import { DeviceToolsStore } from './DeviceToolsStore';
 import { RootStore } from './RootStore';
 
@@ -33,6 +34,20 @@ describe('DeviceToolsStore', () => {
         vi.spyOn(transport, 'getDeviceTools').mockRejectedValueOnce(new Error('offline'));
         await store.refresh();
         expect({ status: store.status, tools: store.tools }).toEqual({ status: 'failed', tools: previous });
+        await store.refresh();
+        expect(store.status).toBe('ready');
+    });
+
+    it('tells a device from before the tools from a failed read', async () => {
+        const transport = new FixtureTransport();
+        const store = new DeviceToolsStore(transport);
+        const read = vi.spyOn(transport, 'getDeviceTools');
+        read.mockRejectedValueOnce(new TransportError('No route /v1/tools', 404));
+        await store.refresh();
+        expect(store.status).toBe('unsupported');
+        read.mockRejectedValueOnce(new TransportError('The machine is offline', 404));
+        await store.refresh();
+        expect(store.status).toBe('failed');
         await store.refresh();
         expect(store.status).toBe('ready');
     });

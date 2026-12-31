@@ -13,8 +13,7 @@ import { Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
-import { deviceToolNote } from '../../shared/deviceToolNote';
-import { displayError } from '../../shared/i18nDaemon';
+import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useRootStore } from '../../stores';
 import { deviceToolOperationId } from '../../stores/DeviceToolsStore';
 import { useTargetTransport } from '../../stores/daemonScope';
@@ -111,7 +110,7 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
                 )}
                 {!tool.installed && !tool.ignored && tool.note && (
                     <Text variant="xs" color="secondary" wrap="anywhere" whitespace="normal">
-                        {deviceToolNote(tool.note)}
+                        {i18nDaemon(tool.note, tool.noteMessage)}
                     </Text>
                 )}
             </div>
@@ -192,7 +191,7 @@ export const DeveloperToolsPage = observer(function DeveloperToolsPage() {
         return () => window.removeEventListener('focus', read);
     }, [store, supported]);
 
-    if (!supported)
+    if (!supported || store.status === 'unsupported')
         return (
             <SettingsLayout.Page>
                 <SettingsLayout.EmptyCard label={m.desktop_tools_unsupported()} />

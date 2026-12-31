@@ -1,4 +1,5 @@
 import type { AgentMaintenance } from './agents';
+import type { MessageDescriptor } from './messages';
 
 /**
  * Developer tools the daemon discovers and installs for the user's account (`GET /v1/tools`, `POST /v1/tools/install`, `POST /v1/tools/ignore`).
@@ -38,6 +39,7 @@ export interface DeviceTool {
     installGuide: string;
     /** What to know before the press, such as license terms or admin rights. */
     note?: string;
+    noteMessage?: MessageDescriptor;
     maintenance?: AgentMaintenance;
 }
 

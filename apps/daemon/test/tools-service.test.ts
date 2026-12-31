@@ -566,11 +566,19 @@ describe('ToolsService', () => {
             expect(byId.get('node')).toMatchObject({ installed: false });
             expect(byId.get('node')?.canInstall).toBeUndefined();
             expect(byId.get('node')?.note).toContain('npm is missing');
+            expect(byId.get('node')?.noteMessage).toEqual({
+                key: 'daemon_tool_incomplete',
+                values: { name: 'Node.js', path: join(bin, 'node'), program: 'npm' },
+            });
             await expect(service.install('node')).rejects.toThrow('npm is missing');
 
             // Version manager shims get no canInstall and name the manager in note.
             expect(byId.get('go')?.canInstall).toBeUndefined();
             expect(byId.get('go')?.note).toContain('asdf');
+            expect(byId.get('go')?.noteMessage).toMatchObject({
+                key: 'daemon_tool_managed_by',
+                values: { manager: 'asdf' },
+            });
 
             expect(byId.get('python')?.canInstall).toBeUndefined();
             expect(byId.get('python')?.note).toContain('pyenv');

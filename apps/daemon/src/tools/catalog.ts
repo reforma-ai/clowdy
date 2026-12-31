@@ -1,4 +1,4 @@
-import type { DeviceToolId } from '@clowdy/protocol';
+import type { DeviceToolId, MessageDescriptor } from '@clowdy/protocol';
 
 /** Tools managed directly by `ToolsService` (as opposed to `git`, `gh`, `glab` which delegate to Source Control services). */
 export type ManagedToolId = Exclude<DeviceToolId, 'git' | 'gh' | 'glab'>;
@@ -43,6 +43,13 @@ export const OFFICIAL_URLS = {
 export const DOCKER_DESKTOP_NOTE = 'Docker Desktop has its own license terms and may require administrator rights';
 export const ADMIN_RIGHTS_NOTE = 'Requires administrator rights';
 export const WINGET_ADMIN_NOTE = 'May require administrator rights';
+
+/** The translation of each note of the catalog. */
+export const TOOL_NOTE_MESSAGES: Readonly<Record<string, MessageDescriptor>> = {
+    [DOCKER_DESKTOP_NOTE]: { key: 'daemon_tool_docker_desktop' },
+    [ADMIN_RIGHTS_NOTE]: { key: 'daemon_tool_admin' },
+    [WINGET_ADMIN_NOTE]: { key: 'daemon_tool_admin_may' },
+};
 
 /**
  * The ordered catalog of developer tools managed by `ToolsService`.

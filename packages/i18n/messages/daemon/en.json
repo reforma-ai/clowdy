@@ -188,5 +188,10 @@
     "daemon_text_storage_full": "This organization has no space left for tasks and comments. Delete old ones to add more.",
     "daemon_too_many_requests": "Too many requests. Try again in a minute.",
     "daemon_device_limit": "This account has reached its limit of {limit} devices. Remove one you no longer use to add another.",
-    "daemon_git_others_checkout": "{branch} is checked out in a worktree you can't use"
+    "daemon_git_others_checkout": "{branch} is checked out in a worktree you can't use",
+    "daemon_tool_docker_desktop": "Docker Desktop has its own license terms and may require administrator rights",
+    "daemon_tool_admin": "Requires administrator rights",
+    "daemon_tool_admin_may": "May require administrator rights",
+    "daemon_tool_managed_by": "{name} is managed by {manager} ({path}). Install or select a version there instead.",
+    "daemon_tool_incomplete": "{name} is already installed at {path}, but {program} is missing"
 }

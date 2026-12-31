@@ -27,6 +27,7 @@ let view: Root;
 let root: RootStore;
 let transport: Transport;
 let bun: DeviceTool;
+let failure: string | undefined;
 let install: ReturnType<typeof vi.fn<Transport['installDeviceTool']>>;
 const storage = { getItem: () => null, setItem: () => undefined };
 const button = (label: string) =>
@@ -35,11 +36,18 @@ const draw = () =>
     act(async () =>
         view.render(
             <RootStoreProvider value={root}>
-                <WorkspaceSetupActions chatId="c-9" canContinue missingProgram="bunx" transport={transport} />
+                <WorkspaceSetupActions
+                    chatId="c-9"
+                    canContinue
+                    missingProgram="bunx"
+                    failureOf={() => failure}
+                    transport={transport}
+                />
             </RootStoreProvider>
         )
     );
 async function start(state: Partial<DeviceTool> = {}, owner = true) {
+    failure = 'run-1:100';
     bun = {
         id: 'bun',
         name: 'Bun',
@@ -106,6 +114,20 @@ describe('setup installation', () => {
         bun.maintenance = { state: 'done', action: 'install' };
         await update();
         expect(root.command).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['was archived or runs again', undefined],
+        ['failed at a later message', 'run-1:200'],
+    ])('leaves alone a chat that %s while the tool was being installed', async (_, later) => {
+        await start();
+        await act(async () => button(m.desktop_install_name({ name: 'Bun' }))!.click());
+        act(() => view.render(null));
+        failure = later;
+        bun.installed = true;
+        bun.maintenance = { state: 'done', action: 'install' };
+        await update();
+        expect(root.command).not.toHaveBeenCalled();
     });
 
     it('retries an install that completed before the initial catalog refresh', async () => {

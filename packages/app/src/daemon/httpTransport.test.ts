@@ -954,6 +954,26 @@ describe('HttpTransport commands', () => {
         }
     });
 
+    it('offers the developer tools on a direct connection, and elsewhere only where the device lists them', () => {
+        const all = ['tools-get', 'tools-install', 'tools-ignore'];
+        const address = { url: 'http://127.0.0.1:4311', token: 'secret' };
+        const offers = (options: Partial<ConstructorParameters<typeof HttpTransport>[0]>) => {
+            const transport = new HttpTransport({ ...address, ...options });
+            const before = transport.capabilities.deviceTools;
+            const { url: _url, token: _token, ...kept } = options;
+            transport.setAddress({ url: 'http://127.0.0.1:4312', token: 'next', ...kept });
+            const after = transport.capabilities.deviceTools;
+            transport.close();
+            return [before, after];
+        };
+
+        expect(offers({})).toEqual([true, true]);
+        expect(offers({ isLocal: false })).toEqual([true, true]);
+        expect(offers({ isLocal: false, workspaceOperations: all })).toEqual([true, true]);
+        expect(offers({ isLocal: false, workspaceOperations: all.slice(1) })).toEqual([false, false]);
+        expect(offers({ isLocal: false, backendTunnel: true })).toEqual([false, false]);
+    });
+
     it('attaches x-clowdy-turn-attempt only when workspaceTurnPinning is enabled, refreshes it via setAddress, and keeps omitted-feature retries and explicit fallbacks clean', async () => {
         const retryHttp = scriptedFetch([
             new Response('bad gateway', { status: 502 }),

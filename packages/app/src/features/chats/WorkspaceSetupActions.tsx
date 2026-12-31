@@ -7,8 +7,7 @@ import { observer } from 'mobx-react-lite';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
-import { deviceToolNote } from '../../shared/deviceToolNote';
-import { displayError } from '../../shared/i18nDaemon';
+import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { LinkButton } from '../../shared/LinkButton';
 import { useRootStore } from '../../stores';
 import { deviceToolOperationId } from '../../stores/DeviceToolsStore';
@@ -27,11 +26,14 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
     chatId,
     canContinue,
     missingProgram,
+    failureOf,
     transport,
 }: {
     chatId: string;
     canContinue: boolean;
     missingProgram?: string;
+    /** Names the failure the chat stands at, and nothing once it runs, was archived or is gone. */
+    failureOf: () => string | undefined;
     transport: Transport;
 }) {
     const root = useRootStore();
@@ -39,7 +41,9 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
     const daemonId = root.daemonIdForTransport(transport);
     const canInstall =
         transport.capabilities?.deviceTools === true &&
-        root.availableCreateMachines({ ownerOnly: true }).some(device => device.daemonId === daemonId);
+        root
+            .availableCreateMachines({ ownerOnly: true, preferredDaemonId: daemonId })
+            .some(device => device.daemonId === daemonId);
     const tool = tools.tools?.find(candidate => candidate.programs.includes(missingProgram ?? ''));
     const [pending, setPending] = useState<'retry' | 'continue' | 'install'>();
     const [installError, setInstallError] = useState('');
@@ -81,6 +85,7 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
     const install = async () => {
         if (!tool || busy.current) return;
         setInstallError('');
+        const failure = failureOf();
         let accepted = false;
         await operation.start('install', async () => {
             busy.current = true;
@@ -100,7 +105,7 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
             }
         });
         if (!accepted) return;
-        // This press alone follows its install to a retry, even when the user leaves the card meanwhile.
+        // This press alone follows its install to a retry, even when the user leaves the card meanwhile. A chat that has moved on since is left alone.
         let settled = false;
         let unregister: (() => void) | undefined;
         const stop = when(
@@ -112,7 +117,8 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
                 settled = true;
                 unregister?.();
                 const current = tools.tools?.find(candidate => candidate.id === tool.id);
-                if (current?.installed && current.maintenance?.state === 'done') void run('retry');
+                if (!current?.installed || current.maintenance?.state !== 'done') return;
+                if (failure !== undefined && failureOf() === failure) void run('retry');
             }
         );
         if (!settled) unregister = root.onDispose(stop);
@@ -126,7 +132,7 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
         <>
             {missingTool?.note && (
                 <Text className={styles.notice} variant="sm" color="secondary">
-                    {deviceToolNote(missingTool.note)}
+                    {i18nDaemon(missingTool.note, missingTool.noteMessage)}
                 </Text>
             )}
             {installing && tool && (

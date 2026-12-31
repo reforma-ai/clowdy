@@ -13,6 +13,7 @@ import {
     type ManagedToolId,
     parseToolVersion,
     SOURCE_CONTROL_PROGRAMS,
+    TOOL_NOTE_MESSAGES,
     type ToolCatalogEntry,
 } from './catalog';
 import { readIgnoredTools, writeIgnoredTool } from './ignored';
@@ -35,6 +36,7 @@ import type {
     DeviceTools,
     GitHubSetup,
     GitLabSetup,
+    MessageDescriptor,
     TerminalInfo,
 } from '@clowdy/protocol';
 import type { RunResult } from '../process/run';
@@ -54,7 +56,12 @@ interface ProbedManaged {
     version?: string;
     plan?: ToolInstallPlan;
     /** Explanation when an existing incomplete tool or version manager shim blocks offering an install. */
-    blockedNote?: string;
+    blocked?: Blocked;
+}
+
+interface Blocked {
+    note: string;
+    message: MessageDescriptor;
 }
 
 interface Job {
@@ -273,7 +280,8 @@ export class ToolsService {
 
         const managed: DeviceTool[] = MANAGED_TOOLS.map(entry => {
             const state = probed.get(entry.id) ?? { installed: false };
-            const note = state.blockedNote ?? state.plan?.note;
+            const note = state.blocked?.note ?? state.plan?.note;
+            const noteMessage = state.blocked?.message ?? (note ? TOOL_NOTE_MESSAGES[note] : undefined);
             const base: DeviceTool = {
                 id: entry.id,
                 name: entry.name,
@@ -288,6 +296,7 @@ export class ToolsService {
                 }),
                 installGuide: entry.installGuide,
                 ...(note && { note }),
+                ...(noteMessage && { noteMessage }),
             };
             return this.#decorate(base, entry.id);
         });
@@ -325,7 +334,7 @@ export class ToolsService {
         const cltInstalled = this.#platform === 'darwin' ? await this.#macosCltInstalled(searchPath) : true;
         const currentState = await this.#probeProgram(entry, searchPath, cltInstalled);
         if (currentState.installed) throw invalid(`${entry.name} is installed already`);
-        if (currentState.blockedNote) throw invalid(currentState.blockedNote);
+        if (currentState.blocked) throw invalid(currentState.blocked.note, undefined, currentState.blocked.message);
 
         const plan = this.#runnablePlan(tool, machine);
         if (!plan) throw invalid(`Clowdy has no installer for ${entry.name} on this machine`);
@@ -426,13 +435,13 @@ export class ToolsService {
         entry: ToolCatalogEntry,
         searchPath: string,
         cltInstalled: boolean
-    ): Promise<{ installed: boolean; version?: string; blockedNote?: string }> {
+    ): Promise<{ installed: boolean; version?: string; blocked?: Blocked }> {
         const primaryName = entry.programs[0]!;
         const candidates = findAllOnPath(primaryName, searchPath, this.#platform);
 
         let workingPath: string | undefined;
         let version: string | undefined;
-        let shimBlock: string | undefined;
+        let shimBlock: Blocked | undefined;
 
         for (const candidate of candidates) {
             if (this.#platform === 'darwin' && candidate === '/usr/bin/python3' && !cltInstalled) continue;
@@ -455,13 +464,19 @@ export class ToolsService {
                     this.#env()
                 );
                 if (manager) {
-                    shimBlock = `${entry.name} is managed by ${manager} (${candidate}). Install or select a version there instead.`;
+                    shimBlock = {
+                        note: `${entry.name} is managed by ${manager} (${candidate}). Install or select a version there instead.`,
+                        message: {
+                            key: 'daemon_tool_managed_by',
+                            values: { name: entry.name, manager, path: candidate },
+                        },
+                    };
                 }
             }
         }
 
         if (!workingPath) {
-            return shimBlock ? { installed: false, blockedNote: shimBlock } : { installed: false };
+            return shimBlock ? { installed: false, blocked: shimBlock } : { installed: false };
         }
 
         if (entry.requiredPrograms && entry.requiredPrograms.length > 1) {
@@ -471,7 +486,13 @@ export class ToolsService {
                 if (!reqPath) {
                     return {
                         installed: false,
-                        blockedNote: `${entry.name} is already installed at ${workingPath}, but ${req} is missing`,
+                        blocked: {
+                            note: `${entry.name} is already installed at ${workingPath}, but ${req} is missing`,
+                            message: {
+                                key: 'daemon_tool_incomplete',
+                                values: { name: entry.name, path: workingPath, program: req },
+                            },
+                        },
                     };
                 }
             }
@@ -501,14 +522,13 @@ export class ToolsService {
             const entries = await Promise.all(
                 MANAGED_TOOLS.map(async entry => {
                     const probed = await this.#probeProgram(entry, searchPath, cltInstalled);
-                    const plan =
-                        probed.installed || probed.blockedNote ? undefined : this.#runnablePlan(entry.id, machine);
+                    const plan = probed.installed || probed.blocked ? undefined : this.#runnablePlan(entry.id, machine);
                     return [
                         entry.id,
                         {
                             installed: probed.installed,
                             ...(probed.version && { version: probed.version }),
-                            ...(probed.blockedNote && { blockedNote: probed.blockedNote }),
+                            ...(probed.blocked && { blocked: probed.blocked }),
                             ...(plan && { plan }),
                         } satisfies ProbedManaged,
                     ] as const;
