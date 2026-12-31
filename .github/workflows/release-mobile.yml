@@ -174,6 +174,16 @@ jobs:
                   name: mobile-web
                   path: apps/mobile/dist
             - run: bun run --cwd apps/mobile cap:sync android
+            - name: Write Firebase config for Android push
+              if: ${{ vars.GOOGLE_SERVICES_JSON != '' }}
+              env:
+                  GOOGLE_SERVICES_JSON: ${{ vars.GOOGLE_SERVICES_JSON }}
+              run: |
+                  printf '%s' "$GOOGLE_SERVICES_JSON" | base64 --decode > apps/mobile/android/app/google-services.json
+                  if [[ ! -s apps/mobile/android/app/google-services.json ]] || ! grep -q '[^[:space:]]' apps/mobile/android/app/google-services.json; then
+                      echo '::error::GOOGLE_SERVICES_JSON decoded to an empty file'
+                      exit 1
+                  fi
             - name: Build the Android APK
               working-directory: apps/mobile/android
               run: >-

@@ -5,27 +5,20 @@ import { imageFilesIn, readImageFile } from '../../imageFiles';
 import type { ToolImageData } from '@clowdy/protocol';
 import type { EngineEvent } from '../types';
 
-/** The session an agent's images belong to: the environment of its process, where it works and its own id of the conversation. */
+/** The session an agent's images belong to: the environment of its process and its own id of the conversation. */
 export interface ImageSession {
     env: Record<string, string | undefined>;
-    cwd: string;
     sessionId: string;
 }
 
 /**
- * An agent whose image tool sends no image content over ACP v1: the call says it is done, and the image is a file on this machine. Either the agent names the file in a message of its own
- * (`report`), or it only puts it in a folder of the session (`folder`).
+ * An agent whose image tool sends no image content over ACP v1: the call says it is done, and the image is a file in a folder of the session.
  */
 export interface NativeImageAdapter {
     /** What a call was asked to make (empty while the agent has not said), or `undefined` when it is not a call of the image tool. */
     promptOf(name: string, input: unknown): string | undefined;
-    report?: {
-        method: string;
-        /** The call and the file a message names, with the folder that file has to be in. The path is not to be trusted; nothing for one outside the session's folders. */
-        read(params: unknown, session: ImageSession): { toolCallId: string; path?: string; root?: string } | undefined;
-    };
     /** The folder the images of the session appear in, directly. */
-    folder?(session: ImageSession): string | undefined;
+    folder(session: ImageSession): string | undefined;
     /** What the agent is told where native sub-agents are off, when it makes images with one. */
     subagentNote?: string;
 }
@@ -52,12 +45,11 @@ export class NativeImages {
 
     private constructor(
         private adapter: NativeImageAdapter,
-        private session: ImageSession,
         private folder: string | undefined
     ) {}
 
     static async open(adapter: NativeImageAdapter, session: ImageSession): Promise<NativeImages> {
-        const images = new NativeImages(adapter, session, adapter.folder?.(session));
+        const images = new NativeImages(adapter, adapter.folder(session));
 
         if (images.folder) for (const file of await imageFilesIn(images.folder)) images.taken.add(keyOf(file));
 
@@ -92,24 +84,6 @@ export class NativeImages {
         this.calls.set(event.toolCallId, { event: shown, settled: known?.settled || event.state === 'error' });
 
         return shown;
-    }
-
-    /** A message that names the image of a call (`NativeImageAdapter.report`). */
-    async report(params: unknown): Promise<EngineEvent[]> {
-        const named = this.adapter.report?.read(params, this.session);
-        const call = named && this.calls.get(named.toolCallId);
-
-        if (!call || call.settled) return [];
-
-        const image = named.path && named.root ? await readImageFile(named.path, named.root) : undefined;
-
-        return [
-            this.settle(
-                image
-                    ? { ...call.event, state: 'done', images: [image] }
-                    : { ...call.event, state: 'error', error: 'The image could not be read' }
-            ),
-        ];
     }
 
     /** Looks for new files in the folder of the session, for the calls that wait. `last` takes a file that was not seen before too: nothing writes it any more. */

@@ -136,6 +136,7 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
 
     return {
         chatCompletions: true,
+        failureReads: true,
         chats: parsedChats,
         runs: runs.map(run =>
             clean({

@@ -1,5 +1,5 @@
 import { isCompactScreen } from '@clowdy/lib/compactScreen';
-import { MAX_UI_ORDER_ITEMS } from '@clowdy/protocol';
+import { failureReadId, MAX_UI_ORDER_ITEMS } from '@clowdy/protocol';
 import {
     type IObservableValue,
     makeAutoObservable,
@@ -11,6 +11,7 @@ import {
 
 import { LOCAL_DAEMON_ID } from '../bridge/daemons';
 import { isDraftSending, pendingDraftSend } from '../features/chats/draftSending';
+import { fallbackNewChatWorkspace } from '../features/chats/newChatDefaults';
 import { panelMemory, type SidePanelMemoryMode } from '../features/sidePanel/panelMemoryPreference';
 import { hasAnnotationDraftContent, type NewChatDraftSync, NewChatDrafts } from './NewChatDrafts';
 import { type KeyValueStorage, readStored, removeStored, writeStored } from './storage';
@@ -441,6 +442,7 @@ type PanelPlace = Place & { daemonId?: string };
 export interface ProjectWindow {
     readonly windowFitsHalf: boolean;
     readonly compact: boolean;
+    readonly mobileInfoBesideChat: boolean;
     /** The tool on show on a phone, one for the window. It is not kept, so a phone starts on the chat and leaves the panels remembered for a wide window alone. */
     readonly compactPanel: SidePanelState;
     hasPanelTab: (tab: SidePanelTab) => boolean;
@@ -451,6 +453,7 @@ export interface ProjectWindow {
 const WIDE_WINDOW: ProjectWindow = {
     windowFitsHalf: true,
     compact: false,
+    mobileInfoBesideChat: false,
     compactPanel: { open: false, tab: 'info', expandedTabs: {} },
     hasPanelTab: () => true,
     setChatListOpen: () => {},
@@ -484,10 +487,12 @@ export class ProjectUi {
     browserPage: { url: string; title: string } | null = null;
     /**
      * Agents: where the new-chat page's chat works in that folder: `null` is Project checkout, the folder itself; `{ mode: 'new' }` a worktree the chat's first turn makes (from `base`,
-     * the folder's default branch when it has none), `{ mode: 'existing' }` one of the folder's worktrees. It is a choice about one folder, so it goes back to Project checkout when the
-     * folder changes. Not kept between sessions.
+     * the folder's default branch when it has none), `{ mode: 'existing' }` one of the folder's worktrees. It is a choice about one folder, so switching devices or folders resets it to
+     * `fallbackNewChatWorkspace()`. Not kept between sessions.
      */
     draftWorkspace: ChatWorkspaceChoice | null = null;
+    /** Whether the current `draftWorkspace` was picked automatically as a fallback, so non-git/commitless folders can degrade cleanly without weakening explicit user picks. */
+    draftWorkspaceAutomatic = false;
     /**
      * Agents: the daemon's row of the worktree `draftWorkspace` names, when it names an existing one (`workspace.open`): what makes the worktree the place of the new-chat page, so
      * its files, shells and `@` list are the worktree's before the chat exists, and the chat's first message finds the same row. Set by the page once the daemon has answered, and
@@ -876,7 +881,9 @@ export class ProjectUi {
         const openIdBefore = this.draft ? this.draftId : null;
         this.newChatDrafts.reconcileRemoteSnapshot(daemonId, daemonProjectId, remoteDrafts);
         if (openIdBefore && !this.newChatDrafts.get(openIdBefore)) {
-            this.settleOnDraft(this.draftFolderId, this.draftWorkspace, this.draftDaemonId);
+            this.settleOnDraft(this.draftFolderId, this.draftWorkspace, this.draftDaemonId, {
+                automaticWorkspace: this.draftWorkspaceAutomatic,
+            });
             return;
         }
         if (this.draft && this.draftId) this.#syncOpenDraftHeader(this.draftId);
@@ -886,7 +893,9 @@ export class ProjectUi {
     applyRemoteNewChatDraftDelete(draftId: string, daemonId?: string, daemonProjectId?: ProjectId): boolean {
         const deleted = this.newChatDrafts.applyRemoteDelete(draftId, daemonId, daemonProjectId);
         if (deleted && this.draft && this.draftId === draftId) {
-            this.settleOnDraft(this.draftFolderId, this.draftWorkspace, this.draftDaemonId);
+            this.settleOnDraft(this.draftFolderId, this.draftWorkspace, this.draftDaemonId, {
+                automaticWorkspace: this.draftWorkspaceAutomatic,
+            });
         }
         return deleted;
     }
@@ -900,6 +909,7 @@ export class ProjectUi {
         }
         if (JSON.stringify(this.draftWorkspace) !== JSON.stringify(saved.workspace)) {
             this.draftWorkspace = saved.workspace;
+            this.draftWorkspaceAutomatic = false;
             this.draftWorkspaceRow = null;
         }
         this.draftEngine = saved.engine ?? null;
@@ -1145,6 +1155,18 @@ export class ProjectUi {
                 });
             }
         }
+        // Read by the daemon alone, for pushes: a failed chat has no unread mark here.
+        const failure = run && failureReadId(run);
+        const targetKey = `failure:${chat.id}`;
+        if (failure && options?.sync !== false && this.#syncedGenerations.get(targetKey) !== failure) {
+            this.#syncedGenerations.set(targetKey, failure);
+            this.#onMarkChatRead?.({
+                uiProjectId: this.projectId,
+                projectId: chat.projectId,
+                targetKey,
+                generationId: failure,
+            });
+        }
     }
 
     hasUnreadCompletion(run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined): boolean {
@@ -1197,10 +1219,17 @@ export class ProjectUi {
         this.draftId = saved?.id ?? null;
         this.draft = draft && !!saved;
         if (saved && !saved.daemonId && draftDaemonId)
-            this.newChatDrafts.updatePlace(saved.id, saved.folderId, saved.workspace, draftDaemonId);
+            this.newChatDrafts.updatePlace(
+                saved.id,
+                saved.folderId,
+                saved.workspace,
+                draftDaemonId,
+                saved.automaticWorkspace
+            );
         this.draftDaemonId = saved ? (saved.daemonId ?? draftDaemonId ?? null) : (draftDaemonId ?? null);
         this.draftFolderId = saved ? saved.folderId : draftFolderId;
         this.draftWorkspace = saved ? saved.workspace : draftWorkspace;
+        this.draftWorkspaceAutomatic = Boolean(saved?.automaticWorkspace && saved.workspace?.mode === 'new');
         this.draftEngine = saved ? (saved.engine ?? null) : draftEngine;
         // The row was the answer for the choice that was on show; the page asks again for the one it is given.
         this.draftWorkspaceRow = null;
@@ -1228,6 +1257,7 @@ export class ProjectUi {
         this.draftDaemonId = null;
         this.draftFolderId = null;
         this.draftWorkspace = null;
+        this.draftWorkspaceAutomatic = false;
         this.draftWorkspaceRow = null;
         this.draftEngine = null;
         this.showChat();
@@ -1244,16 +1274,16 @@ export class ProjectUi {
         folderId: FolderId | null = null,
         workspace: ChatWorkspaceChoice | null = null,
         engine: string | null = null,
-        daemonId: string | null = this.#defaultDaemonId() ?? null
+        daemonId: string | null = this.#defaultDaemonId() ?? null,
+        options?: { automaticWorkspace?: boolean }
     ): void {
-        this.#setDraft(
-            this.newChatDrafts.createOrOpen(folderId, workspace, daemonId ?? undefined).id,
+        const draft = this.newChatDrafts.createOrOpen(
             folderId,
             workspace,
-            engine,
-            attach,
-            daemonId
+            daemonId ?? undefined,
+            options?.automaticWorkspace === true
         );
+        this.#setDraft(draft.id, folderId, workspace, engine, attach, daemonId, Boolean(draft.automaticWorkspace));
         this.showChat();
     }
 
@@ -1264,10 +1294,16 @@ export class ProjectUi {
     settleOnDraft(
         folderId: FolderId | null,
         workspace: ChatWorkspaceChoice | null,
-        daemonId: string | null = this.#defaultDaemonId() ?? null
+        daemonId: string | null = this.#defaultDaemonId() ?? null,
+        options?: { automaticWorkspace?: boolean }
     ): void {
-        const { id } = this.newChatDrafts.createOrOpen(folderId, workspace, daemonId ?? undefined);
-        this.#setDraft(id, folderId, workspace, null, [], daemonId);
+        const draft = this.newChatDrafts.createOrOpen(
+            folderId,
+            workspace,
+            daemonId ?? undefined,
+            options?.automaticWorkspace === true
+        );
+        this.#setDraft(draft.id, folderId, workspace, null, [], daemonId, Boolean(draft.automaticWorkspace));
     }
 
     /**
@@ -1296,7 +1332,15 @@ export class ProjectUi {
     openDraftId(id: string): void {
         const item = this.newChatDrafts.get(id);
         if (!item) return;
-        this.#setDraft(id, item.folderId, item.workspace, null, [], item.daemonId ?? null);
+        this.#setDraft(
+            id,
+            item.folderId,
+            item.workspace,
+            null,
+            [],
+            item.daemonId ?? null,
+            Boolean(item.automaticWorkspace)
+        );
         this.showChat();
     }
 
@@ -1306,7 +1350,8 @@ export class ProjectUi {
         workspace: ChatWorkspaceChoice | null,
         engine: string | null,
         attach: readonly File[],
-        daemonId: string | null = null
+        daemonId: string | null = null,
+        automaticWorkspace = false
     ): void {
         this.navigationVersion++;
         this.checkout = null;
@@ -1318,27 +1363,37 @@ export class ProjectUi {
         if (engine) this.newChatDrafts.updateEngine(id, engine);
         this.draftFolderId = folderId;
         this.draftWorkspace = workspace;
+        this.draftWorkspaceAutomatic = automaticWorkspace && workspace?.mode === 'new';
         this.draftWorkspaceRow = null;
         this.draftEngine = engine ?? this.newChatDrafts.get(id)?.engine ?? null;
 
         if (attach.length > 0) this.pendingByDraft.set(id, [...this.pendingFiles, ...attach]);
     }
 
-    /** Changes the daemon owning the current new-chat draft, resetting folder and workspace because paths differ across machines. */
-    setDraftDaemon(daemonId: string | null): void {
+    /** Marks an automatic `New worktree` choice confirmed once the repository supports it, so a later repo failure will not silently degrade to main. */
+    confirmAutomaticDraftWorkspace(): void {
+        this.draftWorkspaceAutomatic = false;
+        if (this.draftId) this.newChatDrafts.clearAutomaticWorkspace(this.draftId);
+    }
+
+    /** Changes the daemon owning the current new-chat draft, resetting folder and applying the default fallback workspace because paths differ across machines. */
+    setDraftDaemon(daemonId: string | null, workspace?: ChatWorkspaceChoice | null): void {
         if (daemonId === this.draftDaemonId || this.draftPlaceLocked() || this.draftHasAnnotations) return;
         if (!this.draft) {
             if (this.chatId !== null || this.runId !== null) return;
             this.draftDaemonId = daemonId;
             return;
         }
+        const nextWorkspace = workspace === undefined ? fallbackNewChatWorkspace() : workspace;
+        const automatic = workspace === undefined && nextWorkspace?.mode === 'new';
         this.sidePanelPlaceVersion++;
         this.#clearSidePanelPlace();
         this.draftFolderId = null;
-        this.draftWorkspace = null;
+        this.draftWorkspace = nextWorkspace;
+        this.draftWorkspaceAutomatic = automatic;
         this.draftWorkspaceRow = null;
         this.draftDaemonId = daemonId;
-        if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, null, null, daemonId);
+        if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, null, nextWorkspace, daemonId, automatic);
     }
 
     get draftHasAnnotations(): boolean {
@@ -1347,20 +1402,30 @@ export class ProjectUi {
 
     /**
      * Changes the folder the new-chat page is for, `null` for the main folder. Only with that page open: the folder is no part of any other place. Another folder is another
-     * repository, so what was chosen for the first (its base branch, its worktree) goes back to Project checkout.
+     * repository, so what was chosen for the first (its base branch, its worktree) resets to the default fallback workspace.
      */
-    setDraftFolder(folderId: FolderId | null): void {
+    setDraftFolder(folderId: FolderId | null, workspace?: ChatWorkspaceChoice | null): void {
         if (!this.draft || this.draftPlaceLocked()) return;
 
         if (folderId !== this.draftFolderId) {
+            const nextWorkspace = workspace === undefined ? fallbackNewChatWorkspace() : workspace;
+            const automatic = workspace === undefined && nextWorkspace?.mode === 'new';
             this.sidePanelPlaceVersion++;
             this.#clearSidePanelPlace();
-            this.draftWorkspace = null;
+            this.draftWorkspace = nextWorkspace;
+            this.draftWorkspaceAutomatic = automatic;
             this.draftWorkspaceRow = null;
         }
 
         this.draftFolderId = folderId;
-        if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, folderId, this.draftWorkspace);
+        if (this.draftId)
+            this.newChatDrafts.updatePlace(
+                this.draftId,
+                folderId,
+                this.draftWorkspace,
+                undefined,
+                this.draftWorkspaceAutomatic
+            );
     }
 
     /** Changes where the new chat works in its folder, `null` for the folder's own checkout. Only with the new-chat page open. */
@@ -1380,6 +1445,7 @@ export class ProjectUi {
         if (!same) this.draftWorkspaceRow = null;
 
         this.draftWorkspace = choice;
+        this.draftWorkspaceAutomatic = false;
         if (this.draftId) this.newChatDrafts.updatePlace(this.draftId, this.draftFolderId, choice);
     }
 
@@ -1457,6 +1523,7 @@ export class ProjectUi {
         this.draftDaemonId = null;
         this.draftFolderId = null;
         this.draftWorkspace = null;
+        this.draftWorkspaceAutomatic = false;
         this.draftWorkspaceRow = null;
         this.draftEngine = null;
         this.showChat();
@@ -1832,9 +1899,9 @@ export class ProjectUi {
         return TREE_TABS.includes(this.sidePanelTab);
     }
 
-    /** The panel is, or comes back, in the place of the chat: on a phone always, else when the project has it expanded or the tab is a full one. */
+    /** The panel is, or comes back, in the place of the chat. Info can sit beside the chat on a wide phone. */
     get sidePanelIsFull(): boolean {
-        if (this.#window.compact) return true;
+        if (this.#window.compact) return this.sidePanelTab !== 'info' || !this.#window.mobileInfoBesideChat;
 
         return this.sidePanelTab !== 'info' && (this.sidePanelExpanded || this.sidePanelTabIsFull);
     }
@@ -2099,8 +2166,9 @@ export class UiStore {
     readonly #globalPanel: SidePanelState;
     /** The window is wide enough for the side panel with a tree (Files, Docs, Changes) beside the chat, and for Info to stand there by itself (`isInfoPinned`), which the shell reads from the window's width. Wide enough until it says it is not. */
     windowFitsHalf = true;
-    /** The window is a phone's: the list of chats, the chat and the tools are three views, one on show at a time, and some tools are not there. It follows the screen (`shell/AppShell.tsx`). */
+    /** The mobile shell supplies navigation and limits which tools are available. It follows the screen (`shell/AppShell.tsx`). */
     compact = isCompactScreen();
+    mobileInfoBesideChat = false;
     readonly compactPanel: SidePanelState;
     /** On a phone: the list of chats is on show, over whatever of the project was. */
     chatListOpen = false;
@@ -2221,7 +2289,14 @@ export class UiStore {
 
     setCompact(compact: boolean): void {
         this.compact = compact;
-        if (!compact) this.chatListOpen = false;
+        if (!compact) {
+            this.mobileInfoBesideChat = false;
+            this.chatListOpen = false;
+        }
+    }
+
+    setMobileInfoBesideChat(fits: boolean): void {
+        this.mobileInfoBesideChat = fits;
     }
 
     setChatListOpen(open: boolean): void {

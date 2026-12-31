@@ -194,6 +194,21 @@ CREATE TABLE IF NOT EXISTS "usage_periods" (
 );
 `;
 
+const POSTGRES_PUSH_SCHEMA = `
+CREATE TABLE IF NOT EXISTS "push_registrations" (
+    "credentialId" TEXT COLLATE "C" PRIMARY KEY REFERENCES "credential_lifecycle"("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,
+    "platform" TEXT COLLATE "C" NOT NULL CHECK("platform" IN ('android','ios')),
+    "appId" TEXT COLLATE "C" NOT NULL,
+    "token" TEXT COLLATE "C" NOT NULL UNIQUE,
+    "locale" TEXT COLLATE "C" NOT NULL,
+    "scope" TEXT COLLATE "C" NOT NULL,
+    "replies" BIGINT NOT NULL,
+    "completionSound" BIGINT NOT NULL,
+    "attentionSound" BIGINT NOT NULL,
+    "updatedAt" BIGINT NOT NULL
+);
+`;
+
 const TASK_INDEX_SCHEMA = `
 CREATE INDEX IF NOT EXISTS "space_folders_space" ON "space_folders"("spaceId");
 CREATE INDEX IF NOT EXISTS "spaces_team" ON "spaces"("teamId");
@@ -966,11 +981,12 @@ export async function initializePostgres(sql: Pick<SQL, 'unsafe'>): Promise<void
     await sql.unsafe(POSTGRES_ORGANIZATION_ICON_SCHEMA);
     await sql.unsafe(POSTGRES_MCP_SCHEMA);
     await sql.unsafe(POSTGRES_USAGE_SCHEMA);
+    await sql.unsafe(POSTGRES_PUSH_SCHEMA);
     await installPostgresTriggers(sql);
     await sql.unsafe(
-        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47)))'
+        'CREATE TABLE "clowdy_postgres_schema" ("version" bigint PRIMARY KEY CHECK ("version" IN (29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41, 42, 43, 44, 45, 46, 47, 48)))'
     );
-    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (47)');
+    await sql.unsafe('INSERT INTO "clowdy_postgres_schema" VALUES (48)');
 }
 
 /** Initialize a dedicated empty database or verify/upgrade an existing backend schema. */
@@ -1190,7 +1206,14 @@ export async function migratePostgres(sql: SQL): Promise<void> {
                     UPDATE "clowdy_postgres_schema" SET "version"=47;`);
                 current = '47';
             }
-            if (current !== '47') throw new Error('Unsupported Clowdy PostgreSQL schema version');
+            if (current === '47') {
+                await tx.unsafe(POSTGRES_PUSH_SCHEMA);
+                await tx.unsafe(`ALTER TABLE "clowdy_postgres_schema" DROP CONSTRAINT IF EXISTS "clowdy_postgres_schema_version_check";
+                    ALTER TABLE "clowdy_postgres_schema" ADD CONSTRAINT "clowdy_postgres_schema_version_check" CHECK ("version" IN (29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48));
+                    UPDATE "clowdy_postgres_schema" SET "version"=48;`);
+                current = '48';
+            }
+            if (current !== '48') throw new Error('Unsupported Clowdy PostgreSQL schema version');
             const verifiedTables = await tx<
                 { tablename: string }[]
             >`SELECT tablename FROM pg_tables WHERE schemaname='public'`;

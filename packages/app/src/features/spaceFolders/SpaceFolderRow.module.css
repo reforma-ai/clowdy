@@ -1,0 +1,16 @@
+.notCloned {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xs);
+    min-width: 0;
+}
+
+.notClonedPath {
+    flex: 0 1 auto;
+    min-width: 0;
+}
+
+.notClonedTag {
+    flex-shrink: 0;
+    white-space: nowrap;
+}

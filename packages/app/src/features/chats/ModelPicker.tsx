@@ -113,7 +113,7 @@ function holdOf(choice: ModelChoice, providers: readonly PickerProvider[]): Held
     };
 }
 
-/** The key of a row: models of two providers may share an id (Claude Code's `default`, Cursor's `default`). */
+/** The key of a row: models of two providers may share an id (Codex's `gpt-5.5`, Copilot's `gpt-5.5`). */
 const rowKey = (engine: string, model: string) => `${engine}:${model}`;
 
 /** The rows a provider offers, once its list has been read. */
@@ -218,12 +218,17 @@ function Trigger({
 const OWN_LAYERS = '[role="listbox"]';
 
 /**
- * The popover keeps the trigger's rectangle for as long as it is open: the label changes width as a model is chosen, and an anchor that
- * moved would make it jump. A press (or focus) that lands in a list is the picker's own, not an outside press.
+ * The popover keeps the trigger's horizontal anchor while open so a new model's label changing width does not make it jump,
+ * while still following vertical movement (such as the virtual keyboard closing) and viewport width changes. A press (or focus)
+ * that lands in a list is the picker's own, not an outside press.
  */
 function FrozenPopover({ children }: { children: ReactNode }) {
     const isOpen = use(OverlayTriggerStateContext)!.isOpen;
-    const frozen = useRef<DOMRect | null>(null);
+    const frozen = useRef<{ left: number; width: number; right: number; viewportWidth: number } | null>(null);
+    const wasOpen = useRef(false);
+
+    if (isOpen && !wasOpen.current) frozen.current = null;
+    wasOpen.current = isOpen;
 
     useEffect(() => {
         if (!isOpen) frozen.current = null;
@@ -238,9 +243,26 @@ function FrozenPopover({ children }: { children: ReactNode }) {
             aria-label={m.desktop_conversation_model_and_reasoning_effort()}
             shouldCloseOnInteractOutside={target => !target.closest(OWN_LAYERS)}
             getTargetRect={target => {
-                frozen.current ??= target.getBoundingClientRect();
+                const live = target.getBoundingClientRect();
+                const viewportWidth = window.visualViewport?.width ?? window.innerWidth;
 
-                return frozen.current;
+                if (!frozen.current || frozen.current.viewportWidth !== viewportWidth) {
+                    frozen.current = { left: live.left, width: live.width, right: live.right, viewportWidth };
+                }
+
+                const { left, width, right } = frozen.current;
+                const rect = {
+                    x: left,
+                    y: live.top,
+                    left,
+                    right,
+                    width,
+                    top: live.top,
+                    bottom: live.bottom,
+                    height: live.height,
+                };
+
+                return { ...rect, toJSON: () => rect };
             }}
         >
             {children}

@@ -60,11 +60,10 @@ function isScopedWindow(agent: AgentInfo, window: AgentUsageWindow): boolean {
 }
 
 /**
- * Prefer the provider's classification. For older daemons, infer whether a window is spend: Cursor's `on-demand` (`apps/daemon/src/providers/cursor/account.ts`), the
- * spend against a limit the person set. It is a figure worth showing in the popover, but not the one a badge sums the plan up by.
+ * Whether a window is spend against a limit the person set, by the provider's classification. It is a figure worth showing in the popover, but not the one a badge sums the plan up by.
  */
 function isSpendWindow(window: AgentUsageWindow): boolean {
-    return window.kind ? window.kind === 'spend' : window.id === 'on-demand';
+    return window.kind === 'spend';
 }
 
 /**
@@ -140,7 +139,7 @@ function orderedPlanQuotas(agent: AgentInfo, windows: readonly AgentUsageWindow[
  * chosen by shortest window / earliest reset rather than assuming the provider listed it first.
  * Shown whatever its percent: a session at zero is still the limit that comes next, and a weekly one that happens to be fuller is not.
  * One model's limit says little about the plan, so a scoped window is left out, and so is spend (`isSpendWindow`) unless the plan has
- * no quota to show, as when Cursor reports no plan percent: spend is then all there is.
+ * no quota to show, as when a provider reports no plan percent: spend is then all there is.
  * Nothing when there is no measurement to show: nobody is signed in, the usage is unavailable, the read failed and kept
  * no windows, or it has no window of the plan. A failed read that kept windows shows those.
  */
@@ -278,8 +277,7 @@ const SIGN_IN_SITES: Readonly<Record<string, string>> = {
     claude: 'Claude',
     codex: 'OpenAI',
     copilot: 'GitHub',
-    cursor: 'Cursor',
-    grok: 'xAI',
+    grok: 'Grok',
     hermes: 'Nous Portal',
     kimi: 'Kimi',
 };

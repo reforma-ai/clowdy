@@ -9,12 +9,16 @@ export { writeClipboardText } from '@clowdy/lib/clipboard';
 export { openExternalUrl } from '@clowdy/lib/externalLink';
 export { triggerHaptic } from '@clowdy/lib/haptics';
 
+export { NotificationPreferences, notificationPreferences } from '../features/notifications/notificationPreferences';
+
 export interface MobileAppUpdate {
     version: string;
     install(): Promise<'installer' | 'permission'>;
 }
 
 export interface MobileAppUpdates {
+    /** The latest available version from a successful check. */
+    readonly availableVersion?: string;
     getVersion(): Promise<string | null>;
     check(): Promise<MobileAppUpdate | null>;
 }
@@ -37,6 +41,7 @@ export interface MobilePlatformHooks {
     triggerHaptic?: (style: HapticStyle) => void;
     /** Where the shell serves the page of `@clowdy/protocol/previewFrame`. */
     previewFramePath?: string;
+    getAppVersion?: () => Promise<string>;
     appUpdates?: MobileAppUpdates;
 }
 

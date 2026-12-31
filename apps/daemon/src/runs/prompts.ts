@@ -300,10 +300,10 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
                 policy.tests !== false ? 'after checks and enabled review pass' : 'after any enabled review passes';
             const protectedFallback =
                 policy.level === 'off'
-                    ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — keep the commit on your branch and note that the target branch is protected.'
+                    ? 'If that target branch refuses direct pushes on the remote (or is the repository’s protected base branch; a rule that only forbids deleting or force-pushing it does not count), do not merge into it locally — keep the commit on your branch and note that the target branch is protected.'
                     : policy.level === 'safe'
-                      ? 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch and open a pull request targeting it (do not merge the PR yourself), and link it with `chat_pr_link`.'
-                      : 'If that target branch is protected on the remote (or is the repository’s protected base branch), do not merge into it locally — instead push your branch, open a pull request targeting it, and link it with `chat_pr_link` (when it is ready and repository rules allow, merge it yourself and watch what the merge starts to the end).';
+                      ? 'If that target branch refuses direct pushes on the remote (or is the repository’s protected base branch; a rule that only forbids deleting or force-pushing it does not count), do not merge into it locally — instead push your branch and open a pull request targeting it (do not merge the PR yourself), and link it with `chat_pr_link`.'
+                      : 'If that target branch refuses direct pushes on the remote (or is the repository’s protected base branch; a rule that only forbids deleting or force-pushing it does not count), do not merge into it locally — instead push your branch, open a pull request targeting it, and link it with `chat_pr_link` (when it is ready and repository rules allow, merge it yourself and watch what the merge starts to the end).';
             return [
                 `Delivery policy — Merge into target branch: ${checkPhrase}, deliver to the main checkout’s active working branch. ${protectedFallback} Otherwise, merge your worktree branch into it locally (never alter uncommitted changes there, and stop if conflicts or dirty files prevent a clean merge) and do not open a pull request unless asked.`,
             ];

@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { openDatabase } from '../src/db/connection';
 import { writePullRequestHistory } from '../src/db/pullRequests';
 import { CommandError } from '../src/errors';
-import { ForgeBranchReads } from '../src/git/comparisonBranch';
+import { ForgeBranchReads, gitHubBranchOf } from '../src/git/comparisonBranch';
 import { parseRemote } from '../src/git/githubRemote';
 import { PullRequests } from '../src/git/pullRequest';
 import { Store } from '../src/store';
@@ -1894,6 +1894,54 @@ withStandIn('GET /v1/projects/:id/git/pull-request', () => {
         expect(await read()).toMatchObject({
             defaultBranch: 'main',
             comparisonBranch: { name: 'release/next', local: true, protection: 'unprotected' },
+        });
+    });
+
+    test('offers a merge into a branch whose rules only forbid deleting it, until a rule refuses the push', async () => {
+        const { path, main } = repoOn();
+        git(path, 'branch', 'next', main);
+        const { project } = h.ok('project.add', { folders: [path] });
+        const folderId = project.folders[0].id;
+        h.ok('project.updateFolder', { projectId: project.id, folderId, settings: { baseBranch: 'next' } });
+        const protection = async () => {
+            now += 31_000;
+            const read = async () =>
+                json<Extract<GitPullRequestInfo, { isRepository: true }>>(
+                    await h.fetch(
+                        `/v1/projects/${project.id}/git/pull-request?folderId=${folderId}&destination=next&destinationFresh=1`
+                    )
+                );
+            return (await read()).requestDestination?.protection;
+        };
+        const rules = (...types: string[]) =>
+            gh.route('GET', '/repos/acme/app/rules/branches/next', { body: types.map(type => ({ type })) });
+        const branch = (enabled: boolean) =>
+            gh.route('GET', '/repos/acme/app/branches/next', {
+                body: { name: 'next', protected: true, protection: { enabled }, commit: { sha: main } },
+            });
+        gh.reply('feature', { body: graphql([], 'main') });
+        branch(false);
+
+        // The rules cannot be read yet.
+        expect(await protection()).toBe('protected');
+        rules('deletion', 'non_fast_forward');
+        expect(await protection()).toBe('unprotected');
+        rules('deletion', 'pull_request');
+        expect(await protection()).toBe('protected');
+        rules('deletion');
+        branch(true);
+        expect(await protection()).toBe('protected');
+    });
+
+    test('does not keep the ETag of a branch that its rules decided', async () => {
+        const body = { name: 'next', protected: true, protection: { enabled: false } };
+        expect(await gitHubBranchOf('next', 200, body, async () => [{ type: 'deletion' }])).toEqual({
+            value: { protection: 'unprotected' },
+            byRules: true,
+        });
+        expect(await gitHubBranchOf('next', 200, { ...body, protected: false }, async () => [])).toEqual({
+            value: { protection: 'unprotected' },
+            byRules: false,
         });
     });
 

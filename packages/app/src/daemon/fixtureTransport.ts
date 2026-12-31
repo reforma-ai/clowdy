@@ -305,14 +305,14 @@ interface StoredFile {
 const FIXTURE_PROGRAMS: Record<string, string> = {
     claude: '/Users/dev/.local/bin/claude',
     codex: '/opt/homebrew/bin/codex',
-    cursor: '/Users/dev/.local/bin/cursor-agent',
+    grok: '/Users/dev/.local/bin/grok',
 };
 
 /** The sign-in link each fixture agent prints, and when the scripted sign-in prints it and ends. */
 const FIXTURE_SIGN_IN_LINKS: Record<string, string> = {
     claude: 'https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a&response_type=code',
     codex: 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73',
-    cursor: 'https://cursor.com/loginDeepControl?challenge=3f9c1e&mode=login',
+    grok: 'https://cursor.com/api/auth/login?surface=grok-build',
 };
 const SIGN_IN_LINK_MS = 400;
 const SIGN_IN_DONE_MS = 4000;
@@ -502,6 +502,7 @@ export class FixtureTransport implements Transport {
     #ciRuns: ChatCiRun[] = fixtureCiRuns(Date.now());
     /** The CI of the pull requests that a row has shown, by address. */
     readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
+    readonly #providerSignInScript: FixtureGitHubSetupOptions['signin'];
     readonly #chatCompletions: boolean;
     readonly #readSyncEnabled: boolean;
     readonly #readStates = new Map<ProjectId, ChatReadState>();
@@ -529,6 +530,7 @@ export class FixtureTransport implements Transport {
         uiOrders,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
+        this.#providerSignInScript = gitHub?.signin;
         this.#timeline = timeline;
         this.#chatCompletions = chatCompletions;
         this.#readSyncEnabled = readStates !== undefined;
@@ -647,6 +649,7 @@ export class FixtureTransport implements Transport {
             projects: this.#listed(),
             activity: {
                 ...(this.#chatCompletions && { chatCompletions: true }),
+                failureReads: true,
                 chats: activityChats.map(
                     ({
                         id,
@@ -1200,6 +1203,7 @@ export class FixtureTransport implements Transport {
     ): Promise<string> {
         return this.#gitClone.clone(request, onProgress, signal).then(path => {
             this.#folderSetups.delete(request.path);
+            this.#data.git[path] ??= { branch: 'main', remoteUrl: request.url };
             return path;
         });
     }
@@ -2304,18 +2308,26 @@ export class FixtureTransport implements Transport {
             blockedReason,
         });
 
+        if (chat.sideChat) return blocked('Side chats do not own a worktree', false);
         if (!workspace.managed) return blocked('Clowdy did not make this worktree', false);
 
         const below = new Set([chat.id, ...this.#threadsBelow(chat).map(thread => thread.id)]);
         const other = this.#data.chats.find(
-            each => each.workspace?.id === workspace.id && each.archivedAt === undefined && !below.has(each.id)
+            each =>
+                !each.sideChat &&
+                each.workspace?.id === workspace.id &&
+                each.archivedAt === undefined &&
+                !below.has(each.id)
         );
 
         if (other) return blocked(`The chat "${other.title}" works in this worktree too`, false);
         if (!workspace.ready) return blocked('The worktree is gone from the disk', false);
         if (!folder) return blocked('The folder of this worktree is gone', true);
         if (row?.locked !== undefined) return blocked('The worktree is locked', true);
-        if (row?.active) return blocked('A run is still working in this worktree', true);
+        const busyLinked = this.#data.chats.some(
+            each => each.workspace?.id === workspace.id && !below.has(each.id) && this.#isChatBusy(each)
+        );
+        if (row?.active || busyLinked) return blocked('A run is still working in this worktree', true);
         if (row?.blocked === 'other-space') return blocked('Another space or folder has chats in this worktree', true);
 
         const head = this.#data.git[folder.path];
@@ -2419,7 +2431,13 @@ export class FixtureTransport implements Transport {
         this.#opened.delete(workspace.id);
 
         for (const linked of this.#data.chats.filter(each => each.workspace?.id === workspace.id)) {
-            linked.workspace = { ...linked.workspace!, ready: false };
+            if (linked.sideChat) {
+                linked.folderId = linked.folderId ?? workspace.folderId;
+                delete linked.workspace;
+                delete linked.lastRun;
+            } else {
+                linked.workspace = { ...linked.workspace!, ready: false };
+            }
             this.#emit(linked.projectId, { type: 'chat.upserted', chat: linked });
         }
     }
@@ -2513,8 +2531,9 @@ export class FixtureTransport implements Transport {
                 'invalid',
                 'Finishing a missing worktree requires confirmed chats and leaves files and branch untouched'
             );
+        const mainLinkedHere = linkedHere.filter(chat => !chat.sideChat);
         if (command.forgetMissing && listed) return fail('conflict', 'Git lists this worktree again');
-        if (!listed && (!command.forgetMissing || !linkedHere.length))
+        if (!listed && (!command.forgetMissing || !mainLinkedHere.length))
             return fail('conflict', 'Git does not list it as a worktree of the folder');
         if (
             command.forgetMissing &&
@@ -2536,7 +2555,7 @@ export class FixtureTransport implements Transport {
             changes: 0,
             submodules: false,
             managed: false,
-            chats: linkedHere.map(chat => ({
+            chats: mainLinkedHere.map(chat => ({
                 id: chat.id,
                 title: chat.title,
                 archived: chat.archivedAt !== undefined,
@@ -2578,8 +2597,12 @@ export class FixtureTransport implements Transport {
 
         if (busy && !command.chatDisposition)
             return fail('conflict', `The chat "${busy.title}" works in this worktree`);
+        const sideChatsHere = linkedHere.filter(chat => chat.sideChat);
         if ((command.chatDisposition ? affected : linked).some(chat => this.#isChatBusy(chat))) {
             return fail('conflict', 'The agents of this chat or of its threads are still working. Stop them first.');
+        }
+        if (sideChatsHere.some(chat => this.#isChatBusy(chat))) {
+            return fail('conflict', 'A run is still working in this worktree');
         }
 
         if (worktree.active) return fail('conflict', 'A run is still working in this worktree');
@@ -2642,6 +2665,13 @@ export class FixtureTransport implements Transport {
             }
         } else if (command.chatDisposition === 'delete') {
             this.#deleteChats(affected);
+        }
+
+        for (const sideChat of sideChatsHere) {
+            sideChat.folderId = sideChat.folderId ?? folder.id;
+            delete sideChat.workspace;
+            delete sideChat.lastRun;
+            this.#emit(sideChat.projectId, { type: 'chat.upserted', chat: sideChat });
         }
 
         const edits = this.#worktreeEdits(folder.path);
@@ -4153,13 +4183,20 @@ export class FixtureTransport implements Transport {
                 step: 'waiting',
                 startedAt,
                 url: FIXTURE_SIGN_IN_LINKS[id] ?? 'https://example.com/sign-in',
-                // Claude Code's login waits for a code on a server; the scripted one still ends by itself.
-                ...(id === 'claude' && { pasteCode: { hint: 'the code the page shows' } }),
+                // Pasted-code logins need a submitted code, device logins show their one-time code.
+                ...(['claude', 'antigravity'].includes(id) && { pasteCode: { hint: 'the code the page shows' } }),
+                ...(['copilot', 'kimi', 'hermes'].includes(id) && { code: 'ABCD-1234' }),
             };
             this.#agentsChanged();
         });
         this.#later(SIGN_IN_DONE_MS, () => {
-            if (!running()) return;
+            if (!running() || this.#providerSignInScript === 'running') return;
+            if (this.#providerSignInScript === 'failed') {
+                agent.signInSession = { step: 'failed', startedAt, message: 'The sign-in page could not be reached' };
+                this.#agentsChanged();
+                return;
+            }
+            if (agent.signInSession?.pasteCode) return;
 
             agent.signInSession = { step: 'done', startedAt };
             agent.signIn = {
@@ -4178,14 +4215,22 @@ export class FixtureTransport implements Transport {
     }
 
     /** The fixture takes any code for a sign-in that asked for one, and ends it signed in a moment later; it keeps nothing of what was pasted. */
-    #submitSignInCode(id: string): Outcome {
+    #submitSignInCode(id: string, code: string): Outcome {
         const agent = this.#agent(id);
         const session = agent?.signInSession;
 
         if (!agent || !session?.pasteCode || (session.step !== 'waiting' && session.step !== 'starting'))
             return fail('invalid', `${agent?.name ?? id} is not waiting for a code`);
 
-        agent.signInSession = { ...session, pasteCode: { ...session.pasteCode, sent: true } };
+        if (code.trim().length < 8) {
+            agent.signInSession = {
+                ...session,
+                pasteCode: { ...session.pasteCode, sent: true, reply: 'The code is incomplete, paste the full code' },
+            };
+            this.#agentsChanged();
+            return ok({ id });
+        }
+        agent.signInSession = { ...session, pasteCode: { ...session.pasteCode, sent: true, reply: undefined } };
         this.#agentsChanged();
         this.#later(SIGN_IN_LINK_MS, () => {
             if (agent.signInSession?.startedAt !== session.startedAt || agent.signInSession.step !== 'waiting') return;
@@ -5550,7 +5595,7 @@ export class FixtureTransport implements Transport {
             case 'agent.cancelSignIn':
                 return this.#cancelSignIn(command.id);
             case 'agent.submitSignInCode':
-                return this.#submitSignInCode(command.id);
+                return this.#submitSignInCode(command.id, command.code);
             case 'agents.refresh': {
                 const now = Date.now();
 

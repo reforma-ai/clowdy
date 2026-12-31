@@ -67,7 +67,13 @@ import { homeFolder } from '../shared/homeFolder';
 import { displayError } from '../shared/i18nDaemon';
 import { ActivityStore } from './ActivityStore';
 import { BrowserSettingsStore } from './BrowserSettingsStore';
-import { DaemonSession, sortProjects } from './DaemonSession';
+import {
+    createSessionEventBatchEffects,
+    DaemonSession,
+    type SessionCatchUpResult,
+    type SessionEventBatchEffects,
+    sortProjects,
+} from './DaemonSession';
 import { devicePreferences } from './devicePreferences';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
@@ -139,6 +145,34 @@ import type { WebAuthBridge } from '../bridge/webAuth';
 import type { DaemonEntryStatus } from '../daemon/registry';
 import type { PlaceTransportTarget } from '../daemon/usePlaceTransport';
 import type { Backends } from '../features/backends/backendsStore';
+
+/** Drops earlier upserts superseded within the same catch-up batch so transient drafts and UI orders do not churn storage. */
+function compactMissedEvents(events: readonly ClowdyEvent[]): ClowdyEvent[] {
+    if (events.length <= 1) return [...events];
+    const lastComposerDraft = new Map<string, number>();
+    const lastNewChatDraft = new Map<string, number>();
+    const lastProjectOrder = new Map<string, number>();
+    const lastWorktreeNames = new Map<string, number>();
+
+    events.forEach((event, index) => {
+        const { data } = event;
+        if (data.type === 'composerDraft.upserted') lastComposerDraft.set(data.draft.key, index);
+        else if (data.type === 'composerDraft.deleted') lastComposerDraft.set(data.key, index);
+        else if (data.type === 'newChatDraft.upserted') lastNewChatDraft.set(data.draft.id, index);
+        else if (data.type === 'newChatDraft.deleted') lastNewChatDraft.set(data.draftId, index);
+        else if (data.type === 'projectOrder.upserted') lastProjectOrder.set(event.projectId, index);
+        else if (data.type === 'worktreeNames.upserted') lastWorktreeNames.set(event.projectId, index);
+    });
+
+    return events.filter((event, index) => {
+        const { data } = event;
+        if (data.type === 'composerDraft.upserted') return lastComposerDraft.get(data.draft.key) === index;
+        if (data.type === 'newChatDraft.upserted') return lastNewChatDraft.get(data.draft.id) === index;
+        if (data.type === 'projectOrder.upserted') return lastProjectOrder.get(event.projectId) === index;
+        if (data.type === 'worktreeNames.upserted') return lastWorktreeNames.get(event.projectId) === index;
+        return true;
+    });
+}
 
 export const UNRESOLVED_DAEMON_ID = '__unresolved__';
 
@@ -879,8 +913,8 @@ export class RootStore {
 
     /**
      * The device, folder, and worktree choice the user last created a chat with in the Space.
-     * Drops a missing folder or deleted worktree back to folder checkout, and falls back to the
-     * active device when the remembered device is offline or removed while keeping `new` vs checkout.
+     * Falls back to a new worktree when the remembered device is offline/removed, the folder is gone,
+     * or the remembered worktree was deleted in a repository (and to folder checkout when not a repository).
      */
     lastSpaceChatPlace(projectId: ProjectId):
         | {
@@ -905,7 +939,7 @@ export class RootStore {
                 binding: undefined,
                 daemonId: undefined,
                 folderId: null,
-                workspace: entry.workspace.mode === 'new' ? { mode: 'new' } : null,
+                workspace: { mode: 'new' },
             };
         }
 
@@ -915,7 +949,7 @@ export class RootStore {
                 binding,
                 daemonId: binding.daemonId,
                 folderId: null,
-                workspace: entry.workspace.mode === 'new' ? { mode: 'new' } : null,
+                workspace: entry.workspace.mode === 'main' ? null : { mode: 'new' },
             };
         }
 
@@ -926,7 +960,7 @@ export class RootStore {
                 binding,
                 daemonId: binding.daemonId,
                 folderId: null,
-                workspace: entry.workspace.mode === 'new' ? { mode: 'new' } : null,
+                workspace: { mode: 'new' },
             };
         }
 
@@ -948,17 +982,23 @@ export class RootStore {
                 binding,
                 daemonId: binding.daemonId,
                 folderId: draftFolderId,
-                workspace: exists ? { mode: 'existing', path } : null,
+                workspace: exists
+                    ? { mode: 'existing', path }
+                    : repo.git.isRepository && repo.git.defaultBranch !== undefined
+                      ? { mode: 'new' }
+                      : null,
             };
         }
         const projectFolders = cache.projects.entry(binding.project.id).value.folders;
         if (projectFolders !== undefined) {
             const group = projectFolders.find(item => item.folderId === resolvedFolderId);
-            if (
-                group &&
-                (!group.isRepository || !group.worktrees.some(wt => !wt.main && !wt.missing && samePath(wt.path, path)))
-            ) {
-                return { binding, daemonId: binding.daemonId, folderId: draftFolderId, workspace: null };
+            if (group) {
+                if (!group.isRepository) {
+                    return { binding, daemonId: binding.daemonId, folderId: draftFolderId, workspace: null };
+                }
+                if (!group.worktrees.some(wt => !wt.main && !wt.missing && samePath(wt.path, path))) {
+                    return { binding, daemonId: binding.daemonId, folderId: draftFolderId, workspace: { mode: 'new' } };
+                }
             }
         }
         return {
@@ -3069,6 +3109,10 @@ export class RootStore {
             ...(chatId && { chatId }),
         });
         if (!this.activity.readSyncSupportedForDaemon(daemonId)) return;
+        if (payload.targetKey.startsWith('failure:')) {
+            void this.#pushFailureRead(daemonId, daemonProjectId, payload);
+            return;
+        }
         const ui = this.projectUi(daemonProjectId);
         ui.notePendingReadPush(payload.targetKey, payload.generationId);
         void this.#syncChatReadUpdate(
@@ -3077,6 +3121,22 @@ export class RootStore {
             { seen: { [payload.targetKey]: payload.generationId } },
             { pendingSeen: { [payload.targetKey]: payload.generationId } }
         );
+    }
+
+    /** Sent by itself: a daemon, or an older server before it, that refuses the key must not refuse other reads with it. */
+    async #pushFailureRead(
+        daemonId: string,
+        daemonProjectId: ProjectId,
+        { targetKey, generationId }: MarkChatReadPayload
+    ): Promise<void> {
+        const transport = this.daemons.transportOf(daemonId);
+        if (!transport.updateChatReadState || !this.activity.failureReadsForDaemon(daemonId)) return;
+        try {
+            await transport.updateChatReadState(daemonProjectId, { seen: { [targetKey]: generationId } });
+        } catch {
+            // Sent again when the chat is looked at again.
+            if (!this.disposed) this.projectUi(daemonProjectId).clearPendingReadPush(targetKey, generationId, false);
+        }
     }
 
     #flushPendingReadUpdates(
@@ -5101,8 +5161,8 @@ export class RootStore {
         session.follow(
             cursor,
             event => {
-                // An event is an answer too, and the state it changes has to be there for it.
-                if (peer) this.#showResumedPeer(peer);
+                // An event is an answer too, and the state it changes has to be there for it, except while replaying a catch-up batch.
+                if (peer && !session.catchingUp) this.#showResumedPeer(peer);
                 this.#handleSessionEvent(session, event);
             },
             status => this.#handleSessionFeedStatus(session, status)
@@ -5118,99 +5178,153 @@ export class RootStore {
             this.#activityEvent?.(event, this, session.daemonId, ...(began ? [began] : []));
     }
 
-    /** What the device did while it could not be followed: its snapshot says what still holds, and what came after it is news as ever. */
-    #catchUpActivity(session: DaemonSession, snapshot: RootSnapshot, later: readonly ClowdyEvent[]): void {
-        for (const { event, began } of this.activity.missed(snapshot.activity, snapshot.cursor, session.daemonId))
-            this.#announceActivity(session, event, began);
-        this.activity.applySnapshot(snapshot.activity, snapshot.projects, snapshot.cursor, session.daemonId);
-        for (const event of later) {
-            this.#announceActivity(session, event);
-            this.activity.applyEvent(event, session.daemonId);
+    /** Applies a completed catch-up atomically in one action so the sidebar, activity, and UI never replay stale intermediate states. */
+    #catchUpSession(session: DaemonSession, { snapshot, missed, later, caughtUpCursor }: SessionCatchUpResult): void {
+        const peer = this.enrolled.get(session.daemonId);
+        const resumedNow = Boolean(peer?.resuming);
+        if (peer && resumedNow) this.#showResumedPeer(peer);
+        if (snapshot) {
+            for (const { event, began } of this.activity.missed(snapshot.activity, snapshot.cursor, session.daemonId))
+                this.#announceActivity(session, event, began);
+            this.activity.applySnapshot(snapshot.activity, snapshot.projects, snapshot.cursor, session.daemonId);
+            for (const event of later) {
+                this.#announceActivity(session, event);
+                this.activity.applyEvent(event, session.daemonId);
+            }
         }
+        const batchEffects = createSessionEventBatchEffects();
+        const compacted = compactMissedEvents(missed);
+        for (const event of compacted) {
+            if (!snapshot) {
+                this.#announceActivity(session, event);
+                if (event.data.type === 'project.deleted') this.#dropSessionProject(session, event.projectId);
+                this.activity.applyEvent(event, session.daemonId);
+                this.#applySessionEvent(session, event, batchEffects, true);
+            } else {
+                this.#applySessionEvent(session, event, batchEffects, false);
+            }
+        }
+        const lastMissedCursor = missed.at(-1)?.cursor ?? 0;
+        session.cursor = Math.max(session.cursor, lastMissedCursor, caughtUpCursor);
+        const isActive = () => !this.disposed && (!peer || this.enrolled.get(peer.daemonId) === peer);
+        session.flushBatchEffects(batchEffects, isActive);
+        if (batchEffects.skillsChanged) this.skillsRevision++;
+        if (batchEffects.mcpChanged) this.mcpRevision++;
+        if (batchEffects.sharedRefresh) this.scheduleSharedRefresh();
+        if (batchEffects.legacyLinkReload) {
+            queueMicrotask(() => {
+                if (!this.disposed) void this.#reloadSession(session);
+            });
+        }
+        if (resumedNow) this.#settleSelection();
+        if (!snapshot && !resumedNow) this.activity.flushPendingReadState(session.daemonId);
     }
 
     #handleSessionEvent(session: DaemonSession, event: ClowdyEvent): void {
+        if (session.keepMissed(event)) return;
+        runInAction(() => {
+            this.#announceActivity(session, event);
+            if (event.data.type === 'project.deleted') this.#dropSessionProject(session, event.projectId);
+            this.activity.applyEvent(event, session.daemonId);
+            this.#applySessionEvent(session, event, undefined, true);
+        });
+    }
+
+    #applySessionEvent(
+        session: DaemonSession,
+        event: ClowdyEvent,
+        batchEffects?: SessionEventBatchEffects,
+        projectDeletedHandled = false
+    ): void {
         const { data } = event;
         const peer = session === this.primarySession ? undefined : (session as EnrolledDaemonSession);
-        runInAction(() => {
-            const isMissed = session.keepMissed(event);
-            if (!isMissed) this.#announceActivity(session, event);
-            if (data.type === 'project.deleted') this.#dropSessionProject(session, event.projectId);
-            if (!isMissed) this.activity.applyEvent(event, session.daemonId);
-            const isNewProject = !session.projects.some(project => project.id === event.projectId);
-            if (data.type === 'project.upserted') {
-                session.projects = sortProjects([
-                    ...session.projects.filter(project => project.id !== data.project.id),
-                    data.project,
-                ]);
-                if (!peer && isNewProject && !this.selectedProjectId) this.selectProject(data.project.id);
-            } else if (data.type === 'stream.truncated') {
-                for (const runId of data.removedRunIds) {
-                    this.#runDaemons.delete(runId, session.daemonId);
-                }
-            } else if (data.type === 'chat.deleted') {
-                this.#chatDaemons.delete(data.chatId, session.daemonId);
-                for (const runId of data.runIds) this.#runDaemons.delete(runId, session.daemonId);
-                if (this.#chatDaemons.of(data.chatId).length === 0) composerDraftSync.forgetChat(data.chatId);
-            } else if (data.type === 'composerDraft.upserted') {
-                this.#draftSyncProjects.add(`${session.daemonId}\0${event.projectId}`);
-                composerDraftSync.applyRemoteDraft(data.draft, session.daemonId);
-            } else if (data.type === 'composerDraft.deleted') {
-                composerDraftSync.applyRemoteDelete(data.key, session.daemonId, event.projectId);
-            } else if (data.type === 'newChatDraft.upserted') {
-                const stampedDaemonId = session.daemonId;
-                this.#draftSyncProjects.add(`${session.daemonId}\0${event.projectId}`);
-                this.projectUi(event.projectId).applyRemoteNewChatDraft(data.draft, stampedDaemonId, session.daemonId);
-            } else if (data.type === 'newChatDraft.deleted') {
-                this.projectUi(event.projectId).applyRemoteNewChatDraftDelete(
-                    data.draftId,
-                    session.daemonId,
-                    event.projectId
-                );
-            } else if (data.type === 'projectOrder.upserted') {
-                this.#applyRemoteProjectUiOrder(session.daemonId, event.projectId, data.uiOrder);
-            } else if (data.type === 'worktreeNames.upserted') {
-                this.#syncWorktreeNames(session.daemonId, event.projectId, data.worktreeNames);
-            } else if (data.type === 'chat.upserted') {
-                this.#chatDaemons.add(data.chat.id, session.daemonId);
-                if (data.chat.workspace?.id) this.#workspaceDaemons.add(data.chat.workspace.id, session.daemonId);
-            } else if (data.type === 'run.upserted') {
-                this.#runDaemons.add(data.run.id, session.daemonId);
-            } else if (data.type === 'notice') {
-                if (event.cursor > session.cursor) {
-                    this.#notify?.({
-                        level: data.level,
-                        text: peer ? `${this.daemonLabel(session.daemonId)}: ${data.text}` : data.text,
-                    });
-                }
-            } else if (data.type === 'skills.changed') {
-                this.skillsRevision++;
-            } else if (data.type === 'mcp.changed') {
-                this.mcpRevision++;
-            } else if (data.type === 'backend.taskUpdate' && peer && event.cursor > peer.cursor) {
-                // The board of the Space can be open separately from the project on the enrolled device.
-                for (const state of this.#allProjectStates()) {
-                    const source = state.source;
-                    if (source?.connection?.id === peer.connectionId) source.applyAgentTaskUpdate(data);
-                }
+        if (!projectDeletedHandled && data.type === 'project.deleted') {
+            this.#dropSessionProject(session, event.projectId);
+        }
+        const isNewProject = !session.projects.some(project => project.id === event.projectId);
+        if (data.type === 'project.upserted') {
+            session.projects = sortProjects([
+                ...session.projects.filter(project => project.id !== data.project.id),
+                data.project,
+            ]);
+            if (!peer && isNewProject && !this.selectedProjectId) this.selectProject(data.project.id);
+        } else if (data.type === 'stream.truncated') {
+            for (const runId of data.removedRunIds) {
+                this.#runDaemons.delete(runId, session.daemonId);
             }
-            session.applyEvent(event, () => !this.disposed && (!peer || this.enrolled.get(peer.daemonId) === peer));
-            if (data.type === 'project.spaceLink.changed') {
-                const state = session.states.get(event.projectId);
-                if (state) this.#syncSessionSource(session, state);
-                this.scheduleSharedRefresh();
-            } else if (
-                data.type === 'project.upserted' &&
-                isNewProject &&
-                !session.spaceLinkEvents &&
-                !session.spaceLinks.some(link => link.projectId === event.projectId)
-            ) {
-                // Older devices cannot announce links: ask the full snapshot, coalesced with any other reload.
+        } else if (data.type === 'chat.deleted') {
+            this.#chatDaemons.delete(data.chatId, session.daemonId);
+            for (const runId of data.runIds) this.#runDaemons.delete(runId, session.daemonId);
+            if (this.#chatDaemons.of(data.chatId).length === 0) composerDraftSync.forgetChat(data.chatId);
+        } else if (data.type === 'composerDraft.upserted') {
+            this.#draftSyncProjects.add(`${session.daemonId}\0${event.projectId}`);
+            composerDraftSync.applyRemoteDraft(data.draft, session.daemonId);
+        } else if (data.type === 'composerDraft.deleted') {
+            composerDraftSync.applyRemoteDelete(data.key, session.daemonId, event.projectId);
+        } else if (data.type === 'newChatDraft.upserted') {
+            const stampedDaemonId = session.daemonId;
+            this.#draftSyncProjects.add(`${session.daemonId}\0${event.projectId}`);
+            this.projectUi(event.projectId).applyRemoteNewChatDraft(data.draft, stampedDaemonId, session.daemonId);
+        } else if (data.type === 'newChatDraft.deleted') {
+            this.projectUi(event.projectId).applyRemoteNewChatDraftDelete(
+                data.draftId,
+                session.daemonId,
+                event.projectId
+            );
+        } else if (data.type === 'projectOrder.upserted') {
+            this.#applyRemoteProjectUiOrder(session.daemonId, event.projectId, data.uiOrder);
+        } else if (data.type === 'worktreeNames.upserted') {
+            this.#syncWorktreeNames(session.daemonId, event.projectId, data.worktreeNames);
+        } else if (data.type === 'chat.upserted') {
+            this.#chatDaemons.add(data.chat.id, session.daemonId);
+            if (data.chat.workspace?.id) this.#workspaceDaemons.add(data.chat.workspace.id, session.daemonId);
+        } else if (data.type === 'run.upserted') {
+            this.#runDaemons.add(data.run.id, session.daemonId);
+        } else if (data.type === 'notice') {
+            if (event.cursor > session.cursor) {
+                this.#notify?.({
+                    level: data.level,
+                    text: peer ? `${this.daemonLabel(session.daemonId)}: ${data.text}` : data.text,
+                });
+            }
+        } else if (data.type === 'skills.changed') {
+            if (batchEffects) batchEffects.skillsChanged = true;
+            else this.skillsRevision++;
+        } else if (data.type === 'mcp.changed') {
+            if (batchEffects) batchEffects.mcpChanged = true;
+            else this.mcpRevision++;
+        } else if (data.type === 'backend.taskUpdate' && peer && event.cursor > peer.cursor) {
+            // The board of the Space can be open separately from the project on the enrolled device.
+            for (const state of this.#allProjectStates()) {
+                const source = state.source;
+                if (source?.connection?.id === peer.connectionId) source.applyAgentTaskUpdate(data);
+            }
+        }
+        session.applyEvent(
+            event,
+            () => !this.disposed && (!peer || this.enrolled.get(peer.daemonId) === peer),
+            batchEffects
+        );
+        if (data.type === 'project.spaceLink.changed') {
+            const state = session.states.get(event.projectId);
+            if (state) this.#syncSessionSource(session, state);
+            if (batchEffects) batchEffects.sharedRefresh = true;
+            else this.scheduleSharedRefresh();
+        } else if (
+            data.type === 'project.upserted' &&
+            isNewProject &&
+            !session.spaceLinkEvents &&
+            !session.spaceLinks.some(link => link.projectId === event.projectId)
+        ) {
+            // Older devices cannot announce links: ask the full snapshot, coalesced with any other reload.
+            if (batchEffects) {
+                batchEffects.legacyLinkReload = true;
+            } else {
                 queueMicrotask(() => {
                     if (!this.disposed) void this.#reloadSession(session);
                 });
             }
-        });
+        }
     }
 
     #reloadSession(session: DaemonSession, supersede = false): Promise<RootSnapshot | undefined> {
@@ -5649,10 +5763,12 @@ export class RootStore {
                     if (primary) {
                         void branchPrefix.flush();
                         if (this.memory.supported) void this.memory.deliver();
-                    } else this.#showResumedPeer(session as EnrolledDaemonSession);
-                    this.activity.flushPendingReadState(session.daemonId);
+                    } else if (!session.catchingUp) {
+                        this.#showResumedPeer(session as EnrolledDaemonSession);
+                    }
+                    if (!session.catchingUp) this.activity.flushPendingReadState(session.daemonId);
                 },
-                caughtUp: (snapshot, later) => this.#catchUpActivity(session, snapshot, later),
+                caughtUp: result => this.#catchUpSession(session, result),
                 resync: () => {
                     void this.#reloadSession(session).finally(() => this.#finishResume(session.daemonId));
                 },

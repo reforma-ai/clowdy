@@ -48,10 +48,9 @@ function entries(scope: object) {
 function progress(watch: Watch, agent: Pick<Subject, 'name'>) {
     if (!watch.visible && !watch.progress) {
         watch.progress = toast.progress({
-            title: agent.name,
+            title: watch.action === 'install' ? `Installing ${agent.name}` : `Updating ${agent.name}`,
             icon: watch.action === 'install' ? Download : Refresh,
             initialValue: null,
-            format: () => (watch.action === 'install' ? 'Installing…' : 'Updating…'),
         });
     } else if (watch.visible && watch.progress) {
         watch.progress.close();

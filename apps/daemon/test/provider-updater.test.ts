@@ -15,7 +15,6 @@ import { join } from 'node:path';
 import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
 import { PROVIDERS } from '../src/providers/builtin';
-import { readCursorAbout } from '../src/providers/cursor/update';
 import { Maintenance } from '../src/providers/maintenance';
 import { ReleaseChecks } from '../src/providers/releases';
 import { ProvidersService } from '../src/providers/service';
@@ -361,11 +360,9 @@ describe('what the updater printed', () => {
 });
 
 describe('the CLI`s own check', () => {
-    // What `grok update --check --json` and `cursor-agent about --format json` printed on 2026-12-02, with the account left out.
+    // What `grok update --check --json` printed on 2026-12-02, with the account left out.
     const grok =
         '{"currentVersion":"1.0.98","latestVersion":"1.0.99","updateAvailable":true,"installer":"npm","channel":"stable","autoUpdate":null,"error":null}';
-    const cursor =
-        '{"cliVersion":"2026.12.02-5c6ebdc","latestStatus":"update_available","latestVersion":"2026.12.02-8b70b6c","model":"x"}';
 
     test('reads the answer of a CLI that prints JSON, and nothing it does not understand', () => {
         expect(readCheckJson(grok)).toEqual({ latestVersion: '1.0.99', updateAvailable: true });
@@ -377,33 +374,16 @@ describe('the CLI`s own check', () => {
         expect(readCheckJson('{"latestVersion":"1.0.99"}')).toBeUndefined();
         expect(readCheckJson('not json')).toBeUndefined();
         expect(readCheckJson('[]')).toBeUndefined();
-        expect(readCursorAbout(cursor)).toEqual({ latestVersion: '2026.12.02-8b70b6c', updateAvailable: true });
-        expect(readCursorAbout(cursor.replace('update_available', 'up_to_date').replace('8b70b6c', '5c6ebdc'))).toEqual(
-            { latestVersion: '2026.12.02-5c6ebdc', updateAvailable: false }
-        );
-        // A status it has not seen with a version that differs is not an answer.
-        expect(readCursorAbout(cursor.replace('update_available', 'brand_new'))).toBeUndefined();
-        expect(readCursorAbout('{"cliVersion":"1"}')).toBeUndefined();
     });
 
-    /** A fake `cursor-agent`: `about` says what the files say, `update` moves the installed version to the newest. */
-    function fakeCursor(bin: string) {
-        writeFileSync(join(bin, 'cursor-agent.version'), '2026.12.02-5c6ebdc');
-        writeFileSync(join(bin, 'cursor-agent.latest'), '2026.12.02-8b70b6c');
+    /** A fake `copilot` with a check of its own: it installed 1.0.0 and offers 1.0.1. */
+    function fakeChecking(bin: string) {
         writeFileSync(
-            join(bin, 'cursor-agent'),
+            join(bin, 'copilot'),
             `#!/bin/sh
-dir="${bin}"
-installed="$(cat "$dir/cursor-agent.version")"
-latest="$(cat "$dir/cursor-agent.latest")"
 case "$1" in
-  --version) echo "$installed" ;;
-  about)
-    [ "$2" = "--format" ] && [ "$3" = "json" ] || exit 2
-    if [ "$installed" = "$latest" ]; then status=up_to_date; else status=update_available; fi
-    echo "{\\"cliVersion\\":\\"$installed\\",\\"latestStatus\\":\\"$status\\",\\"latestVersion\\":\\"$latest\\"}"
-    ;;
-  update) echo "$latest" > "$dir/cursor-agent.version"; echo "Updated" ;;
+  --version) echo 1.0.0 ;;
+  check) echo '{"latestVersion":"1.0.1","updateAvailable":true}' ;;
   *) exit 2 ;;
 esac
 `,
@@ -411,49 +391,10 @@ esac
         );
     }
 
-    test('Cursor is offered its update by its own check, runs it, and is current afterwards', async () => {
-        const s = setup('cursor', {
-            // No account or usage reads: they would ask the network.
-            provider: original => ({ ...original, read: undefined, login: undefined }),
-        });
-        fakeCursor(s.bin);
-        const service = new ProvidersService({
-            registry: s.registry,
-            providers: [s.provider],
-            announce: () => undefined,
-            dataDir: join(s.dir, 'data'),
-            fetch: (async () => {
-                throw new Error('offline');
-            }) as unknown as typeof fetch,
-        });
-        const view = async () => service.decorate(await s.registry.list())[0]!;
-        const until = async (done: (info: Awaited<ReturnType<typeof view>>) => boolean) => {
-            for (let attempt = 0; attempt < 300; attempt++) {
-                const info = await view();
-                if (done(info)) return info;
-                await new Promise(resolve => setTimeout(resolve, 10));
-            }
-            throw new Error('The card did not reach the state');
-        };
-
-        const offered = await until(info => info.release?.state === 'available');
-        expect(offered).toMatchObject({
-            canUpdate: true,
-            updateCommand: 'cursor-agent update',
-            version: '2026.12.02-5c6ebdc',
-            release: { state: 'available', latestVersion: '2026.12.02-8b70b6c' },
-        });
-        service.maintain('cursor', 'update');
-        const done = await until(info => info.maintenance?.state === 'done');
-        expect(done).toMatchObject({
-            version: '2026.12.02-8b70b6c',
-            maintenance: { message: 'Updated from 2026.12.02-5c6ebdc to 2026.12.02-8b70b6c' },
-        });
-        expect((await until(info => info.release?.state === 'current')).release).toEqual({
-            state: 'current',
-            latestVersion: '2026.12.02-8b70b6c',
-        });
-        service.stop();
+    const checking = (args: string[]) => (original: Provider) => ({
+        ...original,
+        latestRelease: undefined,
+        updater: { args: ['update'], check: { args, read: readCheckJson } },
     });
 
     test('Grok`s own check and updater, as grok.ts is meant to declare them, offer and run the update', async () => {
@@ -518,13 +459,13 @@ esac
     });
 
     test('a check that fails or is not understood leaves the release unknown, and an override path is not asked', async () => {
-        const s = setup('cursor');
-        fakeCursor(s.bin);
+        const s = setup('copilot', { provider: checking(['check']) });
+        fakeChecking(s.bin);
         const probe = async (id: string) => {
             const target = await s.registry.probeTarget(id);
             return target && { ...target, cwd: s.dir };
         };
-        const info = { ...(await s.registry.list())[0]!, canUpdate: true, updateCommand: 'cursor-agent update' };
+        const info = { ...(await s.registry.list())[0]!, canUpdate: true, updateCommand: 'copilot update' };
         const checks = (provider: Provider, fetcher?: typeof fetch) => {
             let wake: () => void = () => {};
             const changed = new Promise<void>(resolve => {
@@ -532,14 +473,11 @@ esac
             });
             return {
                 changed,
-                service: new ReleaseChecks(new Map([['cursor', provider]]), () => wake(), fetcher, Date.now, probe),
+                service: new ReleaseChecks(new Map([['copilot', provider]]), () => wake(), fetcher, Date.now, probe),
             };
         };
 
-        const broken = checks({
-            ...s.provider,
-            updater: { args: ['update'], check: { args: ['nothing'], read: readCursorAbout } },
-        });
+        const broken = checks(checking(['nothing'])(s.provider));
         broken.service.decorate(info);
         await broken.changed;
         expect(broken.service.decorate(info).release).toEqual({ state: 'unknown' });
@@ -547,7 +485,7 @@ esac
 
         const asked = checks(s.provider);
         asked.service.decorate({ ...info, canUpdate: undefined, updateCommand: undefined });
-        // Not Clowdy's to update, so the CLI is not asked, and Cursor has no vendor release list: there is no release to say.
+        // Not Clowdy's to update, so the CLI is not asked, and this provider has no vendor release list: there is no release to say.
         expect(
             asked.service.decorate({ ...info, canUpdate: undefined, updateCommand: undefined }).release
         ).toBeUndefined();
@@ -574,16 +512,13 @@ esac
     });
 
     test('runCheck gives up on a program that says nothing', async () => {
-        const s = setup('cursor');
-        fakeCursor(s.bin);
-        const target = { ...(await s.registry.probeTarget('cursor'))!, cwd: s.dir };
-        const provider = {
-            ...s.provider,
-            updater: { args: ['update'], check: { args: ['--version'], read: readCursorAbout } },
-        };
+        const s = setup('copilot', { provider: checking(['check']) });
+        fakeChecking(s.bin);
+        const target = { ...(await s.registry.probeTarget('copilot'))!, cwd: s.dir };
+        const provider = checking(['--version'])(s.provider);
         await expect(runCheck(provider, target, new AbortController().signal)).rejects.toThrow();
         await expect(runCheck(s.provider, target, new AbortController().signal)).resolves.toEqual({
-            latestVersion: '2026.12.02-8b70b6c',
+            latestVersion: '1.0.1',
             updateAvailable: true,
         });
     });
@@ -644,7 +579,6 @@ describe('which providers update themselves', () => {
     const commands: Record<string, string> = {
         claude: 'claude update',
         codex: 'codex update',
-        cursor: 'cursor-agent update',
         copilot: 'copilot update',
         pi: 'pi update --self',
         hermes: 'hermes update --yes',
@@ -688,7 +622,7 @@ describe('which providers update themselves', () => {
     });
 
     test('the program found under another name is the one named on the card', () => {
-        const cursor = PROVIDERS.find(provider => provider.spec.id === 'cursor')!;
-        expect(updateCommand(cursor, '/home/me/.local/bin/agent')).toBe('agent update');
+        const claude = PROVIDERS.find(provider => provider.spec.id === 'claude')!;
+        expect(updateCommand(claude, '/home/me/.local/bin/agent')).toBe('agent update');
     });
 });

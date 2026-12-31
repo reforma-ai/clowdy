@@ -321,9 +321,11 @@ describe('image_generate', () => {
         ).toBe(false);
 
         const { agents } = h.daemon.services;
-        expect(
-            ['claude', 'codex', 'cursor', 'antigravity', 'grok', 'opencode'].filter(id => agents.hasOwnImages(id))
-        ).toEqual(['codex', 'cursor', 'antigravity', 'grok']);
+        expect(['claude', 'codex', 'antigravity', 'grok', 'opencode'].filter(id => agents.hasOwnImages(id))).toEqual([
+            'codex',
+            'antigravity',
+            'grok',
+        ]);
         generation.enabled = true;
         await expect(call({ prompt: ' ' })).rejects.toThrow('Invalid input');
     });

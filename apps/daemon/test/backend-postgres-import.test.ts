@@ -188,6 +188,22 @@ postgres('PostgreSQL snapshot import', () => {
         ]);
     });
 
+    test('upgrades PostgreSQL v47 to v48 with room for phones that go with their session', async () => {
+        await migratePostgres(sql);
+        await sql.unsafe('DROP TABLE push_registrations');
+        await sql`UPDATE clowdy_postgres_schema SET version=47`;
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 48n }]);
+        await sql`INSERT INTO users (id, name) VALUES ('ada', 'Ada')`;
+        await sql`INSERT INTO credentials VALUES ('hash', '{}')`;
+        await sql`INSERT INTO credential_lifecycle VALUES ('hash', 'credential', 'ada', NULL)`;
+        await sql`INSERT INTO push_registrations VALUES ('credential', 'android', 'app', 'token', 'en', 'chats', 0, 1, 1, 5)`;
+        await sql`DELETE FROM credentials WHERE hash='hash'`;
+        expect(Array.from(await sql`SELECT * FROM push_registrations`)).toEqual([]);
+    });
+
     test('upgrades PostgreSQL v46 to v47 with room for usage totals', async () => {
         await migratePostgres(sql);
         await sql.unsafe('DROP TABLE usage_periods; DROP TABLE usage_sources');
@@ -195,7 +211,7 @@ postgres('PostgreSQL snapshot import', () => {
 
         await migratePostgres(sql);
 
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 47n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 48n }]);
         expect(Array.from(await sql`SELECT * FROM usage_periods`)).toEqual([]);
         expect(Array.from(await sql`SELECT * FROM usage_sources`)).toEqual([]);
     });

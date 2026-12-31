@@ -70,8 +70,8 @@ describe('AgentChip', () => {
         expect(container.querySelector('[data-provider="codex"]')).not.toBeNull();
         expect(container.querySelector('[data-provider="claude"]')).toBeNull();
 
-        await draw({ id: 'r-orch-1', name: 'Orchestrator 01', summary: '', engine: 'cursor' });
-        expect(container.querySelector('[data-provider="cursor"]')).not.toBeNull();
+        await draw({ id: 'r-orch-1', name: 'Orchestrator 01', summary: '', engine: 'grok' });
+        expect(container.querySelector('[data-provider="grok"]')).not.toBeNull();
         expect(container.querySelector('[data-provider="codex"]')).toBeNull();
     });
 

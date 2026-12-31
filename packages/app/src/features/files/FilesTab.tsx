@@ -1,7 +1,6 @@
 import { FileManagerView } from '@clowdy/file-manager/react';
 import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
-import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
@@ -41,7 +40,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     const ui = useProjectUi();
     const files = useFilesStore();
     const manager = files.managerOf(project.project.id, place, variant);
-    const viewOnly = useCompactScreen();
+    const viewOnly = root.ui.compact;
     const openCount = manager.tabs.documents.length;
     // The count at the previous render of this same manager. A different manager is another place, or Files against Docs.
     const seen = useRef({ manager, openCount });
@@ -143,9 +142,9 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
                 onToggleHidden={
                     variant === 'files' ? () => treeLayout.setShowHidden(!treeLayout.showHidden) : undefined
                 }
-                sidebarOpen={treeLayout.open}
+                sidebarOpen={treeLayout.isOpen(viewOnly)}
                 sidebarWidth={treeLayout.width}
-                onSidebarToggle={() => treeLayout.toggle()}
+                onSidebarToggle={() => treeLayout.toggle(viewOnly)}
                 onSidebarWidthChange={width => treeLayout.setWidth(width)}
             />
         </div>

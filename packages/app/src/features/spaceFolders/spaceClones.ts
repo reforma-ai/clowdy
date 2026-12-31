@@ -9,6 +9,7 @@ import { openGitSetupModal } from '../changes/GitSetupModal';
 import { gitFactsOf } from '../changes/gitFacts';
 import { projectsInfoOf } from '../openWith/projectsInfoStore';
 import { refreshFolderGit } from '../openWith/useFolderGit';
+import { worktreeCache } from '../worktrees/worktreeCache';
 import { presentCloneError } from './cloneErrorCopy';
 
 import type { FolderId, ProjectId } from '@clowdy/protocol';
@@ -92,7 +93,7 @@ class SpaceClones {
             title: m.desktop_settings_clone_pending(),
             icon: GitFolder,
             initialValue: null,
-            format: () => {
+            phase: () => {
                 const { label, percent } = job.getSnapshot();
                 return percent === undefined ? label : `${label} ${percent}%`;
             },
@@ -103,6 +104,8 @@ class SpaceClones {
         stop();
         const { failure } = job;
         if (failure) runInAction(() => this.failures.set(key, { ...failure, path: item.path }));
+        // Clear any stale pre-clone git answer (such as `isRepository: false`) before setup state clears.
+        if (path !== undefined) worktreeCache(transport).invalidateRepository(projectId, folderId);
         // The folder says what it needs until it is read again, so the clone shows as running until then.
         await projectsInfoOf(transport).refreshProject(projectId, { coalesce: false });
         gitFactsOf(transport).refresh({ projectId, folderId });

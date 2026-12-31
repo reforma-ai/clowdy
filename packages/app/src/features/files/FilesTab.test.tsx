@@ -469,22 +469,13 @@ describe('Add to chat from the tree', () => {
 
 describe('on a phone', () => {
     it('shows the files without letting them be changed', async () => {
-        vi.stubGlobal('matchMedia', () => ({
-            matches: true,
-            addEventListener: () => undefined,
-            removeEventListener: () => undefined,
-        }));
+        store.ui.setCompact(true);
+        await draw('files');
 
-        try {
-            await draw('files');
+        const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, {
+            folder: store.selectedProject!.project.folders[0]!,
+        });
 
-            const manager = await filesStoreOf(store).startedManagerOf(FIXTURE_PROJECT_ID, {
-                folder: store.selectedProject!.project.folders[0]!,
-            });
-
-            expect(manager.readonly).toBe(true);
-        } finally {
-            vi.unstubAllGlobals();
-        }
+        expect(manager.readonly).toBe(true);
     });
 });

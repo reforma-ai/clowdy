@@ -30,6 +30,7 @@ export interface TurnRailProps {
     marks: readonly TurnMark[];
     /** The stream the ticks jump in. */
     scroller: RefObject<HTMLDivElement | null>;
+    onJump?: () => void;
 }
 
 function applyWave(rail: HTMLElement, y: number | null) {
@@ -80,7 +81,7 @@ function tickIdAt(root: HTMLElement, y: number): string | null {
  * Hidden below {@link TURN_RAIL_MIN} messages. Past twenty ticks the column scrolls, faded at the edges, with no thumb.
  * A finger held on it slides over the ticks as a pointer hovers them, and lifting it jumps to the one it is on.
  */
-export function TurnRail({ marks, scroller }: TurnRailProps) {
+export function TurnRail({ marks, scroller, onJump }: TurnRailProps) {
     const shown = marks.length >= TURN_RAIL_MIN;
     const railRef = useRef<HTMLDivElement>(null);
     const laneRef = useRef<HTMLDivElement>(null);
@@ -190,7 +191,10 @@ export function TurnRail({ marks, scroller }: TurnRailProps) {
     const jump = (id: string) => {
         const scroll = scroller.current;
 
-        if (scroll) scrollStreamToTurn(scroll, id);
+        if (scroll) {
+            onJump?.();
+            scrollStreamToTurn(scroll, id);
+        }
     };
 
     const point = (rail: HTMLElement, y: number, id: string | null) => {

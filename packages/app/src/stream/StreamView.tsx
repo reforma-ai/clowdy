@@ -33,7 +33,13 @@ import { SharedImages } from './SharedImages';
 import { ImageAttachmentsContext, NO_LINKS, type StreamLinks, StreamLinksContext } from './StreamLinks';
 import { StreamRow, type StreamRowContext, WorkedRow } from './StreamRow';
 import styles from './StreamView.module.css';
-import { captureScrollPosition, LATEST_THRESHOLD, restoreScrollPosition, type ScrollMemory } from './scrollPosition';
+import {
+    captureScrollPosition,
+    captureVisibleScrollPosition,
+    LATEST_THRESHOLD,
+    restoreScrollPosition,
+    type ScrollMemory,
+} from './scrollPosition';
 import { ToolGroup } from './ToolGroup';
 import { TurnRail } from './TurnRail';
 import { classifyTool } from './toolView';
@@ -43,8 +49,11 @@ import { ViewedImages } from './ViewedImages';
 import { WorkingLine } from './WorkingLine';
 
 import type { ApprovalDecision, StreamItem } from '@clowdy/protocol';
-import type { CSSProperties, ReactNode, Ref } from 'react';
+import type { CSSProperties, ReactNode, Ref, UIEvent } from 'react';
 import type { MessageActionsConfig, ReplyMessage } from './MessageActions';
+
+const OLDER_HISTORY_THRESHOLD = 160;
+const SCROLL_INPUT_TIMEOUT = 250;
 
 /**
  * What `StreamView` is given for the row under a message: `MessageActionsConfig`, except that a reply names who wrote the message and a fork and an edit are told
@@ -214,6 +223,8 @@ export const StreamView = observer(function StreamView({
     ref,
 }: StreamViewProps) {
     const scroller = useRef<HTMLDivElement>(null);
+    const lastScrollTop = useRef(0);
+    const scrollInputUntil = useRef(0);
     const inset = Number.isFinite(composerInset) ? Math.max(0, composerInset) : 0;
     const surfaceInset = Number.isFinite(composerSurfaceInset)
         ? Math.min(inset, Math.max(0, composerSurfaceInset))
@@ -352,6 +363,7 @@ export const StreamView = observer(function StreamView({
     const scrollToLastPrompt = useCallback(() => {
         const scroll = scroller.current;
         if (!scroll || !latestPromptId) return;
+        scrollInputUntil.current = 0;
         stopScroll();
         scrollStreamToTurn(scroll, latestPromptId);
     }, [latestPromptId, stopScroll]);
@@ -380,6 +392,7 @@ export const StreamView = observer(function StreamView({
             if (node && initialPosition) restoreScrollPosition(node, initialPosition);
             scroller.current = node;
             stickScrollRef(node);
+            lastScrollTop.current = node?.scrollTop ?? 0;
         },
         [initialPosition, scrollMemory, stickScrollRef]
     );
@@ -397,6 +410,7 @@ export const StreamView = observer(function StreamView({
         const align = () => {
             if (cancelled) return;
             restoreScrollPosition(scroll, initialPosition);
+            lastScrollTop.current = scroll.scrollTop;
             left = { top: scroll.scrollTop, height: scroll.scrollHeight, view: scroll.clientHeight };
         };
         // A jump (to a prompt, a search result, the latest message) moves the conversation while its size stays. A move that comes with another size is the browser's, which keeps
@@ -430,9 +444,47 @@ export const StreamView = observer(function StreamView({
     useLayoutEffect(() => {
         if (!history?.loading && olderPosition.current && scroller.current) {
             restoreScrollPosition(scroller.current, olderPosition.current);
+            lastScrollTop.current = scroller.current.scrollTop;
             olderPosition.current = undefined;
         }
     }, [items, history?.loading]);
+
+    const loadOlderHistory = () => {
+        const scroll = scroller.current;
+        if (!history || history.loading || !scroll) return;
+        olderPosition.current = captureVisibleScrollPosition(scroll, surfaceInsetRef.current);
+        void history.load();
+    };
+    const noteScrollInput = () => {
+        scrollInputUntil.current = performance.now() + SCROLL_INPUT_TIMEOUT;
+    };
+    const onScroll = (event: UIEvent<HTMLDivElement>) => {
+        const scroll = event.currentTarget;
+        const top = Math.max(0, scroll.scrollTop);
+        const moved = top !== lastScrollTop.current;
+        const movedUp = top < lastScrollTop.current;
+        lastScrollTop.current = top;
+        const fromInput = performance.now() < scrollInputUntil.current;
+        // Touch and trackpad momentum can keep scrolling after the input events end.
+        if (fromInput) noteScrollInput();
+
+        if (history?.loading && moved) {
+            // Keep the position the reader reached while the older page was in flight.
+            olderPosition.current = movedUp
+                ? captureVisibleScrollPosition(scroll, surfaceInsetRef.current)
+                : captureScrollPosition(scroll, surfaceInsetRef.current);
+        } else if (
+            history &&
+            !history.error &&
+            fromInput &&
+            movedUp &&
+            top <= OLDER_HISTORY_THRESHOLD &&
+            // A resize can clamp the offset to a new bottom, which also looks like upward movement.
+            top < scroll.scrollHeight - scroll.clientHeight
+        ) {
+            loadOlderHistory();
+        }
+    };
 
     const project = useOptionalProjectState();
     const nextChildCalls = new Set<string>();
@@ -500,6 +552,7 @@ export const StreamView = observer(function StreamView({
             const message = scroll.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(revealMessage)}"]`);
             if (!message || !message.getClientRects().length || resolved) return;
             resolved = true;
+            scrollInputUntil.current = 0;
             const top = scroll.scrollTop + message.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
             scroll.scrollTo({ top, behavior: 'smooth' });
             onMessageRevealed?.(true);
@@ -638,7 +691,23 @@ export const StreamView = observer(function StreamView({
                                 } as CSSProperties
                             }
                         >
-                            <div ref={scrollRef} className={styles.scroll} data-swipe-root="">
+                            <div
+                                ref={scrollRef}
+                                className={styles.scroll}
+                                data-swipe-root=""
+                                onScroll={onScroll}
+                                onWheel={event => {
+                                    if (event.deltaY < 0 && !event.ctrlKey) noteScrollInput();
+                                }}
+                                onTouchMove={noteScrollInput}
+                                onPointerDown={event => {
+                                    if (event.target === event.currentTarget) noteScrollInput();
+                                }}
+                                onKeyDown={event => {
+                                    if (event.key === 'ArrowUp' || event.key === 'PageUp' || event.key === 'Home')
+                                        noteScrollInput();
+                                }}
+                            >
                                 <ContentColumn ref={contentRef} className={styles.content}>
                                     {history && (
                                         <>
@@ -648,14 +717,7 @@ export const StreamView = observer(function StreamView({
                                                         variant="inline"
                                                         isPending={history.loading}
                                                         spinnerPlacement="start"
-                                                        onPress={() => {
-                                                            if (scroller.current)
-                                                                olderPosition.current = captureScrollPosition(
-                                                                    scroller.current,
-                                                                    surfaceInset
-                                                                );
-                                                            void history.load();
-                                                        }}
+                                                        onPress={loadOlderHistory}
                                                     >
                                                         {m.desktop_load_older_messages()}
                                                     </Button>
@@ -758,7 +820,13 @@ export const StreamView = observer(function StreamView({
                                 </ContentColumn>
                             </div>
 
-                            <TurnRail marks={marks} scroller={scroller} />
+                            <TurnRail
+                                marks={marks}
+                                scroller={scroller}
+                                onJump={() => {
+                                    scrollInputUntil.current = 0;
+                                }}
+                            />
 
                             <Show when={messageActions?.onQuote}>
                                 {onQuote => (

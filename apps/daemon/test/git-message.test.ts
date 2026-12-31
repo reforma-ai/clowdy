@@ -193,7 +193,7 @@ withStandIn('TextGeneration', () => {
         await expect(missing.run('unknown', 'prompt')).rejects.toMatchObject({ reason: 'failed' });
         await expect(
             new TextGeneration({ target: async () => ({ program: '/bin/true', env: {} }), dataDir }).run(
-                'cursor',
+                'antigravity',
                 'prompt'
             )
         ).rejects.toMatchObject({ reason: 'failed' });

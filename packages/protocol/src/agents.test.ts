@@ -30,7 +30,7 @@ describe('commitMessageAgent', () => {
 
         expect(commitMessageAgent([claude, configuredCodex])).toBe(configuredCodex);
         expect(commitMessageAgent([claude, codex({}, false)])).toBe(claude);
-        expect(commitMessageAgent([codex({ id: 'cursor', gitTextPriority: 2 }), codex({}, false)])?.id).toBe('cursor');
+        expect(commitMessageAgent([codex({ id: 'grok', gitTextPriority: 5 }), codex({}, false)])?.id).toBe('grok');
         expect(commitMessageAgent([codex({ id: 'other', gitTextPriority: 3 }), codex({}, false)])?.id).toBe('other');
         expect(commitMessageAgent([codex({ id: 'unsupported', gitTextPriority: undefined })])).toBeUndefined();
         expect(commitMessageAgent([codex({}, false)])).toBeUndefined();
@@ -41,7 +41,7 @@ describe('commitMessageAgent', () => {
 describe('chatTitleAgent', () => {
     test('is the provider the daemon says is chosen, and none when the first words of the message are the choice', () => {
         const claude = codex({ id: 'claude', chatTitles: { selected: false } });
-        const chosen = codex({ id: 'cursor', chatTitles: { selected: true } });
+        const chosen = codex({ id: 'grok', chatTitles: { selected: true } });
 
         expect(chatTitleAgent([claude, chosen, codex({ id: 'opencode' })])).toBe(chosen);
         expect(chatTitleAgent([claude, codex({ id: 'opencode' })])).toBeUndefined();

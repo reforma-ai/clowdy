@@ -224,6 +224,8 @@ export interface BackendMachineCapabilities {
     ops: BackendMachineOp[];
     /** Sanitized Linux distribution ID (lowercase `[a-z0-9._-]{1,64}`) detected from `/etc/os-release`, when on Linux. */
     distro?: string;
+    /** The worker takes `push-state` and answers with `push` events. An older worker closes the connection on a message it does not know. */
+    push?: true;
 }
 /** Organization-level resource kinds supported by generic resource access control. */
 export const BACKEND_ORGANIZATION_RESOURCE_TYPES = ['machine', 'mcp'] as const;
@@ -375,13 +377,52 @@ export type BackendWorkerMessage =
     | { type: 'result'; id: string; ok: true; result: unknown }
     | { type: 'result'; id: string; ok: false; error: string }
     /** Metadata-only chat activity summary for native chats running on this machine (no titles, prompts, or messages). */
-    | { type: 'chat-activity'; id: string; entries: BackendChatActivityEntry[] };
+    | { type: 'chat-activity'; id: string; entries: BackendChatActivityEntry[] }
+    /** Only while `push-state` is active. Sent once and not kept: a push that is late is worth nothing. */
+    | { type: 'push'; id: string; event: BackendPushEvent };
 /** Backend → worker. */
 export type BackendServerMessage =
     | { type: 'welcome'; backendId: BackendId; machineId: BackendMachineId }
     | BackendRequestEnvelope
     | { type: 'result-ack'; id: string }
-    | { type: 'chat-activity-ack'; id: string };
+    | { type: 'chat-activity-ack'; id: string }
+    /** Whether the machine's owner has a phone that takes pushes. Sent after `welcome` and on each change, only to a worker with the `push` capability. */
+    | { type: 'push-state'; active: boolean };
+
+export const BACKEND_PUSH_KINDS = ['completion', 'reply', 'attention', 'failure'] as const;
+/** `reply` is an answer of a chat whose nested agents still work. */
+export type BackendPushKind = (typeof BACKEND_PUSH_KINDS)[number];
+export const MAX_PUSH_TITLE_LENGTH = 200;
+/** What a phone is told about a chat. The backend passes the title on to Google or Apple and never stores or logs it. */
+export interface BackendPushEvent {
+    projectId: string;
+    chatId: string;
+    kind: BackendPushKind;
+    /** The chat was started by another chat. */
+    thread: boolean;
+    title: string;
+}
+export const BACKEND_PUSH_APP_IDS = ['app.clowdy.mobile', 'app.clowdy.mobile.nightly'] as const;
+/** A phone's address and what it wants to hear, kept with the signed-in session that sent it and gone with it. */
+export interface BackendPushRegistration {
+    platform: 'android' | 'ios';
+    appId: (typeof BACKEND_PUSH_APP_IDS)[number];
+    /** The FCM registration token on Android, the APNs device token in hex on iOS. */
+    token: string;
+    /** The language of the app, for the text the backend writes. */
+    locale: string;
+    scope: 'chats' | 'chats-and-threads' | 'attention' | 'none';
+    /** Also tell about `reply`. */
+    replies: boolean;
+    completionSound: boolean;
+    attentionSound: boolean;
+}
+/** The data of a push, as strings. The phone opens the chat with it. */
+export interface BackendPushData {
+    projectId: string;
+    chatId: string;
+    machineId: BackendMachineId;
+}
 
 /** A portable folder of a Space: a Git repository by URL, or a plain folder each machine must map explicitly. */
 export interface BackendFolder {
@@ -876,6 +917,9 @@ export interface BackendRoutes {
         body: { deviceName?: string; platform?: BackendMachinePlatform; machineId?: BackendMachineId };
         response: { ok: true };
     };
+    /** A phone registers for pushes, again after each start and each change of it. `active: false`: this server has no keys for the platform. */
+    'PUT /v1/session/push': { body: BackendPushRegistration; response: { active: boolean } };
+    'DELETE /v1/session/push': { response: { ok: true } };
     /** Administrator: every change, or one Organization's with `teamId`. An Organization administrator: that Organization's. */
     'GET /v1/audit': {
         query: { teamId?: BackendTeamId; after?: number; limit?: number };

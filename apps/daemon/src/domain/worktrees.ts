@@ -289,7 +289,9 @@ function readWorkspaces(
                     if (!isOwnerVisible(getChatOwner(store.db, id), actor)) return [];
                     const chat = getChat(store.db, id);
 
-                    return chat ? [{ id: chat.id, title: chat.title, archived: chat.archivedAt !== undefined }] : [];
+                    return chat && !chat.sideChat
+                        ? [{ id: chat.id, title: chat.title, archived: chat.archivedAt !== undefined }]
+                        : [];
                 })
             );
         }
@@ -471,7 +473,8 @@ export async function projectWorktrees(
         listActiveRuns(store.db).flatMap(run => {
             if (!isOwnerVisible(getRunOwner(store.db, run.id), actor)) return [];
             const { cwd } = getRunWork(store.db, run.id);
-            return cwd === undefined ? [] : [realPlace(cwd)];
+            const path = cwd ?? (run.chatId ? getChat(store.db, run.chatId)?.workspace?.path : undefined);
+            return path === undefined ? [] : [realPlace(path)];
         })
     );
     const used = store.read(() => workspacePathsWithChats(store));

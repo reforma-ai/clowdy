@@ -196,7 +196,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Brand marks
 
-The marks of Claude, OpenAI, Cursor and GitHub appear in the app as icons that show which agent or service is meant. They are trademarks of their respective owners and are used for that purpose only. The Claude and OpenAI marks match the paths of Simple Icons, <https://github.com/simple-icons/simple-icons>, and the Cursor mark is the cube of Cursor's brand kit, <https://cursor.com/brand>. The sources are recorded in `packages/icons/src/logo/SOURCES.md`.
+The marks of Claude, OpenAI and GitHub appear in the app as icons that show which agent or service is meant. They are trademarks of their respective owners and are used for that purpose only. The Claude and OpenAI marks match the paths of Simple Icons, <https://github.com/simple-icons/simple-icons>. The sources are recorded in `packages/icons/src/logo/SOURCES.md`.
 
 ## Reforma
 

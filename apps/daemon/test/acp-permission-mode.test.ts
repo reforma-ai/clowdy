@@ -330,7 +330,7 @@ describe('the permission mode of a preset', () => {
                 expect.stringContaining('Test agent offers no permission mode called "plan-ish"')
             );
 
-            // An agent with no mode option at all (Cursor has none that is a permission) is treated the same.
+            // An agent with no mode option at all  is treated the same.
             expect(
                 await sent(
                     options().filter(option => option.id !== 'mode'),

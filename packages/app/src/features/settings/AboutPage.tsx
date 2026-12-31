@@ -11,6 +11,7 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { LOCAL_DAEMON_ID } from '../../bridge/daemons';
+import { getMobilePlatformHooks } from '../../platform/mobileHooks';
 import { LinkButton } from '../../shared/LinkButton';
 import { useUpdateStatus } from '../../shared/useUpdateStatus';
 import { useRootStore } from '../../stores';
@@ -76,11 +77,12 @@ const UpdatesSection = observer(function UpdatesSection() {
     const root = useRootStore();
     const transport = root.computer;
     const update = useUpdateStatus();
-    const reading = useDaemonReading(transport);
+    const reading = useDaemonReading(root.isWebPage ? undefined : transport);
     const checkForUpdates = window.desktop?.checkForUpdates;
     const [checking, setChecking] = useState(false);
     const mobile = useMobileAppUpdates();
-    const installedVersion = update ? appText(update) : mobile?.installedVersion;
+    const mobileVersion = useMobileAppVersion();
+    const installedVersion = update ? appText(update) : (mobileVersion ?? mobile?.installedVersion);
 
     /** The account hears of it first: the app answers once it has also looked for an update, which may take long or fail offline. */
     function chooseChannel(channel: ReleaseChannel) {
@@ -162,14 +164,16 @@ const UpdatesSection = observer(function UpdatesSection() {
                         </Text>
                     </SettingsLayout.Row>
                 )}
-                <SettingsLayout.Row
-                    title={m.desktop_settings_about_daemon()}
-                    description={m.desktop_settings_extra_runs_the_agents_and_keeps_the_chats()}
-                >
-                    <Text variant="sm" color="secondary" role="status">
-                        {readingText(reading)}
-                    </Text>
-                </SettingsLayout.Row>
+                {reading && (
+                    <SettingsLayout.Row
+                        title={m.desktop_settings_about_daemon()}
+                        description={m.desktop_settings_extra_runs_the_agents_and_keeps_the_chats()}
+                    >
+                        <Text variant="sm" color="secondary" role="status">
+                            {readingText(reading)}
+                        </Text>
+                    </SettingsLayout.Row>
+                )}
                 {mobile && <MobileAppUpdateRow updates={mobile} />}
                 {update?.ready != null && (
                     <SettingsLayout.Row
@@ -196,6 +200,25 @@ const UpdatesSection = observer(function UpdatesSection() {
     );
 });
 
+function useMobileAppVersion(): string | undefined {
+    const { getAppVersion } = getMobilePlatformHooks();
+    const [version, setVersion] = useState<string>();
+
+    useEffect(() => {
+        if (!getAppVersion) return;
+        let disposed = false;
+        void getAppVersion().then(
+            value => !disposed && setVersion(value),
+            () => undefined
+        );
+        return () => {
+            disposed = true;
+        };
+    }, [getAppVersion]);
+
+    return version;
+}
+
 function appText({ shell, bundle, devRevision }: UpdateStatus): string {
     if (bundle > 0) return `${shell} (${m.desktop_settings_about_bundle({ version: bundle })})`;
     if (devRevision) return `${shell} (${m.desktop_settings_about_dev_revision({ revision: devRevision })})`;
@@ -214,10 +237,11 @@ function readingText(reading: Reading): string {
 }
 
 /** Reads the daemon's version when the section opens and when the daemon is replaced. */
-function useDaemonReading(transport: Transport): Reading {
+function useDaemonReading(transport: Transport | undefined): Reading | undefined {
     const [reading, setReading] = useState<Reading>({ status: 'checking' });
 
     useEffect(() => {
+        if (!transport) return;
         let request: AbortController | undefined;
         const read = () => {
             request?.abort();
@@ -239,5 +263,5 @@ function useDaemonReading(transport: Transport): Reading {
         };
     }, [transport]);
 
-    return reading;
+    return transport ? reading : undefined;
 }

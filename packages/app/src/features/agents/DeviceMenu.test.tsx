@@ -15,6 +15,7 @@ import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
+import { newChatDefaults } from '../chats/newChatDefaults';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { BUILD, buttonNamed, mockBridge, press, settle, type } from '../remote/testing';
 import { named } from '../settings/accessibleName';
@@ -308,6 +309,20 @@ describe('DeviceMenu in sidebar device headers', () => {
         expect(ui.draft).toBe(true);
         const activeDraft = ui.draftId ? ui.newChatDrafts.get(ui.draftId) : undefined;
         expect(activeDraft?.daemonId).toBe('enrolled:team:machine_build');
+        expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+
+        // Respects Folder checkout when explicitly configured.
+        const previous = newChatDefaults.worktree;
+        try {
+            newChatDefaults.setWorktree('main');
+            await press(more);
+            await settle();
+            await press(menuItemByKey('new-chat')!);
+            await settle();
+            expect(ui.draftWorkspace).toBeNull();
+        } finally {
+            newChatDefaults.setWorktree(previous);
+        }
     });
 
     it('renames an owned device and checks/applies Cloud server updates while keeping the menu open', async () => {

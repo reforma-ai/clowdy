@@ -116,6 +116,7 @@ describe('client state sync (Stage 1)', () => {
             seen: { [chatA1]: 'gen_1', [`reply:${chatA1}`]: 'reply_gen_1' },
         });
 
+        expect(rootSnapshot(h.store).activity?.failureReads).toBe(true);
         const second = await sendJson(h, 'PUT', ROUTES.projectChatRead(projectA.id), LOCAL_OWNER_ACTOR, {
             seedSince: 9999,
             seen: { [chatA2]: 'gen_2' },

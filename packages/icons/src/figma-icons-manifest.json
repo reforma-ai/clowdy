@@ -1146,6 +1146,18 @@
                     "name": "paste",
                     "sourceHash": "874a6e15c434d79bdc1e5e0aa5d20fbb290077d5d485cf35cb414c628268fb9c"
                 },
+                "17184:2": {
+                    "file": "left-sidebar.svg",
+                    "fingerprint": "a680debfb30d0cd6dc8ffd0d8d3acaee3de7769102b068e304382f36a52145b4",
+                    "name": "left-sidebar",
+                    "sourceHash": "0f58f960ec1dba2d2134da1f373d3b7e4e7b7348ad8c120143f134b53186e8ee"
+                },
+                "17184:63336": {
+                    "file": "right-sidebar.svg",
+                    "fingerprint": "956fcf0251d6d13901dab0c948183b9f3cd315cb1a5c0a1289000d72795f9f39",
+                    "name": "right-sidebar",
+                    "sourceHash": "bf858f3b693a6128938377f42ee928828659fc29f256733188751a7b1736c1cf"
+                },
                 "2962:7895": {
                     "file": "align-text-left.svg",
                     "fingerprint": "4cd11ec4f57e7efb3740c06882160aca377ab75f2a7ee7fb3e1952874755afbd",
@@ -3263,12 +3275,6 @@
                     "name": "sliders",
                     "sourceHash": "4a25e242961f24b6b69662194cd4595194005875fb097ace0482bbb841338942"
                 },
-                "1572:33848": {
-                    "file": "sidebar-right.svg",
-                    "fingerprint": "bb60d049aca6d0d5edf45f6c3660e5a0984008f6dd0ea7be7fedebb5fcf56487",
-                    "name": "sidebar-right",
-                    "sourceHash": "b4c695bf34872c4a4fbea4c3d590ff1776ed7f1f6f23ffee44d744b51381bbf8"
-                },
                 "1657:14604": {
                     "file": "component.svg",
                     "fingerprint": "240c6595fa55a183e3c4c1bd2f489b62f62f8710b65e4b279f482ebc733d22d7",
@@ -3461,12 +3467,6 @@
                     "name": "error",
                     "sourceHash": "d2989c0b8f651aead48ec26d1316ee7b2eaf80f276868aa4ca9b8cfec269e253"
                 },
-                "13589:115758": {
-                    "file": "sidebar-left.svg",
-                    "fingerprint": "74a4a929fb9ae6ee95169fb62bcaf38dce877664ca56cec7975081bd5f42e35d",
-                    "name": "sidebar-left",
-                    "sourceHash": "7f640a6e3721cee05f99337a084a69b45e6b2e1cc5ff10949332def3cbd1a21d"
-                },
                 "13587:137280": {
                     "file": "undock.svg",
                     "fingerprint": "996c270b59a2e71b7e1ec11e5911eea1e801a316c5cf75706890781773487152",
@@ -3538,6 +3538,18 @@
                     "fingerprint": "952498fd6b7ad29ddb87eaa0f808afa3214c5b06b4f996ed0b28c7d1dccddbd7",
                     "name": "ai-providers",
                     "sourceHash": "cb6484efcefbf8635eae3a1d151d335e4802d67a4d8445208dd1da03f3bb4441"
+                },
+                "17184:129158": {
+                    "file": "left-sidebar.svg",
+                    "fingerprint": "23735d7b6c36c8aa46d9ff59048b0df38562a968593df1e632f7283646a8ea1f",
+                    "name": "left-sidebar",
+                    "sourceHash": "1b2146a7f6267062584a6c518e52211b18fcc62ca955b6ff4b8f7e1661c981df"
+                },
+                "17184:129162": {
+                    "file": "right-sidebar.svg",
+                    "fingerprint": "e1381ace7ea01096dcf8651784499b8476197adea604a981dbc23f6948258994",
+                    "name": "right-sidebar",
+                    "sourceHash": "8fa162e374cff9d10e34eeb5f9b6bed06efe4d5641d0b5b28e3c907a64d5c1ce"
                 }
             },
             "nodeId": "5398:46777"

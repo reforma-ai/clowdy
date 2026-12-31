@@ -133,13 +133,13 @@ describe('chatWritability', () => {
         expect(verdict(after)).toEqual({ writable: true });
     });
 
-    it('says a provider that is not in the list at all is unknown, by its id', () => {
-        const result = verdict(agents(), chat({ engine: 'my-agent' }), run({ engine: 'my-agent' }));
+    it.each(['my-agent', 'cursor'])('says a provider that is not in the list at all is unknown, by its id: %s', id => {
+        const result = verdict(agents(), chat({ engine: id }), run({ engine: id }));
 
         expect(result).toEqual({
             writable: false,
             reason: 'unknown',
-            message: 'This chat ran on "my-agent", which Clowdy no longer has',
+            message: `This chat ran on "${id}", which Clowdy no longer has`,
         });
     });
 
@@ -230,8 +230,8 @@ describe('handoffAgents', () => {
     };
 
     it("lists the other agents in the order of the Providers page, without the chat's own", () => {
-        expect(named(agents())).toEqual(['codex', 'cursor']);
-        expect(named(agents(), chat({ engine: 'codex' }))).toEqual(['claude', 'cursor']);
+        expect(named(agents())).toEqual(['codex', 'grok']);
+        expect(named(agents(), chat({ engine: 'codex' }))).toEqual(['claude', 'grok']);
     });
 
     it('offers ready registered and custom agents while keeping the existing availability gates', () => {
@@ -242,23 +242,23 @@ describe('handoffAgents', () => {
             { ...list[0]!, id: 'missing', status: 'missing' }
         );
 
-        expect(named(list)).toEqual(['codex', 'cursor', 'gemini', 'local']);
+        expect(named(list)).toEqual(['codex', 'grok', 'gemini', 'local']);
     });
 
     it("takes the chat's own from its orchestrator for a chat from before chats kept an agent", () => {
-        expect(named(agents(), chat({ engine: undefined }), run({ engine: 'claude' }))).toEqual(['codex', 'cursor']);
+        expect(named(agents(), chat({ engine: undefined }), run({ engine: 'claude' }))).toEqual(['codex', 'grok']);
     });
 
     it('leaves out an agent that is signed out, switched off or not installed', () => {
         const signedOut = change('codex', codex => {
             codex.signIn = { status: 'signed-out', checkedAt: 0 };
         });
-        const off = change('cursor', cursor => {
-            cursor.enabled = false;
-            cursor.status = 'disabled';
+        const off = change('grok', grok => {
+            grok.enabled = false;
+            grok.status = 'disabled';
         });
 
-        expect(named(signedOut(agents()))).toEqual(['cursor']);
+        expect(named(signedOut(agents()))).toEqual(['grok']);
         expect(named(off(agents()))).toEqual(['codex']);
         expect(
             named(
@@ -266,7 +266,7 @@ describe('handoffAgents', () => {
                     codex.status = 'missing';
                 })(agents())
             )
-        ).toEqual(['cursor']);
+        ).toEqual(['grok']);
     });
 
     it('keeps an agent whose account is not known yet: that is no reason to hold the person back', () => {
@@ -276,14 +276,14 @@ describe('handoffAgents', () => {
                     codex.signIn = { status: 'unknown', checkedAt: 0 };
                 })(agents())
             )
-        ).toEqual(['codex', 'cursor']);
+        ).toEqual(['codex', 'grok']);
         expect(
             named(
                 change('codex', codex => {
                     delete codex.signIn;
                 })(agents())
             )
-        ).toEqual(['codex', 'cursor']);
+        ).toEqual(['codex', 'grok']);
     });
 
     it('is empty when no other agent can take it', () => {

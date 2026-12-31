@@ -47,6 +47,7 @@ import { BackendMcpService } from './mcp';
 import { BackendMemory } from './memory';
 import { BackendProfiles } from './profiles';
 import { BackendPublicAccounts } from './publicAccounts';
+import { BackendPush } from './push/service';
 import { BackendSettingsService } from './settings';
 import { BackendSocialAuth, SOCIAL_START_PEER_LIMIT } from './social';
 import { BackendTaskRetention } from './taskRetention';
@@ -58,6 +59,7 @@ import type { TeamGitHubIssuer } from './github';
 import type { BackendRequestLimits } from './http/accountLimits';
 import type { BackendMailer } from './mail';
 import type { BackendPublicAuthConfig } from './publicAuthConfig';
+import type { PushProviders } from './push/config';
 import type { BackendSocialOptions } from './social';
 import type { BackendStore } from './store';
 import type { BackendWeb } from './web';
@@ -81,6 +83,8 @@ export interface BackendServeOptions {
     web?: BackendWeb;
     /** Public accounts (`publicAuthConfig.ts`); registration, email flows and social sign-in stay off without it. */
     publicAuth?: { config: BackendPublicAuthConfig; mailer?: BackendMailer; social?: BackendSocialOptions };
+    /** What takes pushes to phones, by platform (`push/config.ts`). A platform without one is off. */
+    push?: PushProviders;
 }
 
 /**
@@ -98,6 +102,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         githubIssuer,
         web,
         publicAuth,
+        push: pushProviders,
     } = typeof options === 'number' ? { port: options } : options;
     if (!LOOPBACK.has(hostname) && !tls) throw new Error('A backend beyond loopback needs a TLS certificate and key');
     if (trustProxy && !LOOPBACK.has(hostname)) throw new Error('Trusted proxy mode requires a loopback listener');
@@ -124,7 +129,8 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
     const mcp = new BackendMcpService(store, machines);
     const tunnel = new BackendDaemonTunnel(store, machines);
     const accountLimits = new BackendAccountLimits(requestLimits);
-    const hub = new WorkerHub(store, machines, tasks, accountLimits);
+    const push = new BackendPush(store, pushProviders);
+    const hub = new WorkerHub(store, machines, tasks, accountLimits, push);
 
     const ensureLocks = new Map<string, Promise<unknown>>();
     const withEnsureLock = async <T>(key: string, work: () => Promise<T>): Promise<T> => {
@@ -159,6 +165,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         mcp,
         tunnel,
         hub,
+        push,
         withEnsureLock,
     };
 
@@ -266,7 +273,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                             trustedProxy,
                             clientAddress === 'unknown' ? undefined : clientAddress
                         );
-                        if (request.method !== 'GET') tunnel.sweep();
+                        if (request.method !== 'GET') {
+                            tunnel.sweep();
+                            hub.syncPush();
+                        }
                         return response;
                     }
                     if (!hostAllowed(request.headers.get('host'))) throw new BackendError('forbidden');
@@ -389,6 +399,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         });
                         for (const id of revokedMachines) hub.disconnect(id);
                         await tunnel.sweep();
+                        hub.syncPush();
                         return Response.json({ ok: true });
                     }
                     const setup = /^\/v1\/users\/([^/]+)\/setup$/.exec(url.pathname);
@@ -410,7 +421,10 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     }
                     const answer = await dispatch(request, token, activeMachines);
                     // A grant, credential, account or enrollment change closes affected tunnel streams now, not at the next sweep.
-                    if (request.method !== 'GET') tunnel.sweep();
+                    if (request.method !== 'GET') {
+                        tunnel.sweep();
+                        hub.syncPush();
+                    }
                     return answer;
                 } catch (error) {
                     return errorResponse(error);
@@ -426,6 +440,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         workers: hub,
         stop: async (closeActiveConnections?: boolean) => {
             tunnel.stop();
+            hub.stop();
             stopInteractive();
             await Promise.all([stop(closeActiveConnections), retention.stop()]);
         },

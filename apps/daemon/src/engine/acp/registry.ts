@@ -88,7 +88,6 @@ export interface ResolvedAgent {
     strictModelSelection?: boolean;
     /** `AgentSpec.resumeModelConfigId`: a confirmed model selection fallback for an otherwise opaque resumed session. */
     resumeModelConfigId?: string;
-    v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** `AgentSpec.nativeImages`: the calls of the agent's own image tool and where their images are. */
     nativeImages?: AgentSpec['nativeImages'];
     cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
@@ -125,7 +124,7 @@ export interface AgentRegistryOptions {
     now?: () => number;
     /** The Bun that runs adapter packages with `bun x`: the daemon's own by default, since the daemon runs on Bun. Tests replace it. */
     runtime?: () => Promise<string | undefined>;
-    /** The platform agents run on, for what is verified on some only (`AgentSpec.isolation`); this machine's by default. */
+    /** The platform agents run on; this machine's by default. */
     platform?: NodeJS.Platform;
     /** The built-in agents, each one's `spec`; `PROVIDERS` by default. A test hands in its own. */
     providers?: readonly Provider[];
@@ -247,12 +246,11 @@ export class AgentRegistry {
         return setting && settingValue(setting, this.effectiveOverride(id));
     }
 
-    /** Whether Clowdy integrates child sessions from native sub-agents for `id` (the fake test engine, ACP v2, or a v1 sub-agent adapter). */
+    /** Whether Clowdy integrates child sessions from native sub-agents for `id` (the fake test engine or ACP v2). */
     supportsNativeSubagents(id: string): boolean {
         if (id === 'fake') return true;
-        const spec = this.spec(id);
 
-        return spec?.protocol === 'v2' || Boolean(spec?.v1Subagents);
+        return this.spec(id)?.protocol === 'v2';
     }
 
     /** Whether `id` should use its own native sub-agents in Clowdy rather than delegating only through Clowdy threads. */
@@ -297,7 +295,7 @@ export class AgentRegistry {
         return this.spec(id)?.taskTools ?? this.stored.agents.find(agent => agent.id === id)?.taskTools ?? 'cli';
     }
 
-    /** The door the agent uses for the work-plan checklist tool (`plan_update`): MCP by default, CLI where MCP is unavailable or gated (Pi, Cursor). */
+    /** The door the agent uses for the work-plan checklist tool (`plan_update`): MCP by default, CLI where MCP is unavailable (Pi). */
     planChannel(id: string): TaskChannel {
         return this.spec(id)?.planTools ?? this.stored.agents.find(agent => agent.id === id)?.planTools ?? 'mcp';
     }
@@ -318,10 +316,6 @@ export class AgentRegistry {
     /** Whether Fork and Edit may be offered for chats of the agent (`AgentSpec.fork`); a custom agent has neither. */
     canFork(id: string): boolean {
         return this.spec(id)?.fork === true;
-    }
-
-    questionToolTitles(id: string): readonly string[] {
-        return this.spec(id)?.questionToolTitles ?? [];
     }
 
     nameOf(id: string): string {
@@ -375,7 +369,11 @@ export class AgentRegistry {
         permissionOverride?: 'safe' | 'full',
         permissionPreset?: GlobalPermissionPresetId
     ): Promise<Resolution> {
-        return await this.resolveAs(id, true, permissionOverride, permissionPreset);
+        const entry = this.entries().find(candidate => candidate.id === id);
+
+        return entry
+            ? await this.build(entry, permissionOverride, permissionPreset)
+            : { ok: false, message: `There is no agent called "${id}"` };
     }
 
     isCustom(id: string): boolean {
@@ -384,14 +382,13 @@ export class AgentRegistry {
 
     /**
      * What a read of the agent's account, its models or its sign-in needs: its program and the environment a run of it gets (so a probe sees the
-     * `CLAUDE_CONFIG_DIR` or `CODEX_HOME` a run would), except the folder a run keeps apart from the person's (`AgentSpec.isolation`): nothing
-     * here chooses a model, and a sign-in has to land where the person's own program and the account read look. `undefined` for an agent that is off or not installed.
+     * `CLAUDE_CONFIG_DIR` or `CODEX_HOME` a run would). `undefined` for an agent that is off or not installed.
      */
     async probeTarget(
         id: string,
         daemonEnv: Record<string, string | undefined> = process.env
     ): Promise<{ program: string; args?: string[]; env: Record<string, string> } | undefined> {
-        const resolution = await this.resolveAs(id, false);
+        const resolution = await this.resolve(id);
 
         if (!resolution.ok) {
             return undefined;
@@ -702,57 +699,8 @@ export class AgentRegistry {
         return external ?? (managed && managedProgram(this.dataDir, entry.id, managed.binary));
     }
 
-    private async resolveAs(
-        id: string,
-        isolate: boolean,
-        permissionOverride?: 'safe' | 'full',
-        permissionPreset?: GlobalPermissionPresetId
-    ): Promise<Resolution> {
-        const entry = this.entries().find(candidate => candidate.id === id);
-
-        return entry
-            ? this.build(entry, isolate, permissionOverride, permissionPreset)
-            : { ok: false, message: `There is no agent called "${id}"` };
-    }
-
-    /**
-     * The folder an agent's run keeps its own state in, so the run changes nothing of the person's (see `AgentSpec.isolation`), made before the
-     * agent starts (owner only: it holds its session history). Nothing without a data folder, off the platforms where it is verified, or where
-     * the person's own value for the variable is set (theirs wins). A message when the folder cannot be made: the run then fails with it, rather
-     * than start on the person's own folder and change their default.
-     */
-    private isolation(
-        spec: AgentSpec,
-        override: AgentOverride
-    ): { env: Record<string, string> } | { message: string } | undefined {
-        const { isolation } = spec;
-
-        if (
-            !isolation ||
-            !this.dataDir ||
-            !isolation.platforms.includes(this.platform) ||
-            override.env?.[isolation.env] !== undefined
-        ) {
-            return undefined;
-        }
-
-        const folder = join(this.dataDir, 'agents', isolation.dir);
-
-        try {
-            mkdirSync(folder, { recursive: true, mode: 0o700 });
-        } catch (error) {
-            return {
-                message: `${spec.name} was not started: Clowdy could not make ${folder}, where it keeps ${spec.name}'s own settings apart from yours (${errorMessage(error)})`,
-            };
-        }
-
-        return { env: { [isolation.env]: folder } };
-    }
-
-    /** `isolate`: for a run, the agent's own folder is made and named in its environment. A listing and a read pass `false` and touch no disk. */
     private async build(
         entry: Entry,
-        isolate: boolean,
         permissionOverride?: 'safe' | 'full',
         permissionPreset?: GlobalPermissionPresetId
     ): Promise<Resolution> {
@@ -796,12 +744,6 @@ export class AgentRegistry {
         }
 
         const { spec } = entry;
-        const apart = isolate ? this.isolation(spec, override) : undefined;
-
-        if (apart && 'message' in apart) {
-            return { ok: false, message: apart.message };
-        }
-
         const managed = this.providers.find(provider => provider.spec.id === entry.id)?.managedNpm;
         const managedEnv =
             managed && !override.path && program === managedProgram(this.dataDir, entry.id, managed.binary)
@@ -833,7 +775,6 @@ export class AgentRegistry {
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
             ...(spec.strictModelSelection && { strictModelSelection: true }),
             ...(spec.resumeModelConfigId && { resumeModelConfigId: spec.resumeModelConfigId }),
-            ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             ...(spec.nativeImages && { nativeImages: spec.nativeImages }),
             ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
             ...(spec.compact && { compact: spec.compact }),
@@ -853,7 +794,6 @@ export class AgentRegistry {
                     args: [...spec.launch.args, ...applied.args],
                     env: withoutRemoved({
                         ...spec.env,
-                        ...apart?.env,
                         ...applied.env,
                         ...folded?.env,
                         ...override.env,
@@ -882,7 +822,6 @@ export class AgentRegistry {
                 env: withoutRemoved({
                     ...PACKAGE_RUNNER_ENV,
                     ...spec.env,
-                    ...apart?.env,
                     ...applied.env,
                     ...folded?.env,
                     [spec.launch.pathEnv]: program,
@@ -905,7 +844,7 @@ export class AgentRegistry {
 
     private async describe(entry: Entry): Promise<AgentInfo> {
         const override = this.effectiveOverride(entry.id);
-        const resolution = await this.build(entry, false);
+        const resolution = await this.build(entry);
         const program = resolution.ok ? resolution.agent.program : await this.program(entry);
         const spec = entry.custom ? undefined : entry.spec;
         const fetches = spec?.launch.kind === 'package' ? spec.launch.package : undefined;
@@ -913,8 +852,7 @@ export class AgentRegistry {
         const enabled = this.isEnabled(entry.id);
         const missingRunner = program !== undefined && !resolution.ok && enabled;
         const provider = !entry.custom ? this.providers.find(candidate => candidate.spec.id === entry.id) : undefined;
-        const installGuide =
-            (this.platform === 'win32' ? provider?.windowsInstallGuide : undefined) ?? provider?.installGuide;
+        const installGuide = provider?.installGuide;
 
         return {
             id: entry.id,

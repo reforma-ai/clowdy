@@ -3,7 +3,6 @@ import { PopoverScroll } from '@clowdy/components/Popover';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { EditPen, LinkBroken, NewChat, Plug, Refresh, Settings } from '@clowdy/icons/14';
-import { mainFolder } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 
 import { parseEnrolledDaemonId } from '../../bridge/daemons';
@@ -16,10 +15,10 @@ import {
     openRenameThisDeviceDialog,
 } from '../backends/RenameMachineDialog';
 import { cloudServerUpdate, ServerUpdateMenuSection } from '../backends/ServerAutoUpdateMenu';
+import { fallbackNewChatWorkspace, newChatDefaults } from '../chats/newChatDefaults';
 import { fieldsOf, inputOf, NAME_MAX_LENGTH } from '../remote/environmentFields';
 import { reasonOf } from '../remote/remoteActions';
 import { remoteEnvironments } from '../remote/remoteStore';
-import { openNewChat } from './openNewChat';
 
 import type { DaemonEntryStatus } from '../../daemon/registry';
 
@@ -76,8 +75,19 @@ export const DeviceMenu = observer(function DeviceMenu({
 
     const startNewChatHere = () => {
         if (!deviceState) return;
-        const mainId = mainFolder(deviceState.project).id;
-        openNewChat(deviceState, ui, mainId, daemonId);
+        if (newChatDefaults.worktree === 'last') {
+            const remembered = root.lastSpaceChatPlace(project.id);
+            if (remembered?.binding?.daemonId === daemonId) {
+                ui.openDraft([], remembered.folderId, remembered.workspace, null, daemonId, {
+                    automaticWorkspace: remembered.workspace?.mode === 'new',
+                });
+                return;
+            }
+        }
+        const workspace = fallbackNewChatWorkspace();
+        ui.openDraft([], null, workspace, null, daemonId, {
+            automaticWorkspace: workspace?.mode === 'new',
+        });
     };
 
     const renameAction = (() => {

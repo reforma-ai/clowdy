@@ -4,7 +4,7 @@ import { actorChatOwner, getChatOwner, isOwnerVisible, isWorkspaceVisible, LOCAL
 import { backendLinkOf } from '../backend/client';
 import { spaceBranchPrefix } from '../backend/worker/settings';
 import { readBranchPrefix } from '../db/appSettings';
-import { getChat } from '../db/chats';
+import { getChat, runsOfChat } from '../db/chats';
 import { chatsOfWorkspace, getWorkspace, listWorkspacesOfProject, updateWorkspace } from '../db/workspaces';
 import { mergeFolderSettings } from '../domain/folderSettings';
 import { requireProject } from '../domain/projects';
@@ -84,6 +84,15 @@ export const workspaceAsyncHandlers: Pick<AsyncHandlers, 'workspace.create' | 'w
                 ))
         ) {
             throw conflict('Another member owns or has chats in this worktree');
+        }
+        // Close idle agent sessions on linked side chats before removal asserts no idle sessions remain in this worktree.
+        if (targetRecord) {
+            const closing = chatsOfWorkspace(store.db, targetRecord.id)
+                .filter(chatId => getChat(store.db, chatId)?.sideChat === true)
+                .flatMap(chatId => runsOfChat(store.db, chatId))
+                .map(run => services.driver.closeIdleSession(run.id))
+                .filter(each => each !== undefined);
+            if (closing.length > 0) await Promise.all(closing);
         }
         if (command.expectedOrigin) {
             if (

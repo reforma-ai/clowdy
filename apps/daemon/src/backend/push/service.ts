@@ -1,0 +1,233 @@
+import * as messages from '@clowdy/i18n/messages';
+import { BACKEND_PUSH_APP_IDS, BACKEND_PUSH_KINDS, MAX_PUSH_TITLE_LENGTH } from '@clowdy/protocol';
+import { z } from 'zod';
+
+import { queryAll } from '../database';
+import { headerLocale } from '../locale';
+
+import type { BackendMachineId, BackendPushEvent, BackendPushRegistration } from '@clowdy/protocol';
+import type { BackendTransaction } from '../database';
+import type { MailLocale } from '../locale';
+import type { BackendStore } from '../store';
+import type { PushProviders } from './config';
+import type { PushPlatform } from './provider';
+
+/** Phones of one account. The one that has not registered for the longest time makes room. */
+const MAX_REGISTRATIONS = 10;
+/** Pushes of one machine in a minute. More than that is a machine gone wrong, not news. */
+const MAX_PUSHES = 30;
+const WINDOW_MS = 60_000;
+
+const registration = {
+    appId: z.enum(BACKEND_PUSH_APP_IDS),
+    locale: z.string().regex(/^[a-z0-9_-]{2,35}$/i),
+    scope: z.enum(['chats', 'chats-and-threads', 'attention', 'none']),
+    replies: z.boolean(),
+    completionSound: z.boolean(),
+    attentionSound: z.boolean(),
+};
+
+export const pushRegistrationSchema = z.discriminatedUnion('platform', [
+    // Google promises no length: the bound is what an index of PostgreSQL holds with room to spare.
+    z.strictObject({
+        ...registration,
+        platform: z.literal('android'),
+        token: z.string().regex(/^[\w:.-]{16,1024}$/),
+    }),
+    // Neither does Apple, whose tokens have 32 bytes today.
+    z.strictObject({
+        ...registration,
+        platform: z.literal('ios'),
+        token: z
+            .string()
+            .regex(/^(?:[0-9a-f]{2}){32,256}$/i)
+            .toLowerCase(),
+    }),
+]);
+
+const idSchema = z.string().regex(/^[\w-]{1,200}$/);
+
+/** A machine is not trusted: what it sends reaches Google and Apple only through this. */
+const eventSchema = z.object({
+    projectId: idSchema,
+    chatId: idSchema,
+    kind: z.enum(BACKEND_PUSH_KINDS),
+    thread: z.boolean(),
+    title: z
+        .string()
+        .max(MAX_PUSH_TITLE_LENGTH)
+        .transform(title => title.replace(/\p{Cc}+/gu, ' ').trim() || 'Chat'),
+});
+
+interface PushRow {
+    credentialId: string;
+    platform: PushPlatform;
+    appId: string;
+    token: string;
+    locale: MailLocale;
+    scope: BackendPushRegistration['scope'];
+    replies: number;
+    completionSound: number;
+    attentionSound: number;
+    updatedAt: number;
+}
+
+/** Registrations whose session can still sign in, with the machines of its account. `$1` is the time now. */
+const LIVE = `FROM push_registrations r
+    JOIN credential_lifecycle l ON l.id=r."credentialId"
+    JOIN credentials c ON c.hash=l.hash
+    JOIN users u ON u.id=l."userId" AND u."disabledAt" IS NULL
+    JOIN machines m ON m."ownerUserId"=l."userId" AND m."revokedAt" IS NULL
+    WHERE (l."expiresAt" IS NULL OR l."expiresAt">$1)`;
+
+const asksForAttention = ({ kind }: BackendPushEvent) => kind === 'attention' || kind === 'failure';
+
+/** The choice the app makes for its own notifications (`notifyActivity.ts`). */
+function wants({ scope, replies }: PushRow, event: BackendPushEvent): boolean {
+    if (scope === 'none' || (scope === 'chats' && event.thread)) return false;
+    if (event.kind === 'reply' && !replies) return false;
+    return scope !== 'attention' || asksForAttention(event);
+}
+
+const BODIES = {
+    completion: messages.desktop_conversation_chat_finished,
+    reply: messages.desktop_conversation_chat_replied,
+    attention: messages.desktop_conversation_chat_needs_your_attention,
+    failure: messages.desktop_conversation_chat_failed,
+};
+
+/** Phones registered for pushes, and what machines have to tell them. */
+export class BackendPush {
+    /** Called when a phone is gone, so its machines hear of it. */
+    changed: () => void = () => undefined;
+    private readonly used = new Map<string, { pushes: number; until: number }>();
+
+    constructor(
+        private readonly store: BackendStore,
+        private readonly providers: PushProviders = {}
+    ) {}
+
+    private get platforms(): PushPlatform[] {
+        return (['android', 'ios'] as const).filter(platform => this.providers[platform]);
+    }
+
+    /** False when this server has no keys for the platform. It then keeps nothing of the phone. */
+    async register(tx: BackendTransaction, credentialId: string, input: BackendPushRegistration): Promise<boolean> {
+        await this.unregister(tx, credentialId);
+        if (!this.providers[input.platform]) return false;
+        // The phone signed in to another account: its token follows.
+        await tx.execute('DELETE FROM push_registrations WHERE token=$1', [input.token]);
+        await tx.execute(
+            `INSERT INTO push_registrations
+                ("credentialId",platform,"appId",token,locale,scope,replies,"completionSound","attentionSound","updatedAt")
+                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+            [
+                credentialId,
+                input.platform,
+                input.appId,
+                input.token,
+                headerLocale(input.locale.replaceAll('_', '-')) ?? 'en',
+                input.scope,
+                Number(input.replies),
+                Number(input.completionSound),
+                Number(input.attentionSound),
+                Date.now(),
+            ]
+        );
+        const registered = await queryAll<{ credentialId: string }>(
+            tx,
+            `SELECT r."credentialId" FROM push_registrations r JOIN credential_lifecycle l ON l.id=r."credentialId"
+                WHERE l."userId"=(SELECT "userId" FROM credential_lifecycle WHERE id=$1) AND r."credentialId"<>$1
+                ORDER BY r."updatedAt" DESC, r."credentialId"`,
+            [credentialId]
+        );
+        for (const { credentialId: oldest } of registered.slice(MAX_REGISTRATIONS - 1))
+            await this.unregister(tx, oldest);
+        return true;
+    }
+
+    async unregister(tx: BackendTransaction, credentialId: string): Promise<void> {
+        await tx.execute('DELETE FROM push_registrations WHERE "credentialId"=$1', [credentialId]);
+    }
+
+    /** The machines whose owner has a phone that wants pushes. */
+    async activeMachines(): Promise<Set<string>> {
+        const { platforms } = this;
+        if (!platforms.length) return new Set();
+        const rows = await this.store.db.read(tx =>
+            queryAll<{ id: string; platform: PushPlatform }>(
+                tx,
+                `SELECT DISTINCT m.id, r.platform ${LIVE} AND r.scope<>'none'`,
+                [Date.now()]
+            )
+        );
+        return new Set(rows.filter(({ platform }) => platforms.includes(platform)).map(({ id }) => id));
+    }
+
+    /** Sessions that ran out are not deleted themselves, so their phones are forgotten here. */
+    async forgetExpired(): Promise<void> {
+        if (!this.platforms.length) return;
+        await this.store.db.write(tx =>
+            tx.execute(
+                'DELETE FROM push_registrations WHERE "credentialId" IN (SELECT id FROM credential_lifecycle WHERE "expiresAt"<=$1)',
+                [Date.now()]
+            )
+        );
+    }
+
+    /** Sends a machine's event to the phones of its owner. Never throws, and drops what is not valid or too much. */
+    async deliver(machineId: BackendMachineId, input: unknown): Promise<void> {
+        const event = eventSchema.safeParse(input);
+        if (!event.success || !this.take(machineId)) return;
+        try {
+            await this.send(machineId, event.data);
+        } catch (error) {
+            console.warn('A push was not delivered:', error instanceof Error ? error.name : 'unknown');
+        }
+    }
+
+    close(): void {
+        for (const platform of this.platforms) this.providers[platform]?.close?.();
+    }
+
+    private async send(machineId: BackendMachineId, event: BackendPushEvent): Promise<void> {
+        if (!this.platforms.length) return;
+        const rows = await this.store.db.read(tx =>
+            queryAll<PushRow>(tx, `SELECT r.* ${LIVE} AND m.id=$2`, [Date.now(), machineId])
+        );
+        const { projectId, chatId, kind, title } = event;
+        const gone: PushRow[] = [];
+        await Promise.all(
+            rows
+                .filter(row => wants(row, event))
+                .map(async row => {
+                    const result = await this.providers[row.platform]?.send(row, {
+                        title,
+                        body: BODIES[kind]({}, { locale: row.locale }),
+                        data: { projectId, chatId, machineId },
+                        sound: (asksForAttention(event) ? row.attentionSound : row.completionSound) === 1,
+                    });
+                    if (result === 'gone') gone.push(row);
+                })
+        );
+        if (!gone.length) return;
+        await this.store.db.write(async tx => {
+            // A phone that registered again while the push was on its way keeps its new row.
+            for (const { credentialId, token, updatedAt } of gone)
+                await tx.execute(
+                    'DELETE FROM push_registrations WHERE "credentialId"=$1 AND token=$2 AND "updatedAt"=$3',
+                    [credentialId, token, updatedAt]
+                );
+        });
+        this.changed();
+    }
+
+    private take(machineId: string): boolean {
+        const now = Date.now();
+        const current = this.used.get(machineId);
+        if (current && current.until > now) return ++current.pushes <= MAX_PUSHES;
+        for (const [id, { until }] of this.used) if (until <= now) this.used.delete(id);
+        this.used.set(machineId, { pushes: 1, until: now + WINDOW_MS });
+        return true;
+    }
+}

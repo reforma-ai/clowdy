@@ -4,7 +4,7 @@ import type { ContextLimit, MessageDescriptor, PermissionPresetId } from '@clowd
 
 /** How an agent is started over ACP. */
 export type Launch =
-    /** The agent's own program speaks ACP when given these arguments (`cursor-agent acp`). */
+    /** The agent's own program speaks ACP when given these arguments (`opencode acp`). */
     | { kind: 'binary'; args: string[] }
     /**
      * An adapter package wraps the agent. It is fetched on first use by `bun x --bun` (the daemon's own Bun; no Node is needed); `pathEnv` is the variable that points it at
@@ -65,8 +65,6 @@ export interface AgentSpec {
     name: string;
     /** Default concurrent run cap, otherwise the shared agent cap. */
     runCap?: number;
-    /** Additional titles used for the question tool. */
-    questionToolTitles?: readonly string[];
     /** Fold provider data from settings and permissions into launch effects. */
     foldEffects?: (
         effects: readonly SettingEffect[],
@@ -120,14 +118,7 @@ export interface AgentSpec {
      * agent that takes no such limit.
      */
     contextLimit?: { default: ContextLimit; effect: (tokens: number) => SettingEffect };
-    /**
-     * A folder of its own for what the agent keeps between runs (its settings, its session history and, for Cursor, the model every later process
-     * starts on): `env` is the variable that moves it, `dir` its name under the daemon's data folder, `platforms` where moving it is verified to
-     * leave the login alone (anywhere else the agent runs in the person's own folder, as before). Choosing a model for a run changes that default,
-     * so without this a run of Clowdy would change the person's own agent. Only runs use it: reads of the account and the sign-in are the person's own.
-     */
-    isolation?: { env: string; dir: string; platforms: NodeJS.Platform[] };
-    /** The `_meta` of the client capabilities in `initialize`: what this agent needs to hear to offer its full options (Cursor lists a model's effort only to a client that says it can show one). */
+    /** The `_meta` of the client capabilities in `initialize`: what this agent needs to hear to offer its full options (Copilot treats a client as automation unless it says a person drives it). */
     clientMeta?: Record<string, unknown>;
     /**
      * Refuse a run, before its prompt, when it names a model that the session does not advertise: a new session and a resumed one alike, since a session that does not list its models cannot show
@@ -145,8 +136,6 @@ export interface AgentSpec {
     ownImages?: true;
     /** ACP v1 only: how the calls of the agent's own image tool are recognized, and where their images are, for an agent that sends no image content (`NativeImages`). */
     nativeImages?: import('./native-images').NativeImageAdapter;
-    /** Provider-specific ACP v1 child-session wire extension. */
-    v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** Cancel provider-specific requests that cannot be represented faithfully by Clowdy's approval UI. */
     cancelPermissionRequest?: (request: import('./permission').PermissionParams) => boolean;
     /** The message that makes the agent compact its conversation (verified: both report it as a "Compact conversation" tool call and a smaller context). Absent when it has none. */
@@ -190,7 +179,7 @@ export interface AgentSpec {
     taskTools?: TaskChannel;
     /**
      * How the agent reaches the work-plan checklist tool (`plan_update`): `mcp` (the default) exposes it on the session's MCP server; `cli` exposes `clowdy plan update`
-     * in its shell instead (used where `mcpServers` is ignored or requires disk approval, such as Pi and Cursor).
+     * in its shell instead (used where `mcpServers` is ignored or requires disk approval, such as Pi).
      */
     planTools?: TaskChannel;
 }

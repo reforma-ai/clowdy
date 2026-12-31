@@ -49,6 +49,7 @@ export interface ClowdyNativePlugin {
     secretGet(options: { key: string }): Promise<{ value: string | null }>;
     secretSet(options: { key: string; value: string }): Promise<void>;
     secretDelete(options: { key: string }): Promise<void>;
+    isPushConfigured(): Promise<{ configured: boolean }>;
     addListener<K extends keyof NativeEvents>(
         eventName: K,
         listener: (event: NativeEvents[K]) => void

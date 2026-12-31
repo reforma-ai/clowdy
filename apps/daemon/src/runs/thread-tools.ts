@@ -70,7 +70,7 @@ export function threadTools({ threads }: ToolDeps, run: Run): ToolDefinition[] {
                     .string()
                     .optional()
                     .describe(
-                        'The id of an installed agent (claude, codex, cursor, ...); overrides the role setting. Leave unset unless the user asked or you have a strong reason'
+                        'The id of an installed agent (claude, codex, grok, ...); overrides the role setting. Leave unset unless the user asked or you have a strong reason'
                     ),
                 model: z
                     .string()

@@ -8,7 +8,12 @@ import { useEffect, useState } from 'react';
 import { mobileBackends } from './native/mobileBackends';
 import { nativeFetch } from './native/nativeFetch';
 import { NativeWebSocket } from './native/nativeWebSocket';
-import { attachMobileRoot, hideLaunchSplash, onNotificationClick } from './native/platformBridge';
+import {
+    attachMobileRoot,
+    hideLaunchSplash,
+    onNotificationClick,
+    requestNotificationsOnLaunch,
+} from './native/platformBridge';
 
 import type { RootStore } from '@clowdy/app/stores';
 
@@ -57,6 +62,9 @@ export function App() {
 }
 
 function Workspace({ root }: { root: RootStore }) {
-    useEffect(() => hideLaunchSplash(), []);
+    useEffect(() => {
+        hideLaunchSplash();
+        void requestNotificationsOnLaunch();
+    }, []);
     return <ClowdyApp root={root} />;
 }

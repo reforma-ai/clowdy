@@ -126,31 +126,16 @@ function isActiveProvider(agent: AgentInfo | undefined): agent is AgentInfo {
     return agent !== undefined && agent.enabled && agent.status !== 'missing';
 }
 
-function globalTargets(
-    agents: readonly AgentInfo[],
-    dataDir: string | undefined,
-    platform: NodeJS.Platform,
-    env: Env
-): ResolvedProviderTarget[] {
+function globalTargets(agents: readonly AgentInfo[], env: Env): ResolvedProviderTarget[] {
     const byId = new Map(agents.map(agent => [agent.id, agent]));
     const home = homeDir(env);
 
     const claudeEnv = effectiveEnv(env, byId.get('claude'));
     const codexEnv = effectiveEnv(env, byId.get('codex'));
-    const cursorAgent = byId.get('cursor');
-    const cursorEnv = effectiveEnv(env, cursorAgent);
     const copilotEnv = effectiveEnv(env, byId.get('copilot'));
     const opencodeEnv = effectiveEnv(env, byId.get('opencode'));
     const grokEnv = effectiveEnv(env, byId.get('grok'));
     const hermesEnv = effectiveEnv(env, byId.get('hermes'));
-
-    const cursorIsolated =
-        platform === 'darwin' && !!dataDir && cursorAgent?.overrides?.env?.CURSOR_CONFIG_DIR === undefined;
-    const cursorDir = cursorEnv.CURSOR_CONFIG_DIR
-        ? cursorEnv.CURSOR_CONFIG_DIR
-        : cursorIsolated
-          ? join(dataDir, 'agents', 'cursor')
-          : join(home, '.cursor');
 
     const candidates: Array<{
         providerId: string;
@@ -177,14 +162,6 @@ function globalTargets(
             description: 'Global config and [mcp_servers]',
             format: 'toml',
             stub: '',
-        },
-        {
-            providerId: 'cursor',
-            fallbackName: 'Cursor',
-            path: join(cursorDir, 'mcp.json'),
-            description: cursorIsolated ? 'Isolated Clowdy Cursor config' : 'Global MCP servers (mcpServers)',
-            format: 'mcpServers',
-            stub: JSON_MCP_SERVERS_STUB,
         },
         {
             providerId: 'copilot',
@@ -274,14 +251,6 @@ function projectTargets(agents: readonly AgentInfo[], project: Project): Resolve
             stub: '',
         },
         {
-            providerId: 'cursor',
-            fallbackName: 'Cursor',
-            relativePath: join('.cursor', 'mcp.json'),
-            description: 'Project MCP servers',
-            format: 'mcpServers',
-            stub: JSON_MCP_SERVERS_STUB,
-        },
-        {
             providerId: 'opencode',
             fallbackName: 'OpenCode',
             relativePath: 'opencode.json',
@@ -320,14 +289,12 @@ export function listProviderConfigs(
     agents: readonly AgentInfo[],
     options: {
         project?: Project;
-        dataDir?: string;
-        platform?: NodeJS.Platform;
         env?: Env;
     }
 ): McpProviderConfig[] {
     const targets = options.project
         ? projectTargets(agents, options.project)
-        : globalTargets(agents, options.dataDir, options.platform ?? process.platform, options.env ?? process.env);
+        : globalTargets(agents, options.env ?? process.env);
 
     return targets.map(({ stub: _stub, format, ...config }) => {
         const servers = config.exists ? readServers(config.path, format) : [];
@@ -345,9 +312,7 @@ export function ensureProviderConfigFile(
         providerId: string;
         project?: Project;
         folderId?: string;
-        dataDir?: string;
         configPath?: string;
-        platform?: NodeJS.Platform;
         env?: Env;
     }
 ): { path: string } {
@@ -390,7 +355,7 @@ export function ensureProviderConfigFile(
 
     const targets = options.project
         ? projectTargets(agents, options.project)
-        : globalTargets(agents, options.dataDir, options.platform ?? process.platform, options.env ?? process.env);
+        : globalTargets(agents, options.env ?? process.env);
 
     const match = targets.find(
         target =>

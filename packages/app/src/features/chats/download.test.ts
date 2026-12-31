@@ -35,7 +35,7 @@ describe('chat download', () => {
             { kind: 'question', questionId: 'q', title: 'Choose', options: [], answer: 'Yes' },
             { kind: 'reasoning', text: 'private', done: true },
             { kind: 'assistant', text: 'Finish', done: false },
-            { kind: 'session-handoff', reason: 'compact', engine: 'cursor', providerName: 'Cursor' }
+            { kind: 'session-handoff', reason: 'compact', engine: 'grok', providerName: 'Grok Build' }
         );
         const before = JSON.stringify(source);
         const output = downloadTranscript(chat, source);

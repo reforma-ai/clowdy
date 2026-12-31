@@ -847,15 +847,16 @@ describe('the new-chat row', () => {
         expect(buttonNamed(m.desktop_conversation_new_chat())).not.toBeNull();
     });
 
-    it('uses the new worktree default for the first draft in an empty project', async () => {
-        newChatDefaults.setWorktree('new');
+    it('uses the new worktree fallback for the first draft in an empty project unless Folder checkout is selected', async () => {
+        const previous = newChatDefaults.worktree;
+        newChatDefaults.setWorktree('last');
         try {
             store.selectProject(FIXTURE_EMPTY_PROJECT_ID);
             await vi.waitFor(() => expect(store.selectedProject?.status).toBe('ready'));
             await draw();
             expect(store.ui.forProject(FIXTURE_EMPTY_PROJECT_ID).draftWorkspace).toEqual({ mode: 'new' });
         } finally {
-            newChatDefaults.setWorktree('current');
+            newChatDefaults.setWorktree(previous);
         }
     });
 });
@@ -1504,9 +1505,12 @@ describe('grouped by folder', () => {
             });
             await draw();
 
-            expect([...project().chats.keys()].some(id => !before.has(id))).toBe(true);
+            const made = [...project().chats.values()].filter(chat => !before.has(chat.id));
+
+            expect(made).toHaveLength(1);
+            expect(made[0]?.folderId).toBe(API.id);
             expect(folderSelect()).toBeNull();
-            expect(folderLine()?.textContent).toBe('feature/payments');
+            expect(folderLine()?.textContent).toBe(made[0]?.workspace?.branch);
         });
 
         it('says when the folder is gone from the disk', async () => {
@@ -2220,6 +2224,41 @@ describe('chat completion dots', () => {
             });
             await draw();
             expect(dotOf('c-3')).toBeUndefined();
+        } finally {
+            focus.mockRestore();
+        }
+    });
+
+    it('tells the daemon that a failure was seen, and marks nothing in the list', async () => {
+        const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+        const data = createFixtureData();
+        const orch1 = data.runs.find(candidate => candidate.id === 'r-orch-1')!;
+        orch1.status = 'failed';
+        orch1.finishedAt = 500;
+        const transport = new FixtureTransport({
+            data,
+            chatCompletions: true,
+            readStates: { [FIXTURE_PROJECT_ID]: { since: 100, seen: {} } },
+        });
+        const updateSpy = vi.spyOn(transport, 'updateChatReadState');
+        store.dispose();
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().openChat('c-4');
+        });
+        try {
+            const dot = dotOf('c-1');
+            await draw(() => ui().openChat('c-1'));
+            await vi.waitFor(() =>
+                expect(updateSpy).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, {
+                    seen: { 'failure:c-1': 'r-orch-1:500' },
+                })
+            );
+            await draw();
+            expect(dotOf('c-1')).toBe(dot);
+            expect(store.activity.unreadTotal).toBe(0);
         } finally {
             focus.mockRestore();
         }
@@ -4468,9 +4507,9 @@ describe('worktree cards', () => {
             const actions = overviewActions();
             expect([actions[0]?.textContent, actions[1]?.textContent]).toEqual([
                 m.desktop_conversation_new_chat(),
-                m.desktop_settings_copy_archived_chats(),
+                m.desktop_workspace_archive(),
             ]);
-            await press(overviewAction(m.desktop_settings_copy_archived_chats()));
+            await press(overviewAction(m.desktop_workspace_archive()));
         }
         const list = document.body.querySelector<HTMLElement>('[role="grid"][aria-label="Archived chats"]')!;
         await press(list.querySelector<HTMLElement>('[data-key="c-10"] button[aria-label^="Actions of"]')!);

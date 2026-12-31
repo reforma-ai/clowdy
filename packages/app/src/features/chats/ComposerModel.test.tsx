@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { emptyComposerDoc } from '@clowdy/components/RichInput';
 import { defaultAutopilotPolicy } from '@clowdy/protocol';
+import { observable, runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +22,10 @@ import type { CommandInput } from '../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const toasts = vi.hoisted(() => ({ error: vi.fn<(options: { message: string }) => void>() }));
+const toasts = vi.hoisted(() => ({
+    error: vi.fn<(options: { message: string }) => void>(),
+    success: vi.fn(),
+}));
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
@@ -100,6 +104,8 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
     const root$ = {
         ...store,
         command,
+        commandFor: (_transport: unknown, input: CommandInput) => command(input),
+        refreshAgentsFor: async () => {},
         transport,
         daemonIdForTransport: (activeTransport: unknown) =>
             activeTransport === transport ? (current.daemonId ?? 'local') : undefined,
@@ -632,11 +638,11 @@ describe('on the new-chat page', () => {
         });
     });
 
-    it('has a strip with a tab for each provider that is on, in the order Claude Code, Codex, Cursor, on the provider that is held', async () => {
+    it('has a strip with a tab for each provider that is on, in the order Claude Code, Codex, Grok Build, on the provider that is held', async () => {
         await mount();
         await openPicker();
 
-        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
+        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Grok Build']);
         expect(
             tabs()
                 .filter(tab => tab.getAttribute('aria-selected') === 'true')
@@ -702,11 +708,11 @@ describe('on the new-chat page', () => {
             projectId: 'p',
             mode: 'autopilot',
             autopilotPolicy: defaultAutopilotPolicy('safe'),
-            engine: 'cursor',
+            engine: 'grok',
             model: 'gemini-4-carbon',
             effort: 'high',
         });
-        expect(readRemembered()).toMatchObject({ engine: 'cursor', models: { cursor: 'gemini-4-carbon' } });
+        expect(readRemembered()).toMatchObject({ engine: 'grok', models: { grok: 'gemini-4-carbon' } });
     });
 
     it('leaves out a provider that is off, and has no strip with one', async () => {
@@ -737,7 +743,7 @@ describe('on the new-chat page', () => {
             {},
             {
                 change: data => {
-                    data.agents.find(agent => agent.id === 'cursor')!.status = 'missing';
+                    data.agents.find(agent => agent.id === 'grok')!.status = 'missing';
                 },
             }
         );
@@ -822,17 +828,21 @@ describe('on the new-chat page', () => {
         });
     });
 
-    it.each(['Sign in', 'Enter'] as const)(
-        'replaces Send with Sign in and opens provider settings from %s when signed out',
-        async method => {
-            await mount(
-                { defaults: { engine: 'codex' } },
+    it.each([
+        ['Sign in', 'local'],
+        ['Enter', 'enrolled:conn_1:mach_1'],
+    ] as const)(
+        'opens sign-in from %s on %s without losing the draft and sends after success',
+        async (method, daemonId) => {
+            const page = await mount(
+                { defaults: { engine: 'codex' }, daemonId },
                 {
                     change: data => {
                         data.agents.find(agent => agent.id === 'codex')!.signIn = {
                             status: 'signed-out',
                             checkedAt: 1,
                         };
+                        data.agents = observable(data.agents);
                     },
                 }
             );
@@ -846,11 +856,43 @@ describe('on the new-chat page', () => {
             if (method === 'Sign in') await press(signIn);
             else await pressEnter();
 
-            expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
-            expect(sent).toEqual([]);
+            expect(ui.settingsOpen).toBe(false);
+            expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+            expect(sent).toEqual([{ type: 'agent.signIn', id: 'codex' }]);
             expect(editor().getText()).toBe('Build the thing');
+
+            const agent = store.agents.find(agent => agent.id === 'codex')!;
+            act(() => {
+                runInAction(() => {
+                    agent.signIn = { status: 'signed-in', account: { email: 'signed-in@example.com' }, checkedAt: 2 };
+                    agent.signInSession = { step: 'done', startedAt: 1 };
+                });
+            });
+            await page.update({});
+
+            expect(document.querySelector('[role="dialog"]')).toBeNull();
+            await press(button('Send'));
+            expect(sent.filter(command => command.type === 'chat.send')).toMatchObject([{ text: 'Build the thing' }]);
         }
     );
+
+    it('opens sign-in in a started chat whose selected provider is signed out', async () => {
+        await mount(
+            { chat: chatOn({ orchestratorRunId: 'r-started' }), run: runOf() },
+            {
+                change: data => {
+                    data.agents.find(agent => agent.id === 'claude')!.signIn = { status: 'signed-out', checkedAt: 1 };
+                },
+            }
+        );
+        type('Continue the work');
+        await press(button('Sign in to Claude Code'));
+
+        expect(ui.settingsOpen).toBe(false);
+        expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+        expect(sent).toEqual([{ type: 'agent.signIn', id: 'claude' }]);
+        expect(editor().getText()).toBe('Continue the work');
+    });
 
     describe('after a first message failed', () => {
         const failsToSend = (input: CommandInput) =>
@@ -882,7 +924,7 @@ describe('on the new-chat page', () => {
             await openPicker();
 
             // No orchestrator has started, so the provider may still change; the pick is the first of the recent models.
-            expect(tabNames()).toEqual(['Recent models', 'Claude Code', 'Codex', 'Cursor']);
+            expect(tabNames()).toEqual(['Recent models', 'Claude Code', 'Codex', 'Grok Build']);
         });
 
         it('keeps the chat it made on its own choice, and does not call it a page with no provider, when every provider is switched off after', async () => {
@@ -1102,7 +1144,7 @@ describe('in a chat', () => {
         await mount({ chat, run: runOf() });
         await openPicker();
 
-        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
+        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Grok Build']);
         await press(tabs()[1]);
         await press(optionNamed('GPT-6.2 Sol'));
         expect(sent).toEqual([]);
@@ -1239,7 +1281,7 @@ describe('in a chat', () => {
         await mount({ chat });
         await openPicker();
 
-        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
+        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Grok Build']);
 
         await press(tabs()[1]);
         await press(optionNamed('GPT-6.2 Sol'));

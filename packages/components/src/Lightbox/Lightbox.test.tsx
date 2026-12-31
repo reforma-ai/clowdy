@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { COMPACT_SCREEN_QUERY } from '@clowdy/lib/compactScreen';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -461,6 +462,67 @@ describe('Lightbox', () => {
             overlay().scrollTop = 40;
             await pull([100, 110], [100, 200]);
             expect(pullOf()).toBe('');
+        });
+    });
+
+    describe('on a phone', () => {
+        const drawer = () => stage().closest<HTMLElement>('[data-modal-window]')!;
+        const scroller = () => stage().closest<HTMLElement>('[data-slot="lightbox-scroller"]')!;
+        const drag = () => drawer().style.getPropertyValue('--drawer-drag');
+
+        beforeEach(() => {
+            const original = window.matchMedia.bind(window);
+
+            vi.spyOn(window, 'matchMedia').mockImplementation(query =>
+                query === COMPACT_SCREEN_QUERY
+                    ? ({
+                          matches: true,
+                          media: query,
+                          addEventListener: () => undefined,
+                          removeEventListener: () => undefined,
+                      } as unknown as MediaQueryList)
+                    : original(query)
+            );
+        });
+
+        it('is a drawer that follows a pull over the image and closes', async () => {
+            const onOpenChange = vi.fn();
+
+            act(() => root.render(<Lightbox src={GALLERY[0]!.src} alt="Preview" isOpen onOpenChange={onOpenChange} />));
+            await nextFrame();
+            fire('load');
+            expect(drawer().hasAttribute('data-modal-drawer')).toBe(true);
+
+            await touch('touchstart', [[100, 100]]);
+            await touch('touchmove', [[100, 110]]);
+            await touch('touchmove', [[100, 140]]);
+            expect(drag()).toBe('30px');
+            await touch('touchend', []);
+            expect(drag()).toBe('');
+            expect(onOpenChange).not.toHaveBeenCalled();
+
+            await touch('touchstart', [[100, 100]]);
+            await touch('touchmove', [[100, 110]]);
+            await touch('touchmove', [[100, 190]]);
+            await touch('touchend', []);
+            await vi.waitFor(() => expect(onOpenChange).toHaveBeenCalledWith(false));
+        });
+
+        it('scrolls the image in its own place', async () => {
+            await render(GALLERY[0]!.src);
+            fire('load');
+            vi.spyOn(scroller(), 'scrollHeight', 'get').mockReturnValue(9000);
+            vi.spyOn(scroller(), 'clientHeight', 'get').mockReturnValue(600);
+            const scrollBy = vi.spyOn(scroller(), 'scrollBy').mockImplementation(() => undefined);
+
+            pressKey('ArrowDown');
+            expect(scrollBy).toHaveBeenCalledWith({ top: 80 });
+
+            scroller().scrollTop = 40;
+            await touch('touchstart', [[100, 100]]);
+            await touch('touchmove', [[100, 110]]);
+            await touch('touchmove', [[100, 200]]);
+            expect(drag()).toBe('');
         });
     });
 

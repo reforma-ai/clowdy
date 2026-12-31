@@ -42,8 +42,10 @@ vi.mock('../files/openInFiles', async importOriginal => ({
     kindOnDisk: vi.fn(async () => 'file'),
 }));
 // happy-dom has no layout: the view builds its resizable group once its box has a width, which it is told.
+const box = vi.hoisted(() => ({ width: 900 }));
+
 vi.mock('../../../../components/src/SplitView/useBoxWidth', () => ({
-    useBoxWidth: () => [() => undefined, 900],
+    useBoxWidth: () => [() => undefined, box.width],
 }));
 // The diff view has specs of its own (`packages/file-manager/specs`); here it only has to be given the right texts.
 vi.mock('@clowdy/file-manager/react', () => ({
@@ -242,6 +244,7 @@ async function draw() {
 }
 
 beforeEach(() => {
+    box.width = 900;
     // Diff content scenarios opt into expanded cards. The default is covered separately below.
     localStorage.clear();
     sourceControlPreferences.setCollapseDiffs(false);
@@ -1301,6 +1304,7 @@ describe('the Changes tab on a phone', () => {
     const inFront = (element: Element) => element.closest('[inert]') === null;
 
     beforeEach(() => {
+        box.width = 390;
         vi.stubGlobal('matchMedia', () => ({
             matches: true,
             addEventListener: () => undefined,

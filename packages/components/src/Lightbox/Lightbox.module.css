@@ -1,4 +1,13 @@
-.overlay:before {
+/* A phone shows the preview in a full-height bottom drawer (the end of this file). Anywhere else it is a picture on a frosted backdrop. */
+.overlay {
+    --lightbox-thumb-size: 3.5rem;
+    --lightbox-title-height: 2.5rem;
+    --lightbox-description-height: 6rem;
+
+    touch-action: pan-x pan-y;
+}
+
+.overlay:global(:not([data-modal-drawer])):before {
     backdrop-filter: blur(24px);
     opacity: calc(1 - var(--lightbox-fade, 0));
     transition: opacity var(--transition-duration-fast) var(--ease);
@@ -13,21 +22,26 @@
     transition: none;
 }
 
-.overlay:global([data-modal-overlay]).overlay {
+.overlay:global([data-modal-overlay]:not([data-modal-drawer])).overlay {
     --modal-overlay-background: color-mix(in srgb, var(--color-surface) 78%, transparent);
     --lightbox-inset: var(--spacing-40);
     /* The close button sits in the top-right corner, so the top margin clears it. */
     --lightbox-inset-y: var(--spacing-40);
-    --lightbox-content-height: calc(100dvh - 2 * var(--lightbox-inset-y));
-    --lightbox-thumb-size: 3.5rem;
-    --lightbox-title-height: 2.5rem;
-    --lightbox-description-height: 6rem;
+    --lightbox-content-height: calc(
+        100dvh -
+        2 *
+        var(--lightbox-inset-y) -
+        env(safe-area-inset-top, 0px) -
+        env(safe-area-inset-bottom, 0px)
+    );
 
-    padding: var(--lightbox-inset-y) var(--lightbox-inset);
-    touch-action: pan-x pan-y;
+    padding: calc(var(--lightbox-inset-y) + env(safe-area-inset-top, 0px))
+        calc(var(--lightbox-inset) + env(safe-area-inset-right, 0px))
+        calc(var(--lightbox-inset-y) + env(safe-area-inset-bottom, 0px))
+        calc(var(--lightbox-inset) + env(safe-area-inset-left, 0px));
 }
 
-.overlay:global([data-modal-overlay]) .window:global([data-modal-window]) {
+.overlay:global([data-modal-overlay]:not([data-modal-drawer])) .window:global([data-modal-window]) {
     width: fit-content;
     max-width: 100%;
     height: auto;
@@ -37,7 +51,7 @@
     pointer-events: none;
 }
 
-.overlay:global([data-modal-overlay]) :global([data-modal-data]) {
+.overlay:global([data-modal-overlay]:not([data-modal-drawer])) :global([data-modal-data]) {
     min-width: 0;
     max-width: 100%;
     height: auto;
@@ -45,33 +59,37 @@
 }
 
 /* An image at its own size can be wider than the screen too, so the overlay scrolls both ways and nothing above the image holds it back. */
-.overlay:global([data-modal-overlay]).overlay:has(.stage[data-zoomed]) {
+.overlay:global([data-modal-overlay]:not([data-modal-drawer])).overlay:has(.stage[data-zoomed]) {
     align-items: safe center;
     overflow-x: auto;
 }
 
-.overlay:global([data-modal-overlay]):has(.stage[data-zoomed]) .window:global([data-modal-window]),
-.overlay:global([data-modal-overlay]):has(.stage[data-zoomed]) :global([data-modal-data]) {
+.overlay:global([data-modal-overlay]:not([data-modal-drawer])):has(.stage[data-zoomed])
+    .window:global([data-modal-window]),
+.overlay:global([data-modal-overlay]:not([data-modal-drawer])):has(.stage[data-zoomed]) :global([data-modal-data]) {
     max-width: none;
 }
 
 /* An image that scrolls can be under the close button. */
-.overlay:global([data-modal-overlay]):has(.stage:is([data-long], [data-zoomed])) :global([data-modal-close]) {
+.overlay:global([data-modal-overlay]:not([data-modal-drawer])):has(.stage:is([data-long], [data-zoomed]))
+    :global([data-modal-close]) {
     background-color: var(--color-surface);
 }
 
 /* No window of its own: the picture, thumbnails and caption sit straight on the backdrop. */
-.window:global([data-modal-window]) {
+.window:global([data-modal-window]:not([data-modal-drawer])) {
     --modal-background: transparent;
     --modal-border: 0;
     --modal-box-shadow: none;
 }
 
 /* The close button belongs to the screen corner, not to the picture. */
-.overlay:global([data-modal-overlay]) .window:global([data-modal-window]) > :global([data-modal-close]) {
+.overlay:global([data-modal-overlay]:not([data-modal-drawer]))
+    .window:global([data-modal-window])
+    > :global([data-modal-close]) {
     position: fixed;
-    top: var(--spacing-xl);
-    right: var(--spacing-xl);
+    top: calc(var(--spacing-xl) + env(safe-area-inset-top, 0px));
+    right: calc(var(--spacing-xl) + env(safe-area-inset-right, 0px));
     pointer-events: auto;
 }
 
@@ -173,6 +191,11 @@
         max-height: var(--lightbox-caption);
         overflow-y: auto;
         padding-inline: var(--spacing-xs);
+    }
+
+    /* Only a drawer scrolls the image in a place of its own: elsewhere the overlay does. */
+    .scroller {
+        display: contents;
     }
 
     .stage {
@@ -311,85 +334,113 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
-    .overlay:before {
+    .overlay:global(:not([data-modal-drawer])):before {
         animation: none;
     }
 
-    .overlay:before,
+    .overlay:global(:not([data-modal-drawer])):before,
     .viewer {
         transition: none;
     }
 }
 
-/* --tablet-max */
-@media (max-width: 639px) {
-    .overlay:global([data-modal-overlay]).overlay {
-        --lightbox-inset: var(--spacing-md);
+/* The drawer: the title beside the close button, the image in the middle of the room under it, then the description and the thumbnails. */
+.overlay:global([data-modal-drawer]) {
+    :global([data-modal-data]) {
+        grid-template-rows: minmax(0, 1fr);
     }
 
-    .overlay:global([data-modal-overlay]) .window:global([data-modal-window]) > :global([data-modal-close]) {
-        top: var(--spacing-md);
-        right: var(--spacing-md);
-    }
-
-    .overlay:global([data-modal-overlay]) .window:global([data-modal-window]) {
-        width: 100%;
-    }
-
-    /* The image is in the middle of the screen; a tall one gives the room over it to the caption, so nothing scrolls. */
     .viewer {
         display: grid;
-        grid-template-rows: minmax(0, 1fr) auto minmax(max-content, 1fr) auto;
+        grid-template-rows: auto minmax(0, 1fr) auto auto;
         grid-template-columns: minmax(0, 1fr);
         gap: 0;
-        height: var(--lightbox-content-height);
+        min-height: 0;
+        padding-bottom: var(--modal-content-gap);
+        translate: none;
     }
 
-    /* An image larger than the screen makes the viewer larger, and the overlay scrolls. */
-    .viewer:has(.stage:is([data-long], [data-zoomed])) {
-        height: auto;
-        min-height: var(--lightbox-content-height);
-    }
-
-    .overlay:global([data-modal-overlay]):has(.stage[data-zoomed]) .window:global([data-modal-window]) {
-        width: max-content;
-        min-width: 100%;
-    }
-
-    .viewer:has(.stage[data-zoomed]) {
-        grid-template-columns: auto;
-    }
-
-    .viewer:has(.stage[data-zoomed]) .thumbs {
-        width: 0;
-        min-width: 100%;
-    }
-
-    /* The strip is at the bottom, so the image gives up its height instead of its width. */
-    .viewer:has(.thumbs) {
-        --lightbox-strip: calc(var(--lightbox-thumb-size) + 2 * var(--spacing-xs) + var(--spacing-lg));
-    }
-
-    .viewer .picture {
+    .picture,
+    .caption {
         display: contents;
     }
 
-    .viewer .stage {
+    /* As tall as the close button with the room around it, and it ends before the button. */
+    .title {
+        grid-row: 1;
+        /* The close button counts the border of the window in its distance from the top. */
+        margin-top: -1px;
+        padding-block: calc(var(--drawer-close-inset) + (var(--spacing-30) - 1lh) / 2);
+        padding-inline: var(--modal-content-gap) calc(var(--spacing-30) + 2 * var(--drawer-close-inset));
+    }
+
+    .scroller {
+        container-type: size;
         grid-row: 2;
-        justify-self: center;
+        display: flex;
+        align-items: safe center;
+        justify-content: safe center;
+        padding: var(--spacing-xs) var(--modal-content-gap);
+        overflow: auto;
+        overscroll-behavior: contain;
+        scrollbar-width: none;
     }
 
-    .viewer .caption {
+    .stage {
+        --lightbox-image-max-height: 100cqh;
+        --lightbox-stage-size: min(26rem, 100cqh, 100cqw);
+
+        flex: none;
+    }
+
+    /* The drawer has the color of many screenshots, so a line marks where the image ends. */
+    .stage:not([data-status='loaded']),
+    .stage[data-small-image],
+    .stage:not([data-small-image]) .image {
+        box-shadow: 0 0 0 1px var(--color-secondary-muted-border);
+    }
+
+    .description {
         grid-row: 3;
-        margin-top: var(--spacing-lg);
-        text-align: center;
+        max-height: var(--lightbox-description-height);
+        margin-top: var(--spacing-md);
+        padding-inline: var(--modal-content-gap);
+        overflow-y: auto;
     }
 
-    .viewer .thumbs {
+    .thumbs {
         grid-row: 4;
         flex-direction: row;
         max-height: none;
-        margin-top: var(--spacing-lg);
+        margin-top: var(--spacing-md);
+        padding-inline: var(--modal-content-gap);
         overflow: auto hidden;
+    }
+}
+
+/* A phone on its side has no height to give, so the thumbnails stand beside the image. */
+@media (orientation: landscape) and (max-height: 500px) {
+    .overlay:global([data-modal-drawer]) {
+        .viewer:has(.thumbs) {
+            grid-template-columns: auto minmax(0, 1fr);
+        }
+
+        .viewer:has(.thumbs) .title {
+            grid-column: 1 / -1;
+        }
+
+        .viewer:has(.thumbs) :is(.scroller, .description) {
+            grid-column: 2;
+        }
+
+        .thumbs {
+            grid-row: 2 / 4;
+            grid-column: 1;
+            flex-direction: column;
+            margin-top: 0;
+            padding-block: var(--spacing-xs);
+            padding-right: var(--spacing-xs);
+            overflow: hidden auto;
+        }
     }
 }

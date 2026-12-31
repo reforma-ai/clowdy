@@ -241,10 +241,16 @@ describe('MCP OAuth, probing, proxy, and legacy SSE removal', () => {
             dataDir: config.dataDir,
             configDir,
         });
-        const service = new McpService(store, config, registry, { HOME: tempDir() }, 'darwin', {
-            fetchFn: world.mockFetch,
-            autoProbe: false,
-        });
+        const service = new McpService(
+            store,
+            config,
+            registry,
+            { HOME: tempDir() },
+            {
+                fetchFn: world.mockFetch,
+                autoProbe: false,
+            }
+        );
 
         try {
             const oauthServer = service.upsert(undefined, {
@@ -409,10 +415,16 @@ describe('MCP OAuth, probing, proxy, and legacy SSE removal', () => {
             dataDir: config.dataDir,
             configDir,
         });
-        const service = new McpService(store, config, registry, { HOME: tempDir() }, 'darwin', {
-            fetchFn: world.mockFetch,
-            autoProbe: true,
-        });
+        const service = new McpService(
+            store,
+            config,
+            registry,
+            { HOME: tempDir() },
+            {
+                fetchFn: world.mockFetch,
+                autoProbe: true,
+            }
+        );
 
         try {
             const openServer = service.upsert(undefined, {

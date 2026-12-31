@@ -1,8 +1,6 @@
 import { SplitView, type SplitViewColumn } from '@clowdy/components/SplitView';
 import * as m from '@clowdy/i18n/messages';
 import { Vsc } from '@clowdy/icons/14';
-import { useBackLayer } from '@clowdy/lib/backLayers';
-import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { turnScope } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -45,7 +43,6 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
     const model = useMemo(() => (facts ? placeChangesOf(transport, facts) : undefined), [transport, facts]);
     const list = useRef<ChangesListHandle>(null);
     const [front, setFront] = useState<SplitViewColumn>('main');
-    useBackLayer(useCompactScreen() && front === 'sidebar', () => setFront('main'));
     const generation = facts?.generation;
     const scope = model?.effectiveScope;
     // What the open chat's latest run changed is one of the scopes: the tab is told which, since the place's view is shared by the chats that work in it.
@@ -102,6 +99,7 @@ const NativeChangesView = observer(function NativeChangesView({ projectId, place
             onSidebarToggle={() => changesSidebarLayout.toggle()}
             onSidebarWidthChange={width => changesSidebarLayout.setWidth(width)}
             front={front}
+            backTo="main"
             onFrontChange={setFront}
             main={actions => (
                 <div className={styles.reading} data-changes-reading="">

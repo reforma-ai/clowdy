@@ -196,7 +196,7 @@ CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
 
 ## Brand marks
 
-The marks of Claude, OpenAI, Cursor and GitHub appear in the app as icons that show which agent or service is meant. They are trademarks of their respective owners and are used for that purpose only. The Claude and OpenAI marks match the paths of Simple Icons, <https://github.com/simple-icons/simple-icons>, and the Cursor mark is the cube of Cursor's brand kit, <https://cursor.com/brand>. The sources are recorded in `packages/icons/src/logo/SOURCES.md`.
+The marks of Claude, OpenAI and GitHub appear in the app as icons that show which agent or service is meant. They are trademarks of their respective owners and are used for that purpose only. The Claude and OpenAI marks match the paths of Simple Icons, <https://github.com/simple-icons/simple-icons>. The sources are recorded in `packages/icons/src/logo/SOURCES.md`.
 
 ## Reforma
 
@@ -206,7 +206,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 
 ## npm packages
 
-647 packages from the production dependencies of the desktop app, the daemon, the backend's web pages and the mobile app, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
+648 packages from the production dependencies of the desktop app, the daemon, the backend's web pages and the mobile app, with the license each declares in its `package.json`. The copyright column is the notice from the package's own license file, line by line.
 
 | Package | Version | License | Copyright | Source |
 | --- | --- | --- | --- | --- |
@@ -224,6 +224,7 @@ Clowdy contains design-system code, icon packs, a file manager, an animation and
 | `@capacitor/local-notifications` | 9.0.1 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-local-notifications |
 | `@capacitor/network` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
 | `@capacitor/preferences` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
+| `@capacitor/push-notifications` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
 | `@capacitor/share` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
 | `@capacitor/splash-screen` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
 | `@capacitor/status-bar` | 9.0.3 | MIT | Copyright 2020-present Ionic | https://github.com/ionic-team/capacitor-plugins |
@@ -2730,7 +2731,7 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
-### MIT (11 packages)
+### MIT (12 packages)
 
 ```text
 [The copyright notice of each package is in the table above]

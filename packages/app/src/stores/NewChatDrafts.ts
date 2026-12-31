@@ -124,6 +124,8 @@ export interface NewChatDraft {
     readonly daemonId?: string;
     readonly folderId: FolderId | null;
     readonly workspace: ChatWorkspaceChoice | null;
+    /** Local-only flag: whether `workspace: { mode: 'new' }` was chosen automatically as a fallback and has not yet been confirmed on a repository. */
+    readonly automaticWorkspace?: true;
     readonly doc: ComposerDoc;
     readonly createdChat?: Chat;
     readonly firstMessage?: Omit<Extract<Command, { type: 'chat.send' }>, 'type' | 'requestId' | 'chatId'>;
@@ -302,6 +304,7 @@ function restore(value: unknown): NewChatDraft[] {
                 daemonId,
                 folderId,
                 workspace,
+                automaticWorkspace,
                 doc,
                 createdChat,
                 operation,
@@ -325,6 +328,7 @@ function restore(value: unknown): NewChatDraft[] {
                 ...(daemonId && { daemonId }),
                 folderId,
                 workspace,
+                ...(automaticWorkspace === true && workspace?.mode === 'new' && { automaticWorkspace: true as const }),
                 doc,
                 ...(createdChat && { createdChat }),
                 ...(operation && { operation }),
@@ -829,23 +833,30 @@ export class NewChatDrafts {
         this.#unsubscribeFlush();
     }
 
-    createOrOpen(folderId: FolderId | null, workspace: ChatWorkspaceChoice | null, daemonId?: string): NewChatDraft {
+    createOrOpen(
+        folderId: FolderId | null,
+        workspace: ChatWorkspaceChoice | null,
+        daemonId?: string,
+        automaticWorkspace?: boolean
+    ): NewChatDraft {
         const existing = this.findPlace(folderId, workspace, daemonId);
         if (existing) return existing;
-        return this.createWithDoc(folderId, workspace, emptyComposerDoc(), daemonId);
+        return this.createWithDoc(folderId, workspace, emptyComposerDoc(), daemonId, automaticWorkspace);
     }
 
     createWithDoc(
         folderId: FolderId | null,
         workspace: ChatWorkspaceChoice | null,
         doc: ComposerDoc,
-        daemonId?: string
+        daemonId?: string,
+        automaticWorkspace?: boolean
     ): NewChatDraft {
         const draft: NewChatDraft = {
             id: crypto.randomUUID(),
             ...(daemonId && { daemonId }),
             folderId,
             workspace,
+            ...(automaticWorkspace === true && workspace?.mode === 'new' && { automaticWorkspace: true as const }),
             doc,
         };
         this.drafts = [...this.drafts, draft];
@@ -915,18 +926,29 @@ export class NewChatDrafts {
         id: string,
         folderId: FolderId | null,
         workspace: ChatWorkspaceChoice | null,
-        daemonId?: string | null
+        daemonId?: string | null,
+        automaticWorkspace?: boolean
     ): void {
         const previous = this.get(id);
         const prevDaemonId = previous?.daemonId;
         this.drafts = this.drafts.map(draft => {
             if (draft.id !== id) return draft;
-            if (daemonId === undefined) return { ...draft, folderId, workspace };
-            const next = { ...draft, folderId, workspace };
-            if (daemonId === null) {
-                delete next.daemonId;
+            const next: NewChatDraft & { daemonId?: string; automaticWorkspace?: true } = {
+                ...draft,
+                folderId,
+                workspace,
+            };
+            if (automaticWorkspace === true && workspace?.mode === 'new') {
+                next.automaticWorkspace = true;
             } else {
-                next.daemonId = daemonId;
+                delete next.automaticWorkspace;
+            }
+            if (daemonId !== undefined) {
+                if (daemonId === null) {
+                    delete next.daemonId;
+                } else {
+                    next.daemonId = daemonId;
+                }
             }
             return next;
         });
@@ -938,6 +960,17 @@ export class NewChatDrafts {
             }
             this.#scheduleSync(id, { immediate: true });
         }
+    }
+
+    clearAutomaticWorkspace(id: string): void {
+        if (!this.get(id)?.automaticWorkspace) return;
+        this.drafts = this.drafts.map(draft => {
+            if (draft.id !== id || !draft.automaticWorkspace) return draft;
+            const next = { ...draft };
+            delete next.automaticWorkspace;
+            return next;
+        });
+        this.persist();
     }
 
     /**

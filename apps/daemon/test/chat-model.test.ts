@@ -1,7 +1,7 @@
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
 import { commandSchema } from '@clowdy/protocol';
 
-import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
+import { cleanTempDirs, latch, restartHarness, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
 import type { StreamItem } from '@clowdy/protocol';
 import type { Harness, Script } from './helpers';
@@ -231,6 +231,30 @@ describe('the provider, model and reasoning level of a chat', () => {
         expect(h.store.headCursor()).toBe(cursor);
         expect(h.run(runId).engine).toBe('gemini');
         expect(retired.turns).toHaveLength(1);
+    });
+
+    test('a stored chat of the removed Cursor agent opens after a restart and refuses another message', async () => {
+        const engines = new Map([
+            ...scriptEngines(new ScriptEngine(finishing)),
+            ['cursor', new ScriptEngine(finishing)],
+        ]);
+        const before = await startHarness({}, { engines });
+        harnesses.push(before);
+        const project = before.openRepo();
+        const { chat } = before.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { runId } = before.ok('chat.send', { chatId: chat.id, text: 'first' });
+        await waitFor(() => before.run(runId).status === 'succeeded', 'the first turn to end');
+        await before.stop();
+
+        const h = await restartHarness(before);
+        harnesses.push(h);
+
+        const agents = (await (await h.fetch('/v1/agents')).json()) as { id: string }[];
+        expect(agents.some(agent => agent.id === 'cursor')).toBe(false);
+        const items = (await (await h.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
+        expect(JSON.stringify(items)).toContain('first');
+        expect(failure(h.send('chat.send', { chatId: chat.id, text: 'second' })).code).toBe('unavailable');
+        expect(h.run(runId).engine).toBe('cursor');
     });
 
     test('changing the model is not activity: the chat keeps its place in the order', async () => {

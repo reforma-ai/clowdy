@@ -4,8 +4,6 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitView } from '@clowdy/components/SplitView';
 import * as m from '@clowdy/i18n/messages';
 import { Folder } from '@clowdy/icons/14';
-import { useBackSteps } from '@clowdy/lib/backLayers';
-import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -92,8 +90,6 @@ export const FileManagerView = observer(function FileManagerView({
     // would hide it is not there. The host's choice is not changed: it applies again as soon as a file is open, which is how a single file can be edited with the tree away.
     const nothingOpen = manager.tabs.documents.length === 0;
     const treeInFront = nothingOpen || manager.front === 'tree';
-    // On a phone the file is over the tree it was opened from. Where both are on show nothing covers the tree.
-    useBackSteps(useCompactScreen() && !treeInFront ? 1 : 0, () => manager.bringToFront('tree'));
     const rootsKey = scope ? scope.roots.map(({ root }) => root).join('\n') : '';
 
     useEffect(() => {
@@ -152,6 +148,7 @@ export const FileManagerView = observer(function FileManagerView({
             onSidebarToggle={nothingOpen ? undefined : onSidebarToggle}
             onSidebarWidthChange={onSidebarWidthChange}
             front={treeInFront ? 'sidebar' : 'main'}
+            backTo="sidebar"
             onFrontChange={nothingOpen ? undefined : front => manager.bringToFront(front === 'main' ? 'file' : 'tree')}
             main={actions => (
                 <EditorArea

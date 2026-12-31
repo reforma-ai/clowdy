@@ -1,9 +1,9 @@
 import { mainFolder } from '@clowdy/protocol';
 
-import { newChatDefaults } from '../chats/newChatDefaults';
+import { fallbackNewChatWorkspace, newChatDefaults } from '../chats/newChatDefaults';
 import { groupFolderOf, resolveSelection, visibleChats } from './agentTree';
 
-import type { ChatWorkspace, FolderId, ProjectFolder } from '@clowdy/protocol';
+import type { ChatWorkspace, ChatWorkspaceChoice, FolderId, ProjectFolder } from '@clowdy/protocol';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
 
 /** A folder action starts in its checkout; the shortcut uses the open chat's place. */
@@ -21,14 +21,12 @@ export function openNewChat(
     }
     if (!project) {
         if (ui.draft && folderId === undefined) ui.showChat();
-        else
-            ui.openDraft(
-                [],
-                null,
-                folderId === undefined && newChatDefaults.worktree === 'new' ? { mode: 'new' } : null,
-                null,
-                daemonId
-            );
+        else {
+            const workspace = folderId === undefined ? fallbackNewChatWorkspace() : null;
+            ui.openDraft([], null, workspace, null, daemonId, {
+                automaticWorkspace: workspace?.mode === 'new',
+            });
+        }
         return;
     }
 
@@ -56,18 +54,20 @@ export function openNewChat(
     const target = folderId ?? activeFolder ?? main;
     const workspace = activeFolder === target ? chat?.workspace : undefined;
 
-    ui.openDraft(
-        [],
-        target === main ? null : target,
+    const nextWorkspace: ChatWorkspaceChoice | null =
         newChatDefaults.worktree === 'new'
             ? { mode: 'new' }
-            : (newChatDefaults.worktree === 'current' || newChatDefaults.worktree === 'last') &&
-                workspace?.folderId === target
-              ? { mode: 'existing', path: workspace.path }
-              : null,
-        null,
-        daemonId
-    );
+            : newChatDefaults.worktree === 'main'
+              ? null
+              : chat && activeFolder === target
+                ? workspace?.folderId === target
+                    ? { mode: 'existing', path: workspace.path }
+                    : null
+                : fallbackNewChatWorkspace();
+
+    ui.openDraft([], target === main ? null : target, nextWorkspace, null, daemonId, {
+        automaticWorkspace: nextWorkspace?.mode === 'new',
+    });
 }
 
 /**
@@ -109,7 +109,9 @@ export function startNewChat(
         const remembered = root.lastSpaceChatPlace?.(root.selectedProjectId);
         if (remembered) {
             if (remembered.binding) {
-                ui.openDraft([], remembered.folderId, remembered.workspace, null, remembered.binding.daemonId);
+                ui.openDraft([], remembered.folderId, remembered.workspace, null, remembered.binding.daemonId, {
+                    automaticWorkspace: remembered.workspace?.mode === 'new',
+                });
                 return;
             }
             const project = binding ? binding.state : requested ? undefined : root.selectedProject;
@@ -128,7 +130,9 @@ export function startNewChat(
                 const target = activeFolder ?? main;
                 fallbackFolder = target === main ? null : target;
             }
-            ui.openDraft([], fallbackFolder, remembered.workspace, null, daemonId ?? null);
+            ui.openDraft([], fallbackFolder, remembered.workspace, null, daemonId ?? null, {
+                automaticWorkspace: remembered.workspace?.mode === 'new',
+            });
             return;
         }
     }

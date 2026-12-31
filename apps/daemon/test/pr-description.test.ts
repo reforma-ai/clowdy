@@ -251,52 +251,6 @@ describe.skipIf(process.platform === 'win32')('pull request descriptions', () =>
         expect(readFileSync(join(dir, 'file'), 'utf8')).toBe('uncommitted work\n');
     });
 
-    test('gives Cursor bounded pinned evidence in an isolated workspace', async () => {
-        const { dir, service } = setup(
-            JSON.stringify({
-                type: 'result',
-                subtype: 'success',
-                is_error: false,
-                result: JSON.stringify({ title: 'Large change', body: 'Full description' }),
-            })
-        );
-        const git = (...args: string[]) => {
-            const result = Bun.spawnSync(['git', ...args], {
-                cwd: dir,
-                env: { ...process.env, GIT_CONFIG_NOSYSTEM: '1' },
-            });
-            if (result.exitCode !== 0) throw new Error(result.stderr.toString());
-            return result.stdout.toString().trim();
-        };
-        git('init');
-        git('config', 'user.name', 'Test');
-        git('config', 'user.email', 'test@example.com');
-        writeFileSync(join(dir, 'file'), 'before\n');
-        git('add', 'file');
-        git('commit', '-m', 'base');
-        const before = git('rev-parse', 'HEAD');
-        writeFileSync(join(dir, 'file'), `${'large change\n'.repeat(10000)}final marker\n`);
-        git('add', 'file');
-        git('update-index', '--add', '--cacheinfo', `160000,${before},submodule`);
-        git('config', 'diff.ignoreSubmodules', 'all');
-        git('commit', '-m', 'large change');
-        const after = git('rev-parse', 'HEAD');
-        writeFileSync(join(dir, 'file'), 'uncommitted work\n');
-        expect(await service.generate({ agentId: 'cursor', cwd: dir, base: before, head: after })).toEqual({
-            title: 'Large change',
-            body: 'Full description',
-        });
-        const prompt = readFileSync(join(dir, 'prompt'), 'utf8');
-        expect(prompt).toContain('large change');
-        expect(Buffer.byteLength(prompt)).toBeLessThan(100_000);
-        expect(prompt).toContain(`+Subproject commit ${before}`);
-        expect(prompt).not.toContain('uncommitted work');
-        const args = readFileSync(join(dir, 'args'), 'utf8');
-        expect(args).toContain('--mode\nask\n');
-        expect(args).toContain('--sandbox\nenabled\n');
-        expect(readFileSync(join(dir, 'file'), 'utf8')).toBe('uncommitted work\n');
-    });
-
     test('rejects a malformed commit before starting the agent', async () => {
         const { dir, service, input } = setup('');
         await expect(service.generate({ ...input, base: 'a'.repeat(41) })).rejects.toMatchObject({ reason: 'failed' });
