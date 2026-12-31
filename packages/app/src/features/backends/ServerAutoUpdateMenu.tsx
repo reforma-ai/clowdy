@@ -188,7 +188,15 @@ export function cloudServerUpdate(connectionId: string, machineId: string): Serv
 }
 
 /** Metadata is requested only while the menu is open, including reconciliation after reconnect. */
-export function ServerUpdateMenuSection({ targetKey, request }: { targetKey: string; request: ServerUpdateRequest }) {
+export function ServerUpdateMenuSection({
+    targetKey,
+    request,
+    onClose,
+}: {
+    targetKey: string;
+    request: ServerUpdateRequest;
+    onClose?: () => void;
+}) {
     const triggerState = useContext(OverlayTriggerStateContext);
     const isOpen = triggerState?.isOpen ?? true;
     const [status, setStatus] = useState<ServerUpdateStatus>();
@@ -227,9 +235,17 @@ export function ServerUpdateMenuSection({ targetKey, request }: { targetKey: str
     const version = status?.supported ? status.availableVersion : null;
     const open = () => {
         const statusOnly = status?.supported ? status.canCheckOperation : undefined;
-        if (running) openServerUpdateDialog(targetKey, { request, version: operation.version, operation, statusOnly });
-        else if (version && !error) openServerUpdateDialog(targetKey, { request, version, statusOnly });
-        else void load();
+        if (running) {
+            onClose?.();
+            triggerState?.close();
+            openServerUpdateDialog(targetKey, { request, version: operation.version, operation, statusOnly });
+        } else if (version && !error) {
+            onClose?.();
+            triggerState?.close();
+            openServerUpdateDialog(targetKey, { request, version, statusOnly });
+        } else {
+            void load();
+        }
     };
     const title =
         error ??

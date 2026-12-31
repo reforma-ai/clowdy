@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Z_INDEX } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ROUTES } from '@clowdy/protocol';
@@ -362,11 +363,15 @@ describe('DeviceMenu in sidebar device headers', () => {
         await press(menuItemByKey('server-update')!);
         await settle();
         expect(appliedVersions).toEqual([101]);
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
+        expect(deviceHeader().hasAttribute('data-open')).toBe(false);
         const updateDialog = Array.from(document.body.querySelectorAll('[role="dialog"]')).find(element =>
             element
                 .querySelector('[role="status"]')
                 ?.textContent?.includes(m.desktop_connections_server_update_active_chats())
         )!;
+        const updateOverlay = updateDialog.closest<HTMLElement>('[data-modal-overlay]');
+        expect(Number(updateOverlay?.style.zIndex)).toBe(Z_INDEX.confirm);
         expect(updateDialog.textContent).toContain(m.desktop_connections_server_update_active_chats());
         expect(updateDialog.textContent).not.toContain('2 run(s) are active');
 
@@ -375,6 +380,29 @@ describe('DeviceMenu in sidebar device headers', () => {
 
         await press(buttonNamed(updateDialog, m.common_close())!);
         await settle();
+
+        // Opening via right-click context menu also closes when launching the update dialog.
+        await act(async () => {
+            deviceHeader().dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 20 })
+            );
+        });
+        await settle();
+        await vi.waitFor(() =>
+            expect(menuItemByKey('server-update')?.textContent).toContain(m.desktop_connections_update_server())
+        );
+        await press(menuItemByKey('server-update')!);
+        await settle();
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
+        expect(deviceHeader().hasAttribute('data-open')).toBe(false);
+        const contextUpdateDialog = Array.from(document.body.querySelectorAll('[role="dialog"]')).find(element =>
+            element
+                .querySelector('[role="status"]')
+                ?.textContent?.includes(m.desktop_connections_server_update_active_chats())
+        )!;
+        await press(buttonNamed(contextUpdateDialog, m.common_close())!);
+        await settle();
+
         await press(more);
         await settle();
         await press(menuItemByKey('rename')!);
