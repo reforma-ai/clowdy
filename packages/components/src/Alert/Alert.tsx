@@ -26,8 +26,10 @@ export function Alert({ color, className, role = 'alert', children, ...props }: 
 
     return (
         <div role={role} className={cn(styles.alert, className)} data-color={tint} {...props}>
-            {icon}
-            <div className={styles.body}>{body}</div>
+            <div className={styles.lead}>
+                {icon}
+                <div className={styles.body}>{body}</div>
+            </div>
             {action}
         </div>
     );
