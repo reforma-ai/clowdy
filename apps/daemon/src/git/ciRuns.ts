@@ -117,7 +117,7 @@ export const GITHUB_CHECKS_QUERY = [
     'query($owner: String!, $name: String!, $number: Int!) {',
     'repository(owner: $owner, name: $name) { pullRequest(number: $number) {',
     'number title url state headRefOid baseRefName mergedAt',
-    'commits(last: 1) { nodes { commit { ...checks } } }',
+    'commits(last: 1) { nodes { commit { oid ...checks } } }',
     'mergeCommit { oid ...checks }',
     '} } }',
     CHECKS_FRAGMENT,

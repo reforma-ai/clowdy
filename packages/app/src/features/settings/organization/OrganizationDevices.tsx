@@ -279,11 +279,7 @@ export const OrganizationDevices = observer(function OrganizationDevices({
             ) : machines ? (
                 <SettingsLayout.EmptyCard label={isAdmin ? m.org_devices_empty() : m.org_devices_member_empty()} />
             ) : (
-                !error && (
-                    <Text role="status" color="secondary">
-                        {m.common_loading()}
-                    </Text>
-                )
+                !error && <SettingsLayout.Loading />
             )}
             {add && <SettingsLayout.ListActions>{add}</SettingsLayout.ListActions>}
         </SettingsLayout.Section>

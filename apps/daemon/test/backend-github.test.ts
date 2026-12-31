@@ -224,3 +224,145 @@ test('issuer failures do not expose provider credentials', async () => {
     expect(error).toMatchObject({ code: 'forbidden', detail: 'Team GitHub operation failed' });
     expect(String(error)).not.toContain('secret');
 });
+
+test('merge_pull_request requires opt-in grant, stays off public authorizer, and mints contents write once', async () => {
+    const f = await fixture();
+
+    // Regular clone/push/create_pull_request grant is insufficient for merge_pull_request.
+    await expect(
+        f.store.db.write(tx =>
+            f.github.authorizePullRequestMerge(tx, f.actor, f.space.id, f.worker.machine.id, 'org/repo')
+        )
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    // Opt in merge_pull_request on the repository grant.
+    const updated = await f.store.db.write(tx =>
+        f.github.put(tx, f.actor, f.space.id, {
+            ...f.config,
+            operations: ['clone', 'push', 'create_pull_request', 'merge_pull_request'],
+            revision: 1,
+        })
+    );
+    expect(updated.operations).toContain('merge_pull_request');
+
+    // Public authorizer refuses merge_pull_request even when granted.
+    await expect(f.authorize('merge_pull_request')).rejects.toMatchObject({ code: 'invalid' });
+
+    // Internal merge authorizer rejects mismatched pinned grant fields before minting a lease.
+    for (const mismatch of [
+        { installationId: 99, repositoryId: 2, revision: 2 },
+        { installationId: 1, repositoryId: 99, revision: 2 },
+        { installationId: 1, repositoryId: 2, revision: 1 },
+    ]) {
+        await expect(
+            f.store.db.write(tx =>
+                f.github.authorizePullRequestMerge(tx, f.actor, f.space.id, f.worker.machine.id, 'Org/Repo', mismatch)
+            )
+        ).rejects.toMatchObject({ code: 'conflict' });
+    }
+
+    // Internal merge authorizer mints a single-use contents:write lease bound to worker and repo.
+    const lease = await f.store.db.write(tx =>
+        f.github.authorizePullRequestMerge(tx, f.actor, f.space.id, f.worker.machine.id, 'Org/Repo', {
+            installationId: 1,
+            repositoryId: 2,
+            revision: 2,
+        })
+    );
+    expect(lease.operation).toBe('merge_pull_request');
+    expect(lease.repository).toBe('org/repo');
+
+    await expect(
+        f.github.execute((await f.pair()).credential.principal, lease.authorization, f.issuer, async () => null)
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    expect(
+        await f.github.execute(
+            f.worker.credential.principal,
+            lease.authorization,
+            f.issuer,
+            async (token, context) => ({
+                token,
+                context,
+            })
+        )
+    ).toEqual({ token: 'secret', context: { repository: 'org/repo', operation: 'merge_pull_request' } });
+
+    await expect(
+        f.github.execute(f.worker.credential.principal, lease.authorization, f.issuer, async () => null)
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    expect(f.requests).toEqual([
+        {
+            backendId: f.store.backendId,
+            teamId: f.b.team.id,
+            spaceId: f.space.id,
+            repository: 'org/repo',
+            installationId: 1,
+            repositoryId: 2,
+            permissions: { contents: 'write' },
+        },
+    ]);
+});
+
+test('read_merge_readiness requires opt-in merge_pull_request grant and mints read-only permissions once', async () => {
+    const f = await fixture();
+
+    // Regular clone/push/create_pull_request grant is insufficient for merge readiness.
+    await expect(
+        f.store.db.write(tx =>
+            f.github.authorizePullRequestMergeReadiness(tx, f.actor, f.space.id, f.worker.machine.id, 'org/repo')
+        )
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    await f.store.db.write(tx =>
+        f.github.put(tx, f.actor, f.space.id, {
+            ...f.config,
+            operations: ['clone', 'push', 'create_pull_request', 'merge_pull_request'],
+            revision: 1,
+        })
+    );
+
+    // Public authorizer refuses internal read_merge_readiness.
+    await expect(f.authorize('read_merge_readiness' as unknown as BackendGitHubOperation)).rejects.toMatchObject({
+        code: 'invalid',
+    });
+
+    const lease = await f.store.db.write(tx =>
+        f.github.authorizePullRequestMergeReadiness(tx, f.actor, f.space.id, f.worker.machine.id, 'Org/Repo')
+    );
+    expect(lease.operation).toBe('read_merge_readiness');
+
+    expect(
+        await f.github.execute(
+            f.worker.credential.principal,
+            lease.authorization,
+            f.issuer,
+            async (token, context) => ({
+                token,
+                context,
+            })
+        )
+    ).toEqual({ token: 'secret', context: { repository: 'org/repo', operation: 'read_merge_readiness' } });
+
+    await expect(
+        f.github.execute(f.worker.credential.principal, lease.authorization, f.issuer, async () => null)
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    expect(f.requests).toEqual([
+        {
+            backendId: f.store.backendId,
+            teamId: f.b.team.id,
+            spaceId: f.space.id,
+            repository: 'org/repo',
+            installationId: 1,
+            repositoryId: 2,
+            permissions: {
+                contents: 'read',
+                pull_requests: 'read',
+                checks: 'read',
+                actions: 'read',
+            },
+        },
+    ]);
+});

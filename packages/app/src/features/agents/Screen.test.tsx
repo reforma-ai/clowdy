@@ -44,6 +44,7 @@ import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/compo
 import { setFiles } from '../chats/composerFiles';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { refreshFolderGit } from '../openWith/useFolderGit';
+import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import agentListStyles from './AgentList.module.css';
@@ -1912,7 +1913,20 @@ describe('the archive', () => {
         expect(titles()[0]).toMatch(/now$/);
     });
 
-    it('keeps archived side chats out of the main archive', async () => {
+    it('leaves side chats out of the archive where there is no Ask', async () => {
+        await archive('c-2', true);
+        await archive('c-4', true);
+        await draw(() =>
+            runInAction(() => project().chats.set('c-2', { ...project().chats.get('c-2')!, sideChat: true }))
+        );
+        const hasPanelTab = vi.spyOn(store.ui, 'hasPanelTab').mockImplementation(tab => tab !== 'sideChats');
+        await openGlobalArchive();
+
+        expect(titles()).toEqual([expect.stringMatching(/^New chat/)]);
+        hasPanelTab.mockRestore();
+    });
+
+    it('lists archived side chats and opens one in Ask', async () => {
         await archive('c-2', true);
         await archive('c-4', true);
         await draw(() =>
@@ -1920,7 +1934,16 @@ describe('the archive', () => {
         );
         await openGlobalArchive();
 
-        expect(titles()).toEqual([expect.stringMatching(/^New chat/)]);
+        expect(titles()).toEqual([expect.stringMatching(/^New chat/), expect.stringMatching(/^First version/)]);
+
+        const side = sideChatsOf(FIXTURE_PROJECT_ID);
+        const shown = store.selectedProjectUi!.chatId;
+        await press(document.querySelector<HTMLElement>('[aria-label="Archived chats"] [data-key="c-2"]')!);
+        await vi.waitFor(() => expect(side.selected).toBe('c-2'));
+
+        expect(project().chats.get('c-2')?.archivedAt).toBeUndefined();
+        expect(store.selectedProjectUi!.chatId).toBe(shown);
+        await draw(() => side.close('c-2'));
     });
 
     it('opens under the heading and is wider than the column, so a title and its time have room', async () => {
@@ -3624,6 +3647,53 @@ describe('worktree cards', () => {
         await vi.waitFor(() =>
             expect(rowOf(mainKey()).querySelector('[data-commit-count="up"]')?.textContent).toBe('5')
         );
+    });
+
+    it('keeps the unpushed count for an unopened worktree when the listing omits it, and clears it after a push', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const folder = data.projects.find(project => project.id === FIXTURE_PROJECT_ID)!.folders[0]!;
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const branch = workspace.branch!;
+        data.pullRequests[folder.path] = { worktree: 'open' };
+        await restart(data);
+
+        const { transport } = store;
+        const status = transport.getGitStatus.bind(transport);
+        const pushed = Promise.withResolvers<void>();
+        let ahead = 25;
+        let checkingAfterPush = false;
+        vi.spyOn(transport, 'getGitStatus').mockImplementation(async (projectId, place) => {
+            const result = await status(projectId, place);
+            if (place.workspaceId !== workspace.id || !result.isRepository) return result;
+            if (ahead === 0) {
+                checkingAfterPush = true;
+                await pushed.promise;
+            }
+            return { ...result, upstream: { name: `origin/${branch}`, ahead, behind: 0 } };
+        });
+
+        await draw(() => {
+            ui().openChat('c-1');
+            ui().setChatListLayout('worktree');
+        });
+        const badge = () => rowOf(workspaceKey()).querySelector('[data-upstream-ahead]');
+        const count = () => badge()?.querySelector('[data-commit-count="up"]')?.textContent;
+        await vi.waitFor(() => expect(count()).toBe('25'));
+
+        ahead = 26;
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folder.id));
+        await vi.waitFor(() => expect(count()).toBe('26'));
+
+        ahead = 0;
+        try {
+            await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folder.id));
+            await vi.waitFor(() => expect(checkingAfterPush).toBe(true));
+            expect(count()).toBe('26');
+        } finally {
+            await act(async () => pushed.resolve());
+        }
+        await vi.waitFor(() => expect(badge()).toBeNull());
+        expect(rowOf(workspaceKey()).querySelector('[data-pr-state]')?.getAttribute('data-pr-state')).toBe('open');
     });
 
     it('updates sidebar worktree and main checkout ahead badges and branch immediately when GitFacts refreshes status, while a newer WorktreeCache read takes precedence', async () => {

@@ -410,6 +410,41 @@ test('a pull request goes into the base of the worktree, else the default branch
     expect(await baseWith('origin/next', null, '--base', 'main')).toBe('main');
 }, 60_000);
 
+test('the agent merges a ready pull request by its address, commit and method', async () => {
+    const d = await sharedDevice('app', { engines: engines() });
+    const { services } = d.h.daemon;
+    const own = await d.worktree(d.actors.owner, 'own');
+    const url = 'https://github.com/acme/app/pull/7';
+    const sha = 'a'.repeat(40);
+    const refused = await (await shell(d, d.actors.owner, own.chatId, own.path))([
+        'clowdy',
+        'git',
+        'pr-merge',
+        url,
+        '--sha',
+        sha,
+        '--method',
+        'merge',
+    ]);
+    expect(refused).toMatchObject({ code: 1, stdout: '' });
+    expect(refused.stderr).toContain('Merge when ready is off for this chat');
+
+    const asked: unknown[] = [];
+    services.prTriage.mergeReady = async (run, request) => {
+        asked.push([run.chatId, request]);
+        return { url: request.url, sha: 'b'.repeat(40) };
+    };
+    const run = await shell(d, d.actors.owner, own.chatId, own.path);
+    expect(await run(['clowdy', 'git', 'pr-merge', url, '--sha', sha, '--method', 'squash'])).toMatchObject({
+        code: 0,
+        stdout: `Merged ${url} as ${'b'.repeat(40)}\n`,
+    });
+    // A commit cut short or a missing method is no request.
+    expect((await run(['clowdy', 'git', 'pr-merge', url, '--sha', 'aaaa', '--method', 'squash'])).code).not.toBe(0);
+    expect((await run(['clowdy', 'git', 'pr-merge', url, '--sha', sha])).code).not.toBe(0);
+    expect(asked).toEqual([[own.chatId, { url, sha, method: 'squash' }]]);
+}, 60_000);
+
 describe('a hostile agent looks for the token', () => {
     /** Every file below `root` that has the token in it, as it is or as git sends it. */
     function filesWithToken(root: string): string[] {

@@ -416,6 +416,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                                 crossWorktree={false}
                                 worktree={currentWorktree}
                                 aheadMenu={aheadMenu}
+                                worktreeFacts={aheadMenu ? facts : undefined}
                             />
                         )}
                     </PlaceTransportProvider>

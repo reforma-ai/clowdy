@@ -27,6 +27,25 @@ describe('GitHubApi', () => {
         });
     });
 
+    test('supports PUT requests to the API origin with JSON body and redirects refused', async () => {
+        const gh = new FakeGitHub();
+        gh.route('PUT', '/repos/acme/app/pulls/12/merge', { body: { merged: true, sha: 'a'.repeat(40) } });
+
+        const response = await apiOf(gh).repository('acme', 'app', call =>
+            call('PUT', '/repos/acme/app/pulls/12/merge', { sha: 'b'.repeat(40), merge_method: 'merge' })
+        );
+
+        expect(response.status).toBe(200);
+        expect(gh.requests).toHaveLength(1);
+        expect(gh.requests[0]).toMatchObject({
+            method: 'PUT',
+            url: 'https://api.github.com/repos/acme/app/pulls/12/merge',
+            redirect: 'error',
+            body: { sha: 'b'.repeat(40), merge_method: 'merge' },
+        });
+        expect(gh.requests[0]!.headers['content-type']).toBe('application/json');
+    });
+
     test('fails a repository that is not granted, or with no account, with the shared access details and no request', async () => {
         const gh = new FakeGitHub();
         const api = apiOf(gh);

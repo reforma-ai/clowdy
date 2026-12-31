@@ -165,9 +165,7 @@ export function OrganizationPeople({
                         })}
                     </SettingsLayout.Card>
                 ) : (
-                    <Text role="status" color="secondary">
-                        {m.web_loading_people()}
-                    </Text>
+                    <SettingsLayout.Loading label={m.web_loading_people()} />
                 )}
             </SettingsLayout.Section>
             {pendingInvitations.length > 0 && (

@@ -447,6 +447,11 @@ export function agentRows({
     return rows;
 }
 
+/** Whether the chat is a side chat or a thread below one: neither has a row in the list, only a tab in Ask. */
+export function belongsToSideChat(chats: ReadonlyMap<ChatId, Chat>, chat: Chat): boolean {
+    return isSideChat(chat) || ancestorChats(chats, chat.id).some(isSideChat);
+}
+
 /**
  * Roots in their manual order. Chats outside that order go above it, newest first.
  * A thread whose parent is missing or archived stands here too, so it is not lost.

@@ -2,7 +2,6 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { FileIcon } from '@clowdy/components/FileIcon';
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
-import { PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
 import { Text } from '@clowdy/components/Text';
@@ -76,6 +75,7 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
     };
     const install = () => void operation.start('install', () => send(() => store.install(tool.id)));
     const sourceControl = tool.id === 'git' || tool.id === 'gh' || tool.id === 'glab';
+    // A note takes the place of "Not installed": the buttons of the row already say that, and the note says why or what to know first.
     const line = running
         ? tool.maintenance?.message || m.desktop_installing()
         : failed?.message ||
@@ -83,7 +83,9 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
               ? m.desktop_tools_ignored()
               : tool.installed
                 ? tool.version || m.desktop_tools_installed()
-                : m.desktop_connections_not_installed());
+                : tool.note
+                  ? i18nDaemon(tool.note, tool.noteMessage)
+                  : m.desktop_connections_not_installed());
 
     return (
         <div className={styles.row} data-tool={tool.id}>
@@ -108,11 +110,6 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
                 {tool.installed && tool.maintenance?.state === 'done' && tool.maintenance.message && (
                     <Text variant="xs" color="secondary" wrap="anywhere" whitespace="pre-wrap">
                         {tool.maintenance.message}
-                    </Text>
-                )}
-                {!tool.installed && !tool.ignored && tool.note && (
-                    <Text variant="xs" color="secondary" wrap="anywhere" whitespace="normal">
-                        {i18nDaemon(tool.note, tool.noteMessage)}
                     </Text>
                 )}
             </div>
@@ -153,8 +150,8 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
                         </Button>
                     </>
                 ) : sourceControl ? (
-                    <Button size="sm" onPress={() => root.ui.showSettingsPage('source-control')}>
-                        {m.desktop_tools_source_control_settings()}
+                    <Button size="sm" variant="bordered" onPress={() => root.ui.showSettingsPage('source-control')}>
+                        {m.desktop_tools_manage_in_source_control()}
                     </Button>
                 ) : null}
             </RowControls>
@@ -223,7 +220,7 @@ export const DeveloperToolsPage = observer(function DeveloperToolsPage({
                     headerTarget
                 )}
             {store.status === 'failed' && <ReadFailed message={store.error} onRetry={() => void store.refresh()} />}
-            {!store.tools && store.status !== 'failed' && <PanelLoadingState label={m.desktop_tools_checking()} />}
+            {!store.tools && store.status !== 'failed' && <SettingsLayout.Loading label={m.desktop_tools_checking()} />}
             {groups.map(group => (
                 <SettingsLayout.Section key={group.id} title={group.title()} searchId={`developer-tools.${group.id}`}>
                     <SettingsLayout.Card divided={false} className={styles.card}>

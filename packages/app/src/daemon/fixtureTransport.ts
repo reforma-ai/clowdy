@@ -1969,7 +1969,11 @@ export class FixtureTransport implements Transport {
                 ...(this.#toolMaintenance.has(id) && { maintenance: this.#toolMaintenance.get(id) }),
                 ...(this.#toolsScript === 'no_installer' && { canInstall: false, installCommand: undefined }),
                 ...(this.#toolsScript === 'partial' &&
-                    id === 'bun' && { canInstall: false, installCommand: undefined, note: 'Bun is managed by asdf' }),
+                    id === 'bun' && {
+                        canInstall: false,
+                        installCommand: undefined,
+                        note: 'Bun is managed by asdf (~/.asdf/shims/bun). Install or select a version there instead.',
+                    }),
             };
         };
         const fromSourceControl = (

@@ -133,6 +133,29 @@ it.each([
     closeWithLastTab.setEnabled(true);
 });
 
+it('drops the tab of a chat that was archived elsewhere', async () => {
+    const side = sideChatsOf(root.selectedProjectId!);
+    const project = root.selectedProject!;
+    act(() => {
+        side.tabs = [];
+        side.selected = undefined;
+        side.pending = 0;
+        side.add('c-2');
+        side.add('c-1');
+    });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+    await act(async () => project.chats.set('c-1', { ...project.chats.get('c-1')!, archivedAt: 1 }));
+
+    expect(side.tabs).toEqual(['c-2']);
+    expect(side.selected).toBe('c-2');
+});
+
 it('starts a side chat from the empty composer after the last tab closes', async () => {
     const side = sideChatsOf(root.selectedProjectId!);
     act(() => {

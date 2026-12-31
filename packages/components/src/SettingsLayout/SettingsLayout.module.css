@@ -164,6 +164,17 @@
         padding: var(--spacing-20) var(--spacing-40) var(--spacing-40);
     }
 
+    /* The sections of a page, at least 24px apart. The window's scroll gives the padding around them. */
+    .page {
+        display: flex;
+        flex-direction: column;
+        gap: var(--spacing-24);
+    }
+
+    .page:has(> .loading) {
+        flex: 1;
+    }
+
     .paneContent {
         gap: var(--spacing-24);
     }
@@ -271,6 +282,10 @@
 
     .root[data-compact] .scrollContent {
         padding: var(--spacing-lg) var(--spacing-xl) var(--spacing-xl);
+    }
+
+    .scrollContent:has(> .page > .loading) {
+        padding-block: var(--spacing-lg);
     }
 
     .root[data-compact] .headerAction {

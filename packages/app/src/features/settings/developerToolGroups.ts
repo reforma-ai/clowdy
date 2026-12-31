@@ -14,9 +14,9 @@ export const DEVELOPER_TOOL_GROUPS: readonly DeveloperToolGroup[] = [
     {
         id: 'languages',
         title: m.desktop_tools_languages,
-        tools: ['node', 'bun', 'python', 'java', 'go', 'rust'],
+        tools: ['node', 'python', 'java', 'go', 'rust'],
     },
-    { id: 'package-managers', title: m.desktop_tools_package_managers, tools: ['pnpm', 'uv'] },
+    { id: 'package-managers', title: m.desktop_tools_package_managers, tools: ['bun', 'pnpm', 'uv'] },
     { id: 'source-control', title: m.desktop_workspace_source_control, tools: ['git', 'gh', 'glab'] },
     { id: 'utilities', title: m.desktop_tools_utilities, tools: ['docker', 'ripgrep', 'jq'] },
 ];

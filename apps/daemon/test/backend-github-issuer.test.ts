@@ -159,3 +159,86 @@ test('trusted issuer configuration is optional, paired and requires a private ke
     chmodSync(path, 0o600);
     expect(configuredGitHubIssuer(f.store, env)).toBeInstanceOf(GitHubInstallationIssuer);
 });
+
+test('issuer permits read-only merge readiness permission bundle and rejects unsafe combinations', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'github-issuer-readiness-'));
+    cleanup.push(() => rmSync(dir, { recursive: true, force: true }));
+    const store = await BackendStore.openSqlite(dir);
+    cleanup.push(() => store.close());
+    const b = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const space = await store.db.write(tx => store.createSpace(tx, b.client.principal, b.team.id, 'Space'));
+    const github = new BackendGitHub(store);
+    await store.db.write(tx => github.bindInstallation(tx, b.admin.principal, 11, b.team.id));
+
+    const calls: string[] = [];
+    const readOnlyPermissions = {
+        contents: 'read' as const,
+        pull_requests: 'read' as const,
+        checks: 'read' as const,
+        actions: 'read' as const,
+    };
+    const request = (async (url, options) => {
+        const path = new URL(String(url)).pathname;
+        calls.push(`${options!.method} ${path}`);
+        if (path === '/app/installations/11') return Response.json({ id: 11, app_id: 7, suspended_at: null });
+        if (path.endsWith('/access_tokens')) {
+            expect(JSON.parse(options!.body as string)).toEqual({
+                repository_ids: [22],
+                permissions: readOnlyPermissions,
+            });
+            return Response.json({
+                token: 'fixture-readonly-secret',
+                expires_at: new Date(Date.now() + 30 * 60_000).toISOString(),
+                repositories: [{ id: 22, full_name: 'org/repo' }],
+                permissions: { ...readOnlyPermissions, metadata: 'read' },
+            });
+        }
+        if (path === '/repos/org/repo') return Response.json({ id: 22, full_name: 'org/repo' });
+        if (path === '/installation/token') return new Response(null, { status: 204 });
+        throw new Error(`Unexpected request: ${path}`);
+    }) as typeof fetch;
+
+    const issuer = new GitHubInstallationIssuer(store, '7', pem, request);
+    const baseInput = {
+        backendId: store.backendId,
+        teamId: b.team.id,
+        spaceId: space.id,
+        repository: 'org/repo',
+        installationId: 11,
+        repositoryId: 22,
+    };
+
+    expect(
+        await issuer.withToken({ ...baseInput, permissions: readOnlyPermissions }, async token => {
+            expect(token).toBe('fixture-readonly-secret');
+            return 'ok';
+        })
+    ).toBe('ok');
+    expect(calls).toEqual([
+        'GET /app/installations/11',
+        'POST /app/installations/11/access_tokens',
+        'GET /repos/org/repo',
+        'DELETE /installation/token',
+    ]);
+
+    // Unsafe write mixes or ungranted scopes like statuses are rejected before calling GitHub.
+    calls.length = 0;
+    for (const badPermissions of [
+        { contents: 'write', pull_requests: 'read', checks: 'read', actions: 'read' },
+        { contents: 'read', pull_requests: 'write', checks: 'read', actions: 'read' },
+        { contents: 'read', pull_requests: 'read', checks: 'read', actions: 'read', statuses: 'read' },
+        { checks: 'read' },
+        { contents: 'read', actions: 'write' },
+    ]) {
+        await expect(
+            issuer.withToken(
+                {
+                    ...baseInput,
+                    permissions: badPermissions as unknown as typeof readOnlyPermissions,
+                },
+                async () => 'nope'
+            )
+        ).rejects.toMatchObject({ code: 'forbidden' });
+    }
+    expect(calls).toEqual([]);
+});
