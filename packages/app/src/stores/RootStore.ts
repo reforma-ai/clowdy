@@ -58,7 +58,12 @@ import { reasonOf } from '../features/remote/remoteActions';
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { sshDistroOf, thisComputerName } from '../features/remote/remoteView';
 import { blobToBinary, dataUrlToBinary } from '../features/settings/projects/spaceIconCodec';
-import { isSideChat, revealSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
+import {
+    isSideChat,
+    loadedOrStoredSideChatsOf,
+    revealSideChat,
+    sideChatsOf,
+} from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
 import { panelOrder } from '../features/sidePanel/panelOrder';
 import { hasFolderFiles } from '../features/spaceFolders/folderPresence';
@@ -2573,6 +2578,56 @@ export class RootStore {
         return this.daemons.primaryId;
     }
 
+    #reconcileSideChats(projectId: ProjectId): void {
+        const uiProjectId = this.uiProjectIdFor(projectId);
+        const store = loadedOrStoredSideChatsOf(uiProjectId);
+        if (!store || store.tabs.length === 0) return;
+
+        const bindings = this.projectBindings(uiProjectId);
+        const readyStates = bindings.flatMap(binding =>
+            binding.status === 'connected' && binding.state?.status === 'ready' ? [binding.state] : []
+        );
+        if (readyStates.length === 0) return;
+
+        const space = this.spaceForUiProject(uiProjectId);
+        let hasUnavailableDevice =
+            this.remoteDevicesPaused ||
+            bindings.some(binding => binding.status !== 'connected' || binding.state?.status !== 'ready');
+        if (!hasUnavailableDevice && space) {
+            const conn = this.#backends?.connected.find(candidate => candidate.backendId === space.backendId);
+            const dir = conn && this.#backends?.directories.get(conn.id);
+            if (!conn || !dir) {
+                hasUnavailableDevice = true;
+            } else {
+                const others = this.#otherMachines(conn, { teamId: this.#teamIdOfSpace(space) });
+                if (
+                    others.some(machine => {
+                        const daemonId = `enrolled:${conn.id}:${machine.id}`;
+                        const peer = this.enrolled.get(daemonId);
+                        if (!peer) return true;
+                        const entry = this.daemons.entryOf(daemonId);
+                        if (entry?.status !== 'connected' || peer.offlineStale) return true;
+                        const link = this.spaceLinksOf(peer).find(
+                            candidate => candidate.backendId === space.backendId && candidate.spaceId === space.spaceId
+                        );
+                        return link !== undefined && peer.states.get(link.projectId)?.status !== 'ready';
+                    })
+                ) {
+                    hasUnavailableDevice = true;
+                }
+            }
+        }
+
+        for (const tabId of [...store.tabs]) {
+            const found = readyStates.find(state => state.chats.has(tabId))?.chats.get(tabId);
+            if (found) {
+                if (found.archivedAt !== undefined || !isSideChat(found)) store.close(tabId);
+            } else if (!hasUnavailableDevice && store.pending === 0) {
+                store.close(tabId);
+            }
+        }
+    }
+
     /** Records which daemon owns a newly created chat synchronously before SSE `chat.upserted` arrives. */
     rememberChatDaemon(chatId: ChatId, daemonId: string): void {
         if (chatId && daemonId) this.#chatDaemons.prefer(chatId, daemonId);
@@ -2863,6 +2918,7 @@ export class RootStore {
         }
         this.#reconcileProjectUiOrder(daemonId, snapshot);
         if (snapshot.worktreeNames) this.#syncWorktreeNames(daemonId, projectId, snapshot.worktreeNames);
+        this.#reconcileSideChats(projectId);
     }
 
     worktreeNamesScope(projectId: ProjectId, daemonId: string): string {
@@ -5299,6 +5355,7 @@ export class RootStore {
             this.#chatDaemons.delete(data.chatId, session.daemonId);
             for (const runId of data.runIds) this.#runDaemons.delete(runId, session.daemonId);
             if (this.#chatDaemons.of(data.chatId).length === 0) composerDraftSync.forgetChat(data.chatId);
+            loadedOrStoredSideChatsOf(this.uiProjectIdFor(event.projectId))?.close(data.chatId);
         } else if (data.type === 'composerDraft.upserted') {
             this.#draftSyncProjects.add(`${session.daemonId}\0${event.projectId}`);
             composerDraftSync.applyRemoteDraft(data.draft, session.daemonId);
@@ -5321,6 +5378,10 @@ export class RootStore {
         } else if (data.type === 'chat.upserted') {
             this.#chatDaemons.add(data.chat.id, session.daemonId);
             if (data.chat.workspace?.id) this.#workspaceDaemons.add(data.chat.workspace.id, session.daemonId);
+            const prev = session.states.get(event.projectId)?.chats.get(data.chat.id);
+            if ((prev?.sideChat || !prev) && !data.chat.sideChat) {
+                loadedOrStoredSideChatsOf(this.uiProjectIdFor(event.projectId))?.close(data.chat.id);
+            }
         } else if (data.type === 'run.upserted') {
             this.#runDaemons.add(data.run.id, session.daemonId);
         } else if (data.type === 'notice') {
