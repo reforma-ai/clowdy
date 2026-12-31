@@ -285,6 +285,26 @@ describe('the environment block', () => {
         expect(text('Source control')).not.toContain(FIXTURE_WORKTREE_PATH);
     });
 
+    it('toggles Commits and Changed files independently from the Info menu', async () => {
+        await start();
+        await open();
+        await rightClick(infoHeader());
+        const toggle = (id: string) =>
+            document.body.querySelector<HTMLElement>(`[role="menuitemcheckbox"][data-key="${id}"]`)!;
+        const commits = toggle('commits');
+        const files = toggle('changedFiles');
+        expect(commits.getAttribute('aria-checked')).toBe('true');
+        expect(files.getAttribute('aria-checked')).toBe('true');
+
+        await press(commits);
+        expect(block('Commits')).toBeNull();
+        expect(block('Changed files')).not.toBeNull();
+        await press(toggle('commits'));
+        await press(toggle('changedFiles'));
+        expect(block('Commits')).not.toBeNull();
+        expect(block('Changed files')).toBeNull();
+    });
+
     it('collapses and expands a group from its heading chevron and persists across reopening', async () => {
         await start();
         await open();

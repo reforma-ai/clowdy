@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { buttonNamed, press } from '../remote/testing';
 import { ServerUpdateMenuSection } from './ServerAutoUpdateMenu';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -57,24 +58,37 @@ it('launches one update and shows its verified result after the device reconnect
     await act(async () => root.render(null));
     check.mockResolvedValue({
         ...status,
+        operation: { ...running, phase: 'waiting-for-idle', output: 'Release verified' },
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(text()).toContain(m.desktop_connections_server_update_waiting_for_idle());
+    expect(text()).not.toContain('Release verified');
+
+    check.mockResolvedValue({
+        ...status,
         installedVersion: 12,
         availableVersion: null,
         operation: { ...running, status: 'successful', output: 'Server is ready' },
     });
     await act(async () => vi.advanceTimersByTimeAsync(2000));
     expect(text()).toContain(m.desktop_connections_server_updated({ version: 12 }));
+    expect(text()).not.toContain('Server is ready');
+    await press(buttonNamed(document.body, m.desktop_workspace_details())!);
     expect(text()).toContain('Server is ready');
     const count = check.mock.calls.length;
     await act(async () => vi.advanceTimersByTimeAsync(10000));
     expect(check).toHaveBeenCalledTimes(count);
 });
 
-it('opens the log of an existing update without starting another one', async () => {
+it.each([
+    { status: 'failed', detail: 'Release check failed', message: m.desktop_connections_server_update_failed },
+    { status: 'busy', detail: undefined, message: m.desktop_connections_server_update_busy },
+])('shows a $status result from an older server without starting another update', async outcome => {
     vi.useFakeTimers();
     const check = vi
         .fn()
         .mockResolvedValueOnce({ ...status, operation: running })
-        .mockResolvedValue({ ...status, operation: { ...running, status: 'failed', detail: 'Release check failed' } });
+        .mockResolvedValue({ ...status, operation: { ...running, status: outcome.status, detail: outcome.detail } });
     const apply = vi.fn();
     await act(async () => root.render(<ServerUpdateMenuSection targetKey="ssh:one" request={{ check, apply }} />));
     await act(async () => {
@@ -83,5 +97,13 @@ it('opens the log of an existing update without starting another one', async () 
     });
     expect(apply).not.toHaveBeenCalled();
     expect(check).toHaveBeenLastCalledWith(undefined);
-    expect(text()).toContain('Release check failed');
+    expect(text()).toContain(outcome.message());
+    const details = buttonNamed(document.body, m.desktop_workspace_details());
+    if (outcome.detail) {
+        expect(text()).not.toContain(outcome.detail);
+        await press(details);
+        expect(text()).toContain(outcome.detail);
+    } else {
+        expect(details).toBeFalsy();
+    }
 });

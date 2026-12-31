@@ -24,6 +24,7 @@ export interface ServerUpdateOperation {
     version: number;
     status: 'running' | 'successful' | 'failed' | 'busy';
     startedAt: number;
+    phase?: 'preparing' | 'waiting-for-idle' | 'activating';
     updaterPid?: number;
     finishedAt?: number;
     detail?: string;
@@ -184,6 +185,8 @@ export interface RunPromptSuggestion {
  * POST /v1/gitlab/sign-in/cancel   -> { ok: true } (ends the sign-in that runs)
  * POST /v1/gitlab/hosts            -> GitLabSetup (body `GitLabHostRequest`: adds a self-managed GitLab host; 400 for a hostname that is not one, GitLab.com or GitHub's)
  * DELETE /v1/gitlab/hosts?host=    -> GitLabSetup (removes a self-managed host; 400 for GitLab.com)
+ * GET  /v1/git-identity -> GitIdentitySetup (who the commits made on this machine are by; described in `gitIdentity.ts`)
+ * POST /v1/git-identity -> GitIdentitySetup (body `GitIdentity`: saves the author in git's own configuration of this account; 400 for a name or an email git cannot take)
  * GET  /v1/ssh-key?type= -> SshKeySetup (the public SSH key git signs in with on this machine; described in `sshKey.ts`)
  * POST /v1/ssh-key -> SshKeySetup (body `SshKeyRequest`: creates one when there is none, and never replaces a key; 409 when its file is taken, 503 without `ssh-keygen`)
  * GET  /v1/github -> GitHubSetup (Git installation and maintenance on the daemon machine)
@@ -359,6 +362,7 @@ export const ROUTES = {
     gitlabSignIn: '/v1/gitlab/sign-in',
     gitlabSignInCancel: '/v1/gitlab/sign-in/cancel',
     gitlabHosts: '/v1/gitlab/hosts',
+    gitIdentity: '/v1/git-identity',
     sshKey: '/v1/ssh-key',
     github: '/v1/github',
     githubInstall: '/v1/github/install',
@@ -482,7 +486,7 @@ export interface ChatWorkspaceRemoval {
     submodules?: boolean;
     /** The folder is gone from the disk and git still lists the worktree: only `workspaceRemoval` removes what is left of it. */
     missing?: boolean;
-    /** The ref the work was compared with (`origin/main`). */
+    /** The ref the work was compared with (`origin/main`): the comparison base chosen for the worktree, else the one it was made from. */
     base?: string;
     /** The commit the worktree is on and the branch are both in the base: merged, squashed, rebased, or through a merged pull request. */
     branchIntegrated?: boolean;
@@ -581,7 +585,7 @@ export interface WorktreeInfo {
     submodules: boolean;
     /** The commit it is on and its branch are both in `base`, as last fetched; absent for the folder's own checkout and when no base resolves. A squash merge reads as not merged. */
     merged?: boolean;
-    /** The ref `merged` was checked against (`origin/main`): the base the worktree was made from, else the folder's own. Absent with `merged`. */
+    /** The ref `merged` was checked against (`origin/main`): the comparison base chosen for the worktree or the one it was made from, whichever has the work, else the folder's own. Absent with `merged`. */
     base?: string;
     /** Commits ahead of the comparison base for a present, named worktree branch, when there are any. */
     comparisonAhead?: { base: string; count: number };

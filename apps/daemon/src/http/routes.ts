@@ -444,7 +444,7 @@ export function createRoutes(context: RouteContext): Route[] {
     // A merge or a commit can be followed by a second request to sync. Allow it to arrive before replacing the daemon.
     const gitBusy = () => gitOperations > 0 || Date.now() - gitFinishedAt < 1000;
     const gitOperation = async <T>(work: () => Promise<T>): Promise<T> => {
-        if (shuttingDown)
+        if (shuttingDown || services.runs.hasServerUpdateReservation())
             throw unavailable('Clowdy is restarting. Try again', undefined, { key: 'daemon_e94671e1d0b2' });
 
         gitOperations++;
@@ -865,7 +865,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (owner !== String(updaterPid)) {
                     throw unavailable('The server installer is not holding its installation lock');
                 }
-                if (!services.runs.reserveForServerUpdate(updaterPid)) {
+                if (gitBusy() || !services.runs.reserveForServerUpdate(updaterPid)) {
                     throw conflict('This device is busy. Automatic updates will try again later');
                 }
                 return new Response(null, { status: 204 });
@@ -1837,6 +1837,21 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'DELETE',
             pattern: /^\/v1\/gitlab\/hosts$/,
             handle: async (_request, url) => json(await services.gitlab.removeHost(url.searchParams.get('host') ?? '')),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/git-identity$/,
+            handle: async () => json(await services.commitIdentity.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/git-identity$/,
+            handle: async request =>
+                json(
+                    await services.commitIdentity.save(
+                        await readJson(request, z.object({ name: z.string().max(200), email: z.string().max(320) }))
+                    )
+                ),
         },
         {
             method: 'GET',

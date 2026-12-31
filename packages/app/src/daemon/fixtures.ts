@@ -12,6 +12,7 @@ import {
 import { FIXTURE_BRANCH_SCRIPTS } from './fixtureGitBranches';
 import { FIXTURE_CLONE_SCRIPTS } from './fixtureGitClone';
 import { FIXTURE_GITHUB_INSTALL_SCRIPTS, FIXTURE_GITHUB_SIGNIN_SCRIPTS } from './fixtureGitHubSetup';
+import { FIXTURE_GIT_IDENTITY_SCRIPTS } from './fixtureGitIdentity';
 import { FIXTURE_FORGE_SCRIPTS, FIXTURE_GITLAB_SCRIPTS, FIXTURE_GITLAB_SELF_HOST } from './fixtureGitLabSetup';
 import { FIXTURE_GITHUB_SCRIPTS, FIXTURE_PUBLISH_SCRIPTS } from './fixtureGitPublish';
 import { FIXTURE_REMOTE_SCRIPTS } from './fixtureGitRemote';
@@ -23,6 +24,7 @@ import type { FixturePullRequestScript, FixtureSetupScript } from './fixtureData
 import type { FixtureBranchScript } from './fixtureGitBranches';
 import type { FixtureCloneScript } from './fixtureGitClone';
 import type { FixtureGitHubInstallScript, FixtureGitHubSignInScript } from './fixtureGitHubSetup';
+import type { FixtureGitIdentityScript } from './fixtureGitIdentity';
 import type { FixtureForgeScript, FixtureGitLabScript } from './fixtureGitLabSetup';
 import type { FixtureGitHubScript, FixturePublishScript } from './fixtureGitPublish';
 import type { FixtureRemoteScript } from './fixtureGitRemote';
@@ -57,6 +59,7 @@ export interface FixtureOptions {
     gitlab?: Exclude<FixtureGitLabScript, 'ready'>;
     forge?: FixtureForgeScript;
     sshKey?: FixtureSshKeyScript;
+    author?: FixtureGitIdentityScript;
     install?: FixtureGitHubInstallScript;
     signin?: FixtureGitHubSignInScript;
     remote?: FixtureRemoteScript;
@@ -118,6 +121,7 @@ export function fixtureOptions(search: string): FixtureOptions {
     const github = oneOf(params.get('github'), FIXTURE_GITHUB_SCRIPTS);
     const gitlab = oneOf(params.get('gitlab'), FIXTURE_GITLAB_SCRIPTS);
     const sshKey = oneOf(params.get('sshkey'), FIXTURE_SSH_KEY_SCRIPTS);
+    const author = oneOf(params.get('author'), FIXTURE_GIT_IDENTITY_SCRIPTS);
     const forge = oneOf(params.get('forge'), FIXTURE_FORGE_SCRIPTS);
     const install = oneOf(params.get('install'), FIXTURE_GITHUB_INSTALL_SCRIPTS);
     const signin = oneOf(params.get('signin'), FIXTURE_GITHUB_SIGNIN_SCRIPTS);
@@ -157,6 +161,7 @@ export function fixtureOptions(search: string): FixtureOptions {
         ...(gitlab && { gitlab }),
         ...(forge && { forge }),
         ...(sshKey && { sshKey }),
+        ...(author && { author }),
         ...(install && { install }),
         ...(signin && { signin }),
         ...(remote && { remote }),
@@ -182,6 +187,7 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         gitlab,
         forge,
         sshKey,
+        author,
         install,
         signin,
         remote,
@@ -226,10 +232,11 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         tools: options.tools,
         ...(gitlab && { gitLab: gitlab }),
         ...(sshKey && { sshKey }),
+        ...(author && { author }),
         servers,
     });
     transport.capabilities = {
-        ...resolveChannelConfig({ isLocal: true }).capabilities,
+        ...resolveChannelConfig({}).capabilities,
         deviceTools: options.tools !== 'unsupported',
         setupRetry: true,
     };

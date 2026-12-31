@@ -91,6 +91,8 @@ import type {
     GitHubRepositoryAccess,
     GitHubRepositoryAccessModeRequest,
     GitHubToolId,
+    GitIdentity,
+    GitIdentitySetup,
     GitInitRequest,
     GitInitResult,
     GitLabAccountResult,
@@ -1246,6 +1248,14 @@ export class HttpTransport implements Transport {
 
     async ignoreDeviceTool(tool: DeviceToolId, ignored: boolean): Promise<void> {
         await this.#write(ROUTES.toolsIgnore, { tool, ignored } satisfies DeviceToolIgnoreRequest);
+    }
+
+    getGitIdentity(): Promise<GitIdentitySetup> {
+        return this.#read(ROUTES.gitIdentity);
+    }
+
+    saveGitIdentity(identity: GitIdentity): Promise<GitIdentitySetup> {
+        return this.#write(ROUTES.gitIdentity, identity);
     }
 
     getSshKey(type?: SshKeyType): Promise<SshKeySetup> {

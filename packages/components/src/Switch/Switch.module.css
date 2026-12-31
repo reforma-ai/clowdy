@@ -24,7 +24,7 @@
         cursor: inherit;
     }
 
-    .root:focus-visible .track {
+    .root:is(:focus-visible, [data-focus-visible]) .track {
         outline: var(--spacing-4) solid var(--color-focus-ring);
         outline-offset: 0;
     }

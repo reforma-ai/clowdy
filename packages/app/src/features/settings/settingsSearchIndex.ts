@@ -593,6 +593,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'bitbucket codeberg azure devops gitea public key id_ed25519 id_rsa openssh',
     },
     {
+        id: 'source-control.commit-author',
+        pageId: 'source-control',
+        targetId: 'source-control.commit-author',
+        label: m.desktop_commit_author,
+        description: m.desktop_commit_author_form_description,
+        keywords: 'git identity user.name user.email name email committer',
+    },
+    {
         id: 'source-control.git-text-provider',
         pageId: 'source-control',
         targetId: 'source-control.git-text-provider',

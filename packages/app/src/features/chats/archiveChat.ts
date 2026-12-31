@@ -187,6 +187,8 @@ export async function archiveChat(
                         initial,
                     }),
                     confirmLabel: m.desktop_settings_chat_archive_action(),
+                    confirmColor: 'contrast',
+                    destructive: () => choice.losesWork === true,
                     errorIn: 'dialog',
                     onConfirm: async () => {
                         const ok = await archiveChatDirect(root, ui, chat, isOpen, navigationVersion, {

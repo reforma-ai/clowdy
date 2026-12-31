@@ -1,9 +1,11 @@
+import { Button } from '@clowdy/components/Button';
 import { Modal } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { useEffect, useRef, useState } from 'react';
+import { ChevronDown } from '@clowdy/icons/8';
+import { useEffect, useId, useRef, useState } from 'react';
 
 import { reasonOf } from '../remote/remoteActions';
 import styles from './ServerUpdateDialog.module.css';
@@ -25,7 +27,7 @@ export function openServerUpdateDialog(targetKey: string, props: ServerUpdateDia
     Modal.create({
         name: `server-update:${targetKey}`,
         reuseExisting: false,
-        width: 600,
+        width: 420,
         closeButton: true,
         closeOnEscape: true,
         clickOut: true,
@@ -36,8 +38,10 @@ export function openServerUpdateDialog(targetKey: string, props: ServerUpdateDia
 function ServerUpdateDialog({ request, version, operation, statusOnly }: ServerUpdateDialogProps) {
     const start = useRef<Promise<ServerUpdateOperation> | undefined>(undefined);
     const [result, setResult] = useState(operation);
-    const [error, setError] = useState<string>();
+    const [error, setError] = useState<{ detail?: string }>();
     const [reconnecting, setReconnecting] = useState(false);
+    const [detailsOpen, setDetailsOpen] = useState(false);
+    const logId = useId();
 
     useEffect(() => {
         let disposed = false;
@@ -49,11 +53,11 @@ function ServerUpdateDialog({ request, version, operation, statusOnly }: ServerU
                 const status = await request.check(statusOnly);
                 if (disposed) return;
                 if (!status.supported) {
-                    setError(status.reason);
+                    setError({ detail: status.reason });
                     return;
                 }
                 if (status.operation?.id !== id) {
-                    setError(m.desktop_connections_server_update_result_unavailable());
+                    setError({});
                     return;
                 }
                 setResult(status.operation);
@@ -64,7 +68,7 @@ function ServerUpdateDialog({ request, version, operation, statusOnly }: ServerU
                 if (disposed) return;
                 connectionLostAt ??= Date.now();
                 if (Date.now() - connectionLostAt >= RECONNECT_TIMEOUT) {
-                    setError(reasonOf(failure));
+                    setError({ detail: reasonOf(failure) });
                     return;
                 }
                 setReconnecting(true);
@@ -80,7 +84,7 @@ function ServerUpdateDialog({ request, version, operation, statusOnly }: ServerU
                 if (next.status === 'running') void check(next.id);
             },
             failure => {
-                if (!disposed) setError(reasonOf(failure));
+                if (!disposed) setError({ detail: reasonOf(failure) });
             }
         );
         return () => {
@@ -90,38 +94,74 @@ function ServerUpdateDialog({ request, version, operation, statusOnly }: ServerU
     }, [request, version, operation, statusOnly]);
 
     const running = !error && (!result || result.status === 'running');
-    const failed = Boolean(error) || result?.status === 'failed' || result?.status === 'busy';
-    const message =
-        error ??
-        result?.detail ??
-        (reconnecting
-            ? m.desktop_connections_server_update_reconnecting()
-            : result?.status === 'busy'
-              ? m.desktop_connections_server_update_busy()
-              : result?.status === 'failed'
-                ? m.desktop_connections_server_update_failed()
-                : result?.status === 'successful'
-                  ? m.desktop_connections_server_updated({ version })
-                  : m.desktop_connections_updating_server());
+    const waiting = running && result?.phase === 'waiting-for-idle';
+    const failed = Boolean(error) || result?.status === 'failed';
+    // Older updaters also use "busy" for a held installer lock, so only report active chats when the log confirms it.
+    const activeChats =
+        result?.status === 'busy' &&
+        /^clowdy-server: upgrade refused: [1-9]\d* run\(s\) are active\b/m.test(result.output ?? '');
+    let message = m.desktop_connections_updating_server();
+    if (failed) {
+        message =
+            error && result
+                ? m.desktop_connections_server_update_result_unavailable()
+                : m.desktop_connections_server_update_failed();
+    } else if (activeChats) {
+        message = m.desktop_connections_server_update_active_chats();
+    } else if (result?.status === 'busy') {
+        message = m.desktop_connections_server_update_busy();
+    } else if (result?.status === 'successful') {
+        message = m.desktop_connections_server_updated({ version });
+    } else if (reconnecting) {
+        message = m.desktop_connections_server_update_reconnecting();
+    } else if (waiting) {
+        message = m.desktop_connections_server_update_waiting_for_idle();
+    }
+    const output = [error?.detail ?? result?.detail, result?.output].filter(Boolean).join('\n\n');
+    const showLiveOutput = running && !waiting;
+    const showOutput = showLiveOutput || detailsOpen;
 
     return (
-        <DialogLayout title={m.desktop_connections_update_server()}>
+        <DialogLayout title={m.desktop_connections_update_server()} className={styles.dialog}>
             <div className={styles.status} role={failed ? 'alert' : 'status'}>
-                {running && <Spinner size="xs" aria-hidden="true" />}
-                <Text color={failed ? 'danger' : 'secondary'} wrap="anywhere">
+                {running && (!waiting || reconnecting) && <Spinner size="xs" aria-hidden="true" />}
+                <Text variant="sm" color="secondary" wrap="anywhere">
                     {message}
                 </Text>
             </div>
-            {result?.output && (
-                <Text
-                    as="pre"
-                    variant="code"
-                    className={styles.output}
-                    aria-label={m.desktop_connections_server_update_output()}
-                    tabIndex={0}
-                >
-                    {result.output}
-                </Text>
+            {output && (
+                <div className={styles.details}>
+                    {!showLiveOutput && (
+                        <Button
+                            variant="inline"
+                            color="secondary"
+                            size="xs"
+                            aria-expanded={detailsOpen}
+                            aria-controls={logId}
+                            onPress={() => setDetailsOpen(open => !open)}
+                        >
+                            <ChevronDown className="chevron next" aria-expanded={detailsOpen} aria-hidden />
+                            <Text variant="sm" color="inherit">
+                                {m.desktop_workspace_details()}
+                            </Text>
+                        </Button>
+                    )}
+                    <div id={logId} className={styles.log} hidden={!showOutput}>
+                        {showOutput && (
+                            <Text
+                                as="pre"
+                                variant="code"
+                                className={styles.output}
+                                aria-label={m.desktop_connections_server_update_output()}
+                                role="region"
+                                onFocus={() => setDetailsOpen(true)}
+                                tabIndex={0}
+                            >
+                                {output}
+                            </Text>
+                        )}
+                    </div>
+                </div>
             )}
         </DialogLayout>
     );

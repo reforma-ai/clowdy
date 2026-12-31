@@ -4,6 +4,7 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 
 import { displayError } from '../../shared/i18nDaemon';
+import { openCommitAuthorForm } from '../settings/commitAuthor/CommitAuthorForm';
 import { FileListCard } from './FileListCard';
 import { GitHubAccessActions } from './GitHubAccessActions';
 
@@ -24,6 +25,16 @@ export function showGitFailure(
         ? [...new Set(paths.filter((path): path is string => typeof path === 'string'))]
         : [];
 
+    const addAuthor =
+        transport &&
+        details &&
+        typeof details === 'object' &&
+        'reason' in details &&
+        details.reason === 'commit_author_missing'
+            ? () => openCommitAuthorForm({ transport })
+            : undefined;
+    const action = addAuthor ?? retry;
+
     openConfirmModal(
         {
             title,
@@ -41,13 +52,17 @@ export function showGitFailure(
                     )}
                 </Box>
             ),
-            confirmLabel: retry ? m.desktop_workspace_retry_sync_text() : m.common_close(),
+            confirmLabel: addAuthor
+                ? m.desktop_commit_author_add_details()
+                : retry
+                  ? m.desktop_workspace_retry_sync_text()
+                  : m.common_close(),
             confirmColor: 'contrast',
             cancelLabel: m.common_close(),
-            showCancel: !!retry,
-            initialFocus: retry ? 'cancel' : 'confirm',
+            showCancel: !!action,
+            initialFocus: retry && !addAuthor ? 'cancel' : 'confirm',
             errorIn: 'dialog',
-            onConfirm: () => retry?.(),
+            onConfirm: () => action?.(),
         },
         { width: 480 }
     );

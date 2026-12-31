@@ -442,10 +442,16 @@ describe('archiveChat with a managed worktree', () => {
         expect(inputs[0]!.checked).toBe(false);
         expect(inputs[1]!.checked).toBe(false);
 
+        const confirmColor = () =>
+            [...dialog().querySelectorAll('button')].find(button => button.textContent === 'Archive chat')!.dataset
+                .color;
+        expect(confirmColor()).toBe('contrast');
+
         // Turning branch deletion ON enables worktree removal too, with discard confirmed.
         await act(async () => inputs[1]!.click());
         expect(inputs[0]!.checked).toBe(true);
         expect(inputs[1]!.checked).toBe(true);
+        expect(confirmColor()).toBe('danger');
 
         await modalOptions.onConfirm();
         await expect(promise).resolves.toBe(true);

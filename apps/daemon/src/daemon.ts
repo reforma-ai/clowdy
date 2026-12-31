@@ -3,11 +3,20 @@ import { join } from 'node:path';
 import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
-import { actingFor, actingMember, actorChatOwner, getChatOwner, getRunOwner, isOwnersWork } from './actor';
+import {
+    actingFor,
+    actingMember,
+    actorChatOwner,
+    getChatOwner,
+    getRunOwner,
+    isOwnersWork,
+    isSomeoneElsesWork,
+} from './actor';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
 import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/github';
+import { machineOwner } from './backend/worker/machineOwner';
 import { defaultWorkerOps } from './backend/worker/ops';
 import { WorkerPushEvents } from './backend/worker/pushEvents';
 import { SpaceSettingsPolicies } from './backend/worker/settings';
@@ -48,6 +57,7 @@ import { CiReader } from './git/ciRuns';
 import { GitClone } from './git/clone';
 import { isPublicGitHubRepository } from './git/cloneEngine';
 import { GitWrites } from './git/commit';
+import { CommitIdentity, standInFile } from './git/commitIdentity';
 import { CreatePullRequests } from './git/createPullRequest';
 import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
@@ -329,13 +339,25 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         /** Commits made for a member carry the member's name, whichever way they are made. */
         const gitEnvOf = (member: ChatOwner | undefined) =>
             member ? memberGitEnv(readMemberProfile(store.db, member)) : {};
-        gitEnvironment.identity ??= () => gitEnvOf(actingMember());
+        const commitIdentity = new CommitIdentity({
+            db: store.db,
+            file: standInFile(config.dataDir),
+            github: githubApi,
+        });
+        gitEnvironment.identity ??= () => {
+            const member = actingMember();
+            if (member) return gitEnvOf(member);
+            return isSomeoneElsesWork() ? {} : commitIdentity.envForWrite();
+        };
         const driver = new RunDriver({
             // A member's chat on a shared machine does not get to ask the owner's desktop.
             environment: run => {
                 const member = run.chatId ? getChatOwner(store.db, run.chatId) : getRunOwner(store.db, run.id);
                 if (member) return gitEnvOf(member);
-                return (run.chatId && sshAgents?.env({ kind: 'chat', id: run.chatId })) || {};
+                return {
+                    ...commitIdentity.env(),
+                    ...(run.chatId && sshAgents?.env({ kind: 'chat', id: run.chatId })),
+                };
             },
             beforeLaunch: runId => hostedExecutions.begin(runId),
             store,
@@ -640,7 +662,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 modeChanged: () => pullRequests.clearModeCache?.(),
                 auth: githubApp,
                 network: gitNetwork,
-                announce: () => announceGitHubChanged(store),
+                announce: () => {
+                    commitIdentity.gitHubChanged();
+                    announceGitHubChanged(store);
+                },
             }),
             config,
             store,
@@ -705,6 +730,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             github,
             gitlab,
             tools,
+            commitIdentity,
             sshKey: options.sshKey ?? new SshKeyService(),
             glab,
             gitLabHosts,
@@ -866,6 +892,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // The machine role: one outgoing connection to each backend this machine is paired with.
         if (machinePlatform()) {
             const workerStore = workerStoreFor(config.dataDir);
+            commitIdentity.account = () => machineOwner(workerStore);
             unsubscribeLinks = workerStore.subscribeLinks((projectId, link) => {
                 store.tx(() =>
                     store.emit(projectId, { type: 'project.spaceLink.changed', link }, `spaceLink:${projectId}`)
@@ -891,6 +918,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 onConnected: backendId => {
                     chatActivityRef?.syncBackend(backendId);
                     void usageSync?.sync();
+                    commitIdentity.accountsChanged();
                 },
                 onPushState: active => pushEvents.setActive(active),
                 ops: defaultWorkerOps,

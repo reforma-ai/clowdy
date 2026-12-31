@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 
-import { renderBackendUnit, renderUnit, servicePath, systemdWord } from './unit';
+import { renderAutoUpdateService, renderBackendUnit, renderUnit, servicePath, systemdWord } from './unit';
 
 const options = {
     home: '/home/me',
@@ -125,4 +125,8 @@ test('the daemon unit takes no rights from its terminals, agents and installers:
     expect(unit).not.toMatch(
         /^(NoNewPrivileges|Private|Protect|Restrict|Lock|ReadWritePaths|ReadOnlyPaths|SystemCall|Capability)/m
     );
+});
+
+test('the periodic update service can wait for active work without a oneshot startup timeout', () => {
+    expect(renderAutoUpdateService(options)).toContain('TimeoutStartSec=infinity\n');
 });

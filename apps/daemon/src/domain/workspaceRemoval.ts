@@ -29,7 +29,7 @@ import {
     workingTreeRoot,
 } from '../git/state';
 import { resolveRef } from '../git/status';
-import { readWorktreeBase, resolveWorktreeBase } from '../git/worktreeBase';
+import { chosenBase, landedBase, readWorktreeBase, resolveWorktreeBase } from '../git/worktreeBase';
 import { MOVED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
 import { archiveStoppedChats, deleteChat, parentChain, requireChat, stoppedSubtree } from './chats';
 import { gitRead } from './git';
@@ -418,9 +418,13 @@ async function checkedOutBranchOfTree(
 }
 
 /** Whether the branch is one the repository or the worktree starts from: the recorded base, the folder's own, the configured one and the default. */
-async function isBaseBranch(folder: ProjectFolder, record: WorkspaceRecord, branch: string): Promise<boolean> {
+async function isBaseBranch(
+    folder: ProjectFolder,
+    record: WorkspaceRecord | undefined,
+    branch: string
+): Promise<boolean> {
     const bases = [
-        record.base,
+        record?.base,
         folder.settings?.baseBranch,
         ...(await Promise.all([baseOf(folder), defaultBranchOf(folder.path)])),
     ];
@@ -491,7 +495,7 @@ interface Assessment {
 }
 
 /**
- * Compares the work of the worktree with its bases as last fetched: the one it was made from and the folder's own, each as `resolveRef` reads it (`origin/main` when the local
+ * Compares the work of the worktree with its bases as last fetched: the one the person compares it with, the one it was made from and the folder's own, each as `resolveRef` reads it (`origin/main` when the local
  * `main` is behind). The commit the tree is on counts as well as the branch: an agent may have moved it to another branch or to a detached HEAD.
  */
 async function assess(
@@ -502,7 +506,9 @@ async function assess(
 ): Promise<Assessment> {
     const cwd = folder.path;
     const { branch, head, changes, submodules } = verdict;
-    const names = [...new Set([record.base, await baseOf(folder)])].filter(name => name !== undefined);
+    const names = [...new Set([chosenBase(record, branch?.name), record.base, await baseOf(folder)])].filter(
+        name => name !== undefined
+    );
     const [resolved, pullRequestResult, protectedBranch, origin] = await Promise.all([
         Promise.all(names.map(name => resolveRef(cwd, name))),
         branch && !verdict.missing
@@ -1406,16 +1412,24 @@ async function checkTidy(
     record: WorkspaceRecord | undefined,
     allowFallback = true
 ): Promise<string> {
-    const base = await resolveWorktreeBase(
+    const base = await landedBase(
+        chosenBase(record, verdict.branch?.name),
         record?.base,
         () => (allowFallback ? baseOf(folder) : undefined),
-        name => readWorktreeBase(folder.path, name)
+        name => readWorktreeBase(folder.path, name),
+        commit => isMerged(verdict.path, 'HEAD', commit)
     );
-    if (!base || !(await isMerged(verdict.path, 'HEAD', base.commit))) {
+    if (!base?.merged) {
         throw conflict('The worktree is not merged into its base');
     }
     if (verdict.branch) {
-        if (verdict.branch.name === base.name || verdict.branch.name === base.name.slice(base.name.indexOf('/') + 1)) {
+        const { name } = verdict.branch;
+        // The base that has the work may be a chosen one, which says nothing of the folder's own.
+        if (
+            name === base.name ||
+            name === base.name.slice(base.name.indexOf('/') + 1) ||
+            (await isBaseBranch(folder, record, name))
+        ) {
             throw conflict('The base branch cannot be deleted by Tidy up');
         }
         if (!(await isMerged(folder.path, verdict.branch.commit, base.commit))) {
@@ -1581,6 +1595,7 @@ export async function removeWorktree(
             record?.id !== automatic.workspaceId ||
             record.branch !== first?.branch ||
             record.base !== first?.base ||
+            record.comparisonBase !== first?.comparisonBase ||
             !idleArchivedWorktree(store, record, cutoff) ||
             automatic.inUse()
         ) {
@@ -1816,7 +1831,13 @@ export async function removeWorktree(
                             ...verdict,
                             ...(record && { record }),
                             ...(tidyBase && {
-                                tidyBase: { name: tidyBase, recorded: record?.base, projectId: project.id, folder },
+                                tidyBase: {
+                                    name: tidyBase,
+                                    recorded:
+                                        tidyBase === chosenBase(record, verdict.branch?.name) ? tidyBase : record?.base,
+                                    projectId: project.id,
+                                    folder,
+                                },
                             }),
                             expectedBranch,
                         },
