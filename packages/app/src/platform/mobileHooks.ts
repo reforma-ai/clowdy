@@ -37,6 +37,7 @@ export interface MobilePlatformHooks {
     triggerHaptic?: (style: HapticStyle) => void;
     /** Where the shell serves the page of `@clowdy/protocol/previewFrame`. */
     previewFramePath?: string;
+    getAppVersion?: () => Promise<string>;
     appUpdates?: MobileAppUpdates;
 }
 
