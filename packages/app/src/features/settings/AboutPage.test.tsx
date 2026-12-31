@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { GITHUB_URL, LICENSE_URL, LICENSES_URL, RELEASES_URL } from '@clowdy/constants';
 import * as m from '@clowdy/i18n/messages';
+import { observable, runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -8,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { RootStore, RootStoreProvider } from '../../stores';
+import { accountPreferences } from '../../stores/accountPreferences';
 import { devicePreferences } from '../../stores/devicePreferences';
 import { AboutPage } from './AboutPage';
 import { nameOf } from './accessibleName';
@@ -105,6 +107,9 @@ function fakeMobileUpdates(updates: MobileAppUpdates) {
 }
 
 beforeEach(() => {
+    localStorage.removeItem('clowdy:account-preferences');
+    localStorage.removeItem('clowdy:devices-release-channel');
+    devicePreferences.reload();
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
@@ -120,6 +125,9 @@ afterEach(() => {
     container.remove();
     vi.restoreAllMocks();
     window.desktop = undefined;
+    localStorage.removeItem('clowdy:account-preferences');
+    localStorage.removeItem('clowdy:devices-release-channel');
+    devicePreferences.reload();
 });
 
 describe('AboutPage', () => {
@@ -293,10 +301,77 @@ describe('AboutPage', () => {
         expect(button(m.main_check_for_updates())).toBeUndefined();
     });
 
-    it('keeps the native About page out of browser settings', async () => {
+    it('keeps the native About page out of browser settings when unauthenticated with no devices', async () => {
         await drawCloudSettings();
 
         expect(aboutOption()).toBeUndefined();
+    });
+
+    it('lets mobile and web clients without window.desktop switch the release channel for connected servers', async () => {
+        const setChannel = vi.spyOn(transport, 'setServerReleaseChannel');
+        await act(async () => {
+            await store.load();
+        });
+        await draw();
+
+        const trigger = container.querySelector<HTMLElement>(
+            '[aria-label="Release channel"] button, button[aria-label="Release channel"]'
+        )!;
+        expect(trigger).not.toBeNull();
+        expect(trigger.textContent).toContain('Stable');
+
+        await act(async () => trigger.click());
+        const nightly = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+            option => option.textContent === 'Nightly'
+        )!;
+        await act(async () => nightly.click());
+        expect(setChannel).toHaveBeenCalledExactlyOnceWith('dev');
+        expect(devicePreferences.values.releaseChannel).toBe('dev');
+        expect(trigger.textContent).toContain('Nightly');
+    });
+
+    it('shows About with the Release channel picker in browser and mobile settings once account preferences sync', async () => {
+        const connection = {
+            id: 'cloud',
+            backendId: 'cloud',
+            status: 'connected',
+            user: { id: 'usr_1', name: 'Max' },
+        };
+        const stopAccount = accountPreferences.start(
+            observable({
+                loaded: true,
+                connections: [connection],
+                get activeRemote() {
+                    return this.connections[0];
+                },
+                request: vi.fn(async () => ({ values: {}, revision: 1 })),
+            }) as unknown as Parameters<typeof accountPreferences.start>[0]
+        );
+        try {
+            await drawCloudSettings();
+            await act(async () => {
+                await accountPreferences.sync();
+            });
+            expect(accountPreferences.isSynced).toBe(true);
+
+            expect(aboutOption()).toBeDefined();
+            await act(async () => aboutOption()!.click());
+
+            const trigger = container.querySelector<HTMLElement>(
+                '[aria-label="Release channel"] button, button[aria-label="Release channel"]'
+            )!;
+            expect(trigger.textContent).toContain('Stable');
+
+            await act(async () => trigger.click());
+            const nightly = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+                option => option.textContent === 'Nightly'
+            )!;
+            await act(async () => nightly.click());
+            expect(devicePreferences.values.releaseChannel).toBe('dev');
+            expect(trigger.textContent).toContain('Nightly');
+        } finally {
+            act(() => runInAction(stopAccount));
+        }
     });
 
     it('offers a restart once an update is installed, and restarts on it', async () => {
