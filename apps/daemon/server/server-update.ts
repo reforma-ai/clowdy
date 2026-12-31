@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { launchServerUpdate } from './auto-update-background';
 import { discoverAutoUpdate } from './auto-update-download';
 import { installedReleaseSource } from './auto-update-setting';
+import { updaterIsAlive } from './server-update-pending';
 
 import type { ServerUpdateOperation, ServerUpdateStatus } from '@clowdy/protocol';
 
@@ -34,18 +35,12 @@ async function operation(serverDir: string): Promise<ServerUpdateOperation | nul
     try {
         const result: ServerUpdateOperation = JSON.parse(await readFile(join(serverDir, 'server-update.json'), 'utf8'));
         if (result.status === 'running' && Date.now() - result.startedAt > 60_000) {
-            let alive = false;
-            if (result.updaterPid) {
-                try {
-                    const command = await readFile(`/proc/${result.updaterPid}/cmdline`, 'utf8');
-                    const stat = await readFile(`/proc/${result.updaterPid}/stat`, 'utf8');
-                    alive = command.split('\0').includes(result.id) && !/\) Z /.test(stat);
-                } catch {
-                    /* The installer has exited */
-                }
-            }
+            const alive = updaterIsAlive(result);
+            // The watchdog recovers durable preparation and waiting operations with the same identity.
+            if (!alive && result.phase && result.phase !== 'activating') return result;
             if (!alive) {
                 result.status = 'failed';
+                result.phase = undefined;
                 result.finishedAt = Date.now();
                 result.detail = 'The server updater stopped before reporting its result';
             }
@@ -89,16 +84,34 @@ export async function applyServerUpdate(version: number): Promise<ServerUpdateOp
     if (launching) return null;
     launching = true;
     try {
+        const serverDir = process.env.CLOWDY_SERVER_DIR;
+        const source = serverDir && (await installedReleaseSource(serverDir));
         const status = await checkServerUpdate();
         if (!status.supported) throw new Error(status.reason);
         if (status.operation?.status === 'running') return null;
         if (status.availableVersion !== version) throw new Error('The selected server release is no longer available');
-        const serverDir = process.env.CLOWDY_SERVER_DIR!;
-        const result: ServerUpdateOperation = { id: randomUUID(), version, status: 'running', startedAt: Date.now() };
+        if (!serverDir || !source) throw new Error('This device is not a managed server installation');
+        const request = Bun.spawn(
+            [
+                join(serverDir, 'current/bin/clowdy-server'),
+                'server-update-request',
+                String(version),
+                randomUUID(),
+                String(status.installedVersion),
+                source.channel ?? 'stable',
+            ],
+            {
+                stdin: 'ignore',
+                stdout: 'pipe',
+                stderr: 'ignore',
+                env: process.env,
+            }
+        );
+        const [code, output] = await Promise.all([request.exited, new Response(request.stdout).text()]);
+        if (code === 3) return null;
+        if (code !== 0) throw new Error('The selected server release is no longer available');
+        const result: ServerUpdateOperation = JSON.parse(output);
         const path = join(serverDir, 'server-update.json');
-        const staging = `${path}.${result.id}`;
-        await writeFile(staging, JSON.stringify(result), { mode: 0o600, flag: 'wx' });
-        await rename(staging, path);
         const previousOutput = status.operation && outputPath(serverDir, status.operation.id);
         if (previousOutput) void rm(previousOutput, { force: true }).catch(() => {});
         try {
@@ -108,7 +121,9 @@ export async function applyServerUpdate(version: number): Promise<ServerUpdateOp
                     if (code === 0) return;
                     const latest = await operation(serverDir);
                     if (latest?.id !== result.id || latest.status !== 'running') return;
+                    if (latest.phase === 'preparing' || latest.phase === 'waiting-for-idle') return;
                     latest.status = 'failed';
+                    latest.phase = undefined;
                     latest.finishedAt = Date.now();
                     latest.detail = 'The server updater exited before reporting its result';
                     const failedPath = `${path}.${randomUUID()}`;
@@ -118,6 +133,7 @@ export async function applyServerUpdate(version: number): Promise<ServerUpdateOp
                 .catch(error => console.error('Could not record server update launch failure', error));
         } catch {
             result.status = 'failed';
+            result.phase = undefined;
             result.finishedAt = Date.now();
             result.detail = 'Could not start the server updater';
             await writeFile(path, JSON.stringify(result), { mode: 0o600 });

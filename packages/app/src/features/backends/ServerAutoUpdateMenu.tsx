@@ -255,7 +255,9 @@ export function ServerUpdateMenuSection({ targetKey, request }: { targetKey: str
             id="server-update"
             text={
                 running
-                    ? m.desktop_connections_updating_server()
+                    ? operation.phase === 'waiting-for-idle'
+                        ? m.desktop_connections_server_update_scheduled()
+                        : m.desktop_connections_updating_server()
                     : version
                       ? m.desktop_connections_update_server()
                       : m.desktop_connections_check_for_server_updates()

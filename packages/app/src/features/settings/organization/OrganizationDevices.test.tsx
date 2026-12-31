@@ -20,6 +20,7 @@ let root: Root;
 let store: RootStore;
 let backends: Backends;
 let stop: () => void;
+const actionsLabel = () => m.org_devices_actions({ device: 'Build server' });
 const shared = (canUse = true): BackendOrganizationMachineView => ({
     ...machine({
         id: 'shared',
@@ -96,19 +97,26 @@ describe('Organization devices', () => {
         await draw(false, [shared()]);
         expect(container.textContent).toContain('Build server');
         expect(container.querySelector('input[role="switch"]')).toBeNull();
-        expect(buttonNamed(container, m.org_devices_access())).toBeUndefined();
+        expect(buttonNamed(container, actionsLabel())).toBeUndefined();
+        await press(container.querySelector('[role="row"]'));
+        expect(Modal.opened).toHaveLength(0);
     });
     it('lets administrators manage attached devices without acquiring usage access', async () => {
         await draw(true, [shared(false)]);
         expect(container.querySelector('input[role="switch"]')).toBeNull();
-        await press(buttonNamed(container, m.org_devices_access()));
+        await press(container.querySelector('[role="row"]'));
         await settle();
         expect(Modal.opened).toHaveLength(1);
-        expect(
-            [...document.querySelectorAll('button')].some(button =>
-                button.textContent?.includes(m.resource_access_detach())
-            )
-        ).toBe(true);
+        expect(document.querySelector('[role="dialog"]')?.textContent).toContain(m.org_devices_edit_title());
+    });
+    it('opens the same editor from the device menu without activating the row', async () => {
+        await draw(true, [shared(false)]);
+        await press(buttonNamed(container, actionsLabel()));
+        expect(Modal.opened).toHaveLength(0);
+        await press(document.querySelector('[role="menuitem"][data-key="edit"]'));
+        await settle();
+        expect(Modal.opened).toHaveLength(1);
+        expect(document.querySelector('[role="dialog"]')?.textContent).toContain(m.org_devices_edit_title());
     });
     it('attaches an owned device with owner-only access in one dialog', async () => {
         await draw(true, [], [machine({ id: 'owned', name: 'Studio Mac', controllerRequired: true })]);
@@ -129,14 +137,17 @@ describe('Organization devices', () => {
     });
     it('detaches an attached device only after confirming removal', async () => {
         await draw(true, [shared(false)]);
-        await press(buttonNamed(container, m.org_devices_access()));
+        await press(buttonNamed(container, actionsLabel()));
+        await press(document.querySelector('[role="menuitem"][data-key="remove"]'));
         await settle();
-        const detach = [...document.querySelectorAll('button')].find(button =>
-            button.textContent?.includes(m.resource_access_detach())
-        );
-        await press(detach);
+        const confirmation = document.querySelector('[role="alertdialog"]')!;
+        expect(confirmation.textContent).toContain(m.org_devices_remove_description({ organization: 'Studio' }));
         expect(container.querySelectorAll('[role="row"]').length).toBe(1);
-        await press(detach);
+        await press(buttonNamed(confirmation, m.common_cancel()));
+        expect(container.querySelectorAll('[role="row"]').length).toBe(1);
+        await press(buttonNamed(container, actionsLabel()));
+        await press(document.querySelector('[role="menuitem"][data-key="remove"]'));
+        await press(buttonNamed(document.querySelector('[role="alertdialog"]')!, m.common_remove()));
         await settle();
         expect({ rows: container.querySelectorAll('[role="row"]').length, dialogs: Modal.opened.length }).toEqual({
             rows: 0,

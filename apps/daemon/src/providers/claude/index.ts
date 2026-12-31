@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 
-import { commitMessageSetting } from '../../engine/acp/catalog';
+import { commitMessageSetting, GIT_ATTRIBUTION_SETTING } from '../../engine/acp/catalog';
 import { modePermissions } from '../permissions';
 import { claudeAccount } from './account';
 import { claudeCommitRecipe } from './commitRecipe';
@@ -207,6 +207,13 @@ export const claude: Provider = {
             },
             commitMessageSetting('Claude Code'),
             {
+                ...GIT_ATTRIBUTION_SETTING,
+                description:
+                    'Allow Claude Code to add its signature to commits and pull requests. Claude Code picks up this setting when a session starts.',
+                descriptionMessage: { key: 'daemon_claude_git_attribution_desc' },
+                effect: on => (on ? {} : { providerData: { disableGitAttribution: true } }),
+            },
+            {
                 id: 'promptSuggestions',
                 label: 'Suggest next messages',
                 labelMessage: { key: 'daemon_6e970fb33fb5' },
@@ -271,13 +278,20 @@ function foldToolRules(effects: readonly SettingEffect[], meta: Record<string, u
     const rules = effects.map(
         effect =>
             effect.providerData as
-                | { allowedTools?: string[]; disallowedTools?: string[]; extraArgs?: Record<string, string | null> }
+                | {
+                      allowedTools?: string[];
+                      disallowedTools?: string[];
+                      extraArgs?: Record<string, string | null>;
+                      disableGitAttribution?: boolean;
+                  }
                 | undefined
     );
     const allowedTools = rules.flatMap(rule => rule?.allowedTools ?? []);
     const disallowedTools = rules.flatMap(rule => rule?.disallowedTools ?? []);
     const extraArgs = Object.assign({}, ...rules.map(rule => rule?.extraArgs ?? {}));
-    if (!allowedTools.length && !disallowedTools.length && !Object.keys(extraArgs).length) return { sessionMeta: meta };
+    const disableGitAttribution = rules.some(rule => rule?.disableGitAttribution);
+    if (!allowedTools.length && !disallowedTools.length && !Object.keys(extraArgs).length && !disableGitAttribution)
+        return { sessionMeta: meta };
     const record = (value: unknown): value is Record<string, unknown> =>
         typeof value === 'object' && value !== null && !Array.isArray(value);
     const claudeCode = record(meta?.claudeCode) ? meta.claudeCode : {};
@@ -293,6 +307,12 @@ function foldToolRules(effects: readonly SettingEffect[], meta: Record<string, u
                     ...options,
                     ...(Object.keys(extraArgs).length && {
                         extraArgs: { ...(record(options.extraArgs) ? options.extraArgs : {}), ...extraArgs },
+                    }),
+                    ...(disableGitAttribution && {
+                        settings: {
+                            ...(record(options.settings) ? options.settings : {}),
+                            attribution: { commit: '', pr: '' },
+                        },
                     }),
                     ...union('disallowedTools', disallowedTools),
                     ...union('allowedTools', allowedTools),

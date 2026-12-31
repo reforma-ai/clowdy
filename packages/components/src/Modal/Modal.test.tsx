@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { backLayerCount } from '@clowdy/lib/backLayers';
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -254,5 +255,252 @@ describe('Modal stack while a sibling closes', () => {
         expect(parent.disabled).toBe(false);
         expect(parent.windowEl?.hasAttribute('data-tab-disabled')).toBe(false);
         expect(parent.overlay.contains(document.activeElement)).toBe(true);
+    });
+});
+
+describe('Modal backdrop defaults', () => {
+    it('dims the background for a standalone window and omits a second backdrop when nested over another modal', async () => {
+        const standalone = Modal.create({ name: 'install', component: <p>Install</p>, animate: false });
+        await settle();
+
+        expect({
+            shadow: standalone.currentOptions.shadow,
+            overlay: standalone.currentOptions.overlay,
+            isModal: standalone.isModal,
+        }).toEqual({ shadow: true, overlay: true, isModal: true });
+
+        const nested = Modal.create({
+            name: 'nested',
+            component: <p>Nested</p>,
+            animate: false,
+            closeOnTargetLost: false,
+        });
+        await settle();
+
+        expect({
+            fromModal: nested.currentOptions.fromModal,
+            shadow: nested.currentOptions.shadow,
+            overlay: nested.currentOptions.overlay,
+            isModal: nested.isModal,
+            parentDisabled: standalone.disabled,
+        }).toEqual({
+            fromModal: standalone,
+            shadow: false,
+            overlay: false,
+            isModal: false,
+            parentDisabled: true,
+        });
+    });
+
+    it('leaves explicit shadow: false, overlay: false, and target-anchored windows without a dimmed backdrop', async () => {
+        const anchor = document.createElement('button');
+        document.body.append(anchor);
+
+        const float = Modal.create({ name: 'float', component: <p>Float</p>, animate: false, shadow: false });
+        const noOverlay = Modal.create({
+            name: 'no-overlay',
+            component: <p>No overlay</p>,
+            animate: false,
+            fromModal: null,
+            overlay: false,
+        });
+        const transparent = Modal.create({
+            name: 'transparent',
+            component: <p>Transparent</p>,
+            animate: false,
+            fromModal: null,
+            overlay: true,
+            shadow: false,
+        });
+        const anchored = Modal.create({
+            name: 'anchored',
+            component: <p>Anchored</p>,
+            animate: false,
+            fromModal: null,
+            target: anchor,
+            closeOnTargetLost: false,
+        });
+        await settle();
+
+        expect([float.currentOptions.shadow, float.currentOptions.overlay, float.isModal]).toEqual([
+            false,
+            false,
+            false,
+        ]);
+        expect([noOverlay.currentOptions.shadow, noOverlay.currentOptions.overlay, noOverlay.isModal]).toEqual([
+            false,
+            false,
+            false,
+        ]);
+        expect([transparent.currentOptions.shadow, transparent.currentOptions.overlay, transparent.isModal]).toEqual([
+            false,
+            true,
+            true,
+        ]);
+        expect([anchored.currentOptions.shadow, anchored.currentOptions.overlay, anchored.isModal]).toEqual([
+            false,
+            false,
+            false,
+        ]);
+    });
+
+    it('clears the generated backdrop, back layer, and body scroll lock when updateOptions disables shadow or overlay', async () => {
+        const modal = Modal.create({ name: 'dynamic', component: <p>Dynamic</p>, animate: false });
+        await settle();
+
+        expect([modal.currentOptions.shadow, modal.currentOptions.overlay, modal.isModal]).toEqual([true, true, true]);
+        expect(backLayerCount()).toBe(1);
+        expect(document.body.classList.contains('overflow')).toBe(true);
+
+        modal.updateOptions({ shadow: false });
+        expect([modal.currentOptions.shadow, modal.currentOptions.overlay, modal.isModal]).toEqual([
+            false,
+            false,
+            false,
+        ]);
+        expect(backLayerCount()).toBe(0);
+        expect(document.body.classList.contains('overflow')).toBe(false);
+
+        modal.updateOptions({ shadow: undefined });
+        expect([modal.currentOptions.shadow, modal.currentOptions.overlay, modal.isModal]).toEqual([true, true, true]);
+        expect(backLayerCount()).toBe(1);
+        expect(document.body.classList.contains('overflow')).toBe(true);
+
+        modal.updateOptions({ overlay: false });
+        expect([modal.currentOptions.shadow, modal.currentOptions.overlay, modal.isModal]).toEqual([
+            false,
+            false,
+            false,
+        ]);
+        expect(backLayerCount()).toBe(0);
+        expect(document.body.classList.contains('overflow')).toBe(false);
+
+        modal.updateOptions({ overlay: true, shadow: false });
+        expect([modal.currentOptions.shadow, modal.currentOptions.overlay, modal.isModal]).toEqual([false, true, true]);
+        expect(backLayerCount()).toBe(1);
+        expect(document.body.classList.contains('overflow')).toBe(true);
+    });
+
+    it('drops the old parent when reused for an outside target and disables a new explicit parent', async () => {
+        const firstParent = Modal.create({ name: 'first', type: 'overlay', component: <p>First</p>, animate: false });
+        const secondParent = Modal.create({
+            name: 'second',
+            type: 'overlay',
+            component: <p>Second</p>,
+            animate: false,
+        });
+        await settle();
+
+        const child = Modal.create({
+            name: 'retarget',
+            fromModal: firstParent,
+            component: <p>Step 1</p>,
+            animate: false,
+            closeOnTargetLost: false,
+        });
+        await settle();
+        expect([firstParent.disabled, secondParent.disabled]).toEqual([true, false]);
+
+        Modal.create({
+            name: 'retarget',
+            fromModal: secondParent,
+            component: <p>Step 2</p>,
+            animate: false,
+            closeOnTargetLost: false,
+        });
+        await settle();
+        expect([child.currentOptions.fromModal, firstParent.disabled, secondParent.disabled]).toEqual([
+            secondParent,
+            false,
+            true,
+        ]);
+
+        const outside = document.createElement('button');
+        document.body.append(outside);
+        Modal.create({
+            name: 'retarget',
+            target: outside,
+            component: <p>Anchored outside</p>,
+            animate: false,
+            closeOnTargetLost: false,
+        });
+        await settle();
+        expect([
+            child.currentOptions.fromModal,
+            child.currentOptions.shadow,
+            child.currentOptions.overlay,
+            secondParent.disabled,
+        ]).toEqual([null, false, false, false]);
+    });
+
+    it('preserves fromModal and parent re-enabling when reusing a named nested modal', async () => {
+        const parent = Modal.create({ name: 'settings', type: 'overlay', component: <p>Settings</p>, animate: false });
+        await settle();
+
+        const child = Modal.create({
+            name: 'operation',
+            component: <p>Step 1</p>,
+            animate: false,
+            closeOnTargetLost: false,
+        });
+        await settle();
+        expect(parent.disabled).toBe(true);
+
+        const reused = Modal.create({
+            name: 'operation',
+            component: <p>Step 2</p>,
+            animate: false,
+            closeOnTargetLost: false,
+        });
+        await settle();
+
+        expect(reused).toBe(child);
+        expect({
+            fromModal: reused.currentOptions.fromModal,
+            shadow: reused.currentOptions.shadow,
+            overlay: reused.currentOptions.overlay,
+            isModal: reused.isModal,
+            parentDisabled: parent.disabled,
+        }).toEqual({
+            fromModal: parent,
+            shadow: false,
+            overlay: false,
+            isModal: false,
+            parentDisabled: true,
+        });
+
+        await act(async () => reused.cancel());
+        await settle();
+
+        expect(parent.disabled).toBe(false);
+    });
+
+    it('updates parent disabled state on updateOptions and keeps body scroll lock until the last backdrop closes', async () => {
+        const first = Modal.create({ name: 'first', component: <p>First</p>, animate: false });
+        const second = Modal.create({ name: 'second', fromModal: null, component: <p>Second</p>, animate: false });
+        await settle();
+
+        expect(document.body.classList.contains('overflow')).toBe(true);
+
+        second.updateOptions({ fromModal: first });
+        expect(first.disabled).toBe(true);
+        second.updateOptions({ fromModal: null });
+        expect(first.disabled).toBe(false);
+
+        second.hide();
+        expect(document.body.classList.contains('overflow')).toBe(true);
+        first.hide();
+        expect(document.body.classList.contains('overflow')).toBe(false);
+        first.show();
+        expect(document.body.classList.contains('overflow')).toBe(true);
+        second.show();
+
+        await act(async () => second.cancel());
+        await settle();
+        expect(document.body.classList.contains('overflow')).toBe(true);
+
+        await act(async () => first.cancel());
+        await settle();
+        expect(document.body.classList.contains('overflow')).toBe(false);
     });
 });
