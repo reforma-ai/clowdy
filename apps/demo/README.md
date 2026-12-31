@@ -22,6 +22,7 @@ The app is about 1.5 MB compressed with Brotli, so it never holds up the page it
 - On a phone it waits for a tap on **Try the demo**, or for a call of `show`.
 
 Serve the folder with Brotli or gzip, and let browsers keep `assets/` for good: its names change with the content. The other files keep their names.
+After an update keep the old `assets/` for a while: a page that is already open loads Settings and the editors from there.
 
 | Attribute | What it does |
 | --- | --- |
@@ -74,7 +75,7 @@ Two things about the host:
 | Tidepool | `cht_triage` | A table with a filter and a diagram |
 | Personal | `cht_lisbon`, `cht_wifi` | Everyday questions, a timeline |
 
-The backend is mocked in memory and goes on by itself, as the table says. Its time stands still while the demo is off the screen. A visitor's own message gets a
+The backend is mocked in memory and goes on by itself, as the table says. It waits while the demo is off the screen. A visitor's own message gets a
 turn of its own: the agent reads files of that Space, writes the request into `docs/request.md`, where it can be read and committed, and says that no model
 read it.
 

@@ -111,7 +111,8 @@ export function lightManifest(manifest: Manifest, icons: readonly string[]) {
 }
 
 export function lightIcons(): Plugin {
-    let files: string[] = [];
+    let hasManifest = false;
+    let hasDrawings = false;
 
     return {
         name: 'clowdy-demo:light-icons',
@@ -120,6 +121,8 @@ export function lightIcons(): Plugin {
         async load(id) {
             if (!id.replace(/\?.*$/, '').endsWith('/material-icon-theme/dist/material-icons.json')) return;
 
+            hasManifest = true;
+
             return JSON.stringify(lightManifest(JSON.parse(await readFile(id, 'utf8')), FILE_ICONS));
         },
         async transform(code, id) {
@@ -127,18 +130,22 @@ export function lightIcons(): Plugin {
 
             const manifest = await this.resolve('material-icon-theme/dist/material-icons.json', id);
             const light = lightManifest(JSON.parse(await readFile(manifest!.id, 'utf8')), FILE_ICONS);
-
-            files = Object.values(light.iconDefinitions).map(({ iconPath }) =>
+            const files = Object.values(light.iconDefinitions).map(({ iconPath }) =>
                 iconPath
                     .split('/')
                     .at(-1)!
                     .replace(/\.svg$/, '')
             );
-
             const all = 'material-icon-theme/icons/*.svg';
-            if (!code.includes(all)) this.error('The file icons are not imported the way this plugin expects');
+
+            hasDrawings = code.includes(all);
 
             return { code: code.replace(all, `material-icon-theme/icons/{${files.join(',')}}.svg`), map: null };
+        },
+        buildEnd(error) {
+            // The whole theme would come back into the first download without a word.
+            if (!error && !(hasManifest && hasDrawings))
+                this.error('The file icons are not imported the way this plugin expects');
         },
     };
 }

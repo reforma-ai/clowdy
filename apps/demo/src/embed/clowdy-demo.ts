@@ -16,6 +16,8 @@ const COMPACT_BELOW = 760;
 const COMPACT_HEIGHT = 760;
 /** The height of the invitation on a phone, before the app is there. */
 const COVER_HEIGHT = 280;
+/** A phone that has not got the app by then can be tapped again. */
+const GIVE_UP_MS = 60_000;
 /** The shorter side of the largest phones is below this, and that of tablets above. */
 const PHONE_BELOW = 600;
 
@@ -70,6 +72,7 @@ export class ClowdyDemo extends HTMLElement {
         { rootMargin: '600px' }
     );
     #isReady = false;
+    #waiting: ReturnType<typeof setTimeout> | undefined;
     /** The chat that was asked for while the frame was loading. */
     #wanted: string | undefined;
     /** What `show` can open, once the demo has loaded (`ready`). */
@@ -106,8 +109,7 @@ export class ClowdyDemo extends HTMLElement {
         window.removeEventListener('message', this.#listen);
         // A frame that is put back into a page loads again.
         this.#isReady = false;
-        this.#cover.removeAttribute('aria-busy');
-        this.#frame.removeAttribute('src');
+        this.#reset();
         this.#frame.removeAttribute('data-ready');
     }
 
@@ -137,6 +139,7 @@ export class ClowdyDemo extends HTMLElement {
         this.#isReady = true;
         this.#frame.toggleAttribute('data-ready', true);
         this.#cover.removeAttribute('data-shown');
+        clearTimeout(this.#waiting);
         // What changed while the frame was loading.
         this.#send({ type: 'clowdy-demo:theme', theme: this.getAttribute('theme') ?? 'system' });
         if (this.#wanted !== undefined) this.#send({ type: 'clowdy-demo:show', chat: this.#wanted });
@@ -150,6 +153,12 @@ export class ClowdyDemo extends HTMLElement {
 
     #address(): string {
         return new URL(this.getAttribute('src') ?? './app.html', import.meta.url).href;
+    }
+
+    #reset(): void {
+        clearTimeout(this.#waiting);
+        this.#cover.removeAttribute('aria-busy');
+        this.#frame.removeAttribute('src');
     }
 
     #load(): void {
@@ -169,6 +178,11 @@ export class ClowdyDemo extends HTMLElement {
 
         this.#frame.src = address.href;
         this.#fit();
+        if (this.#cover.hasAttribute('data-shown'))
+            this.#waiting = setTimeout(() => {
+                this.#reset();
+                this.#fit();
+            }, GIVE_UP_MS);
     }
 
     #fit(): void {

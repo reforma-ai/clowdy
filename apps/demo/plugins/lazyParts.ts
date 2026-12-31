@@ -20,12 +20,12 @@ const COMPONENTS: Record<string, string> = {
 };
 const EDITOR_SEARCH = 'file-manager/src/react/editor/editorSearch.ts';
 
+const LAZY_PART = resolve(import.meta.dirname, '../src/runtime/lazyPart.tsx');
+
 const component = (file: string, name: string) => `
-import { createElement, lazy, Suspense } from 'react';
+import { lazyPart } from ${JSON.stringify(LAZY_PART)};
 
-const Part = lazy(() => import(${JSON.stringify(file)}).then(module => ({ default: module.${name} })));
-
-export const ${name} = props => createElement(Suspense, { fallback: null }, createElement(Part, props));
+export const ${name} = lazyPart(() => import(${JSON.stringify(file)}).then(module => ({ default: module.${name} })));
 `;
 
 /** The search of the code editor. Without an editor on show there is nothing to search, and with one its code is loaded already. */

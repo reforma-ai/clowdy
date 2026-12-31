@@ -10,7 +10,7 @@ import { SERVER } from './cloud';
 import { CHART_COLORS, CHART_COLORS_TEST, DARK_TOKENS, ORBIT_FILES } from './code';
 import { DARK_CHAT, DARK_PLACE, LAUNCH_CHAT, ORBIT, ORBIT_PLACE, SERVER_CHAT, SSO_CI, SSO_PR } from './orbit';
 import { RELEASE_CHAT, RELEASE_CI } from './spaces';
-import { report, Turn } from './turn';
+import { follow, report, Turn } from './turn';
 import { answerVisitors } from './visitor';
 
 import type { ChatCiRun, CiRun } from '@clowdy/protocol';
@@ -119,30 +119,35 @@ async function dark(transport: DemoTransport): Promise<void> {
     await turn.call(bash('bun run test charts', 'Run the tests of the charts', '7 passed (0.44s)'), 5);
     if (!turn.isOn) return;
 
-    const { shortSha } = await transport.commitGit(
+    const made = transport.commit(
         ORBIT,
         DARK_PLACE,
         [TOKENS, 'src/charts/colors.ts', 'src/charts/colors.test.ts'],
         'feat(charts): follow the dark theme of the system'
     );
 
-    await turn.call(
-        bash(
-            'git commit -m "feat(charts): follow the dark theme of the system"',
-            'Commit the change',
-            `[dark-charts ${shortSha}] 3 files changed`
-        ),
-        1.5
-    );
+    if (made)
+        await turn.call(
+            bash(
+                'git commit -m "feat(charts): follow the dark theme of the system"',
+                'Commit the change',
+                `[dark-charts ${made.shortSha}] ${made.files} file${made.files === 1 ? '' : 's'} changed`
+            ),
+            1.5
+        );
+
     turn.progress(4);
     await turn.say(
-        'The dashboard and its charts follow the system now, and switch without a reload. It is one commit on `dark-charts`, ready for a pull request.'
+        made
+            ? 'The dashboard and its charts follow the system now, and switch without a reload. It is one commit on `dark-charts`, ready for a pull request.'
+            : 'The dashboard and its charts are done. You took care of the files before I could commit them, so there is nothing left for me to do here.'
     );
     turn.end();
 }
 
-const pass = (startedAt: number, name: string, work: string) =>
-    ciJobs(startedAt, [{ name, state: 'passed', seconds: Math.round((Date.now() - startedAt) / 1000), work }])[0]!;
+/** A job that took this many seconds, however long the visitor was away meanwhile. */
+const pass = (startedAt: number, name: string, seconds: number, work: string) =>
+    ciJobs(startedAt, [{ name, state: 'passed', seconds, work }])[0]!;
 
 /** What woke the agent of a chat, and what it says to that. A chat that is busy with the visitor is left alone. */
 async function wake(
@@ -172,7 +177,7 @@ async function checks(transport: DemoTransport): Promise<void> {
 
     await seconds(34);
 
-    const tested = pass(e2eAt, 'e2e-tests', 'Run the browser tests');
+    const tested = pass(e2eAt, 'e2e-tests', 130, 'Run the browser tests');
     const previewAt = Date.now();
 
     transport.updateChecks(
@@ -189,7 +194,7 @@ async function checks(transport: DemoTransport): Promise<void> {
             ...SSO_CI,
             state: 'passed',
             finishedAt: Date.now(),
-            jobs: [...done, tested, pass(previewAt, 'preview', 'Deploy the preview')],
+            jobs: [...done, tested, pass(previewAt, 'preview', 16, 'Deploy the preview')],
         },
         { state: 'passing', passing: 5, failing: 0, pending: 0, skipped: 0 }
     );
@@ -223,7 +228,7 @@ async function checks(transport: DemoTransport): Promise<void> {
     deploy({
         state: 'passed',
         finishedAt: Date.now(),
-        jobs: [pass(deployAt, 'deploy', 'Deploy to production')],
+        jobs: [pass(deployAt, 'deploy', 20, 'Deploy to production')],
     });
     await wake(
         transport,
@@ -250,11 +255,11 @@ async function release(transport: DemoTransport): Promise<void> {
     await seconds(18);
 
     const publishAt = Date.now();
-    const macos = pass(macosAt, 'macos', 'Sign and notarize');
+    const macos = pass(macosAt, 'macos', 344, 'Sign and notarize');
 
     change('macos', [macos, ...ciJobs(publishAt, [{ name: 'publish', state: 'running' }])]);
     await seconds(9);
-    change('macos', [macos, pass(publishAt, 'publish', 'Publish the release')], {
+    change('macos', [macos, pass(publishAt, 'publish', 9, 'Publish the release')], {
         state: 'passed',
         finishedAt: Date.now(),
     });
@@ -266,12 +271,21 @@ async function release(transport: DemoTransport): Promise<void> {
     );
 }
 
+const LOAD_TEST = 'bg-k6';
+
 /** The commands in the background of the build server end. */
 async function load(transport: DemoTransport): Promise<void> {
     const runId = `run-${SERVER_CHAT}`;
 
     await seconds(95);
-    if (transport.run(runId)?.status !== 'waiting_background') return;
+
+    // The visitor may be talking to the agent just now, or has stopped the test.
+    for (let run = transport.run(runId); run?.status !== 'waiting_background'; run = transport.run(runId)) {
+        if (!run?.background?.length) return;
+        await seconds(3);
+    }
+
+    if (!transport.run(runId)?.background?.some(({ id }) => id === LOAD_TEST)) return;
 
     transport.updateRun(runId, { status: 'running', statusReason: undefined, background: undefined });
 
@@ -362,21 +376,31 @@ function goOn(transport: DemoTransport): void {
 
         const turn = new Turn(transport, command.runId);
 
-        // The fixture thanks for an answer itself.
-        void seconds(isAnswer ? 2 : 0.4)
-            .then(() => script(turn, command.type === 'run.decide' ? command.decision : undefined))
-            .then(() => turn.end());
+        const story = async () => {
+            // The fixture thanks for an answer itself.
+            await seconds(isAnswer ? 2 : 0.4);
+            await script(turn, command.type === 'run.decide' ? command.decision : undefined);
+            turn.end();
+        };
+
+        follow(story(), () => turn.end());
     };
 }
 
 export function playDemo({ computer, devices }: Demo): void {
     const server = devices[SERVER];
 
-    void launch(computer);
-    void dark(computer);
-    void checks(computer);
-    void release(computer);
-    if (server) void load(server);
+    const ending = (transport: DemoTransport, chatId: string) => () => {
+        const runId = `run-${chatId}`;
+
+        if (transport.run(runId)?.status === 'running') transport.endTurn(runId);
+    };
+
+    follow(launch(computer), ending(computer, LAUNCH_CHAT));
+    follow(dark(computer), ending(computer, DARK_CHAT));
+    follow(checks(computer));
+    follow(release(computer));
+    if (server) follow(load(server), ending(server, SERVER_CHAT));
 
     for (const transport of [computer, ...Object.values(devices)]) {
         goOn(transport);

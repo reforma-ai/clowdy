@@ -33,7 +33,9 @@ export class Turn {
         const leave = transport.subscribe(
             Number.POSITIVE_INFINITY,
             ({ data }) => {
-                if (data.type !== 'run.upserted' || data.run.id !== runId || data.run.status === 'running') return;
+                if (data.type !== 'run.upserted' || data.run.id !== runId) return;
+                // The end of the turn before can be told after this one began.
+                if (transport.run(runId)?.status === 'running') return;
 
                 this.isOn = false;
                 leave();
@@ -148,4 +150,12 @@ export function report(transport: DemoTransport, id: string, call: string, resul
             id: parent.id,
             body: { ...parent.body, state: 'done', output: result },
         });
+}
+
+/** Follows a story to its end. One that fails, as when the visitor took away what it works on, still ends the turn. */
+export function follow(story: Promise<void>, end?: () => void): void {
+    story.catch(error => {
+        console.warn('A story of the demo stopped', error);
+        end?.();
+    });
 }

@@ -294,7 +294,21 @@ export class DemoTransport extends FixtureTransport {
 
         if (known) known.after = text;
         else checkout.uncommitted.push({ path, before, after: text });
+        // The same text again is no change.
+        checkout.uncommitted = checkout.uncommitted.filter(file => file.before !== file.after);
         this.#changed(projectId, place);
+    }
+
+    async hasFile(
+        { projectId, folderId, workspaceId }: PlaceRef & { projectId: string; folderId: string },
+        path: string
+    ) {
+        return this.fileSystem(projectId, folderId, workspaceId)
+            .read(path)
+            .then(
+                () => true,
+                () => false
+            );
     }
 
     /** Changes a pull request, for the script. */
@@ -713,10 +727,26 @@ export class DemoTransport extends FixtureTransport {
         paths: string[],
         message: string
     ): Promise<GitCommitResult> {
-        const { checkout } = this.#place(projectId, place);
-        if (!checkout) throw new TransportError(NOT_HERE, 409);
+        if (!this.#place(projectId, place).checkout) throw new TransportError(NOT_HERE, 409);
 
         await later(600);
+
+        const done = this.commit(projectId, place, paths, message);
+        if (!done) throw new TransportError('There is nothing to commit', 409);
+
+        return done;
+    }
+
+    /** Commits what is left to commit of these files, at once. Answers nothing when somebody else committed or discarded them all. */
+    commit(
+        projectId: string,
+        place: PlaceRef,
+        paths: string[],
+        message: string
+    ): (GitCommitResult & { files: number }) | undefined {
+        const { checkout } = this.#place(projectId, place);
+        const files = checkout?.uncommitted.filter(file => paths.includes(file.path)) ?? [];
+        if (!checkout || files.length === 0) return undefined;
 
         const [subject = '', ...rest] = message.trim().split('\n');
         const sha = hashOf(`${subject}${Date.now()}`);
@@ -729,13 +759,13 @@ export class DemoTransport extends FixtureTransport {
             ...(body && { body }),
             ...COMMITTED_BY,
             committedAt: Date.now(),
-            files: checkout.uncommitted.filter(file => paths.includes(file.path)),
+            files,
         });
         checkout.uncommitted = checkout.uncommitted.filter(file => !paths.includes(file.path));
         if (checkout.unpushed !== undefined) checkout.unpushed++;
         this.#changed(projectId, place);
 
-        return { sha, shortSha: sha.slice(0, 7), subject };
+        return { sha, shortSha: sha.slice(0, 7), subject, files: files.length };
     }
 
     override async discardGit(projectId: string, place: PlaceRef, paths: string[]): Promise<GitDiscardResult> {
@@ -749,7 +779,8 @@ export class DemoTransport extends FixtureTransport {
         const files = this.#fileSystems.get(this.#path(projectId, place));
 
         for (const { path, before } of files ? gone : [])
-            if (before === null) await files!.delete([path]);
+            if (before === null)
+                await files!.delete([path]).catch(() => undefined); // The visitor deleted it already.
             else await files!.write(path, before);
 
         this.#changed(projectId, place);

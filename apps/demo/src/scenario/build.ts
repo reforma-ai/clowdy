@@ -263,7 +263,8 @@ export class DeviceBuilder {
         // A Space with nothing read still has to say so, or its device has no read states at all.
         for (const { id } of this.#data.projects) this.device.seen[id] ??= {};
 
-        return this.device;
+        // Each world changes its own working trees and pull requests.
+        return structuredClone(this.device);
     }
 
     get data(): FixtureData {

@@ -2,7 +2,7 @@
 
 import { seconds } from '../runtime/clock';
 import { bash, grep, read } from './build';
-import { Turn } from './turn';
+import { follow, Turn } from './turn';
 
 import type { FixtureTurn } from '@clowdy/app/daemon/fixtureTransport';
 import type { DemoTransport } from '../runtime/DemoTransport';
@@ -75,23 +75,20 @@ async function answer(transport: DemoTransport, { chat, run, message, end }: Fix
 
     turn.progress(1);
 
+    const place = {
+        projectId: chat.projectId,
+        folderId: folder.id,
+        ...(chat.workspace && { workspaceId: chat.workspace.id }),
+    };
     const note = noteOf(text);
+    const isKnown = await transport.hasFile(place, NOTE);
 
-    await turn.change(
-        {
-            projectId: chat.projectId,
-            folderId: folder.id,
-            ...(chat.workspace && { workspaceId: chat.workspace.id }),
-        },
-        NOTE,
-        note,
-        1.4
-    );
+    await turn.change(place, NOTE, note, 1.4);
     turn.progress(2);
 
     const lines = note.trimEnd().split('\n').length;
 
-    await turn.call(bash('git status --short', 'See what changed', `?? ${NOTE}`), 1);
+    await turn.call(bash('git status --short', 'See what changed', `${isKnown ? ' M' : '??'} ${NOTE}`), 1);
     turn.progress(3);
     await turn.say(
         `This is a demo, so no model read your message. The rest works: I wrote your request to \`${NOTE}\` (${lines} lines), and it is waiting in **Changes** for you to read and commit.\n\n${INSTALL} and I'll do the work itself, on your own code.`
@@ -104,7 +101,7 @@ export function answerVisitors(transport: DemoTransport): void {
         // The agent answers the news of its threads in its own words.
         if (turn.message.kind !== 'user' || turn.message.from !== undefined) return false;
 
-        void answer(transport, turn);
+        follow(answer(transport, turn), turn.end);
 
         return true;
     };

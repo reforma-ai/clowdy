@@ -116,6 +116,85 @@ describe('the backend of the demo', () => {
         expect(JSON.stringify(await computer.getGitStatus('prj_orbit', { folderId: 'fld_orbit' }))).not.toContain(NOTE);
     });
 
+    it('answers each message of a queue', async () => {
+        const { computer } = play();
+
+        await send(computer, 'cht_views', 'Sort the saved views by name');
+        await vi.advanceTimersByTimeAsync(1000);
+        await send(computer, 'cht_views', 'Then group them');
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(computer.run('run-cht_views')).toMatchObject({ status: 'succeeded' });
+        expect(said(computer, 'run-cht_views').split('no model read your message')).toHaveLength(3);
+    });
+
+    it('answers an edited message', async () => {
+        const { computer } = play();
+        const made = (await computer.command({
+            type: 'chat.create',
+            projectId: 'prj_orbit',
+            folderId: 'fld_orbit',
+            engine: 'claude',
+        } as CommandInput)) as { data: { chat: Chat } };
+        const { id } = made.data.chat;
+
+        await send(computer, id, 'Add an export');
+        await vi.advanceTimersByTimeAsync(40_000);
+
+        const runId = computer.device.data.chats.find(chat => chat.id === id)!.orchestratorRunId!;
+        const item = computer.device.data.items[runId]!.find(({ body }) => body.kind === 'user')!;
+        const edited = await computer.command({
+            type: 'chat.edit',
+            chatId: id,
+            itemId: item.id,
+            text: 'Add an import',
+        } as CommandInput);
+
+        expect(edited).toMatchObject({ ok: true });
+        await vi.advanceTimersByTimeAsync(40_000);
+        expect(computer.run(runId)).toMatchObject({ status: 'succeeded' });
+        expect(said(computer, runId)).toContain('Add an import');
+    });
+
+    it('ends the turn when the file can’t be written', async () => {
+        const { computer } = play();
+        const files = computer.fileSystem('prj_orbit', 'fld_orbit', 'wks_views');
+
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+        await files.write('docs', 'A file where the folder should be');
+        await send(computer, 'cht_views', 'Sort the saved views by name');
+        await vi.advanceTimersByTimeAsync(40_000);
+
+        expect(computer.run('run-cht_views')).toMatchObject({ status: 'succeeded' });
+    });
+
+    it('commits nothing when the visitor was first', async () => {
+        const { computer } = play();
+
+        await vi.advanceTimersByTimeAsync(24_000);
+        const status = await computer.getGitStatus('prj_orbit', DARK);
+        const paths = status.isRepository ? status.entries.map(({ path }) => path) : [];
+        expect(paths).toHaveLength(3);
+
+        computer.commit('prj_orbit', DARK, paths, 'feat: mine');
+        await vi.advanceTimersByTimeAsync(40_000);
+
+        expect(await computer.getGitStatus('prj_orbit', DARK)).toMatchObject({ entries: [], base: { ahead: 1 } });
+        expect(computer.run('run-cht_dark')).toMatchObject({ status: 'succeeded' });
+        expect(said(computer, 'run-cht_dark')).toContain('You took care of the files');
+    });
+
+    it('ends the load test after the visitor has talked to its agent', async () => {
+        const { server } = play();
+
+        await vi.advanceTimersByTimeAsync(93_000);
+        await send(server, 'cht_load', 'How is it going?');
+        await vi.advanceTimersByTimeAsync(60_000);
+
+        expect(server.run('run-cht_load')).toMatchObject({ status: 'succeeded' });
+        expect(said(server, 'run-cht_load')).toContain('The load test is over');
+    });
+
     it('answers where there is no code', async () => {
         const { computer } = play();
 

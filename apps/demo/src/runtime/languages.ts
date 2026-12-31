@@ -38,12 +38,13 @@ export async function followLanguage(): Promise<void> {
         loading.set(
             locale,
             load(locale).then(
-                () => {
+                async () => {
                     if (getLocale() !== locale) return;
 
-                    // What is on show asked for its messages before they were here.
+                    // What is on show asked for its messages before they were here. React has to see both changes, or it finds the language it had.
                     setLocale(baseLocale);
-                    setLocale(locale);
+                    await new Promise(resolve => setTimeout(resolve, 50));
+                    if (getLocale() === baseLocale) setLocale(locale);
                 },
                 // It stays in English, and the next choice tries again.
                 () => void loading.delete(locale)
