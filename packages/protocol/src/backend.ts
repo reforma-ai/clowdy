@@ -406,13 +406,10 @@ export interface BackendPushEvent {
     title: string;
     /** The Space's displayed name on the computer, when it has one. No chat message text. */
     spaceName?: string;
-    /** The computer's durable event cursor, shared by shows and removals. Older workers omit it. */
-    revision?: number;
 }
 
 export interface BackendPushRemoval {
     chatIds: string[];
-    revision: number;
 }
 
 /** Ordered chunks of one complete unread snapshot. Partial snapshots never remove anything. */
@@ -421,7 +418,6 @@ export interface BackendPushSync {
     part: number;
     complete: boolean;
     keepChatIds: string[];
-    revision: number;
 }
 
 export const MAX_PUSH_SYNC_CHAT_IDS = 100_000;

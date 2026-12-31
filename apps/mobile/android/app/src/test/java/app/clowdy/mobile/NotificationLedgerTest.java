@@ -52,9 +52,9 @@ public class NotificationLedgerTest {
         return ledger;
     }
 
-    @Test public void capacityEvictionKeepsASourceFloorAndRequestsResync() {
+    @Test public void capacityEvictionPrefersAnExtraShowAndRequestsResync() {
         NotificationLedger ledger = NotificationLedger.restore(fullMachine().encode(), NOW + 1);
-        assertFalse(ledger.acceptShow("busy", "chat-1", 1, NOW, NOW + 1));
+        assertTrue(ledger.acceptShow("busy", "chat-1", 1, NOW, NOW + 1));
         assertFalse(ledger.acceptShow("other", "keep", 1, NOW, NOW + 1));
         assertTrue(ledger.acceptShow("other", "fresh", 1, NOW, NOW + 1));
         assertTrue(ledger.takeSyncNeeded());
@@ -66,15 +66,15 @@ public class NotificationLedgerTest {
         NotificationLedger ledger = new NotificationLedger();
         for (int i = 0; i < NotificationLedger.MAX_MACHINES; i++)
             ledger.acceptRemoval("machine-" + i, "chat", 1, NOW);
-        assertFalse(ledger.acceptShow("overflow", "chat", 1, NOW, NOW));
+        assertTrue(ledger.acceptShow("overflow", "chat", 1, NOW, NOW));
         assertTrue(ledger.takeSyncNeeded());
         NotificationLedger nextDay = NotificationLedger.restore(ledger.encode(), NOW + 25 * 60 * 60 * 1000L);
         assertTrue(nextDay.acceptShow("overflow", "chat", 1, 0, NOW + 25 * 60 * 60 * 1000L));
     }
 
-    @Test public void expiredShowsCannotReturnAfterHistoryExpires() {
+    @Test public void unknownOlderShowsAreAllowedWhenNoHistoryProvesTheyAreStale() {
         NotificationLedger ledger = new NotificationLedger();
-        assertFalse(ledger.acceptShow("machine", "chat", 1, NOW, NOW + 60 * 60 * 1000L + 1));
+        assertTrue(ledger.acceptShow("machine", "chat", 1, NOW, NOW + 60 * 60 * 1000L + 1));
         assertTrue(ledger.acceptShow("machine", "chat", 2, NOW + 60 * 60 * 1000L, NOW + 60 * 60 * 1000L + 1));
     }
 }

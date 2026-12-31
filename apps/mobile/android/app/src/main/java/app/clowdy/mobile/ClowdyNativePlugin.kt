@@ -70,7 +70,7 @@ class ClowdyNativePlugin : Plugin() {
             }
             StatusNotifications.show(context, title, body, kind, call.getString("space"),
                 call.getBoolean("sound") == true, chatId, tap, extras, call.getString("machineId"),
-                notificationRevision(call), 0, true)
+                null, 0, true)
             call.resolve()
         } catch (error: Exception) {
             call.reject(error.message ?: "Invalid notification")
@@ -81,7 +81,7 @@ class ClowdyNativePlugin : Plugin() {
     fun removeStatusNotification(call: PluginCall) {
         try {
             StatusNotifications.remove(context, call.getString("machineId"),
-                Collections.singletonList(required(call, "chatId")), notificationRevision(call))
+                Collections.singletonList(required(call, "chatId")), null)
             call.resolve()
         } catch (error: Exception) {
             call.reject(error.message ?: "Invalid notification target")
@@ -92,12 +92,6 @@ class ClowdyNativePlugin : Plugin() {
     fun takePushSyncNeeded(call: PluginCall) {
         call.resolve(payload("needed" to StatusNotifications.takeSyncNeeded(context)))
     }
-
-    private fun notificationRevision(call: PluginCall): Long? =
-        // Capacitor's getLong does not accept JSON integers that fit in a Java Integer.
-        (call.getLong("revision") ?: call.getInt("revision")?.toLong())?.also {
-            require(it > 0 && it <= 9_007_199_254_740_991L) { "Invalid notification revision" }
-        }
 
     private val client = OkHttpClient.Builder()
         .followRedirects(false)

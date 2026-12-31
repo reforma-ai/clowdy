@@ -61,7 +61,7 @@ const phone = (fields: Partial<BackendPushRegistration> = {}): BackendPushRegist
     attentionSound: true,
     ...fields,
 });
-const news = (fields: Partial<BackendPushEvent> = {}): BackendPushEvent => ({
+const news = (fields: Partial<BackendPushEvent> & { revision?: number } = {}): BackendPushEvent => ({
     projectId: 'prj_1',
     chatId: 'cht_1',
     kind: 'completion',
@@ -218,9 +218,38 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             expect(android.sent).toHaveLength(2);
             expect(ios.sent).toHaveLength(1);
             expect(android.removed.map(({ token, chatIds, revision }) => ({ token, chatIds, revision }))).toEqual([
-                { token: TOKEN, chatIds: ['cht_1'], revision: 11 },
+                { token: TOKEN, chatIds: ['cht_1'], revision: expect.any(Number) },
             ]);
             expect(ios.removed).toEqual([]);
+        });
+
+        test('registration refresh never forces another account active machine', async () => {
+            const { store, admin, user, pair, connect, signIn, register } = await backend();
+            const bob = await store.db.write(tx => store.createUser(tx, admin.principal, 'Bob'));
+            await register(bob.credential.token, { token: 'bob-phone-token-123' });
+            const other = await connect(await pair(bob.user.id));
+            await waitFor(() => other.states.length === 1, 'Bob active state');
+            await register(await signIn(user.id));
+            await Bun.sleep(1200);
+            expect(other.states).toEqual([true]);
+        });
+
+        test('restored computer cursors cannot make server revisions go backwards', async () => {
+            const { service, machineId, android } = await statusPhone();
+            await service.deliver(machineId, news({ revision: 5000 }));
+            await service.sync(machineId, {
+                snapshotId: 'before',
+                part: 0,
+                complete: true,
+                keepChatIds: ['cht_1'],
+                revision: 5001,
+            });
+            await service.deliver(machineId, news({ revision: 10 }));
+            await service.remove(machineId, { chatIds: ['cht_1'], revision: 11 });
+            expect(android.sent).toHaveLength(2);
+            expect(android.removed).toHaveLength(1);
+            expect(android.sent[1]!.revision).toBeGreaterThan(android.sent[0]!.revision!);
+            expect(android.removed[0]!.revision).toBeGreaterThan(android.sent[1]!.revision!);
         });
 
         test('prepares shows in source order even when the first database connection is delayed', async () => {
@@ -244,7 +273,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             gate.resolve();
             await Promise.all([show, remove]);
             expect(android.removed.map(({ chatIds, revision }) => ({ chatIds, revision }))).toEqual([
-                { chatIds: ['cht_1'], revision: 11 },
+                { chatIds: ['cht_1'], revision: expect.any(Number) },
             ]);
         });
 
@@ -260,8 +289,10 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             await removal;
             await service.remove(machineId, { chatIds: ['cht_1'], revision: 13 });
             await service.deliver(machineId, news({ revision: 10 }));
-            expect(android.sent.map(({ revision }) => revision)).toEqual([10, 12]);
-            expect(android.removed.map(({ revision }) => revision)).toEqual([11, 13]);
+            expect(android.sent).toHaveLength(3);
+            expect(android.sent[1]!.revision).toBeGreaterThan(android.sent[0]!.revision!);
+            expect(android.removed).toHaveLength(2);
+            expect(android.removed[1]!.revision).toBeGreaterThan(android.sent[1]!.revision!);
         });
 
         test('a slow show cannot delay a read removal', async () => {
@@ -271,11 +302,11 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             const show = service.deliver(machineId, news({ revision: 10 }));
             await waitFor(() => android.sent.length === 1, 'the pending show');
             await service.remove(machineId, { chatIds: ['cht_1'], revision: 11 });
-            expect(android.removed.map(({ revision }) => revision)).toEqual([11]);
+            expect(android.removed[0]!.revision).toBeGreaterThan(android.sent[0]!.revision!);
             gate.resolve();
             await show;
             await service.deliver(machineId, news({ revision: 10 }));
-            expect(android.sent).toHaveLength(1);
+            expect(android.sent).toHaveLength(2);
         });
 
         test('token refresh keeps known recipients and targets their new token', async () => {
@@ -289,35 +320,21 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             ]);
         });
 
-        test('complete snapshots survive server restart and reject stale reconciliation', async () => {
+        test('server restart keeps monotonic ordering after a computer database reset', async () => {
             const { service, store, machineId, android } = await statusPhone();
-            await service.deliver(machineId, news({ revision: 5 }));
-            await service.sync(machineId, {
-                snapshotId: 'first',
-                part: 0,
-                complete: true,
-                keepChatIds: ['cht_1'],
-                revision: 20,
-            });
+            await service.deliver(machineId, news({ revision: 5000 }));
             const restarted = new BackendPush(store, { android });
             await restarted.sync(machineId, {
-                snapshotId: 'old',
+                snapshotId: 'new',
                 part: 0,
                 complete: true,
                 keepChatIds: [],
-                revision: 10,
+                revision: 1,
             });
-            expect(android.removed).toEqual([]);
-            await restarted.sync(machineId, {
-                snapshotId: 'now',
-                part: 0,
-                complete: true,
-                keepChatIds: [],
-                revision: 20,
-            });
-            expect(android.removed.map(({ revision }) => revision)).toEqual([20]);
-            await service.deliver(machineId, news({ revision: 20 }));
-            expect(android.sent).toHaveLength(1);
+            expect(android.removed).toHaveLength(1);
+            expect(android.removed[0]!.revision).toBeGreaterThan(android.sent[0]!.revision!);
+            await restarted.deliver(machineId, news({ revision: 2 }));
+            expect(android.sent[1]!.revision).toBeGreaterThan(android.removed[0]!.revision);
         });
 
         test('partial and disconnected snapshots never remove chats from unseen later chunks', async () => {
@@ -379,8 +396,8 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 revision: 11,
             });
             expect(android.removed.map(({ chatIds, revision }) => ({ chatIds, revision }))).toEqual([
-                { chatIds: ['cht_1'], revision: 11 },
-                { chatIds: ['cht_1'], revision: 11 },
+                { chatIds: ['cht_1'], revision: expect.any(Number) },
+                { chatIds: ['cht_1'], revision: expect.any(Number) },
             ]);
         });
 

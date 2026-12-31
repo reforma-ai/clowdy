@@ -58,7 +58,7 @@ export class WorkerPushEvents {
         { timer: ReturnType<typeof setTimeout>; kind: BackendPushKind; noticeId?: string }
     >();
     private readonly sent = new Map<string, SentNotice>();
-    private readonly removals = new Map<string, number>();
+    private readonly removals = new Set<string>();
     private removalScheduled = false;
     private unsubscribe: (() => void) | undefined;
 
@@ -128,41 +128,25 @@ export class WorkerPushEvents {
         }
     }
 
-    private receive({ data, cursor }: ClowdyEvent): void {
+    private receive({ data }: ClowdyEvent): void {
         if (data.type === 'chat.upserted') {
-            const before = this.chats.get(data.chat.id);
-            const replacement =
-                before &&
-                ((data.chat.intermediateReply &&
-                    before.replyId !== data.chat.intermediateReply.id &&
-                    this.stillUnread(data.chat.id, 'reply', data.chat.intermediateReply.id)) ||
-                    (data.chat.completion &&
-                        before.completionId !== data.chat.completion.id &&
-                        this.stillUnread(data.chat.id, 'completion', data.chat.completion.id)));
-            this.reconcile(data.chat.id, replacement ? Math.max(0, cursor - 1) : cursor);
-            this.receiveChat(data.chat, cursor);
+            this.reconcile(data.chat.id);
+            this.receiveChat(data.chat);
         } else if (data.type === 'run.upserted') {
-            const { run } = data;
-            const status = shownRunStatus(run);
-            const before = this.runs.get(run.id);
-            const replacement =
-                (status !== before?.status || questionReadId(run) !== before?.questionId) &&
-                (status === 'waiting_user' || status === 'failed');
-            if (run.chatId) this.reconcile(run.chatId, replacement ? Math.max(0, cursor - 1) : cursor);
-            this.receiveRun(run, cursor);
+            if (data.run.chatId) this.reconcile(data.run.chatId);
+            this.receiveRun(data.run);
         } else if (data.type === 'chatRead.upserted') {
-            // Re-read the owner's state. Another member's read event must not clear the owner's notification.
-            for (const chatId of this.sent.keys()) this.reconcile(chatId, cursor);
-            for (const chatId of this.pending.keys()) this.reconcile(chatId, cursor);
+            for (const chatId of this.sent.keys()) this.reconcile(chatId);
+            for (const chatId of this.pending.keys()) this.reconcile(chatId);
         } else if (data.type === 'chat.deleted') {
-            this.remove(data.chatId, cursor);
+            this.remove(data.chatId);
             this.drop(data.chatId);
             this.chats.delete(data.chatId);
             for (const runId of data.runIds) this.runs.delete(runId);
         }
     }
 
-    private receiveChat({ id, archivedAt, completion, intermediateReply: reply }: Chat, revision: number): void {
+    private receiveChat({ id, archivedAt, completion, intermediateReply: reply }: Chat): void {
         const before = this.chats.get(id);
         const isArchived = archivedAt !== undefined;
         this.chats.set(id, {
@@ -173,12 +157,12 @@ export class WorkerPushEvents {
         if (isArchived) this.drop(id);
         // A chat that comes back from the archive or from another device brings what it finished long ago.
         if (isArchived || !before || before.isArchived) return;
-        if (reply && before.replyId !== reply.id) this.schedule(id, 'reply', revision, reply.id);
+        if (reply && before.replyId !== reply.id) this.schedule(id, 'reply', reply.id);
         else if (completion && completion.legacyFinishedAt === undefined && before.completionId !== completion.id)
-            this.schedule(id, 'completion', revision, completion.id);
+            this.schedule(id, 'completion', completion.id);
     }
 
-    private receiveRun(run: Run, revision: number): void {
+    private receiveRun(run: Run): void {
         const { id, chatId } = run;
         if (!chatId || run.parentRunId) return;
         const before = this.runs.get(id);
@@ -190,21 +174,20 @@ export class WorkerPushEvents {
             this.chats.get(chatId)?.isArchived !== false
         )
             return;
-        if (status === 'waiting_user') this.schedule(chatId, 'attention', revision, questionId);
-        else if (status === 'failed' && before) this.schedule(chatId, 'failure', revision);
+        if (status === 'waiting_user') this.schedule(chatId, 'attention', questionId);
+        else if (status === 'failed' && before) this.schedule(chatId, 'failure');
     }
 
     /** The newest event of a chat replaces the one that waits. `noticeId` is the completion or the reply it is about. */
-    private schedule(chatId: string, kind: BackendPushKind, revision: number, noticeId?: string): void {
+    private schedule(chatId: string, kind: BackendPushKind, noticeId?: string): void {
         this.drop(chatId);
-        // Keep the transition's cursor: merely opening the phone later must beat this still-pending push.
         const timer = setTimeout(() => {
             this.pending.delete(chatId);
             try {
                 const event = this.stillUnread(chatId, kind, noticeId);
                 if (event) {
                     this.sent.set(chatId, { projectId: event.projectId, kind, noticeId });
-                    this.send({ ...event, revision });
+                    this.send(event);
                 }
             } catch (error) {
                 console.warn('[clowdy] Could not check a chat for a push:', error);
@@ -219,34 +202,25 @@ export class WorkerPushEvents {
         this.pending.delete(chatId);
     }
 
-    private reconcile(chatId: string, revision: number): void {
+    private reconcile(chatId: string): void {
         const pending = this.pending.get(chatId);
         if (pending && !this.stillUnread(chatId, pending.kind, pending.noticeId)) this.drop(chatId);
         const sent = this.sent.get(chatId);
-        if (sent && !this.stillUnread(chatId, sent.kind, sent.noticeId)) this.remove(chatId, revision);
+        if (sent && !this.stillUnread(chatId, sent.kind, sent.noticeId)) this.remove(chatId);
     }
 
-    private remove(chatId: string, revision: number): void {
+    private remove(chatId: string): void {
         if (!this.sent.delete(chatId)) return;
-        this.removals.set(chatId, revision);
+        this.removals.add(chatId);
         if (this.removalScheduled) return;
         this.removalScheduled = true;
         queueMicrotask(() => {
             this.removalScheduled = false;
             if (!this.removals.size) return;
-            const batches = new Map<number, string[]>();
-            for (const [chatId, revision] of this.removals) {
-                const ids = batches.get(revision) ?? [];
-                ids.push(chatId);
-                batches.set(revision, ids);
-            }
+            const chatIds = [...this.removals];
             this.removals.clear();
-            for (const [revision, chatIds] of batches)
-                for (let offset = 0; offset < chatIds.length; offset += MAX_PUSH_SYNC_CHUNK_IDS)
-                    this.callbacks?.remove({
-                        chatIds: chatIds.slice(offset, offset + MAX_PUSH_SYNC_CHUNK_IDS),
-                        revision,
-                    });
+            for (let offset = 0; offset < chatIds.length; offset += MAX_PUSH_SYNC_CHUNK_IDS)
+                this.callbacks?.remove({ chatIds: chatIds.slice(offset, offset + MAX_PUSH_SYNC_CHUNK_IDS) });
         });
     }
 
@@ -255,7 +229,6 @@ export class WorkerPushEvents {
         if (!this.callbacks) return;
         const keepChatIds = [...this.chats.keys()].filter(chatId => this.currentNotice(chatId));
         const snapshotId = `snap_${crypto.randomUUID()}`;
-        const revision = this.store.headCursor();
         for (
             let offset = 0, part = 0;
             offset < Math.max(keepChatIds.length, 1);
@@ -266,7 +239,6 @@ export class WorkerPushEvents {
                 part,
                 complete: offset + MAX_PUSH_SYNC_CHUNK_IDS >= keepChatIds.length,
                 keepChatIds: keepChatIds.slice(offset, offset + MAX_PUSH_SYNC_CHUNK_IDS),
-                revision,
             });
         }
     }

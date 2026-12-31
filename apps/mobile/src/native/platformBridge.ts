@@ -68,11 +68,9 @@ export function attachMobileRoot(root: RootStore): () => void {
                   if (!target) return;
                   if (Capacitor.getPlatform() === 'android') {
                       const machineId = parseEnrolledDaemonId(target.daemonId)?.machineId;
-                      const revision = root.daemons.sessions.get(target.daemonId)?.cursor;
                       void ClowdyNative.removeStatusNotification({
                           chatId: target.chatId,
                           ...(machineId && { machineId }),
-                          ...(revision && { revision }),
                       }).catch(() => undefined);
                   } else void pushController?.clearDeliveredForChat(target.chatId);
               },
@@ -227,7 +225,6 @@ export function installPlatformBridge(): () => void {
                                 ...(notification.spaceName && { space: notification.spaceName }),
                                 sound: playSound,
                                 ...(machineId && { machineId }),
-                                ...(notification.revision && { revision: notification.revision }),
                                 extra: {
                                     projectId: notification.projectId,
                                     chatId: notification.chatId,
@@ -255,12 +252,11 @@ export function installPlatformBridge(): () => void {
                         });
                     },
                     ...(android && {
-                        remove: async ({ chatId, daemonId, revision }) => {
+                        remove: async ({ chatId, daemonId }) => {
                             const machineId = daemonId ? parseEnrolledDaemonId(daemonId)?.machineId : undefined;
                             await ClowdyNative.removeStatusNotification({
                                 chatId,
                                 ...(machineId && { machineId }),
-                                ...(revision && { revision }),
                             });
                         },
                     }),

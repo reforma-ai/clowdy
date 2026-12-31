@@ -270,7 +270,12 @@ export class ActivityStore {
         }
     }
 
-    /** Records an updated peer read state returned from `PUT /chat-read` so later rehydration stays current. */
+    /** The cached read document before the next activity event is applied. */
+    readStateForDaemon(projectId: ProjectId, daemonId = this.primaryId): ChatReadState | undefined {
+        return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.readStates.get(projectId);
+    }
+
+    /** Records a successful peer read update for later rehydration. */
     recordPeerReadState(daemonId: string, projectId: ProjectId, readState: ChatReadState): void {
         const source = this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source;
         source?.readStates.set(projectId, readState);

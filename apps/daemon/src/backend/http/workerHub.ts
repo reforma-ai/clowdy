@@ -55,7 +55,7 @@ export class WorkerHub {
     private readonly expiry: ReturnType<typeof setInterval>;
     private pushSync: Promise<void> | undefined;
     private isPushStale = false;
-    private forcePushState = false;
+    private readonly forcePushUsers = new Set<string>();
     private isStopped = false;
 
     constructor(
@@ -65,7 +65,7 @@ export class WorkerHub {
         private readonly limits: BackendAccountLimits,
         private readonly push: BackendPush
     ) {
-        push.changed = () => this.syncPush(true);
+        push.changed = () => this.syncPush();
         this.expiry = setInterval(() => {
             void push
                 .forgetExpired()
@@ -82,8 +82,8 @@ export class WorkerHub {
     }
 
     /** Tells the machines whose owner got the first phone or lost the last one. Call it outside a transaction. */
-    syncPush(force = false): void {
-        this.forcePushState ||= force;
+    syncPush(userId?: string): void {
+        if (userId) this.forcePushUsers.add(userId);
         this.isPushStale = true;
         this.pushSync ??= this.tellPushState().finally(() => {
             this.pushSync = undefined;
@@ -94,14 +94,17 @@ export class WorkerHub {
     private async tellPushState(): Promise<void> {
         while (this.isPushStale && !this.isStopped) {
             this.isPushStale = false;
-            const force = this.forcePushState;
-            this.forcePushState = false;
+            const users = [...this.forcePushUsers];
+            this.forcePushUsers.clear();
             try {
                 const machines = await this.push.activeMachines();
+                const forced = new Set(
+                    (await Promise.all(users.map(id => this.push.activeMachines(id)))).flatMap(ids => [...ids])
+                );
                 for (const [machineId, socket] of this.sockets) {
                     const { push } = socket.data;
                     const active = machines.has(machineId);
-                    if (!push || (!force && push.active === active)) continue;
+                    if (!push || (!forced.has(machineId) && push.active === active)) continue;
                     if (this.send(socket, { type: 'push-state', active })) push.active = active;
                 }
             } catch (error) {

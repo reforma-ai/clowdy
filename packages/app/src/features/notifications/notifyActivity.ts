@@ -33,12 +33,33 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                   : {}),
         });
     const mobile = getMobilePlatformHooks().notifications;
+    const removed = new Set<string>();
     const remove = (chatId: string) => {
-        void mobile?.remove?.({ chatId, daemonId: sourceDaemonId, revision: event.cursor }).catch(() => undefined);
+        if (removed.has(chatId)) return;
+        removed.add(chatId);
+        void mobile?.remove?.({ chatId, daemonId: sourceDaemonId }).catch(() => undefined);
     };
     if (mobile?.remove) {
         if (data.type === 'chatRead.upserted') {
+            const previous = root.activity.readStateForDaemon(event.projectId, sourceDaemonId);
+            if (
+                previous?.since !== undefined &&
+                data.readState.since !== undefined &&
+                data.readState.since > previous.since
+            ) {
+                for (const chat of root.activity.chats.values()) {
+                    if (chat.projectId !== event.projectId) continue;
+                    const run = chat.orchestratorRunId && root.activity.runs.get(chat.orchestratorRunId);
+                    if (run && shownRunStatus(run) === 'waiting_user') continue;
+                    const newlyCovered = [chat.completion, chat.intermediateReply].some(
+                        completion =>
+                            completion && completion.at > previous.since! && completion.at <= data.readState.since!
+                    );
+                    if (newlyCovered) remove(chat.id);
+                }
+            }
             for (const [key, generation] of Object.entries(data.readState.seen)) {
+                if (previous?.seen[key] === generation) continue;
                 const chatId = chatIdFromReadTargetKey(key);
                 const chat = chatId && root.activity.chats.get(chatId);
                 if (!chat) continue;
@@ -223,7 +244,6 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                         ...notification,
                         body: mobileBody,
                         status: intermediate ? 'reply' : notification.kind,
-                        revision: event.cursor,
                         ...(spaceName && { spaceName }),
                     },
                     shouldPlaySound && sound !== 'none'

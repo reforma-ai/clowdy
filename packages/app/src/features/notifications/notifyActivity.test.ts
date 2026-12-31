@@ -36,6 +36,7 @@ function root(thread = false): RootStore {
         activePlaceBinding: () => undefined,
         projectBindings: () => [],
         activity: {
+            readStateForDaemon: () => undefined,
             chatCompletions: true,
             chatCompletionsForDaemon() {
                 return this.chatCompletions;
@@ -516,6 +517,49 @@ describe('chat notifications', () => {
 });
 
 describe('notifications of a mobile shell', () => {
+    it('removes a completion newly covered by an increased read baseline', () => {
+        const state = root();
+        state.activity.chats.set('c1', { ...chat, completion: { id: 'current', at: 150, runId: 'r1' } });
+        Object.assign(state.activity, { readStateForDaemon: () => ({ since: 100, seen: {} }) });
+        const remove = vi.fn(async () => undefined);
+        const unregister = registerMobilePlatformHooks({
+            notifications: {
+                getPermission: async () => 'granted',
+                requestPermission: async () => 'granted',
+                show: async () => undefined,
+                remove,
+            },
+        });
+        try {
+            notifyActivity(event({ type: 'chatRead.upserted', readState: { since: 200, seen: {} } }), state);
+            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device' });
+        } finally {
+            unregister();
+        }
+    });
+    it('removes only newly read generations from a full historical read document', () => {
+        const state = root();
+        state.activity.chats.set('c1', { ...chat, completion: { id: 'current', at: 50, runId: 'r1' } });
+        Object.assign(state.activity, { readStateForDaemon: () => ({ seen: { c1: 'current' } }) });
+        const remove = vi.fn(async () => undefined);
+        const unregister = registerMobilePlatformHooks({
+            notifications: {
+                getPermission: async () => 'granted',
+                requestPermission: async () => 'granted',
+                show: async () => undefined,
+                remove,
+            },
+        });
+        try {
+            notifyActivity(
+                event({ type: 'chatRead.upserted', readState: { seen: { c1: 'current', unrelated: 'new' } } }),
+                state
+            );
+            expect(remove).not.toHaveBeenCalled();
+        } finally {
+            unregister();
+        }
+    });
     it('skips a seen question replay and preserves attention transition behavior', () => {
         Object.defineProperty(window, 'desktop', { value: undefined, configurable: true });
         notificationPreferences.setScope('chats');
@@ -545,7 +589,7 @@ describe('notifications of a mobile shell', () => {
                 state
             );
             expect(show).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({ chatId: 'c1', status: 'attention', revision: 1 }),
+                expect.objectContaining({ chatId: 'c1', status: 'attention' }),
                 expect.any(Boolean)
             );
         } finally {
@@ -576,7 +620,7 @@ describe('notifications of a mobile shell', () => {
                 event({ type: 'chatRead.upserted', readState: { seen: { 'question:c1': 'r1:18' } } }),
                 state
             );
-            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device', revision: 1 });
+            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device' });
         } finally {
             unregister();
         }
@@ -598,7 +642,7 @@ describe('notifications of a mobile shell', () => {
             notifyActivity(event({ type: 'chatRead.upserted', readState: { seen: { c1: 'previous' } } }), state);
             expect(remove).not.toHaveBeenCalled();
             notifyActivity(event({ type: 'chatRead.upserted', readState: { seen: { c1: 'current' } } }), state);
-            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device', revision: 1 });
+            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device' });
         } finally {
             unregister();
         }
@@ -643,7 +687,7 @@ describe('notifications of a mobile shell', () => {
         });
         try {
             notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, status: 'running' } }), state);
-            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device', revision: 1 });
+            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device' });
         } finally {
             unregister();
         }

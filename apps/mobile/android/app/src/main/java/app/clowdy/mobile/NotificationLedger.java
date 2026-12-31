@@ -14,13 +14,11 @@ public final class NotificationLedger {
     public static final int MAX_ENTRIES_PER_MACHINE = 2048;
     public static final int MAX_MACHINES = 32;
     private static final long RETENTION_MS = 24 * 60 * 60 * 1000L;
-    private static final long MESSAGE_TTL_MS = 60 * 60 * 1000L;
     private final LinkedHashMap<String, Machine> machines = new LinkedHashMap<>();
     private boolean syncNeeded;
 
     private static final class Machine {
         final LinkedHashMap<String, Entry> chats = new LinkedHashMap<>();
-        long retiredThrough;
         long updatedAt;
     }
 
@@ -63,9 +61,10 @@ public final class NotificationLedger {
     public boolean acceptShow(String machineId, String chatId, long revision, long sentAt, long now, boolean display) {
         // A foreground remote receipt leaves presentation to the live event and must not consume its revision.
         if (!display) return false;
-        if (revision <= 0 || (sentAt > 0 && now - sentAt > MESSAGE_TTL_MS)) return false;
+        if (revision <= 0) return false;
         Machine machine = machine(machineId, now);
-        if (machine == null || revision <= machine.retiredThrough || revision <= revision(machineId, chatId)) return false;
+        if (machine == null) return true;
+        if (revision <= revision(machineId, chatId)) return false;
         remember(machine, chatId, revision, now);
         return true;
     }
@@ -73,7 +72,8 @@ public final class NotificationLedger {
     public boolean acceptRemoval(String machineId, String chatId, long revision, long now) {
         if (revision <= 0) return false;
         Machine machine = machine(machineId, now);
-        if (machine == null || revision <= machine.retiredThrough || revision < revision(machineId, chatId)) return false;
+        if (machine == null) return true;
+        if (revision < revision(machineId, chatId)) return false;
         remember(machine, chatId, revision, now);
         return true;
     }
@@ -86,9 +86,8 @@ public final class NotificationLedger {
         machine.updatedAt = now;
         while (machine.chats.size() > MAX_ENTRIES_PER_MACHINE) {
             String oldest = machine.chats.keySet().iterator().next();
-            Entry removed = machine.chats.remove(oldest);
-            // On overload, suppress older delayed shows from this daemon and request reconciliation.
-            machine.retiredThrough = Math.max(machine.retiredThrough, removed.revision);
+            machine.chats.remove(oldest);
+            // Forgotten history allows an extra notification instead of suppressing a real one.
             syncNeeded = true;
         }
     }
@@ -119,7 +118,7 @@ public final class NotificationLedger {
             for (Map.Entry<String, Machine> row : machines.entrySet()) {
                 data.writeUTF(row.getKey());
                 Machine machine = row.getValue();
-                data.writeLong(machine.retiredThrough);
+                data.writeLong(0); // Reserved legacy floor, no longer used to suppress unknown shows.
                 data.writeLong(machine.updatedAt);
                 data.writeInt(machine.chats.size());
                 for (Map.Entry<String, Entry> chat : machine.chats.entrySet()) {
@@ -146,7 +145,7 @@ public final class NotificationLedger {
             for (int i = 0; i < count; i++) {
                 String id = data.readUTF();
                 Machine machine = ledger.machine(id, now);
-                machine.retiredThrough = data.readLong();
+                data.readLong(); // Ignore the obsolete conservative floor from earlier app builds.
                 long updatedAt = data.readLong();
                 int chats = data.readInt();
                 if (chats < 0 || chats > MAX_ENTRIES_PER_MACHINE) return new NotificationLedger();

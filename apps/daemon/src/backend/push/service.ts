@@ -53,17 +53,14 @@ export const pushRegistrationSchema = z.discriminatedUnion('platform', [
 ]);
 
 const idSchema = z.string().regex(/^[\w-]{1,200}$/);
-const revisionSchema = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 const removalSchema = z.object({
     chatIds: z.array(idSchema).max(MAX_PUSH_SYNC_CHUNK_IDS),
-    revision: revisionSchema,
 });
 const syncSchema = z.object({
     snapshotId: idSchema,
     part: z.number().int().min(0).max(MAX_PUSH_SYNC_CHAT_IDS),
     complete: z.boolean(),
     keepChatIds: z.array(idSchema).max(MAX_PUSH_SYNC_CHUNK_IDS),
-    revision: revisionSchema,
 });
 
 /** A machine is not trusted: what it sends reaches Google and Apple only through this. */
@@ -72,7 +69,6 @@ const eventSchema = z.object({
     chatId: idSchema,
     kind: z.enum(BACKEND_PUSH_KINDS),
     thread: z.boolean(),
-    revision: revisionSchema.optional(),
     title: z
         .string()
         .max(MAX_PUSH_TITLE_LENGTH)
@@ -101,7 +97,6 @@ interface PushRow {
 interface SyncSnapshot {
     id: string;
     nextPart: number;
-    revision: number;
     until: number;
     bytes: number;
     keep: Set<string>;
@@ -225,14 +220,14 @@ export class BackendPush {
     }
 
     /** The machines whose owner has a phone that wants pushes. */
-    async activeMachines(): Promise<Set<string>> {
+    async activeMachines(userId?: string): Promise<Set<string>> {
         const { platforms } = this;
         if (!platforms.length) return new Set();
         const rows = await this.store.db.read(tx =>
             queryAll<{ id: string; platform: PushPlatform }>(
                 tx,
-                `SELECT DISTINCT m.id, r.platform ${LIVE} AND r.scope<>'none'`,
-                [Date.now()]
+                `SELECT DISTINCT m.id, r.platform ${LIVE} AND r.scope<>'none' ${userId ? 'AND l."userId"=$2' : ''}`,
+                userId ? [Date.now(), userId] : [Date.now()]
             )
         );
         return new Set(rows.filter(({ platform }) => platforms.includes(platform)).map(({ id }) => id));
@@ -277,7 +272,7 @@ export class BackendPush {
         if (!event.success) return;
         try {
             const ids = new Set(event.data.chatIds);
-            await this.removeMatching(machineId, event.data.revision, id => ids.has(id));
+            await this.removeMatching(machineId, id => ids.has(id));
         } catch (error) {
             console.warn('A push removal was not delivered:', error instanceof Error ? error.name : 'unknown');
         }
@@ -287,7 +282,7 @@ export class BackendPush {
     async sync(machineId: BackendMachineId, input: unknown): Promise<void> {
         const event = syncSchema.safeParse(input);
         if (!event.success) return;
-        const { snapshotId, part, complete, keepChatIds, revision } = event.data;
+        const { snapshotId, part, complete, keepChatIds } = event.data;
         const now = Date.now();
         for (const [id, snapshot] of this.snapshots) if (snapshot.until <= now) this.disconnected(id);
         if (part === 0) {
@@ -297,7 +292,6 @@ export class BackendPush {
             this.snapshots.set(machineId, {
                 id: snapshotId,
                 nextPart: 0,
-                revision,
                 until: now + 60_000,
                 bytes: 0,
                 keep: new Set(),
@@ -306,7 +300,7 @@ export class BackendPush {
         }
         const snapshot = this.snapshots.get(machineId);
         if (!snapshot || snapshot.id !== snapshotId) return;
-        if (snapshot.nextPart !== part || snapshot.revision !== revision) {
+        if (snapshot.nextPart !== part) {
             this.disconnected(machineId);
             return;
         }
@@ -322,7 +316,7 @@ export class BackendPush {
         if (!complete) return;
         this.disconnected(machineId);
         try {
-            await this.removeMatching(machineId, revision, id => !snapshot.keep.has(id), true);
+            await this.removeMatching(machineId, id => !snapshot.keep.has(id), true);
         } catch (error) {
             console.warn('A push snapshot was not reconciled:', error instanceof Error ? error.name : 'unknown');
         }
@@ -330,26 +324,13 @@ export class BackendPush {
 
     private async removeMatching(
         machineId: string,
-        revision: number,
         remove: (chatId: string) => boolean,
         snapshot = false
     ): Promise<void> {
         if (!this.providers.android?.remove) return;
-        const batches = await this.prepare(machineId, () =>
+        const { batches, revision } = await this.prepare(machineId, () =>
             this.store.db.write(async tx => {
-                const watermark = await queryOne<{ revision: number }>(
-                    tx,
-                    'SELECT revision FROM push_sync_state WHERE "machineId"=$1',
-                    [machineId]
-                );
-                if (watermark && watermark.revision > revision) return [];
-                if (snapshot)
-                    await tx.execute(
-                        `INSERT INTO push_sync_state ("machineId",revision) VALUES ($1,$2)
-                 ON CONFLICT("machineId") DO UPDATE SET revision=excluded.revision
-                 WHERE push_sync_state.revision<=excluded.revision`,
-                        [machineId, revision]
-                    );
+                const revision = await this.nextRevision(tx, machineId);
                 const rows = await queryAll<PushRow & { chatId: string; revision: number }>(
                     tx,
                     `SELECT r.*, d."chatId", d.revision FROM push_deliveries d
@@ -374,7 +355,7 @@ export class BackendPush {
                     batch.chatIds.push(row.chatId);
                     grouped.set(row.credentialId, batch);
                 }
-                return [...grouped.values()];
+                return { batches: [...grouped.values()], revision };
             })
         );
         await Promise.all(
@@ -393,6 +374,18 @@ export class BackendPush {
         );
     }
 
+    private async nextRevision(tx: BackendTransaction, machineId: string): Promise<number> {
+        const row = await queryOne<{ revision: number }>(
+            tx,
+            `INSERT INTO push_sync_state ("machineId",revision) VALUES ($1,$2)
+             ON CONFLICT("machineId") DO UPDATE SET revision=CASE
+                WHEN push_sync_state.revision >= excluded.revision THEN push_sync_state.revision+1
+                ELSE excluded.revision END RETURNING revision`,
+            [machineId, Date.now()]
+        );
+        return row!.revision;
+    }
+
     private async forgetGone({ credentialId, token, updatedAt }: PushRow): Promise<void> {
         await this.store.db.write(tx =>
             tx.execute('DELETE FROM push_registrations WHERE "credentialId"=$1 AND token=$2 AND "updatedAt"=$3', [
@@ -406,10 +399,11 @@ export class BackendPush {
 
     private async send(machineId: BackendMachineId, event: BackendPushEvent): Promise<void> {
         if (!this.platforms.length) return;
-        const { projectId, chatId, kind, title, spaceName, revision } = event;
+        const { projectId, chatId, kind, title, spaceName } = event;
         // Preparation is the first database operation, keeping socket order even while providers wait.
-        const rows = await this.prepare(machineId, () =>
+        const { rows, revision } = await this.prepare(machineId, () =>
             this.store.db.write(async tx => {
+                const revision = await this.nextRevision(tx, machineId);
                 const candidates = await queryAll<PushRow>(tx, `SELECT r.* ${LIVE} AND m.id=$2`, [
                     Date.now(),
                     machineId,
@@ -417,7 +411,7 @@ export class BackendPush {
                 const prepared: PushRow[] = [];
                 for (const row of candidates) {
                     if (!wants(row, event)) continue;
-                    if (row.platform === 'android' && row.drawsStatus === 1 && revision !== undefined) {
+                    if (row.platform === 'android' && row.drawsStatus === 1) {
                         const saved = await tx.execute(
                             `INSERT INTO push_deliveries ("credentialId","machineId","chatId",revision,active,"updatedAt")
                          VALUES ($1,$2,$3,$4,1,$5)
@@ -430,7 +424,7 @@ export class BackendPush {
                     }
                     prepared.push(row);
                 }
-                return prepared;
+                return { rows: prepared, revision };
             })
         );
         const gone: PushRow[] = [];
@@ -443,7 +437,7 @@ export class BackendPush {
                     sound: (asksForAttention(event) ? row.attentionSound : row.completionSound) === 1,
                     kind,
                     ...(spaceName && { spaceName }),
-                    ...(revision !== undefined && { revision }),
+                    ...(row.platform === 'android' && row.drawsStatus === 1 && { revision }),
                 });
                 if (result === 'gone') gone.push(row);
             })

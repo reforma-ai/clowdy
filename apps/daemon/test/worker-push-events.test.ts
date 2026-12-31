@@ -140,7 +140,6 @@ describe('with a phone', () => {
 
     test('tells about a chat that finished, once and only after the wait', async () => {
         finish('cht_1');
-        const revision = store.headCursor();
         expect(sent).toEqual([]);
         await wait();
         expect(sent).toEqual([
@@ -151,7 +150,6 @@ describe('with a phone', () => {
                 thread: false,
                 title: 'Title of cht_1',
                 spaceName: 'Site',
-                revision,
             },
         ]);
         // An ordinary save carries the same completion again.
@@ -185,7 +183,6 @@ describe('with a phone', () => {
     test('an owner read after delivery removes the push using the same durable clock', async () => {
         finish('cht_1');
         await wait();
-        const shown = sent[0]!.revision!;
         upsertChatReadState(
             store,
             'prj_1',
@@ -196,10 +193,8 @@ describe('with a phone', () => {
                 userId: 'ada',
             }
         );
-        const read = store.headCursor();
         await Promise.resolve();
-        expect(removed).toEqual([{ chatIds: ['cht_1'], revision: read }]);
-        expect(read).toBeGreaterThan(shown);
+        expect(removed).toEqual([{ chatIds: ['cht_1'] }]);
     });
 
     test('a question seen before its timer is suppressed without changing its waiting state', async () => {
@@ -222,21 +217,19 @@ describe('with a phone', () => {
         await wait();
         const first = questionReadId(getRun(store.db, 'run_cht_1')!)!;
         upsertChatReadState(store, 'prj_1', { seen: { 'question:cht_1': first } });
-        const readRevision = store.headCursor();
         await Promise.resolve();
-        expect(removed).toEqual([{ chatIds: ['cht_1'], revision: readRevision }]);
+        expect(removed).toEqual([{ chatIds: ['cht_1'] }]);
         question('cht_1', 2);
         const second = questionReadId(getRun(store.db, 'run_cht_1')!)!;
         await wait();
         expect(second).not.toBe(first);
         expect(sent.map(({ kind }) => kind)).toEqual(['attention', 'attention']);
-        expect(sent[1]!.revision).toBeGreaterThan(readRevision);
         events.stop();
         events = watchPushes();
         events.setActive(true);
         upsertChatReadState(store, 'prj_1', { seen: { 'question:cht_1': second } });
         await Promise.resolve();
-        expect(removed.at(-1)).toEqual({ chatIds: ['cht_1'], revision: store.headCursor() });
+        expect(removed.at(-1)).toEqual({ chatIds: ['cht_1'] });
         expect(sent).toHaveLength(2);
     });
 
@@ -261,38 +254,12 @@ describe('with a phone', () => {
         expect(sent.map(({ chatId }) => chatId)).toEqual(['cht_1']);
     });
 
-    test('a new unread completion survives removal of the previous generation', async () => {
-        finish('cht_1');
-        await wait();
-        notice('cht_1', 'completion', 'done_2');
-        const next = store.headCursor();
-        await wait();
-        expect(sent.map(({ revision }) => revision)).toEqual([expect.any(Number), next]);
-        expect(removed).toEqual([{ chatIds: ['cht_1'], revision: next - 1 }]);
-        expect(removed[0]!.revision).toBeGreaterThanOrEqual(sent[0]!.revision!);
-    });
-
-    test('a pending question uses its own event cursor rather than a later event in the same transaction', async () => {
-        let questionCursor = 0;
-        store.tx(() => {
-            run('cht_1', { status: 'waiting_user' });
-            questionCursor = store.headCursor();
-            store.emit('prj_1', { type: 'chat.upserted', chat: getChat(store.db, 'cht_1')! });
-        });
-        expect(store.headCursor()).toBeGreaterThan(questionCursor);
-        await wait();
-        expect(sent.map(({ kind, revision }) => ({ kind, revision }))).toEqual([
-            { kind: 'attention', revision: questionCursor },
-        ]);
-    });
-
     test('answering a delivered question or starting work again removes the notification', async () => {
         run('cht_1', { status: 'waiting_user' });
         await wait();
         run('cht_1', { status: 'running' });
-        const revision = store.headCursor();
         await Promise.resolve();
-        expect(removed).toEqual([{ chatIds: ['cht_1'], revision }]);
+        expect(removed).toEqual([{ chatIds: ['cht_1'] }]);
     });
 
     test('after restart it reconciles unread state without showing an old question again', async () => {
@@ -306,7 +273,7 @@ describe('with a phone', () => {
         expect(snapshots.at(-1)).toMatchObject({ complete: true, keepChatIds: ['cht_1'] });
         run('cht_1', { status: 'running' });
         await Promise.resolve();
-        expect(removed).toEqual([{ chatIds: ['cht_1'], revision: store.headCursor() }]);
+        expect(removed).toEqual([{ chatIds: ['cht_1'] }]);
     });
 
     test('an archived delivered chat is removed and a repeat active state requests fresh reconciliation', async () => {
@@ -314,9 +281,9 @@ describe('with a phone', () => {
         await wait();
         setChatArchived(store, 'cht_1', true);
         await Promise.resolve();
-        expect(removed).toEqual([{ chatIds: ['cht_1'], revision: store.headCursor() }]);
+        expect(removed).toEqual([{ chatIds: ['cht_1'] }]);
         events.setActive(true);
-        expect(snapshots.at(-1)).toMatchObject({ complete: true, keepChatIds: [], revision: store.headCursor() });
+        expect(snapshots.at(-1)).toMatchObject({ complete: true, keepChatIds: [] });
     });
 
     test('says nothing of what was read within the wait', async () => {
@@ -463,6 +430,5 @@ test('startup sends an ordered complete snapshot in bounded chunks without re-sh
     );
     expect(new Set(snapshots.flatMap(({ keepChatIds }) => keepChatIds)).size).toBe(1001);
     expect(snapshots[0]!.snapshotId).toBe(snapshots[1]!.snapshotId);
-    expect(snapshots.map(({ revision }) => revision)).toEqual([store.headCursor(), store.headCursor()]);
     expect({ sent, removed }).toEqual({ sent: [], removed: [] });
 });

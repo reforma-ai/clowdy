@@ -51,16 +51,20 @@ public final class StatusNotifications {
         NotificationManager manager = context.getSystemService(NotificationManager.class);
         for (String chatId : chatIds) {
             long cutoff = revision == null ? ledger.revision(machineId, chatId) : revision;
-            if (machineId != null && cutoff > 0 &&
-                !ledger.acceptRemoval(machineId, chatId, cutoff, System.currentTimeMillis())) continue;
+            if (revision != null && machineId != null &&
+                !ledger.acceptRemoval(machineId, chatId, revision, System.currentTimeMillis())) continue;
             for (android.service.notification.StatusBarNotification active : manager.getActiveNotifications()) {
                 if (!chatId.equals(active.getTag())) continue;
                 Bundle extras = active.getNotification().extras;
                 String source = extras.getString("machineId");
                 if (source != null && machineId != null && !source.equals(machineId)) continue;
-                if (cutoff > 0 && extras.getLong("clowdy.revision", 0) > cutoff) continue;
+                long shownRevision = extras.getLong("clowdy.revision", 0);
+                if (revision != null && (shownRevision == 0 || shownRevision > revision)) continue;
+                cutoff = Math.max(cutoff, shownRevision);
                 manager.cancel(active.getTag(), active.getId());
             }
+            if (revision == null && machineId != null && cutoff > 0)
+                ledger.acceptRemoval(machineId, chatId, cutoff, System.currentTimeMillis());
         }
         save(context, ledger);
     }

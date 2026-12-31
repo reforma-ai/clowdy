@@ -28,15 +28,13 @@ export type MobileNotificationPermission = 'granted' | 'denied' | 'prompt' | 'pr
 export interface MobileNotification extends DesktopNotification {
     status?: 'completion' | 'attention' | 'failure' | 'reply';
     spaceName?: string;
-    /** Cursor of the source daemon event, comparable with its remote pushes. */
-    revision?: number;
 }
 
 export interface MobileNotifications {
     getPermission(): Promise<MobileNotificationPermission>;
     requestPermission(): Promise<MobileNotificationPermission>;
     show(notification: MobileNotification, playSound: boolean): Promise<void>;
-    remove?(target: { chatId: string; daemonId?: string; revision?: number }): Promise<void>;
+    remove?(target: { chatId: string; daemonId?: string }): Promise<void>;
 }
 
 /** What a native mobile shell does instead of the browser. Each one is optional, and the desktop and web apps register none. */

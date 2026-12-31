@@ -185,7 +185,7 @@ describe('native platform integration', () => {
 
     it('posts Android notifications in the foreground and background and opens the chat on tap', async () => {
         const notifications = getMobilePlatformHooks().notifications!;
-        const versioned = { ...notification, daemonId: 'enrolled:cloud:m1', revision: 17 };
+        const versioned = { ...notification, daemonId: 'enrolled:cloud:m1' };
         await notifications.show(versioned, true);
         boundary.listeners.get('appStateChange')!({ isActive: false });
         await notifications.show(versioned, false);
@@ -201,7 +201,6 @@ describe('native platform integration', () => {
             space: 'Clowdy',
             sound: true,
             machineId: 'm1',
-            revision: 17,
             extra: { projectId: 'project-1', chatId: 'chat-1', daemonId: 'enrolled:cloud:m1' },
         });
         expect(boundary.showStatusNotification).toHaveBeenNthCalledWith(2, expect.objectContaining({ sound: false }));
@@ -345,7 +344,7 @@ describe('native platform integration', () => {
         expect(boundary.showStatusNotification).toHaveBeenCalledTimes(2);
     });
 
-    it('queues a cold-start push tap and records the source cursor when opening a chat', async () => {
+    it('clears a selected chat even with an offline stale source cursor', async () => {
         boundary.listeners.get('pushNotificationActionPerformed')!({
             actionId: 'tap',
             notification: { id: 'p1', data: { projectId: 'proj-cold', chatId: 'chat-cold', machineId: 'm1' } },
@@ -374,7 +373,6 @@ describe('native platform integration', () => {
             expect(boundary.removeStatusNotification).toHaveBeenCalledWith({
                 chatId: 'chat-open',
                 machineId: 'm1',
-                revision: 42,
             })
         );
         detach();
