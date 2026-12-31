@@ -84,9 +84,12 @@
     left: 100%;
 }
 
+/* The width the finger left Info at, or its share of the view. The chat keeps `MAIN_MIN_WIDTH` either way. */
 .track[data-info-beside-chat] {
-    --info-width: min(44%, 380px);
+    --info-width: min(var(--info-chosen-width, min(44%, 380px)), 100% - 350px);
+}
 
+.track[data-info-beside-chat][data-view='tools'] {
     transform: none;
 }
 
@@ -99,6 +102,42 @@
     right: 0;
     width: var(--info-width);
     border-inline-start: 1px solid var(--color-surface-border);
+}
+
+/* As the edges of the panels are (`Resizable.module.css`): a finger's room around a thin line that shows while it is held. */
+.infoEdge {
+    position: absolute;
+    z-index: var(--z-raised);
+    inset-block: 0;
+    right: var(--info-width);
+    width: var(--spacing-24);
+    transform: translateX(50%);
+    cursor: ew-resize;
+    outline: none;
+    touch-action: none;
+}
+
+.infoEdge::after {
+    content: '';
+    position: absolute;
+    inset-block: 0;
+    left: 50%;
+    width: var(--spacing-2);
+    transform: translateX(-50%);
+    background-color: var(--color-primary-light);
+    opacity: 0;
+    transition: opacity var(--transition-duration-fast) var(--ease);
+}
+
+.infoEdge:is([data-dragging], :focus-visible)::after {
+    opacity: 1;
+}
+
+@media (hover: hover) {
+    .infoEdge:hover::after {
+        opacity: 1;
+        transition-delay: var(--transition-delay-fast);
+    }
 }
 
 /* A view that is away is not drawn, once it has slid out. */
@@ -115,6 +154,11 @@
 .track[data-dragging] :is(.list, .tools) {
     visibility: visible;
     transition-delay: 0s;
+}
+
+/* The list over the chat is over Info too, which stays drawn under the shade. */
+.track[data-info-beside-chat] .tools[inert] {
+    visibility: visible;
 }
 
 /* The page hides itself under an open tool, for the wide shell. Here it slides away with its content in it. */
@@ -322,6 +366,18 @@
 
 .railSettings {
     flex: none;
+}
+
+/* The words under the icons, at the size and the width of the desktop's rail. */
+.toolRail[data-labelled] {
+    --rail-label-size: calc(var(--spacing-10) - 1px);
+
+    gap: var(--spacing-lg);
+    width: 3.25rem;
+}
+
+.toolRail[data-labelled] .toolRailItems {
+    gap: var(--spacing-lg);
 }
 
 @media (prefers-reduced-motion: reduce) {

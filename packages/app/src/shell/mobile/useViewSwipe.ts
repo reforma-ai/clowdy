@@ -27,11 +27,14 @@ const VIEWS: readonly MobileView[] = ['list', 'chat', 'tools'];
 /** How much of a pull past the last view shows. */
 const RESISTANCE = 0.15;
 
-/** What a finger moves in on its own: a field that is being typed in, where it moves the caret, and a slider. */
+/** What a finger moves in on its own: a field that is being typed in, where it moves the caret, a slider, and an edge that is dragged. */
 function movesInside(target: EventTarget | null): boolean {
     if (!(target instanceof Element)) return false;
     const field = target.closest('input, textarea, [contenteditable="true"]');
-    return Boolean(target.closest('[role="slider"], input[type="range"]') || field?.contains(document.activeElement));
+    return Boolean(
+        target.closest('[role="slider"], [role="separator"], input[type="range"]') ||
+            field?.contains(document.activeElement)
+    );
 }
 
 function prefersReducedMotion(): boolean {

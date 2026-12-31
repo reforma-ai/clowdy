@@ -53,15 +53,18 @@ const storageKey = (kind: PanelWidthKind) =>
 const clamp = (width: number, kind: PanelWidthKind) =>
     Math.min(kind === 'info' ? INFO_PANEL_MAX_WIDTH : Infinity, Math.max(SIDE_PANEL_MIN_WIDTH, width));
 
-/** The width the person left each tab at, shared across projects, or the default. A window too narrow for it gives the panel less, and the width is kept for a wider one. */
-export function readSidePanelWidth(storage: KeyValueStorage | undefined, kind: PanelWidthKind = 'shared'): number {
+/** The width the person left a tab at, or none when they never dragged it. */
+export function storedSidePanelWidth(storage: KeyValueStorage | undefined, kind: PanelWidthKind): number | undefined {
     const stored = readStored(storage, storageKey(kind));
 
-    return typeof stored === 'number' && Number.isFinite(stored)
-        ? clamp(Math.round(stored), kind)
-        : kind === 'info'
-          ? INFO_PANEL_DEFAULT_WIDTH
-          : SIDE_PANEL_DEFAULT_WIDTH;
+    return typeof stored === 'number' && Number.isFinite(stored) ? clamp(Math.round(stored), kind) : undefined;
+}
+
+/** The width the person left each tab at, shared across projects, or the default. A window too narrow for it gives the panel less, and the width is kept for a wider one. */
+export function readSidePanelWidth(storage: KeyValueStorage | undefined, kind: PanelWidthKind = 'shared'): number {
+    return (
+        storedSidePanelWidth(storage, kind) ?? (kind === 'info' ? INFO_PANEL_DEFAULT_WIDTH : SIDE_PANEL_DEFAULT_WIDTH)
+    );
 }
 
 export function writeSidePanelWidth(
