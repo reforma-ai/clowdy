@@ -134,6 +134,18 @@ describe('MobileShell', () => {
         expect(chat?.inert).toBe(false);
     });
 
+    it('opens Settings from the foot of the wide touch rail', async () => {
+        wideTouch = true;
+        await resize(false);
+
+        const rail = container.querySelector<HTMLElement>('[data-side-navigation] > nav')!;
+        const label = m.desktop_settings_command_open_settings();
+        expect(rail.lastElementChild?.getAttribute('aria-label')).toBe(label);
+
+        await press(label, rail);
+        expect(store.ui.settingsOpen).toBe(true);
+    });
+
     it('opens on the chat, and the list and the tools are a press away', async () => {
         expect(view()).toBe('chat');
 

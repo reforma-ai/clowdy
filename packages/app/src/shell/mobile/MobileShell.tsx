@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Message } from '@clowdy/icons/14';
-import { LeftSidebar, RightSidebar } from '@clowdy/icons/16';
+import { LeftSidebar, RightSidebar, Settings } from '@clowdy/icons/16';
 import { useBackLayer } from '@clowdy/lib/backLayers';
 import { useVisualViewportFrame } from '@clowdy/lib/visualViewport';
 import { observer } from 'mobx-react-lite';
@@ -162,20 +162,20 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
         ? tabs.filter(candidate => candidate === tab || candidate === swipe.tab || candidate === swipe.leavingTab)
         : [tab];
     const activeTabIndex = Math.max(0, tabs.indexOf(tab));
-    const navigation = (side: boolean) => (
-        <nav className={side ? styles.toolRail : styles.toolBar} aria-label={m.desktop_conversation_tools()}>
+    const navigationItems = (showLabels: boolean) => (
+        <>
             <RailItem
                 label={m.desktop_conversation_chat()}
                 icon={Message}
                 size={14}
-                showLabel={!side}
+                showLabel={showLabels}
                 current={view === 'chat'}
                 onPress={() => show('chat')}
             />
             <ActivePlaceProvider>
-                <PanelTabItems current={view === 'tools' ? tab : undefined} showLabels={!side} onPress={showTab} />
+                <PanelTabItems current={view === 'tools' ? tab : undefined} showLabels={showLabels} onPress={showTab} />
             </ActivePlaceProvider>
-        </nav>
+        </>
     );
 
     return (
@@ -257,12 +257,31 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                                         ))}
                                     </div>
                                 </div>
-                                {!sideNavigation && navigation(false)}
+                                {!sideNavigation && (
+                                    <nav className={styles.toolBar} aria-label={m.desktop_conversation_tools()}>
+                                        {navigationItems(true)}
+                                    </nav>
+                                )}
                             </>
                         )}
                     </section>
                 </div>
-                {sideNavigation && navigation(true)}
+                {sideNavigation && (
+                    <nav className={styles.toolRail} aria-label={m.desktop_conversation_tools()}>
+                        <div className={styles.toolRailItems}>{navigationItems(false)}</div>
+                        <RailItem
+                            className={styles.railSettings}
+                            label={m.desktop_settings_command_open_settings()}
+                            icon={Settings}
+                            size={16}
+                            showLabel={false}
+                            current={ui.settingsOpen}
+                            accent
+                            tooltipPlacement="left"
+                            onPress={() => ui.openSettings()}
+                        />
+                    </nav>
+                )}
             </div>
             <ShellOverlays />
         </div>

@@ -44,6 +44,10 @@
     min-width: 0;
 }
 
+.safeContent[data-side-navigation] .listSettings {
+    display: none;
+}
+
 .track[data-view='list'] {
     transform: translate3d(var(--list-width), 0, 0);
 }
@@ -302,10 +306,22 @@
     padding-block: calc(env(safe-area-inset-top, 0px) + var(--spacing-xs))
         calc(env(safe-area-inset-bottom, 0px) + var(--spacing-xs));
     padding-inline: var(--spacing-xs);
-    overflow-y: auto;
-    scrollbar-width: none;
     border-inline-start: 1px solid var(--color-surface-border);
     background-color: var(--color-surface);
+}
+
+.toolRailItems {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    gap: var(--spacing-xs);
+    min-height: 0;
+    overflow-y: auto;
+    scrollbar-width: none;
+}
+
+.railSettings {
+    flex: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
