@@ -426,7 +426,9 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                         if (req.method !== 'GET') {
                             void services.tunnel.sweep();
                             services.hub.syncPush(
-                                answer.ok && req.method === 'PUT' && path === '/v1/session/push'
+                                answer.ok &&
+                                    (req.method === 'PUT' || req.method === 'DELETE') &&
+                                    path === '/v1/session/push'
                                     ? actor.userId
                                     : undefined
                             );

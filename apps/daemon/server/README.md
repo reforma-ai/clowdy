@@ -366,6 +366,18 @@ Then name them with their full paths in `~/.config/clowdy/backend.env` and resta
 | `CLOWDY_BACKEND_APNS_KEY` | Path to the `.p8` key from Apple, for iPhone and iPad |
 | `CLOWDY_BACKEND_APNS_KEY_ID`, `CLOWDY_BACKEND_APNS_TEAM_ID` | The 10-character IDs of that key and of the team |
 
+Web Push for installed mobile PWAs needs no external keys. On first backend startup, an ECDSA P-256 VAPID key pair is generated and saved in the database. PostgreSQL replicas share the same singleton row. Keep this database across upgrades and replicas so existing browser subscriptions keep working. The default contact subject is the configured public HTTPS origin, or `mailto:noreply@clowdy.app` for a local backend.
+
+To supply your own VAPID identity, set all three variables together:
+
+| Variable | Value |
+| --- | --- |
+| `CLOWDY_BACKEND_VAPID_PUBLIC_KEY` | Base64url, without padding, of the 65-byte uncompressed P-256 public key |
+| `CLOWDY_BACKEND_VAPID_PRIVATE_KEY` | Path to a PEM PKCS#8 or EC private key file, or the unpadded base64url 32-byte P-256 private scalar |
+| `CLOWDY_BACKEND_VAPID_SUBJECT` | A `mailto:` contact address or `https://` contact URL |
+
+Partial settings, invalid keys, mismatched public and private keys, or invalid subjects refuse startup. Overrides do not replace the database's generated key pair. Changing the active pair requires browsers to subscribe again. Protect database backups and private key files as credentials. Web Push also requires outgoing HTTPS to each browser's push service. Payloads use [RFC 8291](https://www.rfc-editor.org/rfc/rfc8291.html) encryption and [RFC 8292](https://www.rfc-editor.org/rfc/rfc8292.html) VAPID authentication, with no extra dependencies.
+
 Each platform is on only with all its settings. A part of the Apple ones, or a file that is missing or not valid, stops the start with a message that names the setting. The server needs outgoing HTTPS to `oauth2.googleapis.com`, `fcm.googleapis.com` and `api.push.apple.com`. The title of the chat passes through to Google or Apple and is not kept. `uninstall --purge` does not know these files: delete them yourself.
 
 ## Task attachment storage

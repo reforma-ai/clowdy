@@ -425,12 +425,8 @@ export interface BackendPushSync {
 export const MAX_PUSH_SYNC_CHAT_IDS = 100_000;
 export const MAX_PUSH_SYNC_CHUNK_IDS = 1000;
 export const BACKEND_PUSH_APP_IDS = ['app.clowdy.mobile', 'app.clowdy.mobile.nightly'] as const;
-/** A phone's address and what it wants to hear, kept with the signed-in session that sent it and gone with it. */
-export interface BackendPushRegistration {
-    platform: 'android' | 'ios';
-    appId: (typeof BACKEND_PUSH_APP_IDS)[number];
-    /** The FCM registration token on Android, the APNs device token in hex on iOS. */
-    token: string;
+/** Common notification preferences shared by mobile app and mobile PWA push registrations. */
+export interface BackendPushPreferences {
     /** The language of the app, for the text the backend writes. */
     locale: string;
     scope: 'chats' | 'chats-and-threads' | 'attention' | 'none';
@@ -438,14 +434,56 @@ export interface BackendPushRegistration {
     replies: boolean;
     completionSound: boolean;
     attentionSound: boolean;
+}
+
+/** A phone's address and what it wants to hear, kept with the signed-in session that sent it and gone with it. */
+export interface BackendPushRegistration extends BackendPushPreferences {
+    platform: 'android' | 'ios';
+    appId: (typeof BACKEND_PUSH_APP_IDS)[number];
+    /** The FCM registration token on Android, the APNs device token in hex on iOS. */
+    token: string;
     /** Android can draw the status notification itself instead of using FCM's notification template. */
     drawsStatus?: true;
 }
+
+/** An installed mobile PWA's Web Push subscription (RFC 8291/8292), bound to its browser session. */
+export interface BackendWebPushRegistration extends BackendPushPreferences {
+    platform: 'web';
+    /** Push service HTTPS endpoint URL from `PushSubscription.endpoint`. */
+    endpoint: string;
+    /** Base64url-encoded 65-byte uncompressed P-256 client public key (`keys.p256dh`). */
+    p256dh: string;
+    /** Base64url-encoded 16-byte authentication secret (`keys.auth`). */
+    auth: string;
+}
+
+export type BackendSessionPushRegistration = BackendPushRegistration | BackendWebPushRegistration;
+
+/** Server Web Push configuration returned to signed-in clients (`GET /v1/session/push`). */
+export interface BackendPushConfigResponse {
+    web: {
+        active: boolean;
+        /** Base64url-encoded 65-byte uncompressed P-256 VAPID application server key, present when `active` is true. */
+        vapidPublicKey?: string;
+    };
+}
+
 /** The data of a push, as strings. The phone opens the chat with it. */
 export interface BackendPushData {
     projectId: string;
     chatId: string;
     machineId: BackendMachineId;
+}
+
+/** Encrypted JSON payload delivered to the mobile PWA Service Worker. */
+export interface BackendWebPushPayload {
+    title: string;
+    body: string;
+    kind: BackendPushKind;
+    spaceName?: string;
+    sound: boolean;
+    data: BackendPushData;
+    eventId?: string;
 }
 
 /** A portable folder of a Space: a Git repository by URL, or a plain folder each machine must map explicitly. */
@@ -941,8 +979,10 @@ export interface BackendRoutes {
         body: { deviceName?: string; platform?: BackendMachinePlatform; machineId?: BackendMachineId };
         response: { ok: true };
     };
-    /** A phone registers for pushes, again after each start and each change of it. `active: false`: this server has no keys for the platform. */
-    'PUT /v1/session/push': { body: BackendPushRegistration; response: { active: boolean } };
+    /** Returns server Web Push configuration (including the public VAPID key when active). */
+    'GET /v1/session/push': { response: BackendPushConfigResponse };
+    /** A phone or installed mobile PWA registers for pushes, again after each start and each change of it. `active: false`: this server has no keys for the platform. */
+    'PUT /v1/session/push': { body: BackendSessionPushRegistration; response: { active: boolean } };
     'DELETE /v1/session/push': { response: { ok: true } };
     /** Administrator: every change, or one Organization's with `teamId`. An Organization administrator: that Organization's. */
     'GET /v1/audit': {
