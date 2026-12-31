@@ -224,7 +224,7 @@ describe('gh that is not installed', () => {
         expect(button(gitHub(), 'Install')).toBeUndefined();
         expect(gitHub().textContent).toContain('Fetching gh');
         // Closed, the window is a progress toast, as a provider's is.
-        expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ title: 'GitHub CLI' }));
+        expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ title: 'Installing GitHub CLI' }));
 
         await press(button(gitHub(), 'Installing'));
         await until(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Fetching gh'));
