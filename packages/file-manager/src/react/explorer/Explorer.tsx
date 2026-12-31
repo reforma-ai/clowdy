@@ -31,7 +31,7 @@ import type { FileManager } from '../../FileManager';
 import type { UploadItem } from '../../FileOperations';
 import type { FileEntry, FileKind } from '../../provider';
 import type { FileTree } from '../../tree/FileTree';
-import type { FileMenuItem } from './ExplorerMenu';
+import type { FileMenuItem } from '../HostMenuItem';
 import type {
     ExplorerActions,
     ExplorerFilter,
