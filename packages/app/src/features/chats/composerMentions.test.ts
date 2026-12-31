@@ -35,7 +35,7 @@ describe('serializeMention', () => {
     it('writes a skill as the command itself, `$name` for Codex and `/name` for every other agent', () => {
         expect(serializeMention(mention('command', { name: 'deploy' }))).toBe('/deploy');
         expect(serializeMention(mention('command', { name: 'deploy' }), 'claude')).toBe('/deploy');
-        expect(serializeMention(mention('command', { name: 'deploy' }), 'cursor')).toBe('/deploy');
+        expect(serializeMention(mention('command', { name: 'deploy' }), 'grok')).toBe('/deploy');
         expect(serializeMention(mention('command', { name: 'deploy' }), 'codex')).toBe('$deploy');
     });
 

@@ -78,7 +78,7 @@ describe('the chat titles row', () => {
             ['$first-words', 'First words of the message'],
             ['claude', 'Claude Code'],
             ['codex', 'Codex'],
-            ['cursor', 'Cursor'],
+            ['grok', 'Grok Build'],
         ]);
     });
 
@@ -89,7 +89,7 @@ describe('the chat titles row', () => {
             })
         );
 
-        expect(chatTitleOptions().map(option => option.value)).toEqual(['$first-words', 'claude', 'cursor']);
+        expect(chatTitleOptions().map(option => option.value)).toEqual(['$first-words', 'claude', 'grok']);
     });
 
     it('omits disabled and missing title providers while keeping the saved preference', async () => {
@@ -97,7 +97,7 @@ describe('the chat titles row', () => {
         const codex = data.agents.find(agent => agent.id === 'codex')!;
         codex.enabled = false;
         codex.chatTitles = { selected: true };
-        data.agents.find(agent => agent.id === 'cursor')!.status = 'missing';
+        data.agents.find(agent => agent.id === 'grok')!.status = 'missing';
         await start(new FixtureTransport({ data }));
 
         expect(chatTitleOptions().map(option => option.value)).toEqual(['$first-words', 'claude']);
@@ -107,14 +107,14 @@ describe('the chat titles row', () => {
 
     it('sends the choice to the daemon, shows it chosen, and goes back to the first words', async () => {
         await start();
-        await chooseChatTitles('cursor');
+        await chooseChatTitles('grok');
         await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'cursor')?.chatTitles).toEqual({ selected: true })
+            expect(store.agents.find(agent => agent.id === 'grok')?.chatTitles).toEqual({ selected: true })
         );
         await draw();
 
-        expect(store.agents.filter(agent => agent.chatTitles?.selected).map(agent => agent.id)).toEqual(['cursor']);
-        expect(chatTitleSelect().value).toBe('cursor');
+        expect(store.agents.filter(agent => agent.chatTitles?.selected).map(agent => agent.id)).toEqual(['grok']);
+        expect(chatTitleSelect().value).toBe('grok');
 
         await chooseChatTitles('$first-words');
         await vi.waitFor(() => expect(store.agents.some(agent => agent.chatTitles?.selected)).toBe(false));
@@ -139,20 +139,20 @@ describe('the chat titles row', () => {
 
     it('says where the message goes when the chosen provider writes with the model the person set up in it, and does not claim it stays on the machine', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.chatTitles = { selected: true, ownModel: true };
             })
         );
 
         expect(chatTitles().textContent).toContain(
-            'Cursor sends the message to the model you set up in it, which keeps it on this device only if that model runs here'
+            'Grok Build sends the message to the model you set up in it, which keeps it on this device only if that model runs here'
         );
         expect(chatTitles().textContent).not.toMatch(/runs here\./);
     });
 
     it('says what a title costs when the chosen provider bills it, and nothing when it does not', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.chatTitles = { selected: true };
                 agent.textNote = 'Each commit message, PR description and chat title counts as one premium request';
             })
@@ -164,7 +164,7 @@ describe('the chat titles row', () => {
         expect(chatTitles().textContent).not.toContain('the model you set up');
 
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.chatTitles = { selected: true };
             })
         );
@@ -174,7 +174,7 @@ describe('the chat titles row', () => {
 
     it('says nothing of a model of the person when the provider writes with its own', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.chatTitles = { selected: true };
             })
         );

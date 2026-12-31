@@ -1658,7 +1658,7 @@ export interface AutoAnswerCountdown {
     at: number;
 }
 
-/** How full the agent's context window was at its latest report, in tokens. Only agents that report it have one (Claude and Codex do, Cursor does not). */
+/** How full the agent's context window was at its latest report, in tokens. Only agents that report it have one, as Claude and Codex do. */
 export interface RunContext {
     used: number;
     size: number;

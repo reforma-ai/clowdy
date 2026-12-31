@@ -126,18 +126,18 @@ describe('chat titles', () => {
 });
 
 describe('the cards', () => {
-    it('has one card each for Claude, Codex and Cursor, with who is signed in and the plan', async () => {
+    it('has one card each for Claude, Codex and Grok Build, with who is signed in and the plan', async () => {
         await start();
 
         expect(
             [...container.querySelectorAll('section[aria-label]')]
                 .map(section => section.getAttribute('aria-label'))
-                .filter(label => ['Claude Code', 'Codex', 'Cursor'].includes(label!))
-        ).toEqual(['Claude Code', 'Codex', 'Cursor']);
+                .filter(label => ['Claude Code', 'Codex', 'Grok Build'].includes(label!))
+        ).toEqual(['Claude Code', 'Codex', 'Grok Build']);
         expect(card('Claude Code').textContent).toContain('dev@example.com');
         expect(card('Claude Code').textContent).toContain('Max');
         expect(card('Codex').textContent).toContain('Plus');
-        expect(card('Cursor').textContent).toContain('Pro+');
+        expect(card('Grok Build').textContent).toContain('SuperGrok');
     });
 
     it('shows registered built-in and custom agents in the daemon order', async () => {
@@ -325,8 +325,8 @@ describe('the cards', () => {
         expect(bars.map(bar => bar.getAttribute('aria-label'))).toEqual(['Session used', 'Week used', 'Fable used']);
         expect(bars.map(bar => bar.getAttribute('aria-valuenow'))).toEqual(['8', '20', '0']);
         expect(card('Claude Code').textContent).toMatch(/8%.*?2\dm/);
-        expect(card('Cursor').textContent).toContain('Plan usage');
-        expect(card('Cursor').textContent).toMatch(/25d 2\dh|26d/);
+        expect(card('Grok Build').textContent).toContain('Plan usage');
+        expect(card('Grok Build').textContent).toMatch(/25d 2\dh|26d/);
     });
 
     it('lists the provider settings but leaves commit messages to Source Control', async () => {
@@ -335,7 +335,7 @@ describe('the cards', () => {
         expect(switchOf(card('Claude Code'), 'Memory').checked).toBe(false);
         expect(named(card('Claude Code'), 'input', 'Commit messages')).toBeNull();
         expect(named(card('Codex'), 'input', 'Commit messages')).toBeNull();
-        expect(named(card('Cursor'), 'input', 'Suggest next messages')).toBeNull();
+        expect(named(card('Grok Build'), 'input', 'Suggest next messages')).toBeNull();
     });
 
     it('hides the custom command input when custom is unconfigured or disabled, while keeping Advanced', async () => {
@@ -441,7 +441,7 @@ describe('the cards', () => {
 
     it('confirms before installing a missing provider with the vendor installer and shows the command', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.status = 'missing';
                 agent.canInstall = true;
                 agent.installCommand = 'curl -fsSL https://example.org/install.sh | bash';
@@ -451,7 +451,7 @@ describe('the cards', () => {
             })
         );
         const command = vi.spyOn(store.transport, 'command');
-        await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
+        await press(switchOf(card('Grok Build'), 'Use Grok Build in Clowdy'));
         expect(command).toHaveBeenCalledTimes(1);
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
@@ -461,26 +461,26 @@ describe('the cards', () => {
         expect(button(dialog, 'Check again')).toBeUndefined();
         await press(button(dialog, 'Install'));
         expect(command).toHaveBeenCalledTimes(2);
-        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'install' });
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'grok', action: 'install' });
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
-        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'cursor')?.status).toBe('ready'));
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'grok')?.status).toBe('ready'));
         await draw();
-        expect(toasts.success).toHaveBeenCalledWith(expect.objectContaining({ title: 'Cursor' }));
-        await vi.waitFor(() => expect(document.querySelector('[data-modal="provider-update-cursor"]')).toBeNull());
+        expect(toasts.success).toHaveBeenCalledWith(expect.objectContaining({ title: 'Grok Build' }));
+        await vi.waitFor(() => expect(document.querySelector('[data-modal="provider-update-grok"]')).toBeNull());
     });
 
     it('shows what the installer prints while it runs', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.status = 'missing';
                 agent.canInstall = true;
                 agent.maintenance = { state: 'running', action: 'install', message: 'Unpacking the binary' };
                 delete agent.path;
             })
         );
-        expect(button(card('Cursor'), 'Installing')).toBeDefined();
-        expect(card('Cursor').textContent).toContain('Unpacking the binary');
-        expect(button(card('Cursor'), 'Install')).toBeUndefined();
+        expect(button(card('Grok Build'), 'Installing')).toBeDefined();
+        expect(card('Grok Build').textContent).toContain('Unpacking the binary');
+        expect(button(card('Grok Build'), 'Install')).toBeUndefined();
     });
 
     it('shows a provider-declared managed installation consequence in the install dialog', async () => {
@@ -563,18 +563,18 @@ describe('the cards', () => {
 
     it('asks a CLI that updates itself to update even when nothing says a newer version exists', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.canUpdate = true;
-                agent.updateCommand = 'cursor-agent update';
+                agent.updateCommand = 'grok update';
                 delete agent.release;
             })
         );
-        expect(button(card('Cursor'), 'Update available')).toBeUndefined();
+        expect(button(card('Grok Build'), 'Update available')).toBeUndefined();
         const command = vi.spyOn(store.transport, 'command');
-        await press(button(card('Cursor'), 'Update'));
-        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'update' });
+        await press(button(card('Grok Build'), 'Update'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'grok', action: 'update' });
         await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'cursor')?.maintenance?.state).toBe('done')
+            expect(store.agents.find(agent => agent.id === 'grok')?.maintenance?.state).toBe('done')
         );
     });
 
@@ -586,7 +586,7 @@ describe('the cards', () => {
         store.dispose();
 
         const data = createFixtureData();
-        for (const id of ['codex', 'cursor']) {
+        for (const id of ['codex', 'grok']) {
             const agent = data.agents.find(candidate => candidate.id === id)!;
             agent.canUpdate = true;
             agent.updateCommand = `${id} update`;
@@ -597,12 +597,12 @@ describe('the cards', () => {
         const command = vi.spyOn(store.transport, 'command');
         await press(button(container, 'Update all'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
-        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'update' });
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'grok', action: 'update' });
         expect(command).not.toHaveBeenCalledWith({ type: 'agent.maintain', id: 'claude', action: 'update' });
         await vi.waitFor(() =>
             expect(store.agents.filter(agent => agent.maintenance?.state === 'done').map(agent => agent.id)).toEqual([
                 'codex',
-                'cursor',
+                'grok',
             ])
         );
         await draw();
@@ -749,22 +749,22 @@ describe('the cards', () => {
 
     it('shows a note, and no usage or sign-in, for a program that is not installed', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.status = 'missing';
-                agent.detail = 'Cursor is not installed: no `cursor-agent` command was found.';
+                agent.detail = 'Grok Build is not installed: no `grok` command was found.';
                 delete agent.signIn;
                 delete agent.usage;
             })
         );
 
-        const cursor = card('Cursor');
+        const grok = card('Grok Build');
 
-        expect(cursor.textContent).toContain('Not installed');
-        expect(cursor.querySelector('[role=note]')).toBeNull();
-        expect(cursor.querySelector('[role="progressbar"]')).toBeNull();
-        expect(button(cursor, 'Sign in')).toBeUndefined();
-        expect(switchOf(cursor, 'Use Cursor in Clowdy').disabled).toBe(false);
-        expect(button(cursor, 'Advanced')).toBeDefined();
+        expect(grok.textContent).toContain('Not installed');
+        expect(grok.querySelector('[role=note]')).toBeNull();
+        expect(grok.querySelector('[role="progressbar"]')).toBeNull();
+        expect(button(grok, 'Sign in')).toBeUndefined();
+        expect(switchOf(grok, 'Use Grok Build in Clowdy').disabled).toBe(false);
+        expect(button(grok, 'Advanced')).toBeDefined();
     });
 });
 
@@ -873,7 +873,7 @@ describe('the switch of a provider', () => {
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id, contextLimit: 450_000 });
         await pick(auto, 'auto');
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id, contextLimit: 'auto' });
-        expect(named(card('Cursor'), 'button', 'Auto-compact at')).toBeNull();
+        expect(named(card('Grok Build'), 'button', 'Auto-compact at')).toBeNull();
     });
 
     it('leaves shared delegation and suggestion controls to global settings', async () => {
@@ -905,7 +905,7 @@ describe('the switch of a provider', () => {
 });
 
 describe('provider advanced settings', () => {
-    it.each(['Claude Code', 'Codex', 'Cursor'])('has no permission picker for %s', async name => {
+    it.each(['Claude Code', 'Codex', 'Grok Build'])('has no permission picker for %s', async name => {
         await start();
         await press(button(card(name), 'Advanced'));
         await vi.waitFor(() => expect(card(name).querySelector('textarea')).not.toBeNull());
@@ -1029,15 +1029,15 @@ describe('signing in', () => {
 
     it("shows the vendor's command when the daemon cannot run the sign-in", async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.canSignIn = false;
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
             })
         );
 
-        expect(button(card('Cursor'), 'Sign in')).toBeUndefined();
-        expect(card('Cursor').textContent).toContain('Run cursor-agent login in a terminal');
-        expect(card('Cursor').querySelector('code')?.textContent).toBe('cursor-agent login');
+        expect(button(card('Grok Build'), 'Sign in')).toBeUndefined();
+        expect(card('Grok Build').textContent).toContain('Run grok login --device-auth in a terminal');
+        expect(card('Grok Build').querySelector('code')?.textContent).toBe('grok login --device-auth');
     });
 });
 
@@ -1189,23 +1189,23 @@ describe('signing in with a code pasted back', () => {
 
 describe('signing in in a terminal', () => {
     const noLogin = () =>
-        withAgent('cursor', agent => {
+        withAgent('grok', agent => {
             agent.canSignIn = false;
             agent.canSignInInTerminal = true;
             agent.signIn = { status: 'signed-out', checkedAt: 1 };
         });
-    const terminalDialog = () => document.querySelector<HTMLElement>('[data-modal="provider-terminal-cursor"]');
+    const terminalDialog = () => document.querySelector<HTMLElement>('[data-modal="provider-terminal-grok"]');
     const terminalHost = () => terminalDialog()?.querySelector('[data-terminal]') ?? null;
 
     it('offers Sign in in terminal in place of the command to run by hand', async () => {
         await start(noLogin());
 
-        const terminalSignIn = button(card('Cursor'), 'Sign in in terminal')!;
+        const terminalSignIn = button(card('Grok Build'), 'Sign in in terminal')!;
 
         expect(terminalSignIn).toBeDefined();
         expect(terminalSignIn.closest('[data-always-visible]')).not.toBeNull();
-        expect(button(card('Cursor'), 'Sign in')).toBeUndefined();
-        expect(card('Cursor').textContent).not.toContain('in a terminal');
+        expect(button(card('Grok Build'), 'Sign in')).toBeUndefined();
+        expect(card('Grok Build').textContent).not.toContain('in a terminal');
     });
 
     it('opens the terminal of the daemon this page shows, in a dialog, and reads the sign-in again when it ends', async () => {
@@ -1214,14 +1214,14 @@ describe('signing in in a terminal', () => {
         const send = vi.spyOn(base, 'command');
 
         await start(base);
-        await press(button(card('Cursor'), 'Sign in in terminal'));
+        await press(button(card('Grok Build'), 'Sign in in terminal'));
         await vi.waitFor(() => expect(terminalHost()).not.toBeNull());
 
-        expect(open).toHaveBeenCalledWith('cursor', { cols: 80, rows: 24 });
-        expect(terminalDialog()?.textContent).toContain('Finish signing in to Cursor in the terminal');
+        expect(open).toHaveBeenCalledWith('grok', { cols: 80, rows: 24 });
+        expect(terminalDialog()?.textContent).toContain('Finish signing in to Grok Build in the terminal');
         expect(button(terminalDialog()!, 'Cancel')).toBeDefined();
         // The terminal is the card's: no second button while it runs.
-        expect(button(card('Cursor'), 'Sign in in terminal')).toBeUndefined();
+        expect(button(card('Grok Build'), 'Sign in in terminal')).toBeUndefined();
 
         const refreshes = () => send.mock.calls.filter(([command]) => command.type === 'agents.refresh').length;
         const before = refreshes();
@@ -1247,7 +1247,7 @@ describe('signing in in a terminal', () => {
 
         await vi.waitFor(() => expect(terminalHost()).toBeNull());
 
-        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
+        expect(button(card('Grok Build'), 'Sign in in terminal')).toBeDefined();
     });
 
     it('ends the terminal, and the login with it, when Cancel is pressed', async () => {
@@ -1255,7 +1255,7 @@ describe('signing in in a terminal', () => {
         const close = vi.spyOn(base, 'closeTerminal');
 
         await start(base);
-        await press(button(card('Cursor'), 'Sign in in terminal'));
+        await press(button(card('Grok Build'), 'Sign in in terminal'));
         await vi.waitFor(() => expect(terminalHost()).not.toBeNull());
 
         const id = [...terminalsStoreOf(store.transport).signIns.values()][0]!.id;
@@ -1272,13 +1272,13 @@ describe('signing in in a terminal', () => {
 
         vi.spyOn(base, 'createSignInTerminal').mockRejectedValue(new Error('This machine already runs 16 terminals'));
         await start(base);
-        await press(button(card('Cursor'), 'Sign in in terminal'));
+        await press(button(card('Grok Build'), 'Sign in in terminal'));
 
         expect(toasts.error).toHaveBeenCalledWith(
             expect.objectContaining({ message: 'This machine already runs 16 terminals' })
         );
         expect(terminalHost()).toBeNull();
-        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
+        expect(button(card('Grok Build'), 'Sign in in terminal')).toBeDefined();
     });
 });
 
@@ -1687,7 +1687,7 @@ describe('the advanced settings', () => {
 });
 
 describe('Node.js for the clients npm installs', () => {
-    /** Codex and Cursor both wait for a Node.js: `Codex` needs none in particular, `Cursor` stands in for a client with a minimum. */
+    /** Codex and Grok Build both wait for a Node.js: `Codex` needs none in particular, `Grok Build` stands in for a client with a minimum. */
     const waiting = (state: 'missing' | 'old' = 'missing') =>
         new FixtureTransport({
             data: (() => {
@@ -1696,7 +1696,7 @@ describe('Node.js for the clients npm installs', () => {
                 for (const [id, node] of [
                     ['codex', { state, canInstall: true }],
                     [
-                        'cursor',
+                        'grok',
                         { state, required: '22.19.0', canInstall: true, ...(state === 'old' && { found: '18.19.1' }) },
                     ],
                 ] as const) {
@@ -1715,12 +1715,12 @@ describe('Node.js for the clients npm installs', () => {
     it('does not offer to install Node.js or block a provider install', async () => {
         await start(waiting('old'));
         expect(button(container, 'Install Node.js')).toBeUndefined();
-        expect(switchOf(card('Cursor'), 'Use Cursor in Clowdy').disabled).toBe(false);
-        await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
+        expect(switchOf(card('Grok Build'), 'Use Grok Build in Clowdy').disabled).toBe(false);
+        await press(switchOf(card('Grok Build'), 'Use Grok Build in Clowdy'));
         expect(button(document.querySelector('[role="dialog"]')!, 'Install')!.hasAttribute('disabled')).toBe(false);
         expect(container.textContent).not.toContain('Needs Node.js');
         expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
-            'Clowdy will also download its own copy of Node.js, which Cursor needs'
+            'Clowdy will also download its own copy of Node.js, which Grok Build needs'
         );
     });
 
@@ -2054,10 +2054,10 @@ describe('install and update operations', () => {
     it('reports each background provider independently', async () => {
         const data = createFixtureData();
         const codex = data.agents.find(agent => agent.id === 'codex')!;
-        const cursor = data.agents.find(agent => agent.id === 'cursor')!;
+        const grok = data.agents.find(agent => agent.id === 'grok')!;
         codex.maintenance = { state: 'running', action: 'update' };
-        cursor.maintenance = { state: 'running', action: 'update' };
-        toasts.queue.add.mockReturnValueOnce('codex-progress').mockReturnValueOnce('cursor-progress');
+        grok.maintenance = { state: 'running', action: 'update' };
+        toasts.queue.add.mockReturnValueOnce('codex-progress').mockReturnValueOnce('grok-progress');
         await start(new FixtureTransport({ data }));
         await press(button(card('Codex'), 'Updating'));
         await press(
@@ -2066,20 +2066,20 @@ describe('install and update operations', () => {
             )
         );
         await vi.waitFor(() => expect(modal('codex')).toBeNull());
-        await press(button(card('Cursor'), 'Updating'));
+        await press(button(card('Grok Build'), 'Updating'));
         await press(
-            [...modal('cursor')!.querySelectorAll<HTMLElement>('button')].find(
+            [...modal('grok')!.querySelectorAll<HTMLElement>('button')].find(
                 item => item.getAttribute('aria-label') === 'Close'
             )
         );
         codex.maintenance = { state: 'done', action: 'update', message: 'Codex updated' };
-        cursor.maintenance = { state: 'failed', action: 'update', message: 'Cursor failed' };
+        grok.maintenance = { state: 'failed', action: 'update', message: 'Grok Build failed' };
         await act(async () => store.refreshAgents());
         expect(toasts.queue.close.mock.calls.map(call => call[0])).toEqual(
-            expect.arrayContaining(['codex-progress', 'cursor-progress'])
+            expect.arrayContaining(['codex-progress', 'grok-progress'])
         );
         expect(toasts.success).toHaveBeenCalledWith({ title: 'Codex', message: 'Codex updated' });
-        expect(toasts.error).toHaveBeenCalledWith({ title: 'Cursor', message: 'Cursor failed' });
+        expect(toasts.error).toHaveBeenCalledWith({ title: 'Grok Build', message: 'Grok Build failed' });
     });
 
     it.each(['X', 'Escape', 'backdrop'] as const)('keeps the operation running when closed by %s', async method => {
@@ -2109,10 +2109,10 @@ describe('install and update operations', () => {
     });
 
     it('says the installed version when the daemon gives none', async () => {
-        const { agent, base } = fixture('cursor', cursor => {
-            cursor.status = 'missing';
-            cursor.canInstall = true;
-            delete cursor.path;
+        const { agent, base } = fixture('grok', grok => {
+            grok.status = 'missing';
+            grok.canInstall = true;
+            delete grok.path;
         });
         const { transport, release } = held(base, () => {
             agent.maintenance = { state: 'done', action: 'install' };
@@ -2121,16 +2121,16 @@ describe('install and update operations', () => {
             agent.canInstall = false;
         });
         await start(transport);
-        await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
+        await press(switchOf(card('Grok Build'), 'Use Grok Build in Clowdy'));
         await press(button(document.querySelector('[role="dialog"]')!, 'Install'));
-        expect(modal('cursor')?.textContent).toContain('Install Cursor');
-        expect(modal('cursor')?.querySelector('[aria-hidden="true"]')).not.toBeNull();
+        expect(modal('grok')?.textContent).toContain('Install Grok Build');
+        expect(modal('grok')?.querySelector('[aria-hidden="true"]')).not.toBeNull();
         await act(async () => release());
         await vi.waitFor(() =>
-            expect(store.agents.find(candidate => candidate.id === 'cursor')?.version).toBe('2.1.325')
+            expect(store.agents.find(candidate => candidate.id === 'grok')?.version).toBe('2.1.325')
         );
         await draw();
-        expect(toasts.success).toHaveBeenCalledWith({ title: 'Cursor', message: 'Installed 2.1.325' });
+        expect(toasts.success).toHaveBeenCalledWith({ title: 'Grok Build', message: 'Installed 2.1.325' });
     });
 });
 

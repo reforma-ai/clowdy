@@ -26,7 +26,7 @@ vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 const MINUTE = 60_000;
 const storage = { getItem: () => null, setItem: () => undefined };
 
-type Providers = Record<'claude' | 'codex' | 'cursor', AgentInfo>;
+type Providers = Record<'claude' | 'codex' | 'grok', AgentInfo>;
 
 let container: HTMLDivElement;
 let reactRoot: Root;
@@ -70,7 +70,7 @@ const meter = (id: string, usedPercent: number, minutes?: number): AgentUsageWin
 
 /**
  * The fixture's three agents with `change` applied, after they were given usage that tells the headline rule apart: Claude's
- * weekly window is its most used primary one (78%) while its Fable window is at 99%, Codex is at 85% and Cursor at 40%. The windows
+ * weekly window is its most used primary one (78%) while its Fable window is at 99%, Codex is at 85% and Grok Build at 40%. The windows
  * carry the ids the daemon gives them, Codex's among them (`codex:primary`), which all have a colon.
  */
 function agentsWith(change: (providers: Providers) => void = () => undefined) {
@@ -90,11 +90,11 @@ function agentsWith(change: (providers: Providers) => void = () => undefined) {
         checkedAt: Date.now(),
         account: { email: 'codex@example.com', plan: 'Plus' },
     };
-    providers.cursor.usage = usage([meter('plan', 40, 3 * 24 * 60)]);
-    providers.cursor.signIn = {
+    providers.grok.usage = usage([meter('plan', 40, 3 * 24 * 60)]);
+    providers.grok.signIn = {
         status: 'signed-in',
         checkedAt: Date.now(),
-        account: { email: 'cursor@example.com', plan: 'Pro+' },
+        account: { email: 'grok@example.com', plan: 'SuperGrok' },
     };
     change(providers);
 
@@ -148,7 +148,7 @@ describe('the badges', () => {
         expect(badges().map(element => element.getAttribute('aria-label'))).toEqual([
             'Claude Code usage 8%, resets in 28 minutes, Week 78%, Fable 99%',
             'Codex usage 85%, resets in 45 minutes',
-            'Cursor usage 40%, resets in 3 days',
+            'Grok Build usage 40%, resets in 3 days',
         ]);
     });
 
@@ -167,8 +167,8 @@ describe('the badges', () => {
         expect(claude.getAttribute('data-color')).toBe('secondary');
         expect(badge('Codex').textContent).toBe('85%45m');
         expect(badge('Codex').querySelector('[data-week]')).toBeNull();
-        expect(badge('Cursor').textContent).toBe('40%3d');
-        expect(badge('Cursor').querySelector('[data-week]')).toBeNull();
+        expect(badge('Grok Build').textContent).toBe('40%3d');
+        expect(badge('Grok Build').querySelector('[data-week]')).toBeNull();
     });
 
     it('shows a session that is at zero, as the nearest limit, whatever the fuller ones say', async () => {
@@ -251,12 +251,12 @@ describe('the badges', () => {
     it('leaves the time out when the window has no reset', async () => {
         await start(
             agentsWith(providers => {
-                providers.cursor.usage!.windows = [meter('plan', 40)];
+                providers.grok.usage!.windows = [meter('plan', 40)];
             })
         );
 
-        expect(badge('Cursor').textContent).toBe('40%');
-        expect(badge('Cursor').getAttribute('aria-label')).toBe('Cursor usage 40%');
+        expect(badge('Grok Build').textContent).toBe('40%');
+        expect(badge('Grok Build').getAttribute('aria-label')).toBe('Grok Build usage 40%');
     });
 
     it('turns red from 90% and is never orange: the warning tone is for the bars', async () => {
@@ -264,7 +264,7 @@ describe('the badges', () => {
             agentsWith(providers => {
                 providers.claude.usage!.windows = [meter('weekly', 79, 60)];
                 providers.codex.usage!.windows = [meter('codex:secondary', 89, 60)];
-                providers.cursor.usage!.windows = [meter('plan', 90, 60)];
+                providers.grok.usage!.windows = [meter('plan', 90, 60)];
             })
         );
 
@@ -313,7 +313,7 @@ describe('the badges', () => {
                 // Neither is a number to show, but each has something to tell the person: to sign in, or that the read can be tried again.
                 providers.claude.signIn = { status: 'signed-out', checkedAt: Date.now() };
                 delete providers.claude.usage;
-                providers.cursor.usage = {
+                providers.grok.usage = {
                     state: 'error',
                     windows: [],
                     detail: 'The usage endpoint answered 429.',
@@ -323,7 +323,7 @@ describe('the badges', () => {
 
         expect(badges()).toHaveLength(3);
 
-        for (const element of [badge('Claude Code'), badge('Cursor')]) {
+        for (const element of [badge('Claude Code'), badge('Grok Build')]) {
             expect(element.hasAttribute('data-muted')).toBe(true);
             expect(element.textContent).toBe('');
             expect(element.querySelector('svg')).not.toBeNull();
@@ -331,7 +331,7 @@ describe('the badges', () => {
 
         expect(badge('Codex').hasAttribute('data-muted')).toBe(false);
         expect(badge('Claude Code').getAttribute('aria-label')).toBe('Claude Code usage: not signed in');
-        expect(badge('Cursor').getAttribute('aria-label')).toBe('Cursor usage: not available');
+        expect(badge('Grok Build').getAttribute('aria-label')).toBe('Grok Build usage: not available');
     });
 
     it('draws no badge for a provider with nothing to show: not read yet, no plan limits, or nothing to ask', async () => {
@@ -347,8 +347,8 @@ describe('the badges', () => {
                     detail: 'Signed in with an API key: there are no plan limits.',
                 };
                 // A provider the daemon cannot read says nothing of who is signed in and has no usage (Grok Build, Pi).
-                providers.cursor.signIn = { status: 'unknown', checkedAt: Date.now() };
-                providers.cursor.usage = { state: 'unavailable', windows: [] };
+                providers.grok.signIn = { status: 'unknown', checkedAt: Date.now() };
+                providers.grok.usage = { state: 'unavailable', windows: [] };
             })
         );
 
@@ -361,7 +361,7 @@ describe('the badges', () => {
                 providers.claude.enabled = false;
                 providers.claude.status = 'disabled';
                 providers.codex.status = 'missing';
-                providers.cursor.status = 'needs-runtime';
+                providers.grok.status = 'needs-runtime';
             })
         );
 
@@ -412,10 +412,10 @@ describe('the popover', () => {
         expect(dialog()).toBeNull();
         expect(badges().map(element => element.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'false']);
 
-        await openPopover('Cursor');
+        await openPopover('Grok Build');
 
         expect(dialog()).not.toBeNull();
-        expect(dialog()!.getAttribute('aria-label')).toBe('Cursor plan usage');
+        expect(dialog()!.getAttribute('aria-label')).toBe('Grok Build plan usage');
         expect(document.querySelectorAll('[role="dialog"]')).toHaveLength(1);
         expect(badges().map(element => element.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true']);
     });
@@ -458,7 +458,7 @@ describe('the popover', () => {
 
         for (const [name, shown] of [
             ['Codex', 'Codex'],
-            ['Cursor', 'Cursor'],
+            ['Grok Build', 'Grok Build'],
             ['Claude Code', 'Claude Code'],
         ]) {
             await openPopover(name);
@@ -500,9 +500,9 @@ describe('the popover', () => {
         expect(section('Codex').textContent).toContain('Plus');
 
         await close();
-        await openPopover('Cursor');
+        await openPopover('Grok Build');
 
-        expect(section('Cursor').textContent).toContain('Plan usage');
+        expect(section('Grok Build').textContent).toContain('Plan usage');
     });
 
     it('puts the label, how much is used and when it resets on one line over the bar, and says so when the time has come or is not known', async () => {
@@ -570,17 +570,17 @@ describe('the popover', () => {
                     state: 'error',
                     detail: 'Claude Code did not report its limits in time',
                 };
-                providers.cursor.usage = {
+                providers.grok.usage = {
                     state: 'error',
                     windows: [],
                     detail: 'The usage endpoint answered 429.',
                 };
             })
         );
-        await openPopover('Cursor');
+        await openPopover('Grok Build');
 
-        expect(section('Cursor').textContent).toContain('The usage endpoint answered 429.');
-        expect(bars(section('Cursor'))).toHaveLength(0);
+        expect(section('Grok Build').textContent).toContain('The usage endpoint answered 429.');
+        expect(bars(section('Grok Build'))).toHaveLength(0);
 
         await close();
         await openPopover();
@@ -743,7 +743,7 @@ describe('the refresh action', () => {
             // Claude's badge is gone, and with it the newest last read of the three: that is not a new read.
             expect(badges().map(element => element.getAttribute('aria-label')?.split(' usage')[0])).toEqual([
                 'Codex',
-                'Cursor',
+                'Grok Build',
             ]);
             expect(spins()).toBe(true);
         });

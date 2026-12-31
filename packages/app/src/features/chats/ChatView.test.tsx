@@ -1319,7 +1319,7 @@ describe('Fork in a chat', () => {
     });
 
     describe('where the agent cannot cut its session', () => {
-        // First version's answer loses its flag, as the answer of an agent with no `session/fork` (Cursor), one from before the rewind points or one of a stopped turn has none.
+        // First version's answer loses its flag, as the answer of an agent with no `session/fork` (Grok Build), one from before the rewind points or one of a stopped turn has none.
         const unflagged = (fixtures: FixtureData) => {
             const { canFork: _flag, ...answer } = fixtures.items['r-orch-2'][5];
 

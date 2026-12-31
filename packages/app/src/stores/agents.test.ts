@@ -33,7 +33,7 @@ describe('RootStore agents', () => {
         await root.load();
         await vi.waitFor(() => expect(root.agentsStatus).toBe('ready'));
 
-        expect(root.agents.map(agent => agent.id)).toEqual(['claude', 'codex', 'cursor']);
+        expect(root.agents.map(agent => agent.id)).toEqual(['claude', 'codex', 'grok']);
     });
 
     it('keeps the list and wakes nobody when the daemon answers with the same agents in new objects', async () => {
@@ -100,10 +100,10 @@ describe('RootStore agents', () => {
         await root.load();
         await vi.waitFor(() => expect(root.agentsStatus).toBe('ready'));
 
-        const result = await root.command({ type: 'agent.update', id: 'cursor', enabled: false });
+        const result = await root.command({ type: 'agent.update', id: 'grok', enabled: false });
 
         expect(result.ok).toBe(true);
-        await vi.waitFor(() => expect(root.agents.find(agent => agent.id === 'cursor')?.enabled).toBe(false));
+        await vi.waitFor(() => expect(root.agents.find(agent => agent.id === 'grok')?.enabled).toBe(false));
     });
 
     it('keeps the list it had when a fetch fails, and says so', async () => {

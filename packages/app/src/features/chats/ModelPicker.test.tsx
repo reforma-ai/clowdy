@@ -30,7 +30,7 @@ vi.hoisted(() => {
 const NAMES: Record<string, string> = {
     claude: 'Claude Code',
     codex: 'Codex',
-    cursor: 'Cursor',
+    grok: 'Grok Build',
     hermes: 'Hermes Agent',
 };
 const opus: ModelChoice = { engine: 'claude', model: 'opus', effort: 'high' };
@@ -45,7 +45,7 @@ let props: ModelPickerProps;
 async function setup(
     choice: ModelChoice | undefined,
     options: ModelStoreOptions = {},
-    engines: string[] = ['claude', 'codex', 'cursor']
+    engines: string[] = ['claude', 'codex', 'grok']
 ) {
     store = await modelStore(options);
 
@@ -321,7 +321,7 @@ describe('the list', () => {
 
     it('marks the model of the right provider when two share an id', async () => {
         await setup(
-            { engine: 'cursor', model: 'default', effort: undefined },
+            { engine: 'grok', model: 'default', effort: undefined },
             {
                 change: data => {
                     // Claude Code's own `default` row stands for Opus and is left out of the list; here it is a row of its own.
@@ -391,10 +391,10 @@ describe('the list', () => {
     it('gives a model with no levels none', async () => {
         await setup(opus);
         await open();
-        await press(tabNamed('Cursor'));
-        await press(optionNamed('Composer 2.5'));
+        await press(tabNamed('Grok Build'));
+        await press(optionNamed('Grok Code Fast 1'));
 
-        expect(picks).toEqual([{ engine: 'cursor', model: 'composer-2.5' }]);
+        expect(picks).toEqual([{ engine: 'grok', model: 'grok-code-fast-1' }]);
     });
 
     it('writes nothing when the model in force is picked again', async () => {
@@ -544,32 +544,32 @@ describe('when the models are not there', () => {
         ['other models', models(['another'])],
     ])('clears a remembered model when discovery returns %s', async (_scenario, answer) => {
         await setup(
-            { engine: 'cursor', model: 'retired', effort: 'high' },
+            { engine: 'grok', model: 'retired', effort: 'high' },
             {
                 change: data => {
-                    data.agentModels.cursor = answer;
+                    data.agentModels.grok = answer;
                 },
             },
-            ['cursor']
+            ['grok']
         );
         await open();
 
         await press(optionNamed('Use provider default'));
 
-        expect(picks).toEqual([{ engine: 'cursor' }]);
+        expect(picks).toEqual([{ engine: 'grok' }]);
     });
 
     it('clears a remembered model while discovery is still running', async () => {
         await setup(
-            { engine: 'cursor', model: 'retired' },
+            { engine: 'grok', model: 'retired' },
             { read: () => new Promise<AgentModels>(() => undefined), preload: false },
-            ['cursor']
+            ['grok']
         );
         await open();
 
         await press(optionNamed('Use provider default'));
 
-        expect(picks).toEqual([{ engine: 'cursor' }]);
+        expect(picks).toEqual([{ engine: 'grok' }]);
     });
 
     it('offers the default beside the rows of the provider whose model is not listed, and on no other provider', async () => {
@@ -662,13 +662,13 @@ describe('when the models are not there', () => {
 
         // An agent that lists nothing offers none either: its note and Retry are all it has.
         await setup(
-            { engine: 'cursor', model: 'retired' },
+            { engine: 'grok', model: 'retired' },
             {
                 change: data => {
-                    data.agentModels.cursor = { state: 'unavailable', models: [], detail: 'Cursor is not signed in' };
+                    data.agentModels.grok = { state: 'unavailable', models: [], detail: 'Grok Build is not signed in' };
                 },
             },
-            ['cursor']
+            ['grok']
         );
         props = {
             ...props,
@@ -680,18 +680,18 @@ describe('when the models are not there', () => {
         await draw();
 
         expect(texts(options())).not.toContain('Use provider default');
-        expect(list().textContent).toContain('Cursor is not signed in');
+        expect(list().textContent).toContain('Grok Build is not signed in');
     });
 
     it('checks the default once it is the choice of a provider that lists nothing', async () => {
         await setup(
-            { engine: 'cursor' },
+            { engine: 'grok' },
             {
                 change: data => {
-                    data.agentModels.cursor = { state: 'unavailable', models: [], detail: 'Cursor is not signed in' };
+                    data.agentModels.grok = { state: 'unavailable', models: [], detail: 'Grok Build is not signed in' };
                 },
             },
-            ['cursor']
+            ['grok']
         );
         await open();
 
@@ -835,27 +835,27 @@ describe('when the models are not there', () => {
     it('says what an agent that cannot list its models answers, with Retry', async () => {
         await setup(opus, {
             change: data => {
-                data.agentModels.cursor = { state: 'unavailable', models: [], detail: 'Cursor is not signed in' };
+                data.agentModels.grok = { state: 'unavailable', models: [], detail: 'Grok Build is not signed in' };
             },
         });
         await open();
-        await press(tabNamed('Cursor'));
+        await press(tabNamed('Grok Build'));
 
-        const note = list().querySelector<HTMLElement>('[data-provider="cursor"]')!;
+        const note = list().querySelector<HTMLElement>('[data-provider="grok"]')!;
 
-        expect(note.textContent).toContain('Cursor is not signed in');
+        expect(note.textContent).toContain('Grok Build is not signed in');
         expect(note.querySelector('button')!.textContent).toBe('Retry');
-        expect(options().map(option => option.getAttribute('data-engine'))).toEqual(['cursor']);
+        expect(options().map(option => option.getAttribute('data-engine'))).toEqual(['grok']);
         await press(options()[0]);
-        expect(picks).toEqual([{ engine: 'cursor' }]);
+        expect(picks).toEqual([{ engine: 'grok' }]);
     });
 
     it('reads a list again each time it opens while the last read gave no models, and reads nothing else', async () => {
         let signedIn = false;
         const read = vi.fn(
             async (agentId: string, fixture: AgentModels): Promise<AgentModels> =>
-                agentId === 'cursor' && !signedIn
-                    ? { state: 'error', models: [], detail: 'Cursor is not signed in' }
+                agentId === 'grok' && !signedIn
+                    ? { state: 'error', models: [], detail: 'Grok Build is not signed in' }
                     : fixture
         );
 
@@ -866,18 +866,18 @@ describe('when the models are not there', () => {
         await settle();
 
         // The lists that have models are left alone, and an open picker reads the other one once, not in a loop.
-        expect(read.mock.calls.map(call => call[0])).toEqual(['cursor']);
+        expect(read.mock.calls.map(call => call[0])).toEqual(['grok']);
 
         await key(list(), 'Escape');
         await settle();
         signedIn = true;
         await open();
         await draw();
-        await press(tabNamed('Cursor'));
+        await press(tabNamed('Grok Build'));
 
-        expect(read.mock.calls.map(call => call[0])).toEqual(['cursor', 'cursor']);
-        expect(store.models.of('cursor').models?.state).toBe('ok');
-        expect(options().filter(option => option.getAttribute('data-engine') === 'cursor').length).toBeGreaterThan(0);
+        expect(read.mock.calls.map(call => call[0])).toEqual(['grok', 'grok']);
+        expect(store.models.of('grok').models?.state).toBe('ok');
+        expect(options().filter(option => option.getAttribute('data-engine') === 'grok').length).toBeGreaterThan(0);
     });
 
     it('shows a held model that is not in the list by its id on the pill, with nothing in the footer, and selects no row', async () => {
@@ -1031,7 +1031,7 @@ describe('the provider strip', () => {
         await open();
 
         expect(list().querySelector('[role="tablist"]')!.getAttribute('aria-label')).toBe('Provider');
-        expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual(['Claude Code', 'Codex', 'Cursor']);
+        expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual(['Claude Code', 'Codex', 'Grok Build']);
         expect(tabs().every(tab => tab.querySelector('svg') !== null && tab.textContent === '')).toBe(true);
         expect(selectedTab()).toEqual(['Codex']);
         expect(tabs().map(tab => tab.tabIndex)).toEqual([-1, 0, -1]);
@@ -1058,10 +1058,10 @@ describe('the provider strip', () => {
     it('turns the list to another provider and picks nothing', async () => {
         await setup(opus);
         await open();
-        await press(tabNamed('Cursor'));
+        await press(tabNamed('Grok Build'));
 
-        expect(selectedTab()).toEqual(['Cursor']);
-        expect(texts(options())).toEqual(['Auto', 'Grok 4.7', 'Grok 4.6', 'Composer 2.5', 'Claude Opus 5.5']);
+        expect(selectedTab()).toEqual(['Grok Build']);
+        expect(texts(options())).toEqual(['Auto', 'Grok 4.7', 'Grok 4.6', 'Grok Code Fast 1', 'Claude Opus 5.5']);
         expect(options().filter(option => option.getAttribute('aria-selected') === 'true')).toEqual([]);
         expect(picks).toEqual([]);
         expect(dialog()).not.toBeNull();
@@ -1092,8 +1092,8 @@ describe('the provider strip', () => {
 
         await key(document.activeElement!, 'ArrowLeft');
 
-        expect(selectedTab()).toEqual(['Cursor']);
-        expect(options().some(option => option.getAttribute('data-model-id') === 'composer-2.5')).toBe(true);
+        expect(selectedTab()).toEqual(['Grok Build']);
+        expect(options().some(option => option.getAttribute('data-model-id') === 'grok-code-fast-1')).toBe(true);
 
         await key(document.activeElement!, 'Home');
 
@@ -1101,7 +1101,7 @@ describe('the provider strip', () => {
 
         await key(document.activeElement!, 'End');
 
-        expect(selectedTab()).toEqual(['Cursor']);
+        expect(selectedTab()).toEqual(['Grok Build']);
         expect(picks).toEqual([]);
         expect(dialog()).not.toBeNull();
     });
@@ -1147,7 +1147,7 @@ describe('the provider strip', () => {
     });
 
     it("is not there for one provider, and the list shows the held model's provider when the held one is not offered", async () => {
-        await setup(opus, {}, ['codex', 'cursor']);
+        await setup(opus, {}, ['codex', 'grok']);
         await open();
 
         // Claude is not offered: the strip starts on the first that is.
@@ -1177,11 +1177,11 @@ describe('the recent models tab', () => {
         await setup(opus);
         await open();
 
-        expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual(['Claude Code', 'Codex', 'Cursor']);
+        expect(tabs().map(tab => tab.getAttribute('aria-label'))).toEqual(['Claude Code', 'Codex', 'Grok Build']);
     });
 
     it('is the first tab, and lists the last picks of every provider with their marks, the latest first, on the model in force', async () => {
-        rememberRecent(['codex', 'gpt-6-sol'], ['claude', 'opus'], ['cursor', 'composer-2.5']);
+        rememberRecent(['codex', 'gpt-6-sol'], ['claude', 'opus'], ['grok', 'grok-code-fast-1']);
         await setup(opus);
         await open();
 
@@ -1189,12 +1189,12 @@ describe('the recent models tab', () => {
             'Recent models',
             'Claude Code',
             'Codex',
-            'Cursor',
+            'Grok Build',
         ]);
         expect(tabs().every(tab => tab.querySelector('svg') !== null && tab.textContent === '')).toBe(true);
         expect(selectedTab()).toEqual(['Recent models']);
-        expect(texts(options())).toEqual(['GPT-6 Sol', 'Opus 5.5', 'Composer 2.5']);
-        expect(options().map(option => option.getAttribute('data-engine'))).toEqual(['codex', 'claude', 'cursor']);
+        expect(texts(options())).toEqual(['GPT-6 Sol', 'Opus 5.5', 'Grok Code Fast 1']);
+        expect(options().map(option => option.getAttribute('data-engine'))).toEqual(['codex', 'claude', 'grok']);
         expect(options().every(option => option.querySelector('svg') !== null)).toBe(true);
         expect(checked()).toEqual(['Opus 5.5']);
     });
@@ -1283,12 +1283,12 @@ describe('the recent models tab', () => {
 
         await key(document.activeElement!, 'ArrowLeft');
 
-        expect(selectedTab()).toEqual(['Cursor']);
+        expect(selectedTab()).toEqual(['Grok Build']);
     });
 
     it('leaves out a model its provider no longer lists and a provider that is not offered, and shows a model that two ids name once', async () => {
         rememberRecent(
-            ['cursor', 'composer-2.5'],
+            ['grok', 'grok-code-fast-1'],
             ['claude', 'retired'],
             ['claude', 'default'],
             ['claude', 'opus'],
@@ -1312,7 +1312,7 @@ describe('the recent models tab', () => {
     });
 
     it('is not there for a provider-less list of recent picks of providers that are not offered', async () => {
-        rememberRecent(['cursor', 'composer-2.5']);
+        rememberRecent(['grok', 'grok-code-fast-1']);
         await setup(opus, {}, ['claude', 'codex']);
         await open();
 
@@ -1499,10 +1499,10 @@ describe('a picker with choices of its own', () => {
 
 describe('the main models', () => {
     it("are the first five in the agent's own order when it marks none as featured", async () => {
-        await setup({ engine: 'cursor', model: 'default' });
+        await setup({ engine: 'grok', model: 'default' });
         await open();
 
-        expect(texts(options())).toEqual(['Auto', 'Grok 4.7', 'Grok 4.6', 'Composer 2.5', 'Claude Opus 5.5']);
+        expect(texts(options())).toEqual(['Auto', 'Grok 4.7', 'Grok 4.6', 'Grok Code Fast 1', 'Claude Opus 5.5']);
 
         await press(tabNamed('Codex'));
 
@@ -1531,14 +1531,14 @@ describe('the main models', () => {
     });
 
     it('show the model in force as an extra row after them when it is not one of them, and the rest are behind "More models"', async () => {
-        await setup({ engine: 'cursor', model: 'gpt-5.5', effort: 'medium' });
+        await setup({ engine: 'grok', model: 'gpt-5.5', effort: 'medium' });
         await open();
 
         expect(texts(options())).toEqual([
             'Auto',
             'Grok 4.7',
             'Grok 4.6',
-            'Composer 2.5',
+            'Grok Code Fast 1',
             'Claude Opus 5.5',
             'GPT-5.5',
         ]);
@@ -1751,14 +1751,14 @@ describe('fast mode', () => {
 
     it('shows fast mode in the footer even for a model with no reasoning levels', async () => {
         await setup(
-            { engine: 'cursor', model: 'composer-2.5' },
+            { engine: 'grok', model: 'grok-code-fast-1' },
             {
                 change: data => {
-                    const row = data.agentModels.cursor!.models.find(model => model.id === 'composer-2.5')!;
+                    const row = data.agentModels.grok!.models.find(model => model.id === 'grok-code-fast-1')!;
                     row.supportsFast = true;
                 },
             },
-            ['cursor']
+            ['grok']
         );
         props.allowFast = true;
         await draw();
@@ -1769,7 +1769,7 @@ describe('fast mode', () => {
         expect(dialog()!.textContent).not.toContain('Reasoning effort');
         expect(toggle()?.getAttribute('aria-pressed')).toBe('false');
         await press(toggle());
-        expect(picks).toEqual([{ engine: 'cursor', model: 'composer-2.5', fast: true }]);
+        expect(picks).toEqual([{ engine: 'grok', model: 'grok-code-fast-1', fast: true }]);
     });
 
     it('shows fast mode next to a single reasoning level and toggles fast after picking a model in the same open popover', async () => {

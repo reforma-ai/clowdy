@@ -125,7 +125,7 @@ describe('ModelsStore', () => {
                 return { state: 'unavailable', models: [], detail: 'Not installed' };
             },
         } as unknown as Transport);
-        const list = store.of('cursor');
+        const list = store.of('grok');
 
         await list.load();
         expect(list).toMatchObject({ status: 'failed', error: 'The daemon is away' });
@@ -140,17 +140,17 @@ describe('ModelsStore', () => {
     it('reads a list again when asked after an answer that gave no models, and leaves one that has models alone', async () => {
         const answers: AgentModels[] = [
             { state: 'unavailable', models: [], detail: 'Not installed' },
-            { state: 'error', models: [], detail: 'Cursor is not signed in' },
+            { state: 'error', models: [], detail: 'Grok Build is not signed in' },
             answer('opus'),
         ];
         const getAgentModels = vi.fn(async () => answers.shift()!);
-        const list = new ModelsStore({ getAgentModels } as unknown as Transport).of('cursor');
+        const list = new ModelsStore({ getAgentModels } as unknown as Transport).of('grok');
 
         await list.load();
         expect(list.models).toMatchObject({ state: 'unavailable', detail: 'Not installed' });
 
         await list.load();
-        expect(list.models).toMatchObject({ state: 'error', detail: 'Cursor is not signed in' });
+        expect(list.models).toMatchObject({ state: 'error', detail: 'Grok Build is not signed in' });
 
         await list.load();
         expect(list).toMatchObject({ status: 'ready', models: { state: 'ok' } });
@@ -161,7 +161,7 @@ describe('ModelsStore', () => {
 
     it('never reads twice at once when several ask after a read that gave no models, and reads nothing on its own', async () => {
         const { transport, asked } = slowTransport();
-        const list = new ModelsStore(transport).of('cursor');
+        const list = new ModelsStore(transport).of('grok');
         const first = list.load();
 
         asked[0].release({ state: 'unavailable', models: [], detail: 'Not installed' });

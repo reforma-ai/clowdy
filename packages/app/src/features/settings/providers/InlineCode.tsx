@@ -1,6 +1,6 @@
 import { Text } from '@clowdy/components/Text';
 
-/** A line of text with `code` spans, the way the daemon writes its hints: no `cursor-agent` command was found. */
+/** A line of text with `code` spans, the way the daemon writes its hints: no `grok` command was found. */
 export function InlineCode({ text }: { text: string }) {
     const parts = text.split('`');
 

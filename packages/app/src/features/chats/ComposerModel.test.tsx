@@ -632,11 +632,11 @@ describe('on the new-chat page', () => {
         });
     });
 
-    it('has a strip with a tab for each provider that is on, in the order Claude Code, Codex, Cursor, on the provider that is held', async () => {
+    it('has a strip with a tab for each provider that is on, in the order Claude Code, Codex, Grok Build, on the provider that is held', async () => {
         await mount();
         await openPicker();
 
-        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
+        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Grok Build']);
         expect(
             tabs()
                 .filter(tab => tab.getAttribute('aria-selected') === 'true')
@@ -702,11 +702,11 @@ describe('on the new-chat page', () => {
             projectId: 'p',
             mode: 'autopilot',
             autopilotPolicy: defaultAutopilotPolicy('safe'),
-            engine: 'cursor',
+            engine: 'grok',
             model: 'gemini-4-carbon',
             effort: 'high',
         });
-        expect(readRemembered()).toMatchObject({ engine: 'cursor', models: { cursor: 'gemini-4-carbon' } });
+        expect(readRemembered()).toMatchObject({ engine: 'grok', models: { grok: 'gemini-4-carbon' } });
     });
 
     it('leaves out a provider that is off, and has no strip with one', async () => {
@@ -737,7 +737,7 @@ describe('on the new-chat page', () => {
             {},
             {
                 change: data => {
-                    data.agents.find(agent => agent.id === 'cursor')!.status = 'missing';
+                    data.agents.find(agent => agent.id === 'grok')!.status = 'missing';
                 },
             }
         );
@@ -882,7 +882,7 @@ describe('on the new-chat page', () => {
             await openPicker();
 
             // No orchestrator has started, so the provider may still change; the pick is the first of the recent models.
-            expect(tabNames()).toEqual(['Recent models', 'Claude Code', 'Codex', 'Cursor']);
+            expect(tabNames()).toEqual(['Recent models', 'Claude Code', 'Codex', 'Grok Build']);
         });
 
         it('keeps the chat it made on its own choice, and does not call it a page with no provider, when every provider is switched off after', async () => {
@@ -1102,7 +1102,7 @@ describe('in a chat', () => {
         await mount({ chat, run: runOf() });
         await openPicker();
 
-        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
+        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Grok Build']);
         await press(tabs()[1]);
         await press(optionNamed('GPT-6.2 Sol'));
         expect(sent).toEqual([]);
@@ -1239,7 +1239,7 @@ describe('in a chat', () => {
         await mount({ chat });
         await openPicker();
 
-        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Cursor']);
+        expect(tabNames()).toEqual(['Claude Code', 'Codex', 'Grok Build']);
 
         await press(tabs()[1]);
         await press(optionNamed('GPT-6.2 Sol'));

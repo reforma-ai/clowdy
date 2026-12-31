@@ -499,8 +499,8 @@ describe('Settings', () => {
         await pick('Claude Code');
         expect(commitMessageAgent(await store.transport.getAgents())?.id).toBe('claude');
 
-        await pick('Cursor');
-        expect(commitMessageAgent(await store.transport.getAgents())?.id).toBe('cursor');
+        await pick('Grok Build');
+        expect(commitMessageAgent(await store.transport.getAgents())?.id).toBe('grok');
 
         await pick('Off');
         expect(commitMessageAgent(await store.transport.getAgents())).toBeUndefined();
@@ -509,7 +509,7 @@ describe('Settings', () => {
     it('omits disabled and missing Git text providers while keeping the saved preference', async () => {
         const data = createFixtureData();
         data.agents.find(agent => agent.id === 'codex')!.enabled = false;
-        data.agents.find(agent => agent.id === 'cursor')!.status = 'missing';
+        data.agents.find(agent => agent.id === 'grok')!.status = 'missing';
         store.dispose();
         store = new RootStore(new FixtureTransport({ data }), { storage: undefined });
         await store.load();
