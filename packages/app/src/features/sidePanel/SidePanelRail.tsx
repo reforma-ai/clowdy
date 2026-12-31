@@ -8,6 +8,7 @@ import { useFileDragHover } from '../../shared/useFileDragHover';
 import { useRootStore } from '../../stores';
 import { SETTINGS_COMMAND } from '../settings/commands';
 import { SIDE_CHATS_COMMAND } from '../sideChats/commands';
+import { sideChatsDot } from '../sideChats/sideChatsDot';
 import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { CornerMascot } from './CornerMascot';
 import { SIDE_PANEL_TAB_LABELS } from './commands';
@@ -25,6 +26,8 @@ export function SidePanelRail({ showMascot = true }: { showMascot?: boolean }) {
     const { available, railShown, open, tab: shown, toggleTab } = useSidePanel();
     const tabs = useRef<HTMLElement>(null);
     const sideChats = available && root.selectedProjectId ? sideChatsOf(root.selectedProjectId) : undefined;
+    const askLabel = SIDE_PANEL_TAB_LABELS.sideChats;
+    const askDot = sideChats && root.selectedProjectUi && sideChatsDot(root, root.selectedProjectUi);
     useFileDragHover(
         element => {
             const button = element.closest<HTMLElement>('[data-drag-hover-key]');
@@ -60,14 +63,15 @@ export function SidePanelRail({ showMascot = true }: { showMascot?: boolean }) {
                 <RailItem
                     className={styles.bottom}
                     id="side-chats-toggle"
-                    label={SIDE_PANEL_TAB_LABELS.sideChats}
-                    ariaLabel={SIDE_PANEL_TAB_LABELS.sideChats}
+                    label={askLabel}
+                    ariaLabel={askDot ? `${askLabel}, ${askDot.label}` : askLabel}
+                    dot={askDot}
                     icon={Message}
                     size={14}
                     showLabel={railLabels.shown}
                     current={sideChats.docked ? open && shown === 'sideChats' : sideChats.visible}
                     accent
-                    tooltip={commandTooltip(SIDE_PANEL_TAB_LABELS.sideChats, SIDE_CHATS_COMMAND)}
+                    tooltip={commandTooltip(askLabel, SIDE_CHATS_COMMAND)}
                     tooltipPlacement="left"
                     onPress={() => {
                         if (sideChats.docked) {

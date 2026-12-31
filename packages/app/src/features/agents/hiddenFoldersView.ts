@@ -185,7 +185,8 @@ export function chatActivityOf({
     return { chat, run, threads, threadsAutoAnswer, agentsInside, unread, tone, isLive };
 }
 
-function higherTone(current: StatusTone | undefined, candidate: StatusTone | undefined): StatusTone | undefined {
+/** The tone that matters more of two, for one dot that speaks for several chats. */
+export function higherTone(current: StatusTone | undefined, candidate: StatusTone | undefined): StatusTone | undefined {
     if (!candidate) return current;
     if (!current) return candidate;
     return TONE_PRIORITY.indexOf(candidate) < TONE_PRIORITY.indexOf(current) ? candidate : current;

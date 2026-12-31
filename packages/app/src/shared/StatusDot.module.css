@@ -19,6 +19,10 @@
     height: var(--spacing-6);
 }
 
+.dot[data-tone='primary'] {
+    --clowdy-dot-color: var(--color-primary);
+}
+
 .dot[data-tone='success'] {
     --clowdy-dot-color: var(--color-success);
 }

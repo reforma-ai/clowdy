@@ -34,23 +34,11 @@
     }
 }
 
-/* A small dot in the primary colour on the tile's top right corner, beside the icon and not over it: the git icons have a node in their own corner (a 14px icon has 9px of the tile around it). */
+/* A small dot (`StatusDot`) on the tile's top right corner, beside the icon and not over it: the git icons have a node in their own corner (a 14px icon has 9px of the tile around it). */
 .dot {
     position: absolute;
     top: var(--spacing-6);
     right: var(--spacing-6);
-    width: var(--spacing-4);
-    height: var(--spacing-4);
-    border-radius: var(--radius-full);
-    background-color: var(--color-primary);
-}
-
-.dot[data-tone='neutral'] {
-    background-color: var(--color-secondary-muted-text);
-}
-
-.dot[data-tone='success'] {
-    background-color: var(--color-success);
 }
 
 .label {
