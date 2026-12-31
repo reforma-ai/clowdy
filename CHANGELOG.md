@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-31
 
+- Clowdy for Android can receive push notifications while the app is closed. When a chat finishes, fails or needs an answer and stays unread for about 30 seconds, Clowdy Cloud sends its title to your phone, and a tap opens the chat. iPhone and iPad follow once their TestFlight release is set up. Self-hosted servers keep notifications while the app is running (awaiting integration).
 - On a wide phone or unfolded foldable, open tools from a rail on the left and see both panes of Changes, Files, Docs and Tasks wherever they fit. A short landscape chat shows the conversation and message box side by side (awaiting integration).
 
 ## 2026-12-30
