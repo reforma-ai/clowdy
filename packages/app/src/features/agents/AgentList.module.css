@@ -32,6 +32,10 @@
     cursor: grab;
 }
 
+.chatRow[data-renaming] input {
+    user-select: text;
+}
+
 /* Keep the accessible grid in place while each visible block previews its new slot. */
 :is(.chatRow, .agentRow, .workingRow) {
     transform: translateY(var(--reorder-offset));
