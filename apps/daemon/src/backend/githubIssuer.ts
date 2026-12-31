@@ -62,13 +62,25 @@ export class GitHubInstallationIssuer implements TeamGitHubIssuer {
         try {
             await this.store.db.read(tx => this.bound(tx, input));
             const permissions = input.permissions;
+            const allowedKeys = new Set(['contents', 'pull_requests', 'checks', 'actions']);
+            const isContentsOnly =
+                (permissions.contents === 'read' || permissions.contents === 'write') &&
+                permissions.pull_requests === undefined &&
+                permissions.checks === undefined &&
+                permissions.actions === undefined;
+            const isPullRequestsWriteOnly =
+                permissions.pull_requests === 'write' &&
+                permissions.contents === undefined &&
+                permissions.checks === undefined &&
+                permissions.actions === undefined;
+            const isMergeReadinessReadOnly =
+                permissions.contents === 'read' &&
+                permissions.pull_requests === 'read' &&
+                permissions.checks === 'read' &&
+                permissions.actions === 'read';
             if (
-                Object.keys(permissions).some(key => !['contents', 'pull_requests'].includes(key)) ||
-                !(
-                    ((permissions.contents === 'read' || permissions.contents === 'write') &&
-                        permissions.pull_requests === undefined) ||
-                    (permissions.pull_requests === 'write' && permissions.contents === undefined)
-                )
+                Object.keys(permissions).some(key => !allowedKeys.has(key)) ||
+                !(isContentsOnly || isPullRequestsWriteOnly || isMergeReadinessReadOnly)
             )
                 throw new BackendError('invalid');
             const installation = await this.call('GET', `/app/installations/${input.installationId}`, this.jwt());

@@ -3,9 +3,9 @@ import { z } from 'zod';
 import { isGitHubComRemote, parseRemote } from '../../../git/githubRemote';
 import { BackendError } from '../../errors';
 import { validRemoteBranchName } from '../../githubChannel';
-import { createTeamPullRequest } from '../../githubOperations';
+import { createTeamPullRequest, mergeTeamPullRequest, readTeamPullRequestMergeReadiness } from '../../githubOperations';
 import { BackendMachines } from '../../machines';
-import { parseJson, printableIdSchema, readParsedJson } from '../validation';
+import { parseJson, printableIdSchema, readParsedJson, safePositiveInt } from '../validation';
 
 import type { BackendPrincipal } from '@clowdy/protocol';
 import type { BackendTransaction } from '../../database';
@@ -26,6 +26,37 @@ const executeGitHubSchema = z.strictObject({
     chatId: z.string(),
     folderId: z.string(),
     pullRequest: pullRequestSchema.optional(),
+});
+
+const githubRepositorySchema = z
+    .string()
+    .regex(/^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i)
+    .refine(value => {
+        const name = value.split('/')[1];
+        return name !== '.' && name !== '..';
+    });
+
+const pinnedGitHubGrantSchema = z.strictObject({
+    installationId: safePositiveInt,
+    repositoryId: safePositiveInt,
+    revision: safePositiveInt,
+});
+
+const mergeGitHubPullRequestSchema = z.strictObject({
+    chatId: printableIdSchema,
+    folderId: printableIdSchema,
+    repository: githubRepositorySchema,
+    grant: pinnedGitHubGrantSchema,
+    number: safePositiveInt,
+    sha: z.string().regex(/^[0-9a-f]{40}$/),
+    method: z.enum(['merge', 'squash', 'rebase']),
+});
+
+const mergeReadinessSchema = z.strictObject({
+    chatId: printableIdSchema,
+    folderId: printableIdSchema,
+    repository: githubRepositorySchema,
+    number: safePositiveInt,
 });
 
 const deleteOriginSchema = z.strictObject({
@@ -94,7 +125,7 @@ export async function executeSpaceGitHub(
             worker,
             lease.authorization,
             pullRequest,
-            undefined,
+            services.githubFetch,
             async () => {
                 await store.db.write(validateTarget);
             }
@@ -117,6 +148,8 @@ export async function executeSpaceGitHub(
             if (
                 context.operation === 'create_pull_request' ||
                 context.operation === 'delete_branch' ||
+                context.operation === 'merge_pull_request' ||
+                context.operation === 'read_merge_readiness' ||
                 hub.sockets.get(lease.machineId) !== socket
             )
                 throw new BackendError('forbidden');
@@ -224,4 +257,141 @@ export async function handleWorkerGitHubDeleteOrigin(
         );
     });
     return Response.json({ ok: true });
+}
+
+async function validateWorkerGitHubTarget(
+    services: BackendRouteServices,
+    tx: BackendTransaction,
+    input: {
+        token: string;
+        actor: BackendPrincipal;
+        machines: BackendMachines;
+        spaceId: string;
+        chatId: string;
+        folderId: string;
+        repository: string;
+    }
+): Promise<{
+    currentWorker: Extract<BackendPrincipal, { kind: 'worker' }>;
+    clientActor: Extract<BackendPrincipal, { kind: 'client' }>;
+}> {
+    const { store, tasks } = services;
+    const { token, actor, machines, spaceId, chatId, folderId, repository } = input;
+    const currentWorker = await store.authenticate(tx, token);
+    if (currentWorker.kind !== 'worker' || actor.kind !== 'worker' || currentWorker.machineId !== actor.machineId)
+        throw new BackendError('forbidden');
+    const machineRow = await tx.one<{ id: string }>('SELECT id FROM machines WHERE id=$1 AND "revokedAt" IS NULL', [
+        currentWorker.machineId,
+    ]);
+    if (!machineRow) throw new BackendError('forbidden');
+    const { space } = await store.spaceFor(tx, currentWorker, spaceId);
+    await store.assertSpaceExists(tx, spaceId);
+    const registeredChat = await tx.one<{ ownerUserId: string }>(
+        'SELECT "ownerUserId" FROM machine_chats WHERE id=$1 AND "spaceId"=$2 AND "machineId"=$3',
+        [chatId, spaceId, currentWorker.machineId]
+    );
+    if (!registeredChat) throw new BackendError('not_found');
+    const clientActor: Extract<BackendPrincipal, { kind: 'client' }> = {
+        backendId: store.backendId,
+        kind: 'client',
+        userId: registeredChat.ownerUserId,
+    };
+    await store.spaceFor(tx, clientActor, spaceId);
+    await machines.get(tx, clientActor, currentWorker.machineId, false);
+    const auth = await machines.authorizeWorkspace(tx, clientActor, currentWorker.machineId);
+    if (auth.access !== 'owner' && (auth.usableTeamIds === 'all' || !auth.usableTeamIds.includes(space.teamId)))
+        throw new BackendError('forbidden');
+    const folder = (await tasks.folders(tx, clientActor, spaceId)).find(item => item.id === folderId);
+    const remote = folder?.git?.url;
+    const parsedRemote = remote && isGitHubComRemote(remote) ? parseRemote(remote) : undefined;
+    if (!parsedRemote || `${parsedRemote.owner}/${parsedRemote.name}`.toLowerCase() !== repository)
+        throw new BackendError('forbidden');
+    return { currentWorker, clientActor };
+}
+
+export async function handleWorkerGitHubMerge(
+    services: BackendRouteServices,
+    request: Request,
+    token: string,
+    actor: BackendPrincipal,
+    machines: BackendMachines,
+    spaceId: string
+): Promise<Response> {
+    const { store, github, githubIssuer } = services;
+    if (actor.kind !== 'worker') throw new BackendError('forbidden');
+    if (!githubIssuer) throw new BackendError('forbidden');
+    const body = await readParsedJson(request, mergeGitHubPullRequestSchema);
+    const repository = body.repository.toLowerCase();
+    const targetInput = { token, actor, machines, spaceId, chatId: body.chatId, folderId: body.folderId, repository };
+
+    const { currentWorker, clientActor, lease } = await store.db.write(async tx => {
+        const target = await validateWorkerGitHubTarget(services, tx, targetInput);
+        const lease = await github.authorizePullRequestMerge(
+            tx,
+            target.clientActor,
+            spaceId,
+            target.currentWorker.machineId,
+            repository,
+            body.grant
+        );
+        return { ...target, lease };
+    });
+
+    const merged = await mergeTeamPullRequest(
+        github,
+        githubIssuer,
+        currentWorker,
+        lease.authorization,
+        { number: body.number, sha: body.sha, method: body.method },
+        services.githubFetch,
+        async () => {
+            const latest = await store.db.read(tx => validateWorkerGitHubTarget(services, tx, targetInput));
+            if (latest.clientActor.userId !== clientActor.userId) throw new BackendError('forbidden');
+        }
+    );
+
+    return Response.json({ sha: merged.sha });
+}
+
+export async function handleWorkerGitHubMergeReadiness(
+    services: BackendRouteServices,
+    request: Request,
+    token: string,
+    actor: BackendPrincipal,
+    machines: BackendMachines,
+    spaceId: string
+): Promise<Response> {
+    const { store, github, githubIssuer } = services;
+    if (actor.kind !== 'worker') throw new BackendError('forbidden');
+    if (!githubIssuer) throw new BackendError('forbidden');
+    const body = await readParsedJson(request, mergeReadinessSchema);
+    const repository = body.repository.toLowerCase();
+    const targetInput = { token, actor, machines, spaceId, chatId: body.chatId, folderId: body.folderId, repository };
+
+    const { currentWorker, clientActor, lease } = await store.db.write(async tx => {
+        const target = await validateWorkerGitHubTarget(services, tx, targetInput);
+        const lease = await github.authorizePullRequestMergeReadiness(
+            tx,
+            target.clientActor,
+            spaceId,
+            target.currentWorker.machineId,
+            repository
+        );
+        return { ...target, lease };
+    });
+
+    const readiness = await readTeamPullRequestMergeReadiness(
+        github,
+        githubIssuer,
+        currentWorker,
+        lease.authorization,
+        { number: body.number },
+        services.githubFetch,
+        async () => {
+            const latest = await store.db.read(tx => validateWorkerGitHubTarget(services, tx, targetInput));
+            if (latest.clientActor.userId !== clientActor.userId) throw new BackendError('forbidden');
+        }
+    );
+
+    return Response.json(readiness);
 }

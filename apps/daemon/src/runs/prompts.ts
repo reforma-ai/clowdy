@@ -342,7 +342,7 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
             }
             if (triage.mergeWhenReady) {
                 lines.push(
-                    'Merge when ready: Clowdy never merges the PR itself. It messages you when a linked PR looks ready; then merge it yourself and follow what the merge starts (CI, deployments, releases, follow-up release PRs) to the end (orchestrate/references/git.md, Merging a pull request).'
+                    'Merge when ready: Clowdy messages you when a linked PR looks ready. Review the PR, use the merge command from the message, and follow what the merge starts (orchestrate/references/git.md, Merging a pull request).'
                 );
             }
             return lines;
