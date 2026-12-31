@@ -351,6 +351,11 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             actor: { kind: 'system' },
             detail: { from: 46, to: 47, backup: expect.stringMatching(/^backend\.v46-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 47, to: 48, backup: expect.stringMatching(/^backend\.v47-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.
@@ -829,6 +834,7 @@ test('v36 upgrades cleanly through v37 with persistent idempotency_keys table an
         { detail: expect.stringContaining('"from":44,"to":45') },
         { detail: expect.stringContaining('"from":45,"to":46') },
         { detail: expect.stringContaining('"from":46,"to":47') },
+        { detail: expect.stringContaining('"from":47,"to":48') },
     ]);
 
     const actual = withSqlite(
@@ -961,8 +967,8 @@ test('v43 upgrades to v45 with preserved sessions, desktop metadata, icons and e
     legacy.close();
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(SCHEMA_VERSION).toBe(47);
-    expect(versionOf(path)).toBe(47);
+    expect(SCHEMA_VERSION).toBe(48);
+    expect(versionOf(path)).toBe(48);
     expect(versionOf(store.upgradeBackup!)).toBe(43);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(withSqlite(store, db => db.query('SELECT * FROM session_metadata').all())).toEqual([
@@ -1121,7 +1127,7 @@ test('v44 upgrades to v45 preserving existing machine resource access rows and e
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(dbPath)).toBe(47);
+    expect(versionOf(dbPath)).toBe(48);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(44);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 
@@ -1199,7 +1205,7 @@ test('v45 upgrades to v46 by backfilling Backlog first on existing Spaces withou
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(path)).toBe(47);
+    expect(versionOf(path)).toBe(48);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(45);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 

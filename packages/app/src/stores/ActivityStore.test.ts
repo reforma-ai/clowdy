@@ -1041,6 +1041,80 @@ describe('Activity across spaces', () => {
         root.dispose();
     });
 
+    it('sends the read of a failure only to the device that takes it, and by itself', async () => {
+        const peerOf = (id: string, failureReads: boolean) => {
+            const projectId = `prj_${id}`;
+            const failed = run(`failed-${id}`, 'failed', { finishedAt: 5, projectId });
+            const target: Chat = { ...chat(`chat-${id}`, failed.id), projectId };
+            const data = createFixtureData();
+            data.projects = [{ ...data.projects[0]!, id: projectId, name: id, personal: false }];
+            data.chats = [target];
+            data.runs = [failed];
+            const base = new FixtureTransport({
+                data,
+                chatCompletions: true,
+                readStates: { [projectId]: { since: 100, seen: {} } },
+            });
+            const update = vi.spyOn(base, 'updateChatReadState');
+            const transport = overrideTransport(base, {
+                isLocal: false,
+                getRootSnapshot: async () => {
+                    const snapshot = await base.getRootSnapshot();
+                    if (!failureReads) delete snapshot.activity!.failureReads;
+                    return { ...snapshot, spaceLinks: [{ projectId, backendId: 'b1', spaceId: `s-${id}` }] };
+                },
+            });
+            return { projectId, failed, target, update, transport };
+        };
+        const current = peerOf('m1', true);
+        const older = peerOf('m2', false);
+        const root = new RootStore(createUnavailableTransport('cloud only', false), {
+            cloudOnly: true,
+            storage: memoryStorage(),
+            ensureWorkspace: async ({ connectionId, machineId }) => ({
+                daemonId: `enrolled:${connectionId}:${machineId}`,
+                url: 'https://cloud.clowdy.app',
+                token: 'tok',
+                status: 'connected',
+            }),
+            createEnrolledTransport: ({ daemonId }) => (daemonId.endsWith(':m1') ? current : older).transport,
+        });
+        await root.load();
+        const first = await root.openEnrolledDaemon({ connectionId: 'c1', machineId: 'm1', backendId: 'b1' });
+        const second = await root.openEnrolledDaemon({ connectionId: 'c1', machineId: 'm2', backendId: 'b1' });
+        expect([first, second].map(({ daemonId }) => root.activity.failureReadsForDaemon(daemonId))).toEqual([
+            true,
+            false,
+        ]);
+
+        current.update.mockClear();
+        older.update.mockClear();
+        // A server between them that is older refuses the key.
+        current.update.mockRejectedValueOnce(new TransportError('Invalid', 400));
+        const see = ({ projectId, target, failed }: typeof current, completion?: string) =>
+            root
+                .projectUi(projectId)
+                .markChatCompletionSeen(
+                    { ...target, ...(completion && { completion: { id: completion, at: 200, runId: failed.id } }) },
+                    failed,
+                    true
+                );
+        see(current);
+        await vi.waitFor(() => expect(current.update).toHaveBeenCalledTimes(1));
+        await new Promise(resolve => setTimeout(resolve));
+        see(current, 'gen-1');
+        see(older, 'gen-1');
+        await vi.waitFor(() => expect(current.update).toHaveBeenCalledTimes(3));
+        const failure = { seen: { [`failure:${current.target.id}`]: `${current.failed.id}:5` } };
+        expect(current.update.mock.calls.map(([, update]) => update)).toEqual([
+            failure,
+            { seen: { [current.target.id]: 'gen-1' } },
+            failure,
+        ]);
+        expect(older.update.mock.calls.map(([, update]) => update)).toEqual([{ seen: { [older.target.id]: 'gen-1' } }]);
+        root.dispose();
+    });
+
     it('keeps local read state working on older daemons and retries failed read pushes after reconnect', async () => {
         const doneRun = run('retry-read', 'succeeded', { finishedAt: 200 });
         const target: Chat = {

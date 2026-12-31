@@ -349,6 +349,26 @@ describe('revoke-first sign out', () => {
         expect(env.secrets.get('clowdy:backend:cloud')).toBe(CLOUD_TOKEN);
         expect(await env.bridge.list()).toMatchObject([{ status: 'connected' }]);
     });
+
+    it('sends DELETE /v1/session/push before revoke without blocking sign out when it stalls or fails', async () => {
+        const env = boundary({ secrets: { 'clowdy:backend:cloud': CLOUD_TOKEN } });
+        await env.bridge.list();
+        env.requests.length = 0;
+        const stop = env.controller.onBeforeSignOut((_id, deletePush) => deletePush());
+        env.respond(request => {
+            if (request.url.endsWith('/v1/session/push')) {
+                return new Promise(() => undefined);
+            }
+            return json({ ok: true });
+        });
+        const signedOut = await env.bridge.signOut('cloud');
+        expect(signedOut).toMatchObject({ status: 'signedOut', user: null });
+        expect(env.requests.map(req => [req.method, new URL(req.url).pathname])).toEqual([
+            ['DELETE', '/v1/session/push'],
+            ['POST', '/v1/session/revoke'],
+        ]);
+        stop();
+    });
 });
 
 describe('mobile device grant sign in', () => {

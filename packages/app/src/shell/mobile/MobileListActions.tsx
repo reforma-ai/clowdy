@@ -6,6 +6,7 @@ import { observer } from 'mobx-react-lite';
 import { getMobilePlatformHooks } from '../../platform/mobileHooks';
 import { useRootStore } from '../../stores';
 import { SearchButton } from '../SearchButton';
+import styles from './MobileShell.module.css';
 
 /** Search, app updates and Settings, under the list of chats on a phone. */
 export const MobileListActions = observer(function MobileListActions() {
@@ -30,6 +31,7 @@ export const MobileListActions = observer(function MobileListActions() {
                 </Button>
             )}
             <Button
+                className={styles.listSettings}
                 variant="filling"
                 size="md"
                 iconOnly

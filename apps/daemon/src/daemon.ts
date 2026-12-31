@@ -9,6 +9,7 @@ import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
 import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/github';
 import { defaultWorkerOps } from './backend/worker/ops';
+import { WorkerPushEvents } from './backend/worker/pushEvents';
 import { SpaceSettingsPolicies } from './backend/worker/settings';
 import { WorkerSpaceEnsurer } from './backend/worker/spaceEnsure';
 import { WorkerSpaceFolders } from './backend/worker/spaceFolders';
@@ -689,6 +690,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let server: ReturnType<typeof startServer> | undefined;
         let backendWorker: BackendWorker | undefined;
         let backendChatActivity: WorkerChatActivity | undefined;
+        let backendPushEvents: WorkerPushEvents | undefined;
         let spaceSettingsPolicies: SpaceSettingsPolicies | undefined;
         let removeInfo: (() => void) | undefined;
         let info: DaemonInfo;
@@ -705,6 +707,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // Stop backend producers before any awaited shutdown can fail; their durable store stays open until runs drain.
                 unsubscribeLinks?.();
                 backendChatActivity?.stop();
+                backendPushEvents?.stop();
                 spaceSettingsPolicies?.stop();
                 backendWorker?.stop();
                 // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
@@ -847,6 +850,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 new WorkerSpaceFolders(services, workerStore)
             );
             let chatActivityRef: WorkerChatActivity | undefined;
+            const pushEvents = new WorkerPushEvents(services.store, event => backendWorker?.push(event));
+            backendPushEvents = pushEvents;
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,
                 ...options.backendWorker,
@@ -857,6 +862,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                     chatActivityRef?.syncBackend(backendId);
                     void usageSync?.sync();
                 },
+                onPushState: active => pushEvents.setActive(active),
                 ops: defaultWorkerOps,
                 workspaceFetch: createWorkerTunnelHandler(
                     services,

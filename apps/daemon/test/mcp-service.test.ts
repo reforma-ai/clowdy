@@ -201,7 +201,7 @@ describe('McpService and provider config files', () => {
         });
 
         const registry = new AgentRegistry({ discovery: quietDiscovery({}), dataDir: config.dataDir });
-        const service = new McpService(store, config, registry, { HOME: tempDir() }, 'darwin');
+        const service = new McpService(store, config, registry, { HOME: tempDir() });
 
         const entry = service.upsert(undefined, { name: 'docs', transport: 'stdio', command: 'echo' });
         service.setEnabled(entry.id, undefined, false);
@@ -239,12 +239,12 @@ describe('McpService and provider config files', () => {
                 settings: [],
             },
             {
-                id: 'cursor',
-                name: 'Cursor',
+                id: 'opencode',
+                name: 'OpenCode',
                 custom: false,
                 enabled: true,
                 status: 'missing',
-                launch: 'cursor',
+                launch: 'opencode',
                 settings: [],
             },
             {
@@ -259,15 +259,12 @@ describe('McpService and provider config files', () => {
         ];
 
         // Even when config files exist on disk, missing or disabled providers stay hidden.
-        const existingCursorGlobal = join(home, '.cursor', 'mcp.json');
-        mkdirSync(join(home, '.cursor'), { recursive: true });
-        writeFileSync(existingCursorGlobal, '{"mcpServers":{"custom":{}}}\n');
+        mkdirSync(join(home, '.config', 'opencode'), { recursive: true });
+        writeFileSync(join(home, '.config', 'opencode', 'opencode.json'), '{"mcp":{}}\n');
         mkdirSync(join(home, '.grok'), { recursive: true });
         writeFileSync(join(home, '.grok', 'config.toml'), '');
 
         const globalConfigs = listProviderConfigs(agents, {
-            dataDir,
-            platform: 'linux',
             env: { HOME: home },
         });
         expect(globalConfigs.map(c => [c.providerId, c.exists, c.path])).toEqual([
@@ -279,16 +276,12 @@ describe('McpService and provider config files', () => {
         const existingClaudeGlobal = join(home, '.claude.json');
         const createdClaude = ensureProviderConfigFile(agents, {
             providerId: 'claude',
-            dataDir,
-            platform: 'linux',
             env: { HOME: home },
         });
         expect(readFileSync(createdClaude.path, 'utf8')).toBe('{\n  "mcpServers": {}\n}\n');
         writeFileSync(existingClaudeGlobal, '{"mcpServers":{"custom":{}}}\n');
         ensureProviderConfigFile(agents, {
             providerId: 'claude',
-            dataDir,
-            platform: 'linux',
             env: { HOME: home },
         });
         expect(readFileSync(existingClaudeGlobal, 'utf8')).toBe('{"mcpServers":{"custom":{}}}\n');
@@ -358,7 +351,7 @@ describe('McpService and provider config files', () => {
         );
 
         const registry = new AgentRegistry({ discovery: quietDiscovery({}), dataDir: config.dataDir, configDir });
-        const service = new McpService(store, config, registry, { HOME: tempDir() }, 'darwin');
+        const service = new McpService(store, config, registry, { HOME: tempDir() });
         service.upsert(undefined, { name: 'shared', transport: 'stdio', command: 'global-cmd' });
         service.upsert(undefined, { name: 'uiOverride', transport: 'stdio', command: 'global-ui' });
         service.upsert(prj.id, { name: 'uiOverride', transport: 'stdio', command: 'space-ui' });
@@ -457,7 +450,7 @@ describe('McpService and provider config files', () => {
         mkdirSync(join(home, '.hermes'), { recursive: true });
         writeFileSync(join(home, '.hermes', 'config.yaml'), 'mcp_servers:\n  filesystem:\n    command: npx\n');
 
-        const configs = listProviderConfigs(agents, { dataDir, platform: 'linux', env: { HOME: home } });
+        const configs = listProviderConfigs(agents, { env: { HOME: home } });
         expect(configs.map(c => [c.providerId, c.servers])).toEqual([
             [
                 'claude',

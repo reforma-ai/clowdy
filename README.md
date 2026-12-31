@@ -7,7 +7,7 @@
   <p>Pronounced “cloudy” /ˈklaʊdi/</p>
   <p><strong>Build with a whole team of AI agents. Stay in control of everything.</strong></p>
   <p>Clowdy is a free, open-source Agentic Development Environment (ADE). Run agents across providers and worktrees in one workspace using the models and subscriptions you already have.</p>
-  <p>Works with Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent, Pi and Oh My Pi (omp).</p>
+  <p>Works with Claude Code, Codex, Antigravity, Grok Build, Kimi Code, OpenCode, GitHub Copilot CLI, Hermes Agent, Pi and Oh My Pi (omp).</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
   <p>
     <a href="https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-arm64.dmg"><strong>Download for Mac (Apple silicon)</strong></a> |
@@ -31,7 +31,7 @@ Running one coding agent is easy. Running a whole team across several projects w
 
 And it all feels effortless: the tools you use dozens of times a day are right beside the conversation, not scattered across apps and terminal windows.
 
-The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. System notifications for activity received while the app is running are awaiting integration. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), changes to the mobile app and its shared packages on `main` publish Android APKs to the mobile GitHub prerelease and upload iPhone and iPad builds to TestFlight. An optional Nightly app builds from `next` and can be installed alongside Stable. The GitHub APK checks its own channel for updates in Settings.
+The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. System notifications for activity received while the app is running, and push notifications from Clowdy Cloud while it is closed, are awaiting integration. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), an approved [Stable release](GITFLOW.md#releases) publishes Android APKs to the mobile GitHub prerelease and uploads iPhone and iPad builds to TestFlight (release workflow awaiting integration). An optional Nightly app builds from `main` and can be installed alongside Stable. The GitHub APK checks its own channel for updates in Settings.
 
 ## Installation
 
@@ -53,7 +53,7 @@ Open Clowdy, install or sign in to a supported agent, add a Space with your proj
 
 On Desktop, **Continue without signing in** opens a local workspace for your folders and configured agents (awaiting release integration). Sign in for tasks, shared memory, sync and collaboration. To use an existing local Space with your account, open its settings and choose **Connect**. The folders and chats already on the device stay with that Space.
 
-The **Release channel** setting in **About** lets you choose Stable or daily Nightly updates from `next`. The choice belongs to your account: your other desktop apps and the managed Linux servers you own follow it. Compatible desktop updates apply on relaunch (awaiting release integration).
+The **Release channel** setting in **About** lets you choose Stable or daily Nightly updates from `main` (workflow change awaiting integration). The choice belongs to your account: your other desktop apps and the managed Linux servers you own follow it. Compatible desktop updates apply on relaunch (awaiting release integration).
 
 ## What makes Clowdy different
 
@@ -126,7 +126,7 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Outputs in one place** (awaiting integration): The Info panel lists the files, folders, links and generated images a chat, its threads and its tasks produced, so a plan, report, image preview or link is one click away.
 
-**Image generation from any agent** (awaiting integration): Agents without an image tool of their own can generate and edit images through Codex, Antigravity or Cursor. Choose the image provider and an optional fallback in Settings → Chat. Generated images appear as native cards in the conversation and open in the gallery preview from Outputs.
+**Image generation from any agent** (awaiting integration): Agents without an image tool of their own can generate and edit images through Codex or Antigravity. Choose the image provider and an optional fallback in Settings → Chat. Generated images appear as native cards in the conversation and open in the gallery preview from Outputs.
 
 **Screenshots in chat** (awaiting integration): Open an image an agent shares from the conversation or its Outputs while the original file is available.
 
@@ -240,7 +240,7 @@ Network access serves functionality such as updates, Git hosting integrations an
 
 ## Supported agents
 
-**Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent, Pi and Oh My Pi (omp).** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
+**Claude Code, Codex, Antigravity, Grok Build, Kimi Code, OpenCode, GitHub Copilot CLI, Hermes Agent, Pi and Oh My Pi (omp).** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
 
 Windows installation of built-in provider CLIs through WinGet and vendor PowerShell installers is awaiting integration. Clowdy offers official setup instructions when the selected computer cannot run the installer.
 
@@ -253,7 +253,7 @@ Clowdy starts with one developer and a team of agents. The ambition is to bring 
 Here's where we want to take it:
 
 - **Teams and Clowdy Cloud:** Build together in shared Spaces, coordinate people and agents on the same tasks, and manage access to shared repositories and execution machines. Build on the self-hosted collaboration preview with a managed cloud option.
-- **Mobile app:** Check on your agents, answer their questions and steer development from your phone, while the work continues elsewhere.
+- **Mobile app (development preview):** Check on your agents, answer their questions and steer work from your phone. Side-by-side chat and tool panes for wide phones and foldables are awaiting integration.
 - **Software factories:** Turn a ready backlog into an engineering pipeline. Set rules that trigger agents when tasks are ready, coordinate implementation and review, and keep delivery under your control.
 - **Scheduled automations:** Run recurring or one-off agent jobs, with execution history, progress, and the ability to stop them.
 - **A built-in engineering knowledge base:** Create rich, nested documents attached directly to tasks, like a lightweight Confluence. Bring specs, research, plans, decisions and handoffs into one place where people and agents can collaborate. Deepen the integration with Briefback and other specification workflows.

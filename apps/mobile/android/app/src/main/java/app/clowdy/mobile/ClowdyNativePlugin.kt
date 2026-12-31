@@ -457,6 +457,23 @@ class ClowdyNativePlugin : Plugin() {
         }
     }
 
+    @PluginMethod
+    fun isPushConfigured(call: PluginCall) {
+        val configured = try {
+            val resId = context.resources.getIdentifier("google_app_id", "string", context.packageName)
+            if (resId == 0 || context.getString(resId).isBlank()) {
+                false
+            } else {
+                val firebaseAppClass = Class.forName("com.google.firebase.FirebaseApp")
+                val apps = firebaseAppClass.getMethod("getApps", Context::class.java).invoke(null, context) as? List<*>
+                apps?.isNotEmpty() == true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+        call.resolve(payload("configured" to configured))
+    }
+
     override fun handleOnDestroy() {
         requests.values.forEach { it.task.cancel() }
         sockets.values.toList().forEach { state ->

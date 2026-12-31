@@ -140,6 +140,7 @@ export class MobileBackendsBridge {
     readonly #expiry = new Map<string, number>();
     readonly #mismatched = new Set<string>();
     readonly #listeners = new Set<(connections: BackendConnection[]) => void>();
+    readonly #beforeSignOutListeners = new Set<(connectionId: string, deletePush: () => void) => void>();
     readonly #signInListeners = new Set<(pending: BackendSignInPending | null) => void>();
     readonly #workspaceListeners = new Set<(event: { daemonId: string; status: BackendWorkspaceStatus }) => void>();
     readonly #workspaceStatuses = new Map<string, BackendWorkspaceStatus>();
@@ -524,6 +525,17 @@ export class MobileBackendsBridge {
             .then(result => result.value)
             .catch(() => null);
         if (token) {
+            for (const listener of this.#beforeSignOutListeners) {
+                try {
+                    listener(id, () => {
+                        void this.#send(current, '/v1/session/push', { method: 'DELETE' }, token).catch(
+                            () => undefined
+                        );
+                    });
+                } catch {
+                    // Best-effort cleanup never blocks sign out.
+                }
+            }
             const response = await this.#send(current, '/v1/session/revoke', { method: 'POST' }, token);
             if (!response.ok && response.status !== 401) throw new Error('The server could not confirm sign out');
         }
@@ -574,6 +586,12 @@ export class MobileBackendsBridge {
     }
     wakeSignInPoll(): void {
         this.#signIn?.wake?.();
+    }
+    onBeforeSignOut(listener: (connectionId: string, deletePush: () => void) => void): () => void {
+        this.#beforeSignOutListeners.add(listener);
+        return () => {
+            this.#beforeSignOutListeners.delete(listener);
+        };
     }
     async #startSignIn(input: BackendSignInInput): Promise<BackendConnection> {
         await this.#load();

@@ -28,14 +28,23 @@ function apkVersionCode(name: string): number {
     return Number(apkNamePattern.exec(name)?.[1] ?? 0);
 }
 
-async function writeMetadata(apk: string, output: string, version: string, versionCode: number): Promise<void> {
+async function writeMetadata(
+    apk: string,
+    output: string,
+    version: string,
+    versionCode: number,
+    revision?: string
+): Promise<void> {
     const info = await stat(apk);
     const { size } = info;
     if (!info.isFile() || size === 0 || size > 512 * 1024 * 1024)
         throw new Error(`Invalid Android release APK size: ${size}`);
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(apk)) hash.update(chunk as Buffer);
-    await writeFile(output, `${JSON.stringify({ version, versionCode, sha256: hash.digest('hex'), size })}\n`);
+    await writeFile(
+        output,
+        `${JSON.stringify({ version, versionCode, sha256: hash.digest('hex'), size, revision })}\n`
+    );
 }
 
 /** Advance discovery only after the versioned APK is available. Retry from the uploaded bytes if the manifest upload failed. */
@@ -74,7 +83,9 @@ export async function publishAndroidRelease(
         if (existingApk) await downloadAssetTo(tag, name, staging);
         const apk = path.join(existingApk ? staging : dir, name);
         const metadata = path.join(staging, androidManifest);
-        await writeMetadata(apk, metadata, version, versionCode);
+        // A versioned APK from an older run may have the same build number on a different branch.
+        const revision = channel === 'nightly' && !existingApk ? target : undefined;
+        await writeMetadata(apk, metadata, version, versionCode, revision);
 
         if (!details) await createMobilePrerelease(channel, target);
         for (const asset of details ?? []) {

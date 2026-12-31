@@ -28,9 +28,9 @@ const agent = (patch: Partial<AgentInfo> = {}): AgentInfo => ({
 
 describe('providerAgents', () => {
     it('keeps registered built-in and custom agents in daemon order', () => {
-        const all = ['gemini', 'cursor', 'mine', 'claude', 'codex'].map(id => agent({ id }));
+        const all = ['gemini', 'grok', 'mine', 'claude', 'codex'].map(id => agent({ id }));
 
-        expect(providerAgents(all).map(item => item.id)).toEqual(['gemini', 'cursor', 'mine', 'claude', 'codex']);
+        expect(providerAgents(all).map(item => item.id)).toEqual(['gemini', 'grok', 'mine', 'claude', 'codex']);
         expect(providerAgents([agent({ id: 'codex' })]).map(item => item.id)).toEqual(['codex']);
     });
 });
@@ -149,16 +149,16 @@ describe('headlineWindow', () => {
         expect(headlineWindow(agent({ usage: usage([meter('weekly:fable', 99)]) }))).toBeUndefined();
     });
 
-    it("prefers a quota of the plan to spend: Cursor's on-demand window is not the headline while its plan window is there, wherever it is listed", () => {
+    it("prefers a quota of the plan to spend: Grok Build's pay-as-you-go window is not the headline while its plan window is there, wherever it is listed", () => {
         const plan = meter('plan', 5);
-        const onDemand = meter('on-demand', 80);
+        const payAsYouGo = { ...meter('pay-as-you-go', 80), kind: 'spend' as const };
 
-        expect(headlineWindow(agent({ id: 'cursor', usage: usage([plan, onDemand]) }))?.id).toBe('plan');
-        expect(headlineWindow(agent({ id: 'cursor', usage: usage([onDemand, plan]) }))?.id).toBe('plan');
+        expect(headlineWindow(agent({ id: 'grok', usage: usage([plan, payAsYouGo]) }))?.id).toBe('plan');
+        expect(headlineWindow(agent({ id: 'grok', usage: usage([payAsYouGo, plan]) }))?.id).toBe('plan');
         // Spend is a figure of the popover; when it is all there is, the badge shows it rather than nothing.
-        expect(headlineWindow(agent({ id: 'cursor', usage: usage([onDemand]) }))?.id).toBe('on-demand');
+        expect(headlineWindow(agent({ id: 'grok', usage: usage([payAsYouGo]) }))?.id).toBe('pay-as-you-go');
         // A scoped window is still left out, and does not stand in for the plan either.
-        expect(headlineWindow(agent({ id: 'cursor', usage: usage([meter('model:x', 99)]) }))).toBeUndefined();
+        expect(headlineWindow(agent({ id: 'grok', usage: usage([meter('model:x', 99)]) }))).toBeUndefined();
     });
 
     it("takes the windows of Codex's main limit for primary ones, and leaves out the limit of a single model", () => {
@@ -216,7 +216,9 @@ describe('weeklyMark', () => {
         expect(weeklyMark(claude([meter('session', 60), meter('weekly', 60)]))).toBeUndefined();
         expect(weeklyMark(claude([meter('session', 80), meter('weekly', 70)]))).toBeUndefined();
         expect(weeklyMark(claude([meter('weekly', 90)]))).toBeUndefined();
-        expect(weeklyMark(claude([meter('session', 8), meter('on-demand', 90)]))).toBeUndefined();
+        expect(
+            weeklyMark(claude([meter('session', 8), { ...meter('pay-as-you-go', 90), kind: 'spend' }]))
+        ).toBeUndefined();
     });
 
     it('leaves out a scoped window, and keeps the last week when a later read failed', () => {
@@ -263,7 +265,9 @@ describe('scopedHotWindow', () => {
         ).toBeUndefined();
         expect(scopedHotWindow(claude([meter('session', 90), meter('weekly:fable', 99)]))).toBeUndefined();
         expect(scopedHotWindow(claude([meter('session', 8), meter('weekly:fable', 89)]))).toBeUndefined();
-        expect(scopedHotWindow(claude([meter('session', 8), meter('on-demand', 99)]))).toBeUndefined();
+        expect(
+            scopedHotWindow(claude([meter('session', 8), { ...meter('pay-as-you-go', 99), kind: 'spend' }]))
+        ).toBeUndefined();
     });
 });
 

@@ -98,6 +98,19 @@ export const SHELL_PATHS = [
 
 const PROTOCOL_SOURCE = 'packages/protocol/src/api.ts';
 
+export const desktopReleaseInputs = [
+    'apps/desktop',
+    'apps/daemon',
+    'apps/web',
+    'packages',
+    'package.json',
+    'bun.lock',
+    'bunfig.toml',
+    'postcss.config.mjs',
+    'scripts/observing-components.ts',
+    'scripts/opendil-runtime.ts',
+];
+
 export type OtaDecision = { decision: 'publish' | 'skip'; reason: string };
 
 export interface OtaDecisionInput {
@@ -143,7 +156,7 @@ async function git(args: string[], cwd = repoRoot): Promise<{ code: number; stdo
  * Whether what the shell ships changed between its release tag and HEAD of the repository at `root`; undefined without
  * the tag.
  */
-export async function shellChangedSince(tag: string, root = repoRoot): Promise<boolean | undefined> {
+export async function shellChangedSince(tag: string, root = repoRoot, revision = 'HEAD'): Promise<boolean | undefined> {
     const fileAt = async (ref: string, file: string) => (await git(['show', `${ref}:${file}`], root)).stdout;
     const bunAt = async (ref: string) =>
         (JSON.parse((await fileAt(ref, 'package.json')) || '{}') as { packageManager?: string }).packageManager;
@@ -164,12 +177,12 @@ export async function shellChangedSince(tag: string, root = repoRoot): Promise<b
 
     if ((await git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`], root)).code !== 0) return undefined;
 
-    if ((await git(['diff', '--quiet', tag, 'HEAD', '--', ...SHELL_PATHS], root)).code !== 0) return true;
+    if ((await git(['diff', '--quiet', tag, revision, '--', ...SHELL_PATHS], root)).code !== 0) return true;
 
     return (
-        (await bunAt(tag)) !== (await bunAt('HEAD')) ||
-        (await protocolAt(tag)) !== (await protocolAt('HEAD')) ||
-        (await nativeHeadersAt(tag)) !== (await nativeHeadersAt('HEAD'))
+        (await bunAt(tag)) !== (await bunAt(revision)) ||
+        (await protocolAt(tag)) !== (await protocolAt(revision)) ||
+        (await nativeHeadersAt(tag)) !== (await nativeHeadersAt(revision))
     );
 }
 
@@ -428,28 +441,41 @@ if (import.meta.main) {
                 throw new Error(`Immutable release ${tag} does not target this checkout revision`);
         }
         const bundle = await (await import('./bundle')).bundleInfo();
+        const published = await publishedVersion();
         const decision = decideOta({
             bundle,
             releases: await listReleases(),
             shellChanged: await shellChangedSince(shellTag(bundle.minShell)),
-            published: await publishedVersion(),
+            published,
         });
+        const announcement = await downloadAsset('server-dev', MANIFEST_FILE);
+        const publicKey = releaseSource().publicKey;
+        const previous = announcement ? openManifest(announcement, publicKey).version : undefined;
+        let inputsUnchanged = false;
+        if (previous !== undefined && previous < version) {
+            const prior = await git(['rev-parse', '--verify', `refs/tags/server-dev-${previous}^{commit}`]);
+            if (prior.code === 0) {
+                const base = prior.stdout.trim();
+                inputsUnchanged =
+                    (await git(['merge-base', '--is-ancestor', base, 'HEAD'])).code === 0 &&
+                    (await git(['diff', '--quiet', base, 'HEAD', '--', ...desktopReleaseInputs])).code === 0;
+            }
+        }
         const complete =
             decision.decision === 'skip' &&
-            !shouldAdvanceServerAnnouncement(
-                await downloadAsset('server-dev', MANIFEST_FILE),
-                releaseSource().publicKey,
-                version,
-                bundle.protocol
-            ) &&
+            !shouldAdvanceServerAnnouncement(announcement, publicKey, version, bundle.protocol) &&
             existing !== undefined &&
             [
                 `server-manifest-${version}.json`,
                 `clowdy-server-${version}-linux-x64.tar.gz`,
                 `clowdy-server-${version}-linux-arm64.tar.gz`,
             ].every(name => existing.includes(name));
+        // The last server announcement can be ahead of desktop OTA while a new shell is pending.
+        const desktopCurrent = decision.decision === 'skip' || (previous !== undefined && published === previous);
+        const skipBuild = complete || (inputsUnchanged && desktopCurrent);
+        if (skipBuild && !complete) console.log('Desktop and Linux release inputs are unchanged since Nightly');
         if (process.env.GITHUB_OUTPUT)
-            await writeFile(process.env.GITHUB_OUTPUT, `build=${!complete}\n`, { flag: 'a' });
+            await writeFile(process.env.GITHUB_OUTPUT, `build=${!skipBuild}\n`, { flag: 'a' });
     } else if (flag === '--prepare-bootstrap' && dir) await prepareBootstrap(path.resolve(dir), releaseSource());
     else if (flag === '--sign-bootstrap' && dir) await signBootstrap(path.resolve(dir));
     else if (flag === '--dry-run' && dir) await dryRun(path.resolve(dir));

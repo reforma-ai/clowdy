@@ -14,6 +14,7 @@ import {
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider, UiStore } from '../../stores';
+import { newChatDefaults } from '../chats/newChatDefaults';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { DraftChat } from './DraftChat';
 import { worktreeKey } from './worktreeCards';
@@ -1232,6 +1233,97 @@ describe('a folder that offers no worktree', () => {
         expect(made(before)).toHaveLength(0);
         await chooseMode('Main worktree');
     });
+
+    it.each([
+        ['a non-repository', { isRepository: false as const }],
+        [
+            'a repository with no commits',
+            {
+                isRepository: true as const,
+                branch: 'main',
+                branches: [],
+                worktrees: [{ path: '/Users/dev/car-rental', branch: 'main', head: '', dirty: false, main: true }],
+            },
+        ],
+    ])(
+        'degrades an automatic New worktree fallback to folder checkout in %s so sending still works',
+        async (_label, git) => {
+            const transport = new FixtureTransport();
+            vi.spyOn(transport, 'getFolderGit').mockResolvedValue(git);
+            const previous = newChatDefaults.worktree;
+            newChatDefaults.setWorktree('new');
+            try {
+                await start({ transport });
+                await draw(() => ui().openDraft([], null, { mode: 'new' }, null, null, { automaticWorkspace: true }));
+                await settle();
+
+                expect(ui().draftWorkspace).toBeNull();
+                const before = new Set(store.selectedProject!.chats.keys());
+                await send('Fix it');
+                expect(made(before)).toHaveLength(1);
+                expect(made(before)[0]?.workspace).toBeUndefined();
+            } finally {
+                newChatDefaults.setWorktree(previous);
+            }
+        }
+    );
+
+    it('degrades an automatic New worktree fallback when git is not installed', async () => {
+        const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getFolderGit').mockRejectedValue(
+            new TransportError('git not installed', 503, undefined, { reason: 'git_not_installed' })
+        );
+        const previous = newChatDefaults.worktree;
+        newChatDefaults.setWorktree('new');
+        try {
+            await start({ transport });
+            await draw(() => ui().openDraft([], null, { mode: 'new' }, null, null, { automaticWorkspace: true }));
+            await settle();
+
+            expect(ui().draftWorkspace).toBeNull();
+        } finally {
+            newChatDefaults.setWorktree(previous);
+        }
+    });
+
+    it('does not degrade an automatic New worktree fallback on a transient failed git read', async () => {
+        const transport = new FixtureTransport();
+        vi.spyOn(transport, 'getFolderGit').mockRejectedValue(new TransportError('git did not answer', 503));
+        const previous = newChatDefaults.worktree;
+        newChatDefaults.setWorktree('last');
+        try {
+            await start({ transport });
+            await draw(() => ui().openDraft([], null, { mode: 'new' }, null, null, { automaticWorkspace: true }));
+            await settle();
+
+            expect(ui().draftWorkspace).toEqual({ mode: 'new' });
+            const before = new Set(store.selectedProject!.chats.keys());
+            await send('Fix it');
+            expect(made(before)).toHaveLength(0);
+        } finally {
+            newChatDefaults.setWorktree(previous);
+        }
+    });
+
+    it('does not degrade an automatic New worktree fallback once a repository has confirmed it', async () => {
+        const transport = new FixtureTransport();
+        const read = vi.spyOn(transport, 'getFolderGit');
+        await start({ transport });
+        await draw(() => ui().openDraft([], null, { mode: 'new' }, null, null, { automaticWorkspace: true }));
+        await settle();
+
+        expect(ui().draftWorkspace).toEqual({ mode: 'new' });
+        expect(ui().draftWorkspaceAutomatic).toBe(false);
+
+        read.mockResolvedValue({ isRepository: false });
+        act(() => void window.dispatchEvent(new Event('focus')));
+        await settle();
+
+        expect(ui().draftWorkspace).toEqual({ mode: 'new' });
+        const before = new Set(store.selectedProject!.chats.keys());
+        await send('Fix it');
+        expect(made(before)).toHaveLength(0);
+    });
 });
 
 describe('the first message', () => {
@@ -1558,7 +1650,7 @@ describe('the folder of the page', () => {
         expect(ui().draftWorkspace).toEqual({ mode: 'new' });
     });
 
-    it('takes the chips along: the lists are read for the folder that is picked, and the choice goes back to Folder checkout', async () => {
+    it('takes the chips along: the lists are read for the folder that is picked, and the choice resets to New worktree without the old base', async () => {
         const transport = new FixtureTransport({ data: twoFolders() });
         const read = vi.spyOn(transport, 'getFolderGit');
 
@@ -1574,22 +1666,21 @@ describe('the folder of the page', () => {
         await settle();
 
         expect(read).toHaveBeenLastCalledWith(FIXTURE_PROJECT_ID, API.id);
-        expect(ui().draftWorkspace).toBeNull();
-        // The branch the pill says is the other folder's.
+        expect(ui().draftWorkspace).toEqual({ mode: 'new' });
         expect(folderChip()?.textContent).toBe('car-rental-api');
-        expect(chip()?.textContent).toBe('feature/payments');
+        expect(chip()?.textContent).toBe('Worktreefrom origin/main');
     });
 
     it('keeps folder selection available while the new folder is loading, without showing the old workspace', async () => {
         const transport = new FixtureTransport({ data: twoFolders() });
 
         await start({ transport });
-        await chooseMode('New worktree');
+        await pickBase('dev');
         vi.spyOn(transport, 'getFolderGit').mockReturnValue(new Promise<FolderGit>(() => undefined));
         await draw(() => ui().setDraftFolder(API.id));
 
         expect(folderChip()?.textContent).toBe('car-rental-api');
-        expect(chip()?.textContent).toBe('feature/payments');
+        expect(chip()?.textContent).toBe('Worktree');
         await press(folderChip()!);
         expect(menuItem('car-rental')).toBeDefined();
         expect(menuItems().some(row => row.hasAttribute('data-new-worktree'))).toBe(false);
@@ -1606,7 +1697,7 @@ describe('the folder of the page', () => {
 
         if (failed) read.mockRejectedValue(new TransportError('git did not answer', 503));
         else read.mockResolvedValue({ isRepository: false });
-        await draw(() => ui().setDraftFolder(API.id));
+        await draw(() => ui().setDraftFolder(API.id, failed ? null : undefined));
         await settle();
         expect(folderChip()?.textContent).toBe('car-rental-api');
         expect(line()).toContain(label);

@@ -6,7 +6,6 @@ import { textOf } from '../src/engine/acp/children';
 import { UpdateMapper } from '../src/engine/acp/mapper';
 import { ToolLedger } from '../src/engine/acp/mapper-core';
 import { UpdateMapperV2 } from '../src/engine/acp/mapper-v2';
-import { V1Subagents } from '../src/engine/acp/v1-subagents';
 
 import type {
     BackgroundWork,
@@ -3635,36 +3634,7 @@ describe('native checklist interception and plan_update suppression', () => {
         ]);
     });
 
-    test('v1 subagent route keeps child checklist calls visible and v2 suppresses plan_update and handles TaskCreate/TaskUpdate', () => {
-        const root = new UpdateMapper({ toolNames: ['plan_update'], costBefore: 0 });
-        const subagents = new V1Subagents(root, { toolNames: ['plan_update'] });
-        subagents.update(
-            'root',
-            {
-                sessionUpdate: 'subagent_update',
-                sessionId: 'child',
-                _meta: { clowdyV1Subagent: { id: 'child', state: 'running' } },
-            } as unknown as SessionUpdate,
-            'root'
-        );
-        const childEvents = subagents.update(
-            'child',
-            {
-                sessionUpdate: 'tool_call',
-                toolCallId: 'child-todo',
-                title: 'TodoWrite',
-                status: 'completed',
-                rawInput: { todos: [{ content: 'Child step', status: 'in_progress' }] },
-            },
-            'root'
-        );
-        expect(childEvents.some(event => event.type === 'work_plan')).toBe(false);
-        expect(
-            childEvents.some(
-                event => event.type === 'tool' && event.toolCallId === 'child-todo' && event.state === 'done'
-            )
-        ).toBe(true);
-
+    test('v2 suppresses plan_update and handles TaskCreate/TaskUpdate', () => {
         const mapper2 = new UpdateMapperV2({ toolNames: ['plan_update'], costBefore: 0 });
         const v2Events = [
             ...mapper2.update({

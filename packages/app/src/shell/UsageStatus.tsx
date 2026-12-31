@@ -11,8 +11,8 @@ import { use, useEffect, useRef, useState } from 'react';
 
 import { useBoundPlaceTransport } from '../daemon/usePlaceTransport';
 import { connectedTransport, deviceChoices } from '../features/backends/useDevice';
-import { openDeviceSettings } from '../features/settings/openDeviceSettings';
 import { ProviderIcon } from '../features/settings/providers/ProviderIcon';
+import { ProviderSignInDialog } from '../features/settings/providers/ProviderSignInDialog';
 import {
     accountLine,
     hasUsageToShow,
@@ -275,13 +275,13 @@ function UsageBadge({ agent, now, inChat }: { agent: AgentInfo; now: number; inC
 interface ProviderUsageProps {
     agent: AgentInfo;
     now: number;
-    onOpenProviders: () => void;
+    onSignIn: () => void;
     isRefreshing: boolean;
     onRefresh: () => void;
 }
 
 /** One provider in the popover: who is signed in, with the button that reads again at the end of that line, and its windows, or why there is nothing to show. */
-function ProviderUsage({ agent, now, onOpenProviders, isRefreshing, onRefresh }: ProviderUsageProps) {
+function ProviderUsage({ agent, now, onSignIn, isRefreshing, onRefresh }: ProviderUsageProps) {
     const line = accountLine(agent);
     const isSignedIn = agent.signIn?.status === 'signed-in';
     const isSignedOut = agent.signIn?.status === 'signed-out';
@@ -315,8 +315,8 @@ function ProviderUsage({ agent, now, onOpenProviders, isRefreshing, onRefresh }:
                     <Text variant="sm" color="secondary">
                         {m.desktop_settings_provider_usage_sign_in()}
                     </Text>
-                    <Button variant="bordered" size="xs" onPress={onOpenProviders}>
-                        {m.desktop_settings_usage_open_providers()}
+                    <Button variant="bordered" size="xs" onPress={onSignIn}>
+                        {m.desktop_settings_account_sign_in()}
                     </Button>
                 </div>
             )}
@@ -332,15 +332,14 @@ interface UsagePopoverProps {
     now: number;
     isRefreshing: boolean;
     onRefresh: () => void;
-    transport: Transport;
+    onSignIn: () => void;
 }
 
 /**
  * The popover of a badge: the provider it belongs to, with a bar per window, under the badge. It has no title: the account line says whose it is. Every badge has one of its own (React Aria gives each
  * trigger its own state, so only the badge that opened it is expanded), but only the open one is drawn. The refresh button reads every provider again.
  */
-function UsagePopover({ agent, now, isRefreshing, onRefresh, transport }: UsagePopoverProps) {
-    const root = useRootStore();
+function UsagePopover({ agent, now, isRefreshing, onRefresh, onSignIn }: UsagePopoverProps) {
     const overlay = use(OverlayTriggerStateContext);
 
     return (
@@ -352,9 +351,9 @@ function UsagePopover({ agent, now, isRefreshing, onRefresh, transport }: UsageP
                         now={now}
                         isRefreshing={isRefreshing}
                         onRefresh={onRefresh}
-                        onOpenProviders={() => {
+                        onSignIn={() => {
                             overlay?.close();
-                            openDeviceSettings(root, 'providers', transport);
+                            onSignIn();
                         }}
                     />
                 </div>
@@ -368,6 +367,7 @@ function UsageBadges({ providers, transport }: { providers: readonly AgentInfo[]
     const root = useRootStore();
     const now = useNow();
     const { isRefreshing, refresh } = useUsageRefresh(root, transport);
+    const [signIn, setSignIn] = useState<{ agentId: string; transport: Transport }>();
 
     return (
         <div
@@ -385,11 +385,18 @@ function UsageBadges({ providers, transport }: { providers: readonly AgentInfo[]
                             now={now}
                             isRefreshing={isRefreshing}
                             onRefresh={() => void refresh()}
-                            transport={transport}
+                            onSignIn={() => setSignIn({ agentId: agent.id, transport })}
                         />
                     </PopoverTrigger>
                 )}
             </For>
+            {signIn && (
+                <ProviderSignInDialog
+                    agentId={signIn.agentId}
+                    transport={signIn.transport}
+                    onClose={() => setSignIn(undefined)}
+                />
+            )}
         </div>
     );
 }
@@ -432,17 +439,27 @@ function ChatUsageBadge({ agent, transport }: { agent: AgentInfo; transport: Tra
     const root = useRootStore();
     const now = useNow();
     const { isRefreshing, refresh } = useUsageRefresh(root, transport);
+    const [signIn, setSignIn] = useState<{ agentId: string; transport: Transport }>();
 
     return (
-        <PopoverTrigger>
-            <UsageBadge agent={agent} now={now} inChat />
-            <UsagePopover
-                agent={agent}
-                now={now}
-                isRefreshing={isRefreshing}
-                onRefresh={() => void refresh()}
-                transport={transport}
-            />
-        </PopoverTrigger>
+        <>
+            <PopoverTrigger>
+                <UsageBadge agent={agent} now={now} inChat />
+                <UsagePopover
+                    agent={agent}
+                    now={now}
+                    isRefreshing={isRefreshing}
+                    onRefresh={() => void refresh()}
+                    onSignIn={() => setSignIn({ agentId: agent.id, transport })}
+                />
+            </PopoverTrigger>
+            {signIn && (
+                <ProviderSignInDialog
+                    agentId={signIn.agentId}
+                    transport={signIn.transport}
+                    onClose={() => setSignIn(undefined)}
+                />
+            )}
+        </>
     );
 }

@@ -3,7 +3,7 @@ import { makeAutoObservable } from 'mobx';
 import { followPreferences } from '../../stores/followedPreferences';
 import { browserStorage, type KeyValueStorage, readStored, writeStored } from '../../stores/storage';
 
-import type { AutopilotLevel, ChatMode } from '@clowdy/protocol';
+import type { AutopilotLevel, ChatMode, ChatWorkspaceChoice } from '@clowdy/protocol';
 
 const ENGINE_KEY = 'clowdy:new-chat-engine';
 const MODE_KEY = 'clowdy:new-chat-mode';
@@ -76,6 +76,13 @@ export class NewChatDefaults {
 
 export const newChatDefaults = new NewChatDefaults(browserStorage());
 followPreferences([ENGINE_KEY, MODE_KEY, LEVEL_KEY, WORKTREE_KEY], () => newChatDefaults.reload());
+
+/** Default workspace for a new chat when no prior worktree applies: a new worktree unless Folder checkout is configured. */
+export function fallbackNewChatWorkspace(
+    preference: NewChatWorktree = newChatDefaults.worktree
+): ChatWorkspaceChoice | null {
+    return preference === 'main' ? null : { mode: 'new' };
+}
 
 /** The app-wide choice; omitted fields let the composer use the last choice on this computer. */
 export function startingChoice(app: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel }): {

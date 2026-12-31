@@ -266,8 +266,8 @@ const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 /**
- * The models the three agents list, in the spelling of each: Claude's `default` row stands for Opus and its aliases are `featured`, a Cursor id
- * is a family (in Cursor's own order, Auto first), Codex has `ultra` and more models than a picker shows at once.
+ * The models the three agents list, in the spelling of each: Claude's `default` row stands for Opus and its aliases are `featured`, a Grok Build id
+ * is a family (in its own order, Auto first), Codex has `ultra` and more models than a picker shows at once.
  */
 function fixtureAgentModels(now: number): Record<string, AgentModels> {
     return {
@@ -393,15 +393,15 @@ function fixtureAgentModels(now: number): Record<string, AgentModels> {
                 },
             ],
         },
-        cursor: {
+        grok: {
             state: 'ok',
             fetchedAt: now,
-            // Cursor's own order, and its models as families: Auto first, each family with the levels of its own option.
+            // The agent's own order, and its models as families: Auto first, each family with the levels of its own option, the models a person added among them.
             models: [
                 {
                     id: 'default',
                     name: 'Auto',
-                    description: 'Cursor picks the model for each request',
+                    description: 'Grok Build picks the model for each request',
                     isDefault: true,
                 },
                 {
@@ -416,7 +416,7 @@ function fixtureAgentModels(now: number): Record<string, AgentModels> {
                     efforts: ['low', 'medium', 'high', 'xhigh'],
                     defaultEffort: 'medium',
                 },
-                { id: 'composer-2.5', name: 'Composer 2.5' },
+                { id: 'grok-code-fast-1', name: 'Grok Code Fast 1' },
                 { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: CLAUDE_EFFORTS, defaultEffort: 'medium' },
                 { id: 'claude-opus-5', name: 'Claude Opus 5', efforts: CLAUDE_EFFORTS, defaultEffort: 'medium' },
                 {
@@ -684,20 +684,19 @@ function fixtureAgents(now: number): AgentInfo[] {
             }),
         },
         {
-            id: 'cursor',
-            gitTextPriority: 2,
+            id: 'grok',
+            gitTextPriority: 5,
             chatTitles: { selected: false },
-            imageGeneration: { edits: true, choice: DEFAULT_IMAGE_GENERATION },
-            name: 'Cursor',
+            name: 'Grok Build',
             custom: false,
             enabled: true,
             status: 'ready',
-            path: '/Users/dev/.local/bin/cursor-agent',
-            version: '2026.11.13-eacade1',
-            launch: 'cursor-agent --trust acp',
-            login: 'cursor-agent login',
+            path: '/Users/dev/.local/bin/grok',
+            version: '2.0.31',
+            launch: 'grok agent stdio',
+            login: 'grok login --device-auth',
             canSignIn: true,
-            signIn: { status: 'signed-in', account: { ...account, plan: 'Pro+' }, checkedAt: now },
+            signIn: { status: 'signed-in', account: { ...account, plan: 'SuperGrok' }, checkedAt: now },
             usage: {
                 state: 'ok',
                 fetchedAt: now,
@@ -2397,8 +2396,8 @@ export function withFixtureImages(data: FixtureData, now = Date.now()): FixtureD
                 input: {
                     prompt: 'Four monochrome icon concepts for a cloud workspace switcher on a warm stone background',
                     count: 4,
-                    provider: 'cursor',
-                    providerName: 'Cursor',
+                    provider: 'antigravity',
+                    providerName: 'Antigravity',
                 },
                 images: [image('2a'), image('2b'), image('2c'), image('2d')],
             },
@@ -2413,8 +2412,8 @@ export function withFixtureImages(data: FixtureData, now = Date.now()): FixtureD
                 input: {
                     prompt: 'Minimal line diagram showing multi-agent task handoffs across two worktrees',
                     count: 1,
-                    provider: 'cursor',
-                    providerName: 'Cursor',
+                    provider: 'antigravity',
+                    providerName: 'Antigravity',
                     fallbackFrom: 'Codex',
                 },
                 images: [image('3')],
@@ -2441,7 +2440,7 @@ export function withFixtureImages(data: FixtureData, now = Date.now()): FixtureD
             {
                 kind: 'assistant',
                 done: true,
-                text: 'Generated the workshop hero (saved to `assets/workshop.png`), four switcher icon variants, and the worktree diagram through the Cursor fallback.',
+                text: 'Generated the workshop hero (saved to `assets/workshop.png`), four switcher icon variants, and the worktree diagram through the Antigravity fallback.',
             },
         ],
         [

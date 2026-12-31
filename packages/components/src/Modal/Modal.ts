@@ -1580,7 +1580,12 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
      */
     initResizeObserver() {
         const onResize = () => {
-            if (this.hidden || this.isDrawer || this.interactions.isDragging || this.interactions.isResizing) {
+            if (
+                this.hidden ||
+                this.skipsWindowPositioning() ||
+                this.interactions.isDragging ||
+                this.interactions.isResizing
+            ) {
                 return;
             }
 

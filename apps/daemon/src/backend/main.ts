@@ -22,6 +22,7 @@ import { createBackendMailer } from './mail';
 import { readBackendTLS } from './network';
 import { migratePostgres } from './postgres/schema';
 import { readBackendPublicAuth } from './publicAuthConfig';
+import { createPushProviders, readBackendPush } from './push/config';
 import { startBackend } from './server';
 import { BackendStore } from './store';
 import { loadBackendWeb } from './web';
@@ -85,6 +86,7 @@ try {
     const web = loadBackendWeb(resolve(webDirectory || join(import.meta.dir, '..', 'web')));
     if (webDirectory && !web) throw new Error('CLOWDY_BACKEND_WEB_DIR has no index.html');
     const publicAuth = readBackendPublicAuth(process.env, { web: !!web });
+    const push = createPushProviders(readBackendPush(process.env));
     const publicCloud = publicAuth.registration || publicAuth.publicOrigin === DEFAULT_CLOUD_BACKEND_URL;
     const { requestLimits, ...storeLimits } = readBackendLimits(process.env, publicCloud);
     const limits = { attachmentQuota: readBackendAttachmentQuota(process.env, publicCloud), ...storeLimits };
@@ -170,6 +172,7 @@ try {
         githubIssuer: configuredGitHubIssuer(store),
         web,
         publicAuth: { config: publicAuth, ...(mailer && { mailer }) },
+        push,
     });
     const host = hostname === '0.0.0.0' || hostname === '::' ? allowedHosts[0] : hostname;
     const url = `${cert ? 'https' : 'http'}://${host.includes(':') ? `[${host}]` : host}:${server.port}`;

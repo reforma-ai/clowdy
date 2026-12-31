@@ -143,7 +143,7 @@ export function levelLabel(level: string): string {
 
 /**
  * The models to offer. Claude Code lists a "Default (recommended)" row that is the model another row names too (`opus`): the pair is shown
- * once, as the first row that names that model, still the default. A default row that names nothing else (Cursor's "Auto") stays.
+ * once, as the first row that names that model, still the default. A default row that names nothing else (an "Auto" that picks a model for each request) stays.
  */
 export function pickableModels(models: readonly AgentModel[]): AgentModel[] {
     const duplicates = new Map<AgentModel, AgentModel>();

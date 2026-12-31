@@ -46,6 +46,19 @@
 .detail[hidden] {
     display: none;
 }
+
+.detailSlot,
+.detailSlot > div {
+    display: contents;
+}
+
+.screen[data-inline-task] .detail {
+    position: relative;
+    width: min(32rem, 52%);
+    border-inline-start: 1px solid var(--color-surface-border);
+    border-radius: 0;
+    box-shadow: none;
+}
 /* No room for a part of the list beside the sheet: it takes the whole section. */
 @container tasks (max-width: 719px) {
     .detail {

@@ -372,7 +372,7 @@ describe('the settings of a device', () => {
         const here = vi.spyOn(mac, 'command');
         const there = vi.spyOn(server, 'command');
         await press(await control('input', 'Suggest next messages'));
-        await choose('Title provider', 'Cursor');
+        await choose('Title provider', 'Grok Build');
         const types = there.mock.calls.map(([command]) => command.type);
         expect(types).toContain('agents.setSharedSetting');
         expect(types).toContain('agents.setChatTitleProvider');

@@ -11,7 +11,7 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
     public let pluginMethods: [CAPPluginMethod] = [
         "httpRequest", "httpCancel", "httpStreamStart", "httpStreamCancel",
         "wsConnect", "wsSend", "wsClose", "wsCloseAll",
-        "secretGet", "secretSet", "secretDelete",
+        "secretGet", "secretSet", "secretDelete", "isPushConfigured",
     ].map { CAPPluginMethod(name: $0, returnType: CAPPluginReturnPromise) }
     private let lock = NSLock()
     private var requests: [String: NativeHTTP] = [:]
@@ -184,6 +184,9 @@ public class ClowdyNativePlugin: CAPPlugin, CAPBridgedPlugin, @unchecked Sendabl
             return
         }
         call.resolve()
+    }
+    @objc public func isPushConfigured(_ call: CAPPluginCall) {
+        call.resolve(["configured": true])
     }
 }
 

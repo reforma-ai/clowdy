@@ -1,0 +1,84 @@
+name: Prepare Stable release
+
+on:
+    workflow_dispatch:
+        inputs:
+            revision:
+                description: Full SHA of the tested main commit (defaults to the latest successful Desktop Nightly)
+                type: string
+
+permissions:
+    actions: read
+    contents: write
+    pull-requests: write
+
+concurrency:
+    group: prepare-stable-release
+    queue: max
+
+jobs:
+    prepare:
+        if: github.repository == 'reforma-ai/clowdy' && github.ref == 'refs/heads/main'
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - run: bun install --frozen-lockfile
+            - name: Select and plan the release
+              id: plan
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  RELEASE_SOURCE: ${{ inputs.revision }}
+                  ANDROID_ENABLED: ${{ vars.CLOWDY_ANDROID_RELEASE == 'true' }}
+                  IOS_ENABLED: ${{ vars.CLOWDY_TESTFLIGHT_RELEASE == 'true' }}
+              run: |
+                  set -euo pipefail
+                  if [[ -z "$RELEASE_SOURCE" ]]; then
+                      RELEASE_SOURCE="$(gh run list --workflow release-dev.yml --branch main --status success --limit 30 \
+                          --json workflowName,headSha --jq '[.[] | select(.workflowName == "Release Nightly desktop and Linux")][0].headSha // ""')"
+                  fi
+                  if [[ ! "$RELEASE_SOURCE" =~ ^[a-f0-9]{40}$ ]]; then
+                      echo "::error::Run Desktop Nightly first or enter the full SHA of a tested main commit"
+                      exit 1
+                  fi
+                  export RELEASE_SOURCE RELEASE_PR_BODY="$RUNNER_TEMP/stable-release.md"
+                  echo "source=$RELEASE_SOURCE" >> "$GITHUB_OUTPUT"
+                  bun apps/desktop/scripts/stable-release.ts prepare
+            - name: Open the release pull request
+              if: steps.plan.outputs.changes == 'true'
+              env:
+                  GH_TOKEN: ${{ secrets.CLOWDY_RELEASE_PR_TOKEN || github.token }}
+                  SOURCE: ${{ steps.plan.outputs.source }}
+                  REQUEST: ${{ steps.plan.outputs.request }}
+              run: |
+                  set -euo pipefail
+                  branch="stable-release/$SOURCE"
+                  url="$(gh pr list --state open --base main --head "$branch" --json url --jq '.[0].url // ""')"
+                  if [[ -z "$url" ]]; then
+                      gh auth setup-git
+                      git config user.name 'github-actions[bot]'
+                      git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+                      git add -- "$REQUEST" apps/desktop/package.json bun.lock
+                      if git ls-remote --exit-code origin "refs/heads/$branch" > /dev/null; then
+                          git fetch origin "refs/heads/$branch"
+                          prepared="$(git write-tree)"
+                          if [[ "$(git rev-parse FETCH_HEAD^{tree})" != "$prepared" || "$(git show -s --format=%P FETCH_HEAD)" != "$SOURCE" ]]; then
+                              echo "::error::The existing release branch differs from this plan. Review the branch before preparing again."
+                              exit 1
+                          fi
+                      else
+                          status=$?
+                          if [[ "$status" != 2 ]]; then
+                              exit "$status"
+                          fi
+                          git commit -m "chore(release): prepare stable from ${SOURCE:0:12}"
+                          git push origin "HEAD:refs/heads/$branch"
+                      fi
+                      url="$(gh pr create --base main --head "$branch" --title "Release Stable from ${SOURCE:0:12}" --body-file "$RUNNER_TEMP/stable-release.md")"
+                  fi
+                  printf '\n[Review and merge the Stable release](%s)\n' "$url" >> "$GITHUB_STEP_SUMMARY"

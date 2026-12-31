@@ -94,7 +94,6 @@ describe('shared agent settings', () => {
         expect(reg.supportsNativeSubagents('fake')).toBe(true);
         expect(reg.supportsNativeSubagents('claude')).toBe(true);
         expect(reg.supportsNativeSubagents('codex')).toBe(true);
-        expect(reg.supportsNativeSubagents('cursor')).toBe(true);
         expect(reg.supportsNativeSubagents('antigravity')).toBe(false);
         expect(reg.supportsNativeSubagents('opencode')).toBe(false);
         expect(reg.supportsNativeSubagents('custom-missing')).toBe(false);
@@ -102,14 +101,12 @@ describe('shared agent settings', () => {
         expect(reg.nativeSubagentsEnabled('fake')).toBe(true);
         expect(reg.nativeSubagentsEnabled('claude')).toBe(true);
         expect(reg.nativeSubagentsEnabled('codex')).toBe(true);
-        expect(reg.nativeSubagentsEnabled('cursor')).toBe(true);
         expect(reg.nativeSubagentsEnabled('antigravity')).toBe(false);
 
         reg.setSharedSetting('subagents', false);
         expect(reg.nativeSubagentsEnabled('fake')).toBe(false);
         expect(reg.nativeSubagentsEnabled('claude')).toBe(false);
         expect(reg.nativeSubagentsEnabled('codex')).toBe(false);
-        expect(reg.nativeSubagentsEnabled('cursor')).toBe(false);
         expect(reg.nativeSubagentsEnabled('antigravity')).toBe(false);
     });
     test('persists a registered Git text provider and rejects unsupported agents without changing the choice', () => {
@@ -128,7 +125,6 @@ describe('shared agent settings', () => {
         expect(reloaded.gitTextProviders()).toEqual([
             'codex',
             'claude',
-            'cursor',
             'opencode',
             'pi',
             'grok',
@@ -140,20 +136,20 @@ describe('shared agent settings', () => {
         expect(reloaded.setting('other', 'commitMessage')).toBe(true);
         expect(reloaded.setting('codex', 'commitMessage')).toBe(false);
     });
-    test('persists a Cursor choice and Off without retaining earlier choices', () => {
+    test('persists a Copilot choice and Off without retaining earlier choices', () => {
         const dataDir = join(root, 'provider-data');
         const reg = new AgentRegistry({ discovery: discovery(), dataDir });
         reg.setCommitMessageProvider('claude');
-        reg.setCommitMessageProvider('cursor');
+        reg.setCommitMessageProvider('copilot');
         const reloaded = new AgentRegistry({ discovery: discovery(), dataDir });
-        expect(['codex', 'claude', 'cursor'].map(id => reloaded.setting(id, 'commitMessage'))).toEqual([
+        expect(['codex', 'claude', 'copilot'].map(id => reloaded.setting(id, 'commitMessage'))).toEqual([
             false,
             false,
             true,
         ]);
         reloaded.setCommitMessageProvider(null);
         const off = new AgentRegistry({ discovery: discovery(), dataDir });
-        expect(['codex', 'claude', 'cursor'].map(id => off.setting(id, 'commitMessage'))).toEqual([
+        expect(['codex', 'claude', 'copilot'].map(id => off.setting(id, 'commitMessage'))).toEqual([
             false,
             false,
             false,
@@ -333,47 +329,21 @@ describe('Discovery', () => {
         expect(dirs).toContain('D:\\UserData\\Microsoft\\WinGet\\Links');
     });
 
-    test('reads the Windows Cursor version from its bundled native executable', async () => {
-        if (process.platform === 'win32') return;
-        const local = join(root, 'local');
-        const launcher = join(local, 'cursor-agent', 'cursor-agent.ps1');
-        const release = join(local, 'cursor-agent', 'versions', '2026.12.15-99da7c2');
-        mkdirSync(release, { recursive: true });
-        writeFileSync(launcher, 'not executed');
-        writeFileSync(join(release, 'index.js'), '');
-        writeFileSync(join(release, 'node.exe'), '#!/bin/sh\n[ "$2" = "--version" ] && echo 2026.12.15-99da7c2\n', {
-            mode: 0o755,
-        });
-        const discovery = new Discovery({
-            platform: 'win32',
-            env: { LOCALAPPDATA: local },
-            installDirs: [],
-        });
+    test('starts a PowerShell launcher through Windows PowerShell with its arguments intact', () => {
+        const env = { SystemRoot: 'C:\\Windows' };
 
-        expect(await discovery.version(launcher)).toBe('2026.12.15-99da7c2');
-    });
-
-    test('uses the published Windows Cursor release while an update is staged', () => {
-        const local = join(root, 'local');
-        const launcher = join(local, 'cursor-agent', 'cursor-agent.ps1');
-        const versions = join(local, 'cursor-agent', 'versions');
-        mkdirSync(join(versions, '2026.12.16-99da7c2.new'), { recursive: true });
-        const release = join(versions, '2026.12.15-99da7c2');
-        mkdirSync(release);
-        writeFileSync(join(release, 'node.exe'), '');
-        writeFileSync(join(release, 'index.js'), '');
-
-        const launch = windowsScriptCommand(launcher, ['acp'], 'win32', {
-            LOCALAPPDATA: local,
-            SystemRoot: 'C:\\Windows',
+        expect(windowsScriptCommand('D:\\tools\\agent.ps1', ['acp', 'two words'], 'win32', env)).toEqual({
+            command: 'C:\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe',
+            args: ['-NoProfile', '-File', 'D:\\tools\\agent.ps1', 'acp', 'two words'],
+            env,
         });
-        expect([launch.command, ...launch.args]).toEqual([join(release, 'node.exe'), join(release, 'index.js'), 'acp']);
+        expect(windowsScriptCommand('D:\\tools\\agent.exe', ['acp'], 'win32', env)).toMatchObject({ args: ['acp'] });
     });
 
     test('finds a program on the search path, and the first of several names', async () => {
-        const path = program('cursor-agent', 'x');
+        const path = program('my-agent', 'x');
 
-        expect(await discovery().find(['agent', 'cursor-agent'])).toEqual({ path, name: 'cursor-agent' });
+        expect(await discovery().find(['agent', 'my-agent'])).toEqual({ path, name: 'my-agent' });
         expect(await discovery().find(['nope'])).toBeUndefined();
     });
 
@@ -458,27 +428,22 @@ describe('AgentRegistry', () => {
     const byId = async (reg: AgentRegistry, id: string) => (await reg.list()).find(info => info.id === id);
 
     test('an installed native agent is ready with its version and launch line; one that is not is missing and says so', async () => {
-        const path = program('cursor-agent', 'cursor 2026.09.01');
+        const path = program('kimi', 'kimi 2.8.1');
         const reg = registry();
 
-        expect(await byId(reg, 'cursor')).toEqual({
-            id: 'cursor',
-            name: 'Cursor',
-            gitTextPriority: 2,
-            chatTitles: { selected: false },
-            imageGeneration: { edits: true, choice: { mode: 'automatic', fallback: null } },
+        expect(await byId(reg, 'kimi')).toEqual({
+            id: 'kimi',
+            name: 'Kimi Code',
             custom: false,
             enabled: true,
             status: 'ready',
             path,
-            version: '2026.09.01',
-            launch: 'cursor-agent --trust acp',
-            login: 'cursor-agent login',
-            settings: [
-                expect.objectContaining({ id: 'commitMessage', value: false }),
-                expect.objectContaining({ id: 'promptSuggestions', value: true }),
-            ],
-            permissions: GENERIC_PERMISSIONS,
+            version: '2.8.1',
+            launch: 'kimi acp',
+            login: 'kimi login',
+            settings: [expect.objectContaining({ id: 'promptSuggestions', value: true })],
+            permissions: expect.objectContaining({ global: 'full', effective: 'full' }),
+            updateGuide: expect.any(String),
         });
         expect(await byId(reg, 'opencode')).toMatchObject({
             status: 'missing',
@@ -524,7 +489,7 @@ describe('AgentRegistry', () => {
             agent: { id: 'plain', command: path, args: ['--acp'], protocol: 'v1' },
         });
         expect(reg.has('plain')).toBe(true);
-        expect(reg.has('cursor')).toBe(false);
+        expect(reg.has('kimi')).toBe(false);
         expect(() => reg.add({ id: 'plain', name: 'Again', command: 'x', args: [] })).toThrow(AgentRegistryError);
     });
 
@@ -621,7 +586,7 @@ describe('AgentRegistry', () => {
         reg.add({ id: 'mine', name: 'Mine', command: 'my-agent', args: [], elicitation: true });
         expect(await registry(dataDir).resolve('mine')).toMatchObject({ ok: true, agent: { elicitation: true } });
         expect(registry(dataDir).questionElicitation('mine')).toBe(true);
-        expect(registry(dataDir).questionElicitation('cursor')).toBe(false);
+        expect(registry(dataDir).questionElicitation('kimi')).toBe(false);
         expect(registry(dataDir).questionElicitation('codex')).toBe(false);
         expect(registry(dataDir).questionElicitation('claude')).toBe(true);
         expect(registry(dataDir).questionElicitation('unknown')).toBeUndefined();
@@ -647,36 +612,8 @@ describe('AgentRegistry', () => {
         expect((await resolve('claude')).elicitation).toBe(true);
     });
 
-    test("on macOS a run of Cursor keeps its state in a folder of Clowdy's own (owner only), and Cursor learns that the client can show a model's effort", async () => {
-        const cursor = program('cursor-agent', 'cursor 2026.09.01');
-        const dataDir = join(root, 'data');
-        const resolved = await registry(dataDir, 'darwin').resolve('cursor');
-        const folder = join(dataDir, 'agents', 'cursor');
-
-        expect(resolved).toMatchObject({
-            ok: true,
-            agent: {
-                command: cursor,
-                args: ['--trust', 'acp'],
-                env: { CURSOR_CONFIG_DIR: folder },
-                clientMeta: { parameterizedModelPicker: true, subagents: {} },
-            },
-        });
-        // The folder exists before the agent starts; it holds the session history, so only its owner reads it.
-        expect(statSync(folder).isDirectory()).toBe(true);
-        expect(statSync(folder).mode & 0o777).toBe(0o700);
-        // The other agents are never moved, and have nothing to say to `initialize`.
-        program('opencode', 'opencode 1.0.0');
-
-        const opencode = (await registry(dataDir, 'darwin').resolve('opencode')) as {
-            agent: { env: Record<string, string>; clientMeta?: unknown };
-        };
-
-        expect(opencode.agent.env).not.toHaveProperty('CURSOR_CONFIG_DIR');
-        expect(opencode.agent).not.toHaveProperty('clientMeta');
-
-        // An agent the person added is a command with arguments and variables, nothing more.
-        const reg = registry(dataDir, 'darwin');
+    test('an agent the person added is a command with arguments and variables, nothing more', async () => {
+        const reg = registry();
 
         reg.add({ id: 'mine', name: 'Mine', command: program('mine', 'x'), args: [], env: { A: '1' } });
 
@@ -684,57 +621,6 @@ describe('AgentRegistry', () => {
 
         expect(mine.agent.env).toEqual({ A: '1' });
         expect(mine.agent).not.toHaveProperty('clientMeta');
-    });
-
-    test("the person's own folder for Cursor wins, and no folder of Clowdy's is made then", async () => {
-        program('cursor-agent', 'cursor 2026.09.01');
-
-        const dataDir = join(root, 'data');
-        const own = registry(dataDir, 'darwin');
-
-        own.update('cursor', { env: { CURSOR_CONFIG_DIR: '/mine' } });
-        expect(await own.resolve('cursor')).toMatchObject({ ok: true, agent: { env: { CURSOR_CONFIG_DIR: '/mine' } } });
-        expect(existsSync(join(dataDir, 'agents'))).toBe(false);
-    });
-
-    test('Cursor is moved only where that is verified, and only with a data folder of its own', async () => {
-        program('cursor-agent', 'cursor 2026.09.01');
-
-        const dataDir = join(root, 'data');
-        const envOf = async (reg: AgentRegistry) =>
-            ((await reg.resolve('cursor')) as { agent: { env: Record<string, string> } }).agent.env;
-
-        // Windows and Linux are not verified: the login may not survive, so a run keeps the person's own folder there.
-        expect(await envOf(registry(dataDir, 'win32'))).not.toHaveProperty('CURSOR_CONFIG_DIR');
-        expect(await envOf(registry(dataDir, 'linux'))).not.toHaveProperty('CURSOR_CONFIG_DIR');
-        expect(existsSync(join(dataDir, 'agents'))).toBe(false);
-        // A bare registry (no data folder) has nowhere to put it.
-        expect(await envOf(registry(undefined, 'darwin'))).not.toHaveProperty('CURSOR_CONFIG_DIR');
-        // The client capability is for every platform.
-        expect(await registry(dataDir, 'win32').resolve('cursor')).toMatchObject({
-            ok: true,
-            agent: { clientMeta: { parameterizedModelPicker: true } },
-        });
-    });
-
-    test("only a run makes Cursor's folder: a listing, a read (the account, the models) and the sign-in touch no disk and do not name it", async () => {
-        program('cursor-agent', 'cursor 2026.09.01');
-
-        const dataDir = join(root, 'data');
-        const reg = registry(dataDir, 'darwin');
-
-        expect(await byId(reg, 'cursor')).toMatchObject({ status: 'ready' });
-
-        const target = await reg.probeTarget('cursor', { HOME: '/h', CURSOR_CONFIG_DIR: '/theirs' });
-
-        // A read is the person\'s own Cursor (nothing in it chooses a model), and the sign-in has to land where their own program and the account read look.
-        expect(target?.env).toMatchObject({ CURSOR_CONFIG_DIR: '/theirs' });
-        expect(existsSync(join(dataDir, 'agents'))).toBe(false);
-        expect((await reg.probeTarget('cursor', { HOME: '/h' }))?.env).not.toHaveProperty('CURSOR_CONFIG_DIR');
-
-        // An override of the agent in agents.json reaches a read the same way, and the account read looks there first.
-        reg.update('cursor', { env: { CURSOR_CONFIG_DIR: '/mine' } });
-        expect((await reg.probeTarget('cursor', { HOME: '/h' }))?.env).toMatchObject({ CURSOR_CONFIG_DIR: '/mine' });
     });
 
     test('no provider key of the environment the daemon started with is taken away, and what the person saved for the agent comes after it', async () => {
@@ -766,26 +652,6 @@ describe('AgentRegistry', () => {
             ANTHROPIC_API_KEY: 'sk-plan',
             ANTHROPIC_BASE_URL: 'https://api.z.ai/api/anthropic',
         });
-    });
-
-    test('a folder that cannot be made fails the run with a message instead of throwing, and breaks neither the listing nor a read', async () => {
-        const cursor = program('cursor-agent', 'cursor 2026.09.01');
-        const dataDir = join(root, 'data');
-
-        mkdirSync(dataDir);
-        // `agents` is a file, so nothing can be made under it.
-        writeFileSync(join(dataDir, 'agents'), 'not a folder');
-
-        const reg = registry(dataDir, 'darwin');
-        const resolved = await reg.resolve('cursor');
-
-        expect(resolved).toEqual({
-            ok: false,
-            message: expect.stringContaining(`could not make ${join(dataDir, 'agents', 'cursor')}`),
-        });
-        // Starting on the person\'s own folder instead would change their default model, which is what the folder is for.
-        expect(await byId(reg, 'cursor')).toMatchObject({ status: 'ready', path: cursor });
-        expect((await reg.probeTarget('cursor'))?.program).toBe(cursor);
     });
 
     test("Claude Code starts through its official adapter on the user's own claude, with the cautions of its profile", async () => {
@@ -1065,7 +931,7 @@ describe('AgentRegistry', () => {
             expect(await started('claude')).not.toHaveProperty('contextLimit');
             expect((await started('claude')).env).not.toHaveProperty('CLAUDE_CODE_AUTO_COMPACT_WINDOW');
             expect(() => reg.update('claude', { contextLimit: 123 })).toThrow('no context limit');
-            expect(() => reg.update('cursor', { contextLimit: 450_000 })).toThrow('no context limit');
+            expect(() => reg.update('kimi', { contextLimit: 450_000 })).toThrow('no context limit');
         });
 
         test('the old 1M switch turned off becomes a 200K limit once, and Auto then stays', async () => {
@@ -1202,7 +1068,7 @@ describe('AgentRegistry', () => {
                     expect(info.settings?.map(setting => setting.id)).not.toContain('chatTitle');
                 }
 
-                for (const id of ['claude', 'codex', 'cursor', 'opencode', 'hermes', 'nobody'])
+                for (const id of ['claude', 'codex', 'opencode', 'hermes', 'nobody'])
                     expect(reg.setting(id, 'chatTitle')).toBeUndefined();
 
                 // The other values of the same agent are kept, and the old key cannot be set again.
@@ -1225,10 +1091,9 @@ describe('AgentRegistry', () => {
             expect(reg.chatTitleProviders()).toEqual([
                 'claude',
                 'codex',
-                'cursor',
+                'grok',
                 'opencode',
                 'copilot',
-                'grok',
                 'hermes',
                 'pi',
             ]);
@@ -1239,7 +1104,6 @@ describe('AgentRegistry', () => {
             ).toEqual({
                 claude: { selected: false },
                 codex: { selected: false },
-                cursor: { selected: false },
                 opencode: { selected: false, ownModel: true },
                 copilot: { selected: false },
                 grok: { selected: false },
@@ -1247,19 +1111,19 @@ describe('AgentRegistry', () => {
                 pi: { selected: false, ownModel: true },
             });
 
-            reg.setChatTitleProvider('cursor');
-            expect(await choice()).toEqual(['cursor']);
+            reg.setChatTitleProvider('copilot');
+            expect(await choice()).toEqual(['copilot']);
             // Nobody else can be chosen, and a refused choice changes nothing.
             expect(() => reg.setChatTitleProvider('antigravity')).toThrow(AgentRegistryError);
             expect(() => reg.setChatTitleProvider('nobody')).toThrow(AgentRegistryError);
-            expect(reg.chatTitleProvider()).toBe('cursor');
+            expect(reg.chatTitleProvider()).toBe('copilot');
 
             const restarted = registry(dataDir);
 
-            expect(restarted.chatTitleProvider()).toBe('cursor');
-            expect(await choice(restarted)).toEqual(['cursor']);
+            expect(restarted.chatTitleProvider()).toBe('copilot');
+            expect(await choice(restarted)).toEqual(['copilot']);
             // It is not a switch of any card, and the commit message provider is a choice of its own.
-            expect(restarted.setting('cursor', 'commitMessage')).toBe(false);
+            expect(restarted.setting('copilot', 'commitMessage')).toBe(false);
 
             restarted.setChatTitleProvider('claude');
             expect(await choice(restarted)).toEqual(['claude']);
@@ -1271,10 +1135,10 @@ describe('AgentRegistry', () => {
             const dataDir = join(root, 'image-generation');
             const reg = registry(dataDir);
 
-            expect(reg.imageProviders().map(provider => provider.spec.id)).toEqual(['codex', 'antigravity', 'cursor']);
+            expect(reg.imageProviders().map(provider => provider.spec.id)).toEqual(['codex', 'antigravity']);
             expect(reg.imageGeneration()).toEqual({ mode: 'automatic', fallback: null });
 
-            const choice = { mode: 'provider', provider: 'cursor', fallback: 'codex' } as const;
+            const choice = { mode: 'provider', provider: 'antigravity', fallback: 'codex' } as const;
             reg.setImageGeneration(choice);
             const shown = (await registry(dataDir).list()).flatMap(info =>
                 info.imageGeneration ? [[info.id, info.imageGeneration]] : []
@@ -1282,10 +1146,9 @@ describe('AgentRegistry', () => {
             expect(Object.fromEntries(shown)).toEqual({
                 codex: { edits: true, choice },
                 antigravity: { edits: true, choice },
-                cursor: { edits: true, choice },
             });
 
-            expect(() => reg.setImageGeneration({ ...choice, fallback: 'cursor' })).toThrow('another agent');
+            expect(() => reg.setImageGeneration({ ...choice, fallback: 'antigravity' })).toThrow('another agent');
             expect(() => reg.setImageGeneration({ mode: 'automatic', fallback: 'claude' })).toThrow(AgentRegistryError);
             expect(reg.imageGeneration()).toEqual(choice);
 
@@ -1335,7 +1198,7 @@ describe('AgentRegistry', () => {
 
             expect(reg.setting('codex', 'commitMessage')).toBe(false);
             expect(reg.setting('claude', 'commitMessage')).toBe(false);
-            expect(reg.setting('cursor', 'commitMessage')).toBe(false);
+            expect(reg.setting('copilot', 'commitMessage')).toBe(false);
             expect(reg.setting('nobody', 'commitMessage')).toBeUndefined();
             expect((await byId(reg, 'claude'))?.settings?.find(setting => setting.id === 'commitMessage')).toEqual({
                 id: 'commitMessage',
@@ -1380,7 +1243,7 @@ describe('AgentRegistry', () => {
             });
 
             expect(() => reg.update('claude', { settings: { nothing: true } })).toThrow('no setting called');
-            expect(() => reg.update('cursor', { settings: { memory: true } })).toThrow('no setting called');
+            expect(() => reg.update('copilot', { settings: { memory: true } })).toThrow('no setting called');
             expect(await settingsOf(registry(dir))).toMatchObject({ memory: true, chrome: false });
             const restarted = await start(registry(dir));
             expect(restarted.env).toMatchObject({ ENABLE_CLAUDEAI_MCP_SERVERS: 'true' });
@@ -1390,7 +1253,7 @@ describe('AgentRegistry', () => {
             expect((await byId(registry(dir), 'claude'))?.overrides).toEqual({
                 env: { ENABLE_CLAUDEAI_MCP_SERVERS: 'true' },
             });
-            expect((await byId(reg, 'cursor'))?.settings).toEqual([
+            expect((await byId(reg, 'copilot'))?.settings).toEqual([
                 expect.objectContaining({ id: 'commitMessage', value: false }),
                 expect.objectContaining({ id: 'promptSuggestions', value: true }),
             ]);
@@ -1431,7 +1294,6 @@ describe('AgentRegistry', () => {
             expect(claude?.value).toBeUndefined();
             expect(names((await byId(reg, 'codex'))?.permissions)).toEqual(['ask', 'accept-edits', 'auto', 'full']);
             expect((await byId(reg, 'codex'))?.permissions).toMatchObject({ global: 'full', effective: 'full' });
-            expect((await byId(reg, 'cursor'))?.permissions).toEqual(GENERIC_PERMISSIONS);
             expect((await byId(reg, 'mine'))?.permissions).toEqual(GENERIC_PERMISSIONS);
         });
 
@@ -1580,7 +1442,9 @@ describe('AgentRegistry', () => {
 
             const reg = registry();
 
-            expect(() => reg.update('cursor', { permission: 'auto' })).toThrow('Cursor has no preset called "auto"');
+            expect(() => reg.update('opencode', { permission: 'auto' })).toThrow(
+                'OpenCode has no preset called "auto"'
+            );
             expect(() => reg.update('nobody', { permission: 'ask' })).toThrow(AgentRegistryError);
 
             reg.update('claude', { permission: 'accept-edits' });
@@ -1607,24 +1471,24 @@ describe('AgentRegistry', () => {
 
             expect((await byId(registry(dir), 'claude'))?.permissions?.value).toBe('accept-edits');
 
-            program('cursor-agent', '2026.11.13');
+            program('opencode', '1.0.0');
 
             writeFileSync(
                 join(dir, 'agents.json'),
-                JSON.stringify({ overrides: { claude: { permission: 'sandbox' }, cursor: { permission: 'auto' } } })
+                JSON.stringify({ overrides: { claude: { permission: 'sandbox' }, opencode: { permission: 'auto' } } })
             );
 
             const reloaded = registry(dir);
 
             expect((await byId(reloaded, 'claude'))?.permissions?.value).toBeUndefined();
             // Written by hand, or left from a provider that offered more: shown as unchosen and not applied.
-            expect((await byId(reloaded, 'cursor'))?.permissions?.value).toBeUndefined();
+            expect((await byId(reloaded, 'opencode'))?.permissions?.value).toBeUndefined();
             expect((await start(reloaded, 'claude')).permission).toEqual({
                 preset: 'full',
                 mode: 'bypassPermissions',
                 answer: 'allow',
             });
-            expect((await start(reloaded, 'cursor')).permission).toEqual({ preset: 'full', answer: 'allow' });
+            expect((await start(reloaded, 'opencode')).permission).toEqual({ preset: 'full', answer: 'allow' });
         });
 
         test('a provider declares its own presets and what they do, and the registry, the engine and the protocol need no change for it', async () => {
@@ -1776,7 +1640,7 @@ describe('AgentRegistry', () => {
             note: expect.stringContaining('config.toml'),
         });
         expect((await byId(reg, 'claude'))?.roleContext).toEqual({ skillCatalog: true, mcpServers: true });
-        expect(await byId(reg, 'cursor')).not.toHaveProperty('roleContext');
+        expect(await byId(reg, 'kimi')).not.toHaveProperty('roleContext');
     });
 
     test("an agent's provider declares how long it keeps a cached prompt, and an agent whose provider does not say reports none", async () => {
@@ -1784,7 +1648,7 @@ describe('AgentRegistry', () => {
 
         expect(await byId(reg, 'claude')).toMatchObject({ promptCacheTtlMs: 60 * 60_000 });
         expect(await byId(reg, 'codex')).toMatchObject({ promptCacheTtlMs: 30 * 60_000 });
-        expect(await byId(reg, 'cursor')).not.toHaveProperty('promptCacheTtlMs');
+        expect(await byId(reg, 'kimi')).not.toHaveProperty('promptCacheTtlMs');
     });
 
     test("an adapter starts through the daemon's own Bun (`bun x --bun`) with the user's own program, and without optional dependencies", async () => {
@@ -1974,7 +1838,7 @@ describe('AgentRegistry', () => {
                     { id: 'badenv', command: 'x', env: { A: 1 } },
                 ],
                 overrides: {
-                    cursor: { enabled: 'no', path: 5, env: { A: 1 } },
+                    kimi: { enabled: 'no', path: 5, env: { A: 1 } },
                     opencode: { enabled: false, path: '/x/opencode', env: { K: 'v' } },
                     gemini: 7,
                 },
@@ -1993,7 +1857,7 @@ describe('AgentRegistry', () => {
             { id: 'badenv', name: 'badenv', command: 'x', args: [] },
         ]);
         expect(saved.overrides).toEqual({
-            cursor: {},
+            kimi: {},
             good: {},
             opencode: { enabled: false, path: '/x/opencode', env: { K: expect.stringMatching(/^enc:v1:/) } },
         });

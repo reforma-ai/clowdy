@@ -2,11 +2,11 @@ import { Button } from '@clowdy/components/Button';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Message } from '@clowdy/icons/14';
-import { LeftSidebar } from '@clowdy/icons/16';
+import { LeftSidebar, RightSidebar, Settings } from '@clowdy/icons/16';
 import { useBackLayer } from '@clowdy/lib/backLayers';
 import { useVisualViewportFrame } from '@clowdy/lib/visualViewport';
 import { observer } from 'mobx-react-lite';
-import { createContext, use, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { createContext, use, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { createPortal } from 'react-dom';
 
 import { SpaceSwitcher } from '../../features/agents/SpaceSwitcher';
@@ -14,7 +14,6 @@ import { ClientTrustNotice } from '../../features/backends/ClientTrustNotice';
 import { newChatDraftKey } from '../../features/chats/composerDrafts';
 import { composerEngine } from '../../features/chats/composerEngine';
 import { ActivePlaceProvider, PanelTabItems, SidePanelContent, useSidePanel } from '../../features/sidePanel';
-import { PanelIcon } from '../../features/sidePanel/PanelIcon';
 import { visiblePanelTabs } from '../../features/sidePanel/panelOrder';
 import { ScreenLayoutContext } from '../../shared';
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
@@ -34,6 +33,19 @@ import type { SidePanelTab } from '../../stores';
 
 /** How long a view takes to slide in or out, in milliseconds. The stylesheet has the same number. */
 const SLIDE = 240;
+const RAIL_MIN_WIDTH = 640;
+const INFO_BESIDE_CHAT_MIN_WIDTH = 720;
+
+function watchScreenOrientation(change: () => void) {
+    const orientation = window.screen.orientation;
+    orientation?.addEventListener('change', change);
+    return () => orientation?.removeEventListener('change', change);
+}
+
+/** The keyboard can make a portrait viewport wider than it is tall, without rotating the display. */
+function canUseLandscapeChat() {
+    return !window.screen.orientation?.type?.startsWith('portrait');
+}
 
 /** Where the left view takes the screen's column, and how it hears that there is one. */
 const ColumnSlotContext = createContext<{ slot: HTMLElement | null; onColumn: (present: boolean) => void }>({
@@ -76,15 +88,18 @@ function useLinger(active: boolean): boolean {
 }
 
 /**
- * The shell of a phone: the list of chats, the chat and the tools are three views side by side, one on show at a time. The window opens on the chat. The list slides in over its left
- * part and the tools take its whole place. Buttons and swipes open either side. The views draw the same screens the wide shell does.
+ * The shell of a phone: the list of chats, the chat and the tools share a track. Narrow screens switch views with buttons or swipes. In a wider window the right rail opens tools
+ * directly, and Info can sit beside the chat. The views draw the same screens the desktop shell does.
  */
-export const MobileShell = observer(function MobileShell() {
+export const MobileShell = observer(function MobileShell({ wideTouch = false }: { wideTouch?: boolean } = {}) {
     useAppLocale();
     const frame = useRef<HTMLDivElement>(null);
+    const safeContent = useRef<HTMLDivElement>(null);
+    const [safeWidth, setSafeWidth] = useState(0);
     useVisualViewportFrame(frame);
     const root = useRootStore();
     const { ui } = root;
+    const landscapeChat = useSyncExternalStore(watchScreenOrientation, canUseLandscapeChat, () => true);
     const { available, open, tab } = useSidePanel();
     const [slot, setSlot] = useState<HTMLElement | null>(null);
     const [hasColumn, setHasColumn] = useState(false);
@@ -98,6 +113,22 @@ export const MobileShell = observer(function MobileShell() {
     const drawsFallback = ready && !hasColumn;
     const view: MobileView = ready && ui.chatListOpen ? 'list' : ready && open ? 'tools' : 'chat';
     const tabs = visiblePanelTabs(ui);
+    const usableWidth = safeWidth || window.innerWidth;
+    const sideNavigation = wideTouch && usableWidth >= RAIL_MIN_WIDTH && ready && available;
+    const infoFitsBesideChat = sideNavigation && usableWidth >= INFO_BESIDE_CHAT_MIN_WIDTH;
+    const besideChat = infoFitsBesideChat && view === 'tools' && tab === 'info';
+
+    useLayoutEffect(() => {
+        const element = safeContent.current;
+        if (!element) return;
+
+        setSafeWidth(element.getBoundingClientRect().width);
+        const observer = new ResizeObserver(([entry]) => setSafeWidth(entry.contentRect.width));
+        observer.observe(element);
+        return () => observer.disconnect();
+    }, []);
+
+    useLayoutEffect(() => ui.setMobileInfoBesideChat(infoFitsBesideChat), [infoFitsBesideChat, ui]);
 
     useShellServices();
 
@@ -112,6 +143,8 @@ export const MobileShell = observer(function MobileShell() {
     // The tools are places of the history; the list is over whichever place is on show.
     useBackLayer(view === 'list', () => ui.setChatListOpen(false));
     const swipe = useViewSwipe(track, {
+        enabled: !sideNavigation,
+        viewport: safeContent,
         view,
         shade,
         toolTrack,
@@ -129,90 +162,126 @@ export const MobileShell = observer(function MobileShell() {
         ? tabs.filter(candidate => candidate === tab || candidate === swipe.tab || candidate === swipe.leavingTab)
         : [tab];
     const activeTabIndex = Math.max(0, tabs.indexOf(tab));
+    const navigationItems = (showLabels: boolean) => (
+        <>
+            <RailItem
+                label={m.desktop_conversation_chat()}
+                icon={Message}
+                size={14}
+                showLabel={showLabels}
+                current={view === 'chat'}
+                onPress={() => show('chat')}
+            />
+            <ActivePlaceProvider>
+                <PanelTabItems current={view === 'tools' ? tab : undefined} showLabels={showLabels} onPress={showTab} />
+            </ActivePlaceProvider>
+        </>
+    );
 
     return (
-        <div ref={frame} className={styles.shell} data-mobile-shell="">
-            <div
-                ref={track}
-                className={styles.track}
-                data-view={view}
-                data-dragging={swipe.view !== undefined || undefined}
-            >
-                <aside
-                    ref={list}
-                    className={styles.list}
-                    aria-label={m.desktop_settings_copy_chats()}
-                    inert={view !== 'list'}
+        <div
+            ref={frame}
+            className={styles.shell}
+            data-mobile-shell=""
+            data-landscape-display={landscapeChat || undefined}
+        >
+            <div ref={safeContent} className={styles.safeContent} data-side-navigation={sideNavigation || undefined}>
+                <div
+                    ref={track}
+                    className={styles.track}
+                    data-view={view}
+                    data-dragging={swipe.view !== undefined || undefined}
+                    data-info-beside-chat={besideChat || undefined}
                 >
-                    {drawsFallback && <SpaceSwitcher touch />}
-                    <div ref={setSlot} className={styles.slot} />
-                    {drawsFallback && (
-                        <div className={styles.fallbackActions}>
-                            <MobileListActions />
-                        </div>
-                    )}
-                </aside>
-
-                <main className={styles.chat} inert={view !== 'chat'}>
-                    {ready && <ClientTrustNotice />}
-                    <div className={styles.page} data-has-bar={ready || undefined}>
-                        {ready && <ChatBar hasTools={available} onShow={show} />}
-                        <ColumnSlotContext value={column}>
-                            <ScreenLayoutContext value={MobileScreenLayout}>
-                                <Outlet />
-                            </ScreenLayoutContext>
-                        </ColumnSlotContext>
-                    </div>
-                </main>
-                <button
-                    ref={shade}
-                    type="button"
-                    className={styles.scrim}
-                    aria-label={m.desktop_conversation_chat()}
-                    inert={view !== 'list'}
-                    onClick={() => show('chat')}
-                />
-
-                <section className={styles.tools} aria-label={m.desktop_conversation_tools()} inert={view !== 'tools'}>
-                    {drawsTools && (
-                        <>
-                            <div className={styles.tool}>
-                                <div
-                                    ref={toolTrack}
-                                    className={styles.toolTrack}
-                                    style={{ '--tab-index': activeTabIndex } as CSSProperties}
-                                    data-tool-track=""
-                                    data-dragging={swipe.tab !== undefined || undefined}
-                                    data-sliding={swipe.tabSliding || undefined}
-                                >
-                                    {mountedTabs.map(panelTab => (
-                                        <div
-                                            key={panelTab}
-                                            className={styles.toolPane}
-                                            style={{ left: `${Math.max(0, tabs.indexOf(panelTab)) * 100}%` }}
-                                            data-tool-pane={panelTab}
-                                            inert={panelTab !== tab}
-                                        >
-                                            <SidePanelContent tab={panelTab} />
-                                        </div>
-                                    ))}
-                                </div>
+                    <aside
+                        ref={list}
+                        className={styles.list}
+                        aria-label={m.desktop_settings_copy_chats()}
+                        inert={view !== 'list'}
+                    >
+                        {drawsFallback && <SpaceSwitcher touch />}
+                        <div ref={setSlot} className={styles.slot} />
+                        {drawsFallback && (
+                            <div className={styles.fallbackActions}>
+                                <MobileListActions />
                             </div>
-                            <nav className={styles.toolBar} aria-label={m.desktop_conversation_tools()}>
-                                <RailItem
-                                    label={m.desktop_conversation_chat()}
-                                    icon={Message}
-                                    size={14}
-                                    current={false}
-                                    onPress={() => show('chat')}
-                                />
-                                <ActivePlaceProvider>
-                                    <PanelTabItems current={tab} showLabels onPress={showTab} />
-                                </ActivePlaceProvider>
-                            </nav>
-                        </>
-                    )}
-                </section>
+                        )}
+                    </aside>
+
+                    <main className={styles.chat} inert={view !== 'chat' && !besideChat}>
+                        {ready && <ClientTrustNotice />}
+                        <div className={styles.page} data-has-bar={ready || undefined}>
+                            {ready && <ChatBar hasTools={available && !sideNavigation} onShow={show} />}
+                            <ColumnSlotContext value={column}>
+                                <ScreenLayoutContext value={MobileScreenLayout}>
+                                    <Outlet />
+                                </ScreenLayoutContext>
+                            </ColumnSlotContext>
+                        </div>
+                    </main>
+                    <button
+                        ref={shade}
+                        type="button"
+                        className={styles.scrim}
+                        aria-label={m.desktop_conversation_chat()}
+                        inert={view !== 'list'}
+                        onClick={() => show('chat')}
+                    />
+
+                    <section
+                        className={styles.tools}
+                        aria-label={m.desktop_conversation_tools()}
+                        inert={view !== 'tools'}
+                    >
+                        {drawsTools && (
+                            <>
+                                <div className={styles.tool}>
+                                    <div
+                                        ref={toolTrack}
+                                        className={styles.toolTrack}
+                                        style={{ '--tab-index': activeTabIndex } as CSSProperties}
+                                        data-tool-track=""
+                                        data-dragging={swipe.tab !== undefined || undefined}
+                                        data-sliding={swipe.tabSliding || undefined}
+                                    >
+                                        {mountedTabs.map(panelTab => (
+                                            <div
+                                                key={panelTab}
+                                                className={styles.toolPane}
+                                                style={{ left: `${Math.max(0, tabs.indexOf(panelTab)) * 100}%` }}
+                                                data-tool-pane={panelTab}
+                                                inert={panelTab !== tab}
+                                            >
+                                                <SidePanelContent tab={panelTab} />
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                                {!sideNavigation && (
+                                    <nav className={styles.toolBar} aria-label={m.desktop_conversation_tools()}>
+                                        {navigationItems(true)}
+                                    </nav>
+                                )}
+                            </>
+                        )}
+                    </section>
+                </div>
+                {sideNavigation && (
+                    <nav className={styles.toolRail} aria-label={m.desktop_conversation_tools()}>
+                        <div className={styles.toolRailItems}>{navigationItems(false)}</div>
+                        <RailItem
+                            className={styles.railSettings}
+                            label={m.desktop_settings_command_open_settings()}
+                            icon={Settings}
+                            size={16}
+                            showLabel={false}
+                            current={ui.settingsOpen}
+                            accent
+                            tooltipPlacement="left"
+                            onPress={() => ui.openSettings()}
+                        />
+                    </nav>
+                )}
             </div>
             <ShellOverlays />
         </div>
@@ -266,7 +335,7 @@ const ChatBar = observer(function ChatBar({
                         aria-label={m.desktop_conversation_tools()}
                         onPress={() => onShow('tools')}
                     >
-                        <PanelIcon state="small" />
+                        <RightSidebar />
                     </Button>
                 </div>
             )}

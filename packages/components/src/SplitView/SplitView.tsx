@@ -1,4 +1,5 @@
 import { cn } from '@clowdy/lib';
+import { useBackSteps } from '@clowdy/lib/backLayers';
 import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { observer } from 'mobx-react-lite';
 import { type KeyboardEvent, type ReactNode, useId, useLayoutEffect, useState } from 'react';
@@ -37,10 +38,12 @@ export interface SplitViewProps {
     /** The width the sidebar has landed on after a drag or a key press of the person's. */
     onSidebarWidthChange?: (width: number) => void;
 
-    /** On a phone, which has room for one column: the one that is shown. It is apart from `sidebarOpen`, so neither screen changes what the other remembers. */
+    /** Where there is room for one column: the one that is shown. It is apart from `sidebarOpen`, so neither layout changes what the other remembers. */
     front: SplitViewColumn;
-    /** Asks for the other column. Without it there is no toggle on a phone. */
+    /** Asks for the other column. Without it there is no toggle in the narrow layout. */
     onFrontChange?: (front: SplitViewColumn) => void;
+    /** The column Back returns to after the other column opened over it. */
+    backTo?: SplitViewColumn;
 
     className?: string;
     onKeyDown?: (event: KeyboardEvent) => void;
@@ -48,7 +51,7 @@ export interface SplitViewProps {
 
 /**
  * A main column with a sidebar at its right. Where both fit they are side by side on an edge to drag, the sidebar can be hidden, and hovering the toggle then shows a floating
- * preview of it. On a phone it shows one column at full width, `front`, and the toggle goes to the other. Both stay built there, so each keeps its scroll and what is typed in it.
+ * preview of it. A narrow container shows one column at full width, `front`, and the toggle goes to the other. Both stay built there, so each keeps its scroll and what is typed in it.
  */
 export const SplitView = observer(function SplitView({
     main,
@@ -64,6 +67,7 @@ export const SplitView = observer(function SplitView({
     onSidebarWidthChange,
     front,
     onFrontChange,
+    backTo,
     className,
     onKeyDown,
 }: SplitViewProps) {
@@ -71,7 +75,10 @@ export const SplitView = observer(function SplitView({
     const panel = usePanelRef();
     const id = useId();
     const [boxRef, width] = useBoxWidth();
-    const compact = compactScreen || (width > 0 && width < mainMinWidth + sidebarMinWidth);
+    const compact = width > 0 ? width < mainMinWidth + sidebarMinWidth : compactScreen;
+    useBackSteps(compact && backTo !== undefined && front !== backTo ? 1 : 0, () => {
+        if (backTo !== undefined) onFrontChange?.(backTo);
+    });
     // A group built in a box that has no width yet (a host that mounts the view in the same pass that sizes its column) lays itself out at that width, which squeezes the sidebar to
     // its narrowest and leaves it there once the box grows. So it is built when the box has a width, and stays built.
     const [sized, setSized] = useState(false);

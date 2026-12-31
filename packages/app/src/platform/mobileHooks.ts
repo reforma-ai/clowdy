@@ -9,6 +9,8 @@ export { writeClipboardText } from '@clowdy/lib/clipboard';
 export { openExternalUrl } from '@clowdy/lib/externalLink';
 export { triggerHaptic } from '@clowdy/lib/haptics';
 
+export { NotificationPreferences, notificationPreferences } from '../features/notifications/notificationPreferences';
+
 export interface MobileAppUpdate {
     version: string;
     install(): Promise<'installer' | 'permission'>;

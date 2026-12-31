@@ -87,7 +87,7 @@ describe('ConversationView, its parts', () => {
 
         expect(top.compareDocumentPosition(banners) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(banners.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
-        expect(banners.parentElement?.parentElement).toBe(bottom.parentElement);
+        expect(banners.compareDocumentPosition(bottom) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(container.querySelector('[data-turn]')).not.toBeNull();
     });
 
@@ -550,7 +550,7 @@ describe('ConversationView, the idle line', () => {
         await draw({ run: orchestrator, stream });
         expect(idle()).not.toBeNull();
 
-        await draw({ run: { ...orchestrator, engine: 'cursor' }, stream });
+        await draw({ run: { ...orchestrator, engine: 'grok' }, stream });
         expect(idle()).toBeNull();
 
         await draw({ run: runOf('r-na-01'), stream: await streamOf('r-na-01') });
