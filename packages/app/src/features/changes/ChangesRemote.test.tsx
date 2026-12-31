@@ -3051,9 +3051,14 @@ describe('Pull request actions in Sync', () => {
         const pr = container.querySelector('[role="row"][aria-label^="Open PR 128"]')!;
         expect(pr.textContent).toContain('Charge a weekend surcharge');
         expect(pr.textContent).toContain('PR #128');
+        const commits = pr.querySelector<HTMLElement>('[data-pr-commits]');
+        const status = pr.querySelector<HTMLElement>('span[data-state="open"]');
+        expect(commits?.textContent).toBe('2');
+        expect(commits?.getAttribute('aria-label')).toBe('2 commits');
+        expect(commits!.compareDocumentPosition(status!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(pr.closest('[role="grid"]')?.getAttribute('data-size')).toBe('sm');
         expect(pr.querySelector('svg[data-state="open"]')).not.toBeNull();
-        expect(pr.getAttribute('aria-label')).toContain('1 failed, 3 passed, 2 running');
+        expect(pr.getAttribute('aria-label')).toContain('2 commits, 1 failed, 3 passed, 2 running');
         expect(barsOf(pr)).toEqual(['passed', 'passed', 'passed', 'failed', 'running', 'running', 'skipped']);
         expect(pr.hasAttribute('aria-haspopup')).toBe(false);
         expect(await generatePR()).toBeUndefined();
@@ -3084,7 +3089,8 @@ describe('Pull request actions in Sync', () => {
         const pr = container.querySelector('[role="row"][aria-label^="Open PR 54"]')!;
 
         expect(pr.textContent).toContain('PR #54');
-        expect(pr.textContent).toContain('PR #54Draft');
+        expect(pr.textContent).toContain('PR #543Draft');
+        expect(pr.querySelector('[data-pr-commits]')?.textContent).toBe('3');
         expect(pr.querySelector('svg[data-state="draft"]')).not.toBeNull();
         expect(pr.getAttribute('aria-label')).toContain('Draft');
         expect(barsOf(pr)).toEqual(['running']);

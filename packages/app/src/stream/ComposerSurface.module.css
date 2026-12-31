@@ -28,7 +28,7 @@
     padding: var(--spacing-6);
     border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
-    --composer-border-coral: rgba(250, 136, 84, 0.16);
+    --composer-border-coral: color-mix(in oklch, var(--color-primary) 18%, transparent);
     --composer-border-blue: rgba(91, 141, 239, 0.28);
     --composer-border-pink: rgba(255, 161, 231, 0.26);
     --composer-border-stops:
@@ -42,7 +42,7 @@
 }
 
 :global(.dark) .surface {
-    --composer-border-coral: rgba(250, 136, 84, 0.15);
+    --composer-border-coral: color-mix(in oklch, var(--color-primary) 16%, transparent);
     --composer-border-blue: rgba(91, 141, 239, 0.2);
     --composer-border-pink: rgba(255, 161, 231, 0.18);
 }

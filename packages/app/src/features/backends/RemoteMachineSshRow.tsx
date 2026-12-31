@@ -10,7 +10,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Business, EditPen, LinkBroken, More, Plug, Refresh, Trash } from '@clowdy/icons/14';
+import { Business, EditPen, LinkBroken, More, Plug, Refresh, Sliders, Trash } from '@clowdy/icons/14';
 import { Download } from '@clowdy/icons/16';
 import { useEffect, useRef, useState } from 'react';
 
@@ -753,7 +753,7 @@ export function RemoteMachineSshRow({
                                 <MenuItem
                                     id="edit"
                                     text={m.desktop_connections_edit_ssh_connection()}
-                                    icon={<EditPen />}
+                                    icon={<Sliders />}
                                     title={editBlocked}
                                     isDisabled={Boolean(editBlocked)}
                                 />

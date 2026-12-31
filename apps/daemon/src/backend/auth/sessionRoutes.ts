@@ -112,6 +112,11 @@ export async function handleSessionAuthGet(ctx: SessionAuthRouteContext): Promis
             apiToken: result.apiToken,
         });
     }
+    if (path === '/auth/session/token') {
+        // Issues a fresh short-lived API bearer without rotating CSRF so background SW push recovery never invalidates open tabs.
+        const apiToken = await write(tx => auth.issueSessionToken(tx, session.userId, session.id, session.expiresAt));
+        return reply({ apiToken });
+    }
     if (path === '/auth/sessions') return reply(await read(async tx => auth.sessions(tx, session.userId, session.id)));
     if (path === '/auth/credentials') return reply(await read(async tx => auth.credentials(tx, session.userId)));
     if (path === '/auth/account') return reply(await read(async tx => accounts.account(tx, session.userId)));

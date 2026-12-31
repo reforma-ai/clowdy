@@ -366,7 +366,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
                             icon={
                                 <span className={styles.worktreeTerminalIcon}>
                                     <Terminal size={12} aria-hidden="true" />
-                                    <StatusDot className={styles.worktreeTerminalDot} size="sm" tone="success" />
+                                    <StatusDot className={styles.worktreeTerminalDot} size="xs" tone="success" />
                                 </span>
                             }
                             label={`${m.desktop_terminal_running_commands({ count: busyTerminalCount })}\n${m.desktop_connections_open_in_terminal()}`}

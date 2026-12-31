@@ -113,7 +113,108 @@ const lastUsed = (common: string): Promise<number> =>
         () => 0
     );
 
-const SKIP = new Set(['node_modules', 'vendor', 'Library', 'AppData', 'Applications', '$RECYCLE.BIN']);
+/** Directories skipped anywhere in the home walk: dependency trees, caches and OS internals. */
+const SKIP_ANY_DEPTH = new Set([
+    'node_modules',
+    'vendor',
+    'library',
+    'appdata',
+    'applications',
+    '$recycle.bin',
+    '__pycache__',
+    'pods',
+    'deriveddata',
+    'carthage',
+    'bower_components',
+]);
+
+/**
+ * Top-level directories under the home folder skipped during auto-discovery:
+ * OS media/system folders (avoids macOS Apple Music / Photos TCC prompts while keeping Desktop/Documents/Downloads),
+ * other coding agent workspace roots, cloud drives, VMs, and language/runtime caches.
+ */
+const SKIP_HOME_ROOT = new Set([
+    // OS media and system folders
+    'music',
+    'pictures',
+    'movies',
+    'videos',
+    'public',
+    'sites',
+    'favorites',
+    'links',
+    'saved games',
+    'searches',
+    'contacts',
+    '3d objects',
+    'mail',
+    'trash',
+    // Other coding agent and orchestrator folders
+    'orca',
+    'orca-workspaces',
+    'orca-worktrees',
+    'conductor',
+    'superset',
+    'paradev',
+    'crystal',
+    'nimbalyst',
+    'emdash',
+    'emdash-worktrees',
+    // Cloud storage, VMs, media apps, and runtime caches
+    'dropbox',
+    'onedrive',
+    'google drive',
+    'icloud drive',
+    'box',
+    'creative cloud files',
+    'megasync',
+    'parallels',
+    'virtualbox vms',
+    'vmware',
+    'orbstack',
+    'utm',
+    'calibre library',
+    'zotero',
+    'steam',
+    'games',
+    'postman',
+    'go',
+    'anaconda3',
+    'miniconda3',
+    'miniforge3',
+    'mambaforge',
+    'snap',
+]);
+
+/** macOS package bundles that appear as directories on disk and must never be walked into. */
+const SKIP_BUNDLE_EXTENSIONS = [
+    '.app',
+    '.photoslibrary',
+    '.musiclibrary',
+    '.tvlibrary',
+    '.photoboothlibrary',
+    '.imovielibrary',
+    '.fcpbundle',
+    '.aplibrary',
+    '.framework',
+    '.bundle',
+    '.pkg',
+    '.kext',
+    '.plugin',
+    '.xcarchive',
+    '.xcodeproj',
+    '.xcworkspace',
+    '.playground',
+];
+
+function shouldSkipDirectory(name: string, depth: number): boolean {
+    if (name.startsWith('.')) return true;
+    const lower = name.toLowerCase();
+    if (SKIP_ANY_DEPTH.has(lower)) return true;
+    if (depth === 0 && SKIP_HOME_ROOT.has(lower)) return true;
+    return SKIP_BUNDLE_EXTENSIONS.some(extension => lower.endsWith(extension));
+}
+
 const within = (path: string, root: string) => {
     const rel = relative(root, path);
     return !rel || (rel !== '..' && !rel.startsWith(`..${sep}`) && !isAbsolute(rel));
@@ -130,8 +231,26 @@ export interface SpaceFolderDiscoveryOptions {
     machineId?: string;
 }
 
+type WalkedAnswer = { projectId: string | undefined; paths: readonly string[] };
+
 /** What the walk over the disk found for each folder since the daemon started, often nothing. Every request has its own `WorkerSpaceFolders`, so the answers go with the store. */
-const walked = new WeakMap<WorkerStore, Map<string, readonly string[]>>();
+const walked = new WeakMap<WorkerStore, Map<string, WalkedAnswer>>();
+
+/** In-flight home-walk placement per Space, so overlapping calls reuse its result instead of walking simultaneously. */
+const walking = new WeakMap<WorkerStore, Map<string, Promise<void>>>();
+
+function awaitWithAbort(promise: Promise<void>, signal?: AbortSignal): Promise<void> {
+    if (!signal) return promise;
+    signal.throwIfAborted();
+    return new Promise((resolve, reject) => {
+        const onAbort = () => reject(signal.reason);
+        signal.addEventListener('abort', onAbort, { once: true });
+        promise.finally(() => {
+            signal.removeEventListener('abort', onAbort);
+            resolve();
+        });
+    });
+}
 
 export class WorkerSpaceFolders {
     constructor(
@@ -199,16 +318,20 @@ export class WorkerSpaceFolders {
         );
         const allowed = (path: string) => !excluded.some(root => within(path, root));
         const found = new Map<string, Map<string, string>>();
-        const seen = new Set<string>();
-        const inspect = async (path: string) => {
+        const seen = new Map<string, boolean>();
+        const inspect = async (path: string): Promise<boolean> => {
             signal?.throwIfAborted();
-            if (!allowed(path) || seen.has(path)) return;
-            seen.add(path);
+            if (!allowed(path)) return false;
+            const cached = seen.get(path);
+            if (cached !== undefined) return cached;
             const repo = await repository(path);
-            if (!repo?.identity || !wanted.has(repo.identity)) return;
+            const isRepo = Boolean(repo);
+            seen.set(path, isRepo);
+            if (!repo?.identity || !wanted.has(repo.identity)) return isRepo;
             const candidates = found.get(repo.identity) ?? new Map<string, string>();
             candidates.set(repo.common, allowed(repo.primary) ? repo.primary : path);
             found.set(repo.identity, candidates);
+            return true;
         };
         const knownRoots = new Set([
             ...paths,
@@ -228,14 +351,14 @@ export class WorkerSpaceFolders {
             if (Date.now() >= deadline || entries >= (this.options.maxEntries ?? 100000)) break;
             const { path, depth } = queue[i];
             if (!allowed(path)) continue;
-            await inspect(path);
-            if (depth >= (this.options.maxDepth ?? 6)) continue;
+            const isRepo = await inspect(path);
+            if ((depth > 0 && isRepo) || depth >= (this.options.maxDepth ?? 6)) continue;
             try {
                 const dir = await opendir(path);
                 for await (const entry of dir) {
                     signal?.throwIfAborted();
                     if (++entries >= (this.options.maxEntries ?? 100000) || Date.now() >= deadline) break;
-                    if (entry.isDirectory() && !entry.name.startsWith('.') && !SKIP.has(entry.name)) {
+                    if (entry.isDirectory() && !shouldSkipDirectory(entry.name, depth)) {
                         queue.push({ path: join(path, entry.name), depth: depth + 1 });
                     }
                 }
@@ -478,165 +601,209 @@ export class WorkerSpaceFolders {
         // First, so a clone of a former address counts as the folder's own below.
         const { switched, failed } = await this.switchOrigins(input, machineId, isPartial, signal);
         /** The folders that can still turn out to be on the disk: the ones with no place, and empty ones made for them before. */
-        const open = (links: readonly SpaceFolderLink[]) =>
+        const open = (links: readonly SpaceFolderLink[], matched?: ReadonlyMap<string, string>) =>
             input.folders.filter(folder => {
                 const link = links.find(item => item.folderId === folder.id);
-                return (
-                    !link ||
-                    (link.origin === 'placed' &&
+                if (link) {
+                    return (
+                        link.origin === 'placed' &&
                         !this.isCloning(link.rootPath) &&
-                        isEmptyFolder(link.rootPath) === true)
-                );
+                        isEmptyFolder(link.rootPath) === true
+                    );
+                }
+                return !matched?.has(folder.id);
             });
-        const answers = walked.get(this.worker) ?? new Map<string, readonly string[]>();
+        const answers = walked.get(this.worker) ?? new Map<string, WalkedAnswer>();
         walked.set(this.worker, answers);
+        const activeWalks = walking.get(this.worker) ?? new Map<string, Promise<void>>();
+        walking.set(this.worker, activeWalks);
+        const spaceKey = JSON.stringify([backendId, spaceId]);
         const searchKey = ({ id, git }: (typeof input.folders)[number]) =>
             JSON.stringify([backendId, spaceId, id, git && repositoryIdentity(git.url)]);
-        const placedIn = this.worker.projectOf(backendId, spaceId);
-        const isSetUp = Boolean(placedIn && getProject(this.services.store.db, placedIn));
-        const known = this.worker.folderLinks(backendId, spaceId);
-        const wanted = open(known);
-        const isSearched = (folder: (typeof input.folders)[number]) =>
-            isSetUp && known.some(link => link.folderId === folder.id) && answers.has(searchKey(folder));
-        // One walk over the disk is enough for a folder. A Space that was taken off this machine and comes back is looked for again.
-        const walksHome = wanted.some(folder => folder.git && !isSearched(folder));
-        // The walk takes seconds, so it runs before the lock; what it says is checked again under it.
-        const paths = wanted.flatMap(folder => answers.get(searchKey(folder)) ?? []);
-        const found = await this.search(wanted, signal, { walksHome, paths });
-        if (walksHome) for (const folder of wanted) answers.set(searchKey(folder), found.get(folder.id) ?? []);
 
-        return withSpaceProvisionLock(backendId, machineId, spaceId, async () => {
-            signal?.throwIfAborted();
-            this.membership(backendId, machineId);
-            const links = this.worker.folderLinks(backendId, spaceId);
-            const projectId = this.worker.projectOf(backendId, spaceId);
-            const project = projectId ? getProject(this.services.store.db, projectId) : undefined;
-            const matched = await this.match(input, links, project);
-            const movable = new Set(open(links).map(folder => folder.id));
-            /** The folders this Space has already: another copy of the same repository is no choice for its other folders. */
-            const own = new Set([
-                ...links.map(link => realPath(link.rootPath)),
-                ...(project?.folders ?? []).map(({ path }) => realPath(path)),
-            ]);
-            const taken = new Set([
-                ...this.worker.knownFolderRoots().map(realPath),
-                ...listProjects(this.services.store.db).flatMap(item => item.folders.map(({ path }) => realPath(path))),
-            ]);
-            const known = new Set([...links.map(link => realPath(link.rootPath)), ...matched.values()]);
-            /** A folder of the project is gone from the disk, and it may be any of the Space's folders that have none. */
-            const hasUnknownGone = (project?.folders ?? []).some(
-                ({ path }) => !known.has(realPath(path)) && isEmptyFolder(path) === undefined
-            );
-            const localNames = folderNames(project?.folders ?? []);
-            const names = new Map(project?.folders.map(({ path }, index) => [realPath(path), localNames[index]]));
-            const result = new Map<string, WorkerSpaceFolderPlace>();
-            type Connected = Parameters<WorkerSpaceFolders['connect']>[0]['folders'][number];
-            const added: Connected[] = [];
-            const moved: Connected[] = [];
-            let spaceDirectory: string | undefined;
-
-            for (const folder of input.folders) {
-                const gitUrl = folder.git?.url ?? null;
-                const link = links.find(item => item.folderId === folder.id);
-                const linked = link && realPath(link.rootPath);
-                const path = matched.get(folder.id);
-                // A copy that another Space works in is offered and never taken without asking.
-                const candidates = (found.get(folder.id) ?? []).filter(item => !own.has(item));
-                const free = candidates.find(item => !taken.has(item));
-                const choices = !free && candidates.length > 0 && { candidates };
-                const origin = link?.origin && link.origin !== 'own' && { origin: link.origin };
-
-                if (path !== undefined) {
-                    result.set(folder.id, { folderId: folder.id, path, ...origin, ...choices });
-                    if (link && movable.has(folder.id) && free) {
-                        moved.push({ ...folder, path: free, origin: 'found' });
-                        taken.add(free);
-                        own.add(free);
-                    }
-                    // The repository of a link follows the Space, and a link follows a folder the user moved by other means. A folder that is gone gets one, to clone it again, and
-                    // so does one the Space calls something else: once it is gone, nothing but the link tells which folder it was.
-                    else if (
-                        link
-                            ? link.gitUrl !== gitUrl || linked !== path
-                            : gitUrl && (names.get(path) !== folder.name || !(await directory(path)))
-                    )
-                        this.worker.mapFolder(backendId, spaceId, folder.id, path, {
-                            origin: link ? link.origin : 'own',
-                            gitUrl,
-                        });
+        let releaseWalk: (() => void) | undefined;
+        let walkToken: Promise<void> | undefined;
+        try {
+            let wanted: WorkerSpaceFolderPlaceRequest['folders'];
+            let walksHome: boolean;
+            for (;;) {
+                const placedIn = this.worker.projectOf(backendId, spaceId);
+                const existingProject = placedIn ? getProject(this.services.store.db, placedIn) : undefined;
+                const known = this.worker.folderLinks(backendId, spaceId);
+                const preMatched = await this.match(input, known, existingProject);
+                wanted = open(known, preMatched);
+                const isSearched = (folder: (typeof input.folders)[number]) => {
+                    if (!existingProject) return false;
+                    const answer = answers.get(searchKey(folder));
+                    return answer !== undefined && answer.projectId === existingProject.id;
+                };
+                // One walk over the disk is enough for a folder. A Space that was taken off this machine and comes back is looked for again.
+                walksHome = wanted.some(folder => folder.git && !isSearched(folder));
+                if (!walksHome) break;
+                const pending = activeWalks.get(spaceKey);
+                if (pending) {
+                    await awaitWithAbort(pending, signal);
                     continue;
                 }
-                // Taken out of the Space here, or perhaps an old name of a folder this machine gave the Space, or one that is gone and that nothing tells: only the user brings it in.
-                if (project && (link || (folder.git ? hasUnknownGone : hasLocalFolders(project, links)))) {
-                    result.set(folder.id, { folderId: folder.id, ...choices });
-                    continue;
-                }
-                const kept = link && !(free && movable.has(folder.id)) && (await directory(link.rootPath));
-                const next = kept
-                    ? { path: kept, origin: link.origin === 'own' ? null : link.origin }
-                    : free
-                      ? { path: free, origin: 'found' as const }
-                      : {
-                            path: await this.freePath(
-                                (spaceDirectory ??= spaceProjectsDirectory(this.services, this.worker, input)),
-                                folder,
-                                taken
-                            ),
-                            origin: 'placed' as const,
-                            create: true as const,
-                        };
-                taken.add(next.path);
-                own.add(next.path);
-                added.push({ ...folder, ...next });
-                result.set(folder.id, {
-                    folderId: folder.id,
-                    path: next.path,
-                    ...(next.origin && { origin: next.origin }),
-                    ...choices,
+                walkToken = new Promise<void>(resolve => {
+                    releaseWalk = resolve;
                 });
+                activeWalks.set(spaceKey, walkToken);
+                break;
             }
-            const connectedTo = added.length
-                ? (await this.connect({ ...input, folders: added }, machineId, signal)).projectId
-                : project?.id;
-            for (const folder of moved) {
-                try {
-                    await this.connect({ ...input, folders: [folder] }, machineId, signal);
-                    result.set(folder.id, { folderId: folder.id, path: folder.path, origin: 'found' });
-                } catch (error) {
-                    // An agent works in the empty folder: it stays the place until the next look.
-                    signal?.throwIfAborted();
-                    console.warn(`[clowdy] a Space folder could not move to ${folder.path}:`, error);
+            // The walk takes seconds, so it runs before the lock; what it says is checked again under it.
+            const paths = wanted.flatMap(folder => answers.get(searchKey(folder))?.paths ?? []);
+            const found = await this.search(wanted, signal, { walksHome, paths });
+
+            return await withSpaceProvisionLock(backendId, machineId, spaceId, async () => {
+                signal?.throwIfAborted();
+                this.membership(backendId, machineId);
+                const links = this.worker.folderLinks(backendId, spaceId);
+                const projectId = this.worker.projectOf(backendId, spaceId);
+                const project = projectId ? getProject(this.services.store.db, projectId) : undefined;
+                const matched = await this.match(input, links, project);
+                const movable = new Set(open(links).map(folder => folder.id));
+                /** The folders this Space has already: another copy of the same repository is no choice for its other folders. */
+                const own = new Set([
+                    ...links.map(link => realPath(link.rootPath)),
+                    ...(project?.folders ?? []).map(({ path }) => realPath(path)),
+                ]);
+                const taken = new Set([
+                    ...this.worker.knownFolderRoots().map(realPath),
+                    ...listProjects(this.services.store.db).flatMap(item =>
+                        item.folders.map(({ path }) => realPath(path))
+                    ),
+                ]);
+                const known = new Set([...links.map(link => realPath(link.rootPath)), ...matched.values()]);
+                /** A folder of the project is gone from the disk, and it may be any of the Space's folders that have none. */
+                const hasUnknownGone = (project?.folders ?? []).some(
+                    ({ path }) => !known.has(realPath(path)) && isEmptyFolder(path) === undefined
+                );
+                const localNames = folderNames(project?.folders ?? []);
+                const names = new Map(project?.folders.map(({ path }, index) => [realPath(path), localNames[index]]));
+                const result = new Map<string, WorkerSpaceFolderPlace>();
+                type Connected = Parameters<WorkerSpaceFolders['connect']>[0]['folders'][number];
+                const added: Connected[] = [];
+                const moved: Connected[] = [];
+                let spaceDirectory: string | undefined;
+
+                for (const folder of input.folders) {
+                    const gitUrl = folder.git?.url ?? null;
+                    const link = links.find(item => item.folderId === folder.id);
+                    const linked = link && realPath(link.rootPath);
+                    const path = matched.get(folder.id);
+                    // A copy that another Space works in is offered and never taken without asking.
+                    const candidates = (found.get(folder.id) ?? []).filter(item => !own.has(item));
+                    const free = candidates.find(item => !taken.has(item));
+                    const choices = !free && candidates.length > 0 && { candidates };
+                    const origin = link?.origin && link.origin !== 'own' && { origin: link.origin };
+
+                    if (path !== undefined) {
+                        result.set(folder.id, { folderId: folder.id, path, ...origin, ...choices });
+                        if (link && movable.has(folder.id) && free) {
+                            moved.push({ ...folder, path: free, origin: 'found' });
+                            taken.add(free);
+                            own.add(free);
+                        }
+                        // The repository of a link follows the Space, and a link follows a folder the user moved by other means. A folder that is gone gets one, to clone it again, and
+                        // so does one the Space calls something else: once it is gone, nothing but the link tells which folder it was.
+                        else if (
+                            link
+                                ? link.gitUrl !== gitUrl || linked !== path
+                                : gitUrl && (names.get(path) !== folder.name || !(await directory(path)))
+                        )
+                            this.worker.mapFolder(backendId, spaceId, folder.id, path, {
+                                origin: link ? link.origin : 'own',
+                                gitUrl,
+                            });
+                        continue;
+                    }
+                    // Taken out of the Space here, or perhaps an old name of a folder this machine gave the Space, or one that is gone and that nothing tells: only the user brings it in.
+                    if (project && (link || (folder.git ? hasUnknownGone : hasLocalFolders(project, links)))) {
+                        result.set(folder.id, { folderId: folder.id, ...choices });
+                        continue;
+                    }
+                    const kept = link && !(free && movable.has(folder.id)) && (await directory(link.rootPath));
+                    const next = kept
+                        ? { path: kept, origin: link.origin === 'own' ? null : link.origin }
+                        : free
+                          ? { path: free, origin: 'found' as const }
+                          : {
+                                path: await this.freePath(
+                                    (spaceDirectory ??= spaceProjectsDirectory(this.services, this.worker, input)),
+                                    folder,
+                                    taken
+                                ),
+                                origin: 'placed' as const,
+                                create: true as const,
+                            };
+                    taken.add(next.path);
+                    own.add(next.path);
+                    added.push({ ...folder, ...next });
+                    result.set(folder.id, {
+                        folderId: folder.id,
+                        path: next.path,
+                        ...(next.origin && { origin: next.origin }),
+                        ...choices,
+                    });
                 }
-            }
+                const connectedTo = added.length
+                    ? (await this.connect({ ...input, folders: added }, machineId, signal)).projectId
+                    : project?.id;
+                for (const folder of moved) {
+                    try {
+                        await this.connect({ ...input, folders: [folder] }, machineId, signal);
+                        result.set(folder.id, { folderId: folder.id, path: folder.path, origin: 'found' });
+                    } catch (error) {
+                        // An agent works in the empty folder: it stays the place until the next look.
+                        signal?.throwIfAborted();
+                        console.warn(`[clowdy] a Space folder could not move to ${folder.path}:`, error);
+                    }
+                }
 
-            // No two projects have the same set of folders, so a copy that would make this one the twin of another cannot be chosen.
-            const connected = connectedTo ? getProject(this.services.store.db, connectedTo) : undefined;
-            const canChoose = (path: string | undefined, candidate: string) => {
-                const roots = (connected?.folders ?? []).map(item => item.path);
-                const own = path && realPath(path);
-                const next = [...roots.filter(root => realPath(root) !== own), candidate];
-                const twin = getProjectByFolders(this.services.store.db, next);
-                return !twin || twin.id === connected?.id;
-            };
-            for (const [id, { candidates, ...place }] of result) {
-                const choices = candidates?.filter(candidate => canChoose(place.path, candidate));
-                result.set(id, { ...place, ...(choices?.length && { candidates: choices }) });
-            }
+                // No two projects have the same set of folders, so a copy that would make this one the twin of another cannot be chosen.
+                const connected = connectedTo ? getProject(this.services.store.db, connectedTo) : undefined;
+                const canChoose = (path: string | undefined, candidate: string) => {
+                    const roots = (connected?.folders ?? []).map(item => item.path);
+                    const own = path && realPath(path);
+                    const next = [...roots.filter(root => realPath(root) !== own), candidate];
+                    const twin = getProjectByFolders(this.services.store.db, next);
+                    return !twin || twin.id === connected?.id;
+                };
+                for (const [id, { candidates, ...place }] of result) {
+                    const choices = candidates?.filter(candidate => canChoose(place.path, candidate));
+                    result.set(id, { ...place, ...(choices?.length && { candidates: choices }) });
+                }
 
-            // The client finds the folder in the project by its path, which a project may keep with the links of the file system in it.
-            const registered = new Map(connected?.folders.map(({ path }) => [realPath(path), path] as const));
-            return {
-                ...(connectedTo && { projectId: connectedTo }),
-                folders: input.folders.map(folder => {
-                    const place = {
-                        ...result.get(folder.id)!,
-                        ...(switched.has(folder.id) && { switched: true as const }),
-                        ...(failed.has(folder.id) && { switchFailed: true as const }),
-                    };
-                    return place.path ? { ...place, path: registered.get(realPath(place.path)) ?? place.path } : place;
-                }),
-            };
-        });
+                if (walksHome) {
+                    for (const folder of wanted) {
+                        answers.set(searchKey(folder), {
+                            projectId: connectedTo,
+                            paths: found.get(folder.id) ?? [],
+                        });
+                    }
+                }
+
+                // The client finds the folder in the project by its path, which a project may keep with the links of the file system in it.
+                const registered = new Map(connected?.folders.map(({ path }) => [realPath(path), path] as const));
+                return {
+                    ...(connectedTo && { projectId: connectedTo }),
+                    folders: input.folders.map(folder => {
+                        const place = {
+                            ...result.get(folder.id)!,
+                            ...(switched.has(folder.id) && { switched: true as const }),
+                            ...(failed.has(folder.id) && { switchFailed: true as const }),
+                        };
+                        return place.path
+                            ? { ...place, path: registered.get(realPath(place.path)) ?? place.path }
+                            : place;
+                    }),
+                };
+            });
+        } finally {
+            if (walkToken && activeWalks.get(spaceKey) === walkToken) activeWalks.delete(spaceKey);
+            releaseWalk?.();
+        }
     }
 
     /**

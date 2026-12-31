@@ -4,7 +4,7 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SwitchIndicator } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Refresh } from '@clowdy/icons/14';
+import { Refresh, Repeat } from '@clowdy/icons/14';
 import { ROUTES } from '@clowdy/protocol';
 import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
@@ -132,7 +132,7 @@ export function ServerAutoUpdateMenuSection({
                 <MenuItem
                     id="auto-update"
                     text={m.desktop_connections_automatic_updates()}
-                    icon={<Refresh />}
+                    icon={<Repeat />}
                     shouldCloseOnSelect={false}
                     aria-busy={state.saving || undefined}
                     endAffix={<SwitchIndicator isSelected={state.enabled} isPending={state.saving} />}
@@ -152,7 +152,7 @@ export function ServerAutoUpdateMenuSection({
         <MenuItem
             id="auto-update"
             text={m.desktop_connections_automatic_updates()}
-            icon={<Refresh />}
+            icon={<Repeat />}
             shouldCloseOnSelect={false}
             isDisabled={disabled}
             aria-busy={state.kind === 'loading' || undefined}

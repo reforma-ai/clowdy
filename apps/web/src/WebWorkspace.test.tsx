@@ -1,9 +1,13 @@
 import { backends } from '@clowdy/app/features/backends';
+import { getMobilePlatformHooks, notificationPreferences } from '@clowdy/app/platform/mobileHooks';
+import { runInAction } from 'mobx';
 import { act, StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 import { App } from './App';
+
+import type { RootStore } from '@clowdy/app/stores';
 
 const animate = Element.prototype.animate;
 
@@ -388,4 +392,558 @@ it('deep-links /o/:shortId/spaces/:spaceId into that Space detail pane and selec
     expect(document.body.textContent).toContain('Reforma Core');
     expect(document.body.textContent).toContain('spc_ref');
     expect(document.body.querySelector('header button[aria-label^="Organization:"]')).toBeNull();
+}, 15_000);
+
+it('registers webPushInstallHint without touching Service Worker or /v1/session/push on a regular mobile browser tab', async () => {
+    window.history.replaceState(null, '', '/');
+    const registerSw = vi.fn();
+    const pushRequests: string[] = [];
+    const originalMatchMedia = window.matchMedia;
+    const originalServiceWorker = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+    const originalUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+    const originalStandalone = Object.getOwnPropertyDescriptor(navigator, 'standalone');
+    Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: (query: string) => ({
+            matches: query === '(pointer: coarse)',
+            media: query,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            addListener: () => {},
+            removeListener: () => {},
+            dispatchEvent: () => false,
+            onchange: null,
+        }),
+    });
+    Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: {
+            register: registerSw,
+            getRegistration: vi.fn().mockResolvedValue(undefined),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        },
+    });
+    Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+    });
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: false });
+    vi.stubGlobal('PushManager', function PushManager() {});
+    vi.stubGlobal('Notification', { permission: 'granted', requestPermission: vi.fn() });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), window.location.origin).pathname;
+        if (path === '/v1/session/push') pushRequests.push(`${init?.method ?? 'GET'} ${path}`);
+        if (path === '/auth/capabilities') {
+            return Response.json({ mode: 'public', publicOrigin: window.location.origin, providers: [] });
+        }
+        if (path === '/auth/session') {
+            return Response.json({
+                backendId: 'backend_1',
+                userId: 'usr_1',
+                csrf: 'csrf_1',
+                expiresAt: Date.now() + 3600_000,
+                apiToken: 'mobile-tab-token',
+            });
+        }
+        if (path === '/v1/identity') {
+            return Response.json({
+                backendId: 'backend_1',
+                protocol: 1,
+                principal: { backendId: 'backend_1', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            });
+        }
+        return Response.json([]);
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+
+    try {
+        await act(async () => {
+            root.render(<App />);
+        });
+        await waitUntil(() => Boolean(getMobilePlatformHooks().webPushInstallHint), 5000);
+
+        expect(getMobilePlatformHooks().webPushInstallHint).toEqual({ platform: 'ios' });
+        expect(getMobilePlatformHooks().notifications).toBeUndefined();
+        expect(registerSw).not.toHaveBeenCalled();
+        expect(pushRequests).toEqual([]);
+
+        dispose();
+        dispose = () => {};
+        expect(getMobilePlatformHooks().webPushInstallHint).toBeUndefined();
+    } finally {
+        Object.defineProperty(window, 'matchMedia', { configurable: true, value: originalMatchMedia });
+        if (originalServiceWorker) Object.defineProperty(navigator, 'serviceWorker', originalServiceWorker);
+        else Reflect.deleteProperty(navigator, 'serviceWorker');
+        if (originalUserAgent) Object.defineProperty(navigator, 'userAgent', originalUserAgent);
+        else Reflect.deleteProperty(navigator, 'userAgent');
+        if (originalStandalone) Object.defineProperty(navigator, 'standalone', originalStandalone);
+        else Reflect.deleteProperty(navigator, 'standalone');
+    }
+}, 15_000);
+
+it('registers Web Push on an installed mobile PWA and deletes push registration before logout', async () => {
+    window.history.replaceState(null, '', '/');
+    const events: string[] = [];
+    const unsubscribe = vi.fn(async () => {
+        events.push('unsubscribe');
+        return true;
+    });
+    const p256dh = new Uint8Array(65).fill(7).buffer;
+    const authKey = new Uint8Array(16).fill(9).buffer;
+    const vapidKey = btoa(String.fromCharCode(...new Uint8Array(65).fill(3)))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+    const subscription = {
+        endpoint: 'https://push.example.test/pwa-sub',
+        options: { userVisibleOnly: true, applicationServerKey: new Uint8Array(65).fill(3).buffer },
+        getKey: (name: string) => (name === 'p256dh' ? p256dh : name === 'auth' ? authKey : null),
+        unsubscribe,
+    };
+    const registration = {
+        pushManager: {
+            getSubscription: vi.fn().mockResolvedValue(subscription),
+            subscribe: vi.fn().mockResolvedValue(subscription),
+        },
+        showNotification: vi.fn().mockResolvedValue(undefined),
+        getNotifications: vi.fn().mockResolvedValue([]),
+    };
+    const registerSw = vi.fn().mockResolvedValue(registration);
+
+    const originalMatchMedia = window.matchMedia;
+    const originalServiceWorker = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+    const originalUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+    const originalStandalone = Object.getOwnPropertyDescriptor(navigator, 'standalone');
+    Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: (query: string) => ({
+            matches: query === '(pointer: coarse)' || query === '(display-mode: standalone)',
+            media: query,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            addListener: () => {},
+            removeListener: () => {},
+            dispatchEvent: () => false,
+            onchange: null,
+        }),
+    });
+    Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: {
+            register: registerSw,
+            getRegistration: vi.fn().mockResolvedValue(registration),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        },
+    });
+    Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 (Linux; Android 15; Pixel 9)',
+    });
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: false });
+    vi.stubGlobal('PushManager', function PushManager() {});
+    vi.stubGlobal('Notification', { permission: 'granted', requestPermission: vi.fn() });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), window.location.origin).pathname;
+        const method = init?.method ?? 'GET';
+        if (path === '/v1/session/push') {
+            events.push(`${method} ${path}`);
+            if (method === 'GET') {
+                return Response.json({ web: { active: true, vapidPublicKey: vapidKey } });
+            }
+            if (method === 'PUT') return Response.json({ active: true });
+            if (method === 'DELETE') return Response.json({ ok: true });
+        }
+        if (path === '/auth/logout') {
+            events.push('POST /auth/logout');
+            return Response.json({ ok: true });
+        }
+        if (path === '/auth/capabilities') {
+            return Response.json({ mode: 'public', publicOrigin: window.location.origin, providers: [] });
+        }
+        if (path === '/auth/session') {
+            return Response.json({
+                backendId: 'backend_1',
+                userId: 'usr_1',
+                csrf: 'csrf_1',
+                expiresAt: Date.now() + 3600_000,
+                apiToken: 'pwa-token',
+            });
+        }
+        if (path === '/v1/identity') {
+            return Response.json({
+                backendId: 'backend_1',
+                protocol: 1,
+                principal: { backendId: 'backend_1', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            });
+        }
+        return Response.json([]);
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+
+    try {
+        await act(async () => {
+            root.render(<App />);
+        });
+        await waitUntil(() => events.includes('PUT /v1/session/push'), 5000);
+
+        expect(registerSw).toHaveBeenCalledWith('/sw.js', { scope: '/', updateViaCache: 'none' });
+        expect(getMobilePlatformHooks().notifications).toBeDefined();
+        expect(getMobilePlatformHooks().webPushInstallHint).toBeUndefined();
+
+        const bridge = backends.bridge!;
+        await act(async () => {
+            await bridge.signOut('cloud');
+        });
+
+        expect(events).toContain('DELETE /v1/session/push');
+        expect(events).toContain('unsubscribe');
+        expect(events).toContain('POST /auth/logout');
+        expect(events.indexOf('DELETE /v1/session/push')).toBeLessThan(events.indexOf('POST /auth/logout'));
+        expect(events.indexOf('unsubscribe')).toBeLessThan(events.indexOf('POST /auth/logout'));
+    } finally {
+        Object.defineProperty(window, 'matchMedia', { configurable: true, value: originalMatchMedia });
+        if (originalServiceWorker) Object.defineProperty(navigator, 'serviceWorker', originalServiceWorker);
+        else Reflect.deleteProperty(navigator, 'serviceWorker');
+        if (originalUserAgent) Object.defineProperty(navigator, 'userAgent', originalUserAgent);
+        else Reflect.deleteProperty(navigator, 'userAgent');
+        if (originalStandalone) Object.defineProperty(navigator, 'standalone', originalStandalone);
+        else Reflect.deleteProperty(navigator, 'standalone');
+    }
+}, 15_000);
+
+it('restores Web Push registration if /auth/logout fails on an installed mobile PWA', async () => {
+    window.history.replaceState(null, '', '/');
+    const events: string[] = [];
+    const p256dh = new Uint8Array(65).fill(7).buffer;
+    const authKey = new Uint8Array(16).fill(9).buffer;
+    const vapidKey = btoa(String.fromCharCode(...new Uint8Array(65).fill(3)))
+        .replace(/\+/g, '-')
+        .replace(/\//g, '_')
+        .replace(/=+$/, '');
+    const makeSub = () => ({
+        endpoint: 'https://push.example.test/pwa-sub',
+        options: { userVisibleOnly: true, applicationServerKey: new Uint8Array(65).fill(3).buffer },
+        getKey: (name: string) => (name === 'p256dh' ? p256dh : name === 'auth' ? authKey : null),
+        unsubscribe: vi.fn(async () => {
+            currentSub = null;
+            events.push('unsubscribe');
+            return true;
+        }),
+    });
+    let currentSub: ReturnType<typeof makeSub> | null = makeSub();
+    const registration = {
+        pushManager: {
+            getSubscription: vi.fn(async () => currentSub),
+            subscribe: vi.fn(async () => {
+                currentSub = makeSub();
+                events.push('subscribe');
+                return currentSub;
+            }),
+        },
+        showNotification: vi.fn().mockResolvedValue(undefined),
+        getNotifications: vi.fn().mockResolvedValue([]),
+    };
+
+    const originalMatchMedia = window.matchMedia;
+    const originalServiceWorker = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+    const originalUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+    const originalStandalone = Object.getOwnPropertyDescriptor(navigator, 'standalone');
+    Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: (query: string) => ({
+            matches: query === '(display-mode: standalone)',
+            media: query,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            addListener: () => {},
+            removeListener: () => {},
+            dispatchEvent: () => false,
+            onchange: null,
+        }),
+    });
+    Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: {
+            register: vi.fn().mockResolvedValue(registration),
+            getRegistration: vi.fn().mockResolvedValue(registration),
+            addEventListener: vi.fn(),
+            removeEventListener: vi.fn(),
+        },
+    });
+    Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 (Linux; Android 15; Pixel 9)',
+    });
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: false });
+    vi.stubGlobal('PushManager', function PushManager() {});
+    vi.stubGlobal('Notification', { permission: 'granted', requestPermission: vi.fn() });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
+        const path = new URL(String(input), window.location.origin).pathname;
+        const method = init?.method ?? 'GET';
+        if (path === '/v1/session/push') {
+            events.push(`${method} ${path}`);
+            if (method === 'GET') return Response.json({ web: { active: true, vapidPublicKey: vapidKey } });
+            if (method === 'PUT') return Response.json({ active: true });
+            if (method === 'DELETE') return Response.json({ ok: true });
+        }
+        if (path === '/auth/logout') {
+            events.push('POST /auth/logout');
+            return Response.json({ error: 'unavailable' }, { status: 503 });
+        }
+        if (path === '/auth/capabilities') {
+            return Response.json({ mode: 'public', publicOrigin: window.location.origin, providers: [] });
+        }
+        if (path === '/auth/session') {
+            return Response.json({
+                backendId: 'backend_1',
+                userId: 'usr_1',
+                csrf: 'csrf_1',
+                expiresAt: Date.now() + 3600_000,
+                apiToken: 'pwa-token',
+            });
+        }
+        if (path === '/v1/identity') {
+            return Response.json({
+                backendId: 'backend_1',
+                protocol: 1,
+                principal: { backendId: 'backend_1', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            });
+        }
+        return Response.json([]);
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+
+    try {
+        await act(async () => {
+            root.render(<App />);
+        });
+        await waitUntil(() => events.includes('PUT /v1/session/push'), 5000);
+
+        const bridge = backends.bridge!;
+        await expect(
+            act(async () => {
+                await bridge.signOut('cloud');
+            })
+        ).rejects.toThrow();
+
+        // After the failed logout, Web Push re-subscribes and re-registers with PUT /v1/session/push.
+        await waitUntil(() => events.filter(item => item === 'PUT /v1/session/push').length === 2, 5000);
+        expect(events).toContain('DELETE /v1/session/push');
+        expect(events).toContain('POST /auth/logout');
+        expect(events).toContain('subscribe');
+        expect(events.lastIndexOf('PUT /v1/session/push')).toBeGreaterThan(events.indexOf('POST /auth/logout'));
+    } finally {
+        Object.defineProperty(window, 'matchMedia', { configurable: true, value: originalMatchMedia });
+        if (originalServiceWorker) Object.defineProperty(navigator, 'serviceWorker', originalServiceWorker);
+        else Reflect.deleteProperty(navigator, 'serviceWorker');
+        if (originalUserAgent) Object.defineProperty(navigator, 'userAgent', originalUserAgent);
+        else Reflect.deleteProperty(navigator, 'userAgent');
+        if (originalStandalone) Object.defineProperty(navigator, 'standalone', originalStandalone);
+        else Reflect.deleteProperty(navigator, 'standalone');
+    }
+}, 15_000);
+
+it('dismisses a delayed push notification when clowdy-push-shown arrives for the currently open visible chat', async () => {
+    window.history.replaceState(null, '', '/');
+    notificationPreferences.setOpenChat('off');
+    const swListeners = new Set<EventListener>();
+    const openChatNotification = { tag: 'cht_open', close: vi.fn() };
+    const otherChatNotification = { tag: 'cht_other', close: vi.fn() };
+    const registration = {
+        pushManager: {
+            getSubscription: vi.fn().mockResolvedValue(null),
+            subscribe: vi.fn().mockResolvedValue(null),
+        },
+        showNotification: vi.fn().mockResolvedValue(undefined),
+        getNotifications: vi.fn(async (filter?: GetNotificationOptions) =>
+            [openChatNotification, otherChatNotification].filter(item => !filter?.tag || item.tag === filter.tag)
+        ),
+    };
+    const registerSw = vi.fn().mockResolvedValue(registration);
+    const originalMatchMedia = window.matchMedia;
+    const originalServiceWorker = Object.getOwnPropertyDescriptor(navigator, 'serviceWorker');
+    const originalUserAgent = Object.getOwnPropertyDescriptor(navigator, 'userAgent');
+    const originalStandalone = Object.getOwnPropertyDescriptor(navigator, 'standalone');
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState');
+    const focusSpy = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+
+    Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' });
+    Object.defineProperty(window, 'matchMedia', {
+        configurable: true,
+        value: (query: string) => ({
+            matches: query === '(display-mode: standalone)',
+            media: query,
+            addEventListener: () => {},
+            removeEventListener: () => {},
+            addListener: () => {},
+            removeListener: () => {},
+            dispatchEvent: () => false,
+            onchange: null,
+        }),
+    });
+    Object.defineProperty(navigator, 'serviceWorker', {
+        configurable: true,
+        value: {
+            register: registerSw,
+            getRegistration: vi.fn().mockResolvedValue(registration),
+            addEventListener: vi.fn((type: string, listener: EventListener) => {
+                if (type === 'message') swListeners.add(listener);
+            }),
+            removeEventListener: vi.fn((type: string, listener: EventListener) => {
+                if (type === 'message') swListeners.delete(listener);
+            }),
+        },
+    });
+    Object.defineProperty(navigator, 'userAgent', {
+        configurable: true,
+        value: 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X)',
+    });
+    Object.defineProperty(navigator, 'standalone', { configurable: true, value: true });
+    vi.stubGlobal('PushManager', function PushManager() {});
+    vi.stubGlobal('Notification', { permission: 'default', requestPermission: vi.fn() });
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+        const path = new URL(String(input), window.location.origin).pathname;
+        if (path === '/auth/capabilities') {
+            return Response.json({ mode: 'public', publicOrigin: window.location.origin, providers: [] });
+        }
+        if (path === '/auth/session') {
+            return Response.json({
+                backendId: 'backend_1',
+                userId: 'usr_1',
+                csrf: 'csrf_1',
+                expiresAt: Date.now() + 3600_000,
+                apiToken: 'pwa-visible-token',
+            });
+        }
+        if (path === '/v1/identity') {
+            return Response.json({
+                backendId: 'backend_1',
+                protocol: 1,
+                principal: { backendId: 'backend_1', kind: 'client', userId: 'usr_1' },
+                user: { id: 'usr_1', name: 'Ada', disabled: false },
+            });
+        }
+        if (path === '/v1/spaces') {
+            return Response.json([{ id: 'spc_1', teamId: 'org_1', name: 'Cloud Space', createdAt: 1 }]);
+        }
+        if (path.includes('/tasks')) {
+            return Response.json({ revision: 1, statuses: [], tasks: [], labels: [], links: [] });
+        }
+        return Response.json([]);
+    });
+
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    dispose = () => act(() => root.unmount());
+
+    try {
+        await act(async () => {
+            root.render(<App />);
+        });
+        await waitUntil(() => {
+            const store = (window as Window & { __clowdy?: { root: RootStore } }).__clowdy?.root;
+            return swListeners.size > 0 && Boolean(store?.phase === 'ready' && store.selectedProjectId);
+        }, 5000);
+
+        const store = (window as Window & { __clowdy?: { root: RootStore } }).__clowdy!.root;
+        await act(async () => {
+            runInAction(() => {
+                const project = store.selectedProject;
+                if (project) project.status = 'ready';
+                const ui = store.selectedProjectUi;
+                if (ui) {
+                    ui.draft = false;
+                    ui.chatId = 'cht_open';
+                    ui.runId = null;
+                }
+            });
+        });
+        expect(store.showsProjectScreen).toBe(true);
+
+        // Clear any initial startup call before testing the delayed push-shown event.
+        openChatNotification.close.mockClear();
+        otherChatNotification.close.mockClear();
+
+        // A delayed push for another chat is not dismissed.
+        for (const listener of swListeners) {
+            listener(
+                new MessageEvent('message', {
+                    data: { type: 'clowdy-push-shown', projectId: 'spc_1', chatId: 'cht_other' },
+                })
+            );
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+        expect(otherChatNotification.close).not.toHaveBeenCalled();
+
+        // A delayed push for the currently open, focused chat is immediately dismissed.
+        for (const listener of swListeners) {
+            listener(
+                new MessageEvent('message', {
+                    data: { type: 'clowdy-push-shown', projectId: 'spc_1', chatId: 'cht_open' },
+                })
+            );
+        }
+        await waitUntil(() => openChatNotification.close.mock.calls.length === 1, 2000);
+        expect(openChatNotification.close).toHaveBeenCalledTimes(1);
+
+        // When notificationInOpenChat is enabled, it stays visible.
+        notificationPreferences.setOpenChat('notification');
+        openChatNotification.close.mockClear();
+        for (const listener of swListeners) {
+            listener(
+                new MessageEvent('message', {
+                    data: { type: 'clowdy-push-shown', projectId: 'spc_1', chatId: 'cht_open' },
+                })
+            );
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+        expect(openChatNotification.close).not.toHaveBeenCalled();
+
+        // When the window is not focused, it stays visible.
+        notificationPreferences.setOpenChat('off');
+        focusSpy.mockReturnValue(false);
+        for (const listener of swListeners) {
+            listener(
+                new MessageEvent('message', {
+                    data: { type: 'clowdy-push-shown', projectId: 'spc_1', chatId: 'cht_open' },
+                })
+            );
+        }
+        await new Promise(resolve => setTimeout(resolve, 25));
+        expect(openChatNotification.close).not.toHaveBeenCalled();
+    } finally {
+        notificationPreferences.setOpenChat('off');
+        focusSpy.mockRestore();
+        if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility);
+        else Reflect.deleteProperty(document, 'visibilityState');
+        Object.defineProperty(window, 'matchMedia', { configurable: true, value: originalMatchMedia });
+        if (originalServiceWorker) Object.defineProperty(navigator, 'serviceWorker', originalServiceWorker);
+        else Reflect.deleteProperty(navigator, 'serviceWorker');
+        if (originalUserAgent) Object.defineProperty(navigator, 'userAgent', originalUserAgent);
+        else Reflect.deleteProperty(navigator, 'userAgent');
+        if (originalStandalone) Object.defineProperty(navigator, 'standalone', originalStandalone);
+        else Reflect.deleteProperty(navigator, 'standalone');
+    }
 }, 15_000);

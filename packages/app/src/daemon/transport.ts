@@ -514,7 +514,7 @@ export interface Transport {
     /**
      * Fetches origin and merges the place's base into the branch (`POST git/update`), the same base the Changes tab compares with. Already being that branch is 400. A merge that stops on
      * conflicts answers `{ state: 'conflicts' }`, as a pull's does. Rejects as `pullGit` does.
-     * `syncBase` checks the base on origin and fast-forwards an unchecked-out local base without pushing it.
+     * `syncBase` aligns the local base with origin (fast-forwarding when behind, or merging and pushing when diverged and clean).
      */
     updateGit: (projectId: ProjectId, place: PlaceRef, syncBase?: boolean) => Promise<GitRemoteResult>;
     /**

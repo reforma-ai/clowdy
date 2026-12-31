@@ -5,6 +5,7 @@ import { createPortal } from 'react-dom';
 
 import { parseNativeActivityPopoverSize } from '../../bridge/nativeActivity';
 import { ActivityMenuBody } from '../../shell/ActivityStatus';
+import { onThemeChange, syncThemeToDocument } from '../../theme';
 import { isNativePlacement, notificationPreferences } from '../notifications/notificationPreferences';
 import styles from './ActivityPopover.module.css';
 
@@ -28,8 +29,7 @@ export const NativeActivityPopover = observer(function NativeActivityPopover() {
 
         const syncTheme = () => {
             if (popup.closed) return;
-            popup.document.documentElement.className = document.documentElement.className;
-            popup.document.documentElement.style.colorScheme = document.documentElement.style.colorScheme;
+            syncThemeToDocument(popup.document);
         };
         const loaded = async () => {
             if (disposed || ready || popup.closed) return;
@@ -71,11 +71,16 @@ export const NativeActivityPopover = observer(function NativeActivityPopover() {
         if (popup.document?.readyState === 'complete' && popup.location?.href === POPOVER_URL) void loaded();
 
         const theme = new MutationObserver(syncTheme);
-        theme.observe(document.documentElement, { attributes: true, attributeFilter: ['class', 'style'] });
+        theme.observe(document.documentElement, {
+            attributes: true,
+            attributeFilter: ['class', 'style', 'data-color-scheme'],
+        });
+        const stopTheme = onThemeChange(syncTheme);
 
         return () => {
             disposed = true;
             theme.disconnect();
+            stopTheme();
             popup.removeEventListener('load', loaded);
             popup.removeEventListener('keydown', onKeyDown);
             popup.removeEventListener('unload', onUnload);

@@ -11,12 +11,15 @@ import { useEffect, useState } from 'react';
 
 import { TEST_NOTIFICATION_ID } from '../../bridge/bridge';
 import { getMobilePlatformHooks } from '../../platform/mobileHooks';
+import { LinkButton } from '../../shared/LinkButton';
 import { reportTestNotificationFailure } from '../notifications/notificationErrors';
 import { notificationPreferences, SOUND_OPTIONS } from '../notifications/notificationPreferences';
 import { type SoundPreview, soundPreview } from '../notifications/soundPreview';
 import { AccessTitle, SystemAccessRow } from './SystemAccessControls';
 
-import type { MobileNotificationPermission, MobileNotifications } from '../../platform/mobileHooks';
+import type { MobileNotificationPermission, MobileNotifications, WebPushInstallHint } from '../../platform/mobileHooks';
+
+const MOBILE_APP_RELEASES_URL = 'https://github.com/reforma-ai/clowdy/releases/tag/mobile';
 
 const INDICATOR_OPTIONS = [
     {
@@ -139,7 +142,7 @@ export const NotificationsPage = observer(function NotificationsPage({
     preview?: SoundPreview;
 }) {
     const preferences = notificationPreferences;
-    const { notifications } = getMobilePlatformHooks();
+    const { notifications, webPushInstallHint } = getMobilePlatformHooks();
     const [testNotificationFailed, setTestNotificationFailed] = useState(false);
     useEffect(() => {
         const stopFailure = window.desktop?.onNotificationFailure?.(() => setTestNotificationFailed(true));
@@ -272,6 +275,8 @@ export const NotificationsPage = observer(function NotificationsPage({
 
                     {notifications ? (
                         <MobileNotificationAccess notifications={notifications} />
+                    ) : webPushInstallHint ? (
+                        <WebPushInstallRow platform={webPushInstallHint.platform} />
                     ) : (
                         <SettingsLayout.Row
                             searchId="notifications.show-as"
@@ -446,6 +451,22 @@ function MobileNotificationAccess({ notifications }: { notifications: MobileNoti
                     {m.main_allow()}
                 </Button>
             )}
+        </SettingsLayout.Row>
+    );
+}
+
+function WebPushInstallRow({ platform }: WebPushInstallHint) {
+    return (
+        <SettingsLayout.Row
+            searchId="notifications.show-as"
+            title={m.desktop_settings_mobile_system_notifications()}
+            description={
+                platform === 'android'
+                    ? m.desktop_settings_mobile_pwa_install_hint_android()
+                    : m.desktop_settings_mobile_pwa_install_hint()
+            }
+        >
+            <LinkButton href={MOBILE_APP_RELEASES_URL}>{m.desktop_settings_mobile_pwa_get_app()}</LinkButton>
         </SettingsLayout.Row>
     );
 }

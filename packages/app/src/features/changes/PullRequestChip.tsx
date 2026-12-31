@@ -12,7 +12,7 @@ import { openEffects } from '../openWith';
 import { forgeWords, pullRequestNumber } from './forgeWords';
 import { PULL_REQUEST_STATE_LABEL } from './gitSummary';
 import styles from './PullRequestChip.module.css';
-import { PullRequestStatus } from './PullRequestStatus';
+import { PullRequestCommitCount, PullRequestStatus } from './PullRequestStatus';
 
 import type { GitChecks, GitPullRequestSummary } from '@clowdy/protocol';
 
@@ -21,7 +21,12 @@ type ChipPullRequest = GitPullRequestSummary & { checks?: GitChecks };
 /** What a screen reader hears of a pull request's row: its state, its title and its checks. A merge request of GitLab (`provider`) says so. */
 export function pullRequestLabel(pr: ChipPullRequest, provider?: 'gitlab'): string {
     const { failing, passing, pending } = pr.checks ?? { failing: 0, passing: 0, pending: 0 };
+    const commits =
+        pr.commitCount !== undefined && pr.commitCount > 0
+            ? m.desktop_settings_git_commit_count({ count: pr.commitCount })
+            : undefined;
     const counts = [
+        commits,
         failing > 0 && `${failing} failed`,
         passing > 0 && `${passing} passed`,
         pending > 0 && `${pending} running`,
@@ -104,7 +109,8 @@ export function PullRequestChip({
                     {pr.title || number}
                 </Text>
                 <Text variant="xs" color="secondary" className={styles.metadata}>
-                    {number}
+                    <span className={styles.number}>{number}</span>
+                    {!statusUnknown && <PullRequestCommitCount count={pr.commitCount} />}
                     <PullRequestStatus state={statusUnknown ? undefined : pr.state} note={statusNote} />
                     {sourceLabel && (
                         <span className={styles.source} title={sourceLabel}>

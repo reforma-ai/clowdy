@@ -10,7 +10,7 @@ import {
 import { queryOne } from '../../database';
 import { BackendError } from '../../errors';
 import { explicitLocale } from '../../locale';
-import { pushRegistrationSchema } from '../../push/service';
+import { pushRegistrationSchema, webPushRegistrationSchema } from '../../push/service';
 import { AUTH_RATE_ACCOUNT_LIMIT } from '../rateLimit';
 import { emptyBodySchema, parseJson, profileUpdateSchema } from '../validation';
 import { AfterBackendCommit } from './types';
@@ -156,12 +156,25 @@ export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[]
             },
         ],
         [
+            'GET',
+            /^\/v1\/session\/push$/,
+            async ({ tx, actor, token }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                await auth.clientIdentity(tx, actor.userId, token);
+                return { web: push.webConfig() };
+            },
+        ],
+        [
             'PUT',
             /^\/v1\/session\/push$/,
             async ({ tx, actor, token, body }) => {
                 if (actor.kind !== 'client') throw new BackendError('forbidden');
                 const identity = await auth.clientIdentity(tx, actor.userId, token);
-                if (identity.kind !== 'desktop') throw new BackendError('forbidden');
+                if (identity.kind === 'browser') {
+                    if (body.platform !== 'web') throw new BackendError('forbidden');
+                    const registration = parseJson(body, webPushRegistrationSchema);
+                    return { active: await push.registerWeb(tx, identity.id, registration) };
+                }
                 const registration = parseJson(body, pushRegistrationSchema);
                 return { active: await push.register(tx, identity.id, registration) };
             },
@@ -172,8 +185,8 @@ export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[]
             async ({ tx, actor, token }) => {
                 if (actor.kind !== 'client') throw new BackendError('forbidden');
                 const identity = await auth.clientIdentity(tx, actor.userId, token);
-                if (identity.kind !== 'desktop') throw new BackendError('forbidden');
-                await push.unregister(tx, identity.id);
+                if (identity.kind === 'browser') await push.unregisterWeb(tx, identity.id);
+                else await push.unregister(tx, identity.id);
                 return { ok: true };
             },
         ],

@@ -88,7 +88,7 @@ const TITLE_MISS_TTL_MS = 30_000;
 const QUERY = [
     'query($owner: String!, $name: String!, $head: String!) { repository(owner: $owner, name: $name) { defaultBranchRef { name }',
     `pullRequests(headRefName: $head, first: ${PULL_REQUESTS_READ}, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {`,
-    'number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } reviewDecision mergeStateStatus mergeable',
+    'number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } commits(first: 1) { totalCount } reviewDecision mergeStateStatus mergeable',
     '} } } }',
 ].join(' ');
 

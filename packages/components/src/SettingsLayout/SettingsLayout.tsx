@@ -428,6 +428,7 @@ const Sidebar = observer(function Sidebar({
         <div
             ref={sidebarRef}
             className={cn(styles.sidebar, className)}
+            data-settings-sidebar=""
             hidden={compact && pageShown}
             inert={compact && pageShown}
         >
@@ -565,7 +566,7 @@ function Title() {
                 >
                     <ChevronLeft />
                 </Button>
-                <Text variant="heading-2" className={styles.title}>
+                <Text variant="heading-3" className={styles.title}>
                     {stack.at(-1)?.label ?? rootLabel}
                 </Text>
             </div>
@@ -922,7 +923,12 @@ function Intro({ className, children }: { className?: string; children: ReactNod
     const pane = use(SettingsPaneContext);
     const { isPresent: sectionPresent } = use(SettingsSectionContext);
     const text = (
-        <Text color="secondary" className={cn(styles.descriptionText, className)}>
+        // On a compact screen it is as large as the text of the rows under it.
+        <Text
+            variant={layout?.compact ? 'sm' : undefined}
+            color="secondary"
+            className={cn(styles.descriptionText, className)}
+        >
             {children}
         </Text>
     );

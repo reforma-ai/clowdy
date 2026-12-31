@@ -688,6 +688,16 @@ test('browser session apiToken authenticates /v1/*, stays hidden from credential
     expect(await checkCsrf(issuedCsrfs[1]!)).toBe(409);
     expect(await checkCsrf(issuedCsrfs[10]!)).toBe(409);
 
+    // GET /auth/session/token mints an API bearer without rotating or evicting existing CSRF tokens.
+    const tokenRes = await fetch(`${origin}/auth/session/token`, { headers: firstHeaders });
+    expect(tokenRes.status).toBe(200);
+    const tokenBody = (await tokenRes.json()) as { apiToken: string; csrf?: string };
+    expect(tokenBody.apiToken).toBeTruthy();
+    expect(tokenBody.csrf).toBeUndefined();
+    expect(await identityStatus(tokenBody.apiToken)).toBe(200);
+    expect(await checkCsrf(issuedCsrfs[1]!)).toBe(409);
+    expect(await checkCsrf(issuedCsrfs[10]!)).toBe(409);
+
     // Wildcard session ID passed to revoke does not touch other sessions' tokens.
     await store.db.write(tx => auth.revoke(tx, local.user.id, '%'));
     expect(await identityStatus(issuedTokens[10]!)).toBe(200);

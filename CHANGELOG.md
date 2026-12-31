@@ -4,6 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-31
 
+- Customize Clowdy's color scheme in Settings → Appearance: pick Reforma or curated Light and Dark presets independently (including separate Light and Dark choices in System mode), edit Accent, Background, Contrast and optional separate sidebar colors with live previews and Save/Cancel, copy or paste shareable theme strings, and sync your saved custom themes across devices while keeping each device's active theme choice local (awaiting integration).
+- Installed mobile Home Screen PWAs on iPhone, iPad and Android can receive background Web Push notifications for agent activity, open the tapped chat, and clear read notifications when active. Regular browser tabs never register background push and show Home Screen install steps alongside a link to the mobile app in Settings → Notifications. Servers auto-generate and persist their VAPID keys in the database with optional environment overrides (awaiting integration).
 - See developer tools for each device in Settings, install missing tools or ignore them, and install a missing tool from a failed worktree setup card before it retries the same message automatically (awaiting integration).
 - Android chat notifications show a colored status icon, a short status and the Space name, including notifications shown while the app is running. They disappear when their chat is read or no longer needs attention (awaiting integration, needs a new Android build and server update).
 - Managed Linux servers prepare manual and automatic updates while chats are active. The server switches to the verified release when it can restart safely, and **Update server** shows when a release is waiting (awaiting integration).

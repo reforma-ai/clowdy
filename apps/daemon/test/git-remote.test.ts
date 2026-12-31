@@ -18,7 +18,17 @@ import { PullRequests } from '../src/git/pullRequest';
 import { GitRemote, remoteFailureLine } from '../src/git/remote';
 import { WriteEnvironment } from '../src/git/writeEnv';
 import { FakeGitHub } from './githubFake';
-import { cleanTempDirs, git, makeRepo, REAL_GIT, startHarness, tempDir, waitFor } from './helpers';
+import {
+    cleanTempDirs,
+    GateEngine,
+    gateEngines,
+    git,
+    makeRepo,
+    REAL_GIT,
+    startHarness,
+    tempDir,
+    waitFor,
+} from './helpers';
 
 import type {
     GitPushRequest,
@@ -1314,20 +1324,356 @@ withScripts('POST /v1/projects/:id/git/fetch, pull and push', () => {
             expect(left(checkout)).toEqual(['?? draft.txt']);
         });
 
-        test('refuses a diverged base without moving either branch or pushing', async () => {
+        test('reconciles an unchecked-out diverged base and pushes it when sync is enabled', async () => {
             const h = await start();
             const { path, origin } = repository();
-            commitFile(path, 'local.txt');
+            const local = commitFile(path, 'local.txt');
             git(path, 'switch', '-q', '-c', 'feature');
-            const before = git(path, 'rev-parse', 'HEAD');
+            const other = neighbour(origin);
+            const remote = commitFile(other, 'remote.txt');
+            git(other, 'push', '-q');
+            const { result } = await open(path, h);
+
+            expect(await result('update', { syncBase: true })).toMatchObject({ state: 'done', pulled: 2 });
+            const merged = git(path, 'rev-parse', 'main');
+            expect(merged).not.toBe(local);
+            expect(merged).not.toBe(remote);
+            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(merged);
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(merged);
+            expect(existsSync(join(path, 'local.txt'))).toBe(true);
+            expect(existsSync(join(path, 'remote.txt'))).toBe(true);
+            expect(await result('update', { syncBase: true })).toMatchObject({ state: 'done', pulled: 0 });
+        });
+
+        test('reconciles a checked-out diverged base when idle even with unrelated unstaged and untracked files', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            commitFile(path, 'unrelated.txt', 'original\n');
+            git(path, 'push', '-q');
+            const local = commitFile(path, 'local.txt');
+            git(path, 'branch', 'feature', local);
+            const feature = join(tempDir('feature-checkout'), 'feature');
+            git(path, 'worktree', 'add', '-q', feature, 'feature');
+            const other = neighbour(origin);
+            const remote = commitFile(other, 'remote.txt');
+            git(other, 'push', '-q');
+            // Unrelated unstaged edit and untracked file in the main checkout should be preserved.
+            writeFileSync(join(path, 'unrelated.txt'), 'wip edit\n');
+            writeFileSync(join(path, 'scratch.txt'), 'untracked note\n');
+            const { result } = await open(feature, h);
+
+            expect(await result('update', { syncBase: true })).toMatchObject({ state: 'done', pulled: 2 });
+            const merged = git(path, 'rev-parse', 'HEAD');
+            expect(merged).not.toBe(local);
+            expect(merged).not.toBe(remote);
+            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(merged);
+            expect(git(feature, 'rev-parse', 'HEAD')).toBe(merged);
+            expect(readFileSync(join(path, 'unrelated.txt'), 'utf8')).toBe('wip edit\n');
+            expect(readFileSync(join(path, 'scratch.txt'), 'utf8')).toBe('untracked note\n');
+        });
+
+        test('refuses a diverged base when an unstaged edit overlaps incoming changes', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            commitFile(path, 'shared.txt', 'initial\n');
+            git(path, 'push', '-q');
+            const local = commitFile(path, 'local.txt');
+            git(path, 'branch', 'feature', local);
+            const feature = join(tempDir('feature-overlap'), 'feature');
+            git(path, 'worktree', 'add', '-q', feature, 'feature');
+            const other = neighbour(origin);
+            const remote = commitFile(other, 'shared.txt', 'from remote\n');
+            git(other, 'push', '-q');
+            writeFileSync(join(path, 'shared.txt'), 'local dirty edit\n');
+            const { failure } = await open(feature, h);
+
+            expect((await failure('update', 409, { syncBase: true })).message).toContain('would be overwritten');
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(local);
+            expect(git(feature, 'rev-parse', 'HEAD')).toBe(local);
+            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+            expect(readFileSync(join(path, 'shared.txt'), 'utf8')).toBe('local dirty edit\n');
+        });
+
+        test('refuses a diverged base when its checkout has staged changes', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            const local = commitFile(path, 'local.txt');
+            git(path, 'branch', 'feature', local);
+            const feature = join(tempDir('feature-staged'), 'feature');
+            git(path, 'worktree', 'add', '-q', feature, 'feature');
+            const other = neighbour(origin);
+            const remote = commitFile(other, 'remote.txt');
+            git(other, 'push', '-q');
+            writeFileSync(join(path, 'staged.txt'), 'staged\n');
+            git(path, 'add', 'staged.txt');
+            const { failure } = await open(feature, h);
+
+            expect((await failure('update', 409, { syncBase: true })).message).toContain('staged changes in main');
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(local);
+            expect(git(feature, 'rev-parse', 'HEAD')).toBe(local);
+            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+            expect(left(path)).toEqual(['A  staged.txt']);
+        });
+
+        test('refuses a diverged base while a chat is actively working in its checkout', async () => {
+            const gate = new GateEngine();
+            const h = await startHarness({}, { engines: gateEngines(gate), gitEnvironment: isolated() });
+            harnesses.push(h);
+            const { path, origin } = repository();
+            const local = commitFile(path, 'local.txt');
+            git(path, 'branch', 'feature', local);
+            const feature = join(tempDir('feature-busy'), 'feature');
+            git(path, 'worktree', 'add', '-q', feature, 'feature');
+            const other = neighbour(origin);
+            const remote = commitFile(other, 'remote.txt');
+            git(other, 'push', '-q');
+
+            const mainProject = h.ok('project.add', { folders: [path] });
+            const mainFolderId = mainProject.project.folders[0]!.id;
+            const { chat } = await h.okAsync('chat.create', {
+                projectId: mainProject.project.id,
+                folderId: mainFolderId,
+            });
+            const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'busy in main' });
+            await waitFor(() => gate.isStarted('busy in main'), 'the run in main');
+
+            try {
+                const { failure } = await open(feature, h);
+                expect((await failure('update', 409, { syncBase: true })).message).toContain('a chat is working');
+                expect(git(path, 'rev-parse', 'HEAD')).toBe(local);
+                expect(git(feature, 'rev-parse', 'HEAD')).toBe(local);
+                expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+            } finally {
+                gate.release('busy in main');
+                await waitFor(() => h.run(runId).status === 'succeeded', 'the run in main to end');
+            }
+        });
+
+        test.each([false, true])(
+            'refuses a diverged base that conflicts with origin (checkedOut: %s)',
+            async checkedOut => {
+                const h = await start();
+                const { path, origin } = repository();
+                commitFile(path, 'conflict.txt', 'base\n');
+                git(path, 'push', '-q');
+                const local = commitFile(path, 'conflict.txt', 'local change\n');
+                let feature = path;
+                if (checkedOut) {
+                    git(path, 'branch', 'feature', local);
+                    feature = join(tempDir('feature-conflict'), 'feature');
+                    git(path, 'worktree', 'add', '-q', feature, 'feature');
+                } else {
+                    git(path, 'switch', '-q', '-c', 'feature');
+                }
+                const other = neighbour(origin);
+                const remote = commitFile(other, 'conflict.txt', 'remote change\n');
+                git(other, 'push', '-q');
+                const { failure } = await open(feature, h);
+
+                expect((await failure('update', 409, { syncBase: true })).message).toContain('have conflicts');
+                expect(git(feature, 'rev-parse', 'HEAD')).toBe(local);
+                expect(git(path, 'rev-parse', 'main')).toBe(local);
+                expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+                expect(existsSync(join(path, '.git', 'MERGE_HEAD'))).toBe(false);
+            }
+        );
+
+        test('leaves a diverged base unpushed when syncBase is off', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            git(path, 'branch', 'feature');
+            const local = commitFile(path, 'local.txt');
+            git(path, 'switch', '-q', 'feature');
+            const other = neighbour(origin);
+            const remote = commitFile(other, 'remote.txt');
+            git(other, 'push', '-q');
+            const { result } = await open(path, h);
+
+            expect(await result('update', { syncBase: false })).toMatchObject({ state: 'done', pulled: 1 });
+            expect(git(path, 'rev-parse', 'main')).toBe(local);
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(remote);
+            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+        });
+
+        test('refuses a diverged base whose checkout has an ignored file colliding with incoming changes', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            commitFile(path, '.gitignore', '.env\n');
+            git(path, 'push', '-q');
+            const local = commitFile(path, 'local.txt');
+            git(path, 'branch', 'feature', local);
+            const feature = join(tempDir('feature-ignored'), 'feature');
+            git(path, 'worktree', 'add', '-q', feature, 'feature');
+            const other = neighbour(origin);
+            writeFileSync(join(other, '.env'), 'REMOTE_ENV=1\n');
+            git(other, 'add', '-f', '.env');
+            git(other, 'commit', '-q', '-m', 'Add .env on remote');
+            const remote = git(other, 'rev-parse', 'HEAD');
+            git(other, 'push', '-q');
+            writeFileSync(join(path, '.env'), 'SECRET=keep\n');
+            const { failure } = await open(feature, h);
+
+            expect((await failure('update', 409, { syncBase: true })).message).toContain('ignored file at .env');
+            expect(readFileSync(join(path, '.env'), 'utf8')).toBe('SECRET=keep\n');
+            expect(git(path, 'rev-parse', 'HEAD')).toBe(local);
+            expect(git(feature, 'rev-parse', 'HEAD')).toBe(local);
+            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+        });
+
+        test('refuses a diverged base that is mid-rebase in another worktree without breaking the rebase', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            commitFile(path, 'conflict.txt', 'base\n');
+            git(path, 'push', '-q');
+            git(path, 'branch', 'onto');
+            const local = commitFile(path, 'conflict.txt', 'local\n');
+            git(path, 'branch', 'feature', local);
+            const feature = join(tempDir('feature-rebase-clean'), 'feature');
+            git(path, 'worktree', 'add', '-q', feature, 'feature');
+            const other = neighbour(origin);
+            const cleanRemote = commitFile(other, 'remote-only.txt', 'clean\n');
+            git(other, 'push', '-q');
+            // Pause `main` mid-rebase onto a conflicting side branch `onto` (HEAD becomes detached) while `origin/main` has only non-conflicting changes.
+            const ontoWt = join(tempDir('onto-wt'), 'onto');
+            git(path, 'worktree', 'add', '-q', ontoWt, 'onto');
+            commitFile(ontoWt, 'conflict.txt', 'onto\n');
+            const paused = Bun.spawnSync(['git', 'rebase', 'onto'], { cwd: path, stdout: 'pipe', stderr: 'pipe' });
+            expect(paused.exitCode).not.toBe(0);
+
+            const { failure } = await open(feature, h);
+            const error = await failure('update', 409, { syncBase: true });
+            expect(error.message).toBe("Couldn't sync main: it's checked out or being rebased in another worktree");
+            expect(error.message).not.toContain(path);
+            expect(git(path, 'rev-parse', 'refs/heads/main')).toBe(local);
+            expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(cleanRemote);
+            expect(git(feature, 'rev-parse', 'HEAD')).toBe(local);
+            // Resolve and continue the rebase to verify the ref was never corrupted.
+            writeFileSync(join(path, 'conflict.txt'), 'resolved\n');
+            git(path, 'add', 'conflict.txt');
+            const resumed = Bun.spawnSync(['git', 'rebase', '--continue'], {
+                cwd: path,
+                env: { ...process.env, GIT_EDITOR: 'true' },
+                stdout: 'pipe',
+                stderr: 'pipe',
+            });
+            expect(resumed.exitCode).toBe(0);
+        });
+
+        test('refuses a diverged base that tracks a non-origin remote', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            const upstream = bare();
+            git(path, 'remote', 'add', 'upstream', upstream);
+            git(path, 'push', '-q', '-u', 'upstream', 'main');
+            const local = commitFile(path, 'local.txt');
+            git(path, 'switch', '-q', '-c', 'feature');
             const other = neighbour(origin);
             const remote = commitFile(other, 'remote.txt');
             git(other, 'push', '-q');
             const { failure } = await open(path, h);
-            expect((await failure('update', 409, { syncBase: true })).message).toContain('diverged');
-            expect(git(path, 'rev-parse', 'HEAD')).toBe(before);
-            expect(git(path, 'rev-parse', 'main')).toBe(before);
+
+            expect((await failure('update', 409, { syncBase: true })).message).toContain('tracks upstream, not origin');
+            expect(git(path, 'rev-parse', 'main')).toBe(local);
             expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+        });
+
+        test('allows a diverged base when only the local side untracked and ignored a file or has non-colliding files in an ignored folder', async () => {
+            const h = await start();
+            const { path, origin } = repository();
+            commitFile(path, '.env', 'OLD=1\n');
+            commitFile(path, '.gitignore', 'logs/*.log\n');
+            git(path, 'push', '-q');
+            // Local commit untracks .env and adds it to .gitignore; origin does not touch .env, and adds logs/readme.md.
+            git(path, 'rm', '-q', '--cached', '.env');
+            writeFileSync(join(path, '.gitignore'), 'logs/*.log\n.env\n');
+            git(path, 'add', '.gitignore');
+            git(path, 'commit', '-q', '-m', 'Stop tracking .env');
+            const local = git(path, 'rev-parse', 'HEAD');
+            git(path, 'branch', 'feature', local);
+            const feature = join(tempDir('feature-ignored-safe'), 'feature');
+            git(path, 'worktree', 'add', '-q', feature, 'feature');
+            const other = neighbour(origin);
+            const remote = commitFile(other, 'logs/readme.md', 'docs\n');
+            git(other, 'push', '-q');
+            // Local ignored .env and ignored file inside logs/ should not trigger false collisions.
+            writeFileSync(join(path, '.env'), 'LOCAL_SECRET=1\n');
+            mkdirSync(join(path, 'logs'), { recursive: true });
+            writeFileSync(join(path, 'logs/app.log'), 'log line\n');
+            const { result } = await open(feature, h);
+
+            expect(await result('update', { syncBase: true })).toMatchObject({ state: 'done', pulled: 2 });
+            const merged = git(path, 'rev-parse', 'HEAD');
+            expect(merged).not.toBe(local);
+            expect(merged).not.toBe(remote);
+            expect(readFileSync(join(path, '.env'), 'utf8')).toBe('LOCAL_SECRET=1\n');
+            expect(readFileSync(join(path, 'logs/app.log'), 'utf8')).toBe('log line\n');
+            expect(readFileSync(join(path, 'logs/readme.md'), 'utf8')).toBe('docs\n');
+        });
+
+        withScripts('rolls back a diverged base merge when pushing the base fails', () => {
+            test.each([false, true])('checkedOut: %s', async checkedOut => {
+                const h = await start();
+                const { path, origin } = repository();
+                commitFile(path, 'unrelated.txt', 'original\n');
+                git(path, 'push', '-q');
+                const local = commitFile(path, 'local.txt');
+                let feature = path;
+                if (checkedOut) {
+                    git(path, 'branch', 'feature', local);
+                    feature = join(tempDir('feature-push-fail'), 'feature');
+                    git(path, 'worktree', 'add', '-q', feature, 'feature');
+                    writeFileSync(join(path, 'unrelated.txt'), 'wip edit\n');
+                    writeFileSync(join(path, 'scratch.txt'), 'untracked note\n');
+                } else {
+                    git(path, 'switch', '-q', '-c', 'feature');
+                }
+                const other = neighbour(origin);
+                const remote = commitFile(other, 'remote.txt');
+                git(other, 'push', '-q');
+                hook(origin, 'pre-receive', 'echo "remote: protected branch" >&2', 'exit 1');
+
+                const { failure } = await open(feature, h);
+                expect((await failure('update', 409, { syncBase: true })).message).toContain('protected branch');
+                expect(git(path, 'rev-parse', 'refs/heads/main')).toBe(local);
+                expect(git(feature, 'rev-parse', 'HEAD')).toBe(local);
+                expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+                if (checkedOut) {
+                    expect(readFileSync(join(path, 'unrelated.txt'), 'utf8')).toBe('wip edit\n');
+                    expect(readFileSync(join(path, 'scratch.txt'), 'utf8')).toBe('untracked note\n');
+                }
+            });
+
+            test('skips rollback on failed push if the base checkout moved during the push', async () => {
+                const h = await start();
+                const { path, origin } = repository();
+                const local = commitFile(path, 'local.txt');
+                git(path, 'branch', 'feature', local);
+                const feature = join(tempDir('feature-push-moved'), 'feature');
+                git(path, 'worktree', 'add', '-q', feature, 'feature');
+                const other = neighbour(origin);
+                const remote = commitFile(other, 'remote.txt');
+                git(other, 'push', '-q');
+                // Simulate another commit landing in the base checkout while push is in flight, then push fails.
+                hook(
+                    origin,
+                    'pre-receive',
+                    'unset GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE GIT_COMMON_DIR GIT_QUARANTINE_PATH GIT_OBJECT_DIRECTORY GIT_ALTERNATE_OBJECT_DIRECTORIES',
+                    `echo extra > '${path}/extra.txt'`,
+                    `'${REAL_GIT}' -C '${path}' add extra.txt`,
+                    `'${REAL_GIT}' -C '${path}' commit -q -m 'Commit during push'`,
+                    'echo "remote: rejected push" >&2',
+                    'exit 1'
+                );
+
+                const { failure } = await open(feature, h);
+                const error = await failure('update', 409, { syncBase: true });
+                expect(error.message).toContain('rejected push');
+                expect(error.details?.hint).toContain('merge stayed local');
+                // The concurrent commit made during push must not be lost by rollback.
+                expect(git(path, 'log', '-1', '--format=%s')).toBe('Commit during push');
+                expect(existsSync(join(path, 'extra.txt'))).toBe(true);
+                expect(git(origin, 'rev-parse', 'refs/heads/main')).toBe(remote);
+            });
         });
 
         test.each([undefined, 'main', 'origin/main'])(

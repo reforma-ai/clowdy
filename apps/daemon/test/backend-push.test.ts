@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
+import { createECDH, randomBytes } from 'node:crypto';
 import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +21,7 @@ import { upsertChatReadState } from '../src/db/clientState';
 import { interactiveClient } from './backend-interactive-helper';
 import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
-import type { BackendPushEvent, BackendPushRegistration } from '@clowdy/protocol';
+import type { BackendPushEvent, BackendPushRegistration, BackendWebPushRegistration } from '@clowdy/protocol';
 import type { PushMessage, PushProvider, PushRemoval, PushResult, PushTarget } from '../src/backend/push/provider';
 
 const cleanup: (() => unknown)[] = [];
@@ -48,6 +49,34 @@ class FakeProvider implements PushProvider {
         return this.result;
     }
 }
+
+class FakeWebProvider {
+    readonly vapidPublicKey = 'test-vapid-key';
+    readonly sent: ({ endpoint: string; p256dh: string; auth: string } & PushMessage)[] = [];
+    result: PushResult = 'sent';
+    gate: Promise<void> | undefined;
+
+    async send(target: { endpoint: string; p256dh: string; auth: string }, message: PushMessage): Promise<PushResult> {
+        this.sent.push({ endpoint: target.endpoint, p256dh: target.p256dh, auth: target.auth, ...message });
+        await this.gate;
+        return this.result;
+    }
+}
+
+const browserKey = createECDH('prime256v1');
+browserKey.generateKeys();
+const webSubscription = (fields: Partial<BackendWebPushRegistration> = {}): BackendWebPushRegistration => ({
+    platform: 'web',
+    endpoint: 'https://push.example.com/subscription/1',
+    p256dh: browserKey.getPublicKey().toString('base64url'),
+    auth: randomBytes(16).toString('base64url'),
+    locale: 'en',
+    scope: 'chats-and-threads',
+    replies: true,
+    completionSound: true,
+    attentionSound: false,
+    ...fields,
+});
 
 const TOKEN = 'fcm-token:of-the-phone_1';
 const phone = (fields: Partial<BackendPushRegistration> = {}): BackendPushRegistration => ({
@@ -89,7 +118,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             return BackendStore.open(new PostgresBackendDatabase(url.href), { directory });
         }
 
-        async function backend({ isConfigured = true } = {}) {
+        async function backend({ isConfigured = true, webConfigured = false } = {}) {
             const directory = mkdtempSync(join(tmpdir(), 'clowdy-push-'));
             cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
             const store = await openStore(directory);
@@ -99,8 +128,9 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             const machines = new BackendMachines(store);
             const android = new FakeProvider();
             const ios = new FakeProvider();
+            const web = new FakeWebProvider();
             const server = startBackend(store, {
-                ...(isConfigured && { push: { android, ios } }),
+                push: { ...(isConfigured && { android, ios }), ...(webConfigured && { web }) },
                 web: { respond: () => undefined },
             });
             cleanup.push(() => server.stop(true));
@@ -189,6 +219,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 user,
                 android,
                 ios,
+                web,
                 call,
                 signIn,
                 register,
@@ -661,11 +692,189 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 expect((await register(token, fields as never)).status, JSON.stringify(fields)).toBe(400);
             const browser = await store.db.write(tx => auth.openSession(tx, user.id, url));
             const { credential } = await pair();
-            for (const other of [browser.apiToken, credential.token, admin.token]) {
+            expect((await register(browser.apiToken)).status).toBe(403);
+            expect((await call(browser.apiToken, 'DELETE', '/v1/session/push')).status).toBe(200);
+            for (const other of [credential.token, admin.token]) {
                 expect((await register(other)).status).toBe(403);
                 expect((await call(other, 'DELETE', '/v1/session/push')).status).toBe(403);
             }
             expect(await rows()).toEqual([]);
+        });
+
+        test('browser sessions discover and manage push with session platform boundaries', async () => {
+            const { store, auth, user, admin, url, call, signIn, pair, web } = await backend({ webConfigured: true });
+            const browser = await store.db.write(tx => auth.openSession(tx, user.id, url));
+            const desktop = await signIn();
+            const input = webSubscription();
+            for (const token of [desktop, browser.apiToken])
+                expect(await call(token, 'GET', '/v1/session/push')).toEqual({
+                    status: 200,
+                    body: { web: { active: true, vapidPublicKey: web.vapidPublicKey } },
+                });
+            expect((await call(admin.token, 'GET', '/v1/session/push')).status).toBe(403);
+            expect((await call((await pair()).credential.token, 'GET', '/v1/session/push')).status).toBe(403);
+            expect((await call(desktop, 'PUT', '/v1/session/push', input)).status).toBe(400);
+            expect((await call(browser.apiToken, 'PUT', '/v1/session/push', phone())).status).toBe(403);
+            expect(await call(browser.apiToken, 'PUT', '/v1/session/push', input)).toEqual({
+                status: 200,
+                body: { active: true },
+            });
+            const read = () => store.db.read(tx => tx.all('SELECT * FROM web_push_registrations'));
+            expect(await read()).toHaveLength(1);
+            expect((await read())[0]).toMatchObject({ sessionId: browser.id, endpoint: input.endpoint });
+            expect((await call(browser.apiToken, 'DELETE', '/v1/session/push')).status).toBe(200);
+            expect(await read()).toEqual([]);
+            for (const fields of [
+                { endpoint: 'http://push.example.com/sub' },
+                { endpoint: `https://push.example.com/${'x'.repeat(2048)}` },
+                { p256dh: 'bad' },
+                { p256dh: Buffer.alloc(65, 4).toString('base64url') },
+                { auth: Buffer.alloc(15).toString('base64url') },
+                { appId: 'app.clowdy.mobile' },
+            ])
+                expect((await call(browser.apiToken, 'PUT', '/v1/session/push', { ...input, ...fields })).status).toBe(
+                    400
+                );
+        });
+
+        test('browser push registration activates workers and applies notification preferences', async () => {
+            const { store, auth, user, url, call, pair, connect, web } = await backend({ webConfigured: true });
+            const browser = await store.db.write(tx => auth.openSession(tx, user.id, url));
+            const paired = await pair();
+            const machine = await connect(paired);
+            await waitFor(() => machine.states.length === 1, 'inactive worker state');
+            expect(machine.states).toEqual([false]);
+            await call(browser.apiToken, 'PUT', '/v1/session/push', webSubscription({ locale: 'ru', replies: false }));
+            await waitFor(() => machine.states.at(-1) === true, 'browser push activation');
+            machine.push(news({ kind: 'attention', spaceName: 'Private space', eventId: 'cmp_1' }));
+            machine.push(news({ kind: 'reply' }));
+            await waitFor(() => web.sent.length === 1, 'browser attention push');
+            await machine.settle();
+            expect(web.sent).toHaveLength(1);
+            expect(web.sent[0]).toMatchObject({
+                title: 'Fix the login',
+                body: 'Нужен твой ответ',
+                kind: 'attention',
+                sound: false,
+                spaceName: 'Private space',
+                eventId: 'cmp_1',
+                data: { projectId: 'prj_1', chatId: 'cht_1', machineId: paired.machine.id },
+            });
+            await call(browser.apiToken, 'DELETE', '/v1/session/push');
+            await waitFor(() => machine.states.at(-1) === false, 'browser push deactivation');
+        });
+
+        test('browser push configuration and registration work over the interactive socket', async () => {
+            const { store, auth, user, url, pair, connect, web } = await backend({ webConfigured: true });
+            const session = await store.db.write(tx => auth.openSession(tx, user.id, url));
+            const machine = await connect(await pair());
+            await waitFor(() => machine.states.length === 1, 'inactive worker state');
+            const client = await interactiveClient(url, session.apiToken);
+            cleanup.push(() => client.socket.close());
+            expect(await client.request('GET', '/v1/session/push')).toMatchObject({
+                status: 200,
+                body: { web: { active: true, vapidPublicKey: web.vapidPublicKey } },
+            });
+            expect(await client.request('PUT', '/v1/session/push', webSubscription())).toMatchObject({
+                status: 200,
+                body: { active: true },
+            });
+            await waitFor(() => machine.states.at(-1) === true, 'web socket registration');
+            expect(await client.request('DELETE', '/v1/session/push')).toMatchObject({ status: 200 });
+            await waitFor(() => machine.states.at(-1) === false, 'web socket unregistration');
+        });
+
+        test('web endpoint follows the latest session and caps registrations per account', async () => {
+            const { store, auth, user, url, call } = await backend({ webConfigured: true });
+            const rows = () =>
+                store.db.read(tx =>
+                    tx.all<{ sessionId: string; endpoint: string }>('SELECT * FROM web_push_registrations')
+                );
+            const first = await store.db.write(tx => auth.openSession(tx, user.id, url));
+            const second = await store.db.write(tx => auth.openSession(tx, user.id, url));
+            const input = webSubscription();
+            await call(first.apiToken, 'PUT', '/v1/session/push', input);
+            await call(second.apiToken, 'PUT', '/v1/session/push', input);
+            expect(await rows()).toHaveLength(1);
+            expect((await rows())[0]!.sessionId).toBe(second.id);
+            for (let i = 0; i < 12; i++) {
+                const session = await store.db.write(tx => auth.openSession(tx, user.id, url));
+                await call(
+                    session.apiToken,
+                    'PUT',
+                    '/v1/session/push',
+                    webSubscription({ endpoint: `https://push.example.com/${i}` })
+                );
+                await Bun.sleep(2);
+            }
+            expect(await rows()).toHaveLength(10);
+            expect((await rows()).map(row => row.endpoint)).not.toContain('https://push.example.com/0');
+            expect((await rows()).map(row => row.endpoint)).toContain('https://push.example.com/11');
+        });
+
+        test('web pushes ignore expired sessions and disabled users and forget expired registrations', async () => {
+            const { store, auth, user, url, call, pair, web } = await backend({ webConfigured: true });
+            const browser = await store.db.write(tx => auth.openSession(tx, user.id, url));
+            await call(browser.apiToken, 'PUT', '/v1/session/push', webSubscription());
+            const paired = await pair();
+            const push = new BackendPush(store, { web });
+            expect(await push.activeMachines(user.id)).toEqual(new Set([paired.machine.id]));
+            await store.db.write(tx =>
+                tx.execute('UPDATE browser_sessions SET "expiresAt"=$1 WHERE id=$2', [Date.now() - 1, browser.id])
+            );
+            expect(await push.activeMachines(user.id)).toEqual(new Set());
+            await push.deliver(paired.machine.id, news());
+            expect(web.sent).toEqual([]);
+            await push.forgetExpired();
+            expect(await store.db.read(tx => tx.all('SELECT * FROM web_push_registrations'))).toEqual([]);
+            const next = await store.db.write(tx => auth.openSession(tx, user.id, url));
+            await call(next.apiToken, 'PUT', '/v1/session/push', webSubscription());
+            await store.db.write(tx => tx.execute('UPDATE users SET "disabledAt"=1 WHERE id=$1', [user.id]));
+            expect(await push.activeMachines(user.id)).toEqual(new Set());
+            await push.deliver(paired.machine.id, news());
+            expect(web.sent).toEqual([]);
+        });
+
+        test('web gone responses preserve renewed subscriptions and remove only the matching registration', async () => {
+            const { store, auth, user, url, call, pair, web } = await backend({ webConfigured: true });
+            const browser = await store.db.write(tx => auth.openSession(tx, user.id, url));
+            const input = webSubscription();
+            await call(browser.apiToken, 'PUT', '/v1/session/push', input);
+            const paired = await pair();
+            const push = new BackendPush(store, { web });
+            const changed = spyOn(push, 'changed');
+            const rows = () => store.db.read(tx => tx.all('SELECT * FROM web_push_registrations'));
+            const gate = Promise.withResolvers<void>();
+            web.gate = gate.promise;
+            web.result = 'gone';
+            const sending = push.deliver(paired.machine.id, news());
+            await waitFor(() => web.sent.length === 1, 'in-flight web push');
+            await store.db.write(tx => push.registerWeb(tx, browser.id, input));
+            gate.resolve();
+            await sending;
+            expect(await rows()).toHaveLength(1);
+            web.gate = undefined;
+            await push.deliver(paired.machine.id, news());
+            expect(await rows()).toEqual([]);
+            expect(changed).toHaveBeenCalled();
+            await push.remove(paired.machine.id, { chatIds: ['cht_1'] });
+            await push.sync(paired.machine.id, { snapshotId: 'snapshot_1', part: 0, complete: true, keepChatIds: [] });
+            expect(web.sent).toHaveLength(2);
+            changed.mockRestore();
+        });
+
+        test('a server without web keys reports inactive and keeps no browser subscription', async () => {
+            const { store, auth, user, url, call } = await backend();
+            const browser = await store.db.write(tx => auth.openSession(tx, user.id, url));
+            expect(await call(browser.apiToken, 'GET', '/v1/session/push')).toEqual({
+                status: 200,
+                body: { web: { active: false } },
+            });
+            expect(await call(browser.apiToken, 'PUT', '/v1/session/push', webSubscription())).toEqual({
+                status: 200,
+                body: { active: false },
+            });
+            expect(await store.db.read(tx => tx.all('SELECT * FROM web_push_registrations'))).toEqual([]);
         });
 
         test('a server without keys says so, keeps no token and asks for no title', async () => {

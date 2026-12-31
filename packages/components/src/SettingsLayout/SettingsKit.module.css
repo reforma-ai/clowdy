@@ -204,6 +204,16 @@
             }
         }
 
+        /* A button with no plate goes under the text here, so its icon starts where the text does and not a padding further in. */
+        .control > :first-child[data-variant='filling']:not([data-icon-only]) {
+            margin-inline-start: calc(-1 * (var(--clowdy-button-padding-inline) + var(--clowdy-button-border-width)));
+        }
+
+        /* A title alone takes the width of its words, so the button of the section stays beside it while both fit. */
+        .caption:not(:has(> :nth-child(2))) {
+            flex-basis: auto;
+        }
+
         /* So is what a section is chosen with. A button of the section keeps its place at the end. */
         .sectionAction:has(select, [aria-haspopup]:not([data-icon-only])) {
             --clowdy-select-width: 100%;

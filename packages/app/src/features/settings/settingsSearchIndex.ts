@@ -78,6 +78,22 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'dark light system mode theme',
     },
     {
+        id: 'appearance.color-scheme',
+        pageId: 'appearance',
+        targetId: 'appearance.color-scheme',
+        label: m.desktop_color_scheme,
+        description: m.desktop_color_scheme_description,
+        options: () => [
+            m.desktop_color_scheme_preset_default(),
+            m.desktop_color_scheme_preset_high_contrast(),
+            m.desktop_color_scheme_background(),
+            m.desktop_color_scheme_accent(),
+            m.desktop_color_scheme_contrast(),
+            m.desktop_color_scheme_separate_sidebar(),
+        ],
+        keywords: 'custom palette reforma base background accent contrast sidebar linear colors presets',
+    },
+    {
         id: 'appearance.diagram-style',
         pageId: 'appearance',
         targetId: 'appearance.diagram-style',

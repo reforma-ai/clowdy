@@ -2,8 +2,8 @@ import { randomUUID } from 'node:crypto';
 
 import { actingMember } from '../actor';
 import { gitAnswer, gitLine, gitRead } from '../domain/git';
-import { mayAdvanceCheckout } from '../domain/places';
-import { exclusive, REF_RACE } from '../domain/workspaces';
+import { anyChatsWorkingIn, mayAdvanceCheckout } from '../domain/places';
+import { assertWorkspaceAvailable, exclusive, REF_RACE, workspacePreparationInProgress } from '../domain/workspaces';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
 import { disconnectedTransport, isStandIn } from '../github/gitTransport';
 import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
@@ -316,15 +316,70 @@ export class GitRemote {
 
     /**
      * `POST .../git/update`: fetches `origin` and merges the place's base into the branch. Already being that branch is `invalid`. With `syncBase` the local base is brought up to origin
-     * too. A base that is checked out is moved last, once this place's locks are released, since its checkout has a line of its own; when it cannot be moved, `baseWarning` says so.
+     * too: a diverged base that merges cleanly with `origin` is merged and pushed first before updating this branch, while a strictly-behind checked-out base is moved last once this place's
+     * locks are released; when a checked-out base cannot be fast-forwarded, `baseWarning` says so.
      */
     async update(
         place: Place,
         baseOptions: () => Promise<BaseOptions> = async () => ({}),
         syncBase = false
     ): Promise<GitRemoteResult> {
+        const member = actingMember();
+        let outcome = await this.#updateOnce(place, baseOptions, syncBase, true);
+
+        if ('diverged' in outcome) {
+            const { branch, local, remote } = outcome.diverged;
+            await this.#reconcileDivergedBase(place, branch, local, remote, member);
+            outcome = await this.#updateOnce(place, baseOptions, syncBase, false);
+        }
+
+        const { result, checkedOutBase } = outcome;
+        if (result.state !== 'done' || !checkedOutBase) return result;
+
+        const { status } = await tryFastForwardLocalBranch({
+            store: this.#store,
+            cwd: place.path,
+            ...checkedOutBase,
+            signal: this.#stopper.signal,
+            environment: this.environment,
+            timeoutMs: this.#timeoutMs,
+            mayUse: path => mayAdvanceCheckout(this.#store, place.folder.path, path, member),
+        });
+
+        if (status !== 'advanced' && status !== 'unchanged') return result;
+
+        const { baseWarning: _, ...settled } = result;
+
+        return settled;
+    }
+
+    async #updateOnce(
+        place: Place,
+        baseOptions: () => Promise<BaseOptions>,
+        syncBase: boolean,
+        allowReconcile: true
+    ): Promise<
+        | { diverged: { branch: string; local: string; remote: string } }
+        | { result: GitRemoteResult; checkedOutBase?: { branch: string; commit: string } }
+    >;
+    async #updateOnce(
+        place: Place,
+        baseOptions: () => Promise<BaseOptions>,
+        syncBase: boolean,
+        allowReconcile: false
+    ): Promise<{ result: GitRemoteResult; checkedOutBase?: { branch: string; commit: string } }>;
+    async #updateOnce(
+        place: Place,
+        baseOptions: () => Promise<BaseOptions>,
+        syncBase: boolean,
+        allowReconcile: boolean
+    ): Promise<
+        | { diverged: { branch: string; local: string; remote: string } }
+        | { result: GitRemoteResult; checkedOutBase?: { branch: string; commit: string } }
+    > {
         let checkedOutBase: { branch: string; commit: string } | undefined;
-        const result = await this.#alone<GitRemoteResult>(place, async () => {
+        let diverged: { branch: string; local: string; remote: string } | undefined;
+        const result = await this.#alone<GitRemoteResult | undefined>(place, async () => {
             const { branch, born } = await this.#inspect(place);
 
             if (branch === undefined) throw invalid('HEAD is detached, switch to a branch to update');
@@ -358,8 +413,12 @@ export class GitRemote {
 
                 const sync =
                     syncBase || base.name.startsWith(`${ORIGIN}/`)
-                        ? await this.#advanceUpdateBase(place, baseBranch, base.commit, syncBase)
+                        ? await this.#advanceUpdateBase(place, baseBranch, base.commit, syncBase, allowReconcile)
                         : undefined;
+                if (sync && typeof sync === 'object' && 'diverged' in sync) {
+                    diverged = sync.diverged;
+                    return undefined;
+                }
                 if (sync === 'local') {
                     localOnly = baseBranch;
                     base = await resolveBase();
@@ -433,24 +492,10 @@ export class GitRemote {
             });
         });
 
-        if (result.state !== 'done' || !checkedOutBase) return result;
+        if (diverged) return { diverged };
+        if (!result) throw unavailable('git did not answer');
 
-        const member = actingMember();
-        const { status } = await tryFastForwardLocalBranch({
-            store: this.#store,
-            cwd: place.path,
-            ...checkedOutBase,
-            signal: this.#stopper.signal,
-            environment: this.environment,
-            timeoutMs: this.#timeoutMs,
-            mayUse: path => mayAdvanceCheckout(this.#store, place.folder.path, path, member),
-        });
-
-        if (status !== 'advanced' && status !== 'unchanged') return result;
-
-        const { baseWarning: _, ...settled } = result;
-
-        return settled;
+        return { result, checkedOutBase };
     }
 
     /** Check the remote base; fall back to an existing local branch on deletion. Only advance an unchecked-out base when sync is enabled. */
@@ -458,8 +503,13 @@ export class GitRemote {
         place: Place,
         branch: string,
         selected: string,
-        syncBase: boolean
-    ): Promise<Extract<GitRemoteResult, { state: 'done' }>['baseWarning'] | 'local'> {
+        syncBase: boolean,
+        allowReconcile: boolean
+    ): Promise<
+        | Extract<GitRemoteResult, { state: 'done' }>['baseWarning']
+        | 'local'
+        | { diverged: { branch: string; local: string; remote: string } }
+    > {
         const localRef = `${HEADS}${branch}`;
         const remoteRef = `refs/remotes/${ORIGIN}/${branch}`;
         const [local, remote] = await Promise.all([commitAt(place.path, localRef), commitAt(place.path, remoteRef)]);
@@ -486,7 +536,11 @@ export class GitRemote {
         }
         const counts = await this.#apart(place, `${local}...${remote}`);
         if (!counts) throw unavailable("Couldn't compare the base with origin");
-        if (counts.ahead && counts.behind) throw conflict(`${branch} and origin/${branch} have diverged`);
+        if (counts.ahead && counts.behind) {
+            if (!allowReconcile) throw conflict(`${branch} and ${ORIGIN}/${branch} have diverged`);
+            if (selected !== local) throw conflict(`${branch} changed while updating; try again`);
+            return { diverged: { branch, local, remote } };
+        }
         if (counts.ahead) {
             // The local base already contains origin. Keep it intact and merge the selected tip without publishing.
             if (selected !== local) throw conflict(`${branch} changed while updating; try again`);
@@ -505,6 +559,361 @@ export class GitRemote {
         });
         if (checkedOutPath) return { branch, reason: 'checked_out' };
         return status === 'advanced' || status === 'unchanged' ? undefined : { branch, reason: 'unavailable' };
+    }
+
+    /**
+     * Reconcile a diverged base branch with `origin` before updating from it (when base sync is enabled): merge `origin/<branch>` into `<branch>` and push it.
+     * For a checked-out base, this runs under its own checkout lock (before the repo lock), refuses staged changes, active chats, operations in progress, or ignored-file collisions,
+     * pre-checks conflicts with `merge-tree`, and lets git preserve unrelated unstaged or untracked files while refusing any overlap.
+     * For an unchecked-out base, a clean `merge-tree` + `commit-tree` (no working tree, so working-tree hooks do not run) moves the ref with `git fetch .` (which git refuses if the branch
+     * is mid-rebase in any worktree) before pushing. If the push fails in either path, the local base is restored to its prior commit so nothing is left half-synced.
+     */
+    async #reconcileDivergedBase(
+        place: Place,
+        branch: string,
+        local: string,
+        remote: string,
+        member: ReturnType<typeof actingMember>
+    ): Promise<void> {
+        const localRef = `${HEADS}${branch}`;
+        const remoteRef = `refs/remotes/${ORIGIN}/${branch}`;
+        const repo = await switchRepositoryKey(place.path);
+        const basePath = await checkoutOf(place.path, branch);
+
+        const checkTracking = async (cwd: string) => {
+            const [trackingRemote, trackingMerge] = await Promise.all([
+                gitAnswer(cwd, ['config', '--get', `branch.${branch}.remote`]),
+                gitAnswer(cwd, ['config', '--get', `branch.${branch}.merge`]),
+            ]);
+            if (trackingRemote !== undefined && trackingRemote !== ORIGIN)
+                throw conflict(
+                    `${branch} tracks ${trackingRemote === '.' ? 'a local branch' : shownLine(trackingRemote)}, not ${ORIGIN}`
+                );
+            if (trackingMerge !== undefined && trackingMerge !== localRef)
+                throw conflict(`${branch} tracks ${shownLine(trackingMerge)}, not ${ORIGIN}/${branch}`);
+        };
+
+        const checkMergeTree = async (cwd: string, env: Record<string, string>, hint: string): Promise<string> => {
+            const check = await runGitWrite(
+                cwd,
+                ['merge-tree', '--write-tree', local, remote],
+                env,
+                this.#stopper.signal,
+                this.#timeoutMs
+            );
+            if (check.code === 1 && !check.timedOut && check.error === undefined)
+                throw conflict(`${branch} and ${ORIGIN}/${branch} have conflicts`, {
+                    hint,
+                } satisfies GitErrorDetails);
+            checkGitWrite(check, this.environment, 'merge conflict check', 'check for merge conflicts');
+            return check.stdout.trim();
+        };
+
+        const protectIgnoredFiles = async (cwd: string, mergedTree: string) => {
+            const incoming = await gitRead(cwd, ['diff', '--name-only', '-z', local, mergedTree, '--'], {
+                parsed: true,
+            });
+            if (!incoming.ok) throw unavailable(`Couldn't inspect incoming changes for ${branch}`);
+            const incomingPaths = incoming.stdout.split('\0').filter(Boolean);
+            if (incomingPaths.length === 0) return;
+
+            const ignored = await gitRead(cwd, [
+                'ls-files',
+                '--others',
+                '--ignored',
+                '--exclude-standard',
+                '--directory',
+                '-z',
+            ]);
+            if (!ignored.ok) throw unavailable(`Couldn't check local files in ${branch}`);
+            if (!ignored.stdout) return;
+
+            const fold =
+                process.platform === 'darwin' ||
+                process.platform === 'win32' ||
+                (await gitAnswer(cwd, ['config', '--type=bool', '--get', 'core.ignoreCase'])) === 'true';
+            const key = (name: string) => (fold ? name.normalize('NFC').toLowerCase() : name);
+            const ignoredFiles = new Set<string>();
+            const ignoredDirs = new Map<string, string>();
+            const ancestorDirs = new Set<string>();
+            const recordFile = (raw: string) => {
+                const file = key(raw);
+                ignoredFiles.add(file);
+                for (let slash = file.indexOf('/'); slash >= 0; slash = file.indexOf('/', slash + 1))
+                    ancestorDirs.add(file.slice(0, slash));
+            };
+
+            for (const entry of ignored.stdout.split('\0').filter(Boolean)) {
+                if (entry.endsWith('/')) {
+                    const dir = entry.slice(0, -1);
+                    const folded = key(dir);
+                    ignoredDirs.set(folded, dir);
+                    ancestorDirs.add(folded);
+                    for (let slash = folded.indexOf('/'); slash >= 0; slash = folded.indexOf('/', slash + 1))
+                        ancestorDirs.add(folded.slice(0, slash));
+                } else {
+                    recordFile(entry);
+                }
+            }
+
+            // Expand collapsed ignored directories only when an incoming path descends into them.
+            const dirsToExpand = new Set<string>();
+            for (const name of incomingPaths) {
+                const file = key(name);
+                for (let slash = file.indexOf('/'); slash >= 0; slash = file.indexOf('/', slash + 1)) {
+                    const rawDir = ignoredDirs.get(file.slice(0, slash));
+                    if (rawDir !== undefined) dirsToExpand.add(rawDir);
+                }
+            }
+            if (dirsToExpand.size > 0) {
+                const expanded = await gitRead(cwd, [
+                    'ls-files',
+                    '--others',
+                    '--ignored',
+                    '--exclude-standard',
+                    '-z',
+                    '--',
+                    ...[...dirsToExpand].map(dir => `${dir}/`),
+                ]);
+                if (!expanded.ok) throw unavailable(`Couldn't check local files in ${branch}`);
+                for (const file of expanded.stdout.split('\0').filter(Boolean)) recordFile(file);
+            }
+
+            for (const name of incomingPaths) {
+                const file = key(name);
+                let collision = ancestorDirs.has(file) || ignoredFiles.has(file);
+                for (let slash = file.indexOf('/'); !collision && slash >= 0; slash = file.indexOf('/', slash + 1)) {
+                    collision = ignoredFiles.has(file.slice(0, slash));
+                }
+                if (collision)
+                    throw conflict(
+                        `Merging ${ORIGIN}/${branch} into ${branch} could overwrite an ignored file at ${name}`
+                    );
+            }
+        };
+
+        const withLocalMergeHint = (error: unknown): never => {
+            if (error instanceof CommandError)
+                throw new CommandError(error.code, error.message, {
+                    ...((error.details as GitErrorDetails | undefined) ?? {}),
+                    hint: `Merged ${ORIGIN}/${branch} into local ${branch}, but pushing failed and the merge stayed local`,
+                } satisfies GitErrorDetails);
+            throw error;
+        };
+
+        if (basePath === undefined) {
+            await exclusive(this.#store, repo, this.#stopper.signal, async () => {
+                if ((await checkoutOf(place.path, branch)) !== undefined)
+                    throw conflict(`${branch} changed while updating; try again`);
+
+                const [localNow, remoteNow] = await Promise.all([
+                    commitAt(place.path, localRef),
+                    commitAt(place.path, remoteRef),
+                ]);
+                if (localNow !== local || remoteNow !== remote)
+                    throw conflict(`${branch} changed while updating; try again`);
+
+                await checkTracking(place.path);
+
+                const env = await this.environment.of(place.path);
+                const tree = await checkMergeTree(
+                    place.path,
+                    env,
+                    `Check out ${branch}, sync it, and resolve the conflicts first`
+                );
+
+                const gpgSign = await runGitWrite(
+                    place.path,
+                    ['config', '--type=bool', '--get', 'commit.gpgsign'],
+                    env,
+                    this.#stopper.signal,
+                    5000
+                );
+                const sign = gpgSign.code === 0 && gpgSign.stdout.trim() === 'true';
+                const committed = await runGitWrite(
+                    place.path,
+                    [
+                        'commit-tree',
+                        tree,
+                        '-p',
+                        local,
+                        '-p',
+                        remote,
+                        ...(sign ? ['-S'] : []),
+                        '-m',
+                        `Merge ${ORIGIN}/${branch}`,
+                    ],
+                    env,
+                    this.#stopper.signal,
+                    this.#timeoutMs
+                );
+                checkGitWrite(committed, this.environment, 'commit', `merge ${ORIGIN}/${branch} into ${branch}`);
+                const tip = committed.stdout.trim();
+                if (!tip) throw unavailable("Couldn't create the merge commit");
+
+                // Use `fetch .` (without `+` or `--update-head-ok`) so git refuses if the branch is checked out or mid-rebase in any worktree.
+                const moved = await runGitWrite(
+                    place.path,
+                    [
+                        'fetch',
+                        ...NO_SUBMODULES,
+                        '--no-tags',
+                        '--no-prune',
+                        '--no-prune-tags',
+                        '--no-write-fetch-head',
+                        '.',
+                        `${tip}:${localRef}`,
+                    ],
+                    env,
+                    this.#stopper.signal,
+                    this.#timeoutMs
+                );
+                if (
+                    moved.code !== 0 &&
+                    !moved.timedOut &&
+                    moved.error === undefined &&
+                    /refusing to fetch into branch|checked out at|used by worktree/i.test(moved.stderr)
+                )
+                    throw conflict(`Couldn't sync ${branch}: it's checked out or being rebased in another worktree`);
+                checkGitWrite(moved, this.environment, 'update', `update ${branch}`);
+
+                try {
+                    await this.#runRemote(place, 'push', 'write', [
+                        'push',
+                        '--no-follow-tags',
+                        '--no-recurse-submodules',
+                        ORIGIN,
+                        `${tip}:${localRef}`,
+                    ]);
+                } catch (error) {
+                    const rolled = await runGitWrite(
+                        place.path,
+                        ['update-ref', localRef, local, tip],
+                        env,
+                        this.#stopper.signal,
+                        this.#timeoutMs
+                    ).catch(() => undefined);
+                    if (!rolled || rolled.code !== 0) withLocalMergeHint(error);
+                    throw error;
+                }
+            });
+            return;
+        }
+
+        if (basePath === place.path) throw conflict(`${branch} changed while updating; try again`);
+        if (!mayAdvanceCheckout(this.#store, place.folder.path, basePath, member)) throw othersCheckout(branch);
+
+        const basePlace: Place = { folder: place.folder, path: basePath };
+        const checkIdle = () => {
+            assertWorkspaceAvailable(this.#store, basePath);
+            if (workspacePreparationInProgress(this.#store, basePath) || anyChatsWorkingIn(this.#store, basePath) > 0)
+                throw conflict(`Couldn't sync ${branch}: a chat is working in its checkout`);
+        };
+
+        await this.#alone(basePlace, async () => {
+            if ((await checkoutOf(place.path, branch)) !== basePath)
+                throw conflict(`${branch} changed while updating; try again`);
+            if (!mayAdvanceCheckout(this.#store, place.folder.path, basePath, member)) throw othersCheckout(branch);
+
+            await exclusive(this.#store, repo, this.#stopper.signal, async () => {
+                await this.#syncHead(basePlace, repo, branch, local);
+                const [localNow, remoteNow] = await Promise.all([
+                    commitAt(basePath, localRef),
+                    commitAt(basePath, remoteRef),
+                ]);
+                if (localNow !== local || remoteNow !== remote)
+                    throw conflict(`${branch} changed while updating; try again`);
+
+                await checkTracking(basePath);
+
+                const operation = await operationUnderWay(basePath);
+                if (operation !== undefined) throw conflict(`${operation} is in progress in ${branch}`);
+
+                await this.#checkSyncIndex(basePlace, branch);
+                checkIdle();
+
+                const env = await this.environment.of(basePath);
+                const mergedTree = await checkMergeTree(
+                    basePath,
+                    env,
+                    `Sync ${branch} and resolve the conflicts first`
+                );
+                await protectIgnoredFiles(basePath, mergedTree);
+
+                // Re-verify HEAD first, then run the idle check synchronously right before spawning git so a newly started chat is never disturbed.
+                await this.#syncHead(basePlace, repo, branch, local);
+                checkIdle();
+
+                const merged = await runGitWrite(
+                    basePath,
+                    [
+                        'merge',
+                        '--no-edit',
+                        '--no-autostash',
+                        '--no-overwrite-ignore',
+                        '--no-squash',
+                        '--commit',
+                        '--ff',
+                        '-m',
+                        `Merge ${ORIGIN}/${branch}`,
+                        '--',
+                        remote,
+                    ],
+                    env,
+                    this.#stopper.signal,
+                    this.#timeoutMs
+                );
+                if (merged.code !== 0) {
+                    const open = await this.#conflictCount(basePlace);
+                    if (open !== undefined) {
+                        await runGitWrite(basePath, ['merge', '--abort'], env, this.#stopper.signal, this.#timeoutMs);
+                        if (open > 0)
+                            throw conflict(`${branch} and ${ORIGIN}/${branch} have conflicts`, {
+                                hint: `Sync ${branch} and resolve the conflicts first`,
+                            } satisfies GitErrorDetails);
+                    }
+                    checkGitWrite(
+                        merged,
+                        this.environment,
+                        'pull',
+                        `merge ${ORIGIN}/${branch} into ${branch}`,
+                        `Sync ${branch} in its checkout first`
+                    );
+                }
+
+                const tip = await this.#syncHead(basePlace, repo, branch);
+                await this.#checkMergedTip(basePlace, branch, tip, [local, remote]);
+
+                try {
+                    await this.#runRemote(basePlace, 'push', 'write', [
+                        'push',
+                        '--no-follow-tags',
+                        '--no-recurse-submodules',
+                        ORIGIN,
+                        `${tip}:${localRef}`,
+                    ]);
+                } catch (error) {
+                    let rolledBack = false;
+                    try {
+                        await this.#syncHead(basePlace, repo, branch, tip);
+                        const reset = await runGitWrite(
+                            basePath,
+                            ['reset', '--keep', local],
+                            env,
+                            this.#stopper.signal,
+                            this.#timeoutMs
+                        );
+                        rolledBack =
+                            reset.code === 0 &&
+                            (await gitAnswer(basePath, ['rev-parse', '--verify', '--quiet', 'HEAD'])) === local;
+                    } catch {
+                        rolledBack = false;
+                    }
+                    if (!rolledBack) withLocalMergeHint(error);
+                    throw error;
+                }
+            });
+        });
     }
 
     /** `POST .../git/abort`: `git merge --abort`, and only while a merge is in progress. */

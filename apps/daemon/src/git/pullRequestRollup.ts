@@ -39,6 +39,7 @@ export interface RawPullRequest {
     head: string;
     headCommit: string;
     updatedAt: number;
+    commitCount?: number;
     /** The branch comes from another repository (a fork), or from one whose owner is not the base repository's. */
     fork: boolean;
     reviewDecision?: string;
@@ -65,6 +66,11 @@ export function readPullRequest(node: unknown, owner: string): RawPullRequest | 
     const reviewDecision = asString(object.reviewDecision);
     const mergeStateStatus = asString(object.mergeStateStatus);
     const mergeable = asString(object.mergeable);
+    const rawCommitCount = asObject(object.commits)?.totalCount;
+    const commitCount =
+        typeof rawCommitCount === 'number' && Number.isSafeInteger(rawCommitCount) && rawCommitCount >= 0
+            ? rawCommitCount
+            : undefined;
 
     return {
         number,
@@ -76,6 +82,7 @@ export function readPullRequest(node: unknown, owner: string): RawPullRequest | 
         head: asString(object.headRefName) ?? '',
         headCommit: asString(object.headRefOid) ?? '',
         updatedAt: asTime(object.updatedAt) ?? 0,
+        ...(commitCount !== undefined && { commitCount }),
         fork:
             object.isCrossRepository === true ||
             (headOwner !== undefined && headOwner.toLowerCase() !== owner.toLowerCase()),
@@ -142,6 +149,7 @@ export function assemblePullRequest(raw: RawPullRequest): GitPullRequest {
         head: raw.head,
         headCommit: raw.headCommit,
         updatedAt: raw.updatedAt,
+        ...(raw.commitCount !== undefined && { commitCount: raw.commitCount }),
         ...(reviewDecision && { reviewDecision }),
         ...(mergeability && { mergeability }),
         checks: UNREAD_CHECKS,

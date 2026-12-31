@@ -4,4 +4,7 @@
     <color name="launcher_background">#F0ECE8</color>
     <color name="brand_foreground">#1B1C1D</color>
     <color name="brand_accent">#D97348</color>
+    <color name="status_warning">#D9A441</color>
+    <color name="status_accent">#6D6AF8</color>
+    <color name="status_danger">#D96C5F</color>
 </resources>
