@@ -401,6 +401,26 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             ]);
         });
 
+        test('forgets old removals, which snapshots do not keep alive, and no notification that may still show', async () => {
+            const { service, machineId, android, store } = await statusPhone();
+            const day = 24 * 60 * 60_000;
+            const snapshot = (snapshotId: string) => ({ snapshotId, part: 0, complete: true, keepChatIds: ['cht_2'] });
+            const age = (ms: number) =>
+                store.db.write(tx => tx.execute('UPDATE push_deliveries SET "updatedAt"=$1', [Date.now() - ms]));
+            await service.deliver(machineId, news({ chatId: 'cht_1' }));
+            await service.deliver(machineId, news({ chatId: 'cht_2' }));
+            await service.remove(machineId, { chatIds: ['cht_1'] });
+            await age(6 * day);
+            await service.forgetExpired();
+            await service.sync(machineId, snapshot('six-days'));
+            expect(android.removed.map(({ chatIds }) => chatIds)).toEqual([['cht_1'], ['cht_1']]);
+            await service.forgetExpired(Date.now() + 2 * day);
+            await service.sync(machineId, snapshot('eight-days'));
+            expect(android.removed).toHaveLength(2);
+            await service.remove(machineId, { chatIds: ['cht_2'] });
+            expect(android.removed.at(-1)?.chatIds).toEqual(['cht_2']);
+        });
+
         test('removals bypass the real-push budget and never target a chat that was not sent', async () => {
             const { service, machineId, android } = await statusPhone();
             const chatIds = Array.from({ length: 31 }, (_, i) => `cht_${i}`);

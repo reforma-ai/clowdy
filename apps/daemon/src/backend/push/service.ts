@@ -23,6 +23,8 @@ const MAX_REGISTRATIONS = 10;
 /** Pushes of one machine in a minute. More than that is a machine gone wrong, not news. */
 const MAX_PUSHES = 30;
 const WINDOW_MS = 60_000;
+/** How long a removal is sent again with a snapshot, for a phone that missed it. */
+const REMOVED_KEPT_MS = 7 * 24 * 60 * 60_000;
 
 const registration = {
     appId: z.enum(BACKEND_PUSH_APP_IDS),
@@ -233,15 +235,16 @@ export class BackendPush {
         return new Set(rows.filter(({ platform }) => platforms.includes(platform)).map(({ id }) => id));
     }
 
-    /** Sessions that ran out are not deleted themselves, so their phones are forgotten here. */
-    async forgetExpired(): Promise<void> {
+    /** Sessions that ran out are not deleted themselves, so their phones are forgotten here, and so are removals that every snapshot would send again. */
+    async forgetExpired(now = Date.now()): Promise<void> {
         if (!this.platforms.length) return;
-        await this.store.db.write(tx =>
-            tx.execute(
+        await this.store.db.write(async tx => {
+            await tx.execute(
                 'DELETE FROM push_registrations WHERE "credentialId" IN (SELECT id FROM credential_lifecycle WHERE "expiresAt"<=$1)',
-                [Date.now()]
-            )
-        );
+                [now]
+            );
+            await tx.execute('DELETE FROM push_deliveries WHERE active=0 AND "updatedAt"<$1', [now - REMOVED_KEPT_MS]);
+        });
     }
 
     /** Sends a machine's event to the phones of its owner. Never throws, and drops what is not valid or too much. */
@@ -348,7 +351,7 @@ export class BackendPush {
                     if (!remove(row.chatId)) continue;
                     // Reserve the higher revision before any network wait. A late show cannot resurrect it.
                     await tx.execute(
-                        'UPDATE push_deliveries SET revision=$1,"updatedAt"=$2 WHERE "credentialId"=$3 AND "machineId"=$4 AND "chatId"=$5 AND revision<=$1',
+                        'UPDATE push_deliveries SET revision=$1,"updatedAt"=CASE WHEN active=1 THEN $2 ELSE "updatedAt" END WHERE "credentialId"=$3 AND "machineId"=$4 AND "chatId"=$5 AND revision<=$1',
                         [revision, Date.now(), row.credentialId, machineId, row.chatId]
                     );
                     const batch = grouped.get(row.credentialId) ?? { target: row, chatIds: [] };
