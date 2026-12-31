@@ -381,11 +381,11 @@ export function ConversationView({
                         }}
                     >
                         <div ref={overlayContent} className={styles.overlayContent}>
-                            <div ref={bannerStack} className={styles.bannerStack} hidden={ownAnswer !== undefined}>
+                            <div ref={bannerStack} hidden={ownAnswer !== undefined}>
                                 {banners}
                                 {run && workPlan && <WorkProgressBanner key={run.id} run={run} plan={workPlan} />}
                             </div>
-                            <div>{bottom}</div>
+                            {bottom}
                         </div>
                     </ContentColumn>
                 </div>

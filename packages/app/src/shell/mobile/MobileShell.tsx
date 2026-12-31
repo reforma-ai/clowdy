@@ -2,7 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Message } from '@clowdy/icons/14';
-import { LeftSidebar } from '@clowdy/icons/16';
+import { LeftSidebar, RightSidebar } from '@clowdy/icons/16';
 import { useBackLayer } from '@clowdy/lib/backLayers';
 import { useVisualViewportFrame } from '@clowdy/lib/visualViewport';
 import { observer } from 'mobx-react-lite';
@@ -14,7 +14,6 @@ import { ClientTrustNotice } from '../../features/backends/ClientTrustNotice';
 import { newChatDraftKey } from '../../features/chats/composerDrafts';
 import { composerEngine } from '../../features/chats/composerEngine';
 import { ActivePlaceProvider, PanelTabItems, SidePanelContent, useSidePanel } from '../../features/sidePanel';
-import { PanelIcon } from '../../features/sidePanel/PanelIcon';
 import { visiblePanelTabs } from '../../features/sidePanel/panelOrder';
 import { ScreenLayoutContext } from '../../shared';
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
@@ -317,7 +316,7 @@ const ChatBar = observer(function ChatBar({
                         aria-label={m.desktop_conversation_tools()}
                         onPress={() => onShow('tools')}
                     >
-                        <PanelIcon state="small" />
+                        <RightSidebar />
                     </Button>
                 </div>
             )}
