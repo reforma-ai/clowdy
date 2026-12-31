@@ -6,7 +6,7 @@ The signed `Clowdy-<version>-android.apk` goes into the [mobile GitHub prereleas
 
 ## Nightly from main
 
-The same workflow checks `main` each day at 06:00 in `America/Montevideo`. Use **Release mobile** on `main` to run Nightly manually. Both platforms use the same triggering commit and skip inputs already published for that platform. The Nightly patch and Android version code count all commits reachable from the triggering revision.
+The same workflow checks each push to `main` for Nightly changes. Use **Release mobile** on `main` to run Nightly manually. Both platforms use the same triggering commit and skip inputs already published for that platform. The Nightly patch and Android version code count all commits reachable from the triggering revision.
 
 If Apple rejects a build during processing, choose **Retry the selected Nightly revision if Apple rejected it after upload** on a manual Nightly run.
 

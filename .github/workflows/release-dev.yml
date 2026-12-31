@@ -1,9 +1,8 @@
 name: Release Nightly desktop and Linux
 
 on:
-    schedule:
-        - cron: '0 6 * * *'
-          timezone: America/Montevideo
+    push:
+        branches: [main]
     workflow_dispatch: {}
 
 # A running publish completes before another starts. Archives stay available for clients holding an older manifest.
@@ -39,7 +38,7 @@ jobs:
                   bun-version-file: package.json
             - run: bun install --frozen-lockfile
             - id: revision
-              name: Skip an already published revision
+              name: Check for unpublished Nightly inputs
               run: bun apps/desktop/scripts/publish-ota.ts --check-dev
               env:
                   GH_TOKEN: ${{ github.token }}

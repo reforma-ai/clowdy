@@ -176,7 +176,7 @@ Review the generated PR and merge it with a merge commit. It records the exact t
 
 - **Desktop and Linux.** Compatible changes publish a desktop OTA and Linux packages. A change to the installed shell increments its patch version and publishes Mac and Windows installers with the compatible desktop bundle and Linux packages.
 - **Mobile.** Changed, enabled platforms get a new Android APK or TestFlight upload. Their jobs publish independently. See [Mobile releases](apps/mobile/RELEASING.md).
-- **Nightly.** Desktop, Linux and mobile check the scheduled `main` commit at 06:00 America/Montevideo. The desktop Nightly uses the latest compatible shell.
+- **Nightly.** Each push to `main` checks the desktop, Linux and mobile inputs. Nightly publishes changes from that revision. Desktop Nightly uses the latest compatible shell.
 - **Cloud Preview.** Changes to the server, web pages or shared inputs on `main` deploy to `cloud.clowdy.app`.
 
 Retry failed targets from the same **Release Stable** run. Published versions are kept. When a version was allocated to a concurrent release, prepare a new PR from the updated `main`.

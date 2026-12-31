@@ -12,9 +12,8 @@ on:
             ios:
                 type: boolean
                 required: true
-    schedule:
-        - cron: '0 6 * * *'
-          timezone: America/Montevideo
+    push:
+        branches: [main]
     workflow_dispatch:
         inputs:
             retry_testflight:
@@ -22,9 +21,10 @@ on:
                 type: boolean
                 default: false
 
+# Stable supplies the approved revision through workflow_call. Direct pushes and dispatches build Nightly.
 # Queue builds per channel so a release can finish without replacing a pending build.
 concurrency:
-    group: release-mobile-${{ github.ref }}-${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.revision == '')) && 'nightly' || 'stable' }}
+    group: release-mobile-${{ github.ref }}-${{ inputs.revision && 'stable' || 'nightly' }}
     queue: max
 
 permissions:
@@ -32,7 +32,7 @@ permissions:
 
 env:
     NODE_VERSION: 24
-    CLOWDY_MOBILE_CHANNEL: ${{ (github.event_name == 'schedule' || (github.event_name == 'workflow_dispatch' && inputs.revision == '')) && 'nightly' || 'stable' }}
+    CLOWDY_MOBILE_CHANNEL: ${{ inputs.revision && 'stable' || 'nightly' }}
 
 jobs:
     web:

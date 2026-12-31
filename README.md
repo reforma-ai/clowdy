@@ -53,7 +53,7 @@ Open Clowdy, install or sign in to a supported agent, add a Space with your proj
 
 On Desktop, **Continue without signing in** opens a local workspace for your folders and configured agents (awaiting release integration). Sign in for tasks, shared memory, sync and collaboration. To use an existing local Space with your account, open its settings and choose **Connect**. The folders and chats already on the device stay with that Space.
 
-The **Release channel** setting in **About** lets you choose Stable or daily Nightly updates from `main` (workflow change awaiting integration). The choice belongs to your account: your other desktop apps and the managed Linux servers you own follow it. Compatible desktop updates apply on relaunch (awaiting release integration).
+The **Release channel** setting in **About** lets you choose Stable or Nightly updates that build after changes land on `main` (workflow change awaiting integration). The choice belongs to your account. Your other desktop apps and the managed Linux servers you own follow it. Compatible desktop updates apply on relaunch (awaiting release integration).
 
 ## What makes Clowdy different
 

@@ -149,17 +149,17 @@ To try the macOS script without a public repository, download `latest-mac.yml` a
 - **Without GitHub:** `bun scripts/ota-local.ts` in `apps/desktop` serves a test bundle to a development run ([AGENTS.md → Releases](AGENTS.md#releases), "Trying OTA locally").
 
 
-## Daily Dev publication
+## Nightly publication
 
 The app shows this channel as **Nightly**. Its ID, workflow and assets keep the name `dev`.
 
-**Release Nightly desktop and Linux** runs daily at 06:00 in `America/Montevideo` and by manual
-dispatch on `main`. Both releases use the triggering revision, and unchanged release inputs
+**Release Nightly desktop and Linux** runs on each push to `main` and by manual dispatch on
+`main`. Both releases use the triggering revision, and unchanged release inputs
 can reuse the last published build. Desktop Nightly uses the compatible published shell and
 Linux Nightly publishes independently. Cloud Preview has its own workflow.
 
 Configure the `desktop-release` environment to allow the default branch for the
-scheduled job (and any explicitly permitted manual dispatch branch). Set variable
+push and manual jobs. Set variable
 `CLOWDY_DEV_OTA_PUBLIC_KEY` to the dedicated Ed25519 SPKI PEM public key and secret
 `CLOWDY_DEV_OTA_SIGNING_KEY` to its PKCS#8 PEM private key. Keep these distinct from
 the Stable keys. The public key must also be available as a repository variable

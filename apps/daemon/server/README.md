@@ -104,7 +104,7 @@ New managed execution devices installed from an official release update automati
 
 The Linux package checks for a higher release number shortly after startup and about once an hour after each check. It uses the release public key packaged with the server to verify the announcement, the versioned server manifest, and the archive for its own architecture before unpacking. A systemd user timer runs the check independently of the daemon. On hosts using Clowdy's background-process launcher, checks run while the daemon is running.
 
-On Stable, eligible packages come from the stable OTA channel and the latest stable desktop release. On Nightly they come from the daily server announcement. When a release changes the daemon protocol, update older desktop apps before connecting them to an upgraded host.
+On Stable, eligible packages come from the stable OTA channel and the latest stable desktop release. On Nightly they come from the server announcement published when relevant changes land on `main`. When a release changes the daemon protocol, update older desktop apps before connecting them to an upgraded host.
 
 The updater skips a stopped daemon or one with active runs. It uses the manual upgrade's database backup, restart, and health checks. A failed or manually rolled-back release is skipped until a newer release is published. Manual upgrades can still install any supported package. Review automatic checks in `journalctl --user -u clowdy-server-update.service` or the daemon log when using the background launcher.
 
