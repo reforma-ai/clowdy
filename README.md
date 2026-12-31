@@ -23,6 +23,7 @@
 Running one coding agent is easy. Running a whole team across several projects without losing track of decisions, changes and responsibilities is a different challenge. That's why Clowdy exists.
 
 - **Control your agents:** Pick providers, models and roles. Delegate, monitor and steer their work. Enable fast mode in supported chats.
+- **Developer tools (preview, awaiting integration):** Check each device’s developer tools in Settings, install or ignore missing ones, and recover a failed worktree setup by installing its missing tool from the card.
 - **Set up tools once:** Share skills and MCP servers across supported agents. Give each Space the tools its projects need.
 - **Keep context across agents:** One memory shared by Claude, Codex and every other agent, and a chat that can move to another provider mid-conversation without losing its history.
 - **Control the process:** Define how agents plan, review and deliver. Decide when they need your input.

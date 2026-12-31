@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-31
 
+- See developer tools for each device in Settings, install missing tools or ignore them, and install a missing tool from a failed worktree setup card before it retries the same message automatically (awaiting integration).
 - See how a chat's worktree is prepared, step by step, in a card with the time each step took. When the setup fails, the card says why, **Try again** runs it for the same message, and **Continue anyway** starts the agent without the setup command that failed (awaiting integration).
 - Maintainers can promote a tested revision to Stable through one release PR. The PR lists the mobile builds and whether Desktop needs OTA or new installers. Cloud Preview and Nightly build from main (awaiting integration).
 

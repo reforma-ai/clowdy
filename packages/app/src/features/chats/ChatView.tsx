@@ -225,9 +225,14 @@ export function ChatView({
     const setupActions = useCallback(
         (item: StreamItem) =>
             item.id === failedSetup && item.body.kind === 'tool' ? (
-                <WorkspaceSetupActions chatId={chat.id} canContinue={item.body.setup?.canContinue === true} />
+                <WorkspaceSetupActions
+                    chatId={chat.id}
+                    canContinue={item.body.setup?.canContinue === true}
+                    missingProgram={item.body.setup?.steps.find(step => step.state === 'error')?.missingProgram}
+                    transport={transport}
+                />
             ) : null,
-        [failedSetup, chat.id]
+        [failedSetup, chat.id, transport]
     );
     const followLatest = useCallback(() => streamView.current?.followLatest(), []);
     // The question the orchestrator waits on is answered in the stream, where its card draws the fields of these boxes; the message box is out of the way meanwhile.
