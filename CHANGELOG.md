@@ -4,6 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-31
 
+- Maintainers can promote a tested revision to Stable through one release PR. The PR lists the mobile builds and whether Desktop needs OTA or new installers. Cloud Preview and Nightly build from main (awaiting integration).
+
 - Signing in to a provider, GitHub or GitLab opens a window with numbered steps: open the page, copy or paste the code, done. The message box and the usage popover open it in place, without a trip to Settings (awaiting integration).
 - Grok Build runs on version 2, with its own account and usage readings (awaiting integration).
 - The Cursor agent is no longer supported: it is gone from Providers, the model picker, image generation and Git text. A chat that ran on it still opens, but takes no new messages. Opening folders and files in the Cursor editor works as before (awaiting integration).
@@ -15,7 +17,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 - Choose how a single message reaches a working agent: right-click Send, or hold it on a phone, and pick **Steer** or **Add to queue**. Enter keeps the way set in Settings → Chat (awaiting integration).
 - Clowdy for Android, iPhone and iPad delivers chat activity through system notifications while the app is running. The app asks for permission on first launch, and Settings → Notifications shows its state. Tap a notification to open the chat (awaiting integration).
 - New worktrees always fetch fresh commits from `origin` before branching, even when starting from a local branch such as `main`, and Sync, Update and worktree creation fast-forward clean, idle checkouts of the default branch automatically. **Smart mode** now runs in the daemon across all your devices inside the unified **Sync** card in Settings → Source Control, paired with a configurable **Background updates** schedule (every hour by default) that keeps clean, idle main checkouts and worktrees up to date from their base whenever there are no conflicts (awaiting integration).
-- A separate Clowdy Nightly app can be installed alongside Stable on Android, iPhone and iPad. Nightly uses daily builds from `next` and updates through its own GitHub prerelease or TestFlight app (awaiting Nightly signing setup).
+- A separate Clowdy Nightly app can be installed alongside Stable on Android, iPhone and iPad. Nightly builds from `main` and updates through its own GitHub prerelease or TestFlight app (awaiting Nightly signing setup).
 - Clowdy for Android can check for a newer APK in Settings, verify the download and open Android's installer to update a sideloaded copy (Android preview).
 - Changes to the mobile app and its shared packages on `main` can publish a signed Android APK to the mobile GitHub prerelease and upload the matching iPhone and iPad build to TestFlight (Android preview, with TestFlight signing pending).
 - Run a command an agent suggests with one click: the play button on its block opens the Terminal tab in the chat's folder or worktree and runs it there. The terminal stays open, and the next command runs in it too. The agent decides which commands get the button (awaiting integration).

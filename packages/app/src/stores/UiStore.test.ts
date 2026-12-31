@@ -2271,6 +2271,25 @@ describe('the window of a phone', () => {
         expect(ui.chatListOpen).toBe(false);
     });
 
+    it('keeps the list and covering panel on show when settling on another chat after the open one goes away', () => {
+        const ui = phone();
+        const project = ui.forProject('p');
+
+        ui.setChatListOpen(true);
+        project.settleOnChat('c-2');
+        expect(project.chatId).toBe('c-2');
+        expect(ui.chatListOpen).toBe(true);
+
+        project.openSidePanelTab('info');
+        expect(project.sidePanelCoversChat).toBe(true);
+        project.settleOnChat('c-3');
+        expect(project.chatId).toBe('c-3');
+        expect(project.sidePanelOpen).toBe(true);
+
+        project.openChat('c-4');
+        expect(project.sidePanelOpen).toBe(false);
+    });
+
     it('knows whether Settings was opened on a page', () => {
         const ui = phone();
 

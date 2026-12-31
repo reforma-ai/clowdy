@@ -1,16 +1,13 @@
 name: Release shell
-# A shell release is cut by raising `version` in apps/desktop/package.json on main (or by running this by hand).
-# A push that keeps the version (a new dependency, a change to this file) releases nothing.
-# Rules: apps/desktop/AGENTS.md (Releases) and apps/desktop/scripts/release-shell.ts.
+# Build and publish the approved Stable native installers and their bootstrap bundle.
 
 on:
-    push:
-        branches:
-            - main
-        paths:
-            - 'apps/desktop/package.json'
-            - '.github/workflows/release-shell.yml'
-    workflow_dispatch: {}
+    workflow_call:
+        inputs:
+            revision:
+                description: Approved commit to build
+                required: true
+                type: string
 
 # One release at a time. A newer run never cancels a running one; it replaces only a run still waiting.
 concurrency:
@@ -32,9 +29,10 @@ jobs:
             ota_key: ${{ steps.key.outputs.key }}
             dev_ota_key: ${{ steps.key.outputs.dev_key }}
         steps:
-            # History for the version before the push.
+            # Keep the existing shell tags for retries and release version checks.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ inputs.revision }}
                   fetch-depth: 0
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
@@ -49,10 +47,16 @@ jobs:
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
             # build, skip (version unchanged, or out already), or fail (not above the newest release).
             - id: decide
-              run: bun apps/desktop/scripts/release-shell.ts decide
+              run: |
+                  set -euo pipefail
+                  version="$(bun -p 'require("./apps/desktop/package.json").version')"
+                  if target="$(git rev-parse --verify --quiet "refs/tags/v${version}^{commit}")" && [[ "$target" != "$(git rev-parse HEAD)" ]]; then
+                      echo "::error::Shell $version already belongs to another release. Prepare a new Stable release from an updated main revision."
+                      exit 1
+                  fi
+                  bun apps/desktop/scripts/release-shell.ts decide
               env:
                   GH_TOKEN: ${{ github.token }}
-                  BEFORE_SHA: ${{ github.event_name == 'push' && github.event.before || '' }}
 
     # Build jobs never publish. Both macOS architectures build in one electron-builder run, so one latest-mac.yml covers both.
     macos:
@@ -65,6 +69,7 @@ jobs:
             # Full history: the bundle version counts all reachable commits.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ inputs.revision }}
                   fetch-depth: 0
             # Vite and electron-builder run on the runner's Node.
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -204,6 +209,8 @@ jobs:
         runs-on: macos-latest
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  ref: ${{ inputs.revision }}
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
                   node-version: ${{ env.NODE_VERSION }}
@@ -221,6 +228,8 @@ jobs:
         steps:
             # The tests read no git history, so the default shallow checkout is enough.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  ref: ${{ inputs.revision }}
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
                   node-version: ${{ env.NODE_VERSION }}
@@ -240,6 +249,7 @@ jobs:
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ inputs.revision }}
                   fetch-depth: 0
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
@@ -281,6 +291,7 @@ jobs:
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ inputs.revision }}
                   fetch-depth: 0
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
@@ -313,7 +324,17 @@ jobs:
                   CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
                   CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
-            - run: bun apps/desktop/scripts/release-shell.ts publish
+            - name: Publish the shell for the approved commit
+              run: |
+                  set -euo pipefail
+                  source="$(git rev-parse HEAD)"
+                  version="$(bun -p 'require("./apps/desktop/package.json").version')"
+                  env GITHUB_SHA="$source" bun apps/desktop/scripts/release-shell.ts publish
+                  target="$(git ls-remote --exit-code origin "refs/tags/v$version" | cut -f1)"
+                  if [[ "$target" != "$source" ]]; then
+                      echo "::error::Shell $version belongs to a different source. Prepare a new Stable release from updated main."
+                      exit 1
+                  fi
               env:
                   GH_TOKEN: ${{ github.token }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}

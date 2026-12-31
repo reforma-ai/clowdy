@@ -48,11 +48,13 @@ Then move `ota-private.pem` into your password manager and delete the file. The 
 
 **Settings → Actions → General → Actions permissions** must allow the workflows. The default, "Allow all actions and reusable workflows", works. If you restrict it to selected actions, allow the GitHub-owned ones and `oven-sh/setup-bun@*`.
 
-## 3. Cut a shell release
+## 3. Prepare a Stable release
 
-A release is cut from `main`, which work reaches through the pull request from `next` ([GITFLOW.md → Pull Requests](../../GITFLOW.md#pull-requests)). The repository's ruleset **Protect main** (**Settings → Rules → Rulesets**) must let that merge through: it may require a pull request, but with **Restrict updates** on and nobody on its bypass list every merge stops at "Cannot update this protected ref", whatever the checks say.
+In **Actions → Prepare Stable release → Run workflow**, select `main`. Leave **revision** empty for the latest successful Desktop Nightly or enter the full SHA of another tested `main` commit. Open the PR from the run summary, review its targets, then merge it. The PR pins the release even if a later feature lands on `main` while it is open. If the tested revision predates a newly published shell, test a newer revision before preparing the next Stable release. Stable only publishes when the release changeset reaches `main` through a merge.
 
-Raise `version` in `apps/desktop/package.json` above the newest release (`major.minor.patch` only, for example `0.1.1` to `0.2.0`) in that pull request and merge it. Or open **Actions → Release shell → Run workflow** on `main`, which releases the current version if no release has it yet. A push that keeps the version releases nothing, so to re-run a release that failed, use the manual run.
+For the preparation workflow to open a PR, allow GitHub Actions to create PRs in the repository's Actions settings. Alternatively supply a repository secret named `CLOWDY_RELEASE_PR_TOKEN` with access to create a branch and open a PR. Existing release environments continue to supply artifact signing credentials.
+
+The planner compares shell inputs with the latest published shell. For a change to Electron, preload, native code or another shell input, the PR proposes the next patch in `apps/desktop/package.json`. Compatible changes keep that version and publish OTA. The PR also lists any Android or iOS releases. Use **Re-run failed jobs** on **Release Stable** to retry the same approval.
 
 The run takes about half an hour: `decide`, then `macos`, `windows`, `macos-test` and `windows-test` side by side, then `publish`. The `macos-test` and `windows-test` jobs run the shell and release-script tests beside packaging; the release does not run renderer tests. `publish` runs only when both builds and both test jobs succeed. It signs and verifies a compatible bootstrap bundle and adds it to the draft release before making the installers public. A failed run leaves the version unreleased, so fix it and run it again. Each published `v<version>` release must keep its `manifest.json` and named bundle archive: that pair is the fallback for fresh installations of that shell.
 
@@ -62,7 +64,7 @@ Without working Apple secrets the `macos` job warns "Unsigned macOS build" and s
 
 ## 4. OTA bundles from then on
 
-Every push to `main` that touches `apps/desktop`, `apps/daemon`, `packages`, the root `package.json`, or `bun.lock` runs **Release OTA bundle**. It builds the bundle and publishes `bundle-<number>.tar.gz` and `manifest.json` to the prerelease tagged `ota`. Leave that release and its archives alone: clients may still be downloading an archive named by an earlier manifest. Do not mark it Latest.
+When a Stable release approves a compatible desktop or Linux change, **Release OTA bundle** builds the pinned bundle and publishes `bundle-<number>.tar.gz` and `manifest.json` to the prerelease tagged `ota`. Leave that release and its archives alone: clients may still be downloading an archive named by an earlier manifest. Do not mark it Latest.
 
 Each published bundle also has Linux x64 and arm64 server archives and a signed `server-manifest-<number>.json`. OTA server packages live in the prerelease `server-<number>`; bootstrap packages live in their shell release. Keep these assets available for clients using older bundles. The existing OTA signing key signs the server manifest, and the build runs before the private key is supplied.
 
@@ -73,7 +75,7 @@ A run that publishes nothing says why in a notice at the top of its summary:
 | `CLOWDY_OTA_SIGNING_KEY is not set`, `CLOWDY_OTA_PUBLIC_KEY is not set` | Step 1 |
 | `No shell is released yet` | Step 3 |
 | `Shell <version> is not released yet` | Nothing: the version was just raised, and that shell release carries the bundle |
-| `The shell changed since v<version>` | Raise the shell version (step 3); its release carries the bundle |
+| `The shell changed since v<version>` | Prepare a Stable release that includes the proposed shell version; the installer release carries the bundle |
 | `There is no tag v<version>` | The version in `apps/desktop/package.json` was never released: raise it above the newest release |
 | `Bundle <number> is out already` | Nothing |
 
@@ -147,18 +149,17 @@ To try the macOS script without a public repository, download `latest-mac.yml` a
 - **Without GitHub:** `bun scripts/ota-local.ts` in `apps/desktop` serves a test bundle to a development run ([AGENTS.md → Releases](AGENTS.md#releases), "Trying OTA locally").
 
 
-## Daily Dev publication
+## Nightly publication
 
 The app shows this channel as **Nightly**. Its ID, workflow and assets keep the name `dev`.
 
-`release-dev.yml` runs daily at 06:00 in `America/Montevideo` and by manual dispatch. Install the
-workflow on the default branch: GitHub schedules run there, but checkout explicitly
-selects `next` with full history. Release targets use that checkout's HEAD SHA,
-not the default branch event SHA. Runs serialize independently of Stable and alpha.
-No desktop shell or alpha backend deployment runs in this workflow.
+**Release Nightly desktop and Linux** runs on each push to `main` and by manual dispatch on
+`main`. Both releases use the triggering revision, and unchanged release inputs
+can reuse the last published build. Desktop Nightly uses the compatible published shell and
+Linux Nightly publishes independently. Cloud Preview has its own workflow.
 
 Configure the `desktop-release` environment to allow the default branch for the
-scheduled job (and any explicitly permitted manual dispatch branch). Set variable
+push and manual jobs. Set variable
 `CLOWDY_DEV_OTA_PUBLIC_KEY` to the dedicated Ed25519 SPKI PEM public key and secret
 `CLOWDY_DEV_OTA_SIGNING_KEY` to its PKCS#8 PEM private key. Keep these distinct from
 the Stable keys. The public key must also be available as a repository variable
@@ -183,11 +184,9 @@ Retain all versioned archives indefinitely; retries accept only byte-identical
 assets. A complete existing server release plus a desktop gate that requires no
 publication skips rebuilding; interrupted uploads are retried.
 
-While the shell gate skips OTA, `ota-dev` keeps its last bundle. A Nightly app that got a
-newer shell takes the bundle of that shell's own release, checked with the Stable key,
-and returns to `ota-dev` once a newer bundle is there. Bundle numbers count commits, so after
-a shell release that did not come from `next`, merge `main` into `next` and publish Nightly:
-until then the bundle of that release can have the higher number and lack work of `next`.
+While the shell gate skips OTA, `ota-dev` keeps its last bundle. A Nightly app that gets a newer
+shell takes the bundle of that shell's own release, checked with the Stable key, and returns to
+`ota-dev` once a newer compatible bundle is there.
 
 The packages of each channel also carry the public key of the other one, as
 `otherPublicKey` in the release source, so a server can follow the channel its

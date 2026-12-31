@@ -1,9 +1,8 @@
-name: Release Dev bundles
+name: Release Nightly desktop and Linux
 
 on:
-    schedule:
-        - cron: '0 6 * * *'
-          timezone: America/Montevideo
+    push:
+        branches: [main]
     workflow_dispatch: {}
 
 # A running publish completes before another starts. Archives stay available for clients holding an older manifest.
@@ -16,8 +15,9 @@ permissions:
 
 jobs:
     publish:
+        if: github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
-        # The signing key lives in this environment, which only main (and next) may use.
+        # The signing key lives in this environment.
         environment: desktop-release
         permissions:
             contents: write
@@ -27,7 +27,7 @@ jobs:
             # Full history and tags: the bundle version counts all reachable commits, and the shell's files are compared with its release tag.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
-                  ref: next
+                  ref: ${{ github.sha }}
                   fetch-depth: 0
             # Vite runs on the runner's Node.
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -38,7 +38,7 @@ jobs:
                   bun-version-file: package.json
             - run: bun install --frozen-lockfile
             - id: revision
-              name: Skip an already published revision
+              name: Check for unpublished Nightly inputs
               run: bun apps/desktop/scripts/publish-ota.ts --check-dev
               env:
                   GH_TOKEN: ${{ github.token }}

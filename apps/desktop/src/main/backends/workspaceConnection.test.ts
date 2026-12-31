@@ -2671,4 +2671,56 @@ describe('transient probe resilience', () => {
         expect(pings).toBe(pingsAtClose);
         expect(clearIntervalSpy).toHaveBeenCalled();
     });
+
+    it('keeps the socket when more frames follow an answer over 1 MiB that the window has not read yet', async () => {
+        const wss = new WebSocketServer({ noServer: true });
+        const server: Server = createServer((_req, res) => {
+            res.writeHead(200, { 'content-type': 'application/json' }).end('{"ok":true}');
+        });
+        const large = JSON.stringify({ type: 'response', body: 'x'.repeat(2_300_000) });
+        const small = Array.from({ length: 20 }, (_, index) => JSON.stringify({ type: 'unsubscribed', id: index }));
+        server.on('upgrade', (req, socket, head) => {
+            wss.handleUpgrade(req, socket, head, ws => {
+                ws.on('message', () => {
+                    for (const frame of [large, ...small]) ws.send(frame);
+                });
+            });
+        });
+        await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+        cleanup.push(async () => {
+            wss.close();
+            server.closeAllConnections();
+            await new Promise<void>(resolve => server.close(() => resolve()));
+        });
+        const { port } = server.address() as { port: number };
+        const connection = new WorkspaceConnection({
+            selection: { connectionId: 'cloud', backendId: 'b_cloud', userId: 'u1', machineId: 'm_cloud' },
+            resolve: async () => ({ url: `http://127.0.0.1:${port}`, token: 'cloud-tok' }),
+            probeBackend: async () => ({ ok: true, status: 200, body: { ok: true } }),
+        });
+        cleanup.push(() => connection.stop());
+        await connection.start();
+        const local = connection.address!;
+        const ws = new WebSocket(`${local.url.replace('http', 'ws')}/v1/interactive`, ['clowdy.interactive.v1'], {
+            origin: 'app://clowdy',
+            headers: { authorization: `Bearer ${local.token}` },
+        });
+        cleanup.push(async () => ws.terminate());
+        const received: string[] = [];
+        let closed = false;
+        ws.on('message', data => received.push(data.toString()));
+        ws.once('close', () => {
+            closed = true;
+        });
+        await new Promise<void>(resolve => ws.once('open', () => resolve()));
+
+        // Twice: the second proves the relay reads on after it waited.
+        for (const answers of [1, 2]) {
+            ws.send('{}');
+            await vi.waitFor(() => expect(closed || received.length === answers * (small.length + 1)).toBe(true));
+        }
+
+        expect(closed).toBe(false);
+        expect(received).toEqual([large, ...small, large, ...small]);
+    });
 });

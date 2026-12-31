@@ -1188,7 +1188,7 @@ export function AgentList({
     // The grid does not report a selection when the open row is pressed again.
     const onClick = (event: MouseEvent) => {
         const target = event.target as Element;
-        if (target.closest('button, [data-renaming]')) return;
+        if (target.closest('button, [data-row-controls], [data-renaming]')) return;
         const key = target.closest('[role="row"]')?.getAttribute('data-key');
         if (key && key === selectedId) showSelected();
     };
