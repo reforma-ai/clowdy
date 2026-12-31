@@ -88,8 +88,15 @@ describe('the pull request of a branch in the chat list', () => {
         await wait();
 
         expect(read).toHaveBeenCalledTimes(1);
+        expect(badge().textContent).toBe('');
         expect(card()?.textContent).toContain('Charge a weekend surcharge');
         expect(card()?.textContent).toContain('PR #128');
+        const commits = card()?.querySelector<HTMLElement>('[data-pr-commits]');
+        const status = card()?.querySelector<HTMLElement>('[data-state="open"]');
+        expect(commits?.textContent).toBe('2');
+        expect(commits?.getAttribute('role')).toBe('img');
+        expect(commits?.getAttribute('aria-label')).toBe('2 commits');
+        expect(commits!.compareDocumentPosition(status!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(card()?.textContent).toContain('5 of 7 done');
         expect(card()?.querySelectorAll('[data-job]')).toHaveLength(7);
         expect(badge().getAttribute('aria-describedby')).toBe(card()!.id);

@@ -1135,21 +1135,25 @@ export function fixtureGitPullRequest(
     > = {
         open: pullRequest(128, 'Charge a weekend surcharge', {
             state: 'open',
+            commitCount: FIXTURE_GIT_COMMITS.length,
             reviewDecision: 'review_required',
             mergeability: 'blocked',
             checks: { state: 'failing', passing: 3, failing: 1, pending: 2, skipped: 1 },
         }),
         draft: pullRequest(54, 'Take payments with Stripe', {
             state: 'draft',
+            commitCount: 3,
             checks: { state: 'pending', passing: 0, failing: 0, pending: 1, skipped: 0 },
         }),
         merged: pullRequest(31, 'Release the booking form', {
             state: 'merged',
+            commitCount: 5,
             reviewDecision: 'approved',
             checks: { state: 'passing', passing: 3, failing: 0, pending: 0, skipped: 0 },
         }),
         closed: pullRequest(19, 'Try a three-step booking form', {
             state: 'closed',
+            commitCount: 1,
             checks: { state: 'failing', passing: 0, failing: 1, pending: 0, skipped: 0 },
         }),
     };

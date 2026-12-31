@@ -31,6 +31,15 @@ describe('the words of a pull request site', () => {
         expect(pullRequestLabel(pr, 'gitlab')).toBe(
             'Open merge request 12 on GitLab: Open, Charge a weekend surcharge, 1 failed, 2 passed'
         );
+        expect(pullRequestLabel({ ...pr, commitCount: 13 })).toBe(
+            'Open PR 12 on GitHub: Open, Charge a weekend surcharge, 13 commits, 1 failed, 2 passed'
+        );
+        expect(pullRequestLabel({ ...pr, commitCount: 1 })).toBe(
+            'Open PR 12 on GitHub: Open, Charge a weekend surcharge, 1 commit, 1 failed, 2 passed'
+        );
+        expect(pullRequestLabel({ ...pr, commitCount: 0 })).toBe(
+            'Open PR 12 on GitHub: Open, Charge a weekend surcharge, 1 failed, 2 passed'
+        );
     });
 
     it('resolves repository providers and commit URLs for GitHub and GitLab', () => {

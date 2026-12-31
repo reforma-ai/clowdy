@@ -114,7 +114,7 @@ function queryOf(omitted: ReadonlySet<string>): string {
     return [
         'query($owner: String!, $name: String!, $head: String!) { repository(owner: $owner, name: $name) { defaultBranchRef { name }',
         `pullRequests(headRefName: $head, first: ${PULL_REQUESTS_READ}, orderBy: { field: CREATED_AT, direction: DESC }) { nodes {`,
-        `number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } ${optional}`,
+        `number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } commits(first: 1) { totalCount } ${optional}`,
         '} } } }',
     ].join(' ');
 }

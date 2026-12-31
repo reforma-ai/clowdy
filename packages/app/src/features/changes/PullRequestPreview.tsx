@@ -11,7 +11,7 @@ import { failedJobs, orderedJobs } from '../ciRuns/ciRun';
 import { usePullRequestCi } from '../ciRuns/usePullRequestCi';
 import { pullRequestNumber } from './forgeWords';
 import styles from './PullRequestPreview.module.css';
-import { PullRequestStatus } from './PullRequestStatus';
+import { PullRequestCommitCount, PullRequestStatus } from './PullRequestStatus';
 
 import type { GitPullRequestSummary, ProjectId } from '@clowdy/protocol';
 
@@ -52,7 +52,8 @@ export const PullRequestPreview = observer(function PullRequestPreview({
                         {pr.title || number}
                     </Text>
                     <Text variant="xs" color="secondary" className={styles.metadata}>
-                        {number}
+                        <span className={styles.number}>{number}</span>
+                        <PullRequestCommitCount count={pr.commitCount} />
                         <PullRequestStatus state={pr.state} />
                         {run && !hasNoChecks && <CiRunSummary run={run} className={styles.summary} />}
                     </Text>

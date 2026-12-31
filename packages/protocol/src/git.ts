@@ -515,6 +515,8 @@ export interface GitPullRequest {
     headCommit: string;
     /** When GitHub last changed it, in milliseconds. */
     updatedAt: number;
+    /** Number of commits in the pull request, when reported by the forge. */
+    commitCount?: number;
     reviewDecision?: GitReviewDecision;
     mergeability?: GitMergeability;
     checks: GitChecks;
@@ -579,7 +581,7 @@ export type GitPullRequestInfo =
  */
 export type GitPullRequestSummary = Pick<
     GitPullRequest,
-    'number' | 'title' | 'url' | 'state' | 'base' | 'head' | 'updatedAt'
+    'number' | 'title' | 'url' | 'state' | 'base' | 'head' | 'updatedAt' | 'commitCount'
 > & { archived?: true; headCommit?: string; movedPast?: true };
 
 export const BRANCH_PR_ARCHIVE_LIMIT = 10;

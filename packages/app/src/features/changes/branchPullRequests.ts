@@ -35,6 +35,10 @@ const branchText = ({ projectId, folderId, branch }: BranchPullRequestKey) =>
     JSON.stringify([projectId, folderId, branch]);
 const repoKey = ({ host, owner, name }: GitHubRepo) => `${host}/${owner}/${name}`.toLowerCase();
 const hidden = () => typeof document !== 'undefined' && document.hidden;
+const coversCurrent = (known: GitPullRequestSummary | undefined, pr: GitPullRequestSummary) =>
+    known !== undefined &&
+    (known.updatedAt > pr.updatedAt ||
+        (known.updatedAt === pr.updatedAt && !(known.commitCount === undefined && pr.commitCount !== undefined)));
 
 interface BranchCurrentState {
     current: { repo: GitHubRepo; pr: GitPullRequestSummary } | undefined;
@@ -107,7 +111,7 @@ export class BranchPullRequestFact {
         if (!pr) return list;
 
         const known = list.find(item => item.url === pr.url);
-        if (known && known.updatedAt >= pr.updatedAt) return list;
+        if (coversCurrent(known, pr)) return list;
 
         return [
             ...list.filter(item => item.url !== pr.url),
@@ -124,12 +128,15 @@ export class BranchPullRequestFact {
         if (this.value && (!this.value.repo || repoKey(this.value.repo) !== repoKey(repo))) return;
 
         const known = this.value?.pullRequests.find(item => item.url === pr.url);
-        if (known && known.updatedAt >= pr.updatedAt) return;
+        if (coversCurrent(known, pr)) return;
 
         if (this.current?.pr.url === pr.url && this.current.pr.updatedAt > pr.updatedAt) return;
         // A place supplies the full PR, including CI checks. The shared history only keeps its summary.
-        const { number, title, url, state, base, head, updatedAt } = pr;
-        this.current = keepEqual(this.current, { repo, pr: { number, title, url, state, base, head, updatedAt } });
+        const { number, title, url, state, base, head, updatedAt, commitCount } = pr;
+        this.current = keepEqual(this.current, {
+            repo,
+            pr: { number, title, url, state, base, head, updatedAt, ...(commitCount !== undefined && { commitCount }) },
+        });
     }
 
     /** Reads once for all callers sharing this branch. */
@@ -188,7 +195,7 @@ export class BranchPullRequestFact {
         if (this.current && !keepCurrent) {
             const { repo, pr } = this.current;
             const known = value.pullRequests.find(item => item.url === pr.url);
-            if (!value.repo || repoKey(value.repo) !== repoKey(repo) || (known && known.updatedAt >= pr.updatedAt))
+            if (!value.repo || repoKey(value.repo) !== repoKey(repo) || coversCurrent(known, pr))
                 this.current = undefined;
         }
         this.value = keepEqual(this.value, value);
@@ -309,8 +316,11 @@ export class BranchPullRequests {
         }
         const shared = this.#sharedFor(key);
         if (shared.current?.pr.url === pr.url && shared.current.pr.updatedAt > pr.updatedAt) return;
-        const { number, title, url, state, base, head, updatedAt } = pr;
-        shared.current = keepEqual(shared.current, { repo, pr: { number, title, url, state, base, head, updatedAt } });
+        const { number, title, url, state, base, head, updatedAt, commitCount } = pr;
+        shared.current = keepEqual(shared.current, {
+            repo,
+            pr: { number, title, url, state, base, head, updatedAt, ...(commitCount !== undefined && { commitCount }) },
+        });
     }
 
     /** Refreshes observed slots for this branch across views (`badge` and `history`). */
@@ -409,7 +419,7 @@ export class BranchPullRequests {
         if (!value.stale && value.repo && latest) {
             const historyValue = historySlot.fact.value;
             const knownInHistory = historyValue?.pullRequests.find(item => item.url === latest.url);
-            if (!knownInHistory || knownInHistory.updatedAt < latest.updatedAt) {
+            if (!coversCurrent(knownInHistory, latest)) {
                 historySlot.fact.noteCurrent(value.repo, latest);
             }
             return;

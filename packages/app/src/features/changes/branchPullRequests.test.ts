@@ -196,6 +196,40 @@ it('shares a newly discovered current PR until history catches up without duplic
     expect(fact.pullRequests).toEqual([open, before.pullRequests[0]]);
 });
 
+it('retains commitCount from a current PR when cached history has the same updatedAt without one', () => {
+    const store = new BranchPullRequests({ getGitBranchPullRequests: vi.fn() });
+    const fact = store.of(key);
+    const before = history();
+    const cachedOpen = {
+        ...before.pullRequests[0]!,
+        number: 45,
+        state: 'open' as const,
+        url: 'https://github.com/acme/app/pull/45',
+        updatedAt: 2,
+    };
+    const withCommits = { ...cachedOpen, commitCount: 13 };
+    fact.accept({ ...before, pullRequests: [cachedOpen] });
+    fact.noteCurrent(before.repo!, withCommits);
+    expect(fact.pullRequests[0]?.commitCount).toBe(13);
+
+    fact.accept({ ...before, pullRequests: [withCommits] });
+    expect(fact.current).toBeUndefined();
+    expect(fact.pullRequests[0]?.commitCount).toBe(13);
+
+    // A strictly newer answer without commitCount still wins over an older current PR that has one.
+    const newerMerged = { ...cachedOpen, state: 'merged' as const, updatedAt: 5 };
+    fact.accept({ ...before, pullRequests: [newerMerged] });
+    fact.noteCurrent(before.repo!, withCommits);
+    expect(fact.current).toBeUndefined();
+    expect(fact.pullRequests[0]).toEqual(newerMerged);
+
+    fact.accept({ ...before, pullRequests: [cachedOpen] });
+    fact.noteCurrent(before.repo!, withCommits);
+    fact.accept({ ...before, pullRequests: [newerMerged] });
+    expect(fact.current).toBeUndefined();
+    expect(fact.pullRequests[0]).toEqual(newerMerged);
+});
+
 it('keeps archive marks and separates current PRs from a different branch or origin', () => {
     const store = new BranchPullRequests({ getGitBranchPullRequests: vi.fn() });
     const fact = store.of(key);

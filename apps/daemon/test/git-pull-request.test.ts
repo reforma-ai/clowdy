@@ -597,8 +597,25 @@ withStandIn('PullRequests', () => {
             );
             // `PullRequestCi` reads the checks.
             expect(body.query).not.toContain('statusCheckRollup');
+            expect(body.query).toContain('commits(first: 1) { totalCount }');
             expect(body.query).toContain('reviewDecision mergeStateStatus mergeable');
             expect(body.query).not.toMatch(/detailsUrl|targetUrl/);
+        });
+
+        test('reads commitCount from commits.totalCount when present and omits invalid values', async () => {
+            const { place, head } = repoOn();
+
+            gh.reply('feature', {
+                body: graphql([node({ headRefOid: head, commits: { totalCount: 13 } })]),
+            });
+
+            expect(await pullRequestOf(place)).toMatchObject({ number: 7, commitCount: 13 });
+
+            now += 20_000;
+            gh.reply('feature', {
+                body: graphql([node({ headRefOid: head, commits: { totalCount: -1 } })]),
+            });
+            expect((await pullRequestOf(place))?.commitCount).toBeUndefined();
         });
 
         test('answers an open pull request, and leaves its checks to be read', async () => {
@@ -1559,6 +1576,30 @@ withStandIn('Branch pull request history', () => {
         await pullRequests.forget(first.place);
         expect((await read(second.place)).pullRequests.map(pr => pr.number)).toEqual([11, 10]);
         expect(gh.reads()).toEqual(['feature', 'feature']);
+    });
+
+    test('reads commitCount in branch pull request history and badge views', async () => {
+        const { place } = repoOn();
+        gh.reply('feature', {
+            body: historyPage([historyNode(10, 'OPEN', { commits: { totalCount: 13 } })]),
+        });
+        gh.reply(
+            'feature',
+            { body: historyPage([historyNode(10, 'OPEN', { commits: { totalCount: 13 } })]) },
+            '',
+            'OPEN'
+        );
+
+        const history = await read(place);
+        expect(history.pullRequests[0]).toMatchObject({ number: 10, commitCount: 13 });
+
+        await pullRequests.forget(place);
+        const badge = await pullRequests.readHistory(store, place, 'feature', 'badge');
+        expect(badge.pullRequests[0]).toMatchObject({ number: 10, commitCount: 13 });
+        const queries = gh.requests
+            .filter(req => req.path === '/graphql')
+            .map(req => String((req.body as { query?: string }).query ?? ''));
+        expect(queries.every(query => query.includes('commits(first: 1) { totalCount }'))).toBe(true);
     });
 
     test('marks the newest merged pull request once the branch has commits of its own since, also from the cache and after an archive', async () => {
