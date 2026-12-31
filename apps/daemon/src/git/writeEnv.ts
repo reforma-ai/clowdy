@@ -4,6 +4,7 @@ import { isAbsolute, join } from 'node:path';
 import { gitLine } from '../domain/git';
 import { inheritedEnv } from '../process/env';
 import { runProgram } from '../process/run';
+import { withToolPaths } from '../tools/paths';
 
 type Env = Record<string, string | undefined>;
 
@@ -104,7 +105,11 @@ export class WriteEnvironment {
     /** The environment a git write in `cwd` runs in. `address` is the remote the write talks to when `cwd` has no `origin` to tell it (a clone, which has no repository yet). */
     async of(cwd: string, address?: string): Promise<Record<string, string>> {
         // A repository's hooks run in it.
-        const base = inheritedEnv(this.#env());
+        const inherited = inheritedEnv(this.#env());
+        const base = withToolPaths(inherited, {
+            platform: this.#platform,
+            home: (this.#platform === 'win32' ? inherited.USERPROFILE : inherited.HOME) ?? this.#home,
+        });
         const env = { ...base, GIT_TERMINAL_PROMPT: '0', LANGUAGE: 'C', ...this.identity?.() };
 
         // Windows' OpenSSH keeps its agent on a named pipe that git finds by itself.

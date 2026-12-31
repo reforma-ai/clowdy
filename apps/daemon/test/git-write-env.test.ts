@@ -261,4 +261,18 @@ withStandIns('WriteEnvironment', () => {
         expect(env).toMatchObject({ GIT_TERMINAL_PROMPT: '0', SSH_AUTH_SOCK: LAUNCHD });
         expect(calls(stand.sshLog)).toEqual([]);
     });
+
+    test('includes existing user tool directories on PATH so commit hooks find installed tools', async () => {
+        const stand = standIns({ ssh: '/tmp/clowdy-test/secretive.sock' });
+        const home = tempDir('write-env-tools');
+        const localBin = join(home, '.local', 'bin');
+        const bunBin = join(home, '.bun', 'bin');
+        mkdirSync(localBin, { recursive: true });
+        mkdirSync(bunBin, { recursive: true });
+
+        const env = await environment({ HOME: home, PATH: stand.bin }, { home }).of(repositoryWithOrigin());
+        const entries = env.PATH.split(':');
+        expect(entries).toContain(localBin);
+        expect(entries).toContain(bunBin);
+    });
 });

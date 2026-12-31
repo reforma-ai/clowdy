@@ -1,11 +1,14 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
+    chmodSync,
+    existsSync,
     lstatSync,
     mkdirSync,
     mkdtempSync,
     readFileSync,
     readlinkSync,
     rmSync,
+    statSync,
     symlinkSync,
     writeFileSync,
 } from 'node:fs';
@@ -15,13 +18,22 @@ import { join } from 'node:path';
 import { Discovery } from '../src/engine/acp/discovery';
 import { terminalEnvironment } from '../src/terminals/shell';
 import {
+    assertLinkSlotsAvailable,
+    bunBinDir,
+    cargoBinDir,
     ensureNpmUserPrefix,
     ensureShellProfilePath,
+    ensureToolsWorkDir,
     linkBinaries,
     localBinDir,
     managedToolsRoot,
     mergeToolPath,
     npmGlobalBinDir,
+    pnpmBinDirs,
+    readClowdyInstalledDirs,
+    recordClowdyInstalledDirs,
+    shellProfileTarget,
+    userToolDirs,
     withToolPaths,
 } from '../src/tools/paths';
 
@@ -35,18 +47,36 @@ function makeTemp(prefix: string): string {
 
 afterEach(() => {
     while (tempDirs.length > 0) {
-        rmSync(tempDirs.pop()!, { recursive: true, force: true });
+        const dir = tempDirs.pop()!;
+        try {
+            chmodSync(dir, 0o755);
+        } catch {
+            // Ignore cleanup chmod error.
+        }
+        rmSync(dir, { recursive: true, force: true });
     }
 });
 
 describe('mergeToolPath and withToolPaths', () => {
-    test('inserts missing user tool dirs before /usr/bin while preserving Homebrew ahead', () => {
+    test('appends user tool dirs by default so stale folders never hide system binaries', () => {
         const merged = mergeToolPath(
             '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
-            ['/Users/dev/.local/bin', '/Users/dev/.bun/bin'],
+            ['/Users/dev/.cargo/bin', '/Users/dev/.bun/bin'],
             'darwin'
         );
-        expect(merged).toBe('/opt/homebrew/bin:/usr/local/bin:/Users/dev/.local/bin:/Users/dev/.bun/bin:/usr/bin:/bin');
+        expect(merged).toBe('/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/Users/dev/.cargo/bin:/Users/dev/.bun/bin');
+    });
+
+    test('places only Clowdy-recorded directories ahead of /usr/bin while preserving Homebrew ahead', () => {
+        const merged = mergeToolPath(
+            '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin',
+            ['/Users/dev/.local/bin', '/Users/dev/.cargo/bin'],
+            'darwin',
+            new Set(['/Users/dev/.local/bin'])
+        );
+        expect(merged).toBe(
+            '/opt/homebrew/bin:/usr/local/bin:/Users/dev/.local/bin:/usr/bin:/bin:/Users/dev/.cargo/bin'
+        );
     });
 
     test('does not duplicate directories already present in PATH', () => {
@@ -55,18 +85,50 @@ describe('mergeToolPath and withToolPaths', () => {
             ['/Users/dev/.local/bin', '/Users/dev/.cargo/bin'],
             'linux'
         );
-        expect(merged).toBe('/Users/dev/.local/bin:/Users/dev/.cargo/bin:/usr/bin:/bin');
+        expect(merged).toBe('/Users/dev/.local/bin:/usr/bin:/bin:/Users/dev/.cargo/bin');
     });
 
-    test('withToolPaths only adds directories that exist on disk', () => {
+    test('withToolPaths only adds existing dirs, never creates tools root on read, and prioritizes recorded dirs', () => {
         const home = makeTemp('clowdy-path-home-');
         const unchanged = withToolPaths({ PATH: '/usr/bin:/bin', HOME: home }, { platform: 'darwin', home });
         expect(unchanged.PATH).toBe('/usr/bin:/bin');
+        expect(existsSync(managedToolsRoot(home))).toBe(false);
 
         const local = localBinDir(home);
+        const cargo = join(home, '.cargo', 'bin');
         mkdirSync(local, { recursive: true });
-        const updated = withToolPaths({ PATH: '/usr/bin:/bin', HOME: home }, { platform: 'darwin', home });
-        expect(updated.PATH).toBe(`${local}:/usr/bin:/bin`);
+        mkdirSync(cargo, { recursive: true });
+
+        // Before Clowdy installs into either folder, both are appended after /usr/bin.
+        const appended = withToolPaths({ PATH: '/usr/bin:/bin', HOME: home }, { platform: 'darwin', home });
+        expect(appended.PATH).toBe(`/usr/bin:/bin:${local}:${cargo}`);
+        expect(readClowdyInstalledDirs(home).size).toBe(0);
+        expect(existsSync(managedToolsRoot(home))).toBe(false);
+
+        // Once Clowdy records an install in ~/.local/bin, only ~/.local/bin moves ahead of /usr/bin.
+        recordClowdyInstalledDirs(home, [local]);
+        const prioritized = withToolPaths({ PATH: '/usr/bin:/bin', HOME: home }, { platform: 'darwin', home });
+        expect(prioritized.PATH).toBe(`${local}:/usr/bin:/bin:${cargo}`);
+    });
+
+    test('resolves BUN_INSTALL, CARGO_HOME, PNPM_HOME and XDG_DATA_HOME consistently', () => {
+        const env = {
+            BUN_INSTALL: '/custom/bun',
+            CARGO_HOME: '/custom/cargo',
+            PNPM_HOME: '/custom/pnpm',
+            XDG_DATA_HOME: '/custom/xdg',
+        };
+        expect(bunBinDir('/home/u', 'linux', env)).toBe('/custom/bun/bin');
+        expect(cargoBinDir('/home/u', 'linux', env)).toBe('/custom/cargo/bin');
+        expect(pnpmBinDirs('/home/u', 'linux', env)).toEqual(['/custom/pnpm/bin', '/custom/pnpm']);
+        expect(pnpmBinDirs('/home/u', 'linux', { XDG_DATA_HOME: '/custom/xdg' })).toEqual([
+            '/custom/xdg/pnpm/bin',
+            '/custom/xdg/pnpm',
+        ]);
+        const dirs = userToolDirs('/home/u', 'linux', env);
+        expect(dirs).toContain('/custom/bun/bin');
+        expect(dirs).toContain('/custom/cargo/bin');
+        expect(dirs).toContain('/custom/pnpm/bin');
     });
 
     test('terminalEnvironment and Discovery immediately see newly created user tool dirs', async () => {
@@ -74,6 +136,7 @@ describe('mergeToolPath and withToolPaths', () => {
         const pnpmBin = join(home, 'Library', 'pnpm', 'bin');
         mkdirSync(pnpmBin, { recursive: true });
         writeFileSync(join(pnpmBin, 'pnpm'), '#!/bin/sh\n', { mode: 0o755 });
+        recordClowdyInstalledDirs(home, [pnpmBin]);
 
         const termEnv = terminalEnvironment({ PATH: '/usr/bin:/bin', HOME: home });
         if (process.platform === 'darwin') {
@@ -94,6 +157,13 @@ describe('mergeToolPath and withToolPaths', () => {
         writeFileSync(join(bunBin, 'bun'), '#!/bin/sh\n', { mode: 0o755 });
         discovery.refresh();
         expect((await discovery.find(['bun']))?.path).toBe(join(bunBin, 'bun'));
+    });
+
+    test('ensureToolsWorkDir creates a private 0700 folder under home', () => {
+        const home = makeTemp('clowdy-work-dir-');
+        const work = ensureToolsWorkDir(home);
+        expect(work).toBe(join(managedToolsRoot(home), '.work'));
+        expect(statSync(work).mode & 0o777).toBe(0o700);
     });
 });
 
@@ -152,25 +222,43 @@ describe('linkBinaries', () => {
 });
 
 describe('ensureNpmUserPrefix', () => {
-    test('creates ~/.npmrc when absent and never overwrites an existing ~/.npmrc', () => {
-        const home1 = makeTemp('clowdy-npmrc-new-');
-        const first = ensureNpmUserPrefix(home1);
-        expect(first.createdNpmrc).toBe(true);
+    test('never creates or modifies ~/.npmrc and sets prefix only in bundled npmrc', () => {
+        const home1 = makeTemp('clowdy-npmrc-none-');
+        const nodeDir1 = join(home1, 'node');
+        mkdirSync(join(nodeDir1, 'lib', 'node_modules', 'npm'), { recursive: true });
+
+        const first = ensureNpmUserPrefix(home1, nodeDir1);
         expect(first.binDir).toBe(npmGlobalBinDir(home1));
-        expect(readFileSync(join(home1, '.npmrc'), 'utf8')).toBe(`prefix=${join(home1, '.npm-global')}\n`);
+        expect(existsSync(join(home1, '.npmrc'))).toBe(false);
+        expect(readFileSync(join(nodeDir1, 'lib', 'node_modules', 'npm', 'npmrc'), 'utf8')).toBe(
+            `prefix=${join(home1, '.npm-global')}\n`
+        );
 
         const home2 = makeTemp('clowdy-npmrc-existing-');
         const existingContent = '//registry.npmjs.org/:_authToken=secret\n';
         writeFileSync(join(home2, '.npmrc'), existingContent);
-        const nodeDir = join(home2, 'node');
-        mkdirSync(join(nodeDir, 'lib', 'node_modules', 'npm'), { recursive: true });
+        const nodeDir2 = join(home2, 'node');
+        mkdirSync(join(nodeDir2, 'lib', 'node_modules', 'npm'), { recursive: true });
 
-        const second = ensureNpmUserPrefix(home2, nodeDir);
-        expect(second.createdNpmrc).toBe(false);
+        ensureNpmUserPrefix(home2, nodeDir2);
         expect(readFileSync(join(home2, '.npmrc'), 'utf8')).toBe(existingContent);
-        expect(readFileSync(join(nodeDir, 'lib', 'node_modules', 'npm', 'npmrc'), 'utf8')).toContain(
+        expect(readFileSync(join(nodeDir2, 'lib', 'node_modules', 'npm', 'npmrc'), 'utf8')).toContain(
             `prefix=${join(home2, '.npm-global')}`
         );
+    });
+});
+
+describe('assertLinkSlotsAvailable', () => {
+    test('throws for a foreign file and allows missing or Clowdy-managed links', () => {
+        const home = makeTemp('clowdy-slots-');
+        const binDir = localBinDir(home);
+        const managed = managedToolsRoot(home);
+        mkdirSync(binDir, { recursive: true });
+
+        expect(() => assertLinkSlotsAvailable(binDir, managed, ['node', 'npm'])).not.toThrow();
+
+        writeFileSync(join(binDir, 'node'), 'user-binary');
+        expect(() => assertLinkSlotsAvailable(binDir, managed, ['node', 'npm'])).toThrow('file Clowdy did not create');
     });
 });
 
@@ -232,6 +320,93 @@ describe('ensureShellProfilePath', () => {
         expect(content).toContain('$HOME/.bun/bin');
     });
 
+    test('never deletes user lines when a start marker has no end marker across repeated installs', () => {
+        const home = makeTemp('clowdy-profile-damaged-');
+        const zshrc = join(home, '.zshrc');
+        writeFileSync(zshrc, '# before\n# >>> clowdy tools >>>\nexport USER_SECRET_LINE=keep_me\n');
+
+        ensureShellProfilePath({
+            home,
+            platform: 'darwin',
+            shell: '/bin/zsh',
+            neededDirs: [localBinDir(home)],
+            existingShellPath: '/usr/bin:/bin',
+        });
+        // Second install must pair the end marker with the LAST start marker before it, leaving USER_SECRET_LINE intact.
+        ensureShellProfilePath({
+            home,
+            platform: 'darwin',
+            shell: '/bin/zsh',
+            neededDirs: [join(home, '.bun', 'bin')],
+            existingShellPath: '/usr/bin:/bin',
+        });
+
+        const after = readFileSync(zshrc, 'utf8');
+        expect(after).toContain('# before\n# >>> clowdy tools >>>\nexport USER_SECRET_LINE=keep_me\n');
+        expect(after).toContain('$HOME/.local/bin');
+        expect(after).toContain('$HOME/.bun/bin');
+        expect(after.match(/# <<< clowdy tools <<</g)?.length).toBe(1);
+    });
+
+    test('leaves a damaged block with foreign lines untouched and appends a clean block', () => {
+        const home = makeTemp('clowdy-profile-foreign-');
+        const zshrc = join(home, '.zshrc');
+        const original = '# >>> clowdy tools >>>\nexport USER_IN_BLOCK=1\n# <<< clowdy tools <<<\n';
+        writeFileSync(zshrc, original);
+
+        ensureShellProfilePath({
+            home,
+            platform: 'darwin',
+            shell: '/bin/zsh',
+            neededDirs: [localBinDir(home)],
+            existingShellPath: '/usr/bin:/bin',
+        });
+
+        const after = readFileSync(zshrc, 'utf8');
+        expect(after).toContain(original);
+        expect(after).toContain('$HOME/.local/bin');
+    });
+
+    test('resolves symlinked profile, preserves mode, and keeps old file intact when write fails', () => {
+        const home = makeTemp('clowdy-profile-symlink-');
+        const dotfiles = join(home, 'dotfiles');
+        mkdirSync(dotfiles, { recursive: true });
+        const realTarget = join(dotfiles, 'zshrc');
+        writeFileSync(realTarget, '# dotfile\n', { mode: 0o600 });
+        symlinkSync(realTarget, join(home, '.zshrc'));
+
+        ensureShellProfilePath({
+            home,
+            platform: 'darwin',
+            shell: '/bin/zsh',
+            neededDirs: [localBinDir(home)],
+            existingShellPath: '/usr/bin:/bin',
+        });
+
+        // Symlink itself is preserved, real target updated with original 0600 mode.
+        expect(lstatSync(join(home, '.zshrc')).isSymbolicLink()).toBe(true);
+        expect(statSync(realTarget).mode & 0o777).toBe(0o600);
+        expect(readFileSync(realTarget, 'utf8')).toContain('$HOME/.local/bin');
+
+        // Make dotfiles directory read-only so creating a temp file beside realTarget fails atomically.
+        const beforeFailure = readFileSync(realTarget, 'utf8');
+        chmodSync(dotfiles, 0o555);
+        try {
+            expect(() =>
+                ensureShellProfilePath({
+                    home,
+                    platform: 'darwin',
+                    shell: '/bin/zsh',
+                    neededDirs: [join(home, '.bun', 'bin')],
+                    existingShellPath: '/usr/bin:/bin',
+                })
+            ).toThrow();
+            expect(readFileSync(realTarget, 'utf8')).toBe(beforeFailure);
+        } finally {
+            chmodSync(dotfiles, 0o755);
+        }
+    });
+
     test('supports fish and bash profiles', () => {
         const home = makeTemp('clowdy-profile-fish-');
         const fishRes = ensureShellProfilePath({
@@ -254,5 +429,43 @@ describe('ensureShellProfilePath', () => {
         });
         expect(bashRes.changed).toBe(true);
         expect(bashRes.file).toBe(join(home, '.bashrc'));
+    });
+
+    test('macOS bash prefers existing .bash_profile, .bash_login, or .profile before creating .bash_profile', () => {
+        const homeProfile = makeTemp('clowdy-mac-bash-profile-');
+        writeFileSync(join(homeProfile, '.profile'), '# existing profile\n');
+        expect(shellProfileTarget(homeProfile, 'darwin', '/bin/bash').file).toBe(join(homeProfile, '.profile'));
+
+        const homeLogin = makeTemp('clowdy-mac-bash-login-');
+        writeFileSync(join(homeLogin, '.bash_login'), '# existing login\n');
+        writeFileSync(join(homeLogin, '.profile'), '# existing profile\n');
+        expect(shellProfileTarget(homeLogin, 'darwin', '/bin/bash').file).toBe(join(homeLogin, '.bash_login'));
+
+        const homeBashProfile = makeTemp('clowdy-mac-bash-bp-');
+        writeFileSync(join(homeBashProfile, '.bash_profile'), '# existing bp\n');
+        writeFileSync(join(homeBashProfile, '.bash_login'), '# existing login\n');
+        expect(shellProfileTarget(homeBashProfile, 'darwin', '/bin/bash').file).toBe(
+            join(homeBashProfile, '.bash_profile')
+        );
+
+        const homeEmpty = makeTemp('clowdy-mac-bash-empty-');
+        expect(shellProfileTarget(homeEmpty, 'darwin', '/bin/bash').file).toBe(join(homeEmpty, '.bash_profile'));
+    });
+
+    test('zsh respects ZDOTDIR when set', () => {
+        const home = makeTemp('clowdy-zdotdir-home-');
+        const zdotdir = join(home, 'zsh-config');
+        const result = ensureShellProfilePath({
+            home,
+            platform: 'darwin',
+            shell: '/bin/zsh',
+            zdotdir,
+            neededDirs: [localBinDir(home)],
+            existingShellPath: '/usr/bin:/bin',
+        });
+        expect(result.changed).toBe(true);
+        expect(result.file).toBe(join(zdotdir, '.zshrc'));
+        expect(existsSync(join(home, '.zshrc'))).toBe(false);
+        expect(readFileSync(join(zdotdir, '.zshrc'), 'utf8')).toContain('$HOME/.local/bin');
     });
 });
