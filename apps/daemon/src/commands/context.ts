@@ -158,6 +158,7 @@ export type CommandOf<T extends CommandType> = Extract<Command, { type: T }>;
 export type AsyncCommandType =
     | 'chat.fork'
     | 'chat.edit'
+    | 'chat.retrySetup'
     | 'chat.move'
     | 'chat.moveToNewWorktree'
     | 'workspace.create'

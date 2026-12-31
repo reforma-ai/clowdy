@@ -39,7 +39,8 @@ import { git, gitLine, gitOutput, gitRead } from './git';
 import { appendItem, updateItem } from './items';
 import { runLines } from './lines';
 import { mayAdvanceCheckout } from './places';
-import { runSetup } from './workspaceSetup';
+import { SetupProgress } from './setupProgress';
+import { readSetupPlan, runSetup, SetupError } from './workspaceSetup';
 
 import type {
     Chat,
@@ -1477,6 +1478,8 @@ interface Step {
     signal?: AbortSignal;
     /** The transport of a fetch: a GitHub.com remote is fetched with the GitHub App's access to that repository only, and not at all without it. */
     network?: GitNetwork;
+    /** Told as the fetch and the checkout start and end. */
+    progress?: SetupProgress;
 }
 
 /** The reason in what git printed, as a person reads it: its first `fatal:` or `error:` line (a later `hint:` or `use … to override` is advice for someone at a terminal), with no prefix and no closing period. */
@@ -1631,6 +1634,7 @@ export async function ensureWorktree(options: EnsureWorktreeOptions): Promise<'t
             }
 
             options.log(`The worktree ${path} is there already, left as it is`);
+            options.progress?.done('worktree');
 
             return 'there';
         }
@@ -1659,6 +1663,8 @@ export async function ensureWorktree(options: EnsureWorktreeOptions): Promise<'t
     }
 
     const commit = exists.ok ? undefined : await baseCommit(folder, base, options);
+
+    options.progress?.start('worktree');
 
     return (options.serialize ?? (work => work()))(async () => {
         // The fetch above may have taken minutes: whatever was put at the path meanwhile is somebody's, and neither the record's removal (which deletes a tree that is
@@ -1692,6 +1698,7 @@ export async function ensureWorktree(options: EnsureWorktreeOptions): Promise<'t
             ADD_TIMEOUT_MS,
             'make the worktree'
         );
+        options.progress?.done('worktree');
 
         return 'made' as const;
     });
@@ -1702,6 +1709,8 @@ export const REF_RACE = /cannot lock ref|incorrect old value/i;
 
 /** `fetchBase`, tried once more when another fetch of the same branch was in the way (chats started together), and remembered as the repository's last fetch. */
 async function fetchFresh(folder: string, target: { remote: string; branch: string }, step: Step): Promise<GitRun> {
+    step.progress?.start('fetch');
+
     let fetched = await fetchBase(folder, target, step);
 
     if (!fetched.ok && !fetched.aborted && REF_RACE.test(fetched.reason)) {
@@ -1712,10 +1721,16 @@ async function fetchFresh(folder: string, target: { remote: string; branch: stri
         throw new WorkspaceError(STOPPED_TOOL);
     }
 
-    if (fetched.ok) await rememberFetch(folder);
+    if (fetched.ok) {
+        await rememberFetch(folder);
+        step.progress?.done('fetch');
+    }
 
     return fetched;
 }
+
+const fetchFailure = ({ timedOut, reason }: GitRun): string =>
+    timedOut ? 'it took too long' : reason || 'git gave no reason';
 
 async function remotesOf(folder: string): Promise<string[]> {
     return (
@@ -1755,7 +1770,10 @@ async function localBaseCommit(folder: string, base: string, before: string, ste
 
     step.log(`Fetching ${name}`);
 
-    if (!(await fetchFresh(folder, target, step)).ok) {
+    const fetched = await fetchFresh(folder, target, step);
+
+    if (!fetched.ok) {
+        step.progress?.skip('fetch', fetchFailure(fetched));
         step.log(`Could not fetch ${name}, using the local ${base}`);
 
         return before;
@@ -1814,10 +1832,10 @@ async function baseCommit(folder: string, base: string | undefined, step: BaseSt
 
             if (!fetched.ok) {
                 if (!before) {
-                    throw new WorkspaceError(
-                        `Couldn't fetch ${base}: ${fetched.timedOut ? 'it took too long' : fetched.reason || 'git gave no reason'}`
-                    );
+                    throw new WorkspaceError(`Couldn't fetch ${base}: ${fetchFailure(fetched)}`);
                 }
+
+                step.progress?.skip('fetch', fetchFailure(fetched));
 
                 step.log(`Could not fetch, using the last fetched ${base}`);
             }
@@ -1838,8 +1856,8 @@ async function baseCommit(folder: string, base: string | undefined, step: BaseSt
 type ToolBody = Extract<StreamItemBody, { kind: 'tool' }>;
 
 /**
- * The tool item of `Prepare workspace`: written running when the step starts, rewritten with git's lines as they arrive (a few times a second at most) and a last
- * time with the state it ended in.
+ * The tool item of `Prepare workspace`: written running when the step starts, rewritten with git's lines as they arrive (a few times a second at most), at once when one
+ * of its steps moves (`progress`), and a last time with the state it ended in.
  */
 class StepItem {
     private lines: string[] = [];
@@ -1848,6 +1866,8 @@ class StepItem {
     private timer?: ReturnType<typeof setTimeout>;
     private writtenAt = 0;
     private startedAt = Date.now();
+    private canContinue = false;
+    readonly progress = new SetupProgress(() => this.write());
 
     constructor(
         private store: Store,
@@ -1861,6 +1881,7 @@ class StepItem {
             name: WORKSPACE_TOOL,
             input,
             state: 'running',
+            setup: { steps: this.progress.list() },
         };
         this.seq = appendItem(store, runId, this.body).seq;
         this.writtenAt = Date.now();
@@ -1892,11 +1913,23 @@ class StepItem {
         }
     }
 
-    /** Ends the step: its last lines are written with the state, and a failure says why. */
-    end(failure?: string): void {
+    /** Ends the step: its last lines are written with the state. */
+    end(): void {
+        this.finish({ state: 'done' });
+    }
+
+    /** Ends it as failed, and with it the step that ran. `offerContinue`: a command that failed leaves a worktree the agent can start in. */
+    fail(error: string, missingProgram: string | undefined, offerContinue: boolean): void {
+        const failed = this.progress.fail(error, missingProgram);
+
+        this.canContinue = offerContinue && failed?.kind === 'command';
+        this.finish({ state: 'error', error });
+    }
+
+    private finish(end: { state: 'done' } | { state: 'error'; error: string }): void {
         clearTimeout(this.timer);
         this.timer = undefined;
-        this.write(failure === undefined ? { state: 'done' } : { state: 'error', error: failure });
+        this.write(end);
     }
 
     /** A stream that is gone (its run was deleted meanwhile) has nobody to show the log to: the step goes on without it, since it is the worktree that matters. */
@@ -1904,7 +1937,12 @@ class StepItem {
         const output = this.lines.join('\n');
         const { error: _, ...rest } = this.body;
 
-        this.body = { ...rest, ...(end ?? {}), ...(output !== '' && { output }) };
+        this.body = {
+            ...rest,
+            ...(end ?? {}),
+            ...(output !== '' && { output }),
+            setup: { steps: this.progress.list(), ...(this.canContinue && { canContinue: true as const }) },
+        };
         this.writtenAt = Date.now();
 
         try {
@@ -1982,7 +2020,7 @@ export async function exclusive<T>(
 }
 
 /** Marks the worktree set up and publishes every chat that works in it, which now say so. */
-function markReady(store: Store, workspaceId: string, ready = true): void {
+export function markReady(store: Store, workspaceId: string, ready = true): void {
     store.tx(() => {
         updateWorkspace(store.db, workspaceId, { ready });
 
@@ -2005,6 +2043,19 @@ export interface PrepareOptions {
     setupTimeoutMs?: number;
     /** The transport of the base's fetch (`Step.network`). */
     network?: GitNetwork;
+    /** The step is the first of a chat's turn, which the person can start without what a setup command failed to do (`chat.retrySetup`). */
+    offerContinue?: boolean;
+}
+
+/** Whether the worktree is on the disk with a whole checkout, as git sees it. */
+export async function hasCheckout(folder: string, path: string): Promise<boolean> {
+    const listed = await listWorktrees(folder).catch(() => []);
+
+    return (
+        listed.some(
+            entry => !entry.bare && !entry.prunable && entry.locked !== 'initializing' && samePlace(entry.path, path)
+        ) && (await isThere(path))
+    );
 }
 
 /**
@@ -2047,6 +2098,15 @@ export async function prepareWorkspace(store: Store, workspaceId: string, option
                 throw new WorkspaceError(`The folder ${folder.path} no longer exists`);
             }
 
+            const setup = { root: folder.path, workspace: record.path, setup: folder.settings?.setup };
+
+            // What is to come shows from the start. A config that cannot be read fails the setup itself, where it says why.
+            if (record.managed) {
+                const plan = await readSetupPlan(setup).catch(() => undefined);
+
+                if (plan) item.progress.expect(plan);
+            }
+
             // The worktrees of one repository are added one at a time: the key is the folder's real place, whichever project holds it.
             const serialize = <T>(work: () => Promise<T>) =>
                 exclusive(store, `repository:${pathKey(placeOf(folder.path))}`, options.signal, work);
@@ -2058,6 +2118,7 @@ export async function prepareWorkspace(store: Store, workspaceId: string, option
                 base: record.base,
                 managed: record.managed,
                 log: line => item.log(line),
+                progress: item.progress,
                 signal: options.signal,
                 serialize,
                 store,
@@ -2077,11 +2138,10 @@ export async function prepareWorkspace(store: Store, workspaceId: string, option
                 }
 
                 await runSetup({
-                    root: folder.path,
-                    workspace: record.path,
+                    ...setup,
                     branch: record.branch,
-                    setup: folder.settings?.setup,
                     log: line => item.log(line),
+                    progress: item.progress,
                     signal: options.signal,
                     timeoutMs: options.setupTimeoutMs,
                 });
@@ -2097,7 +2157,11 @@ export async function prepareWorkspace(store: Store, workspaceId: string, option
                       ? error.message
                       : String(error);
 
-            item.end(reason);
+            item.fail(
+                reason,
+                error instanceof SetupError ? error.missingProgram : undefined,
+                options.offerContinue === true && !options.signal?.aborted
+            );
             throw error instanceof WorkspaceError ? error : new WorkspaceError(reason);
         }
     });

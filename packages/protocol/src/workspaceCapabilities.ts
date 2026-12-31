@@ -12,8 +12,9 @@ import {
  * Revision 5 takes the former addresses of a repository with the folders of a Space.
  * Revision 6 takes the operations marked `memberSince: 6` from a member, and the member's profile with each request.
  * Revision 7 removes the worktree of a chat with an archive, and takes the choices of `workspaceRemoval`.
+ * Revision 8 accepts the commands marked `since: 8`.
  */
-export const WORKSPACE_CONTRACT_REVISION = 7;
+export const WORKSPACE_CONTRACT_REVISION = 8;
 /** From this revision a device takes `git.previous` in the folders of a Space. */
 export const PREVIOUS_ADDRESSES_REVISION = 5;
 /** From this revision a device takes the profile of the member a request comes from. */

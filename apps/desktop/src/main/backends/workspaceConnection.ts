@@ -172,7 +172,7 @@ const isTransientResolveError = (error: unknown): boolean =>
 
 function sameTurn(a: RemoteBrowserTurn, b: RemoteBrowserTurn): boolean {
     if (a.type !== b.type || a.requestId !== b.requestId || a.chatId !== b.chatId) return false;
-    return a.type === 'chat.send' || (b.type !== 'chat.send' && a.itemId === b.itemId);
+    return ('itemId' in a ? a.itemId : undefined) === ('itemId' in b ? b.itemId : undefined);
 }
 
 function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
