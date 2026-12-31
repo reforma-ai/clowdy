@@ -1203,6 +1203,7 @@ export class FixtureTransport implements Transport {
     ): Promise<string> {
         return this.#gitClone.clone(request, onProgress, signal).then(path => {
             this.#folderSetups.delete(request.path);
+            this.#data.git[path] ??= { branch: 'main', remoteUrl: request.url };
             return path;
         });
     }
