@@ -87,13 +87,13 @@ interface DeviceTool {
 
 ## Stages
 
-- [ ] **1. Setup card with Try again and Continue anyway** (CLO-1258)
+- [x] **1. Setup card with Try again and Continue anyway** (CLO-1258), in `next` since `b3d01913c`
   - Owns `apps/daemon/src/domain/workspaceSetup.ts`, `workspaces.ts` (the step), the retry in `apps/daemon/src/runs` and `commands`, `packages/app/src/stream` and the fixtures of the workspace step.
   - Check: daemon tests for steps, retry with attachments and quotes kept and no duplicate message, continue allowed and refused. App tests for the card. Screenshots of running, failed, failed without continue and finished, light and dark, wide and narrow.
-- [ ] **2. Find and install device tools in the daemon** (CLO-1259)
+- [x] **2. Find and install device tools in the daemon** (CLO-1259)
   - Owns a new `apps/daemon/src/tools/`, its protocol file, routes and policy, and the search path given to setup commands, terminals and agents.
   - Check: tests for every plan by platform, libc and architecture, checksum mismatch, existing files left alone and path refresh. Real installs in a throwaway home folder on macOS, and in Linux containers (Debian and Alpine) where Docker is available.
-- [ ] **3. Device tools page and Install on a failed setup** (CLO-1260), after 1 and 2
+- [x] **3. Device tools page and Install on a failed setup** (CLO-1260), after 1 and 2
   - Owns the Settings page, its store and fixtures, and the Install action of the card.
   - Check: app tests, screenshots of the page and of the card with Install, then the whole path on a Linux server.
 
@@ -102,3 +102,24 @@ Stages 1 and 2 run in parallel in their own worktrees. The coordinating chat mer
 ## Commits
 
 - `3ec2fd7ca` name the missing command when a worktree setup fails
+- `3a8480545` report worktree setup steps and retry a failed setup
+- `3308f3f49` show worktree setup as a checklist card
+- `efeb8c4c1` keep a setup retry to its own worktree, from the review
+- `721642ce9` keep the card's title on one line
+- `7891110b4` to `13d0b2717` find and install the tools in the daemon, with the fixes of the first review
+- `4472e6ae8` developer tools page for each device
+- `67c8179a1` install a missing tool from the setup card
+- `32eaf751b` keep the notices of an install
+- `9a5820cc0` equal gaps of the card's actions when they wrap
+- `53883797d` real logos and clearer actions on the page
+- `c3c16219b` run the login shell of a Git write outside the shared temp folder (CLO-1276)
+- `4b251ee87` make installed tools reach the user's own shell, and the second review
+- `fd67f8e3f` show the percent of a download without its bar
+
+The fixes of the page review are in the commit "offer the developer tools on this computer and retry only the same failure".
+
+## Checked on Linux
+
+A server built from this branch ran in a throwaway Ubuntu 24.04 arm64 container with systemd, without Bun or Node.js. A project with `bun install` and one with `npm install` failed with the missing program named, the tool was installed, and the retry finished every step with one message in the chat. The app's page, connected to that server, did the same from one press of Install Bun. A normal SSH login found `node`, `npm` and `bun`, and `npm install -g` worked without `sudo`.
+
+Not checked: Windows installs, the Docker install, real x64 hardware, a server behind an older relay, live use with a screen reader.
