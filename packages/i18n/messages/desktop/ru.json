@@ -92,6 +92,7 @@
     "desktop_color_picker_saturation": "насыщенность",
     "desktop_color_picker_brightness": "яркость",
     "desktop_color_picker_hue": "оттенок",
+    "desktop_color_picker_eyedropper": "Выбрать цвет с экрана",
     "desktop_diagram_style": "Стиль схем",
     "desktop_diagram_style_description": "Выберите, как выглядят схемы Mermaid в чате",
     "desktop_diagram_style_classic": "Классический",

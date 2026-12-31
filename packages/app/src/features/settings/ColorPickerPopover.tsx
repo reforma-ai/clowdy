@@ -1,15 +1,40 @@
-import { Input } from '@clowdy/components/Input';
-import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
-import { Pressable } from '@clowdy/components/Pressable';
+import { Box } from '@clowdy/components/Box';
+import { Button } from '@clowdy/components/Button';
+import { ColorArea } from '@clowdy/components/ColorArea';
+import { ColorInput } from '@clowdy/components/ColorInput';
+import { ColorSlider } from '@clowdy/components/ColorSlider';
+import { Popover } from '@clowdy/components/Popover';
+import { Show } from '@clowdy/components/Show';
+import { ColorSwatch, parseColorValue } from '@clowdy/components/Swatch';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown, ChevronUp } from '@clowdy/icons/10';
 import { Pipette } from '@clowdy/icons/14';
-import { type PointerEvent, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ColorPicker } from 'react-aria-components';
 
-import { clamp, hexToRgb, hsvToRgb, normalizeHex, pickReadableForeground, rgbToHex, rgbToHsv } from '../../colorMath';
+import { normalizeHex } from '../../colorMath';
 import styles from './ColorPickerPopover.module.css';
 
-export interface ColorBarPickerProps {
+import type { Color } from 'react-stately';
+
+interface EyeDropperResult {
+    sRGBHex: string;
+}
+
+interface EyeDropperInstance {
+    open: () => Promise<EyeDropperResult>;
+}
+
+type EyeDropperConstructor = new () => EyeDropperInstance;
+
+function getEyeDropper(): EyeDropperConstructor | null {
+    if (typeof window === 'undefined') return null;
+
+    return (window as Window & { EyeDropper?: EyeDropperConstructor }).EyeDropper ?? null;
+}
+
+const FALLBACK_COLOR = parseColorValue('#000000')!;
+
+export interface ColorFieldProps {
     label: string;
     value: string;
     quickSwatches: readonly string[];
@@ -17,202 +42,153 @@ export interface ColorBarPickerProps {
 }
 
 /**
- * Linear-style full-width colored bar trigger (`#HEX` in auto-contrast ink with pipette and chevrons)
- * opening an accessible 2D HSV + hue + quick-swatches + hex input popover.
+ * Reforma-native color field (`ColorInput` + `ColorSwatch` trigger) opening a popover built from
+ * Reforma's `ColorArea`, `ColorSlider`, `ColorSwatch`, and native `EyeDropper` support.
  */
-export function ColorBarPicker({ label, value, quickSwatches, onChange }: ColorBarPickerProps) {
+export function ColorBarPicker({ label, value, quickSwatches, onChange }: ColorFieldProps) {
     const normalized = normalizeHex(value) ?? '#000000';
-    const foreground = pickReadableForeground(normalized);
-    const [draft, setDraft] = useState(normalized.toUpperCase());
-    const [hsv, setHsv] = useState(() => rgbToHsv(hexToRgb(normalized)));
-    const svRef = useRef<HTMLDivElement>(null);
-    const hueRef = useRef<HTMLDivElement>(null);
+    const parsed = useMemo(
+        () => parseColorValue(normalized)?.toFormat('hsb') ?? FALLBACK_COLOR.toFormat('hsb'),
+        [normalized]
+    );
+    const [open, setOpen] = useState(false);
+    const [pickerColor, setPickerColor] = useState<Color>(parsed);
+    const [eyeDropperSupported, setEyeDropperSupported] = useState(false);
+    const [isPickingColor, setIsPickingColor] = useState(false);
+    const fieldRef = useRef<HTMLDivElement>(null);
+    const lastEmittedHexRef = useRef<string | null>(null);
 
     useEffect(() => {
-        setDraft(normalized.toUpperCase());
-        const next = rgbToHsv(hexToRgb(normalized));
-        setHsv(prev => ({
-            // Keep prior hue on white/gray/black and prior saturation on pure black.
-            h: next.s < 0.001 || next.v < 0.001 ? prev.h : next.h,
-            s: next.v < 0.001 ? prev.s : next.s,
-            v: next.v,
-        }));
-    }, [normalized]);
+        setEyeDropperSupported(Boolean(getEyeDropper()));
+    }, []);
 
-    const emitHsv = (next: { h: number; s: number; v: number }) => {
-        setHsv(next);
-        const hex = rgbToHex(hsvToRgb(next));
-        setDraft(hex.toUpperCase());
-        onChange(hex);
-    };
+    // Keep React Aria's internal HSB color object intact while dragging through black/white so hue/saturation never snap.
+    useEffect(() => {
+        if (lastEmittedHexRef.current === normalized) return;
+        lastEmittedHexRef.current = null;
+        setPickerColor(parsed);
+    }, [normalized, parsed]);
 
-    const updateSvFromPointer = (event: PointerEvent<HTMLDivElement>) => {
-        const rect = svRef.current?.getBoundingClientRect();
-        if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    const emitColor = useCallback(
+        (nextColor: Color) => {
+            const hex = nextColor.toString('hex').toLowerCase();
+            lastEmittedHexRef.current = hex;
+            setPickerColor(nextColor);
+            if (hex !== normalized) onChange(hex);
+        },
+        [normalized, onChange]
+    );
 
-        const s = clamp((event.clientX - rect.left) / rect.width, 0, 1);
-        const v = clamp(1 - (event.clientY - rect.top) / rect.height, 0, 1);
-        emitHsv({ h: hsv.h, s, v });
-    };
+    const handleEyeDropper = useCallback(async () => {
+        const EyeDropper = getEyeDropper();
+        if (!EyeDropper) return;
 
-    const updateHueFromPointer = (event: PointerEvent<HTMLDivElement>) => {
-        const rect = hueRef.current?.getBoundingClientRect();
-        if (!rect || rect.width <= 0) return;
-
-        const h = clamp((event.clientX - rect.left) / rect.width, 0, 1) * 360;
-        emitHsv({ h: h >= 360 ? 359.9 : h, s: hsv.s, v: hsv.v });
-    };
-
-    const commitDraft = (raw: string) => {
-        const parsed = normalizeHex(raw);
-        if (parsed) {
-            setDraft(parsed.toUpperCase());
-            if (parsed !== normalized) onChange(parsed);
-        } else {
-            setDraft(normalized.toUpperCase());
+        setIsPickingColor(true);
+        try {
+            const result = await new EyeDropper().open();
+            const picked = normalizeHex(result.sRGBHex);
+            if (picked) {
+                lastEmittedHexRef.current = null;
+                onChange(picked);
+            }
+        } catch {
+            // Cancelled eye dropper leaves the color unchanged.
+        } finally {
+            setIsPickingColor(false);
         }
-    };
-
-    const pureHueHex = rgbToHex(hsvToRgb({ h: hsv.h, s: 1, v: 1 }));
-    const saturationPct = Math.round(hsv.s * 100);
-    const brightnessPct = Math.round(hsv.v * 100);
-    const hueDeg = Math.round(hsv.h);
+    }, [onChange]);
 
     return (
-        <PopoverTrigger>
-            <Pressable>
-                <button
-                    type="button"
-                    className={styles.colorBar}
-                    aria-label={label}
-                    style={{ backgroundColor: normalized, color: foreground }}
-                >
-                    <span className={styles.barLeading}>
-                        <Pipette aria-hidden="true" />
-                        <span className={styles.barHex}>{normalized.toUpperCase()}</span>
-                    </span>
-                    <span className={styles.barChevrons} aria-hidden="true">
-                        <ChevronUp />
-                        <ChevronDown />
-                    </span>
-                </button>
-            </Pressable>
-            <Popover placement="bottom end" spacing="md">
+        <>
+            <ColorInput
+                ref={fieldRef}
+                aria-label={label}
+                value={normalized}
+                format="hex"
+                showAlpha={false}
+                size="sm"
+                variant="filled"
+                isActive={open}
+                onChange={next => {
+                    const hex = next ? normalizeHex(next) : null;
+                    if (hex && hex !== normalized) {
+                        lastEmittedHexRef.current = null;
+                        onChange(hex);
+                    }
+                }}
+            >
+                {state => (
+                    <ColorSwatch
+                        slot="swatch"
+                        color={state.color ?? normalized}
+                        size="sm"
+                        aria-label={label}
+                        onPress={() => setOpen(prev => !prev)}
+                    />
+                )}
+            </ColorInput>
+
+            <Popover triggerRef={fieldRef} isOpen={open} onOpenChange={setOpen} placement="bottom end" spacing="md">
                 <div className={styles.popoverBody}>
-                    <div
-                        ref={svRef}
-                        className={styles.svArea}
-                        style={{ backgroundColor: pureHueHex }}
-                        onPointerDown={event => {
-                            event.currentTarget.setPointerCapture?.(event.pointerId);
-                            updateSvFromPointer(event);
-                        }}
-                        onPointerMove={event => {
-                            if (event.buttons !== 1) return;
-                            updateSvFromPointer(event);
-                        }}
-                    >
-                        <div className={styles.svWhite} />
-                        <div className={styles.svBlack} />
-                        <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            step={1}
-                            value={saturationPct}
-                            aria-label={`${label} ${m.desktop_color_picker_saturation()}`}
-                            aria-valuetext={`${saturationPct}%`}
-                            className={styles.srSlider}
-                            onChange={event => emitHsv({ ...hsv, s: Number(event.currentTarget.value) / 100 })}
-                        />
-                        <input
-                            type="range"
-                            min={0}
-                            max={100}
-                            step={1}
-                            value={brightnessPct}
-                            aria-label={`${label} ${m.desktop_color_picker_brightness()}`}
-                            aria-valuetext={`${brightnessPct}%`}
-                            className={styles.srSlider}
-                            onChange={event => emitHsv({ ...hsv, v: Number(event.currentTarget.value) / 100 })}
-                        />
-                        <div
-                            className={styles.svThumb}
-                            style={{
-                                left: `${hsv.s * 100}%`,
-                                top: `${(1 - hsv.v) * 100}%`,
-                                backgroundColor: normalized,
-                            }}
-                        />
-                    </div>
-                    <div
-                        ref={hueRef}
-                        className={styles.hueBar}
-                        onPointerDown={event => {
-                            event.currentTarget.setPointerCapture?.(event.pointerId);
-                            updateHueFromPointer(event);
-                        }}
-                        onPointerMove={event => {
-                            if (event.buttons !== 1) return;
-                            updateHueFromPointer(event);
-                        }}
-                    >
-                        <input
-                            type="range"
-                            min={0}
-                            max={360}
-                            step={1}
-                            value={hueDeg}
-                            aria-label={`${label} ${m.desktop_color_picker_hue()}`}
-                            aria-valuetext={`${hueDeg}°`}
-                            className={styles.srSlider}
-                            onChange={event => {
-                                const nextH = Number(event.currentTarget.value);
-                                emitHsv({ ...hsv, h: nextH >= 360 ? 359.9 : nextH });
-                            }}
-                        />
-                        <div
-                            className={styles.hueThumb}
-                            style={{
-                                left: `${(hsv.h / 360) * 100}%`,
-                                backgroundColor: pureHueHex,
-                            }}
-                        />
-                    </div>
+                    <ColorPicker value={pickerColor} onChange={emitColor}>
+                        <Box gap="md" fullWidth>
+                            <ColorArea
+                                colorSpace="hsb"
+                                xChannel="saturation"
+                                yChannel="brightness"
+                                aria-label={`${label} ${m.desktop_color_picker_saturation()}`}
+                            />
+
+                            <Box direction="row" align="center" gap="md" fullWidth>
+                                <Show when={eyeDropperSupported}>
+                                    <Button
+                                        variant="filled"
+                                        color={isPickingColor ? 'primary' : 'secondary'}
+                                        size="sm"
+                                        iconOnly
+                                        aria-label={m.desktop_color_picker_eyedropper()}
+                                        tooltip={m.desktop_color_picker_eyedropper()}
+                                        isDisabled={isPickingColor}
+                                        isPressed={isPickingColor}
+                                        onPress={handleEyeDropper}
+                                    >
+                                        <Pipette aria-hidden />
+                                    </Button>
+                                </Show>
+
+                                <Box grow fullWidth>
+                                    <ColorSlider
+                                        channel="hue"
+                                        colorSpace="hsb"
+                                        aria-label={`${label} ${m.desktop_color_picker_hue()}`}
+                                    />
+                                </Box>
+                            </Box>
+                        </Box>
+                    </ColorPicker>
+
                     <div className={styles.quickRow}>
                         {quickSwatches.map(swatch => {
                             const swatchNorm = normalizeHex(swatch) ?? swatch;
+                            const isSelected = swatchNorm === normalized;
+
                             return (
-                                <button
+                                <ColorSwatch
                                     key={swatchNorm}
-                                    type="button"
-                                    className={styles.quickSwatch}
-                                    style={{ backgroundColor: swatchNorm }}
+                                    color={swatchNorm}
+                                    size="xs"
+                                    className={isSelected ? styles.quickSwatchActive : undefined}
                                     aria-label={swatchNorm.toUpperCase()}
-                                    aria-pressed={swatchNorm === normalized}
-                                    onClick={() => onChange(swatchNorm)}
+                                    onPress={() => {
+                                        lastEmittedHexRef.current = null;
+                                        onChange(swatchNorm);
+                                    }}
                                 />
                             );
                         })}
                     </div>
-                    <Input
-                        type="text"
-                        size="sm"
-                        aria-label={`${label} hex`}
-                        value={draft}
-                        onChange={next => {
-                            setDraft(next);
-                            const cleaned = next.trim();
-                            if (/^#?[0-9a-fA-F]{6}$/.test(cleaned)) {
-                                const parsed = normalizeHex(cleaned);
-                                if (parsed && parsed !== normalized) onChange(parsed);
-                            }
-                        }}
-                        onBlur={() => commitDraft(draft)}
-                        onSubmit={() => commitDraft(draft)}
-                    />
                 </div>
             </Popover>
-        </PopoverTrigger>
+        </>
     );
 }

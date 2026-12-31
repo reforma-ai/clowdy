@@ -44,6 +44,7 @@ Forms
 - `Input` (`type` required; `prefix`/`suffix`, `hug`, `autoSelect`, `onSubmit`), `SearchInput`, `PasswordInput` (eye button that shows the password; `autoComplete` defaults to `current-password`).
 - `CodeInput` — one-time code input (`numeric` or `alphanumeric`, optional `groupSize` dash separator), one box per character over a single real input: paste, `one-time-code` autofill and arrow keys work; `length`, `size` md|lg, `isReadOnly` while a code is checked. Ported from Reforma.
 - `ControlGroup`, `ControlGroupInput` — inputs joined into one control (a width and a height, a color's channels): a row of `columns` or `templateColumns` with a 1px seam between filled fields, only its outer corners round, and the group's `size` and `variant` handed to the inputs. Ported from Reforma without its labelled fields and select.
+- `ColorArea`, `ColorSlider`, `Swatch` (`Swatch`, `ColorSwatch`, `ImageSwatch`, `parseColorValue`), `ColorInput` — React Aria color controls ported from Reforma (`ColorArea` with sub-pixel pointer dragging, `ColorSlider` for hue/alpha/channels, `ColorSwatch` squircle chips, and `ColorInput` hex + optional alpha input).
 - `Textarea` — `autoResize`, `isResizable`, `endAction`.
 - `Select` — `items` + `children(item)`, `showSearch`, `isVirtualized`, `action` (a last row under a line that does something instead of being chosen, like Create organization…).
 - `Checkbox` (`color="contrast"` for a neutral ticked box), `Radio`/`RadioGroup`, `Switch` (`disabledReason` shown while disabled).
