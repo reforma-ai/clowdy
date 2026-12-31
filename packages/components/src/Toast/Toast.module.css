@@ -48,10 +48,10 @@
         overscroll-behavior-x: contain;
         width: max-content;
         min-width: min(240px, var(--clowdy-toast-max-width, calc(100vw - var(--spacing-24))));
-        max-width: min(400px, var(--clowdy-toast-max-width, calc(100vw - var(--spacing-24))));
+        max-width: min(440px, var(--clowdy-toast-max-width, calc(100vw - var(--spacing-24))));
         display: grid;
         grid-template-columns: minmax(0, 1fr) auto auto;
-        align-items: start;
+        align-items: center;
         gap: var(--spacing-xs);
         border-radius: calc(var(--radius-lg) * var(--squircle-radius-factor));
         corner-shape: superellipse(var(--squircle-value));
@@ -76,13 +76,13 @@
     }
 
     /* `:not(...)` keeps these above the Button's own `.button[data-variant][data-color]` colors, which a bare `.close[data-variant]` lost to. */
-    .toast:not([data-contrast='false']) .close[data-variant] {
+    .toast:not([data-contrast='false']) .close[data-variant]:not(.action) {
         --clowdy-button-color: var(--color-contrast-content);
         --clowdy-button-color--hover: var(--color-contrast-content);
         --clowdy-button-bg--hover: color-mix(in srgb, var(--color-contrast-content) 12%, transparent);
     }
 
-    .toast[data-contrast='false'] .close[data-variant] {
+    .toast[data-contrast='false'] .close[data-variant]:not(.action) {
         --clowdy-button-color: var(--color-text);
         --clowdy-button-color--hover: var(--color-text);
         --clowdy-button-bg--hover: var(--color-secondary-muted-light);
@@ -142,7 +142,7 @@
     .body {
         grid-area: 1 / 1;
         display: flex;
-        align-items: flex-start;
+        align-items: center;
         gap: var(--toast-gap);
         min-width: 0;
     }
@@ -229,6 +229,11 @@
 
     .toast[data-toast-progress] {
         --toast-icon: var(--spacing-12);
+    }
+
+    /* Live progress toasts update their text or value continuously; hold a steady width so the plate does not jump. */
+    .toast[data-toast-live] {
+        min-width: min(20rem, var(--clowdy-toast-max-width, calc(100vw - var(--spacing-24))));
     }
 
     .toast .shimmerTitle {

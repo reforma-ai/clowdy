@@ -4564,6 +4564,7 @@
     "desktop_space_folders_more": "Другие действия для {name}",
     "desktop_space_folders_missing": "Не найдена: {path}",
     "desktop_space_folders_not_cloned": "Ещё не клонирована",
+    "desktop_space_folders_not_cloned_tag": "(не клонирована)",
     "desktop_space_folders_needs_files": "Файлов здесь пока нет",
     "desktop_space_folders_has_files": "В папке есть другие файлы",
     "desktop_space_folders_move_aside": "Перенести файлы и клонировать",

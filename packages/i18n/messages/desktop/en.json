@@ -4405,6 +4405,7 @@
     "desktop_space_folders_more": "More actions for {name}",
     "desktop_space_folders_missing": "Not found: {path}",
     "desktop_space_folders_not_cloned": "Not cloned yet",
+    "desktop_space_folders_not_cloned_tag": "(not cloned)",
     "desktop_space_folders_needs_files": "No files here yet",
     "desktop_space_folders_has_files": "This folder has other files",
     "desktop_space_folders_move_aside": "Move files aside and clone",

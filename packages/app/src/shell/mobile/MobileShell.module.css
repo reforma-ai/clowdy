@@ -199,10 +199,6 @@
     height: var(--view-bar-height);
 }
 
-.listIcon {
-    transform: scaleX(-1);
-}
-
 .activity {
     position: absolute;
     top: var(--spacing-8);

@@ -81,7 +81,7 @@ const ToastProgressContent = observer(function ToastProgressContent({
 }) {
     const { value } = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
     const { total } = progress;
-    const label = progress.phase?.() ?? title ?? m.common_progress();
+    const label = progress.phase?.() || title || m.common_progress();
     const measured = total !== undefined && value !== null;
     const description =
         progress.format?.(value) ?? (measured ? m.common_items_processed({ count: value, total }) : undefined);
@@ -251,6 +251,10 @@ export const ToastRegion = observer(function ToastRegion({
                         data-contrast={t.content.contrast === false ? 'false' : undefined}
                         data-toast-status={t.content.status ? '' : undefined}
                         data-toast-progress={Boolean(progress) || undefined}
+                        data-toast-live={
+                            Boolean(progress && (progress.total !== undefined || progress.phase || progress.format)) ||
+                            undefined
+                        }
                     >
                         {t.content.press && (
                             <button
@@ -326,10 +330,10 @@ export const ToastRegion = observer(function ToastRegion({
 
                         {t.content.cancel ? (
                             <Button
-                                variant="filling"
+                                variant="filled"
                                 color="secondary"
-                                size="sm"
-                                className={styles.close}
+                                size="xs"
+                                className={cn(styles.close, styles.action)}
                                 onPress={t.content.cancel.onPress}
                             >
                                 {t.content.cancel.label}

@@ -92,7 +92,7 @@ class SpaceClones {
             title: m.desktop_settings_clone_pending(),
             icon: GitFolder,
             initialValue: null,
-            format: () => {
+            phase: () => {
                 const { label, percent } = job.getSnapshot();
                 return percent === undefined ? label : `${label} ${percent}%`;
             },

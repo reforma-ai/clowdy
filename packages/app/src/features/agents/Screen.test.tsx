@@ -4468,9 +4468,9 @@ describe('worktree cards', () => {
             const actions = overviewActions();
             expect([actions[0]?.textContent, actions[1]?.textContent]).toEqual([
                 m.desktop_conversation_new_chat(),
-                m.desktop_settings_copy_archived_chats(),
+                m.desktop_workspace_archive(),
             ]);
-            await press(overviewAction(m.desktop_settings_copy_archived_chats()));
+            await press(overviewAction(m.desktop_workspace_archive()));
         }
         const list = document.body.querySelector<HTMLElement>('[role="grid"][aria-label="Archived chats"]')!;
         await press(list.querySelector<HTMLElement>('[data-key="c-10"] button[aria-label^="Actions of"]')!);

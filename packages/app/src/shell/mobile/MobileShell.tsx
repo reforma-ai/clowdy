@@ -2,6 +2,7 @@ import { Button } from '@clowdy/components/Button';
 import * as m from '@clowdy/i18n/messages';
 import { useAppLocale } from '@clowdy/i18n/react';
 import { Message } from '@clowdy/icons/14';
+import { LeftSidebar } from '@clowdy/icons/16';
 import { useBackLayer } from '@clowdy/lib/backLayers';
 import { useVisualViewportFrame } from '@clowdy/lib/visualViewport';
 import { observer } from 'mobx-react-lite';
@@ -241,7 +242,7 @@ const ChatBar = observer(function ChatBar({
                     aria-label={m.desktop_settings_copy_chats()}
                     onPress={() => onShow('list')}
                 >
-                    <PanelIcon state="small" className={styles.listIcon} />
+                    <LeftSidebar />
                 </Button>
                 <span className={styles.activity}>
                     <ActivityIndicator

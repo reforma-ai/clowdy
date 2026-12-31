@@ -455,3 +455,44 @@ it('leaves on a swipe up from the top of the screen, and stays after a short one
     await act(async () => root.unmount());
     element.remove();
 });
+
+it('styles cancel as a filled pill and marks live progress toasts for stable width', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const onCancel = vi.fn();
+    await act(async () => root.render(<ToastRegion />));
+
+    let live!: ReturnType<typeof toast.progress>;
+    let steady!: ReturnType<typeof toast.progress>;
+    let label = 'Starting the clone';
+    await act(async () => {
+        live = toast.progress({
+            title: 'Cloning repository',
+            phase: () => label,
+            cancel: { label: 'Cancel', onPress: onCancel },
+        });
+        steady = toast.progress({ title: 'Updating server' });
+    });
+
+    const toasts = [...document.querySelectorAll<HTMLElement>('[data-toast]')];
+    const liveToast = toasts.find(node => node.textContent?.includes('Starting the clone'))!;
+    const steadyToast = toasts.find(node => node.textContent?.includes('Updating server'))!;
+    const cancel = liveToast.querySelector<HTMLButtonElement>('button')!;
+    expect(liveToast.hasAttribute('data-toast-live')).toBe(true);
+    expect(steadyToast.hasAttribute('data-toast-live')).toBe(false);
+    expect(cancel.textContent).toBe('Cancel');
+    expect(cancel.dataset.variant).toBe('filled');
+    expect(liveToast.querySelector('[slot="description"]')).toBeNull();
+
+    label = 'Receiving objects 42%';
+    await act(async () => live.update(null));
+    expect(liveToast.querySelector('[slot="title"]')?.textContent).toBe('Receiving objects 42%');
+
+    await act(async () => {
+        live.close();
+        steady.close();
+        root.unmount();
+    });
+    element.remove();
+});

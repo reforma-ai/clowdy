@@ -105,7 +105,7 @@ export class CloneJob {
                   title: m.desktop_settings_clone_pending(),
                   icon: GitFolder,
                   initialValue: null,
-                  format: () => {
+                  phase: () => {
                       const { label, percent } = this.#progress;
 
                       return percent === undefined ? label : `${label} ${percent}%`;
