@@ -913,8 +913,8 @@ export class RootStore {
 
     /**
      * The device, folder, and worktree choice the user last created a chat with in the Space.
-     * Drops a missing folder or deleted worktree back to folder checkout, and falls back to the
-     * active device when the remembered device is offline or removed while keeping `new` vs checkout.
+     * Falls back to a new worktree when the remembered device is offline/removed, the folder is gone,
+     * or the remembered worktree was deleted in a repository (and to folder checkout when not a repository).
      */
     lastSpaceChatPlace(projectId: ProjectId):
         | {
@@ -939,7 +939,7 @@ export class RootStore {
                 binding: undefined,
                 daemonId: undefined,
                 folderId: null,
-                workspace: entry.workspace.mode === 'new' ? { mode: 'new' } : null,
+                workspace: { mode: 'new' },
             };
         }
 
@@ -949,7 +949,7 @@ export class RootStore {
                 binding,
                 daemonId: binding.daemonId,
                 folderId: null,
-                workspace: entry.workspace.mode === 'new' ? { mode: 'new' } : null,
+                workspace: entry.workspace.mode === 'main' ? null : { mode: 'new' },
             };
         }
 
@@ -960,7 +960,7 @@ export class RootStore {
                 binding,
                 daemonId: binding.daemonId,
                 folderId: null,
-                workspace: entry.workspace.mode === 'new' ? { mode: 'new' } : null,
+                workspace: { mode: 'new' },
             };
         }
 
@@ -982,17 +982,23 @@ export class RootStore {
                 binding,
                 daemonId: binding.daemonId,
                 folderId: draftFolderId,
-                workspace: exists ? { mode: 'existing', path } : null,
+                workspace: exists
+                    ? { mode: 'existing', path }
+                    : repo.git.isRepository && repo.git.defaultBranch !== undefined
+                      ? { mode: 'new' }
+                      : null,
             };
         }
         const projectFolders = cache.projects.entry(binding.project.id).value.folders;
         if (projectFolders !== undefined) {
             const group = projectFolders.find(item => item.folderId === resolvedFolderId);
-            if (
-                group &&
-                (!group.isRepository || !group.worktrees.some(wt => !wt.main && !wt.missing && samePath(wt.path, path)))
-            ) {
-                return { binding, daemonId: binding.daemonId, folderId: draftFolderId, workspace: null };
+            if (group) {
+                if (!group.isRepository) {
+                    return { binding, daemonId: binding.daemonId, folderId: draftFolderId, workspace: null };
+                }
+                if (!group.worktrees.some(wt => !wt.main && !wt.missing && samePath(wt.path, path))) {
+                    return { binding, daemonId: binding.daemonId, folderId: draftFolderId, workspace: { mode: 'new' } };
+                }
             }
         }
         return {

@@ -3350,6 +3350,8 @@ describe('Enrolled machines in one Space', () => {
             if (args.method === 'POST' && args.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
                 ensureBodies.push(args.body);
                 docsCloned = true;
+                remoteData.projects[0]!.folders.push({ id: 'fld_remote_docs', path: '/home/build/docs' });
+                remoteData.git['/home/build/docs'] = { remoteUrl: 'git@github.com:org/docs.git', branch: 'main' };
                 return {
                     ok: true,
                     status: 200,
@@ -3398,6 +3400,10 @@ describe('Enrolled machines in one Space', () => {
             await vi.waitFor(() => expect(ensureBodies).toEqual([{ folderIds: ['bf_docs'] }]));
             await vi.waitFor(() => expect(ui.draftDaemonId).toBe('enrolled:team:machine_build'));
             expect(ui.draftFolderId).toBe('fld_remote_docs');
+            expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+            // Wait for the remote git read to confirm the repository supports new worktrees.
+            await vi.waitFor(() => expect(ui.draftWorkspaceAutomatic).toBe(false));
+            expect(ui.draftWorkspace).toEqual({ mode: 'new' });
         } finally {
             root.dispose();
         }

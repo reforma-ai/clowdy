@@ -38,6 +38,33 @@ describe('folder new chat', () => {
         openNewChat(project, ui, 'main');
         expect(ui.draftId).toBe(checkoutDraft);
     });
+
+    it('falls back to New worktree when a project has no chats unless Folder checkout is selected', () => {
+        const emptyProject = {
+            project: { folders: [{ id: 'main', path: '/project' }] },
+            chats: new Map(),
+            chatList: [],
+            runs: new Map(),
+        } as unknown as ProjectState;
+        const previous = newChatDefaults.worktree;
+        try {
+            for (const mode of ['last', 'current', 'new'] as const) {
+                const ui = new UiStore().forProject('p');
+                newChatDefaults.setWorktree(mode);
+                openNewChat(emptyProject, ui);
+                expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+                expect(ui.draftWorkspaceAutomatic).toBe(true);
+            }
+
+            const mainUi = new UiStore().forProject('p');
+            newChatDefaults.setWorktree('main');
+            openNewChat(emptyProject, mainUi);
+            expect(mainUi.draftWorkspace).toBeNull();
+            expect(mainUi.draftWorkspaceAutomatic).toBe(false);
+        } finally {
+            newChatDefaults.setWorktree(previous);
+        }
+    });
 });
 
 describe('startNewChat with Last used', () => {

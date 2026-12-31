@@ -15,6 +15,7 @@ import { useProjectUi, useRootStore } from '../../stores';
 import { useOptionalProjectState } from '../../stores/hooks';
 import { resolveSelection, visibleChats } from '../agents/agentTree';
 import { openNewChatIn } from '../agents/openNewChat';
+import { fallbackNewChatWorkspace } from '../chats/newChatDefaults';
 import { ClosePanelButton } from '../sidePanel/ClosePanelButton';
 import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
@@ -198,7 +199,12 @@ export default function BrowserTab({ device }: { device?: DeviceTabs }) {
             ? () => {
                   if (checkout && project)
                       openNewChatIn(project, projectUi, checkout.folder, checkout.workspace, checkout.daemonId);
-                  else projectUi.openDraft([], null, null, null, composerBinding?.daemonId);
+                  else {
+                      const workspace = fallbackNewChatWorkspace();
+                      projectUi.openDraft([], null, workspace, null, composerBinding?.daemonId, {
+                          automaticWorkspace: workspace?.mode === 'new',
+                      });
+                  }
               }
             : undefined,
         bridge?.onAnnotationResult,

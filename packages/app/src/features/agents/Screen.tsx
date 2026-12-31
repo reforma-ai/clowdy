@@ -17,6 +17,7 @@ import { portableGitUrl } from '../backends/spaceSync';
 import { ChatView } from '../chats/ChatView';
 import { recordViewedSurface } from '../chats/chatSurface';
 import { newChatDraftKey } from '../chats/composerDrafts';
+import { fallbackNewChatWorkspace } from '../chats/newChatDefaults';
 import { transferDraftFiles } from '../chats/useComposerFiles';
 import { refreshFolderGit } from '../openWith/useFolderGit';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
@@ -240,7 +241,10 @@ export function Screen() {
                     ui.setDraftDaemon(targetDaemonId);
                     ui.setDraftFolder(peerFolderId);
                 } else if (!options?.auto && !ui.chatId && !ui.runId) {
-                    ui.openDraft([], peerFolderId, null, null, targetDaemonId);
+                    const workspace = fallbackNewChatWorkspace();
+                    ui.openDraft([], peerFolderId, workspace, null, targetDaemonId, {
+                        automaticWorkspace: workspace?.mode === 'new',
+                    });
                 }
 
                 if (ui.draft && draftId && targetDaemonId !== previousDaemonId) {
