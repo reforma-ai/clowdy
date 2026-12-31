@@ -11,6 +11,8 @@ export const USAGE_COUNTS = [
     'messages',
     'runs',
     'worktrees',
+    'pullRequests',
+    'agentPullRequests',
 ] as const satisfies readonly (keyof UsageTotals)[];
 
 export function addUsage(total: Partial<UsageTotals>, part: Partial<UsageTotals>): void {

@@ -77,6 +77,25 @@ describe('combineUsage', () => {
         const usage = combineUsage([source('2026-12-20', { '2026-12-30': 1, '2026-12-31': 2 })], range, NOW);
         expect(usage.days).toMatchObject([{ date: '2026-12-30', messages: 3 }]);
     });
+
+    it('adds pull requests and agent pull requests across devices', () => {
+        const usage = combineUsage(
+            [
+                {
+                    startedAt: at('2026-12-20'),
+                    counts: [{ period: '2026-12-29', pullRequests: 3, agentPullRequests: 2 }],
+                },
+                {
+                    startedAt: at('2026-12-20'),
+                    counts: [{ period: '2026-12-29', pullRequests: 1, agentPullRequests: 0 }],
+                },
+            ],
+            range,
+            NOW
+        );
+        expect(usage.total).toMatchObject({ pullRequests: 4, agentPullRequests: 2 });
+        expect(usage.days).toMatchObject([{ date: '2026-12-29', pullRequests: 4, agentPullRequests: 2 }]);
+    });
 });
 
 describe('usageBars', () => {

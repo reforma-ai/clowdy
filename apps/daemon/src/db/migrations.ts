@@ -1539,4 +1539,13 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 87,
+        up(db) {
+            db.run(`
+                ALTER TABLE usage_totals ADD COLUMN pull_requests INTEGER NOT NULL DEFAULT 0;
+                ALTER TABLE usage_totals ADD COLUMN agent_pull_requests INTEGER NOT NULL DEFAULT 0;
+            `);
+        },
+    },
 ];
