@@ -260,7 +260,15 @@ export const DELEGATION_TOOL_CATEGORIES = [
     {
         id: 'git',
         label: 'Worktree and Git',
-        tools: ['worktree_name', 'worktree_move', 'git_pr_attribution', 'git_pr_create'],
+        tools: [
+            'worktree_name',
+            'worktree_move',
+            'git_pr_attribution',
+            'git_pr_create',
+            'git_pr_list',
+            'git_pr_merge',
+            'git_workflow_run',
+        ],
     },
 ] as const;
 export type DelegationToolCategory = (typeof DELEGATION_TOOL_CATEGORIES)[number]['id'];

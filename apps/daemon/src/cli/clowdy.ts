@@ -186,8 +186,14 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'EOF',
         'clowdy git pr-create --title "Try the new cache" --body-file pr.md --base next --draft',
     ],
+    git_pr_list: ['clowdy git pr-list --head next --base main   # open PRs with URL, branches and head SHA'],
     git_pr_merge: [
-        'clowdy git pr-merge https://github.com/acme/app/pull/12 --sha <full sha> --method squash   # merge, squash or rebase',
+        'clowdy git pr-merge https://github.com/acme/app/pull/12 --sha <full sha> --method merge   # merge, squash or rebase',
+        'clowdy git pr-merge 12 --method squash',
+    ],
+    git_workflow_run: [
+        'clowdy git workflow-run prepare-stable-release.yml --ref main',
+        'clowdy git workflow-run release.yml --ref main --input revision=<full sha>',
     ],
     worktree_name: [
         'clowdy worktree name fix-login-redirect   # once, before your first commit: the branch of your worktree is renamed where it stands',
@@ -546,7 +552,14 @@ export async function runCli(argv: readonly string[], io: CliIo): Promise<number
         input = parsed.arguments;
         restoreLinkCommas(input);
         if (tool.name === 'board_post') input.cwd = process.cwd();
-        if (tool.name === 'git_pr_create') input.cwd ??= process.cwd();
+        if (
+            tool.name === 'git_pr_create' ||
+            tool.name === 'git_pr_list' ||
+            tool.name === 'git_pr_merge' ||
+            tool.name === 'git_workflow_run'
+        ) {
+            input.cwd ??= process.cwd();
+        }
         resolveTaskFilePaths(tool.name, input, process.cwd());
 
         for (const [name, source] of Object.entries(parsed.files)) {

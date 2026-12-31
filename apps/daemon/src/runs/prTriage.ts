@@ -580,6 +580,16 @@ export class PrTriageService {
         }
     }
 
+    /** Whether this run belongs to a top-level chat with Full Autopilot Merge when ready enabled. */
+    isMergeWhenReadyEnabled(run: Pick<Run, 'chatId'>): boolean {
+        const { store } = this.deps;
+        const chat = run.chatId ? getChat(store.db, run.chatId) : undefined;
+        if (!chat || chat.parentChatId !== undefined) return false;
+        const { eligible, policy } = isPolicyEligible(chat, effectiveAutopilotProfiles(store.db, chat.projectId));
+
+        return eligible && resolveAutopilotTriage(policy.delivery.triage).mergeWhenReady;
+    }
+
     /**
      * Merges a linked pull request for the agent that was told it is ready (`clowdy git pr-merge`), through Clowdy's GitHub access. What allowed the wake has to hold still:
      * the chat's policy, the link, the commit and the state of the pull request, which is read again.

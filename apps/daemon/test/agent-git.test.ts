@@ -410,39 +410,113 @@ test('a pull request goes into the base of the worktree, else the default branch
     expect(await baseWith('origin/next', null, '--base', 'main')).toBe('main');
 }, 60_000);
 
-test('the agent merges a ready pull request by its address, commit and method', async () => {
+test('the agent lists and merges pull requests and dispatches workflows through the Clowdy GitHub App', async () => {
     const d = await sharedDevice('app', { engines: engines() });
     const { services } = d.h.daemon;
+    services.createPullRequests = new CreatePullRequests(
+        { setting: () => false as never, gitTextProviders: () => [] },
+        { signedIn: async () => false },
+        { generate: () => Promise.reject(new Error('Nobody writes for the agent')), stop() {} },
+        d.github.tokens,
+        { fetch: d.github.fetch }
+    );
     const own = await d.worktree(d.actors.owner, 'own');
+    const member = await d.worktree(d.actors.member, 'member-work');
     const url = 'https://github.com/acme/app/pull/7';
     const sha = 'a'.repeat(40);
-    const refused = await (await shell(d, d.actors.owner, own.chatId, own.path))([
-        'clowdy',
-        'git',
-        'pr-merge',
-        url,
-        '--sha',
-        sha,
-        '--method',
-        'merge',
-    ]);
-    expect(refused).toMatchObject({ code: 1, stdout: '' });
-    expect(refused.stderr).toContain('Merge when ready is off for this chat');
+    const mergedSha = 'b'.repeat(40);
 
-    const asked: unknown[] = [];
-    services.prTriage.mergeReady = async (run, request) => {
-        asked.push([run.chatId, request]);
-        return { url: request.url, sha: 'b'.repeat(40) };
-    };
-    const run = await shell(d, d.actors.owner, own.chatId, own.path);
-    expect(await run(['clowdy', 'git', 'pr-merge', url, '--sha', sha, '--method', 'squash'])).toMatchObject({
-        code: 0,
-        stdout: `Merged ${url} as ${'b'.repeat(40)}\n`,
+    // 1. Listing open PRs works through the App and formats URL, branches and head SHA.
+    d.github.route('GET', '/repos/acme/app/pulls', {
+        body: [
+            {
+                number: 7,
+                title: 'Ship next',
+                html_url: url,
+                state: 'open',
+                draft: false,
+                head: { ref: 'next', sha },
+                base: { ref: 'main' },
+            },
+        ],
     });
+    const run = await shell(d, d.actors.owner, own.chatId, own.path);
+    expect(await run(['clowdy', 'git', 'pr-list', '--head', 'next', '--base', 'main'])).toMatchObject({
+        code: 0,
+        stderr: '',
+        stdout: `#7 [open] Ship next (next -> main, sha ${sha}) ${url}\n`,
+    });
+
+    // 2. Ad-hoc owner PR merge works by URL or number, checks exact SHA when passed, and blocks foreign repos and shared-device members.
+    d.github.route('GET', '/repos/acme/app/pulls/7', {
+        body: { number: 7, state: 'open', merged: false, html_url: url, head: { sha } },
+    });
+    d.github.route('PUT', '/repos/acme/app/pulls/7/merge', {
+        status: 200,
+        body: { merged: true, sha: mergedSha },
+    });
+
+    expect(await run(['clowdy', 'git', 'pr-merge', url, '--sha', sha, '--method', 'merge'])).toMatchObject({
+        code: 0,
+        stdout: `Merged ${url} as ${mergedSha}\n`,
+    });
+    expect(await run(['clowdy', 'git', 'pr-merge', '7', '--method', 'squash'])).toMatchObject({
+        code: 0,
+        stdout: `Merged ${url} as ${mergedSha}\n`,
+    });
+    expect(await run(['clowdy', 'git', 'pr-merge', url, '--sha', 'c'.repeat(40), '--method', 'merge'])).toMatchObject({
+        code: 1,
+        stdout: '',
+    });
+    expect(
+        await run(['clowdy', 'git', 'pr-merge', 'https://github.com/other/repo/pull/7', '--method', 'merge'])
+    ).toMatchObject({ code: 1, stdout: '' });
+
+    const memberRun = await shell(d, d.actors.member, member.chatId, member.path);
+    const memberMerge = await memberRun(['clowdy', 'git', 'pr-merge', url, '--sha', sha, '--method', 'merge']);
+    expect(memberMerge).toMatchObject({ code: 1, stdout: '' });
+    expect(memberMerge.stderr).toContain('Team GitHub access');
+
     // A commit cut short or a missing method is no request.
     expect((await run(['clowdy', 'git', 'pr-merge', url, '--sha', 'aaaa', '--method', 'squash'])).code).not.toBe(0);
     expect((await run(['clowdy', 'git', 'pr-merge', url, '--sha', sha])).code).not.toBe(0);
+
+    // 3. When Merge when ready is enabled on the chat, pr-merge still routes strictly through prTriage.mergeReady.
+    const asked: unknown[] = [];
+    services.prTriage.isMergeWhenReadyEnabled = () => true;
+    services.prTriage.mergeReady = async (activeRun, request) => {
+        asked.push([activeRun.chatId, request]);
+        return { url: request.url, sha: 'd'.repeat(40) };
+    };
+    expect(await run(['clowdy', 'git', 'pr-merge', url, '--sha', sha, '--method', 'squash'])).toMatchObject({
+        code: 0,
+        stdout: `Merged ${url} as ${'d'.repeat(40)}\n`,
+    });
     expect(asked).toEqual([[own.chatId, { url, sha, method: 'squash' }]]);
+    // Merge when ready requires an explicit --sha.
+    expect((await run(['clowdy', 'git', 'pr-merge', url, '--method', 'squash'])).code).toBe(1);
+
+    // 4. Workflow dispatch triggers workflow_dispatch on default branch or explicit --ref with inputs, and blocks shared-device members.
+    d.github.route('GET', '/repos/acme/app', { body: { default_branch: 'main' } });
+    d.github.route('POST', '/repos/acme/app/actions/workflows/prepare-stable-release.yml/dispatches', {
+        status: 204,
+    });
+    expect(
+        await run(['clowdy', 'git', 'workflow-run', 'prepare-stable-release.yml', '--input', `revision=${sha}`])
+    ).toMatchObject({
+        code: 0,
+        stderr: '',
+        stdout: 'Dispatched prepare-stable-release.yml on main (https://github.com/acme/app/actions/workflows/prepare-stable-release.yml)\n',
+    });
+    expect(d.github.requests.at(-1)?.body).toEqual({ ref: 'main', inputs: { revision: sha } });
+
+    const memberDispatch = await memberRun(['clowdy', 'git', 'workflow-run', 'prepare-stable-release.yml']);
+    expect(memberDispatch).toMatchObject({ code: 1, stdout: '' });
+    expect(memberDispatch.stderr).toContain('shared device');
+    expect((await run(['clowdy', 'git', 'workflow-run', '../bad.yml'])).code).toBe(1);
+    expect(
+        (await run(['clowdy', 'git', 'workflow-run', 'prepare-stable-release.yml', '--input', 'noequals'])).code
+    ).toBe(1);
 }, 60_000);
 
 describe('a hostile agent looks for the token', () => {

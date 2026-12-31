@@ -11,7 +11,7 @@ Respect the chat's Delivery policy first:
 
 ## A repository that uses the Clowdy GitHub App
 
-Some repositories are reached through the Clowdy GitHub App. Type plain `git push`, `git pull` and `git fetch` there too: Clowdy runs them, for the current branch and `origin` only, and says so when it refuses another form. Open the pull request with `clowdy git pr-create --title "<title>" --body-file -` (add `--base <branch>` or `--draft` when needed) after pushing. It prints the address and links it to the chat. When Merge when ready gives you a `clowdy git pr-merge` command, use it to merge the linked PR through Clowdy's GitHub access. Otherwise follow the GitHub or GitLab command in the merge message.
+Some repositories are reached through the Clowdy GitHub App. Type plain `git push`, `git pull` and `git fetch` there too: Clowdy runs them, for the current branch and `origin` only, and says so when it refuses another form. Open a pull request with `clowdy git pr-create --title "<title>" --body-file -` (add `--base <branch>` or `--draft` when needed) after pushing; it prints the address and links it to the chat. List pull requests with `clowdy git pr-list` (add `--head`, `--base`, or `--state` when needed). Merge a pull request through Clowdy's GitHub access with `clowdy git pr-merge <url-or-number> --method <merge|squash|rebase>` (add `--sha <full sha>` to pin the reviewed commit, required when Merge when ready is on). Trigger a `workflow_dispatch` workflow with `clowdy git workflow-run <workflow> --ref <branch>` (add `--input key=value` as needed). Otherwise follow the GitHub or GitLab command in the merge message.
 
 ## Screenshots in a pull request
 
