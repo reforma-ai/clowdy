@@ -76,7 +76,7 @@
     }
 
     .emptyComposer {
-        --composer-field-min-height: var(--spacing-20);
+        --composer-field-min-height: calc(2 * var(--spacing-20));
 
         display: flex;
         flex: 0 1 auto;
@@ -86,7 +86,13 @@
     }
 
     .emptyComposer :global([contenteditable='true']) {
-        min-height: var(--spacing-20) !important;
+        min-height: var(--composer-field-min-height) !important;
+    }
+}
+
+@container ask-empty (max-height: 300px) {
+    .emptyComposer {
+        --composer-field-min-height: var(--spacing-20);
     }
 }
 

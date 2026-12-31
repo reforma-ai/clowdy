@@ -85,6 +85,19 @@
     max-height: calc(4 * var(--spacing-20));
 }
 
+/* Touch devices draw a teardrop caret handle under the active line; keep two lines on single-line composers so the handle clears the attach button. */
+@media (pointer: coarse) {
+    .fieldBox:not([data-collapsed]),
+    .fieldBox:not([data-collapsed]) .field,
+    .fieldBox:not([data-collapsed]) .field > :has(> [contenteditable='true']) {
+        min-height: var(--composer-field-min-height, calc(2 * var(--spacing-20)));
+    }
+
+    .fieldBox[data-default-height]:not([data-collapsed]) .field :global([contenteditable='true']) {
+        min-height: var(--composer-field-min-height, calc(2 * var(--spacing-20))) !important;
+    }
+}
+
 .collapse {
     position: absolute;
     inset-block-start: var(--spacing-sm);

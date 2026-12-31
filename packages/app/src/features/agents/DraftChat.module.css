@@ -56,7 +56,7 @@
     }
 
     .composerSlot {
-        --composer-field-min-height: var(--spacing-20);
+        --composer-field-min-height: calc(2 * var(--spacing-20));
 
         display: flex;
         flex: 0 1 auto;
@@ -65,9 +65,15 @@
         max-height: 100%;
     }
 
-    /* RichInput sets a 3-line inline min-height for draft composers; allow shrinking to one line on short screens before the slot scrolls. */
+    /* RichInput sets a 3-line inline min-height for draft composers; keep two lines on portrait keyboards so touch caret handles clear the attach button, then drop to one line on ultra-short viewports. */
     .composerSlot :global([contenteditable='true']) {
-        min-height: var(--spacing-20) !important;
+        min-height: var(--composer-field-min-height) !important;
+    }
+}
+
+@container draft-page (max-height: 300px) {
+    .composerSlot {
+        --composer-field-min-height: var(--spacing-20);
     }
 }
 
