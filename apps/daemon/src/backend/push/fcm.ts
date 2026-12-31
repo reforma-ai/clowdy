@@ -2,7 +2,7 @@ import { type KeyObject, sign } from 'node:crypto';
 
 import { askTwice, PUSH_REQUEST_TIMEOUT_MS, PUSH_TTL_SECONDS, reportFailure } from './provider';
 
-import type { PushAnswer, PushMessage, PushProvider, PushResult, PushTarget } from './provider';
+import type { PushAnswer, PushMessage, PushProvider, PushRemoval, PushResult, PushTarget } from './provider';
 
 export interface FcmConfig {
     projectId: string;
@@ -43,10 +43,76 @@ export class FcmProvider implements PushProvider {
         return 'failed';
     }
 
+    async remove(target: PushTarget, { chatIds, revision, machineId }: PushRemoval): Promise<PushResult> {
+        if (!target.drawsStatus) return 'sent';
+        const dataOf = (ids: string[]) => ({
+            operation: 'remove',
+            chatIds: JSON.stringify(ids),
+            revision: String(revision),
+            machineId,
+        });
+        const batches: string[][] = [];
+        let batch: string[] = [];
+        for (const id of chatIds) {
+            const next = [...batch, id];
+            if (batch.length && (next.length > 100 || Buffer.byteLength(JSON.stringify(dataOf(next))) > 3500)) {
+                batches.push(batch);
+                batch = [];
+            }
+            batch.push(id);
+        }
+        if (batch.length) batches.push(batch);
+        // Use the actual UTF-8 size, keeping room below FCM's 4096-byte data limit.
+        for (const ids of batches) {
+            const answer = await askTwice(
+                () =>
+                    this.request(target, {
+                        data: dataOf(ids),
+                        android: { priority: 'NORMAL', ttl: '2419200s' },
+                    }),
+                this.options.retryDelayMs
+            );
+            if (answer.reason === 'UNREGISTERED') return 'gone';
+            if (answer.status !== 200) {
+                reportFailure('FCM', answer);
+                return 'failed';
+            }
+        }
+        return 'sent';
+    }
+
     private async ask(
         target: PushTarget,
-        { title, body, data, sound, kind, spaceName }: PushMessage
+        { title, body, data, sound, kind, spaceName, revision }: PushMessage
     ): Promise<PushAnswer> {
+        return this.request(target, {
+            ...(!target.drawsStatus && { notification: { title, body } }),
+            data: target.drawsStatus
+                ? {
+                      ...data,
+                      title,
+                      body,
+                      kind,
+                      space: spaceName ?? '',
+                      sound: String(sound),
+                      ...(revision !== undefined && { operation: 'show', revision: String(revision) }),
+                  }
+                : data,
+            android: {
+                priority: 'HIGH',
+                ttl: `${PUSH_TTL_SECONDS}s`,
+                ...(!target.drawsStatus && {
+                    notification: {
+                        tag: data.chatId,
+                        channel_id: sound ? 'chat-activity' : 'chat-activity-silent',
+                        ...(sound && { sound: 'default' }),
+                    },
+                }),
+            },
+        });
+    }
+
+    private async request(target: PushTarget, payload: Record<string, unknown>): Promise<PushAnswer> {
         const access = await this.accessToken();
         const response = await fetch(
             `${this.options.apiUrl ?? API_URL}/v1/projects/${this.config.projectId}/messages:send`,
@@ -56,22 +122,7 @@ export class FcmProvider implements PushProvider {
                 body: JSON.stringify({
                     message: {
                         token: target.token,
-                        ...(!target.drawsStatus && { notification: { title, body } }),
-                        data: target.drawsStatus
-                            ? { ...data, title, body, kind, space: spaceName ?? '', sound: String(sound) }
-                            : data,
-                        android: {
-                            priority: 'HIGH',
-                            ttl: `${PUSH_TTL_SECONDS}s`,
-                            ...(!target.drawsStatus && {
-                                notification: {
-                                    tag: data.chatId,
-                                    channel_id: sound ? 'chat-activity' : 'chat-activity-silent',
-                                    // Android before 8 has no channels.
-                                    ...(sound && { sound: 'default' }),
-                                },
-                            }),
-                        },
+                        ...payload,
                     },
                 }),
                 signal: AbortSignal.timeout(PUSH_REQUEST_TIMEOUT_MS),

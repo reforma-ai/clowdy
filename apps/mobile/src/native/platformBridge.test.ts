@@ -63,6 +63,8 @@ const boundary = vi.hoisted(() => {
         createChannel: vi.fn(async (_channel: unknown) => undefined),
         schedule: vi.fn(async (_options: unknown) => undefined),
         showStatusNotification: vi.fn(async (_options: unknown) => undefined),
+        removeStatusNotification: vi.fn(async (_options: unknown) => undefined),
+        takePushSyncNeeded: vi.fn(async () => ({ needed: false })),
         pushRegister: vi.fn(async () => undefined),
         getDeliveredNotifications: vi.fn(async () => ({ notifications: [] as any[] })),
         removeDeliveredNotifications: vi.fn(async (_delivered: unknown) => undefined),
@@ -144,6 +146,8 @@ vi.mock('./clowdyNative', () => ({
         wsCloseAll: boundary.closeAll,
         isPushConfigured: boundary.isPushConfigured,
         showStatusNotification: boundary.showStatusNotification,
+        removeStatusNotification: boundary.removeStatusNotification,
+        takePushSyncNeeded: boundary.takePushSyncNeeded,
     },
 }));
 vi.mock('./mobileBackends', () => ({
@@ -181,9 +185,10 @@ describe('native platform integration', () => {
 
     it('posts Android notifications in the foreground and background and opens the chat on tap', async () => {
         const notifications = getMobilePlatformHooks().notifications!;
-        await notifications.show(notification, true);
+        const versioned = { ...notification, daemonId: 'enrolled:cloud:m1' };
+        await notifications.show(versioned, true);
         boundary.listeners.get('appStateChange')!({ isActive: false });
-        await notifications.show(notification, false);
+        await notifications.show(versioned, false);
         expect(boundary.createChannel).toHaveBeenCalledTimes(2);
         expect(boundary.createChannel).toHaveBeenCalledWith(
             expect.objectContaining({ id: 'chat-activity', importance: 4 })
@@ -195,7 +200,8 @@ describe('native platform integration', () => {
             kind: 'reply',
             space: 'Clowdy',
             sound: true,
-            extra: { projectId: 'project-1', chatId: 'chat-1', daemonId: 'device-1' },
+            machineId: 'm1',
+            extra: { projectId: 'project-1', chatId: 'chat-1', daemonId: 'enrolled:cloud:m1' },
         });
         expect(boundary.showStatusNotification).toHaveBeenNthCalledWith(2, expect.objectContaining({ sound: false }));
         expect(boundary.schedule).not.toHaveBeenCalled();
@@ -206,7 +212,11 @@ describe('native platform integration', () => {
         onAction({ actionId: 'dismiss', notification: scheduled });
         expect(clicked).not.toHaveBeenCalled();
         onAction({ actionId: 'tap', notification: scheduled });
-        expect(clicked).toHaveBeenCalledWith({ projectId: 'project-1', chatId: 'chat-1', daemonId: 'device-1' });
+        expect(clicked).toHaveBeenCalledWith({
+            projectId: 'project-1',
+            chatId: 'chat-1',
+            daemonId: 'enrolled:cloud:m1',
+        });
         unsubscribe();
     });
 
@@ -334,11 +344,7 @@ describe('native platform integration', () => {
         expect(boundary.showStatusNotification).toHaveBeenCalledTimes(2);
     });
 
-    it('queues a cold-start push tap until a listener subscribes and clears delivered notifications when opening a chat', async () => {
-        boundary.getDeliveredNotifications.mockResolvedValue({
-            notifications: [{ id: '42', tag: 'chat-open', data: { chatId: 'chat-open' } }],
-        });
-
+    it('clears a selected chat even with an offline stale source cursor', async () => {
         boundary.listeners.get('pushNotificationActionPerformed')!({
             actionId: 'tap',
             notification: { id: 'p1', data: { projectId: 'proj-cold', chatId: 'chat-cold', machineId: 'm1' } },
@@ -356,14 +362,17 @@ describe('native platform integration', () => {
             wake: vi.fn(),
             showsProjectScreen: true,
             selectedProjectUi,
+            resolveDaemonId: () => 'enrolled:cloud:m1',
+            daemons: { sessions: new Map([['enrolled:cloud:m1', { cursor: 42 }]]) },
         });
         const detach = attachMobileRoot(root as unknown as RootStore);
         runInAction(() => {
             selectedProjectUi.chatId = 'chat-open';
         });
         await vi.waitFor(() =>
-            expect(boundary.removeDeliveredNotifications).toHaveBeenCalledWith({
-                notifications: [{ id: '42', tag: 'chat-open', data: { chatId: 'chat-open' } }],
+            expect(boundary.removeStatusNotification).toHaveBeenCalledWith({
+                chatId: 'chat-open',
+                machineId: 'm1',
             })
         );
         detach();

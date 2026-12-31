@@ -58,8 +58,11 @@ export interface ClowdyNativePlugin {
         kind: 'completion' | 'attention' | 'failure' | 'reply';
         space?: string;
         sound: boolean;
+        machineId?: string;
         extra: { projectId: string; chatId: string; daemonId?: string };
     }): Promise<void>;
+    removeStatusNotification(options: { chatId: string; machineId?: string }): Promise<void>;
+    takePushSyncNeeded(): Promise<{ needed: boolean }>;
     addListener<K extends keyof NativeEvents>(
         eventName: K,
         listener: (event: NativeEvents[K]) => void

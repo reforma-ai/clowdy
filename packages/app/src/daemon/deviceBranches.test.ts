@@ -29,8 +29,8 @@ const ALLOWED: Record<string, readonly [lines: number, why: string]> = {
     'daemon/transport.ts': [2, 'Declares the fields.'],
     'daemon/usePlaceTransport.ts': [1, 'Outside a place, the default device.'],
     'features/agents/AgentList.tsx': [
-        4,
-        'This computer keeps its unlabelled sidebar group and stays visible while other devices are paused.',
+        6,
+        'This computer keeps its unlabelled sidebar group and stays visible while other devices are paused. Rows are told whose binding they show.',
     ],
     'features/agents/DeviceMenu.tsx': [
         8,

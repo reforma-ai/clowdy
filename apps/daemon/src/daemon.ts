@@ -877,7 +877,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 new WorkerSpaceFolders(services, workerStore)
             );
             let chatActivityRef: WorkerChatActivity | undefined;
-            const pushEvents = new WorkerPushEvents(services.store, event => backendWorker?.push(event));
+            const pushEvents = new WorkerPushEvents(services.store, event => backendWorker?.push(event), undefined, {
+                remove: event => backendWorker?.removePush(event),
+                sync: event => backendWorker?.syncPush(event),
+            });
             backendPushEvents = pushEvents;
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,

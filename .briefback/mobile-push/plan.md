@@ -24,7 +24,7 @@ Local notifications (`.briefback/mobile-system-notifications/plan.md`) work only
 
 An older worker closes its connection on an unknown message, so `push-state` goes only to a worker that advertised `push`. An older backend ignores `push` and answers 404 to the routes, which the phone reads as inactive.
 
-Known limits: an event that arrives while the app is open and is still unread 30 seconds later, with the app then in the background, is told twice. Opening a chat does not count as answering its question, so a question is pushed until it is answered.
+Known limits: an event that arrives while the app is open and is still unread 30 seconds later, with the app then in the background, is told twice. A current daemon advertising questionReads suppresses or removes a question notification once its request was seen in a focused, visible chat. The chat still waits for an answer. Older apps and daemons keep their earlier behavior until they support the mark.
 
 ## Server keys
 
@@ -57,3 +57,88 @@ Another chat edits `packages/app` in the same checkout. Commit by path and leave
 - [FCM HTTP v1 messages](https://firebase.google.com/docs/reference/fcm/rest/v1/projects.messages): `token` is deprecated in favor of `fid`, still works and also takes a `fid`. The [migration guide](https://firebase.google.com/docs/cloud-messaging/migrate/tokens-to-fids) names no removal date.
 - [Sending requests to APNs](https://developer.apple.com/documentation/usernotifications/sending-notification-requests-to-apns), [token-based APNs connections](https://developer.apple.com/documentation/usernotifications/establishing-a-token-based-connection-to-apns)
 - [Capacitor push notifications](https://github.com/ionic-team/capacitor-plugins/blob/main/push-notifications/README.md)
+
+## Android status and removal (CLO-1248, CLO-1256)
+
+Settled on 2026-12-31: Android shows the Space name, chat title, short localized status
+and round colored status icon. No chat content leaves the computer. Android 0.1.337
+and iPhone retain text notifications. iPhone receives no silent removal messages.
+
+- [x] `CLO-1250`: Compatible payloads and schema 49 flag, `ab45fe6f1`
+- [x] `CLO-1249`: Native appearance, `630b1e9a4`, locales `8ff75f21d`
+- [x] `CLO-1256`: Question reads `33f83ba2b`, server removal `67f8df1d0`, native `da4ed55d1`
+- [x] `CLO-1251`: Independent review, focused checks and final Android builds
+
+The one registration flag is `drawsStatus?: true`. Android retries without it against
+an older strict backend. `BackendPushEvent.spaceName?: string` is cleaned/cut like
+the title and never retained or logged. The server assigns durable revisions per machine with
+`max(previous + 1, Date.now())`, stored in `push_sync_state`. Workers carry no
+revision, so restoring their database cannot suppress new pushes. FCM show data is `operation=show`, `revision`,
+`title`, `body`, `kind`, `space`, `sound` and routing IDs, all strings. Capable
+Android receives server ordering even for shows from an older worker, which still
+cannot request removals.
+
+Schema stays 49, adding routing-only `push_deliveries` and `push_sync_state`.
+Per-machine preparation queues precede provider awaits, token rotation preserves
+recipient history and the server ordering counter survive restart. Removal wins ties.
+New `push-remove` and chunked-complete `push-sync` envelopes are ignored silently
+by old servers. Startup seeds possibly-pushed unread chats and reconciles only
+recorded recipients. Read-before-timer sends neither show nor needless removal.
+
+Removal data is `operation=remove`, JSON `chatIds`, `revision`, `machineId`, packed
+to 3500 data bytes and max 100 IDs. NORMAL priority and 28-day TTL are independent of
+the 30/min real-push budget. Shows keep HIGH priority and 1-hour TTL. Server ordering preserves delayed delivery and replacement generations.
+
+Optional `Run.attentionSeq` is the newest activated question/approval stream seq
+while waiting. Keeping the newest closed request avoids generation rollback when
+concurrent cards end. Preparing requests are excluded until visible. `questionReadId`
+is `run.id:attentionSeq`, under `question:<chatId>`. `questionReads` gates isolated
+read writes so old daemons never receive unsupported keys. A focused, actually shown
+chat marks the request seen, suppressing its timer or removing its notification even
+unanswered. Attention state, badges, lists and in-app sounds stay unchanged. New
+requests get new generations and remote pushes. Existing local alert behavior for
+a second question without a status change stays unchanged.
+
+Android local delivery shares the native renderer/PNGs because Capacitor supports
+subtext only on group summaries and loads large icons as bitmaps. Existing tap paths
+are preserved. Local notifications share chat tags and clear on open/read. History
+is bounded to 2048 records per machine, 32 machines and 24 hours. Overflow and expiry forget uncertain history and favor showing pushes. There
+is no retired cursor floor. Local reads diff cached prior marks, and opening a
+visible chat clears its displayed notification unconditionally, even offline. Active-notification metadata also protects newer shows after history expiry.
+`onDeletedMessages` preserves unread notifications and forces reconciliation on the
+next app resume. It cannot reconcile while JavaScript is stopped.
+
+The original build evidence below is superseded by the post-review gate on `b6493818c`. Native evidence,
+commands, source/APK hashes and limitations are attached to `CLO-1256` and saved in
+`/tmp/clowdy-status-build-vm89iveq/android-cancellation-checks.md`. Icons were inspected
+at 48/200 px on light/dark: `/tmp/clowdy-status-icons-tools/status-icons-review.png`.
+The SQLite query probe used the existing run/seq index: 100 non-waiting runs added
+zero stream queries, and 1000 lookups over a 50k-item stream took 1.81 ms with the
+latest request near its end. No extra local schema step or stream query is needed
+for non-waiting run lists. The full repository suite was not run. Server deployment,
+signed publication and the user's phone check remain with the parent. Work stays on
+the current branch without merging. The user's setup.md was left untouched.
+
+### Accepted review corrections
+
+The server now owns the durable ordering clock: max(previous + 1, Date.now()) per
+machine, persisted in push_sync_state. Worker messages carry no revision. This
+replaces the original source-cursor design and its reset/overflow suppression.
+Local events never compare source cursors with server revisions. Uncertain history
+must favor showing pushes, with no conservative retired floor. Forced registration
+refresh targets only that user's active computers. Read cleanup diffs new marks,
+and a visible chat clears its shown notification unconditionally, even offline.
+All four accepted defects were reproduced by failing regressions before their fixes.
+Source review passed and code was committed as `b6493818c`. Complete requested
+files and release checks run after the final code commit, superseding earlier gates.
+
+Post-review checks on b6493818c: the complete backend-push, provider, worker-push-events,
+upgrade and PostgreSQL-import files passed 156 tests with temporary PostgreSQL and no
+skips. Full protocol rerun passed 643 tests after an unrelated concurrent timeout.
+Daemon/protocol/app/mobile lint and types passed. Mobile 25, notification 48 and
+native JVM 13 tests passed, as did the rebuilt mobile bundle. Final APK verification
+is recorded separately in android-review-fixes-checks.md. No code changed after this
+code commit. The simpler ordering no longer uses source cursors or snapshot
+watermarks, and native uncertainty favors an extra notification over losing a push.
+Remote removals leave an unversioned local notification alone when its order is
+unknown. Local read/open still clears it. Production deployment and phone tests remain.

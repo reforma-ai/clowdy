@@ -423,7 +423,14 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                     // A grant, credential, account or enrollment change closes affected tunnel streams now, not at the next sweep.
                     if (request.method !== 'GET') {
                         tunnel.sweep();
-                        hub.syncPush();
+                        hub.syncPush(
+                            answer.ok &&
+                                request.method === 'PUT' &&
+                                url.pathname === '/v1/session/push' &&
+                                actor.kind === 'client'
+                                ? actor.userId
+                                : undefined
+                        );
                     }
                     return answer;
                 } catch (error) {

@@ -46,6 +46,7 @@ export interface MobilePushOptions {
     getLocale?: () => string;
     preferences?: Pick<NotificationPreferences, 'scope' | 'intermediateReply' | 'completionSound' | 'attentionSound'>;
     onTap?: (target: NotificationTarget) => void;
+    takeSyncNeeded?: () => Promise<boolean>;
 }
 
 /** Coordinates native push registration, backend preference sync, deduplication state, tap routing and cleanup. */
@@ -59,6 +60,7 @@ export class MobilePushController {
     readonly #getLocale: () => string;
     readonly #preferences: NonNullable<MobilePushOptions['preferences']>;
     readonly #onTap: (target: NotificationTarget) => void;
+    readonly #takeSyncNeeded: () => Promise<boolean>;
 
     readonly #handles: PluginListenerHandle[] = [];
     readonly #stops: (() => void)[] = [];
@@ -96,6 +98,7 @@ export class MobilePushController {
         this.#getLocale = options.getLocale ?? getLocale;
         this.#preferences = options.preferences ?? notificationPreferences;
         this.#onTap = options.onTap ?? (() => undefined);
+        this.#takeSyncNeeded = options.takeSyncNeeded ?? (async () => (await ClowdyNative.takePushSyncNeeded()).needed);
     }
 
     start(): () => void {
@@ -128,7 +131,8 @@ export class MobilePushController {
                 const chatId = typeof data.chatId === 'string' ? data.chatId.trim() : '';
                 if (!projectId || !chatId) return;
                 this.#onTap({ projectId, chatId });
-                void this.clearDeliveredForChat(chatId);
+                // Android auto-cancels the tapped notification, then the visible-chat hook records its cursor.
+                if (this.#platform !== 'android') void this.clearDeliveredForChat(chatId);
             })
         );
 
@@ -223,6 +227,8 @@ export class MobilePushController {
         }
         // A server that rejected the capability may have upgraded while the app was away.
         for (const id of this.#legacyRegistrations) this.#lastSent.delete(id);
+        if (this.#platform === 'android' && (await this.#takeSyncNeeded().catch(() => false))) this.#lastSent.clear();
+        if (this.#disposed || seq !== this.#permissionSeq || this.#permission !== 'granted') return;
         await this.#syncAll({ retryInactive: !wasNotGranted });
     }
 

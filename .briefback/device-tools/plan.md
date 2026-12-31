@@ -87,7 +87,7 @@ interface DeviceTool {
 
 ## Stages
 
-- [ ] **1. Setup card with Try again and Continue anyway** (CLO-1258)
+- [x] **1. Setup card with Try again and Continue anyway** (CLO-1258), in `next` since `b3d01913c`
   - Owns `apps/daemon/src/domain/workspaceSetup.ts`, `workspaces.ts` (the step), the retry in `apps/daemon/src/runs` and `commands`, `packages/app/src/stream` and the fixtures of the workspace step.
   - Check: daemon tests for steps, retry with attachments and quotes kept and no duplicate message, continue allowed and refused. App tests for the card. Screenshots of running, failed, failed without continue and finished, light and dark, wide and narrow.
 - [ ] **2. Find and install device tools in the daemon** (CLO-1259)
@@ -102,3 +102,7 @@ Stages 1 and 2 run in parallel in their own worktrees. The coordinating chat mer
 ## Commits
 
 - `3ec2fd7ca` name the missing command when a worktree setup fails
+- `3a8480545` report worktree setup steps and retry a failed setup
+- `3308f3f49` show worktree setup as a checklist card
+- `efeb8c4c1` keep a setup retry to its own worktree, from the review
+- `721642ce9` keep the card's title on one line

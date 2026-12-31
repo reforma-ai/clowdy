@@ -15,6 +15,13 @@ export interface PushMessage {
     sound: boolean;
     kind: BackendPushKind;
     spaceName?: string;
+    revision?: number;
+}
+
+export interface PushRemoval {
+    chatIds: string[];
+    revision: number;
+    machineId: string;
 }
 
 /** `gone`: the token leads to no phone any more, so its registration goes too. */
@@ -23,6 +30,8 @@ export type PushResult = 'sent' | 'gone' | 'failed';
 export interface PushProvider {
     /** Never throws: a push that failed is dropped. */
     send(target: PushTarget, message: PushMessage): Promise<PushResult>;
+    /** Android only, normal-priority silent data. Never sent to an app without the drawing capability. */
+    remove?(target: PushTarget, removal: PushRemoval): Promise<PushResult>;
     close?(): void;
 }
 
