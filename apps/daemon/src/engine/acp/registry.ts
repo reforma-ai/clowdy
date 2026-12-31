@@ -88,7 +88,6 @@ export interface ResolvedAgent {
     strictModelSelection?: boolean;
     /** `AgentSpec.resumeModelConfigId`: a confirmed model selection fallback for an otherwise opaque resumed session. */
     resumeModelConfigId?: string;
-    v1Subagents?: import('./v1-subagents').V1SubagentAdapter;
     /** `AgentSpec.nativeImages`: the calls of the agent's own image tool and where their images are. */
     nativeImages?: AgentSpec['nativeImages'];
     cancelPermissionRequest?: AgentSpec['cancelPermissionRequest'];
@@ -247,12 +246,11 @@ export class AgentRegistry {
         return setting && settingValue(setting, this.effectiveOverride(id));
     }
 
-    /** Whether Clowdy integrates child sessions from native sub-agents for `id` (the fake test engine, ACP v2, or a v1 sub-agent adapter). */
+    /** Whether Clowdy integrates child sessions from native sub-agents for `id` (the fake test engine or ACP v2). */
     supportsNativeSubagents(id: string): boolean {
         if (id === 'fake') return true;
-        const spec = this.spec(id);
 
-        return spec?.protocol === 'v2' || Boolean(spec?.v1Subagents);
+        return this.spec(id)?.protocol === 'v2';
     }
 
     /** Whether `id` should use its own native sub-agents in Clowdy rather than delegating only through Clowdy threads. */
@@ -833,7 +831,6 @@ export class AgentRegistry {
             ...(spec.clientMeta && { clientMeta: spec.clientMeta }),
             ...(spec.strictModelSelection && { strictModelSelection: true }),
             ...(spec.resumeModelConfigId && { resumeModelConfigId: spec.resumeModelConfigId }),
-            ...(spec.v1Subagents && { v1Subagents: spec.v1Subagents }),
             ...(spec.nativeImages && { nativeImages: spec.nativeImages }),
             ...(spec.cancelPermissionRequest && { cancelPermissionRequest: spec.cancelPermissionRequest }),
             ...(spec.compact && { compact: spec.compact }),

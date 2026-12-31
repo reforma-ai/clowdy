@@ -139,17 +139,11 @@ export class UpdateMapperV2 {
     /** The start of a message that may be that repeat, held back (Claude's adapter says it as one chunk) until it is clear whether it is. */
     private held?: { id: string; text: string };
     private quota = new QuotaBannerFilter();
-    private workPlans?: NativeWorkPlanTracker;
+    private workPlans: NativeWorkPlanTracker;
 
     constructor(options: MapperOptions) {
-        const suppressPlan = options.suppressPlanRows !== false;
-        this.workPlans = suppressPlan ? new NativeWorkPlanTracker(options.initialWorkPlan) : undefined;
-        this.tools = new ToolLedger(
-            options.toolNames,
-            suppressPlan ? ['plan_update'] : [],
-            this.workPlans,
-            suppressPlan ? options.getWorkPlan : undefined
-        );
+        this.workPlans = new NativeWorkPlanTracker(options.initialWorkPlan);
+        this.tools = new ToolLedger(options.toolNames, ['plan_update'], this.workPlans, options.getWorkPlan);
         this.gauges = new Gauges(options.log, options.compactWindow, options.model);
         this.costBefore = options.costBefore;
     }
@@ -233,13 +227,13 @@ export class UpdateMapperV2 {
         if (SessionUpdate.isPlanUpdate(update)) {
             const { plan } = update;
             const event = workPlanOf(PlanUpdateContent.isItems(plan) ? plan.entries : [], plan.planId);
-            this.workPlans?.sync(event.plan);
+            this.workPlans.sync(event.plan);
             return [event];
         }
 
         if (SessionUpdate.isPlanRemoved(update)) {
             const event = workPlanOf([], update.planId);
-            this.workPlans?.sync(event.plan);
+            this.workPlans.sync(event.plan);
             return [event];
         }
 
