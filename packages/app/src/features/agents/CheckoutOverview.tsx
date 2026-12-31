@@ -31,14 +31,13 @@ import {
     useOpenApps,
 } from '../openWith';
 import { openQuickSearch } from '../quickSearch/openQuickSearch';
-import { isSideChat } from '../sideChats/sideChatsStore';
 import { type CheckoutSelection, isPlaceReady, type Place, placePath } from '../sidePanel/currentPlace';
 import { spaceClones } from '../spaceFolders/spaceClones';
 import { useFolderClone, useIsFolderGone } from '../spaceFolders/useFolderSetupState';
 import { openInTerminal } from '../terminal/openInTerminal';
 import { worktreeMenuExtras } from '../worktrees/worktreeMenuExtras';
 import { ArchiveList } from './ArchiveButton';
-import { ancestorChats, folderById, groupFolderOf } from './agentTree';
+import { folderById, groupFolderOf } from './agentTree';
 import { beginCheckoutPanelNavigation } from './checkoutPanelNavigation';
 import { openNewChatIn } from './openNewChat';
 import styles from './Screen.module.css';
@@ -53,7 +52,6 @@ function checkoutArchive(project: ProjectState, { folder, workspace }: Place, by
     const { folders } = project.project;
     if (!workspace && !folders.some(candidate => candidate.id === folder.id)) return [];
     return archivedChatsOf(project).filter(chat => {
-        if (isSideChat(chat) || ancestorChats(chats, chat.id).some(isSideChat)) return false;
         if (workspace)
             return (
                 chat.workspace?.folderId === folder.id &&

@@ -75,7 +75,6 @@ import { workspaceHead } from '../openWith/workspaceHead';
 import { isFolderMissing } from '../settings/projects/projectView';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
 import { ProviderIcon } from '../settings/providers/ProviderIcon';
-import { isSideChat } from '../sideChats/sideChatsStore';
 import { hasFolderFiles } from '../spaceFolders/folderPresence';
 import { spaceFolderSetupConnection } from '../spaceFolders/SpaceFolders';
 import { spaceClones } from '../spaceFolders/spaceClones';
@@ -92,6 +91,7 @@ import {
     agentRows,
     ancestorChats,
     asksThePerson,
+    belongsToSideChat,
     busySubagents,
     type ChatRow,
     chatDotTone,
@@ -403,8 +403,9 @@ export function AgentList({
     const allArchived: (Chat & { archivedAt: number })[] = [];
     const archivedByCard = new Map<string, (Chat & { archivedAt: number })[]>();
     const daemonCardKey = (daemonId: string, key: string) => `${daemonId}\0${key}`;
-    const belongsToSideChat = (state: ProjectState, chat: Chat) =>
-        isSideChat(chat) || ancestorChats(state.chats, chat.id).some(isSideChat);
+    // A phone has no Ask to open a side chat in, so its archive leaves them out.
+    const isListedInArchive = (state: ProjectState, chat: Chat) =>
+        root.ui.hasPanelTab('sideChats') || !belongsToSideChat(state.chats, chat);
     const addArchived = (
         map: Map<string, (Chat & { archivedAt: number })[]>,
         key: string | undefined,
@@ -521,7 +522,7 @@ export function AgentList({
         cards.push(...bCards);
 
         for (const chat of bState.chats.values()) {
-            if (chat.archivedAt === undefined || belongsToSideChat(bState, chat)) continue;
+            if (chat.archivedAt === undefined || !isListedInArchive(bState, chat)) continue;
             const archived = chat as Chat & { archivedAt: number };
             const archivedFolderId = groupFolderOf(bState.chats, bFolders, chat.id);
             if (!archivedFolderId || !hiddenIds.has(archivedFolderId)) allArchived.push(archived);
@@ -779,7 +780,7 @@ export function AgentList({
         const bArchived: (Chat & { archivedAt: number })[] = [];
         const bArchivedByFolder = new Map<string, (Chat & { archivedAt: number })[]>();
         for (const chat of bState.chats.values()) {
-            if (chat.archivedAt === undefined || belongsToSideChat(bState, chat)) continue;
+            if (chat.archivedAt === undefined || !isListedInArchive(bState, chat)) continue;
             const archived = chat as Chat & { archivedAt: number };
             const archivedFolderId = groupFolderOf(bState.chats, bFolders, chat.id);
             if (!archivedFolderId || !hiddenIds.has(archivedFolderId)) bArchived.push(archived);
@@ -841,7 +842,7 @@ export function AgentList({
                         : card.linkedChats.filter(
                               chat =>
                                   chat.parentChatId &&
-                                  !belongsToSideChat(cardState, chat) &&
+                                  !belongsToSideChat(cardState.chats, chat) &&
                                   !card.roots.some(root => root.id === chat.id) &&
                                   !ancestorChats(cardState.chats, chat.id).some(ancestor =>
                                       card.roots.some(root => root.id === ancestor.id)

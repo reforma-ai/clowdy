@@ -44,6 +44,7 @@ import { dropDraft, messageOf, newChatDraftKey, saveDraft } from '../chats/compo
 import { setFiles } from '../chats/composerFiles';
 import { newChatDefaults } from '../chats/newChatDefaults';
 import { refreshFolderGit } from '../openWith/useFolderGit';
+import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import agentListStyles from './AgentList.module.css';
@@ -1912,7 +1913,20 @@ describe('the archive', () => {
         expect(titles()[0]).toMatch(/now$/);
     });
 
-    it('keeps archived side chats out of the main archive', async () => {
+    it('leaves side chats out of the archive where there is no Ask', async () => {
+        await archive('c-2', true);
+        await archive('c-4', true);
+        await draw(() =>
+            runInAction(() => project().chats.set('c-2', { ...project().chats.get('c-2')!, sideChat: true }))
+        );
+        const hasPanelTab = vi.spyOn(store.ui, 'hasPanelTab').mockImplementation(tab => tab !== 'sideChats');
+        await openGlobalArchive();
+
+        expect(titles()).toEqual([expect.stringMatching(/^New chat/)]);
+        hasPanelTab.mockRestore();
+    });
+
+    it('lists archived side chats and opens one in Ask', async () => {
         await archive('c-2', true);
         await archive('c-4', true);
         await draw(() =>
@@ -1920,7 +1934,16 @@ describe('the archive', () => {
         );
         await openGlobalArchive();
 
-        expect(titles()).toEqual([expect.stringMatching(/^New chat/)]);
+        expect(titles()).toEqual([expect.stringMatching(/^New chat/), expect.stringMatching(/^First version/)]);
+
+        const side = sideChatsOf(FIXTURE_PROJECT_ID);
+        const shown = store.selectedProjectUi!.chatId;
+        await press(document.querySelector<HTMLElement>('[aria-label="Archived chats"] [data-key="c-2"]')!);
+        await vi.waitFor(() => expect(side.selected).toBe('c-2'));
+
+        expect(project().chats.get('c-2')?.archivedAt).toBeUndefined();
+        expect(store.selectedProjectUi!.chatId).toBe(shown);
+        await draw(() => side.close('c-2'));
     });
 
     it('opens under the heading and is wider than the column, so a title and its time have room', async () => {

@@ -17,6 +17,7 @@ import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { undoStack } from '../../hotkeys/undo';
 import { RootStore } from '../../stores';
 import { gitAutoSyncOf } from '../changes/gitAutoSync';
+import { sideChatsOf } from '../sideChats/sideChatsStore';
 import { currentPlace } from '../sidePanel/currentPlace';
 import { archiveChat, archiveRun, openChat, openRun, unarchiveChat } from './archiveChat';
 
@@ -313,6 +314,18 @@ describe('a sub-agent in the archive', () => {
 });
 
 describe('openChat', () => {
+    it('brings a side chat back to Ask with the thread opened below it', async () => {
+        const side = sideChatsOf(FIXTURE_PROJECT_ID);
+        const parent = project().chats.get('c-2')!;
+        project().chats.set('c-2', { ...parent, sideChat: true });
+        project().chats.set('c-3', { ...project().chats.get('c-3')!, parentChatId: 'c-2' });
+        await openChat(store, project(), ui(), 'c-3');
+
+        expect(side.tabs).toContain('c-2');
+        expect(ui().chatId).toBe('c-3');
+        side.close('c-2');
+    });
+
     it('shows a chat that is in use at once', async () => {
         await openChat(store, project(), ui(), 'c-3');
 
