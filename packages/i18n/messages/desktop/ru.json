@@ -53,6 +53,8 @@
     "desktop_color_scheme_mode": "Редактируемый режим",
     "desktop_color_scheme_name": "Название темы",
     "desktop_color_scheme_default_custom_name": "Своя тема",
+    "desktop_color_scheme_default_custom_light": "Своя светлая",
+    "desktop_color_scheme_default_custom_dark": "Своя тёмная",
     "desktop_color_scheme_base": "Основа",
     "desktop_color_scheme_background": "Фон",
     "desktop_color_scheme_accent": "Акцент",

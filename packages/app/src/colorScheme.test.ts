@@ -5,9 +5,11 @@ import {
     buildColorSchemeCss,
     type ColorSchemeState,
     colorSchemeSignature,
+    defaultModeConfig,
     defaultSelection,
     formatThemeString,
     generateModeTokens,
+    nextUniqueThemeName,
     parseThemeString,
     sanitizeCustomThemes,
     sanitizeSelection,
@@ -227,10 +229,19 @@ describe('colorScheme', () => {
         expect(legacy.migratedCustoms).toEqual([
             {
                 id: 'custom-migrated-dark',
-                name: 'Custom theme',
+                name: 'Custom dark',
                 mode: 'dark',
                 config: { base: '#14151a', accent: '#6c79f2', contrast: 55 },
             },
         ]);
+
+        const namedCustoms = [
+            { id: 'c1', name: 'Custom light', mode: 'light' as const, config: defaultModeConfig('light') },
+            { id: 'c2', name: 'Custom light 2', mode: 'light' as const, config: defaultModeConfig('light') },
+            { id: 'c3', name: 'Custom dark', mode: 'dark' as const, config: defaultModeConfig('dark') },
+        ];
+        expect(nextUniqueThemeName('Custom light', namedCustoms, 'light')).toBe('Custom light 3');
+        expect(nextUniqueThemeName('Custom dark', namedCustoms, 'dark')).toBe('Custom dark 2');
+        expect(nextUniqueThemeName('Custom light', namedCustoms, 'dark')).toBe('Custom light');
     });
 });

@@ -254,7 +254,7 @@ describe('AppearancePage', () => {
         expect(editButtons).toHaveLength(2);
         act(() => editButtons[1].click());
 
-        expect(container.textContent).toContain('Edit "Custom theme"');
+        expect(container.textContent).toContain('Edit "Custom dark"');
         expect(document.documentElement.classList.contains('dark')).toBe(true);
 
         // Toggle separate sidebar colors and adjust contrast.
@@ -291,8 +291,8 @@ describe('AppearancePage', () => {
             button => button.textContent === 'Save changes'
         )!;
         act(() => saveBtn.click());
-        expect(localStorage.getItem('clowdy:custom-themes')).toContain('Custom theme');
-        expect(lightSelect.textContent).toContain('Custom theme');
+        expect(localStorage.getItem('clowdy:custom-themes')).toContain('Custom light');
+        expect(lightSelect.textContent).toContain('Custom light');
     });
 
     it('pastes Linear theme strings inside the editor and falls back to manual popover when clipboard read is denied', async () => {
