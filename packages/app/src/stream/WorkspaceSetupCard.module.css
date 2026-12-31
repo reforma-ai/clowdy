@@ -27,9 +27,10 @@
     color: var(--color-secondary-muted-text);
 }
 
+/* The branch gives way first; a title that would leave it no room wraps. */
 .title {
     flex-shrink: 0;
-    max-width: 100%;
+    max-width: 65%;
     font-weight: 500;
 }
 

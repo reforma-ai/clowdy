@@ -275,19 +275,18 @@ function joinTarget(stack: UndoStack, project: ProjectState, changes: readonly C
         : undefined;
 }
 
-type UndoToastPresentation = Pick<ToastContent, 'icon'> & { actionByTitle?: boolean };
+type UndoToastPresentation = Pick<ToastContent, 'icon'> & { labelAsTitle?: boolean };
 
 function offerUndo(stack: UndoStack, entry: UndoEntry, presentation?: UndoToastPresentation): string {
     return showToast('show', {
         type: presentation?.icon ? 'default' : 'info',
         ...(presentation?.icon && { icon: presentation.icon }),
-        ...(presentation?.actionByTitle ? { title: entry.label } : { message: entry.label }),
+        ...(presentation?.labelAsTitle ? { title: entry.label } : { message: entry.label }),
         action: {
             get label() {
                 return m.desktop_conversation_undo();
             },
             onPress: () => void stack.undoEntry(entry),
-            ...(presentation?.actionByTitle && { placement: 'title' }),
         },
         timeout: UNDO_TOAST_MS,
     });

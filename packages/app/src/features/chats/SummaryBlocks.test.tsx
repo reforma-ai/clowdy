@@ -1740,9 +1740,9 @@ describe('the context row', () => {
         }
     });
 
-    it('keeps the completed run duration in the Context usage heading without a reading', async () => {
-        const startedAt = new Date(2026, 10, 17, 14, 0, 0).getTime();
-        const endedAt = startedAt + 3_900_000;
+    it('says how long ago the last run ended, with its duration in the tooltip, also without a reading', async () => {
+        const endedAt = Date.now() - 5 * 60_000;
+        const startedAt = endedAt - 3_900_000;
         await start({
             tweak: data => {
                 compacts(true)(data);
@@ -1754,13 +1754,15 @@ describe('the context row', () => {
         await open();
 
         const badge = block('Context usage').querySelector<HTMLElement>('[aria-label^="Last run:"]')!;
-        expect(badge.textContent).toBe('1h 05m');
-        expect(badge.firstElementChild?.textContent).toBe('1h 05m');
+        expect(badge.textContent).toBe('5 minutes ago');
+        expect(badge.firstElementChild?.textContent).toBe('5 minutes ago');
         expect(badge.lastElementChild?.querySelector('svg')).not.toBeNull();
         await act(async () => badge.focus());
-        await vi.waitFor(() => expect(document.querySelector('[role="tooltip"]')?.textContent).toMatch(/^Ran from /));
+        await vi.waitFor(() =>
+            expect(document.querySelector('[role="tooltip"]')?.textContent).toMatch(/^Ran for 1h 05m, from .+ to /)
+        );
 
-        // The heading retains the duration when the provider reports no context.
+        // The heading retains the time when the provider reports no context.
         await start({
             tweak: data => {
                 const run = data.runs.find(
@@ -1773,7 +1775,7 @@ describe('the context row', () => {
         await draw(FIXTURE_WORKSPACE_CHAT_ID);
         await open();
 
-        expect(block('Context usage').querySelector('[aria-label^="Last run:"]')?.textContent).toBe('1h 05m');
+        expect(block('Context usage').querySelector('[aria-label^="Last run:"]')?.textContent).toBe('5 minutes ago');
         expect(block('Context usage').querySelector('[role="progressbar"][aria-label="Updating"]')).not.toBeNull();
     });
 });

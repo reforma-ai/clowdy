@@ -211,17 +211,6 @@
         min-width: 0;
     }
 
-    .content[data-title-action] {
-        padding-block: 0;
-    }
-
-    .titleRow {
-        display: flex;
-        flex-wrap: wrap;
-        align-items: center;
-        gap: var(--spacing-xxs) var(--toast-gap);
-    }
-
     .progress {
         --clowdy-progress-track: color-mix(in srgb, currentColor 15%, transparent);
         --clowdy-progress-fill: currentColor;
@@ -276,7 +265,7 @@
         line-height: var(--toast-leading);
     }
 
-    .content :is([slot='title'], .titleRow) + [slot='description'] {
+    .content [slot='title'] + [slot='description'] {
         font-weight: 400;
         opacity: 0.8;
     }

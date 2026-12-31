@@ -11,6 +11,7 @@ import {
     assertWorkspaceAvailable,
     hasCheckout,
     markReady,
+    samePlace,
     WORKSPACE_TOOL,
     workspacePreparationInProgress,
 } from '../domain/workspaces';
@@ -60,13 +61,21 @@ function failedSetup({ store, runs, agents }: Services, chatId: string): FailedS
     return { chat, run, item, body: item.body };
 }
 
+/** Whether the step is of the worktree the chat works in now: the chat may have moved since. */
+const isStepOf = ({ input }: ToolBody, workspace: { path: string }): boolean =>
+    typeof input === 'object' &&
+    input !== null &&
+    'path' in input &&
+    typeof input.path === 'string' &&
+    samePlace(input.path, workspace.path);
+
 /** Refuses to start the agent without the setup unless only a command of it is missing. The checkout is read now: the item may be days old. */
 async function assertCanContinue({ store }: Services, { chat, body }: FailedSetup): Promise<void> {
     const { workspace } = chat;
     const folder =
         workspace && requireProject(store, chat.projectId).folders.find(({ id }) => id === workspace.folderId);
 
-    if (!body.setup?.canContinue || !folder) {
+    if (!body.setup?.canContinue || !folder || !isStepOf(body, workspace)) {
         throw invalid('The worktree is not ready to work in. Try the setup again');
     }
 
@@ -83,7 +92,8 @@ const skipUnfinished = (steps: readonly WorkspaceSetupStep[]): WorkspaceSetupSte
  * `chat.retrySetup`: the chat's last turn failed while its worktree was prepared, before its message reached the agent, and is run again as it is. The message
  * stays in the stream and its prompt and files on the run, so nothing of it is sent twice or lost. Trying again takes the failed step and the error out of the
  * stream, and the new attempt writes its own. With `skipFailed` the step ends as done with the rest skipped, the worktree counts as set up (later turns do not
- * run the setup again either), and the prompt says what is missing. The queue the failure held flows again, as the turn it waited for goes on.
+ * run the setup again either), and the prompt says what is missing. Another chat of the worktree may have set it up or gone on without the setup since: trying
+ * again runs the setup all the same, and the prompt of the other way says so. The queue the failure held flows again, as the turn it waited for goes on.
  */
 export async function prepareSetupRetry(
     services: Services,
@@ -104,7 +114,11 @@ export async function prepareSetupRetry(
         const { nextPrompt, nextAttachments } = getRunWork(store.db, run.id);
         let prompt = nextPrompt;
 
-        if (skipFailed && workspace && body.setup) {
+        if (skipFailed) {
+            if (!workspace || !body.setup || !isStepOf(body, workspace)) {
+                throw conflict('The chat changed meanwhile. Try again');
+            }
+
             assertWorkspaceAvailable(store, workspace.path);
 
             // Another chat of the same worktree may be running its setup, or have removed it, since the check.
@@ -121,10 +135,11 @@ export async function prepareSetupRetry(
 
             // A compact turn is the agent's command alone: words after it would become its argument.
             if (nextPrompt === undefined || nextPrompt !== agents.compactCommand(run.engine)) {
-                prompt = [nextPrompt, skippedSetupMessage(steps)].filter(Boolean).join('\n\n');
+                prompt = [nextPrompt, skippedSetupMessage(steps, workspace.ready)].filter(Boolean).join('\n\n');
             }
         } else {
             cutStream(store, run, item.seq);
+            if (workspace?.ready && isStepOf(body, workspace)) markReady(store, workspace.id, false);
         }
 
         const { archivedAt: _archived, ...current } = requireChat(store, chatId);

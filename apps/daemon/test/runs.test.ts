@@ -14,7 +14,7 @@ import { getProject } from '../src/db/projects';
 import { listRuns, runningCounts, upsertRun } from '../src/db/runs';
 import { createChat } from '../src/domain/chats';
 import { appendItem } from '../src/domain/items';
-import { rootSnapshot } from '../src/domain/snapshots';
+import { projectSnapshot, rootSnapshot } from '../src/domain/snapshots';
 import { EngineFailure } from '../src/errors';
 import { openWorkPlanMessage, PULL_REQUEST_ATTRIBUTION_TURN, stripOpenWorkPlanMessage } from '../src/runs/prompts';
 import { QUEUE_REASON } from '../src/runs/scheduler';
@@ -766,16 +766,49 @@ describe('approvals of the agent', () => {
         const { h, runs, create } = await runningRun();
         const runId = create();
         const first = runs.askApproval(runId, request('first'), live().signal);
+        const firstSeq = h.run(runId).attentionSeq!;
         const second = runs.askApproval(runId, request('second'), live().signal);
+        const secondSeq = h.run(runId).attentionSeq!;
         const [one, two] = approvalsOf(h, runId);
 
         expect(approvalsOf(h, runId)).toHaveLength(2);
-        h.ok('run.decide', { runId, approvalId: one!.approvalId, decision: 'reject' });
-        expect(await first).toBe('reject');
-        expect(h.run(runId).status).toBe('waiting_user');
+        expect(secondSeq).toBeGreaterThan(firstSeq);
         h.ok('run.decide', { runId, approvalId: two!.approvalId, decision: 'allow_once' });
         expect(await second).toBe('allow_once');
+        expect(h.run(runId).status).toBe('waiting_user');
+        expect(h.run(runId).attentionSeq).toBe(secondSeq);
+        h.ok('run.decide', { runId, approvalId: one!.approvalId, decision: 'reject' });
+        expect(await first).toBe('reject');
         await waitFor(() => h.run(runId).status === 'running', 'the run to go back to work');
+    });
+
+    test('a prepared question publishes a new generation beside an existing approval', async () => {
+        const { h, runs, create } = await runningRun();
+        const runId = create();
+        const controller = live();
+        const approved = runs.askApproval(runId, request('existing'), controller.signal);
+        const previous = h.run(runId).attentionSeq!;
+        const questionId = runs.prepareDurableQuestion(runId, {
+            title: 'Target?',
+            options: [{ id: 'one', label: 'One' }],
+        });
+        expect(h.run(runId).attentionSeq).toBe(previous);
+        const updates: ClowdyEvent[] = [];
+        const stop = h.store.subscribe(events => updates.push(...events));
+        runs.activateDurableQuestion(runId, questionId);
+        stop();
+        const next = h.run(runId).attentionSeq!;
+        expect(next).toBeGreaterThan(previous);
+        expect(
+            updates.flatMap(event => (event.data.type === 'run.upserted' ? [event.data.run.attentionSeq] : []))
+        ).toContain(next);
+        const snapshot = rootSnapshot(h.store);
+        expect(snapshot.activity?.questionReads).toBe(true);
+        expect(projectSnapshot(h.store, h.run(runId).projectId).runs.find(run => run.id === runId)?.attentionSeq).toBe(
+            next
+        );
+        controller.abort();
+        await approved;
     });
 
     test('a question and an approval open together keep the run waiting until both are answered', async () => {
@@ -1522,6 +1555,23 @@ describe('ask_user auto-answer timeout', () => {
         // The lists read the countdown from the run: it is the card's own, and goes with it.
         expect(h.run(run.id).autoAnswer).toEqual({ from: expect.any(Number), at: deadline! });
 
+        const approved = runs.askApproval(
+            run.id,
+            {
+                toolCallId: 'alongside-question',
+                title: 'Inspect files',
+                subject: { kind: 'command', command: 'ls' },
+                decisions: ['allow_once', 'reject'],
+                key: 'command:ls',
+            },
+            live.signal
+        );
+        expect(h.run(run.id).autoAnswer?.at).toBe(deadline);
+        const approval = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'approval')!;
+        if (approval.body.kind !== 'approval') throw new Error('Expected approval');
+        h.ok('run.decide', { runId: run.id, approvalId: approval.body.approvalId, decision: 'allow_once' });
+        expect(h.run(run.id).autoAnswer?.at).toBe(deadline);
+
         h.ok('run.cancelQuestionTimeout', { runId: run.id, questionId });
         const afterCancel = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
         expect((afterCancel?.body as { autoAnswerAt?: number }).autoAnswerAt).toBeUndefined();
@@ -1533,6 +1583,7 @@ describe('ask_user auto-answer timeout', () => {
 
         h.ok('run.answer', { runId: run.id, questionId, answer: 'B' });
         expect(await asked).toEqual({ words: 'B', files: [] });
+        expect(await approved).toBe('allow_once');
         const settled = listItems(h.store.db, run.id, 0).find(item => item.body.kind === 'question');
         expect((settled?.body as { autoAnswered?: boolean }).autoAnswered).toBeUndefined();
     });

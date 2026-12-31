@@ -3118,8 +3118,8 @@ export class RootStore {
             ...(chatId && { chatId }),
         });
         if (!this.activity.readSyncSupportedForDaemon(daemonId)) return;
-        if (payload.targetKey.startsWith('failure:')) {
-            void this.#pushFailureRead(daemonId, daemonProjectId, payload);
+        if (payload.targetKey.startsWith('failure:') || payload.targetKey.startsWith('question:')) {
+            void this.#pushSystemNotificationRead(daemonId, daemonProjectId, payload);
             return;
         }
         const ui = this.projectUi(daemonProjectId);
@@ -3133,13 +3133,16 @@ export class RootStore {
     }
 
     /** Sent by itself: a daemon, or an older server before it, that refuses the key must not refuse other reads with it. */
-    async #pushFailureRead(
+    async #pushSystemNotificationRead(
         daemonId: string,
         daemonProjectId: ProjectId,
         { targetKey, generationId }: MarkChatReadPayload
     ): Promise<void> {
         const transport = this.daemons.transportOf(daemonId);
-        if (!transport.updateChatReadState || !this.activity.failureReadsForDaemon(daemonId)) return;
+        const supported = targetKey.startsWith('question:')
+            ? this.activity.questionReadsForDaemon(daemonId)
+            : this.activity.failureReadsForDaemon(daemonId);
+        if (!transport.updateChatReadState || !supported) return;
         try {
             await transport.updateChatReadState(daemonProjectId, { seen: { [targetKey]: generationId } });
         } catch {
