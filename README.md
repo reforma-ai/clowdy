@@ -31,7 +31,7 @@ Running one coding agent is easy. Running a whole team across several projects w
 
 And it all feels effortless: the tools you use dozens of times a day are right beside the conversation, not scattered across apps and terminal windows.
 
-The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. System notifications for activity received while the app is running, and push notifications from Clowdy Cloud while it is closed, are awaiting integration. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), changes to the mobile app and its shared packages on `main` publish Android APKs to the mobile GitHub prerelease and upload iPhone and iPad builds to TestFlight. An optional Nightly app builds from `next` and can be installed alongside Stable. The GitHub APK checks its own channel for updates in Settings.
+The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. System notifications for activity received while the app is running, and push notifications from Clowdy Cloud while it is closed, are awaiting integration. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), an approved [Stable release](GITFLOW.md#releases) publishes Android APKs to the mobile GitHub prerelease and uploads iPhone and iPad builds to TestFlight (release workflow awaiting integration). An optional Nightly app builds from `main` and can be installed alongside Stable. The GitHub APK checks its own channel for updates in Settings.
 
 ## Installation
 
@@ -53,7 +53,7 @@ Open Clowdy, install or sign in to a supported agent, add a Space with your proj
 
 On Desktop, **Continue without signing in** opens a local workspace for your folders and configured agents (awaiting release integration). Sign in for tasks, shared memory, sync and collaboration. To use an existing local Space with your account, open its settings and choose **Connect**. The folders and chats already on the device stay with that Space.
 
-The **Release channel** setting in **About** lets you choose Stable or daily Nightly updates from `next`. The choice belongs to your account: your other desktop apps and the managed Linux servers you own follow it. Compatible desktop updates apply on relaunch (awaiting release integration).
+The **Release channel** setting in **About** lets you choose Stable or daily Nightly updates from `main` (workflow change awaiting integration). The choice belongs to your account: your other desktop apps and the managed Linux servers you own follow it. Compatible desktop updates apply on relaunch (awaiting release integration).
 
 ## What makes Clowdy different
 

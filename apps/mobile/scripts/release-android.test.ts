@@ -19,6 +19,7 @@ vi.mock('../../desktop/scripts/github', () => github);
 
 const apkName = 'Clowdy-0.1.47-android.apk';
 const manifest = 'Clowdy-android.json';
+const revision = 'b4950a019f70ece53631e81ee1430c6d9c49529c';
 const uploaded = (name: string) => ({ name, size: 3, state: 'uploaded' });
 const metadata = {
     version: '0.1.47',
@@ -57,11 +58,11 @@ it('publishes the APK before advertising it on the mobile release', async () => 
 it('publishes the Nightly APK and its metadata to the separate Nightly release', async () => {
     await writeFile(path.join(dir, apkName), 'abc');
 
-    await publishAndroidRelease(dir, '0.1.47', 47, 'tested-next-commit', 'nightly');
+    await publishAndroidRelease(dir, '0.1.47', 47, revision, 'nightly');
 
     expect(uploads).toEqual([
         { tag: 'mobile-nightly', name: apkName, contents: 'abc', replace: false },
-        { tag: 'mobile-nightly', name: manifest, contents: metadata, replace: true },
+        { tag: 'mobile-nightly', name: manifest, contents: { ...metadata, revision }, replace: true },
     ]);
 });
 
@@ -74,16 +75,16 @@ it('does not republish a version older than the Android update already announced
     expect(uploads).toEqual([]);
 });
 
-it('retries the announcement from the already uploaded APK bytes', async () => {
+it('announces an already uploaded Nightly APK without attributing it to the current source', async () => {
     github.releaseAssetDetails.mockResolvedValue([uploaded(apkName)]);
     github.downloadAssetTo.mockImplementation(async (_tag: string, name: string, staging: string) => {
         await writeFile(path.join(staging, name), 'abc');
     });
     await writeFile(path.join(dir, apkName), 'rebuilt');
 
-    await publishAndroidRelease(dir, '0.1.47', 47, 'commit-at-build');
+    await publishAndroidRelease(dir, '0.1.47', 47, revision, 'nightly');
 
-    expect(uploads).toEqual([{ tag: 'mobile', name: manifest, contents: metadata, replace: true }]);
+    expect(uploads).toEqual([{ tag: 'mobile-nightly', name: manifest, contents: metadata, replace: true }]);
 });
 
 it('retries failed uploads that left empty GitHub starter assets', async () => {

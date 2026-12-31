@@ -1,20 +1,13 @@
 name: Release OTA bundle
-# Every push to main that may change the renderer, the daemon, or the system skills builds this commit's bundle and
-# publishes it to the `ota` prerelease, unless it should not go out yet (apps/desktop/scripts/publish-ota.ts says why).
-# Rules: apps/desktop/AGENTS.md (Releases).
+# Build and publish the approved Stable OTA and Linux bundle.
 
 on:
-    push:
-        branches:
-            - main
-        paths:
-            - 'apps/desktop/**'
-            - 'apps/daemon/**'
-            - 'packages/**'
-            - 'package.json'
-            - 'bun.lock'
-            - '.github/workflows/release-ota.yml'
-    workflow_dispatch: {}
+    workflow_call:
+        inputs:
+            revision:
+                description: Approved commit to build
+                required: true
+                type: string
 
 # A running publish completes before another starts. Archives stay available for clients holding an older manifest.
 concurrency:
@@ -36,6 +29,7 @@ jobs:
             # Full history and tags: the bundle version counts first-parent commits, and the shell's files are compared with its release tag.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ inputs.revision }}
                   fetch-depth: 0
             # Vite runs on the runner's Node.
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -65,3 +59,24 @@ jobs:
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
                   CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
+            - name: Verify Stable OTA publication
+              env:
+                  GH_TOKEN: ${{ github.token }}
+              run: |
+                  set -euo pipefail
+                  version="$(git rev-list --count HEAD)"
+                  source="$(git rev-parse HEAD)"
+                  announced="$(gh release download ota --pattern manifest.json --output - | jq -er '.body | fromjson | .version')"
+                  server="$(git ls-remote --exit-code origin "refs/tags/server-$version" | cut -f1)"
+                  archive="$(gh release view ota --json assets --jq ".assets[] | select(.name == \"bundle-$version.tar.gz\" and .state == \"uploaded\" and .size > 0) | .name")"
+                  if [[ "$announced" -lt "$version" || "$server" != "$source" || "$archive" != "bundle-$version.tar.gz" ]]; then
+                      echo "::error::The approved desktop bundle was not published for $source. Check the publication decision above."
+                      exit 1
+                  fi
+                  assets="$(gh release view "server-$version" --json assets --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name')"
+                  for file in "server-manifest-$version.json" "clowdy-server-$version-linux-x64.tar.gz" "clowdy-server-$version-linux-arm64.tar.gz"; do
+                      if ! grep -Fxq "$file" <<< "$assets"; then
+                          echo "::error::The approved Linux package is missing $file"
+                          exit 1
+                      fi
+                  done

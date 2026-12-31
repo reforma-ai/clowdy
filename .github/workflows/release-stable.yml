@@ -1,0 +1,68 @@
+name: Release Stable
+
+on:
+    push:
+        branches: [main]
+        paths: ['.clowdy/releases/*.json']
+
+permissions:
+    contents: read
+
+concurrency:
+    group: release-stable
+    queue: max
+
+jobs:
+    approve:
+        if: github.repository == 'reforma-ai/clowdy'
+        runs-on: ubuntu-latest
+        outputs:
+            approved: ${{ steps.release.outputs.approved }}
+            source: ${{ steps.release.outputs.source }}
+            desktop_source: ${{ steps.release.outputs.desktop_source }}
+            desktop: ${{ steps.release.outputs.desktop }}
+            android: ${{ steps.release.outputs.android }}
+            ios: ${{ steps.release.outputs.ios }}
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - run: bun install --frozen-lockfile
+            - name: Verify the approved changeset
+              id: release
+              env:
+                  RELEASE_BEFORE: ${{ github.event.before }}
+              run: bun apps/desktop/scripts/stable-release.ts approved
+
+    desktop-ota:
+        needs: approve
+        if: needs.approve.outputs.approved == 'true' && needs.approve.outputs.desktop == 'ota'
+        permissions:
+            contents: write
+        uses: ./.github/workflows/release-ota.yml
+        with:
+            revision: ${{ needs.approve.outputs.desktop_source }}
+
+    desktop-shell:
+        needs: approve
+        if: needs.approve.outputs.approved == 'true' && needs.approve.outputs.desktop == 'shell'
+        permissions:
+            contents: write
+        uses: ./.github/workflows/release-shell.yml
+        with:
+            revision: ${{ needs.approve.outputs.desktop_source }}
+
+    mobile:
+        needs: approve
+        if: needs.approve.outputs.approved == 'true' && (needs.approve.outputs.android == 'true' || needs.approve.outputs.ios == 'true')
+        permissions:
+            contents: write
+        uses: ./.github/workflows/release-mobile.yml
+        with:
+            revision: ${{ needs.approve.outputs.source }}
+            android: ${{ needs.approve.outputs.android == 'true' }}
+            ios: ${{ needs.approve.outputs.ios == 'true' }}
