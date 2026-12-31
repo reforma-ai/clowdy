@@ -17,10 +17,12 @@ import {
 import { CommitCountBadge } from '../changes/CommitCountBadge';
 import { useChatPullRequests } from '../changes/chatPullRequests';
 import { pullRequestNumber } from '../changes/forgeWords';
+import { gitFactsOf, gitStatusComparison, type PlaceFacts } from '../changes/gitFacts';
 import { PULL_REQUEST_STATE_LABEL } from '../changes/gitSummary';
 import { PullRequestPreview } from '../changes/PullRequestPreview';
 import { useNearViewport } from '../changes/useNearViewport';
 import { openEffects } from '../openWith';
+import { worktreeCache } from '../worktrees/worktreeCache';
 import styles from './BranchPullRequestBadge.module.css';
 import { ComparisonAheadMenu, type ComparisonAheadMenuTarget } from './ComparisonAheadMenu';
 
@@ -45,6 +47,7 @@ export function BranchPullRequestBadge({
     className,
     worktree,
     aheadMenu,
+    worktreeFacts,
 }: {
     branchKey?: BranchPullRequestKey;
     linked?: LinkedChat;
@@ -56,6 +59,8 @@ export function BranchPullRequestBadge({
     className?: string;
     worktree?: BranchComparison;
     aheadMenu?: ComparisonAheadMenuTarget;
+    /** Status kept by a sidebar worktree row, including while its checkout is closed. */
+    worktreeFacts?: PlaceFacts;
 }) {
     const [row, setRow] = useState<HTMLElement | null>(null);
     const [menuOpen, setMenuOpen] = useState(false);
@@ -84,13 +89,22 @@ export function BranchPullRequestBadge({
     const ahead = worktree?.comparisonAhead;
     const branch = worktree?.branch;
     const matchingBranch = Boolean(branch && (!branchKey || branchKey.branch === branch));
+    const openBranchRequest = ofBranch?.state === 'open' || ofBranch?.state === 'draft';
+    const fallback =
+        openBranchRequest && matchingBranch && worktree?.upstreamAhead === undefined ? worktreeFacts : undefined;
+    const transport = aheadMenu?.transport;
+    const listedSeq = fallback && transport ? worktreeCache(transport).projectSeq(fallback.key.projectId) : 0;
+    useEffect(() => {
+        if (fallback && transport && fallback.statusSeq <= listedSeq)
+            void gitFactsOf(transport).refreshStatus(fallback.key);
+    }, [fallback, listedSeq, transport]);
+    // Some daemons omit the count from the list. Keep the last matching status until the quiet read finishes.
+    const comparison = gitStatusComparison(fallback?.status.value);
+    const upstreamAhead =
+        worktree?.upstreamAhead ?? (comparison?.branch === branch ? comparison?.upstreamAhead : undefined);
     const unpushedCount =
-        ofBranch &&
-        (ofBranch.state === 'open' || ofBranch.state === 'draft') &&
-        matchingBranch &&
-        worktree?.upstreamAhead &&
-        worktree.upstreamAhead > 0
-            ? worktree.upstreamAhead
+        openBranchRequest && matchingBranch && upstreamAhead !== undefined && upstreamAhead > 0
+            ? upstreamAhead
             : undefined;
     const showingAheadButton = Boolean(
         visible && aheadMenu && (unpushedCount !== undefined || (!target && ahead && matchingBranch))

@@ -3626,6 +3626,53 @@ describe('worktree cards', () => {
         );
     });
 
+    it('keeps the unpushed count for an unopened worktree when the listing omits it, and clears it after a push', async () => {
+        const data = withFixtureWorktrees(createFixtureData());
+        const folder = data.projects.find(project => project.id === FIXTURE_PROJECT_ID)!.folders[0]!;
+        const workspace = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const branch = workspace.branch!;
+        data.pullRequests[folder.path] = { worktree: 'open' };
+        await restart(data);
+
+        const { transport } = store;
+        const status = transport.getGitStatus.bind(transport);
+        const pushed = Promise.withResolvers<void>();
+        let ahead = 25;
+        let checkingAfterPush = false;
+        vi.spyOn(transport, 'getGitStatus').mockImplementation(async (projectId, place) => {
+            const result = await status(projectId, place);
+            if (place.workspaceId !== workspace.id || !result.isRepository) return result;
+            if (ahead === 0) {
+                checkingAfterPush = true;
+                await pushed.promise;
+            }
+            return { ...result, upstream: { name: `origin/${branch}`, ahead, behind: 0 } };
+        });
+
+        await draw(() => {
+            ui().openChat('c-1');
+            ui().setChatListLayout('worktree');
+        });
+        const badge = () => rowOf(workspaceKey()).querySelector('[data-upstream-ahead]');
+        const count = () => badge()?.querySelector('[data-commit-count="up"]')?.textContent;
+        await vi.waitFor(() => expect(count()).toBe('25'));
+
+        ahead = 26;
+        await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folder.id));
+        await vi.waitFor(() => expect(count()).toBe('26'));
+
+        ahead = 0;
+        try {
+            await act(async () => refreshFolderGit(FIXTURE_PROJECT_ID, folder.id));
+            await vi.waitFor(() => expect(checkingAfterPush).toBe(true));
+            expect(count()).toBe('26');
+        } finally {
+            await act(async () => pushed.resolve());
+        }
+        await vi.waitFor(() => expect(badge()).toBeNull());
+        expect(rowOf(workspaceKey()).querySelector('[data-pr-state]')?.getAttribute('data-pr-state')).toBe('open');
+    });
+
     it('updates sidebar worktree and main checkout ahead badges and branch immediately when GitFacts refreshes status, while a newer WorktreeCache read takes precedence', async () => {
         const data = withFixtureWorktrees(createFixtureData());
         const folder = data.projects.find(project => project.id === FIXTURE_PROJECT_ID)!.folders[0]!;
