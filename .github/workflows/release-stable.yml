@@ -44,6 +44,7 @@ jobs:
         permissions:
             contents: write
         uses: ./.github/workflows/release-ota.yml
+        secrets: inherit
         with:
             revision: ${{ needs.approve.outputs.desktop_source }}
 
@@ -53,6 +54,7 @@ jobs:
         permissions:
             contents: write
         uses: ./.github/workflows/release-shell.yml
+        secrets: inherit
         with:
             revision: ${{ needs.approve.outputs.desktop_source }}
 
@@ -86,6 +88,7 @@ jobs:
         permissions:
             contents: write
         uses: ./.github/workflows/release-mobile.yml
+        secrets: inherit
         with:
             revision: ${{ needs.approve.outputs.source }}
             android: ${{ needs.approve.outputs.android == 'true' }}
