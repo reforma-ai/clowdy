@@ -1559,4 +1559,20 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 88,
+        up(db) {
+            const columns = new Set(
+                (db.query('PRAGMA table_info(usage_totals)').all() as Array<{ name: string }>).map(
+                    column => column.name
+                )
+            );
+            if (!columns.has('pull_requests')) {
+                db.run('ALTER TABLE usage_totals ADD COLUMN pull_requests INTEGER NOT NULL DEFAULT 0;');
+            }
+            if (!columns.has('agent_pull_requests')) {
+                db.run('ALTER TABLE usage_totals ADD COLUMN agent_pull_requests INTEGER NOT NULL DEFAULT 0;');
+            }
+        },
+    },
 ];

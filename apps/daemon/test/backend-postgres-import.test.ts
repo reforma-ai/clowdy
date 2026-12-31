@@ -207,8 +207,34 @@ postgres('PostgreSQL snapshot import', () => {
         ]);
     });
 
+    test('upgrades PostgreSQL v49 without push delivery tables to v50', async () => {
+        await migratePostgres(sql);
+        await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_sync_state');
+        await sql`UPDATE clowdy_postgres_schema SET version=49`;
+        await sql`INSERT INTO users (id, name) VALUES ('ada', 'Ada')`;
+        await sql`INSERT INTO credentials VALUES ('hash', '{}')`;
+        await sql`INSERT INTO credential_lifecycle VALUES ('hash', 'credential', 'ada', NULL)`;
+        await sql`INSERT INTO push_registrations VALUES ('credential', 'android', 'app', 'token', 'en', 'chats', 0, 1, 1, 5, 1)`;
+        await sql`INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ('machine','key','Computer','ada','linux','x64',1)`;
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 50n }]);
+        expect(Array.from(await sql`SELECT token, "drawsStatus" FROM push_registrations`)).toEqual([
+            { token: 'token', drawsStatus: 1n },
+        ]);
+        await sql`INSERT INTO push_deliveries VALUES ('credential','machine','cht_1',1,1,100)`;
+        await sql`INSERT INTO push_sync_state VALUES ('machine',1)`;
+        await migratePostgres(sql);
+        expect(Array.from(await sql`SELECT "chatId",revision,active FROM push_deliveries`)).toEqual([
+            { chatId: 'cht_1', revision: 1n, active: 1n },
+        ]);
+        expect(Array.from(await sql`SELECT * FROM push_sync_state`)).toEqual([{ machineId: 'machine', revision: 1n }]);
+    });
+
     test('upgrades PostgreSQL v48 and keeps old phones on plain notifications', async () => {
         await migratePostgres(sql);
+        await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_sync_state');
         await sql.unsafe('ALTER TABLE push_registrations DROP COLUMN "drawsStatus"');
         await sql`UPDATE clowdy_postgres_schema SET version=48`;
         await sql`INSERT INTO users (id, name) VALUES ('ada', 'Ada')`;
@@ -218,7 +244,7 @@ postgres('PostgreSQL snapshot import', () => {
 
         await migratePostgres(sql);
 
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 49n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 50n }]);
         expect(Array.from(await sql`SELECT token, "drawsStatus" FROM push_registrations`)).toEqual([
             { token: 'token', drawsStatus: 0n },
         ]);
@@ -229,12 +255,12 @@ postgres('PostgreSQL snapshot import', () => {
 
     test('upgrades PostgreSQL v47 with room for phones that go with their session', async () => {
         await migratePostgres(sql);
-        await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_registrations');
+        await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_sync_state; DROP TABLE push_registrations');
         await sql`UPDATE clowdy_postgres_schema SET version=47`;
 
         await migratePostgres(sql);
 
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 49n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 50n }]);
         await sql`INSERT INTO users (id, name) VALUES ('ada', 'Ada')`;
         await sql`INSERT INTO credentials VALUES ('hash', '{}')`;
         await sql`INSERT INTO credential_lifecycle VALUES ('hash', 'credential', 'ada', NULL)`;
@@ -250,7 +276,7 @@ postgres('PostgreSQL snapshot import', () => {
 
         await migratePostgres(sql);
 
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 49n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 50n }]);
         expect(Array.from(await sql`SELECT * FROM usage_periods`)).toEqual([]);
         expect(Array.from(await sql`SELECT * FROM usage_sources`)).toEqual([]);
     });

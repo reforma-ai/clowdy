@@ -83,11 +83,11 @@ export function Markdown({
 }
 
 function MarkdownText({ text, streaming, fromPerson = false, breakoutTables = false }: MarkdownProps) {
-    const canRenderWidgets = useContext(WidgetStreamingContext) !== null;
+    const widgetStreaming = useContext(WidgetStreamingContext);
+    const canRenderWidgets = !fromPerson && widgetStreaming !== null;
     // Streamdown uses a different React tree in static mode. Keep a widget mounted, with its local selection, as the answer ends.
     const keepBlocksMounted = canRenderWidgets && WIDGET_FENCE.test(text);
-
-    return (
+    const content = (
         <TableBreakoutContext value={breakoutTables}>
             <Streamdown
                 {...STREAMDOWN_OPTIONS}
@@ -105,4 +105,7 @@ function MarkdownText({ text, streaming, fromPerson = false, breakoutTables = fa
             </Streamdown>
         </TableBreakoutContext>
     );
+
+    // Person-authored Markdown never opens live widgets or HTML previews, even inside a parent that allows them for agent text.
+    return fromPerson ? <WidgetStreamingContext value={null}>{content}</WidgetStreamingContext> : content;
 }

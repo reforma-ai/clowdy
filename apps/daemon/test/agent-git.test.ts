@@ -237,9 +237,23 @@ describe.each(['member', 'owner'] as const)('the shell of the agent of the %s', 
             },
         });
         expect(JSON.stringify(d.h.store.db.query('SELECT * FROM chat_pull_requests').all())).toContain(url);
+        expect(
+            d.h.store.db
+                .query(
+                    'SELECT SUM(pull_requests) AS pullRequests, SUM(agent_pull_requests) AS agentPullRequests FROM usage_totals'
+                )
+                .get()
+        ).toEqual({ pullRequests: 1, agentPullRequests: 1 });
         const again = await create();
         expect(again.code).toBe(1);
         expect(again.stderr).toContain(`A pull request is already open for own: ${url}`);
+        expect(
+            d.h.store.db
+                .query(
+                    'SELECT SUM(pull_requests) AS pullRequests, SUM(agent_pull_requests) AS agentPullRequests FROM usage_totals'
+                )
+                .get()
+        ).toEqual({ pullRequests: 1, agentPullRequests: 1 });
 
         d.h.daemon.services.githubModes.write('acme', 'app', 'native');
         services.createPullRequests.usesApp = async () => false;

@@ -1,4 +1,4 @@
-import { isBusyRunStatus, isTerminalRunStatus } from '@clowdy/protocol';
+import { isBusyRunStatus, isTerminalRunStatus, shownRunStatus } from '@clowdy/protocol';
 
 import { toAttachment } from '../attachments/service';
 import { chatIdsWithQueue, getChat } from '../db/chats';
@@ -603,6 +603,65 @@ export class ChatQueue {
     }
 
     /* -------------------------------- Steering -------------------------------- */
+
+    /**
+     * Hands a live-only steer (such as a worktree board broadcast) directly to an active running session without queueing it.
+     * Serialized with `steerPass` on the same chat. Never wakes idle, waiting, paused, or non-steerable chats.
+     */
+    steerLive(
+        chatId: string,
+        runId: string,
+        input: { text: string; content: string; from: MessageSource }
+    ): Promise<boolean> {
+        const previous = this.passes.get(chatId) ?? Promise.resolve();
+        let accepted = false;
+        const pass: Promise<void> = previous
+            .then(async () => {
+                const { store, driver } = this.deps;
+                const eligible = store.read(() => {
+                    const chat = getChat(store.db, chatId);
+                    if (
+                        !chat ||
+                        chat.archivedAt !== undefined ||
+                        chat.queuePaused !== undefined ||
+                        chat.orchestratorRunId !== runId ||
+                        chatRemovalReserved(store, chat.id)
+                    ) {
+                        return false;
+                    }
+                    const run = getRun(store.db, runId);
+                    return Boolean(
+                        run && !isAtRest(run) && shownRunStatus(run) === 'running' && !driver.cannotSteer(runId)
+                    );
+                });
+                if (!eligible) return;
+
+                this.steeringChats.add(chatId);
+                try {
+                    accepted = await driver.steer(runId, input.content, () => {
+                        appendItem(store, runId, {
+                            kind: 'user',
+                            text: input.text,
+                            from: input.from,
+                        });
+                    });
+                } finally {
+                    this.steeringChats.delete(chatId);
+                    store.activitySettled();
+                }
+            })
+            .catch(error => {
+                console.warn(`[clowdy] live steer for chat ${chatId} failed: ${errorMessage(error)}`);
+            })
+            .finally(() => {
+                if (this.passes.get(chatId) === pass) {
+                    this.passes.delete(chatId);
+                }
+            });
+
+        this.passes.set(chatId, pass);
+        return pass.then(() => accepted);
+    }
 
     /** Starts a pass over the chat's steers, behind the one that may be running. */
     private steerAll(chatId: string): void {

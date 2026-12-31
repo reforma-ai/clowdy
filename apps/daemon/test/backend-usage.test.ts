@@ -193,7 +193,13 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             worker.link('prj_site', store.backendId, space.id);
             const { db } = h.store;
             const noon = (date: string) => Date.parse(`${date}T12:00:00Z`);
-            recordUsage(db, { projectId: 'prj_site', at: noon('2026-08-01'), messages: 1 });
+            recordUsage(db, {
+                projectId: 'prj_site',
+                at: noon('2026-08-01'),
+                messages: 1,
+                pullRequests: 2,
+                agentPullRequests: 1,
+            });
             recordUsage(db, { projectId: 'prj_own', at: noon('2026-08-02'), messages: 2 });
             recordUsage(db, { projectId: 'prj_other', at: noon('2026-12-30'), messages: 3 });
 
@@ -202,7 +208,7 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             const [source] = (await usage()).sources;
             expect(source).toMatchObject(usageSource(db));
             expect(source!.counts).toEqual([
-                { period: '2026-08-01', spaceId: space.id, messages: 1 },
+                { period: '2026-08-01', spaceId: space.id, messages: 1, pullRequests: 2, agentPullRequests: 1 },
                 { period: '2026-08-02', messages: 2 },
                 { period: '2026-12-30', messages: 3 },
             ]);
@@ -225,9 +231,60 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             const [folded] = (await usage()).sources;
             expect(folded!.counts).toEqual([
                 { period: '2026-08', messages: 2 },
-                { period: '2026-08', spaceId: space.id, messages: 1 },
+                { period: '2026-08', spaceId: space.id, messages: 1, pullRequests: 2, agentPullRequests: 1 },
                 { period: '2026-12-30', messages: 3 },
             ]);
+        });
+
+        test('falls back to legacy counts when an older backend refuses pull request fields', async () => {
+            const h = await startHarness();
+            cleanup.push(() => h.stop());
+            const directory = mkdtempSync(join(tmpdir(), 'clowdy-usage-legacy-worker-'));
+            const worker = new WorkerStore(directory);
+            cleanup.push(() => {
+                worker.close();
+                rmSync(directory, { recursive: true, force: true });
+            });
+            const sent: UsageRecord[][] = [];
+            const storedDigests: Record<string, string> = {};
+            const legacyServer = Bun.serve({
+                port: 0,
+                async fetch(req) {
+                    if (req.method === 'GET') {
+                        return Response.json({ enabled: true, periods: storedDigests });
+                    }
+                    const body = (await req.json()) as {
+                        periods: { period: string; digest: string; records: UsageRecord[] }[];
+                    };
+                    const hasPr = body.periods.some(({ records }) =>
+                        records.some(r => 'pullRequests' in r || 'agentPullRequests' in r)
+                    );
+                    if (hasPr) return Response.json({ error: 'invalid', message: 'Unrecognized key' }, { status: 400 });
+                    for (const p of body.periods) {
+                        storedDigests[p.period] = p.digest;
+                        sent.push(p.records);
+                    }
+                    return Response.json({ enabled: true });
+                },
+            });
+            cleanup.push(() => legacyServer.stop(true));
+            worker.saveMembership({
+                backendId: 'legacy-backend',
+                url: `http://127.0.0.1:${legacyServer.port}`,
+                machineId: 'm_legacy',
+                token: 'tok',
+                ca: null,
+            });
+            const { db } = h.store;
+            const noon = (date: string) => Date.parse(`${date}T12:00:00Z`);
+            recordUsage(db, { projectId: 'prj_a', at: noon('2026-12-29'), messages: 4, pullRequests: 1 });
+            recordUsage(db, { projectId: 'prj_a', at: noon('2026-12-30'), pullRequests: 1, agentPullRequests: 1 });
+
+            const sync = new UsageSync(h.store, worker);
+            await sync.sync();
+            expect(sent).toEqual([[{ messages: 4 }]]);
+            await sync.sync();
+            expect(sent).toEqual([[{ messages: 4 }]]);
         });
     });
 }
@@ -268,6 +325,8 @@ test('what leaves the device names no local Space and no path', () => {
         messages: 0,
         runs: 0,
         worktrees: 0,
+        pullRequests: 0,
+        agentPullRequests: 0,
     };
     const [day] = usagePeriods(
         [

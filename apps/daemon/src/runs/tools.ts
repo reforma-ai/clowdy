@@ -183,7 +183,7 @@ function allTools(
         ...(deps.mcp && chat && !chat.parentChatId && !getRunOwner(deps.store.db, run.id)
             ? [mcpRegisterTool(deps, deps.mcp, run)]
             : []),
-        ...coordinationTools(deps.store, run),
+        ...coordinationTools(deps.store, run, deps.threads),
         ...(run.chatId ? [computerCleanupTool()] : []),
         ...(deps.browser && run.chatId
             ? browserTools(

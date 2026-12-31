@@ -3,6 +3,39 @@ import type { ClowdyActivity } from './types';
 
 export function formatOther(group: string, { operation, args, value }: FormatContext): ClowdyActivity | undefined {
     if (
+        group === 'board' &&
+        operation === 'post' &&
+        value.broadcast &&
+        typeof value.broadcast === 'object' &&
+        !Array.isArray(value.broadcast) &&
+        Array.isArray((value.broadcast as Record<string, unknown>).delivered)
+    ) {
+        const broadcast = value.broadcast as { delivered: unknown[] };
+        const peers = broadcast.delivered.filter(
+            (entry): entry is { title?: unknown; chatId?: unknown } =>
+                Boolean(entry) && typeof entry === 'object' && !Array.isArray(entry)
+        );
+        if (peers.length !== broadcast.delivered.length) return undefined;
+        const count = peers.length;
+        const target = count === 0 ? 'no active chats' : count === 1 ? '1 chat' : `${count} chats`;
+        const names = peers
+            .map(entry =>
+                typeof entry.title === 'string' && entry.title.trim()
+                    ? entry.title.trim()
+                    : typeof entry.chatId === 'string'
+                      ? entry.chatId
+                      : undefined
+            )
+            .filter((name): name is string => Boolean(name));
+        const details = [
+            typeof value.text === 'string' && value.text.trim() ? value.text.trim() : undefined,
+            names.length > 0 ? names.join('\n') : undefined,
+        ]
+            .filter(Boolean)
+            .join('\n\n');
+        return { before: 'Broadcast to worktree', after: target, ...(details && { details }) };
+    }
+    if (
         group === 'git' &&
         operation === 'pr-attribution' &&
         typeof value.enabled === 'boolean' &&

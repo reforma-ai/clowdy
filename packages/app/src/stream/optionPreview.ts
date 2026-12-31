@@ -12,13 +12,57 @@ export const PREVIEW_COLORS = [
 const FENCED = /^\s*(`{3,})(?:text|txt|ascii|plaintext)?[ \t]*\n([\s\S]*?)\n[ \t]*\1\s*$/i;
 /** Box drawing and block characters, or columns set with runs of spaces: text that Markdown would fold into a paragraph. */
 const DRAWN = /[\u2500-\u259f]|\S {3,}\S/;
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\r\n]*)$/;
+const INTERACTIVE_WIDGET =
+    /\bDIL\.useState\b|\b(?:onClick|onChange|onSelect)\s*=|<(?:NodeGraph|popover|carousel|button|pressable|input|slider|checkbox|radio-group|segmented-control)\b/;
 
 /** The drawing of a preview that is one: a single fenced block without a language, or ASCII art sent without its fence. */
 export function asciiPreview(preview: string): string | undefined {
     const fenced = preview.match(FENCED);
     if (fenced && !fenced[2].includes(fenced[1])) return fenced[2];
-    if (!preview.includes('```') && DRAWN.test(preview)) return preview.replace(/^\s*\n|\s+$/g, '');
+    if (!preview.includes('```') && !preview.includes('~~~') && DRAWN.test(preview))
+        return preview.replace(/^\s*\n|\s+$/g, '');
     return undefined;
+}
+
+/** Extracts top-level `clowdy-ui` fence bodies, ignoring nested example fences inside outer code blocks. */
+function extractWidgetSources(preview: string): string[] {
+    const widgets: string[] = [];
+    let fence: { char: string; length: number; isWidget: boolean; lines: string[] } | undefined;
+
+    for (const line of preview.split(/\r?\n/)) {
+        if (fence) {
+            const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+            if (close?.[0] === fence.char && close.length >= fence.length) {
+                if (fence.isWidget) widgets.push(fence.lines.join('\n'));
+                fence = undefined;
+            } else if (fence.isWidget) {
+                fence.lines.push(line);
+            }
+            continue;
+        }
+
+        const opening = FENCE_OPEN.exec(line);
+        if (!opening) continue;
+        const marker = opening[1]!;
+        const info = opening[2]!;
+        if (marker[0] === '`' && info.includes('`')) continue;
+        const language = info.trim().split(/\s+/)[0]?.toLowerCase();
+        fence = { char: marker[0]!, length: marker.length, isWidget: language === 'clowdy-ui', lines: [] };
+    }
+
+    if (fence?.isWidget) widgets.push(fence.lines.join('\n'));
+    return widgets;
+}
+
+/** Whether a Markdown preview contains a top-level `clowdy-ui` (OpenDIL) widget fence. */
+export function hasWidgetPreview(preview: string): boolean {
+    return extractWidgetSources(preview).length > 0;
+}
+
+/** Whether a `clowdy-ui` widget preview uses state, handlers, or interactive controls worth running in the full dialog. */
+export function isInteractiveWidget(preview: string): boolean {
+    return extractWidgetSources(preview).some(source => INTERACTIVE_WIDGET.test(source));
 }
 
 /** What `100vh` means in the small picture of a preview, whose frame is as tall as its content. */

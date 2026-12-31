@@ -32,6 +32,14 @@ test('an icon in a string of a script keeps the string whole', async () => {
     expect(drawn!.split('"')).toHaveLength(3);
 });
 
+test('an icon inside a fenced clowdy-preview keeps the fence intact', async () => {
+    const preview = '```clowdy-preview\n<div><i data-lucide="test-fenced" class="size-4"></i></div>\n```';
+    const [drawn] = await withIcons([preview], async () => file('<path d="M5 12h14" />'));
+
+    expect(drawn).toStartWith('```clowdy-preview\n<div><svg class="size-4"');
+    expect(drawn).toContain('<path d="M5 12h14"/></svg></div>\n```');
+});
+
 test('an icon that is unknown, unsafe to ask for or out of reach leaves its place', async () => {
     const asked: string[] = [];
     const preview = '<i data-lucide="test-none"></i><i data-lucide="../../x"></i><i data-lucide="test-off"></i>';

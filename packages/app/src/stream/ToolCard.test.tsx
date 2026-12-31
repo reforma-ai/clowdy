@@ -145,6 +145,26 @@ describe('ToolCard', () => {
         expect(container.querySelector('button')).toBeNull();
     });
 
+    it('shows worktree board broadcasts with recipient count and expandable details', async () => {
+        await draw({
+            name: 'Bash',
+            input: { command: 'clowdy board post --broadcast "Protocol regenerated"' },
+            output: JSON.stringify({
+                text: 'Protocol regenerated',
+                broadcast: {
+                    worktree: '/repo',
+                    delivered: [{ chatId: 'cht_2', title: 'Peer', delivery: 'steered' }],
+                },
+            }),
+        });
+        expect(container.textContent).toContain('Broadcast to worktree');
+        expect(container.textContent).toContain('1 chat');
+        expect(container.textContent).not.toContain('Protocol regenerated');
+        await act(async () => header().click());
+        expect(container.textContent).toContain('Protocol regenerated');
+        expect(container.textContent).toContain('Peer');
+    });
+
     it('retains an exceptional spawn note in its details', async () => {
         const command = 'clowdy thread spawn --title Fix --prompt-file ./prompt.md';
         await draw({

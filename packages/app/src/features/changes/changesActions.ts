@@ -388,7 +388,7 @@ export function syncButton(
         const kind = ahead > 0 ? (behind > 0 ? 'sync' : 'push') : 'pull';
         const label =
             kind === 'sync'
-                ? m.desktop_workspace_pull_and_push_commits({ commits: commitsWords(ahead) })
+                ? m.desktop_workspace_pull_and_push_commits({ pull: behind, commits: commitsWords(ahead) })
                 : kind === 'push'
                   ? m.desktop_workspace_push_commits({ commits: commitsWords(ahead) })
                   : m.desktop_workspace_pull_commits({ commits: commitsWords(behind) });
@@ -398,7 +398,7 @@ export function syncButton(
         return {
             kind,
             label,
-            line: kind === 'sync' ? m.desktop_workspace_sync_commits({ pull: behind, push: ahead }) : fetched,
+            ...(kind !== 'sync' && { line: fetched }),
             action: 'sync',
             ...(ahead > 0 && { ahead }),
             ...(behind > 0 && { behind }),

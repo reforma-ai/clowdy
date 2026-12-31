@@ -303,7 +303,7 @@ export const DeviceMenu = observer(function DeviceMenu({
                         isDisabled={connectionAction.isDisabled}
                     />
                 )}
-                {serverUpdate && <ServerUpdateMenuSection {...serverUpdate} />}
+                {serverUpdate && <ServerUpdateMenuSection {...serverUpdate} onClose={onClose} />}
                 {legacySshUpdate && (
                     <MenuItem
                         id="legacy-update"

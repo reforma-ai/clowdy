@@ -130,6 +130,10 @@ function noteOf(root: RootStore, metric: UsageMetric, { total, models }: Combine
             return m.desktop_usage_runs_note();
         case 'worktrees':
             return m.desktop_usage_worktrees_note();
+        case 'pullRequests':
+            return m.desktop_usage_pull_requests_note({
+                count: formatMetric('pullRequests', total.agentPullRequests),
+            });
     }
 }
 
@@ -450,7 +454,11 @@ export const UsagePage = observer(function UsagePage({ headerTarget }: { headerT
                 )}
                 {usage.startedAt !== undefined && (
                     <div className={styles.notes}>
-                        {[m.desktop_usage_since({ date: fullDate(usage.startedAt) }), ...notes].map(note => (
+                        {[
+                            m.desktop_usage_since({ date: fullDate(usage.startedAt) }),
+                            m.desktop_usage_privacy_note(),
+                            ...notes,
+                        ].map(note => (
                             <Text key={note} variant="sm" color="secondary">
                                 {note}
                             </Text>

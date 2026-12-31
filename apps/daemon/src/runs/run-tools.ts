@@ -1,4 +1,4 @@
-import { isHtmlPreview } from '@clowdy/protocol';
+import { extractHtmlPreview, isHtmlPreview } from '@clowdy/protocol';
 import { z } from 'zod';
 
 import { messageWithFiles } from '../attachments/message';
@@ -31,16 +31,46 @@ function normalizeOptionLabel(label: string, recommended?: boolean): { label: st
 
 const PREVIEW_LIMIT = 40_000;
 
+const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})[ \t]*([^\r\n]*)$/;
+
+/** Whether a preview opens a top-level `clowdy-preview` fence (ignoring examples nested inside an outer code fence). */
+function hasTopLevelPreviewFence(preview: string): boolean {
+    let fence: { char: string; length: number } | undefined;
+
+    for (const line of preview.split(/\r?\n/)) {
+        if (fence) {
+            const close = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+            if (close?.[0] === fence.char && close.length >= fence.length) fence = undefined;
+            continue;
+        }
+        const opening = FENCE_OPEN.exec(line);
+        if (!opening) continue;
+        const marker = opening[1]!;
+        const info = opening[2]!;
+        if (marker[0] === '`' && info.includes('`')) continue;
+        if (info.trim().split(/\s+/)[0]?.toLowerCase() === 'clowdy-preview') return true;
+        fence = { char: marker[0]!, length: marker.length };
+    }
+
+    return false;
+}
+
 /** What an HTML preview may not hold: it is a fragment run in a frame without a network. */
 function previewProblem(preview: string): string | undefined {
-    if (!isHtmlPreview(preview)) return undefined;
-    if (/<(?:!doctype|html|head|body)\b/i.test(preview)) {
+    const html = extractHtmlPreview(preview);
+    if (html === undefined) {
+        if (hasTopLevelPreviewFence(preview)) {
+            return 'a clowdy-preview fence in preview must be the entire preview (one closed fence with no surrounding text)';
+        }
+        return undefined;
+    }
+    if (/<(?:!doctype|html|head|body)\b/i.test(html)) {
         return 'preview must be an HTML fragment, not a full document (no <html>, <head>, <body> or <!DOCTYPE>)';
     }
-    if (/<script\b[^>]*\ssrc\s*=/i.test(preview)) {
+    if (/<script\b[^>]*\ssrc\s*=/i.test(html)) {
         return 'preview cannot load a script; write it inline in a <script> tag';
     }
-    if (/<(?:link|meta|base|iframe|object|embed)\b/i.test(preview)) {
+    if (/<(?:link|meta|base|iframe|object|embed)\b/i.test(html)) {
         return 'preview must not load or embed anything (no <link>, <meta>, <base>, <iframe>, <object> or <embed>)';
     }
     return undefined;
@@ -70,7 +100,7 @@ const optionSchema = z.object({
         })
         .optional()
         .describe(
-            'Optional, and most questions go without it: what this option looks like, for a choice the user can only make by eye (layouts, visual styles, code side by side). Leave it out when words are enough. Give it to every option of the question, with the same content and size where possible. Prefer the shortest form that shows the difference: Markdown with ASCII art or code in a fenced block, and an HTML fragment that starts with a tag only when colours, spacing or behaviour are what is chosen. The cards stand side by side; HTML is laid out 480px wide and made smaller to fit, so draw few, large elements. HTML: Tailwind v4 classes (dark: follows the theme) or inline styles; theme colours text, muted, border, surface, fill, accent and accent-text, as classes (bg-surface, text-muted) or variables (var(--surface)); icons <i data-lucide="search" class="size-4"></i> with any Lucide name. Inline <script> with plain JavaScript runs in the card and when the user opens the mockup, without storage or network; add interaction only when behaviour is the question. No remote files, libraries or full documents; for a photo use a plain block'
+            'Optional, and most questions go without it: what this option looks like, for a choice the user can only make by eye (layouts, visual styles, charts, diagrams, or code side by side). Leave it out when words are enough. Give it to every option of the question, with the same content and size where possible. Uses the same visual blocks as chat replies — avoid ASCII box art for layouts or UI: fenced clowdy-ui (OpenDIL) for native Clowdy cards, tile grids, tables, charts, controls, or interactive widgets; fenced clowdy-preview or a raw HTML fragment starting with a tag for free-form UI mockups, colors, spacing, or custom scripts; fenced mermaid for diagrams; or fenced code for code. Cards stand side by side: HTML is laid out 480px wide and clowdy-ui 560px wide, scaled down to fit (and interactive at full width when opened), so draw few, large elements. HTML supports Tailwind v4 classes (dark: follows the theme) or inline styles, theme colors text, muted, border, surface, fill, accent, and accent-text (as classes like bg-surface, text-muted or variables like var(--surface)), Lucide icons <i data-lucide="search" class="size-4"></i>, and inline <script> without storage or network; no remote files, libraries, or full documents.'
         ),
 });
 
@@ -91,7 +121,12 @@ const questionSchema = z.object({
         .min(1)
         .regex(/^[^\r\n]+$/)
         .describe('Short question heading'),
-    description: z.string().optional().describe('Context in Markdown, when needed'),
+    description: z
+        .string()
+        .optional()
+        .describe(
+            'Context in Markdown, when needed (supports the same blocks as chat replies: code, Mermaid, clowdy-ui, and clowdy-preview)'
+        ),
     options: z.array(optionSchema).min(1),
     multiSelect: z.boolean().optional().describe('Allow selecting more than one option'),
 });

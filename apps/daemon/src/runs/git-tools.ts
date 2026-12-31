@@ -14,6 +14,7 @@ import { workerStoreFor } from '../backend/client';
 import { readGitAutoSync, readPullRequestAttribution } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { getRunWork } from '../db/runs';
+import { recordUsage } from '../db/usage';
 import { getWorkspace, listWorkspacesOfProject } from '../db/workspaces';
 import { tryLinkChatPullRequest } from '../domain/chatPullRequests';
 import { gitAnswer } from '../domain/git';
@@ -209,6 +210,12 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                 }
 
                 const opened = await deps.pullRequests.open(place, { ...request, attribution }, signal);
+                recordUsage(deps.store.db, {
+                    projectId: run.projectId,
+                    at: Date.now(),
+                    pullRequests: 1,
+                    agentPullRequests: 1,
+                });
                 if (run.chatId)
                     tryLinkChatPullRequest(deps.store, {
                         chatId: run.chatId,

@@ -171,6 +171,7 @@ test('ask_user attributes auto-answered replies in its live tool result', async 
 
 test('ask_user keeps the preview of an option and refuses HTML that is not a plain fragment', async () => {
     let captured: { options: { preview?: string }[] } | undefined;
+    const lastCaptured = () => captured;
     const tool = askUserTool(
         {
             directQuestionDefault: true,
@@ -199,7 +200,7 @@ test('ask_user keeps the preview of an option and refuses HTML that is not a pla
         );
 
     await ask('<div style="color:var(--text)">A</div>').catch(() => undefined);
-    expect(captured?.options).toEqual([
+    expect(lastCaptured()?.options).toEqual([
         { id: 'a', label: 'A', preview: '<div style="color:var(--text)">A</div>' },
         { id: 'b', label: 'B' },
     ] as never);
@@ -207,6 +208,28 @@ test('ask_user keeps the preview of an option and refuses HTML that is not a pla
     await expect(ask('<!DOCTYPE html><html></html>')).rejects.toThrow('must be an HTML fragment');
     await expect(ask('<div><script src="http://x.test/a.js"></script></div>')).rejects.toThrow('cannot load a script');
     await expect(ask('<div><link rel="preconnect" href="http://x.test"></div>')).rejects.toThrow('must not load');
+    await expect(ask('```clowdy-preview\n<!DOCTYPE html><html></html>\n```')).rejects.toThrow(
+        'must be an HTML fragment'
+    );
+    await expect(ask('```clowdy-preview\n<div><script src="http://x.test/a.js"></script></div>\n```')).rejects.toThrow(
+        'cannot load a script'
+    );
+    await expect(
+        ask('``` clowdy-preview demo\n<div><link rel="preconnect" href="http://x.test"></div>\n```')
+    ).rejects.toThrow('must not load');
+    await expect(ask('Caption\n\n```clowdy-preview\n<div>A</div>\n```')).rejects.toThrow('must be the entire preview');
+    await expect(ask('```clowdy-preview\n<div>A</div>')).rejects.toThrow('must be the entire preview');
+    captured = undefined;
+    await ask('```clowdy-preview\n<div class="grid grid-cols-3 gap-2">A</div>\n```').catch(() => undefined);
+    expect(lastCaptured()?.options[0]?.preview).toBe(
+        '```clowdy-preview\n<div class="grid grid-cols-3 gap-2">A</div>\n```'
+    );
+    captured = undefined;
+    await ask('````md\n```clowdy-preview\n<div>example</div>\n```\n````').catch(() => undefined);
+    expect(lastCaptured()?.options[0]?.preview).toBe('````md\n```clowdy-preview\n<div>example</div>\n```\n````');
+    captured = undefined;
+    await ask('```clowdy-ui\n<box gap={2}><title>A</title></box>\n```').catch(() => undefined);
+    expect(lastCaptured()?.options[0]?.preview).toBe('```clowdy-ui\n<box gap={2}><title>A</title></box>\n```');
     captured = undefined;
     await ask('<div><style>.a{}</style><script>1</script></div>').catch(() => undefined);
     expect(captured).toBeDefined();

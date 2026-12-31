@@ -1,4 +1,4 @@
-/** Schema 49 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 50 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',

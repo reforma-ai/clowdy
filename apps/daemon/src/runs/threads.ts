@@ -11,7 +11,7 @@ import {
     shownRunStatus,
 } from '@clowdy/protocol';
 
-import { getChatOwner, sameChatOwner } from '../actor';
+import { getChatOwner, LOCAL_OWNER_ACTOR, memberActor, sameChatOwner } from '../actor';
 import { BackendTaskClient, backendLinkOf, workerStoreFor } from '../backend/client';
 import { cachedSpaceBranchPrefix } from '../backend/worker/settings';
 import {
@@ -23,7 +23,7 @@ import {
     readThreadLimits,
     setDelegationSnapshot,
 } from '../db/appSettings';
-import { getChat, listChatDescendants, listChildChats } from '../db/chats';
+import { getChat, listChatDescendants, listChats, listChildChats } from '../db/chats';
 import { lastUserSeq, listItems, nextSeq } from '../db/items';
 import { getProject } from '../db/projects';
 import { getRun, getRunWork, setRunWork } from '../db/runs';
@@ -40,13 +40,21 @@ import {
     requireChat,
     stoppedSubtree,
 } from '../domain/chats';
-import { assertChatAvailable, assertWorkspaceAvailable, branchNameFor, readRepository } from '../domain/workspaces';
-import { CommandError, conflict, invalid, notFound, unavailable } from '../errors';
+import {
+    assertChatAvailable,
+    assertWorkspaceAvailable,
+    branchNameFor,
+    pathKey,
+    readRepository,
+    runPlace,
+} from '../domain/workspaces';
+import { CommandError, conflict, errorMessage, invalid, notFound, unavailable } from '../errors';
 import { newId } from '../ids';
 import { isFolder } from './driver';
 import { prepareFork } from './fork';
 import { sendMessage } from './messages';
 import { FORKED_THREAD_ASSIGNMENT } from './prompts';
+import { isAtRest } from './queue';
 import { clip } from './tool-kit';
 import { STOPPED_TO_SEND_REASON } from './transitions';
 
@@ -122,6 +130,15 @@ export function lastTurnText(db: Database, runId: string, after = 0): string | u
 /** What the agent of a chat is told before a message another thread of its tree sent it; the stream shows the message alone, with who sent it. */
 export function threadMessage(sender: Chat, text: string): string {
     return `[Message from thread "${sender.title}" (${sender.id})]\n\n${text}`;
+}
+
+/** Whether a peer run is actively executing a turn right now, excluding idle, queued, waiting-user, and terminal runs. */
+function isBroadcastRecipientRun(run: Run): boolean {
+    return !isAtRest(run) && shownRunStatus(run) === 'running';
+}
+
+function worktreeBroadcastMessage(sender: Chat, worktree: string, text: string): string {
+    return `[Worktree broadcast from "${sender.title}" (${sender.id}) in ${worktree}]\n\n${text}\n\n(Informational coordination notice for active chats in this worktree. Adjust your work if affected; do not reply or broadcast an acknowledgement.)`;
 }
 
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
@@ -814,6 +831,120 @@ export class ThreadService {
             });
             return { delivery };
         });
+    }
+
+    /**
+     * Live-steers other currently running chats in the same canonical worktree, space, and actor with a board broadcast.
+     * Never queues messages or wakes idle, waiting, stopped, failed, paused, non-steerable, or archived chats.
+     */
+    async broadcastWorktree(
+        caller: Run,
+        input: {
+            text: string;
+            worktree: string;
+            resolveWorktree: (path: string) => Promise<string | undefined>;
+            beforeDeliver?: () => void;
+        }
+    ): Promise<{ worktree: string; delivered: { chatId: string; title: string; delivery: 'steered' }[] }> {
+        const { store, driver, queue } = this.deps;
+        const targetKey = pathKey(input.worktree);
+        const requireActiveCaller = () => {
+            this.requireLive(caller);
+            if (caller.rootRunId !== caller.id) {
+                const rootRun = getRun(store.db, caller.rootRunId);
+                if (!rootRun || isTerminalRunStatus(rootRun.status)) {
+                    throw conflict('The root run is no longer active and cannot broadcast');
+                }
+            }
+        };
+
+        const { senderId, projectId, owner, candidates } = store.read(() => {
+            requireActiveCaller();
+            const senderChatId = caller.chatId ?? getRun(store.db, caller.rootRunId)?.chatId;
+            if (!senderChatId) throw invalid('Broadcasting requires a chat session');
+            const sender = requireChat(store, senderChatId);
+            const owner = getChatOwner(store.db, sender.id);
+            const actor = owner
+                ? memberActor(owner.backendId, owner.userId, new Set([sender.projectId]))
+                : LOCAL_OWNER_ACTOR;
+            const candidates: { chatId: string; place: string }[] = [];
+            for (const chat of listChats(store.db, sender.projectId, actor)) {
+                if (chat.archivedAt !== undefined || chat.id === sender.id || chat.queuePaused !== undefined) continue;
+                if (!sameChatOwner(getChatOwner(store.db, chat.id), owner)) continue;
+                const run = chat.orchestratorRunId ? getRun(store.db, chat.orchestratorRunId) : undefined;
+                if (!run || !isBroadcastRecipientRun(run) || driver.cannotSteer(run.id)) continue;
+                const candidatePlace = runPlace(
+                    store,
+                    { projectId: chat.projectId, chatId: chat.id },
+                    getRunWork(store.db, run.id).cwd
+                );
+                if (candidatePlace) candidates.push({ chatId: chat.id, place: candidatePlace });
+            }
+            return { senderId: sender.id, projectId: sender.projectId, owner, candidates };
+        });
+
+        const resolvedPlaces = new Map<string, Promise<string | undefined>>();
+        const rootOf = (candidatePlace: string) => {
+            let promise = resolvedPlaces.get(candidatePlace);
+            if (!promise) {
+                promise = input.resolveWorktree(candidatePlace).catch(() => undefined);
+                resolvedPlaces.set(candidatePlace, promise);
+            }
+            return promise;
+        };
+
+        const matched: string[] = [];
+        for (const candidate of candidates) {
+            const root = await rootOf(candidate.place);
+            if (root !== undefined && pathKey(root) === targetKey) {
+                matched.push(candidate.chatId);
+            }
+        }
+
+        const liveSender = store.read(() => {
+            requireActiveCaller();
+            const sender = requireChat(store, senderId);
+            input.beforeDeliver?.();
+            return sender;
+        });
+
+        const content = worktreeBroadcastMessage(liveSender, input.worktree, input.text);
+        const from: MessageSource = { kind: 'chat', chatId: liveSender.id, title: liveSender.title };
+        const delivered: { chatId: string; title: string; delivery: 'steered' }[] = [];
+
+        for (const chatId of matched) {
+            try {
+                const target = store.read(() => {
+                    const chat = getChat(store.db, chatId);
+                    if (
+                        !chat ||
+                        chat.projectId !== projectId ||
+                        chat.archivedAt !== undefined ||
+                        chat.queuePaused !== undefined ||
+                        !sameChatOwner(getChatOwner(store.db, chat.id), owner)
+                    ) {
+                        return undefined;
+                    }
+                    const run = chat.orchestratorRunId ? getRun(store.db, chat.orchestratorRunId) : undefined;
+                    if (!run || !isBroadcastRecipientRun(run) || driver.cannotSteer(run.id)) return undefined;
+                    return { chatId: chat.id, title: chat.title, runId: run.id };
+                });
+                if (!target) continue;
+
+                const steered = await queue.steerLive(target.chatId, target.runId, {
+                    text: input.text,
+                    content,
+                    from,
+                });
+                if (steered) {
+                    delivered.push({ chatId: target.chatId, title: target.title, delivery: 'steered' });
+                }
+            } catch (error) {
+                console.warn(`[clowdy] skipping worktree broadcast for chat ${chatId}: ${errorMessage(error)}`);
+            }
+        }
+
+        return { worktree: input.worktree, delivered };
     }
 
     /**
