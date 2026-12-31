@@ -24,7 +24,13 @@ import {
     githubHistoryQuery,
     readRecentBranchPullRequests,
 } from './branchPullRequestHistory';
-import { ForgeBranchReads, forgeBranchOf, PROTECTION_TIMEOUT_MS, withBranchInfo } from './comparisonBranch';
+import {
+    branchRulesPath,
+    ForgeBranchReads,
+    gitHubBranchOf,
+    PROTECTION_TIMEOUT_MS,
+    withBranchInfo,
+} from './comparisonBranch';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { readHeadFast } from './privateIndex';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
@@ -750,7 +756,16 @@ export class PullRequests implements CiForges {
         const run = await this.#run(gh, ['api', '--hostname', repo.host, path], PROTECTION_TIMEOUT_MS, READ_MAX_CHARS);
         if (unanswered(run, 'GitHub')) return undefined;
         const status = run.code === 0 ? 200 : /HTTP 404\b/.test(run.stderr) ? 404 : undefined;
-        return forgeBranchOf(branch, status, bodyOf(run.stdout));
+        const { value } = await gitHubBranchOf(branch, status, bodyOf(run.stdout), async () => {
+            const rules = await this.#run(
+                gh,
+                ['api', '--hostname', repo.host, branchRulesPath(repo, branch)],
+                PROTECTION_TIMEOUT_MS,
+                READ_MAX_CHARS
+            );
+            return rules.code === 0 && !unanswered(rules, 'GitHub') ? JSON.parse(rules.stdout) : undefined;
+        });
+        return value;
     }
 
     /** The GitLab reader when the repository is on a GitLab host. */

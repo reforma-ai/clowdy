@@ -42,6 +42,39 @@ export function forgeBranchOf(branch: string, status: number | undefined, body: 
     };
 }
 
+/** GitHub rules an ordinary push or merge never breaks. Any other rule, a new one included, can refuse it. */
+const RULES_ALLOWING_PUSH = new Set(['creation', 'deletion', 'non_fast_forward']);
+
+/**
+ * GitHub calls a branch protected when any rule covers it, also one that only forbids deleting it. When rulesets alone protect it,
+ * the rules decide whether it takes a push, and it stays protected when they cannot be read. `byRules` says they were asked:
+ * the ETag of the branch does not change with its rules, so it must not be kept then.
+ */
+export async function gitHubBranchOf(
+    branch: string,
+    status: number | undefined,
+    body: unknown,
+    readRules: () => Promise<unknown>
+): Promise<{ value: ForgeBranch | undefined; byRules: boolean }> {
+    const value = forgeBranchOf(branch, status, body);
+    if (value?.protection !== 'protected' || asObject(asObject(body)?.protection)?.enabled !== false)
+        return { value, byRules: false };
+
+    const rules = await readRules().catch(() => undefined);
+    const takesPush =
+        Array.isArray(rules) &&
+        rules.length > 0 &&
+        rules.every(rule => {
+            const type = asObject(rule)?.type;
+            return typeof type === 'string' && RULES_ALLOWING_PUSH.has(type);
+        });
+    return { value: takesPush ? { ...value, protection: 'unprotected' } : value, byRules: true };
+}
+
+/** The API path of the rules that apply to a branch, without a leading slash. */
+export const branchRulesPath = (repo: GitHubRepo, branch: string): string =>
+    `repos/${encodeURIComponent(repo.owner)}/${encodeURIComponent(repo.name)}/rules/branches/${encodeURIComponent(branch)}?per_page=100`;
+
 function isLoadResult(raw: ForgeBranch | ForgeBranchLoadResult | undefined): raw is ForgeBranchLoadResult {
     return raw !== undefined && ('value' in raw || 'notModified' in raw || 'etag' in raw);
 }

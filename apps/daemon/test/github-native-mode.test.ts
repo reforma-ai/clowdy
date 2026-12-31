@@ -177,7 +177,10 @@ test('daemon API defaults to native missing-gh state and switches exclusively to
     }
 });
 
-test.skipIf(process.platform === 'win32')('native GitHub access reads comparison protection through gh', async () => {
+test.skipIf(process.platform === 'win32').each([
+    ['pull_request', 'protected'],
+    ['deletion', 'unprotected'],
+])('native GitHub access reads a branch with the rule %s as %s through gh', async (rule, protection) => {
     const { startHarness } = await import('./helpers');
     const { PullRequests } = await import('../src/git/nativePullRequest');
     const f = fixture();
@@ -206,7 +209,8 @@ test.skipIf(process.platform === 'win32')('native GitHub access reads comparison
 case "$*" in
     --version|'auth status'*) exit 0 ;;
     'api graphql'*) printf '%s\\n' '{"data":{"repository":{"defaultBranchRef":{"name":"release/next"},"pullRequests":{"nodes":[]}}}}' ;;
-    'api --hostname github.com repos/acme/app/branches/release%2Fnext') printf '%s\\n' '{"name":"release/next","protected":true,"commit":{"sha":"${publishedTip}"}}' ;;
+    'api --hostname github.com repos/acme/app/branches/release%2Fnext') printf '%s\\n' '{"name":"release/next","protected":true,"protection":{"enabled":false},"commit":{"sha":"${publishedTip}"}}' ;;
+    'api --hostname github.com repos/acme/app/rules/branches/release%2Fnext?per_page=100') printf '%s\\n' '[{"type":"${rule}"}]' ;;
     *) exit 1 ;;
 esac
 `,
@@ -224,7 +228,7 @@ esac
         );
         expect(await response.json()).toMatchObject({
             defaultBranch: 'release/next',
-            requestDestination: { name: 'release/next', commit: publishedTip, protection: 'protected' },
+            requestDestination: { name: 'release/next', commit: publishedTip, protection },
         });
     } finally {
         await h.stop();
