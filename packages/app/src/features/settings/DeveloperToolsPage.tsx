@@ -83,6 +83,11 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
                 <Text variant="xs" color={failed ? 'danger' : 'secondary'} wrap="anywhere" whitespace="normal">
                     {line}
                 </Text>
+                {tool.installed && tool.maintenance?.state === 'done' && tool.maintenance.message && (
+                    <Text variant="xs" color="secondary" wrap="anywhere" whitespace="pre-wrap">
+                        {tool.maintenance.message}
+                    </Text>
+                )}
                 {!tool.installed && !tool.ignored && tool.note && (
                     <Text variant="xs" color="secondary" wrap="anywhere" whitespace="normal">
                         {deviceToolNote(tool.note)}

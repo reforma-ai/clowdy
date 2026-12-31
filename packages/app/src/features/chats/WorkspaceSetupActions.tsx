@@ -9,6 +9,7 @@ import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { deviceToolNote } from '../../shared/deviceToolNote';
 import { displayError } from '../../shared/i18nDaemon';
+import { LinkButton } from '../../shared/LinkButton';
 import { useRootStore } from '../../stores';
 import { deviceToolOperationId } from '../../stores/DeviceToolsStore';
 import { useOperation } from '../settings/providers/useOperation';
@@ -118,13 +119,14 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
     };
 
     const installing = pending === 'install' || tool?.maintenance?.state === 'running' || !!operation.watched;
-    const offersInstall = canInstall && tool && !tool.installed && !tool.ignored && tool.canInstall;
+    const missingTool = canInstall && tool && !tool.installed && !tool.ignored ? tool : undefined;
+    const offersInstall = missingTool?.canInstall;
     const failed = tool?.maintenance?.state === 'failed' ? tool.maintenance : undefined;
     return (
         <>
-            {offersInstall && tool.note && (
+            {missingTool?.note && (
                 <Text className={styles.notice} variant="sm" color="secondary">
-                    {deviceToolNote(tool.note)}
+                    {deviceToolNote(missingTool.note)}
                 </Text>
             )}
             {installing && tool && (
@@ -138,7 +140,7 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
                     {installError || failed?.message}
                 </Text>
             )}
-            {offersInstall && (
+            {offersInstall && tool && (
                 <Button
                     size="sm"
                     color="contrast"
@@ -148,6 +150,9 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
                 >
                     {m.desktop_install_name({ name: tool.name })}
                 </Button>
+            )}
+            {missingTool && !missingTool.canInstall && missingTool.installGuide && (
+                <LinkButton href={missingTool.installGuide}>{m.desktop_provider_guide_open()}</LinkButton>
             )}
             {(installing || failed) && (
                 <Button size="sm" onPress={operation.open}>

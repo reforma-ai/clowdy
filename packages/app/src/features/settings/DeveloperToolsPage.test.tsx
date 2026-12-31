@@ -110,9 +110,10 @@ it('ignores a missing tool on the selected device and restores it from the folde
 });
 
 it('offers the guide without an install action where the device has no installer', async () => {
-    await start([tool('docker', { canInstall: false })]);
+    await start([tool('docker', { canInstall: false, note: 'Managed by asdf' })]);
     const row = container.querySelector('[data-tool="docker"]')!;
     expect(row.querySelector('a')?.getAttribute('href')).toBe('https://example.com/install');
+    expect(row.textContent).toContain('Managed by asdf');
     expect(button(row, m.desktop_provider_install())).toBeUndefined();
 });
 
@@ -120,4 +121,13 @@ it('does not read tools on a device without the capability', async () => {
     const transport = await start([tool('bun')], false);
     expect(store.toolsFor(transport).status).toBe('idle');
     expect(container.querySelector('[role="grid"]')).toBeNull();
+});
+
+it('keeps the complete shell profile notice beside an installed tool version', async () => {
+    const message = 'Installed Bun\nCould not update ~/.zshrc\nAdd ~/.local/bin to PATH';
+    await start([
+        tool('bun', { installed: true, version: '1.5.0', maintenance: { state: 'done', action: 'install', message } }),
+    ]);
+    expect(container.querySelector('[data-tool="bun"]')?.textContent).toContain(message);
+    expect(container.querySelector('[data-tool="bun"]')?.textContent).toContain('1.5.0');
 });

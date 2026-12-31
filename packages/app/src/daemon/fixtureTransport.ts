@@ -275,7 +275,16 @@ export interface FixtureTransportOptions {
     branches?: readonly FixtureBranchScript[];
     /** How a clone of a repository ends (`fixtureGitClone.ts`): it goes through unless a script says otherwise. */
     clone?: FixtureCloneScript;
-    tools?: 'missing' | 'running' | 'failed' | 'done' | 'ignored' | 'no_installer' | 'unsupported';
+    tools?:
+        | 'missing'
+        | 'running'
+        | 'failed'
+        | 'done'
+        | 'ignored'
+        | 'no_installer'
+        | 'unsupported'
+        | 'partial'
+        | 'profile';
     /** How the install of `git` and `gh` and the sign-in to GitHub end (`fixtureGitHubSetup.ts`): they go through unless a script says otherwise. */
     gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
     /** What the GitLab machine starts as (`fixtureGitLabSetup.ts`): `glab` installed and signed in on GitLab.com and the fixture's self-managed host unless a script says otherwise. Its install and sign-in end as `gitHub` says. */
@@ -554,8 +563,15 @@ export class FixtureTransport implements Transport {
         this.#toolInstallScript = gitHub?.install;
         if (tools === 'unsupported') this.capabilities.deviceTools = false;
         if (tools === 'missing') this.#installedFixtureTools.delete('node');
-        if (tools === 'done') this.#installedFixtureTools.add('bun');
+        if (tools === 'done' || tools === 'profile') this.#installedFixtureTools.add('bun');
         if (tools === 'ignored') this.#ignoredTools.add('bun');
+        if (tools === 'profile')
+            this.#toolMaintenance.set('bun', {
+                state: 'done',
+                action: 'install',
+                message:
+                    'Installed Bun 1.5.0\nCould not update ~/.zshrc\nAdd ~/.local/bin to PATH in your shell profile',
+            });
         if (tools === 'running' || tools === 'failed' || tools === 'done') {
             this.#toolMaintenance.set('bun', {
                 state: tools === 'running' ? 'running' : tools,
@@ -1921,6 +1937,8 @@ export class FixtureTransport implements Transport {
                 ...(extra.note && { note: extra.note }),
                 ...(this.#toolMaintenance.has(id) && { maintenance: this.#toolMaintenance.get(id) }),
                 ...(this.#toolsScript === 'no_installer' && { canInstall: false, installCommand: undefined }),
+                ...(this.#toolsScript === 'partial' &&
+                    id === 'bun' && { canInstall: false, installCommand: undefined, note: 'Bun is managed by asdf' }),
             };
         };
         const fromSourceControl = (
@@ -1945,7 +1963,6 @@ export class FixtureTransport implements Transport {
                     required: true,
                     version: '26.15.1',
                     canInstall: true,
-                    installCommand: 'Download Node.js LTS archive',
                 }),
                 entry('bun', 'Bun', ['bun', 'bunx'], 'https://bun.com/docs/installation', {
                     version: '1.5.0',
@@ -1970,22 +1987,18 @@ export class FixtureTransport implements Transport {
                 entry('ripgrep', 'ripgrep', ['rg'], 'https://github.com/BurntSushi/ripgrep#installation', {
                     version: '16.0.0',
                     canInstall: true,
-                    installCommand: 'Download ripgrep archive',
                 }),
                 entry('jq', 'jq', ['jq'], 'https://jqlang.org/download/', {
                     version: '1.8.2',
                     canInstall: true,
-                    installCommand: 'Download jq binary',
                 }),
                 entry('java', 'Java', ['java', 'javac'], 'https://adoptium.net/installation/', {
                     version: '25.0.5',
                     canInstall: true,
-                    installCommand: 'Download Eclipse Temurin LTS archive',
                 }),
                 entry('go', 'Go', ['go', 'gofmt'], 'https://go.dev/doc/install', {
                     version: '1.27.5',
                     canInstall: true,
-                    installCommand: 'Download Go archive',
                 }),
                 entry('rust', 'Rust', ['rustc', 'cargo', 'rustup'], 'https://rustup.rs/', {
                     version: '1.94.0',

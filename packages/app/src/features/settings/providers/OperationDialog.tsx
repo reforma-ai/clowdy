@@ -101,11 +101,19 @@ export function OperationDialog({
                                 </Text>
                             </>
                         )}
-                        {maintenance?.state === 'failed' && maintenance.message && (terminal || maintenance.log) && (
-                            <Text variant="sm" color="danger">
-                                {maintenance.message}
-                            </Text>
-                        )}
+                        {maintenance &&
+                            maintenance.state !== 'running' &&
+                            maintenance.message &&
+                            (terminal || maintenance.log) && (
+                                <Text
+                                    variant="sm"
+                                    color={maintenance.state === 'failed' ? 'danger' : 'secondary'}
+                                    whitespace="pre-wrap"
+                                    wrap="anywhere"
+                                >
+                                    {maintenance.message}
+                                </Text>
+                            )}
                     </div>
                 </div>
             </DialogLayout>

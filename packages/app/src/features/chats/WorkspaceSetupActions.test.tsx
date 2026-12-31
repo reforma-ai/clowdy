@@ -144,7 +144,7 @@ describe('setup installation', () => {
         expect(root.command).not.toHaveBeenCalled();
     });
 
-    it.each([{ ignored: true as const }, { canInstall: false }, { installed: true }])(
+    it.each([{ ignored: true as const }, { installed: true }])(
         'leaves ordinary retry for unavailable install %o',
         async state => {
             await start(state);
@@ -152,6 +152,13 @@ describe('setup installation', () => {
             expect(button(m.desktop_try_again())?.disabled).toBe(false);
         }
     );
+
+    it('shows a partial installation note with its guide when automatic installation is unavailable', async () => {
+        await start({ canInstall: false, note: 'Managed by asdf', installGuide: 'https://bun.sh/docs/installation' });
+        expect(button(m.desktop_install_name({ name: 'Bun' }))).toBeUndefined();
+        expect(container.querySelector('a')?.getAttribute('href')).toBe('https://bun.sh/docs/installation');
+        expect(container.textContent).toContain('Managed by asdf');
+    });
 
     it('hides installation from a member of a shared device', async () => {
         await start({}, false);
