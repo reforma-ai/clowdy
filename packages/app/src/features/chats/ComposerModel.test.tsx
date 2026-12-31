@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { emptyComposerDoc } from '@clowdy/components/RichInput';
 import { defaultAutopilotPolicy } from '@clowdy/protocol';
+import { observable, runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -21,7 +22,10 @@ import type { CommandInput } from '../../daemon/transport';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
-const toasts = vi.hoisted(() => ({ error: vi.fn<(options: { message: string }) => void>() }));
+const toasts = vi.hoisted(() => ({
+    error: vi.fn<(options: { message: string }) => void>(),
+    success: vi.fn(),
+}));
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: toasts }));
 
@@ -100,6 +104,8 @@ async function mount(page: Page = {}, options: ModelStoreOptions = {}) {
     const root$ = {
         ...store,
         command,
+        commandFor: (_transport: unknown, input: CommandInput) => command(input),
+        refreshAgentsFor: async () => {},
         transport,
         daemonIdForTransport: (activeTransport: unknown) =>
             activeTransport === transport ? (current.daemonId ?? 'local') : undefined,
@@ -822,17 +828,21 @@ describe('on the new-chat page', () => {
         });
     });
 
-    it.each(['Sign in', 'Enter'] as const)(
-        'replaces Send with Sign in and opens provider settings from %s when signed out',
-        async method => {
-            await mount(
-                { defaults: { engine: 'codex' } },
+    it.each([
+        ['Sign in', 'local'],
+        ['Enter', 'enrolled:conn_1:mach_1'],
+    ] as const)(
+        'opens sign-in from %s on %s without losing the draft and sends after success',
+        async (method, daemonId) => {
+            const page = await mount(
+                { defaults: { engine: 'codex' }, daemonId },
                 {
                     change: data => {
                         data.agents.find(agent => agent.id === 'codex')!.signIn = {
                             status: 'signed-out',
                             checkedAt: 1,
                         };
+                        data.agents = observable(data.agents);
                     },
                 }
             );
@@ -846,11 +856,43 @@ describe('on the new-chat page', () => {
             if (method === 'Sign in') await press(signIn);
             else await pressEnter();
 
-            expect([ui.settingsOpen, ui.settingsPage]).toEqual([true, 'providers']);
-            expect(sent).toEqual([]);
+            expect(ui.settingsOpen).toBe(false);
+            expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+            expect(sent).toEqual([{ type: 'agent.signIn', id: 'codex' }]);
             expect(editor().getText()).toBe('Build the thing');
+
+            const agent = store.agents.find(agent => agent.id === 'codex')!;
+            act(() => {
+                runInAction(() => {
+                    agent.signIn = { status: 'signed-in', account: { email: 'signed-in@example.com' }, checkedAt: 2 };
+                    agent.signInSession = { step: 'done', startedAt: 1 };
+                });
+            });
+            await page.update({});
+
+            expect(document.querySelector('[role="dialog"]')).toBeNull();
+            await press(button('Send'));
+            expect(sent.filter(command => command.type === 'chat.send')).toMatchObject([{ text: 'Build the thing' }]);
         }
     );
+
+    it('opens sign-in in a started chat whose selected provider is signed out', async () => {
+        await mount(
+            { chat: chatOn({ orchestratorRunId: 'r-started' }), run: runOf() },
+            {
+                change: data => {
+                    data.agents.find(agent => agent.id === 'claude')!.signIn = { status: 'signed-out', checkedAt: 1 };
+                },
+            }
+        );
+        type('Continue the work');
+        await press(button('Sign in to Claude Code'));
+
+        expect(ui.settingsOpen).toBe(false);
+        expect(document.querySelector('[role="dialog"]')).not.toBeNull();
+        expect(sent).toEqual([{ type: 'agent.signIn', id: 'claude' }]);
+        expect(editor().getText()).toBe('Continue the work');
+    });
 
     describe('after a first message failed', () => {
         const failsToSend = (input: CommandInput) =>

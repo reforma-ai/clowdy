@@ -6,13 +6,17 @@ import { useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
+import { daemonAgentsState } from '../../stores/daemonScope';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
+import { ProviderSignInDialog } from '../settings/providers/ProviderSignInDialog';
+import { chatProvider } from './chatProvider';
 import { isRunActive } from './chatRun';
 import styles from './ReadOnlyNotice.module.css';
 import { useHandoff } from './useHandoff';
 import { useStopRun } from './useStopRun';
 
 import type { Chat, Run } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
 
 export interface ReadOnlyNoticeProps {
     chat: Chat;
@@ -30,6 +34,9 @@ export function ReadOnlyNotice({ chat, run, message }: ReadOnlyNoticeProps) {
     const root = useRootStore();
     const transport = usePlaceTransport({ projectId: chat.projectId, chatId: chat.id });
     const handOffChat = useHandoff(chat, run);
+    const [signIn, setSignIn] = useState<{ agentId: string; transport: Transport }>();
+    const agent = daemonAgentsState(root, transport).agents.find(candidate => candidate.id === chatProvider(chat, run));
+    const canSignIn = agent?.enabled && agent.status === 'ready' && agent.signIn?.status === 'signed-out';
     const [isHandingOff, setIsHandingOff] = useState(false);
     const { stop, isStopping } = useStopRun(run);
 
@@ -45,6 +52,13 @@ export function ReadOnlyNotice({ chat, run, message }: ReadOnlyNoticeProps) {
 
     return (
         <section className={styles.notice} aria-label={m.desktop_conversation_this_chat_is_read_only()}>
+            {signIn && (
+                <ProviderSignInDialog
+                    agentId={signIn.agentId}
+                    transport={signIn.transport}
+                    onClose={() => setSignIn(undefined)}
+                />
+            )}
             <span aria-hidden className={styles.icon}>
                 <Info />
             </span>
@@ -64,9 +78,15 @@ export function ReadOnlyNotice({ chat, run, message }: ReadOnlyNoticeProps) {
                     <Button
                         variant="bordered"
                         size="sm"
-                        onPress={() => openDeviceSettings(root, 'providers', transport)}
+                        onPress={() =>
+                            canSignIn
+                                ? setSignIn({ agentId: agent.id, transport })
+                                : openDeviceSettings(root, 'providers', transport)
+                        }
                     >
-                        {m.desktop_settings_usage_open_providers()}
+                        {canSignIn
+                            ? m.desktop_sign_in_to_name({ name: agent.name })
+                            : m.desktop_settings_usage_open_providers()}
                     </Button>
                     {isRunActive(run) && (
                         <Button variant="bordered" size="sm" isPending={isStopping} onPress={stop}>
