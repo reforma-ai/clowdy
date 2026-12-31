@@ -30,7 +30,7 @@ import { AgentList } from './AgentList';
 import { chatFolder, orchestratorOf, resolveSelection, visibleChats } from './agentTree';
 import { ChatDevice } from './ChatDevice';
 import { ChatFolder } from './ChatFolder';
-import { CheckoutOverview } from './CheckoutOverview';
+import { CheckoutOverview, CheckoutUnavailableOverview } from './CheckoutOverview';
 import { DraftChat } from './DraftChat';
 import { draftDeviceTarget, prepareDraftDeviceTarget } from './draftDeviceTarget';
 import { FirstDevice } from './FirstDevice';
@@ -614,6 +614,42 @@ export function Screen() {
     const failedBinding = Boolean(
         activeBinding && activeBinding.status === 'connected' && activeBinding.state?.status === 'failed'
     );
+    const checkoutProblem =
+        root.remoteDevicesPaused && unavailableBinding
+            ? {
+                  title: m.desktop_connections_remote_devices_paused(),
+                  action: {
+                      label: m.desktop_settings_command_open_settings(),
+                      onPress: () => root.ui.showSettingsPage('machines'),
+                  },
+              }
+            : unavailableBinding
+              ? {
+                    title: unavailableConnecting
+                        ? m.desktop_side_panel_connecting({ machine: root.daemonLabel(unavailableBinding.daemonId) })
+                        : unavailableBinding.status === 'revoked'
+                          ? m.desktop_conversation_workspace_access_was_revoked()
+                          : m.desktop_conversation_device_offline({
+                                name: root.daemonLabel(unavailableBinding.daemonId),
+                            }),
+                    description: unavailableConnecting ? undefined : unavailableBinding.error,
+                    connecting: unavailableConnecting,
+                    retry:
+                        unavailableConnecting || unavailableBinding.status === 'revoked'
+                            ? undefined
+                            : () => void root.retryEnrolledDaemon(unavailableBinding.daemonId, spaceProject.id),
+                }
+              : failedBinding
+                ? {
+                      title: m.desktop_conversation_space_load_failed_on_device({
+                          name: root.daemonLabel(activeBinding!.daemonId),
+                      }),
+                      description: activeBinding?.state?.error,
+                      retry: () => void activeBinding?.state?.load(),
+                  }
+                : activeProject?.status === 'loading'
+                  ? { title: m.desktop_workspace_loading(), connecting: true }
+                  : undefined;
     const targetUnavailableDaemonId =
         unavailableBinding && !unavailableConnecting
             ? unavailableBinding.daemonId
@@ -761,7 +797,9 @@ export function Screen() {
                 }
                 data-covered={expanded || undefined}
             >
-                {root.remoteDevicesPaused && (unavailableBinding || spaceProject.backendOnly) ? (
+                {ui.checkout && checkoutProblem ? (
+                    <CheckoutUnavailableOverview checkout={ui.checkout} {...checkoutProblem} />
+                ) : root.remoteDevicesPaused && (unavailableBinding || spaceProject.backendOnly) ? (
                     <PanelEmptyState
                         className={styles.empty}
                         title={m.desktop_connections_remote_devices_paused()}
@@ -811,7 +849,12 @@ export function Screen() {
                 ) : ui.checkout && activeProject ? (
                     wrap(
                         <CheckoutOverview
-                            key={JSON.stringify([activeProject.id, ui.checkout.folder.id, ui.checkout.workspace?.id])}
+                            key={JSON.stringify([
+                                ui.checkout.daemonId,
+                                activeProject.id,
+                                ui.checkout.folder.id,
+                                ui.checkout.workspace?.id,
+                            ])}
                             checkout={ui.checkout}
                             missing={activeMissing.has(ui.checkout.folder.id)}
                             worktrees={activeSidebarWorktrees}

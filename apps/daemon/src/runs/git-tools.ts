@@ -23,6 +23,7 @@ import { samePlace } from '../domain/workspaces';
 import { errorMessage, invalid, unavailable } from '../errors';
 import { checkoutAt, nativePullRequestHint } from '../git/agentGit';
 import { rebaseUnderWay, workingTreeRoot } from '../git/state';
+import { MERGE_METHODS } from './pullRequestMerge';
 import { defineTool } from './tool-kit';
 
 import type { Run } from '@clowdy/protocol';
@@ -226,6 +227,23 @@ export function gitTools(deps: ToolDeps, run: Run): ToolDefinition[] {
                 return opened;
             },
             { cli: {} }
+        ),
+        defineTool(
+            'git_pr_merge',
+            'Merges a linked pull request that Clowdy told you is ready, where its repository is reached through Clowdy and gh cannot merge it. Needs Merge when ready',
+            z.object({
+                url: z.string().min(1).max(2048).describe('Address of the pull request'),
+                sha: z
+                    .string()
+                    .regex(/^[a-f0-9]{40}$/)
+                    .describe('The full commit you reviewed; another one is not merged'),
+                method: z.enum(MERGE_METHODS).describe("The way of the project's rules"),
+            }),
+            (request, signal) => {
+                if (!deps.prTriage) throw unavailable('Merging is unavailable');
+                return deps.prTriage.mergeReady(run, request, signal);
+            },
+            { cli: { positional: ['url'] } }
         ),
     ];
 }

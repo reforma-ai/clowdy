@@ -4,7 +4,12 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { BackendGitHub } from '../src/backend/github';
-import { checkTeamPush, createTeamPullRequest, runTeamGit } from '../src/backend/githubOperations';
+import {
+    checkTeamPush,
+    createTeamPullRequest,
+    mergeTeamPullRequest,
+    runTeamGit,
+} from '../src/backend/githubOperations';
 import { BackendMachines } from '../src/backend/machines';
 import { BackendStore } from '../src/backend/store';
 
@@ -231,6 +236,162 @@ test('backend PR consumes repository authorization, uses fixed REST path, return
     expect(await create()).toBeUndefined();
     await expect(create()).rejects.toMatchObject({ code: 'forbidden' });
     expect(calls).toBe(1);
+});
+
+test('backend PR merge consumes merge_pull_request lease, pins 40-digit SHA, and sanitizes rejections', async () => {
+    const store = await BackendStore.openSqlite(directory());
+    cleanup.push(() => store.close());
+    const b = (await store.db.write(tx => store.bootstrap(tx)))!;
+    const space = await store.db.write(tx => store.createSpace(tx, b.client.principal, b.team.id, 'Space'));
+    const machines = new BackendMachines(store);
+    const pairing = await store.db.write(tx => machines.createPairing(tx, b.client.principal));
+    const worker = await store.db.write(tx =>
+        machines.pair(tx, {
+            code: pairing.code,
+            machineKey: 'key',
+            name: 'Worker',
+            platform: 'linux',
+            arch: 'x64',
+        })
+    );
+    const github = new BackendGitHub(store);
+    await store.db.write(tx => github.bindInstallation(tx, b.admin.principal, 1, b.team.id));
+    await store.db.write(tx =>
+        github.put(tx, b.client.principal, space.id, {
+            repository: 'org/repo',
+            installationId: 1,
+            repositoryId: 2,
+            operations: ['push', 'merge_pull_request'],
+            revision: 0,
+        })
+    );
+    const headSha = 'a'.repeat(40);
+    const mergeSha = 'b'.repeat(40);
+    let revocations = 0;
+    const issuer: TeamGitHubIssuer = {
+        async withToken(req, use) {
+            expect(req.permissions).toEqual({ contents: 'write' });
+            try {
+                return await use('fixture-secret');
+            } finally {
+                revocations++;
+            }
+        },
+    };
+    const mintMergeLease = () =>
+        store.db.write(tx =>
+            github.authorizePullRequestMerge(tx, b.client.principal, space.id, worker.machine.id, 'org/repo')
+        );
+
+    let calls = 0;
+    const okFetch = (async (url, options) => {
+        calls++;
+        expect(String(url)).toBe('https://api.github.com/repos/org/repo/pulls/7/merge');
+        expect(options!.method).toBe('PUT');
+        expect(options!.redirect).toBe('error');
+        expect(new Headers(options!.headers).get('authorization')).toBe('Bearer fixture-secret');
+        expect(JSON.parse(options!.body as string)).toEqual({ sha: headSha, merge_method: 'squash' });
+        return Response.json({ sha: mergeSha, merged: true, message: 'Merged' }, { status: 200 });
+    }) as typeof fetch;
+
+    const lease = await mintMergeLease();
+    // Invalid payloads are rejected before consuming the lease or calling GitHub.
+    for (const bad of [
+        { number: 7, sha: headSha, method: 'squash', bypass: true },
+        { number: 0, sha: headSha, method: 'squash' },
+        { number: 7, sha: 'short', method: 'squash' },
+        { number: 7, sha: 'A'.repeat(40), method: 'squash' },
+        { number: 7, sha: headSha, method: 'ff' },
+    ]) {
+        await expect(
+            mergeTeamPullRequest(
+                github,
+                issuer,
+                worker.credential.principal,
+                lease.authorization,
+                bad as Parameters<typeof mergeTeamPullRequest>[4],
+                okFetch
+            )
+        ).rejects.toMatchObject({ code: 'invalid' });
+    }
+    expect(calls).toBe(0);
+    expect(revocations).toBe(0);
+
+    // A regular push lease cannot be passed to mergeTeamPullRequest.
+    const pushLease = await store.db.write(tx =>
+        github.authorize(tx, b.client.principal, space.id, {
+            identity: 'team',
+            repository: 'org/repo',
+            machineId: worker.machine.id,
+            operation: 'push',
+        })
+    );
+    await expect(
+        mergeTeamPullRequest(
+            github,
+            issuer,
+            worker.credential.principal,
+            pushLease.authorization,
+            { number: 7, sha: headSha, method: 'squash' },
+            okFetch
+        )
+    ).rejects.toMatchObject({ code: 'forbidden' });
+    expect(calls).toBe(0);
+
+    // Valid lease succeeds once and returns only the merge commit SHA.
+    expect(
+        await mergeTeamPullRequest(
+            github,
+            issuer,
+            worker.credential.principal,
+            lease.authorization,
+            { number: 7, sha: headSha, method: 'squash' },
+            okFetch
+        )
+    ).toEqual({ sha: mergeSha });
+    expect(calls).toBe(1);
+    await expect(
+        mergeTeamPullRequest(
+            github,
+            issuer,
+            worker.credential.principal,
+            lease.authorization,
+            { number: 7, sha: headSha, method: 'squash' },
+            okFetch
+        )
+    ).rejects.toMatchObject({ code: 'forbidden' });
+
+    // GitHub 409/405 rejections return sanitized conflict and still revoke the installation token.
+    const conflictLease = await mintMergeLease();
+    const conflictError = await mergeTeamPullRequest(
+        github,
+        issuer,
+        worker.credential.principal,
+        conflictLease.authorization,
+        { number: 7, sha: headSha, method: 'merge' },
+        (async () =>
+            Response.json(
+                { message: 'Head branch was modified fixture-secret' },
+                { status: 409 }
+            )) as unknown as typeof fetch
+    ).catch(error => error);
+    expect(conflictError).toMatchObject({
+        code: 'conflict',
+        message: 'Pull request head changed or has merge conflicts',
+    });
+    expect(String(conflictError)).not.toContain('fixture-secret');
+
+    // GitHub 401 is sanitized as forbidden (never exposed as account login_required conflict).
+    const authFailLease = await mintMergeLease();
+    const authFailError = await mergeTeamPullRequest(
+        github,
+        issuer,
+        worker.credential.principal,
+        authFailLease.authorization,
+        { number: 7, sha: headSha, method: 'merge' },
+        (async () => Response.json({ message: 'Bad credentials' }, { status: 401 })) as unknown as typeof fetch
+    ).catch(error => error);
+    expect(authFailError).toMatchObject({ code: 'forbidden', detail: 'Team GitHub operation failed' });
 });
 
 test('team fetch removes a deleted remote base instead of leaving a stale worktree target', async () => {

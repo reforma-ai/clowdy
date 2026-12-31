@@ -1242,8 +1242,9 @@ export class HttpTransport implements Transport {
 
     getDeviceTools: Transport['getDeviceTools'] = this.#endpoint('getDeviceTools');
 
-    async installDeviceTool(tool: DeviceToolId): Promise<void> {
-        await this.#write(ROUTES.toolsInstall, { tool } satisfies DeviceToolInstallRequest);
+    async installDeviceTool(tool: DeviceToolId, licenseAccepted?: boolean): Promise<void> {
+        const body: DeviceToolInstallRequest = { tool, ...(licenseAccepted && { licenseAccepted: true }) };
+        await this.#write(ROUTES.toolsInstall, body);
     }
 
     async ignoreDeviceTool(tool: DeviceToolId, ignored: boolean): Promise<void> {

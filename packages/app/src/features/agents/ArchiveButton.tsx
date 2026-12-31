@@ -33,9 +33,8 @@ import { bringBack, openChat, unarchiveChat } from '../chats/archiveChat';
 import { perform } from '../chats/commands';
 import { deleteChat } from '../chats/deleteChat';
 import { downloadChat } from '../chats/download';
-import { isSideChat } from '../sideChats/sideChatsStore';
 import styles from './ArchiveButton.module.css';
-import { ancestorChats, archiveGroups, orchestratorOf } from './agentTree';
+import { ancestorChats, archiveGroups, belongsToSideChat, orchestratorOf } from './agentTree';
 import { ChatIcon } from './ChatIcon';
 import { RowFold } from './RowFold';
 
@@ -108,9 +107,14 @@ export function ArchiveList({
     const filter = query.trim().toLocaleLowerCase();
     const [toggled, setToggled] = useState<Set<ChatId>>(() => new Set());
     const [viewport, setViewport] = useState<HTMLDivElement | null>(null);
+    // A phone has no Ask to open one in.
+    const withSideChats = root.ui.hasPanelTab('sideChats');
     const trees = sources
-        ? sources.map(source => ({ source, tree: archiveTree(source.chats, source.state.chats, filter, now) }))
-        : [{ source: undefined, tree: archiveTree(chats, contextProject.chats, filter, now) }];
+        ? sources.map(source => ({
+              source,
+              tree: archiveTree(source.chats, source.state.chats, filter, now, withSideChats),
+          }))
+        : [{ source: undefined, tree: archiveTree(chats, contextProject.chats, filter, now, withSideChats) }];
     const groups = trees.flatMap(({ source, tree }) =>
         tree.groups.map(group => ({
             ...group,
@@ -259,9 +263,11 @@ export function ArchiveList({
                                                                         )
                                                                     }
                                                                     onUnarchive={() =>
-                                                                        void (showContext
-                                                                            ? bringBack(root, project, chat)
-                                                                            : unarchiveChat(root, chat))
+                                                                        void (belongsToSideChat(project.chats, chat)
+                                                                            ? openChat(root, project, ui, chat.id)
+                                                                            : showContext
+                                                                              ? bringBack(root, project, chat)
+                                                                              : unarchiveChat(root, chat))
                                                                     }
                                                                     onPromote={
                                                                         chat.parentChatId
@@ -314,7 +320,8 @@ function archiveTree(
     chats: readonly (Chat & { archivedAt: number })[],
     allChats: ReadonlyMap<ChatId, Chat>,
     filter: string,
-    now: number
+    now: number,
+    withSideChats: boolean
 ) {
     const scoped = new Map(chats.map(chat => [chat.id, chat.archivedAt]));
     const included = new Map<ChatId, Chat>();
@@ -323,7 +330,7 @@ function archiveTree(
     // Include ancestors as context, even when they are active or belong to another scoped archive.
     for (const chat of chats) {
         const lineage = [chat, ...ancestorChats(allChats, chat.id)];
-        if (lineage.some(isSideChat)) continue;
+        if (!withSideChats && belongsToSideChat(allChats, chat)) continue;
         if (filter && !lineage.some(candidate => candidate.title.toLocaleLowerCase().includes(filter))) continue;
 
         for (const candidate of lineage) {

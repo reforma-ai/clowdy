@@ -1,4 +1,7 @@
 import { describe, expect, test } from 'bun:test';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import { parseToolVersion } from '../src/tools/catalog';
 import { meetsGlibc, parseGlibcVersion, type ToolMachine } from '../src/tools/machine';
@@ -299,7 +302,85 @@ describe('toolInstallPlan', () => {
         expect(toolInstallPlan('uv', riscv)).toBeUndefined();
     });
 
-    test('Windows uses winget for every tool and guide-only when winget is absent', () => {
+    test('Android SDK comes from the official Android CLI, or the one the machine has, only where Google builds it', () => {
+        const mac = machine({ platform: 'darwin', arch: 'arm64', libc: 'none', home: '/Users/dev' });
+        const sdk = '/Users/dev/Library/Android/sdk';
+        const plan = toolInstallPlan('android', mac);
+        expect(plan).toMatchObject({
+            kind: 'script',
+            command: expect.stringContaining('https://dl.google.com/android/cli/latest/darwin_arm64/install.sh'),
+            profileDirs: ['/Users/dev/.local/bin', `${sdk}/platform-tools`, `${sdk}/cmdline-tools/latest/bin`],
+        });
+        // The folder is an argument of the shell, never part of its script.
+        expect(plan?.kind === 'script' && plan.args.slice(2)).toEqual(['sh', sdk]);
+        expect(plan?.kind === 'script' && plan.args[1]).not.toContain(sdk);
+
+        const own = machine({ bins: ['android'], env: { ANDROID_HOME: '/opt/sdk' } });
+        expect(toolInstallPlan('android', own)).toMatchObject({
+            kind: 'command',
+            program: '/usr/bin/android',
+            args: ['--no-metrics', '--sdk=/opt/sdk', 'sdk', 'install', 'platform-tools', 'cmdline-tools/latest'],
+        });
+
+        expect(toolInstallPlan('android', machine({ arch: 'arm64' }))).toBeUndefined();
+        expect(toolInstallPlan('android', machine({ libc: 'musl' }))).toBeUndefined();
+    });
+
+    test('Flutter is cloned into a folder of its own where git and unzip are there, on systems it is built for', () => {
+        const bins = ['git', 'curl', 'unzip', 'bash', 'sh'];
+        const dest = '/home/dev/.local/share/clowdy-tools/flutter';
+        const plan = toolInstallPlan('flutter', machine({ bins }));
+        expect(plan).toMatchObject({ kind: 'script', profileDirs: [`${dest}/bin`] });
+        expect(plan?.kind === 'script' && plan.args.slice(2)).toEqual(['sh', dest]);
+        expect(toolInstallPlan('flutter', machine({ bins: ['curl', 'unzip', 'bash', 'sh'] }))).toBeUndefined();
+        expect(toolInstallPlan('flutter', machine({ bins, arch: 'arm64' }))).toBeUndefined();
+    });
+
+    test('Flutter gets its folder only from a whole clone, and loses it when its first run fails', () => {
+        const root = mkdtempSync(join(tmpdir(), 'clowdy-flutter-plan-'));
+        try {
+            const bin = join(root, 'bin');
+            const dest = join(root, '.local', 'share', 'clowdy-tools', 'flutter');
+            const plan = toolInstallPlan(
+                'flutter',
+                machine({ home: root, bins: ['git', 'curl', 'unzip', 'bash', 'sh'] })
+            );
+            if (plan?.kind !== 'script') throw new Error('Expected a script');
+            mkdirSync(bin);
+            // `$6` is the folder of `git clone --filter=blob:none -b stable <url> <folder>`.
+            const run = (clone: string) => {
+                writeFileSync(join(bin, 'git'), `#!/bin/sh\nmkdir -p "$6/bin"\n${clone}\n`, { mode: 0o755 });
+                return Bun.spawnSync(['/bin/sh', ...plan.args], { env: { PATH: `${bin}:/usr/bin:/bin` } }).exitCode;
+            };
+            const flutter = (code: number) =>
+                `printf '#!/bin/sh\\nexit ${code}\\n' > "$6/bin/flutter"; chmod +x "$6/bin/flutter"`;
+
+            expect(run('exit 128')).toBe(128);
+            expect(existsSync(dest)).toBe(false);
+            expect(run(flutter(1))).toBe(1);
+            expect(existsSync(dest)).toBe(false);
+            expect(run(flutter(0))).toBe(0);
+            expect(existsSync(join(dest, 'bin', 'flutter'))).toBe(true);
+            expect(existsSync(`${dest}.part`)).toBe(false);
+        } finally {
+            rmSync(root, { recursive: true, force: true });
+        }
+    });
+
+    test('.NET takes the LTS from the Microsoft script, and the package on Alpine; Xcode has no installer', () => {
+        expect(toolInstallPlan('dotnet', machine())).toMatchObject({
+            command:
+                "curl --proto '=https' --tlsv1.2 -fsSL https://dot.net/v1/dotnet-install.sh | bash -s -- --channel LTS --install-dir ~/.dotnet",
+            profileDirs: ['/home/dev/.dotnet', '/home/dev/.dotnet/tools'],
+        });
+        const alpine = machine({ libc: 'musl', isAlpine: true, root: true, bins: ['apk', 'sh'] });
+        expect(toolInstallPlan('dotnet', alpine)).toMatchObject({ command: 'apk add dotnet10-sdk' });
+        const brewed = machine({ platform: 'darwin', arch: 'arm64', libc: 'none', bins: ['brew', 'curl', 'bash'] });
+        expect(toolInstallPlan('cocoapods', brewed)).toMatchObject({ command: 'brew install cocoapods' });
+        expect(toolInstallPlan('xcode', brewed)).toBeUndefined();
+    });
+
+    test('Windows uses winget for every tool with a package and guide-only when winget is absent', () => {
         const win = machine({
             platform: 'win32',
             arch: 'x64',
@@ -325,6 +406,12 @@ describe('toolInstallPlan', () => {
             command: expect.stringContaining('Docker.DockerDesktop'),
             note: expect.stringContaining('license'),
         });
+
+        expect(toolInstallPlan('dotnet', win)).toMatchObject({
+            command: expect.stringContaining('Microsoft.DotNet.SDK.10'),
+        });
+        expect(toolInstallPlan('android', win)).toBeUndefined();
+        expect(toolInstallPlan('flutter', win)).toBeUndefined();
 
         const winNoWinget = machine({ platform: 'win32', arch: 'x64', libc: 'none', bins: [] });
         expect(toolInstallPlan('node', winNoWinget)).toBeUndefined();

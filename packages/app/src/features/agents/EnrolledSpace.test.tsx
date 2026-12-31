@@ -817,6 +817,14 @@ describe('Enrolled machines in one Space', () => {
             expect(
                 container.querySelector(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)?.textContent
             ).toContain('preview');
+
+            await act(async () => root.applyWorkspaceStatus({ daemonId, status: 'offline', error: 'Connection lost' }));
+            expect(ui.checkout).toMatchObject({ daemonId, workspace });
+            const overview = container.querySelector(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)!;
+            expect(overview.textContent).toContain(m.desktop_conversation_device_offline({ name: 'Build box' }));
+            expect(overview.textContent).toContain('preview');
+            expect(overview.querySelector<HTMLButtonElement>('header > button')?.disabled).toBe(true);
+            expect(overview.querySelector('[role="grid"]')).toBeNull();
         } finally {
             root.dispose();
             started.stop();

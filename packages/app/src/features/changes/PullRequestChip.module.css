@@ -37,6 +37,12 @@
     white-space: nowrap;
 }
 
+.status {
+    display: inline-flex;
+    margin-inline-start: auto;
+    white-space: nowrap;
+}
+
 .source,
 .triagePausedText {
     min-width: 0;

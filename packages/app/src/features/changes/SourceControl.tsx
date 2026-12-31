@@ -1,6 +1,7 @@
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
+import { latestBranchPullRequest } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef } from 'react';
 
@@ -89,7 +90,7 @@ export const SourceControl = observer(function SourceControl({
     }, [gone, history, generation]);
 
     const rows = pullRequestRows(history?.pullRequests ?? [], history?.stale ?? false, pr, prStale);
-    const hasOpenPullRequest = rows.some(row => row.state === 'open' || row.state === 'draft');
+    const openRequest = latestBranchPullRequest(rows.filter(row => row.state === 'open' || row.state === 'draft'));
     const { items: linked, unlink } = useChatPullRequests({ projectId, chatId, refreshKey: generation });
     const displayRows = mergeChatPullRequestRows(rows, linked, url => void unlink(url));
     const followed = new Set(
@@ -140,8 +141,8 @@ export const SourceControl = observer(function SourceControl({
                     controls={controls}
                     archivedBranch={historyBranch}
                     pickerKey={pickerKey}
-                    hasOpenPullRequest={hasOpenPullRequest}
-                    showPullRequestActions={!pr && !hasOpenPullRequest}
+                    openRequest={openRequest}
+                    showPullRequestActions={!pr && !openRequest}
                 />
             ) : (
                 fallback

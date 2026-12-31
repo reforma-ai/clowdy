@@ -34,9 +34,7 @@ export interface PullRequestTriageDetails {
     comments: PullRequestTriageComment[];
 }
 
-export const GITHUB_TRIAGE_QUERY = [
-    'query($owner: String!, $name: String!, $number: Int!) {',
-    'viewer { login }',
+const GITHUB_TRIAGE_REPOSITORY_SELECTION = [
     'repository(owner: $owner, name: $name) {',
     'pullRequest(number: $number) {',
     'number url state isDraft baseRefName headRefName headRefOid mergeable mergeStateStatus reviewDecision',
@@ -45,7 +43,21 @@ export const GITHUB_TRIAGE_QUERY = [
     'reviewThreads(last: 20) { nodes { id isResolved comments(last: 5) {',
     'nodes { id url body path line updatedAt author { login __typename } }',
     '} } }',
-    '} } }',
+    '} }',
+].join(' ');
+
+export const GITHUB_TRIAGE_QUERY = [
+    'query($owner: String!, $name: String!, $number: Int!) {',
+    'viewer { login }',
+    GITHUB_TRIAGE_REPOSITORY_SELECTION,
+    '}',
+].join(' ');
+
+/** Integration-safe PR triage query without `viewer`, which GitHub App installation tokens cannot resolve. */
+export const GITHUB_INTEGRATION_TRIAGE_QUERY = [
+    'query($owner: String!, $name: String!, $number: Int!) {',
+    GITHUB_TRIAGE_REPOSITORY_SELECTION,
+    '}',
 ].join(' ');
 
 /** What tells a pull request without the branch it is from: its address, its repository, its number and the kind of site. */

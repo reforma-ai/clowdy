@@ -57,18 +57,6 @@
     flex: none;
 }
 
-.editor {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-lg);
-}
-
-.editorHeader {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xxs);
-}
-
 .editorRows {
     display: flex;
     flex-direction: column;
@@ -92,29 +80,6 @@
     width: 240px;
     max-width: 100%;
     flex: none;
-}
-
-.editorSwitchControl {
-    display: flex;
-    justify-content: flex-end;
-}
-
-.nameControl {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-}
-
-.nameControl .themeBadge {
-    height: var(--spacing-30);
-    padding: 0 var(--spacing-8);
-    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
-    font-size: 12px;
-}
-
-.nameInput {
-    flex: 1;
-    min-width: 0;
 }
 
 .sliderRow {
@@ -177,24 +142,18 @@
     text-align: right;
 }
 
-.editorDivider {
-    height: 1px;
-    background: var(--color-surface-border);
-}
-
-.editorFooter {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: var(--spacing-sm);
-    flex-wrap: wrap;
-    padding-top: var(--spacing-xs);
-}
-
-.footerGroup {
+.translucencyRow {
     display: flex;
     align-items: center;
     gap: var(--spacing-sm);
+    width: 252px;
+    max-width: 100%;
+    height: var(--spacing-30);
+}
+
+.translucencyValue {
+    min-width: 34px;
+    text-align: right;
 }
 
 .pastePopover {
@@ -218,9 +177,5 @@
 
     .editorControl {
         width: 100%;
-    }
-
-    .editorSwitchControl {
-        justify-content: flex-start;
     }
 }

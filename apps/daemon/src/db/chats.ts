@@ -201,6 +201,11 @@ export function detachChat(db: Database, chatId: string): void {
     db.query('UPDATE chats SET parent_chat_id = NULL WHERE id = ?').run(chatId);
 }
 
+/** Clears the side-chat flag without allowing stale chat saves to restore it. */
+export function clearSideChat(db: Database, chatId: string): void {
+    db.query('UPDATE chats SET side_chat = 0 WHERE id = ?').run(chatId);
+}
+
 /** What the chat's latest turn changed, kept separately from ordinary chat saves. */
 export function getChatLastRun(db: Database, chatId: string): ChatLastRun | undefined {
     const row = db.query('SELECT last_run FROM chats WHERE id = ?').get(chatId) as { last_run: string | null } | null;

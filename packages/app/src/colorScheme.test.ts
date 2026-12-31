@@ -5,16 +5,21 @@ import {
     buildColorSchemeCss,
     type ColorSchemeState,
     colorSchemeSignature,
+    computeAutoTranslucency,
+    DARK_PRESETS,
     defaultSelection,
     formatThemeString,
     generateModeTokens,
+    LIGHT_PRESETS,
     parseThemeString,
+    resolveCodeHighlighterTheme,
+    resolveWindowTranslucency,
     sanitizeCustomThemes,
     sanitizeSelection,
 } from './colorScheme';
 
 function defaultState(): ColorSchemeState {
-    return { selection: defaultSelection(), customThemes: [] };
+    return { selection: defaultSelection(), customThemes: {} };
 }
 
 describe('colorScheme', () => {
@@ -26,7 +31,8 @@ describe('colorScheme', () => {
 
     it('emits only the customized mode block inside @layer tokens and restores Reforma primitives on nested default previews', () => {
         const state = defaultState();
-        state.selection.dark = 'linear';
+        state.customThemes.dark = { base: '#14151a', accent: '#6c79f2', contrast: 45 };
+        state.selection.dark = 'custom';
 
         const css = buildColorSchemeCss(state);
         expect(css).toContain('@layer tokens');
@@ -39,7 +45,8 @@ describe('colorScheme', () => {
 
     it('scopes custom light overrides with :not(.dark) and restores Reforma primitives on nested default dark previews', () => {
         const state = defaultState();
-        state.selection.light = 'nordic';
+        state.customThemes.light = { base: '#f4f6f9', accent: '#4f83f3', contrast: 45 };
+        state.selection.light = 'custom';
 
         const css = buildColorSchemeCss(state);
         expect(css).toContain(":root[data-color-scheme]:not(.dark), [data-color-scheme] [data-theme='light']");
@@ -47,31 +54,6 @@ describe('colorScheme', () => {
         expect(css).toContain("[data-color-scheme] [data-theme='dark']");
         expect(css).toContain('--color-secondary-900: #242526;');
         expect(css).toContain('--color-primary-500: #d97348;');
-    });
-
-    it('emits scoped sidebar tokens and chrome background when separate sidebar colors are configured', () => {
-        const state: ColorSchemeState = {
-            selection: { light: 'custom-reforma', dark: 'default' },
-            customThemes: [
-                {
-                    id: 'custom-reforma',
-                    name: 'Reforma warm',
-                    mode: 'light',
-                    config: {
-                        base: '#f7f7f4',
-                        accent: '#d87347',
-                        contrast: 25,
-                        sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
-                    },
-                },
-            ],
-        };
-
-        const css = buildColorSchemeCss(state);
-        expect(css).toContain('--color-background: #efece7;');
-        expect(css).toContain(':root[data-color-scheme]:not(.dark) [data-sidebar-drawer]');
-        expect(css).toContain(':root[data-color-scheme]:not(.dark) [data-settings-sidebar]');
-        expect(colorSchemeSignature(state)).toBe('l:#F7F7F4,#D87347,25,#EFECE7,#D87347,30|d:default');
     });
 
     it('generates accessible primary text, button foreground, and muted content even for extreme accents', () => {
@@ -113,6 +95,21 @@ describe('colorScheme', () => {
         expect(
             contrastRatio(hexToRgb(blackOnWhite['--color-primary-muted-content']), compositedLight20)
         ).toBeGreaterThanOrEqual(4.5);
+
+        // Vivid saturated backgrounds stay faithful to the picked hex while keeping text and secondary plates readable.
+        const electricBlue = generateModeTokens({ base: '#006dff', accent: '#d97348', contrast: 54 }, 'dark');
+        expect(electricBlue['--color-surface']).toBe('#006dff');
+        expect(electricBlue['--color-text']).toBe('#ffffff');
+        expect(
+            contrastRatio(hexToRgb(electricBlue['--color-text']), hexToRgb(electricBlue['--color-surface']))
+        ).toBeGreaterThanOrEqual(4.5);
+        expect(electricBlue['--color-background']).not.toBe('#006dff');
+
+        // Pure OLED black stays pure black while stepping elevated layers slightly lighter for separation.
+        const oledBlack = generateModeTokens({ base: '#000000', accent: '#d97348', contrast: 50 }, 'dark');
+        expect(oledBlack['--color-surface']).toBe('#000000');
+        expect(oledBlack['--color-background']).not.toBe('#000000');
+        expect(oledBlack['--color-surface-float']).not.toBe('#000000');
     });
 
     it('increases surface and text separation when contrast rises', () => {
@@ -134,7 +131,7 @@ describe('colorScheme', () => {
         expect(highBorderRatio).toBeGreaterThan(lowBorderRatio);
     });
 
-    it('formats and parses 3-part, 6-part sidebar, 2-part, legacy Linear, and JSON theme strings', () => {
+    it('formats and parses 3-part, 2-part, 6-part, legacy Linear, and JSON theme strings', () => {
         const formatted = formatThemeString({ base: '#14151a', accent: '#6c79f2', contrast: 45 });
         expect(formatted).toBe('#14151A,#6C79F2,45');
         expect(parseThemeString(formatted)).toEqual({
@@ -142,20 +139,9 @@ describe('colorScheme', () => {
             inferredMode: 'dark',
         });
 
-        const withSidebar = formatThemeString({
-            base: '#f7f7f4',
-            accent: '#d87347',
-            contrast: 25,
-            sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
-        });
-        expect(withSidebar).toBe('#F7F7F4,#D87347,25,#EFECE7,#D87347,30');
-        expect(parseThemeString(withSidebar)).toEqual({
-            config: {
-                base: '#f7f7f4',
-                accent: '#d87347',
-                contrast: 25,
-                sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
-            },
+        // Trailing sidebar values from older 6-part strings are accepted and ignored cleanly.
+        expect(parseThemeString('#F7F7F4,#D87347,25,#EFECE7,#D87347,30')).toEqual({
+            config: { base: '#f7f7f4', accent: '#d87347', contrast: 25 },
             inferredMode: 'light',
         });
 
@@ -164,14 +150,9 @@ describe('colorScheme', () => {
             inferredMode: 'light',
         });
 
-        // Legacy Linear 6-hex string (linear.style Ash theme) extracts distinct sidebar color at index 2.
+        // Legacy Linear 6-hex string (linear.style Ash theme) extracts base and accent.
         expect(parseThemeString('#FFFFFF,#44494D,#EDEEF3,#44494D,#475BA1,#FFFFFF')).toEqual({
-            config: {
-                base: '#ffffff',
-                accent: '#475ba1',
-                contrast: 45,
-                sidebar: { base: '#edeef3', accent: '#475ba1', contrast: 45 },
-            },
+            config: { base: '#ffffff', accent: '#475ba1', contrast: 45 },
             inferredMode: 'light',
         });
 
@@ -186,51 +167,101 @@ describe('colorScheme', () => {
         expect(parseThemeString('#ffffff,#000000,notanumber')).toBeNull();
     });
 
-    it('sanitizes custom themes and migrates legacy v1 stored selection safely', () => {
-        const customs = sanitizeCustomThemes([
+    it('sanitizes custom themes and migrates legacy array and v1 stored formats safely', () => {
+        const fromLegacyArray = sanitizeCustomThemes([
             {
-                id: 'default',
-                name: 'Ignored',
-                mode: 'light',
-                config: { base: '#ffffff', accent: '#000', contrast: 50 },
-            },
-            {
-                id: 'my-theme',
-                name: '  Reforma Soft  ',
+                id: 'custom-1',
+                name: 'Old',
                 mode: 'light',
                 config: { base: 'invalid', accent: '#123', contrast: 999 },
             },
             {
-                id: 'my-theme',
-                name: 'Duplicate',
-                mode: 'light',
-                config: { base: '#fff', accent: '#000', contrast: 50 },
+                id: 'custom-2',
+                name: 'Dark',
+                mode: 'dark',
+                config: { base: '#121824', accent: '#4f8cf5', contrast: 55 },
             },
         ]);
-        expect(customs).toEqual([
-            {
-                id: 'my-theme',
-                name: 'Reforma Soft',
-                mode: 'light',
-                config: { base: '#f8f7f5', accent: '#112233', contrast: 100 },
-            },
-        ]);
+        expect(fromLegacyArray).toEqual({
+            light: { base: '#f8f7f5', accent: '#112233', contrast: 100 },
+            dark: { base: '#121824', accent: '#4f8cf5', contrast: 55 },
+        });
+
+        const migratedId = sanitizeSelection({ light: 'custom-1', dark: 'default' }, fromLegacyArray);
+        expect(migratedId.selection).toEqual({ light: 'custom', dark: 'default' });
 
         const legacy = sanitizeSelection(
             {
-                light: { preset: 'nordic', custom: { base: '#f8f7f5', accent: '#d97348', contrast: 40 } },
+                light: { preset: 'default', custom: { base: '#f8f7f5', accent: '#d97348', contrast: 40 } },
                 dark: { preset: 'custom', custom: { base: '#14151a', accent: '#6c79f2', contrast: 55 } },
             },
-            customs
+            {}
         );
-        expect(legacy.selection).toEqual({ light: 'nordic', dark: 'custom-migrated-dark' });
-        expect(legacy.migratedCustoms).toEqual([
-            {
-                id: 'custom-migrated-dark',
-                name: 'Custom theme',
-                mode: 'dark',
-                config: { base: '#14151a', accent: '#6c79f2', contrast: 55 },
-            },
-        ]);
+        expect(legacy.selection).toEqual({ light: 'default', dark: 'custom' });
+        expect(legacy.migratedCustoms).toEqual({
+            dark: { base: '#14151a', accent: '#6c79f2', contrast: 55 },
+        });
+    });
+
+    it('provides curated light and dark VS Code presets with accessible UI contrast and matching code themes', () => {
+        for (const preset of LIGHT_PRESETS) {
+            const tokens = generateModeTokens(preset.config, 'light');
+            expect(
+                contrastRatio(hexToRgb(tokens['--color-text']), hexToRgb(tokens['--color-surface'])),
+                `light text contrast for ${preset.id}`
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(
+                contrastRatio(hexToRgb(tokens['--color-primary-text']), hexToRgb(tokens['--color-surface'])),
+                `light primary text contrast for ${preset.id}`
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(preset.shikiTheme).toBeDefined();
+        }
+
+        for (const preset of DARK_PRESETS) {
+            const tokens = generateModeTokens(preset.config, 'dark');
+            expect(
+                contrastRatio(hexToRgb(tokens['--color-text']), hexToRgb(tokens['--color-surface'])),
+                `dark text contrast for ${preset.id}`
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(
+                contrastRatio(hexToRgb(tokens['--color-primary-text']), hexToRgb(tokens['--color-surface'])),
+                `dark primary text contrast for ${preset.id}`
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(preset.shikiTheme).toBeDefined();
+        }
+
+        const state = defaultState();
+        state.selection.dark = 'monokai';
+        state.selection.light = 'tokyo-night';
+        expect(resolveCodeHighlighterTheme(state, 'dark')).toBe('monokai');
+        expect(resolveCodeHighlighterTheme(state, 'light')).toEqual(
+            expect.objectContaining({ name: 'tokyo-night-light', type: 'light' })
+        );
+
+        const css = buildColorSchemeCss(state);
+        expect(css).toContain('--color-code-keyword: #f92672;');
+        expect(css).toContain('--color-code-keyword: #5a4a78;');
+
+        state.selection.dark = 'cobalt2';
+        expect(resolveCodeHighlighterTheme(state, 'dark')).toEqual(
+            expect.objectContaining({ name: 'cobalt2', type: 'dark' })
+        );
+
+        expect(DARK_PRESETS.find(preset => preset.id === 'synthwave-84')).toBeUndefined();
+        expect(
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'everforest' } }, 'dark', {})
+        ).toBe(50);
+        expect(
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'catppuccin' } }, 'dark', {})
+        ).toBe(18);
+        expect(
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'cobalt2' } }, 'dark', {})
+        ).toBe(14);
+        expect(
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'solarized' } }, 'dark', {})
+        ).toBe(14);
+        expect(computeAutoTranslucency('#242526', 'dark')).toBe(50);
+        expect(computeAutoTranslucency('#002b36', 'dark')).toBeLessThanOrEqual(20);
+        expect(computeAutoTranslucency('#000000', 'dark')).toBeLessThanOrEqual(20);
     });
 });

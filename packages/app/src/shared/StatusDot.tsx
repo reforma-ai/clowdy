@@ -11,7 +11,7 @@ import type { StatusTone } from './runStatus';
 export interface StatusDotProps {
     /** A run's status, or a tone for anything else. */
     status?: RunStatus;
-    tone?: StatusTone;
+    tone?: StatusTone | 'primary';
     /** `sm` is a 6px dot (before text); `xs` is a 4px badge dot matching the side rail. */
     size?: 'xs' | 'sm';
     className?: string;

@@ -1,3 +1,5 @@
+import { SHIKI_THEME_DARK, SHIKI_THEME_LIGHT } from '@clowdy/constants';
+
 import {
     clamp,
     compositeOver,
@@ -15,15 +17,6 @@ import {
 
 export type ThemeMode = 'light' | 'dark';
 
-export interface SidebarColorConfig {
-    /** Sidebar / chrome base hex color (#rrggbb). */
-    base: string;
-    /** Sidebar / chrome accent hex color (#rrggbb). */
-    accent: string;
-    /** Sidebar / chrome relative contrast level (0..100). */
-    contrast: number;
-}
-
 export interface ColorSchemeConfig {
     /** Base chrome/surface hex color (#rrggbb). */
     base: string;
@@ -31,24 +24,56 @@ export interface ColorSchemeConfig {
     accent: string;
     /** Relative contrast level (0..100, default 40). */
     contrast: number;
-    /** Optional independent colors for the sidebar and outer window chrome. */
-    sidebar?: SidebarColorConfig;
 }
+
+export interface CodeSyntaxPalette {
+    keyword: string;
+    string: string;
+    number: string;
+    comment: string;
+    function: string;
+    type: string;
+    tag: string;
+}
+
+/** Inline TextMate theme accepted directly by Shiki for VS Code themes not bundled in `shiki`. */
+export interface ShikiCustomTheme {
+    name: string;
+    type: ThemeMode;
+    colors: Record<string, string>;
+    tokenColors: Array<{
+        scope: string | string[];
+        settings: { foreground?: string; fontStyle?: string };
+    }>;
+}
+
+export type CodeHighlighterTheme = string | ShikiCustomTheme;
 
 export interface ColorSchemePreset {
     id: string;
+    label: string;
     config: ColorSchemeConfig;
+    /** Default desktop window blur translucency (0 = solid theme color, 100 = full native blur). */
+    translucency?: number;
+    /** Bundled Shiki theme name or inline TextMate theme for chat code blocks. */
+    shikiTheme?: CodeHighlighterTheme;
+    /** Syntax token colors (`--color-code-*`) for CodeMirror editors and diff views. */
+    codeTokens?: CodeSyntaxPalette;
 }
 
-/** A user-defined custom theme synced across the user's account. */
-export interface CustomTheme {
-    id: string;
-    name: string;
-    mode: ThemeMode;
-    config: ColorSchemeConfig;
+/** Device-local manual translucency overrides per mode (`0..100`); `undefined` follows the active theme's auto value. */
+export interface WindowTranslucencyOverrides {
+    light?: number;
+    dark?: number;
 }
 
-/** Per-device active theme ID for each mode (a built-in preset ID or a CustomTheme ID). */
+/** Account-synced custom theme per mode (at most one custom light and one custom dark theme). */
+export interface SavedCustomThemes {
+    light?: ColorSchemeConfig;
+    dark?: ColorSchemeConfig;
+}
+
+/** Per-device active theme ID for each mode (a built-in preset ID or `'custom'`). */
 export interface ActiveColorSchemeSelection {
     light: string;
     dark: string;
@@ -57,29 +82,393 @@ export interface ActiveColorSchemeSelection {
 /** Combined runtime view of per-device active selection and account-synced custom themes. */
 export interface ColorSchemeState {
     selection: ActiveColorSchemeSelection;
-    customThemes: CustomTheme[];
+    customThemes: SavedCustomThemes;
 }
 
 export const DEFAULT_CONTRAST = 40;
+export const DEFAULT_LIGHT_TRANSLUCENCY = 40;
+export const DEFAULT_DARK_TRANSLUCENCY = 50;
 export const DEFAULT_PRESET_ID = 'default';
-export const MAX_CUSTOM_THEMES = 24;
+export const CUSTOM_THEME_ID = 'custom';
+
+const TOKYO_NIGHT_LIGHT_SHIKI_THEME: ShikiCustomTheme = {
+    name: 'tokyo-night-light',
+    type: 'light',
+    colors: {
+        'editor.background': '#d5d6db',
+        'editor.foreground': '#343b58',
+    },
+    tokenColors: [
+        {
+            scope: ['comment', 'punctuation.definition.comment'],
+            settings: { foreground: '#6c6e75', fontStyle: 'italic' },
+        },
+        {
+            scope: ['keyword', 'storage.type', 'storage.modifier', 'keyword.control', 'keyword.operator.expression'],
+            settings: { foreground: '#5a4a78' },
+        },
+        { scope: ['keyword.operator', 'punctuation'], settings: { foreground: '#40434f' } },
+        { scope: ['string', 'string.quoted', 'punctuation.definition.string'], settings: { foreground: '#485e30' } },
+        {
+            scope: ['constant.numeric', 'constant.language', 'constant.character', 'support.constant'],
+            settings: { foreground: '#965027' },
+        },
+        {
+            scope: ['entity.name.function', 'support.function', 'meta.function-call'],
+            settings: { foreground: '#34548a' },
+        },
+        {
+            scope: [
+                'entity.name.type',
+                'entity.name.class',
+                'support.type',
+                'support.class',
+                'entity.other.inherited-class',
+            ],
+            settings: { foreground: '#166775' },
+        },
+        { scope: ['entity.name.tag', 'meta.tag', 'variable.language'], settings: { foreground: '#8c4351' } },
+        {
+            scope: ['entity.other.attribute-name', 'variable.other.property', 'support.type.property-name'],
+            settings: { foreground: '#33635c' },
+        },
+        { scope: ['variable', 'variable.parameter'], settings: { foreground: '#343b58' } },
+    ],
+};
+
+const COBALT2_SHIKI_THEME: ShikiCustomTheme = {
+    name: 'cobalt2',
+    type: 'dark',
+    colors: {
+        'editor.background': '#193549',
+        'editor.foreground': '#ffffff',
+    },
+    tokenColors: [
+        {
+            scope: ['comment', 'punctuation.definition.comment'],
+            settings: { foreground: '#0088ff', fontStyle: 'italic' },
+        },
+        {
+            scope: ['keyword', 'storage.type', 'storage.modifier', 'keyword.control', 'keyword.operator'],
+            settings: { foreground: '#ff9d00' },
+        },
+        { scope: ['string', 'string.quoted', 'punctuation.definition.string'], settings: { foreground: '#a5ff90' } },
+        {
+            scope: ['constant.numeric', 'constant.language', 'constant.character', 'support.constant'],
+            settings: { foreground: '#ff628c' },
+        },
+        {
+            scope: ['entity.name.function', 'support.function', 'meta.function-call', 'entity.other.attribute-name'],
+            settings: { foreground: '#ffc600' },
+        },
+        {
+            scope: [
+                'entity.name.type',
+                'entity.name.class',
+                'support.type',
+                'support.class',
+                'entity.other.inherited-class',
+            ],
+            settings: { foreground: '#80ffbb' },
+        },
+        {
+            scope: ['entity.name.tag', 'variable.other.property', 'support.type.property-name'],
+            settings: { foreground: '#9effff' },
+        },
+        { scope: ['variable', 'variable.parameter'], settings: { foreground: '#e1efff' } },
+    ],
+};
 
 export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
-    { id: 'default', config: { base: '#f8f7f5', accent: '#d97348', contrast: 40 } },
-    { id: 'high-contrast', config: { base: '#ffffff', accent: '#c95428', contrast: 85 } },
-    { id: 'pure', config: { base: '#ffffff', accent: '#5e6ad2', contrast: 45 } },
-    { id: 'nordic', config: { base: '#f4f6f9', accent: '#4f83f3', contrast: 45 } },
-    { id: 'botanical', config: { base: '#f4f7f4', accent: '#3f8a5c', contrast: 42 } },
-    { id: 'blossom', config: { base: '#faf5f6', accent: '#d44d7a', contrast: 42 } },
+    {
+        id: 'default',
+        label: 'Reforma',
+        config: { base: '#f8f7f5', accent: '#d97348', contrast: 40 },
+        translucency: DEFAULT_LIGHT_TRANSLUCENCY,
+        shikiTheme: SHIKI_THEME_LIGHT,
+    },
+    {
+        id: 'github',
+        label: 'GitHub',
+        config: { base: '#ffffff', accent: '#0969da', contrast: 42 },
+        translucency: 35,
+        shikiTheme: 'github-light',
+        codeTokens: {
+            keyword: '#cf222e',
+            string: '#0a3069',
+            number: '#0550ae',
+            comment: '#57606a',
+            function: '#8250df',
+            type: '#953800',
+            tag: '#116329',
+        },
+    },
+    {
+        id: 'ayu',
+        label: 'Ayu',
+        config: { base: '#fcfcfc', accent: '#fa8d3e', contrast: 42 },
+        translucency: 35,
+        shikiTheme: 'ayu-light',
+        codeTokens: {
+            keyword: '#fa8532',
+            string: '#6c9300',
+            number: '#a37acc',
+            comment: '#787b80',
+            function: '#c78500',
+            type: '#2889ab',
+            tag: '#2889ab',
+        },
+    },
+    {
+        id: 'catppuccin',
+        label: 'Catppuccin',
+        config: { base: '#eff1f5', accent: '#8839ef', contrast: 42 },
+        translucency: 24,
+        shikiTheme: 'catppuccin-latte',
+        codeTokens: {
+            keyword: '#8839ef',
+            string: '#40a02b',
+            number: '#fe640b',
+            comment: '#6c6f85',
+            function: '#1e66f5',
+            type: '#df8e1d',
+            tag: '#d20f39',
+        },
+    },
+    {
+        id: 'tokyo-night',
+        label: 'Tokyo Night',
+        config: { base: '#d5d6db', accent: '#34548a', contrast: 42 },
+        translucency: 18,
+        shikiTheme: TOKYO_NIGHT_LIGHT_SHIKI_THEME,
+        codeTokens: {
+            keyword: '#5a4a78',
+            string: '#485e30',
+            number: '#965027',
+            comment: '#6c6e75',
+            function: '#34548a',
+            type: '#166775',
+            tag: '#8c4351',
+        },
+    },
+    {
+        id: 'solarized',
+        label: 'Solarized',
+        config: { base: '#fdf6e3', accent: '#268bd2', contrast: 44 },
+        translucency: 18,
+        shikiTheme: 'solarized-light',
+        codeTokens: {
+            keyword: '#859900',
+            string: '#2aa198',
+            number: '#d33682',
+            comment: '#78888a',
+            function: '#268bd2',
+            type: '#cb4b16',
+            tag: '#dc322f',
+        },
+    },
+    {
+        id: 'rose-pine',
+        label: 'Rosé Pine',
+        config: { base: '#faf4ed', accent: '#b4637a', contrast: 42 },
+        translucency: 24,
+        shikiTheme: 'rose-pine-dawn',
+        codeTokens: {
+            keyword: '#286983',
+            string: '#c97d1c',
+            number: '#b4637a',
+            comment: '#797593',
+            function: '#907aa9',
+            type: '#56949f',
+            tag: '#b4637a',
+        },
+    },
+    {
+        id: 'vitesse',
+        label: 'Vitesse',
+        config: { base: '#f4f7f5', accent: '#1c6b48', contrast: 42 },
+        translucency: 26,
+        shikiTheme: 'vitesse-light',
+        codeTokens: {
+            keyword: '#1e754f',
+            string: '#b56959',
+            number: '#2f798a',
+            comment: '#7c8b7c',
+            function: '#59873a',
+            type: '#2e8f82',
+            tag: '#1e754f',
+        },
+    },
 ];
 
 export const DARK_PRESETS: readonly ColorSchemePreset[] = [
-    { id: 'default', config: { base: '#242526', accent: '#d97348', contrast: 40 } },
-    { id: 'high-contrast', config: { base: '#111214', accent: '#f08b65', contrast: 85 } },
-    { id: 'linear', config: { base: '#14151a', accent: '#6c79f2', contrast: 45 } },
-    { id: 'midnight', config: { base: '#121824', accent: '#4f8cf5', contrast: 48 } },
-    { id: 'evergreen', config: { base: '#141d18', accent: '#52b074', contrast: 45 } },
-    { id: 'velvet', config: { base: '#1c1622', accent: '#a975f7', contrast: 46 } },
+    {
+        id: 'default',
+        label: 'Reforma',
+        config: { base: '#242526', accent: '#d97348', contrast: 40 },
+        translucency: DEFAULT_DARK_TRANSLUCENCY,
+        shikiTheme: SHIKI_THEME_DARK,
+    },
+    {
+        id: 'github',
+        label: 'GitHub',
+        config: { base: '#0d1117', accent: '#2f81f7', contrast: 45 },
+        translucency: 22,
+        shikiTheme: 'github-dark-default',
+        codeTokens: {
+            keyword: '#ff7b72',
+            string: '#a5d6ff',
+            number: '#79c0ff',
+            comment: '#8b949e',
+            function: '#d2a8ff',
+            type: '#ffa657',
+            tag: '#7ee787',
+        },
+    },
+    {
+        id: 'atom-one',
+        label: 'Atom One',
+        config: { base: '#282c34', accent: '#528bff', contrast: 42 },
+        translucency: 22,
+        shikiTheme: 'one-dark-pro',
+        codeTokens: {
+            keyword: '#c678dd',
+            string: '#98c379',
+            number: '#d19a66',
+            comment: '#7f848e',
+            function: '#61afef',
+            type: '#e5c07b',
+            tag: '#e06c75',
+        },
+    },
+    {
+        id: 'ayu',
+        label: 'Ayu',
+        config: { base: '#0b0e14', accent: '#e6b450', contrast: 45 },
+        translucency: 18,
+        shikiTheme: 'ayu-dark',
+        codeTokens: {
+            keyword: '#ff8f40',
+            string: '#aad94c',
+            number: '#d2a6ff',
+            comment: '#6c7989',
+            function: '#ffb454',
+            type: '#39bae6',
+            tag: '#59c2ff',
+        },
+    },
+    {
+        id: 'catppuccin',
+        label: 'Catppuccin',
+        config: { base: '#1e1e2e', accent: '#cba6f7', contrast: 42 },
+        translucency: 18,
+        shikiTheme: 'catppuccin-mocha',
+        codeTokens: {
+            keyword: '#cba6f7',
+            string: '#a6e3a1',
+            number: '#fab387',
+            comment: '#9399b2',
+            function: '#89b4fa',
+            type: '#f9e2af',
+            tag: '#f38ba8',
+        },
+    },
+    {
+        id: 'nord',
+        label: 'Nord',
+        config: { base: '#2e3440', accent: '#88c0d0', contrast: 42 },
+        translucency: 20,
+        shikiTheme: 'nord',
+        codeTokens: {
+            keyword: '#81a1c1',
+            string: '#a3be8c',
+            number: '#b48ead',
+            comment: '#7b88a1',
+            function: '#88c0d0',
+            type: '#8fbcbb',
+            tag: '#bf616a',
+        },
+    },
+    {
+        id: 'cobalt2',
+        label: 'Cobalt2',
+        config: { base: '#193549', accent: '#ffc600', contrast: 45 },
+        translucency: 14,
+        shikiTheme: COBALT2_SHIKI_THEME,
+        codeTokens: {
+            keyword: '#ff9d00',
+            string: '#a5ff90',
+            number: '#ff628c',
+            comment: '#4aa3ff',
+            function: '#ffc600',
+            type: '#80ffbb',
+            tag: '#9effff',
+        },
+    },
+    {
+        id: 'monokai',
+        label: 'Monokai',
+        config: { base: '#272822', accent: '#f92672', contrast: 44 },
+        translucency: 28,
+        shikiTheme: 'monokai',
+        codeTokens: {
+            keyword: '#f92672',
+            string: '#e6db74',
+            number: '#ae81ff',
+            comment: '#88846f',
+            function: '#a6e22e',
+            type: '#66d9ef',
+            tag: '#f92672',
+        },
+    },
+    {
+        id: 'everforest',
+        label: 'Everforest',
+        config: { base: '#2d353b', accent: '#a7c080', contrast: 42 },
+        translucency: 50,
+        shikiTheme: 'everforest-dark',
+        codeTokens: {
+            keyword: '#e67e80',
+            string: '#dbbc7f',
+            number: '#d699b6',
+            comment: '#859289',
+            function: '#a7c080',
+            type: '#7fbbb3',
+            tag: '#e69875',
+        },
+    },
+    {
+        id: 'dracula',
+        label: 'Dracula',
+        config: { base: '#282a36', accent: '#bd93f9', contrast: 45 },
+        translucency: 18,
+        shikiTheme: 'dracula',
+        codeTokens: {
+            keyword: '#ff79c6',
+            string: '#f1fa8c',
+            number: '#bd93f9',
+            comment: '#7e8ec0',
+            function: '#50fa7b',
+            type: '#8be9fd',
+            tag: '#ff79c6',
+        },
+    },
+    {
+        id: 'solarized',
+        label: 'Solarized',
+        config: { base: '#002b36', accent: '#2aa198', contrast: 44 },
+        translucency: 14,
+        shikiTheme: 'solarized-dark',
+        codeTokens: {
+            keyword: '#859900',
+            string: '#2aa198',
+            number: '#d33682',
+            comment: '#738d94',
+            function: '#268bd2',
+            type: '#cb4b16',
+            tag: '#dc322f',
+        },
+    },
 ];
 
 export function presetsForMode(mode: ThemeMode): readonly ColorSchemePreset[] {
@@ -94,41 +483,15 @@ export function defaultModeConfig(mode: ThemeMode): ColorSchemeConfig {
     return { ...presetsForMode(mode)[0].config };
 }
 
-export function defaultSidebarConfig(config: ColorSchemeConfig, mode: ThemeMode): SidebarColorConfig {
-    const baseLch = rgbToOklch(hexToRgb(config.base));
-    const shiftedBase =
-        mode === 'light'
-            ? oklchToHex({ l: clamp(baseLch.l - 0.032, 0.78, 0.96), c: Math.min(baseLch.c, 0.06), h: baseLch.h })
-            : oklchToHex({ l: clamp(baseLch.l - 0.035, 0.08, 0.28), c: Math.min(baseLch.c, 0.06), h: baseLch.h });
-
-    return {
-        base: shiftedBase,
-        accent: config.accent,
-        contrast: config.contrast,
-    };
-}
-
 export function defaultSelection(): ActiveColorSchemeSelection {
     return { light: DEFAULT_PRESET_ID, dark: DEFAULT_PRESET_ID };
 }
 
-export function isSameSidebarConfig(a?: SidebarColorConfig, b?: SidebarColorConfig): boolean {
-    if (!a && !b) return true;
-    if (!a || !b) return false;
-
+export function isSameColorConfig(a: ColorSchemeConfig, b: ColorSchemeConfig): boolean {
     return a.base === b.base && a.accent === b.accent && a.contrast === b.contrast;
 }
 
-export function isSameColorConfig(a: ColorSchemeConfig, b: ColorSchemeConfig): boolean {
-    return (
-        a.base === b.base &&
-        a.accent === b.accent &&
-        a.contrast === b.contrast &&
-        isSameSidebarConfig(a.sidebar, b.sidebar)
-    );
-}
-
-function sanitizeSidebarConfig(raw: unknown, fallback: SidebarColorConfig): SidebarColorConfig {
+export function sanitizeConfig(raw: unknown, fallback: ColorSchemeConfig): ColorSchemeConfig {
     if (!raw || typeof raw !== 'object') return { ...fallback };
     const candidate = raw as Record<string, unknown>;
     const base = typeof candidate.base === 'string' ? (normalizeHex(candidate.base) ?? fallback.base) : fallback.base;
@@ -142,43 +505,32 @@ function sanitizeSidebarConfig(raw: unknown, fallback: SidebarColorConfig): Side
     return { base, accent, contrast };
 }
 
-export function sanitizeConfig(raw: unknown, fallback: ColorSchemeConfig): ColorSchemeConfig {
-    if (!raw || typeof raw !== 'object') return { ...fallback };
-    const candidate = raw as Record<string, unknown>;
-    const base = typeof candidate.base === 'string' ? (normalizeHex(candidate.base) ?? fallback.base) : fallback.base;
-    const accent =
-        typeof candidate.accent === 'string' ? (normalizeHex(candidate.accent) ?? fallback.accent) : fallback.accent;
-    const contrast =
-        typeof candidate.contrast === 'number' && Number.isFinite(candidate.contrast)
-            ? Math.round(clamp(candidate.contrast, 0, 100))
-            : fallback.contrast;
-    const sidebar =
-        candidate.sidebar && typeof candidate.sidebar === 'object'
-            ? sanitizeSidebarConfig(candidate.sidebar, { base, accent, contrast })
-            : undefined;
-
-    return sidebar ? { base, accent, contrast, sidebar } : { base, accent, contrast };
+export function hasSavedCustomThemes(customThemes: SavedCustomThemes): boolean {
+    return Boolean(customThemes.light || customThemes.dark);
 }
 
-export function sanitizeCustomThemes(raw: unknown): CustomTheme[] {
-    if (!Array.isArray(raw)) return [];
+export function sanitizeCustomThemes(raw: unknown): SavedCustomThemes {
+    const result: SavedCustomThemes = {};
 
-    const seen = new Set<string>();
-    const result: CustomTheme[] = [];
+    // Migrate legacy array format (`CustomTheme[]`) by keeping the most recent theme per mode.
+    if (Array.isArray(raw)) {
+        for (const item of raw) {
+            if (!item || typeof item !== 'object') continue;
+            const entry = item as Record<string, unknown>;
+            const mode: ThemeMode = entry.mode === 'dark' ? 'dark' : 'light';
+            result[mode] = sanitizeConfig(entry.config, defaultModeConfig(mode));
+        }
 
-    for (const item of raw) {
-        if (result.length >= MAX_CUSTOM_THEMES) break;
-        if (!item || typeof item !== 'object') continue;
-        const entry = item as Record<string, unknown>;
-        const id = typeof entry.id === 'string' ? entry.id.trim() : '';
-        if (!id || id === DEFAULT_PRESET_ID || seen.has(id)) continue;
-        const mode: ThemeMode = entry.mode === 'dark' ? 'dark' : entry.mode === 'light' ? 'light' : 'light';
-        if (findPreset(mode, id)) continue;
-        const name =
-            typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim().slice(0, 48) : 'Custom theme';
-        const config = sanitizeConfig(entry.config, defaultModeConfig(mode));
-        seen.add(id);
-        result.push({ id, name, mode, config });
+        return result;
+    }
+
+    if (!raw || typeof raw !== 'object') return result;
+    const candidate = raw as Record<string, unknown>;
+    if (candidate.light && typeof candidate.light === 'object') {
+        result.light = sanitizeConfig(candidate.light, defaultModeConfig('light'));
+    }
+    if (candidate.dark && typeof candidate.dark === 'object') {
+        result.dark = sanitizeConfig(candidate.dark, defaultModeConfig('dark'));
     }
 
     return result;
@@ -186,17 +538,19 @@ export function sanitizeCustomThemes(raw: unknown): CustomTheme[] {
 
 export function sanitizeSelection(
     raw: unknown,
-    customThemes: readonly CustomTheme[]
-): { selection: ActiveColorSchemeSelection; migratedCustoms: CustomTheme[] } {
+    customThemes: SavedCustomThemes
+): { selection: ActiveColorSchemeSelection; migratedCustoms: SavedCustomThemes } {
     const defaults = defaultSelection();
-    if (!raw || typeof raw !== 'object') return { selection: defaults, migratedCustoms: [] };
+    if (!raw || typeof raw !== 'object') return { selection: defaults, migratedCustoms: {} };
     const candidate = raw as Record<string, unknown>;
-    const migratedCustoms: CustomTheme[] = [];
+    const migratedCustoms: SavedCustomThemes = {};
 
     const parseSlot = (mode: ThemeMode, value: unknown): string => {
         if (typeof value === 'string') {
             if (findPreset(mode, value)) return value;
-            if (customThemes.some(theme => theme.id === value && theme.mode === mode)) return value;
+            if ((value === CUSTOM_THEME_ID || value.startsWith('custom-')) && customThemes[mode]) {
+                return CUSTOM_THEME_ID;
+            }
 
             return DEFAULT_PRESET_ID;
         }
@@ -204,17 +558,15 @@ export function sanitizeSelection(
         if (value && typeof value === 'object') {
             const legacy = value as Record<string, unknown>;
             const preset = typeof legacy.preset === 'string' ? legacy.preset : DEFAULT_PRESET_ID;
-            if (preset !== 'custom' && findPreset(mode, preset)) {
+            if (preset !== CUSTOM_THEME_ID && findPreset(mode, preset)) {
                 return preset;
             }
-            if (preset === 'custom') {
-                const config = sanitizeConfig(legacy.custom, defaultModeConfig(mode));
-                const id = `custom-migrated-${mode}`;
-                if (!customThemes.some(theme => theme.id === id)) {
-                    migratedCustoms.push({ id, name: 'Custom theme', mode, config });
+            if (preset === CUSTOM_THEME_ID) {
+                if (!customThemes[mode]) {
+                    migratedCustoms[mode] = sanitizeConfig(legacy.custom, defaultModeConfig(mode));
                 }
 
-                return id;
+                return CUSTOM_THEME_ID;
             }
         }
 
@@ -230,34 +582,109 @@ export function sanitizeSelection(
     };
 }
 
-export function findCustomTheme(
-    customThemes: readonly CustomTheme[],
-    id: string,
-    mode?: ThemeMode
-): CustomTheme | undefined {
-    return customThemes.find(theme => theme.id === id && (mode === undefined || theme.mode === mode));
-}
-
-export function customThemesForMode(customThemes: readonly CustomTheme[], mode: ThemeMode): CustomTheme[] {
-    return customThemes.filter(theme => theme.mode === mode);
-}
-
-/** Returns the active theme ID for a mode, falling back to `default` if a synced custom theme was deleted. */
+/** Returns the active theme ID for a mode, falling back to `default` if custom was selected without saved colors. */
 export function resolveActiveId(state: ColorSchemeState, mode: ThemeMode): string {
     const chosen = state.selection[mode];
     if (findPreset(mode, chosen)) return chosen;
-    if (findCustomTheme(state.customThemes, chosen, mode)) return chosen;
+    if (chosen === CUSTOM_THEME_ID && state.customThemes[mode]) return CUSTOM_THEME_ID;
 
     return DEFAULT_PRESET_ID;
 }
 
-/** Returns the active Base/Accent/Contrast/Sidebar values for a mode. */
+/** Returns the active Base/Accent/Contrast values for a mode. */
 export function resolveModeConfig(state: ColorSchemeState, mode: ThemeMode): ColorSchemeConfig {
     const activeId = resolveActiveId(state, mode);
-    const custom = findCustomTheme(state.customThemes, activeId, mode);
-    if (custom) return custom.config;
+    if (activeId === CUSTOM_THEME_ID && state.customThemes[mode]) {
+        return state.customThemes[mode];
+    }
 
     return findPreset(mode, activeId)?.config ?? defaultModeConfig(mode);
+}
+
+/** Computes an automatic desktop window blur translucency (`0..100`) so saturated or deep custom surfaces keep their hue over system vibrancy. */
+export function computeAutoTranslucency(baseHex: string, mode: ThemeMode): number {
+    const { l, c } = rgbToOklch(hexToRgb(baseHex));
+
+    if (mode === 'dark') {
+        const chromaDrop = clamp((c - 0.015) / 0.035, 0, 1) * 34;
+        const depthDrop = clamp((0.23 - l) / 0.14, 0, 1) * 32;
+
+        return Math.round(
+            clamp(DEFAULT_DARK_TRANSLUCENCY - Math.max(chromaDrop, depthDrop), 14, DEFAULT_DARK_TRANSLUCENCY)
+        );
+    }
+
+    const chromaDrop = clamp((c - 0.005) / 0.025, 0, 1) * 22;
+    const toneDrop = clamp((0.95 - l) / 0.1, 0, 1) * 22;
+
+    return Math.round(
+        clamp(DEFAULT_LIGHT_TRANSLUCENCY - Math.max(chromaDrop, toneDrop), 16, DEFAULT_LIGHT_TRANSLUCENCY)
+    );
+}
+
+export function sanitizeWindowTranslucency(raw: unknown): WindowTranslucencyOverrides {
+    if (!raw || typeof raw !== 'object') return {};
+    const candidate = raw as Record<string, unknown>;
+    const result: WindowTranslucencyOverrides = {};
+    if (typeof candidate.light === 'number' && Number.isFinite(candidate.light)) {
+        result.light = Math.round(clamp(candidate.light, 0, 100));
+    }
+    if (typeof candidate.dark === 'number' && Number.isFinite(candidate.dark)) {
+        result.dark = Math.round(clamp(candidate.dark, 0, 100));
+    }
+
+    return result;
+}
+
+/** Returns the active theme's auto-tuned translucency (`0..100`), ignoring any manual override. */
+export function resolveDefaultTranslucency(
+    state: ColorSchemeState,
+    mode: ThemeMode,
+    preview?: ColorSchemePreviewOverride | null
+): number {
+    if (preview && preview.mode === mode) {
+        return computeAutoTranslucency(preview.config.base, mode);
+    }
+    const activeId = resolveActiveId(state, mode);
+    const preset = findPreset(mode, activeId);
+    if (preset?.translucency !== undefined) return preset.translucency;
+
+    return computeAutoTranslucency(resolveModeConfig(state, mode).base, mode);
+}
+
+/** Returns the effective window translucency (`0..100`), applying any device-local override over the theme's auto value. */
+export function resolveWindowTranslucency(
+    state: ColorSchemeState,
+    mode: ThemeMode,
+    overrides: WindowTranslucencyOverrides,
+    preview?: ColorSchemePreviewOverride | null
+): number {
+    const manual = overrides[mode];
+    if (manual !== undefined) return Math.round(clamp(manual, 0, 100));
+
+    return resolveDefaultTranslucency(state, mode, preview);
+}
+
+/** Returns the Shiki syntax theme matching the active preset, or a polarity-safe default for Custom schemes. */
+export function resolveCodeHighlighterTheme(state: ColorSchemeState, mode: ThemeMode): CodeHighlighterTheme {
+    const activeId = resolveActiveId(state, mode);
+    const preset = findPreset(mode, activeId);
+    if (preset?.shikiTheme) return preset.shikiTheme;
+
+    const config = resolveModeConfig(state, mode);
+
+    return inferModeFromBase(config.base) === 'dark' ? SHIKI_THEME_DARK : SHIKI_THEME_LIGHT;
+}
+
+function applyCodeSyntaxTokens(tokens: Record<string, string>, palette?: CodeSyntaxPalette): void {
+    if (!palette) return;
+    tokens['--color-code-keyword'] = palette.keyword;
+    tokens['--color-code-string'] = palette.string;
+    tokens['--color-code-number'] = palette.number;
+    tokens['--color-code-comment'] = palette.comment;
+    tokens['--color-code-function'] = palette.function;
+    tokens['--color-code-type'] = palette.type;
+    tokens['--color-code-tag'] = palette.tag;
 }
 
 /** Formats a mode's scheme into a compact Linear-style shareable string. */
@@ -265,14 +692,6 @@ export function formatThemeString(config: ColorSchemeConfig): string {
     const base = (normalizeHex(config.base) ?? '#f8f7f5').toUpperCase();
     const accent = (normalizeHex(config.accent) ?? '#d97348').toUpperCase();
     const contrast = Math.round(clamp(config.contrast, 0, 100));
-
-    if (config.sidebar) {
-        const sBase = (normalizeHex(config.sidebar.base) ?? base).toUpperCase();
-        const sAccent = (normalizeHex(config.sidebar.accent) ?? accent).toUpperCase();
-        const sContrast = Math.round(clamp(config.sidebar.contrast, 0, 100));
-
-        return `${base},${accent},${contrast},${sBase},${sAccent},${sContrast}`;
-    }
 
     return `${base},${accent},${contrast}`;
 }
@@ -285,10 +704,9 @@ export interface ParsedThemeString {
 
 /**
  * Parses a pasted theme string:
- * - Clowdy / Linear 3-part: `#F8F7F5,#D97348,40` (or 2-part `#F8F7F5,#D97348`)
- * - Clowdy 6-part with sidebar: `#F7F7F4,#D87347,25,#EFECE7,#D87347,30`
+ * - Clowdy / Linear 3-part: `#F8F7F5,#D97348,40` (or 2-part `#F8F7F5,#D97348`, or 6-part strings where trailing sidebar values are ignored)
  * - Legacy Linear 6-hex string (e.g. from linear.style): `#bg,#text,#sidebar,#sidebarText,#accent,#accentText`
- * - JSON object: `{ "base": "#...", "accent": "#...", "contrast": 40, "sidebar"?: {...} }`
+ * - JSON object: `{ "base": "#...", "accent": "#...", "contrast": 40 }`
  */
 export function parseThemeString(raw: string): ParsedThemeString | null {
     const text = raw.trim();
@@ -304,15 +722,11 @@ export function parseThemeString(raw: string): ParsedThemeString | null {
                 typeof parsed.contrast === 'number' && Number.isFinite(parsed.contrast)
                     ? Math.round(clamp(parsed.contrast, 0, 100))
                     : DEFAULT_CONTRAST;
-            const sidebar =
-                parsed.sidebar && typeof parsed.sidebar === 'object'
-                    ? sanitizeSidebarConfig(parsed.sidebar, { base, accent, contrast })
-                    : undefined;
             const name =
                 typeof parsed.name === 'string' && parsed.name.trim() ? parsed.name.trim().slice(0, 48) : undefined;
 
             return {
-                config: sidebar ? { base, accent, contrast, sidebar } : { base, accent, contrast },
+                config: { base, accent, contrast },
                 inferredMode: inferModeFromBase(base),
                 ...(name && { name }),
             };
@@ -332,12 +746,10 @@ export function parseThemeString(raw: string): ParsedThemeString | null {
     // Legacy Linear 6-hex format: `#bg,#text,#sidebar,#sidebarText,#accent,#accentText`.
     if (parts.length >= 5 && hexes[0] && hexes[1] && hexes[2] && hexes[3] && hexes[4]) {
         const base = hexes[0];
-        const sidebarBase = hexes[2];
         const accent = hexes[4];
-        const sidebar = sidebarBase !== base ? { base: sidebarBase, accent, contrast: 45 } : undefined;
 
         return {
-            config: sidebar ? { base, accent, contrast: 45, sidebar } : { base, accent, contrast: 45 },
+            config: { base, accent, contrast: 45 },
             inferredMode: inferModeFromBase(base),
         };
     }
@@ -351,26 +763,6 @@ export function parseThemeString(raw: string): ParsedThemeString | null {
         const parsedNumber = Number(parts[2].replace(/%$/, ''));
         if (!Number.isFinite(parsedNumber)) return null;
         contrast = Math.round(clamp(parsedNumber, 0, 100));
-    }
-
-    // 6-part Clowdy string with separate sidebar: `#base,#accent,contrast,#sBase,#sAccent,sContrast`.
-    if (parts.length >= 5 && hexes[3] && hexes[4]) {
-        let sContrast = contrast;
-        if (parts[5] !== undefined) {
-            const parsedSidebarContrast = Number(parts[5].replace(/%$/, ''));
-            if (!Number.isFinite(parsedSidebarContrast)) return null;
-            sContrast = Math.round(clamp(parsedSidebarContrast, 0, 100));
-        }
-
-        return {
-            config: {
-                base,
-                accent,
-                contrast,
-                sidebar: { base: hexes[3], accent: hexes[4], contrast: sContrast },
-            },
-            inferredMode: inferModeFromBase(base),
-        };
     }
 
     return {
@@ -408,13 +800,12 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
     const t = contrast / 100;
     const spread = 0.55 + t * 1.15;
 
-    const baseLch = rgbToOklch(hexToRgb(baseHex));
+    const baseRgb = hexToRgb(baseHex);
+    const baseLch = rgbToOklch(baseRgb);
     const accentRgb = hexToRgb(accentHex);
     const accentLch = rgbToOklch(accentRgb);
 
-    const neutralC = Math.min(baseLch.c, 0.085);
     const h = baseLch.h;
-
     const tokens: Record<string, string> = {};
 
     const accentLight = oklchToHex({
@@ -445,43 +836,61 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
 
     const primaryContent = pickReadableForeground(accentHex);
 
-    if (mode === 'light') {
-        const surfaceL = clamp(baseLch.l, 0.86, 0.995);
-        const surfaceC = neutralC * 0.65;
-        const surface = oklchToHex({ l: surfaceL, c: surfaceC, h });
-        const floatL = Math.min(1, surfaceL + 0.025 * spread);
-        const surfaceFloat = oklchToHex({ l: floatL, c: surfaceC * 0.25, h });
+    // Keep the user's chosen background color faithful (no silent desaturation or lightness crush),
+    // and choose light vs dark text polarity from the actual surface so any picked color stays readable.
+    const surface = baseHex;
+    const surfaceL = baseLch.l;
+    const surfaceC = baseLch.c;
+    const isLightSurface =
+        contrastRatio(baseRgb, { r: 20, g: 20, b: 20 }) > contrastRatio(baseRgb, { r: 255, g: 255, b: 255 });
+
+    if (isLightSurface) {
+        const floatL = Math.min(1, surfaceL + 0.03 * spread);
+        const surfaceFloat = oklchToHex({
+            l: floatL,
+            c: surfaceC * (surfaceL > 0.9 ? 0.35 : 0.85),
+            h,
+        });
         const background = oklchToHex({
-            l: clamp(surfaceL - 0.032 * spread, 0.76, surfaceL - 0.012),
-            c: neutralC * 0.78,
+            l: clamp(surfaceL - 0.036 * spread, 0.08, Math.max(0.08, surfaceL - 0.014)),
+            c: surfaceC,
             h,
         });
 
-        const sec50 = oklchToHex({ l: Math.min(0.998, surfaceL + 0.012), c: surfaceC * 0.45, h });
+        const sec50 = oklchToHex({ l: Math.min(0.998, surfaceL + 0.014), c: surfaceC * 0.6, h });
         const sec100 = background;
         const sec200 = oklchToHex({
-            l: clamp(surfaceL - 0.052 * spread, 0.72, surfaceL - 0.02),
-            c: neutralC * 0.85,
+            l: clamp(surfaceL - 0.052 * spread, 0.06, Math.max(0.06, surfaceL - 0.02)),
+            c: surfaceC * 0.96,
             h,
         });
         const sec300 = oklchToHex({
-            l: clamp(surfaceL - 0.105 * spread, 0.62, surfaceL - 0.04),
-            c: neutralC * 0.88,
+            l: clamp(surfaceL - 0.105 * spread, 0.05, Math.max(0.05, surfaceL - 0.04)),
+            c: surfaceC * 0.92,
             h,
         });
         const sec400 = oklchToHex({
-            l: clamp(surfaceL - 0.16 * spread, 0.52, surfaceL - 0.065),
-            c: neutralC * 0.82,
+            l: clamp(surfaceL - 0.16 * spread, 0.04, Math.max(0.04, surfaceL - 0.065)),
+            c: surfaceC * 0.85,
             h,
         });
-        const sec500 = oklchToHex({ l: clamp(surfaceL - 0.25 * spread, 0.44, 0.78), c: neutralC * 0.55, h });
-        const sec600 = oklchToHex({ l: clamp(0.62 - t * 0.1, 0.48, 0.64), c: neutralC * 0.45, h });
-        const sec700 = oklchToHex({ l: clamp(0.49 - t * 0.1, 0.36, 0.52), c: neutralC * 0.38, h });
-        const sec800 = oklchToHex({ l: clamp(0.36 - t * 0.08, 0.24, 0.38), c: neutralC * 0.32, h });
-        const sec900 = oklchToHex({ l: clamp(0.28 - t * 0.1, 0.16, 0.3), c: Math.min(neutralC * 0.28, 0.016), h });
-        const sec950 = oklchToHex({ l: clamp(0.24 - t * 0.12, 0.11, 0.25), c: Math.min(neutralC * 0.22, 0.014), h });
+        const sec500 = oklchToHex({
+            l: clamp(surfaceL - 0.25 * spread, 0.32, Math.max(0.32, surfaceL - 0.12)),
+            c: Math.min(surfaceC * 0.6, 0.08),
+            h,
+        });
+        const sec600 = oklchToHex({ l: clamp(0.62 - t * 0.1, 0.42, 0.64), c: Math.min(surfaceC * 0.45, 0.05), h });
+        const sec700 = oklchToHex({ l: clamp(0.49 - t * 0.1, 0.32, 0.52), c: Math.min(surfaceC * 0.38, 0.04), h });
+        const sec800 = oklchToHex({ l: clamp(0.36 - t * 0.08, 0.22, 0.38), c: Math.min(surfaceC * 0.32, 0.03), h });
+        const vividLight = surfaceL < 0.78;
+        const sec900 = vividLight
+            ? '#141414'
+            : oklchToHex({ l: clamp(0.28 - t * 0.1, 0.16, 0.3), c: Math.min(surfaceC * 0.25, 0.016), h });
+        const sec950 = vividLight
+            ? '#0c0c0c'
+            : oklchToHex({ l: clamp(0.24 - t * 0.12, 0.11, 0.25), c: Math.min(surfaceC * 0.2, 0.014), h });
 
-        const tintRgb = oklchToRgb({ l: 0.34, c: Math.min(neutralC * 1.15, 0.055), h });
+        const tintRgb = oklchToRgb({ l: 0.22, c: Math.min(surfaceC * 0.6, 0.06), h });
         const alphaScale = 0.65 + t * 0.95;
 
         tokens['--color-light'] = surface;
@@ -512,16 +921,16 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         for (const [name, alpha] of ALPHA_STEPS) {
             tokens[`--color-dark-${name}`] = rgbaString(tintRgb, Math.min(0.95, alpha * alphaScale));
         }
-        tokens['--color-dark'] = oklchToHex({ l: 0.34, c: Math.min(neutralC * 1.15, 0.055), h });
+        tokens['--color-dark'] = oklchToHex({ l: 0.22, c: Math.min(surfaceC * 0.6, 0.06), h });
         tokens['--color-dark-a100'] = tokens['--color-dark'];
 
-        const mutedTextAlpha = clamp(0.46 + t * 0.34, 0.46, 0.8);
+        const mutedTextAlpha = vividLight ? clamp(0.68 + t * 0.24, 0.68, 0.92) : clamp(0.46 + t * 0.34, 0.46, 0.8);
         const inkRgb = hexToRgb(sec950);
 
         tokens['--color-surface'] = surface;
         tokens['--color-surface-float'] = surfaceFloat;
         tokens['--color-surface-border'] = sec200;
-        tokens['--color-background'] = config.sidebar ? (normalizeHex(config.sidebar.base) ?? background) : background;
+        tokens['--color-background'] = background;
         tokens['--color-secondary'] = sec200;
         tokens['--color-secondary-light'] = sec100;
         tokens['--color-secondary-lighten'] = sec50;
@@ -546,12 +955,11 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-chat-composer-header'] = tokens['--color-primary-a8'];
         tokens['--color-chat-message'] = tokens['--color-primary-a15'];
         tokens['--color-chat-message-content'] = sec950;
-        tokens['--color-chat-overlay'] = rgbaString(hexToRgb(surface), 0.25);
+        tokens['--color-chat-overlay'] = rgbaString(baseRgb, 0.25);
 
-        const surfaceRgb = hexToRgb(surface);
-        const mutedLightBgHex = rgbToHex(compositeOver(accentRgb, 0.08, surfaceRgb));
+        const mutedLightBgHex = rgbToHex(compositeOver(accentRgb, 0.08, baseRgb));
         let mutedStrongAlpha = 0.2;
-        let mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, surfaceRgb));
+        let mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, baseRgb));
         const readablePrimaryText = ensureContrast(accentLch, surface, 4.5, true);
         let readableMutedContent = ensureContrast(accentLch, mutedStrongBgHex, 4.5, true);
         const meetsLightMuted = (fgHex: string, strongHex: string) =>
@@ -562,7 +970,7 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
             readableMutedContent = pickReadableForeground(mutedLightBgHex);
             while (!meetsLightMuted(readableMutedContent, mutedStrongBgHex) && mutedStrongAlpha > 0.08) {
                 mutedStrongAlpha = Math.max(0.08, Math.round((mutedStrongAlpha - 0.02) * 100) / 100);
-                mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, surfaceRgb));
+                mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, baseRgb));
             }
         }
 
@@ -580,54 +988,53 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-primary-muted-text'] = rgbaString(hexToRgb(readablePrimaryText), 0.72);
         tokens['--color-focus-ring'] = tokens['--color-primary-muted-border'];
     } else {
-        const surfaceL = clamp(baseLch.l, 0.13, 0.3);
-        const surfaceC = neutralC * 0.8;
-        const surface = oklchToHex({ l: surfaceL, c: surfaceC, h });
-        const background = oklchToHex({
-            l: clamp(surfaceL - 0.042 * spread, 0.07, surfaceL - 0.014),
-            c: surfaceC * 0.9,
-            h,
-        });
-        const surfaceFloat = oklchToHex({
-            l: clamp(surfaceL - 0.036 * spread, 0.08, surfaceL - 0.012),
-            c: surfaceC * 0.92,
-            h,
-        });
+        const nearBlack = surfaceL < 0.14;
+        const vividDark = surfaceL > 0.35;
+        const liftedDarkL = Math.max(surfaceL, 0.14);
+        const background = nearBlack
+            ? oklchToHex({ l: clamp(liftedDarkL + 0.025 * spread, 0.15, 0.22), c: surfaceC * 0.9, h })
+            : oklchToHex({ l: clamp(surfaceL - 0.048 * spread, 0.04, surfaceL - 0.016), c: surfaceC, h });
+        const surfaceFloat = nearBlack
+            ? oklchToHex({ l: clamp(liftedDarkL + 0.045 * spread, 0.17, 0.26), c: surfaceC * 0.92, h })
+            : oklchToHex({ l: clamp(surfaceL - 0.038 * spread, 0.06, surfaceL - 0.012), c: surfaceC, h });
 
         const sec950 = background;
         const sec900 = surface;
-        const sec800 = oklchToHex({
-            l: clamp(surfaceL + 0.072 * spread, surfaceL + 0.03, 0.44),
-            c: surfaceC * 0.88,
+        // On vivid mid-dark surfaces (e.g. #006DFF), step secondary plates slightly darker so white text keeps high contrast.
+        const sec800 = vividDark
+            ? oklchToHex({ l: clamp(surfaceL - 0.065 * spread, 0.18, surfaceL - 0.03), c: surfaceC, h })
+            : oklchToHex({ l: clamp(liftedDarkL + 0.072 * spread, liftedDarkL + 0.03, 0.52), c: surfaceC * 0.92, h });
+        const sec700 = vividDark
+            ? oklchToHex({ l: clamp(surfaceL + 0.12 * spread, surfaceL + 0.06, 0.82), c: surfaceC * 0.82, h })
+            : oklchToHex({ l: clamp(liftedDarkL + 0.148 * spread, liftedDarkL + 0.07, 0.62), c: surfaceC * 0.82, h });
+        const sec600 = vividDark
+            ? oklchToHex({ l: clamp(surfaceL + 0.2 * spread, surfaceL + 0.12, 0.88), c: surfaceC * 0.68, h })
+            : oklchToHex({ l: clamp(liftedDarkL + 0.23 * spread, liftedDarkL + 0.12, 0.72), c: surfaceC * 0.65, h });
+        const sec500 = oklchToHex({
+            l: clamp(surfaceL + 0.34 * spread, Math.min(0.86, surfaceL + 0.2), 0.88),
+            c: Math.min(surfaceC * 0.45, 0.08),
             h,
         });
-        const sec700 = oklchToHex({
-            l: clamp(surfaceL + 0.148 * spread, surfaceL + 0.07, 0.54),
-            c: surfaceC * 0.78,
-            h,
-        });
-        const sec600 = oklchToHex({
-            l: clamp(surfaceL + 0.23 * spread, surfaceL + 0.12, 0.66),
-            c: surfaceC * 0.62,
-            h,
-        });
-        const sec500 = oklchToHex({ l: clamp(surfaceL + 0.34 * spread, 0.58, 0.76), c: surfaceC * 0.45, h });
-        const sec400 = oklchToHex({ l: clamp(0.76 + t * 0.06, 0.74, 0.84), c: surfaceC * 0.32, h });
-        const sec300 = oklchToHex({ l: clamp(0.84 + t * 0.06, 0.82, 0.92), c: surfaceC * 0.26, h });
-        const sec200 = oklchToHex({ l: clamp(0.9 + t * 0.06, 0.88, 0.97), c: surfaceC * 0.22, h });
-        const sec100 = oklchToHex({ l: clamp(0.93 + t * 0.05, 0.92, 0.985), c: surfaceC * 0.18, h });
-        const sec50 = oklchToHex({ l: clamp(0.96 + t * 0.035, 0.95, 0.995), c: surfaceC * 0.14, h });
+        const sec400 = oklchToHex({ l: clamp(0.76 + t * 0.06, 0.74, 0.84), c: Math.min(surfaceC * 0.3, 0.04), h });
+        const sec300 = oklchToHex({ l: clamp(0.84 + t * 0.06, 0.82, 0.92), c: Math.min(surfaceC * 0.25, 0.03), h });
+        const sec200 = vividDark
+            ? '#ffffff'
+            : oklchToHex({ l: clamp(0.9 + t * 0.06, 0.88, 0.97), c: Math.min(surfaceC * 0.2, 0.02), h });
+        const sec100 = vividDark
+            ? '#ffffff'
+            : oklchToHex({ l: clamp(0.93 + t * 0.05, 0.92, 0.985), c: Math.min(surfaceC * 0.16, 0.015), h });
+        const sec50 = vividDark
+            ? '#ffffff'
+            : oklchToHex({ l: clamp(0.96 + t * 0.035, 0.95, 0.995), c: Math.min(surfaceC * 0.12, 0.012), h });
 
-        const lightTintRgb = oklchToRgb({
-            l: clamp(0.94 + t * 0.05, 0.93, 0.99),
-            c: Math.min(neutralC * 0.25, 0.012),
-            h,
-        });
-        const lightHex = oklchToHex({
-            l: clamp(0.94 + t * 0.05, 0.93, 0.99),
-            c: Math.min(neutralC * 0.25, 0.012),
-            h,
-        });
+        const lightHex = vividDark
+            ? '#ffffff'
+            : oklchToHex({
+                  l: clamp(0.94 + t * 0.05, 0.93, 0.99),
+                  c: Math.min(surfaceC * 0.2, 0.012),
+                  h,
+              });
+        const lightTintRgb = hexToRgb(lightHex);
         const alphaScale = 0.65 + t * 1.1;
 
         tokens['--color-light'] = lightHex;
@@ -649,17 +1056,21 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-secondary-900'] = sec900;
         tokens['--color-secondary-950'] = sec950;
 
-        const mutedTextAlpha = clamp(0.52 + t * 0.32, 0.52, 0.84);
+        const mutedTextAlpha = vividDark ? clamp(0.76 + t * 0.2, 0.76, 0.96) : clamp(0.52 + t * 0.32, 0.52, 0.84);
 
         tokens['--color-surface'] = surface;
         tokens['--color-surface-float'] = surfaceFloat;
         tokens['--color-surface-border'] = rgbaString(lightTintRgb, Math.min(0.32, 0.1 * alphaScale));
-        tokens['--color-background'] = config.sidebar ? (normalizeHex(config.sidebar.base) ?? background) : background;
+        tokens['--color-background'] = background;
         tokens['--color-secondary'] = sec800;
         tokens['--color-secondary-light'] = sec800;
         tokens['--color-secondary-lighten'] = sec700;
-        tokens['--color-secondary-border'] = sec700;
-        tokens['--color-secondary-border-hover'] = sec600;
+        tokens['--color-secondary-border'] = vividDark
+            ? rgbaString(lightTintRgb, Math.min(0.45, 0.26 * alphaScale))
+            : sec700;
+        tokens['--color-secondary-border-hover'] = vividDark
+            ? rgbaString(lightTintRgb, Math.min(0.62, 0.38 * alphaScale))
+            : sec600;
         tokens['--color-secondary-content'] = sec200;
         tokens['--color-secondary-muted'] = rgbaString(lightTintRgb, Math.min(0.34, 0.16 * alphaScale));
         tokens['--color-secondary-muted-light'] = rgbaString(lightTintRgb, Math.min(0.22, 0.09 * alphaScale));
@@ -681,10 +1092,9 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
         tokens['--color-chat-message-content'] = lightHex;
         tokens['--color-chat-overlay'] = 'rgba(0, 0, 0, 0.2)';
 
-        const surfaceRgb = hexToRgb(surface);
-        const mutedLightBgHex = rgbToHex(compositeOver(accentRgb, 0.2, surfaceRgb));
+        const mutedLightBgHex = rgbToHex(compositeOver(accentRgb, 0.2, baseRgb));
         let mutedStrongAlpha = 0.4;
-        let mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, surfaceRgb));
+        let mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, baseRgb));
         const readablePrimaryText = ensureContrast(
             { l: Math.max(accentLch.l, 0.72), c: accentLch.c * 0.9, h: accentLch.h },
             surface,
@@ -710,7 +1120,7 @@ export function generateModeTokens(config: ColorSchemeConfig, mode: ThemeMode): 
             mutedStrongAlpha > 0.2
         ) {
             mutedStrongAlpha = Math.max(0.2, Math.round((mutedStrongAlpha - 0.02) * 100) / 100);
-            mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, surfaceRgb));
+            mutedStrongBgHex = rgbToHex(compositeOver(accentRgb, mutedStrongAlpha, baseRgb));
         }
 
         tokens['--color-primary'] = accentHex;
@@ -824,18 +1234,6 @@ export interface ColorSchemePreviewOverride {
     forceMode?: boolean;
 }
 
-function buildSidebarCssBlock(rootSelector: string, sidebar: SidebarColorConfig): string {
-    const sidebarMode = inferModeFromBase(sidebar.base);
-    const tokens = generateModeTokens(sidebar, sidebarMode);
-    const selector = `${rootSelector} [data-sidebar-drawer], ${rootSelector} [data-settings-sidebar]`;
-
-    return serializeBlock(
-        selector,
-        tokens,
-        '    background-color: var(--color-surface);\n    color: var(--color-text);'
-    );
-}
-
 /**
  * Produces a scoped `@layer tokens` stylesheet for active non-default modes (and any live edit preview).
  * Specificity `(0,2,0)` via `[data-color-scheme]` deterministically overrides `theme.css`'s `(0,1,0)`
@@ -853,12 +1251,12 @@ export function buildColorSchemeCss(state: ColorSchemeState, preview?: ColorSche
     if (lightCustom) {
         const config = lightPreview ?? resolveModeConfig(state, 'light');
         const lightTokens = generateModeTokens(config, 'light');
+        if (!lightPreview) {
+            applyCodeSyntaxTokens(lightTokens, findPreset('light', resolveActiveId(state, 'light'))?.codeTokens);
+        }
         blocks.push(
             serializeBlock(":root[data-color-scheme]:not(.dark), [data-color-scheme] [data-theme='light']", lightTokens)
         );
-        if (config.sidebar) {
-            blocks.push(buildSidebarCssBlock(':root[data-color-scheme]:not(.dark)', config.sidebar));
-        }
     } else {
         blocks.push(serializeBlock("[data-color-scheme] [data-theme='light']", WARM_WORKSHOP_PRIMITIVES));
     }
@@ -866,10 +1264,10 @@ export function buildColorSchemeCss(state: ColorSchemeState, preview?: ColorSche
     if (darkCustom) {
         const config = darkPreview ?? resolveModeConfig(state, 'dark');
         const darkTokens = generateModeTokens(config, 'dark');
-        blocks.push(serializeBlock(".dark[data-color-scheme], [data-color-scheme] [data-theme='dark']", darkTokens));
-        if (config.sidebar) {
-            blocks.push(buildSidebarCssBlock('.dark[data-color-scheme]', config.sidebar));
+        if (!darkPreview) {
+            applyCodeSyntaxTokens(darkTokens, findPreset('dark', resolveActiveId(state, 'dark'))?.codeTokens);
         }
+        blocks.push(serializeBlock(".dark[data-color-scheme], [data-color-scheme] [data-theme='dark']", darkTokens));
     } else {
         blocks.push(serializeBlock("[data-color-scheme] [data-theme='dark']", WARM_WORKSHOP_PRIMITIVES));
     }

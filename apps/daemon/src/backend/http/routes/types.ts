@@ -55,6 +55,7 @@ export interface BackendRouteServices {
     social?: BackendSocialAuth;
     github: BackendGitHub;
     githubIssuer?: TeamGitHubIssuer;
+    githubFetch?: typeof fetch;
     idempotency: BackendIdempotency;
     invitations: BackendInvitations;
     profiles: BackendProfiles;

@@ -25,7 +25,7 @@ import { gitFactsOf, placeRef } from './gitFacts';
 import { RemoteMenu } from './RemoteMenu';
 import styles from './SourceControlStatus.module.css';
 
-import type { GitStatus } from '@clowdy/protocol';
+import type { GitPullRequestSummary, GitStatus } from '@clowdy/protocol';
 import type { useFolderGit } from '../openWith';
 import type { Place } from '../sidePanel/currentPlace';
 import type { PlaceFacts } from './gitFacts';
@@ -151,7 +151,7 @@ export const SourceControlStatus = observer(function SourceControlStatus({
     archivedBranch,
     pickerKey,
     showPullRequestActions,
-    hasOpenPullRequest,
+    openRequest,
 }: {
     facts: PlaceFacts;
     place: Place;
@@ -160,7 +160,7 @@ export const SourceControlStatus = observer(function SourceControlStatus({
     archivedBranch?: string;
     pickerKey?: string;
     showPullRequestActions?: boolean;
-    hasOpenPullRequest?: boolean;
+    openRequest?: GitPullRequestSummary;
 }) {
     const root = useRootStore();
     const status = facts.status.value;
@@ -256,7 +256,7 @@ export const SourceControlStatus = observer(function SourceControlStatus({
                                 : undefined
                         }
                         showPullRequestActions={showPullRequestActions}
-                        hasOpenPullRequest={hasOpenPullRequest}
+                        openRequest={openRequest}
                     />
                 </div>
             )}

@@ -1885,8 +1885,11 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'POST',
             pattern: /^\/v1\/tools\/install$/,
             handle: async request => {
-                const { tool } = await readJson(request, z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS) }));
-                await services.tools.install(tool);
+                const { tool, licenseAccepted } = await readJson(
+                    request,
+                    z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS), licenseAccepted: z.literal(true).optional() })
+                );
+                await services.tools.install(tool, licenseAccepted);
                 return json({ ok: true });
             },
         },

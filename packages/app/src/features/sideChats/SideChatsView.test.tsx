@@ -8,7 +8,9 @@ import { createFixtureData } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { ProjectProvider, RootStore, RootStoreProvider } from '../../stores';
+import { worktreeKey } from '../agents/worktreeCards';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
+import { worktreeCache } from '../worktrees/worktreeCache';
 import { SideChatsView } from './SideChatsView';
 import { sideChatsOf } from './sideChatsStore';
 
@@ -49,6 +51,7 @@ afterEach(() => {
     act(() => reactRoot.unmount());
     container.remove();
     root.dispose();
+    localStorage.clear();
 });
 
 it('reopens a closed conversation and omits one that no longer exists', async () => {
@@ -131,6 +134,29 @@ it.each([
     expect(side.tabs).toEqual([]);
     expect(onClose).toHaveBeenCalledTimes(closes);
     closeWithLastTab.setEnabled(true);
+});
+
+it('drops the tab of a chat that was archived elsewhere', async () => {
+    const side = sideChatsOf(root.selectedProjectId!);
+    const project = root.selectedProject!;
+    act(() => {
+        side.tabs = [];
+        side.selected = undefined;
+        side.pending = 0;
+        side.add('c-2');
+        side.add('c-1');
+    });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+    await act(async () => project.chats.set('c-1', { ...project.chats.get('c-1')!, archivedAt: 1 }));
+
+    expect(side.tabs).toEqual(['c-2']);
+    expect(side.selected).toBe('c-2');
 });
 
 it('starts a side chat from the empty composer after the last tab closes', async () => {
@@ -432,4 +458,350 @@ it('uses per-daemon chatCompletionsForDaemon and includes projectId for Ask inte
         )
     ).toBe(false);
     vi.restoreAllMocks();
+});
+
+async function openTabMenu(label: string) {
+    const tab = [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find(el => el.textContent === label);
+    expect(tab).toBeTruthy();
+    await act(async () => {
+        tab!.dispatchEvent(
+            new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 20 })
+        );
+    });
+    const menu = document.querySelector<HTMLElement>('[aria-label="Chat actions"]');
+    expect(menu).not.toBeNull();
+    return menu!;
+}
+
+it('moves a side chat to the main list from its tab context menu and opens it there', async () => {
+    const project = root.selectedProject!;
+    const ui = root.projectUi(project.id);
+    const side = sideChatsOf(project.id);
+    const created = await root.command({
+        type: 'chat.create',
+        projectId: project.id,
+        sideChat: true,
+        title: 'Side investigation',
+    });
+    expect(created.ok).toBe(true);
+    const chat = (created as { ok: true; data: { chat: { id: string; title: string } } }).data.chat;
+    await vi.waitFor(() => expect(project.chats.get(chat.id)?.sideChat).toBe(true));
+
+    const folder = project.project.folders[0]!;
+    const mainKey = worktreeKey(folder.id, folder.path);
+    act(() => {
+        ui.toggleWorktreeCollapsed(mainKey);
+        side.tabs = [];
+        side.selected = undefined;
+        side.setDocked(false);
+        side.add(chat.id);
+    });
+    expect(ui.collapsedWorktrees).toContain(mainKey);
+    expect(side.visible).toBe(true);
+
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+
+    const menu = await openTabMenu('Side investigation');
+    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items.map(item => item.textContent)).toEqual(['Move to main list', 'Archive', 'Delete']);
+
+    await press(items[0]);
+    await vi.waitFor(() => expect(project.chats.get(chat.id)?.sideChat).toBeUndefined());
+    await vi.waitFor(() => expect(ui.chatId).toBe(chat.id));
+
+    expect(side.tabs).toEqual([]);
+    expect(side.visible).toBe(false);
+    expect(ui.collapsedWorktrees).not.toContain(mainKey);
+});
+
+it('archives or deletes a side chat from its tab context menu and disables both while busy', async () => {
+    const project = root.selectedProject!;
+    const side = sideChatsOf(project.id);
+    const created = await root.command({
+        type: 'chat.create',
+        projectId: project.id,
+        sideChat: true,
+        title: 'Quick side chat',
+    });
+    expect(created.ok).toBe(true);
+    const chat = (created as { ok: true; data: { chat: { id: string; title: string } } }).data.chat;
+    await vi.waitFor(() => expect(project.chats.get(chat.id)?.sideChat).toBe(true));
+
+    act(() => {
+        side.tabs = [];
+        side.selected = undefined;
+        side.add(chat.id);
+        project.runs.set('r-side-busy', {
+            id: 'r-side-busy',
+            rootRunId: 'r-side-busy',
+            projectId: project.id,
+            chatId: chat.id,
+            role: 'orchestrator',
+            name: 'Busy side chat',
+            summary: '',
+            engine: 'claude',
+            status: 'running',
+            createdAt: 1,
+        });
+        project.chats.set(chat.id, { ...project.chats.get(chat.id)!, orchestratorRunId: 'r-side-busy' });
+    });
+
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+
+    const busyMenu = await openTabMenu('Quick side chat');
+    const busyItems = [...busyMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(busyItems[0].getAttribute('aria-disabled')).toBeNull();
+    expect(busyItems[1].getAttribute('aria-disabled')).toBe('true');
+    expect(busyItems[2].getAttribute('aria-disabled')).toBe('true');
+
+    await act(async () => {
+        document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+        project.runs.delete('r-side-busy');
+        project.chats.set(chat.id, { ...project.chats.get(chat.id)!, orchestratorRunId: undefined });
+    });
+
+    const idleMenu = await openTabMenu('Quick side chat');
+    const deleteItem = [...idleMenu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        item => item.textContent === 'Delete'
+    )!;
+    await press(deleteItem);
+
+    await vi.waitFor(() => expect(project.chats.has(chat.id)).toBe(false));
+    expect(side.tabs).toEqual([]);
+});
+
+it('shows only Close in the context menu of an unavailable tab', async () => {
+    const side = sideChatsOf(root.selectedProjectId!);
+    act(() => {
+        side.tabs = [];
+        side.selected = undefined;
+        side.add('missing');
+    });
+
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+
+    const menu = await openTabMenu('Chat');
+    const items = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    expect(items.map(item => item.textContent)).toEqual(['Close']);
+    await press(items[0]);
+    expect(side.tabs).toEqual([]);
+});
+
+it('archives a side chat from its tab context menu and closes docked Ask on the last tab', async () => {
+    const project = root.selectedProject!;
+    const side = sideChatsOf(project.id);
+    const onClose = vi.fn();
+    closeWithLastTab.setEnabled(true);
+    const created = await root.command({
+        type: 'chat.create',
+        projectId: project.id,
+        sideChat: true,
+        title: 'Archive me',
+    });
+    expect(created.ok).toBe(true);
+    const chat = (created as { ok: true; data: { chat: { id: string } } }).data.chat;
+    await vi.waitFor(() => expect(project.chats.get(chat.id)?.sideChat).toBe(true));
+
+    act(() => {
+        side.tabs = [];
+        side.selected = undefined;
+        side.add(chat.id);
+    });
+
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked onDock={() => {}} onClose={onClose} />
+            </RootStoreProvider>
+        )
+    );
+
+    const menu = await openTabMenu('Archive me');
+    const archiveItem = [...menu.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(
+        item => item.textContent === 'Archive'
+    )!;
+    await press(archiveItem);
+
+    await vi.waitFor(() => expect(project.chats.get(chat.id)?.archivedAt).toBeDefined());
+    expect(side.tabs).toEqual([]);
+    expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it('drops an Ask tab automatically when the side chat is promoted elsewhere', async () => {
+    const project = root.selectedProject!;
+    const side = sideChatsOf(project.id);
+    const created = await root.command({
+        type: 'chat.create',
+        projectId: project.id,
+        sideChat: true,
+        title: 'Promoted elsewhere',
+    });
+    expect(created.ok).toBe(true);
+    const chat = (created as { ok: true; data: { chat: { id: string } } }).data.chat;
+    await vi.waitFor(() => expect(project.chats.get(chat.id)?.sideChat).toBe(true));
+
+    act(() => {
+        side.tabs = [];
+        side.selected = undefined;
+        side.add(chat.id);
+    });
+
+    const promoted = await root.command({ type: 'chat.promote', chatId: chat.id });
+    expect(promoted.ok).toBe(true);
+    await vi.waitFor(() => expect(project.chats.get(chat.id)?.sideChat).toBeUndefined());
+    expect(side.tabs).toEqual([]);
+});
+
+it('expands the canonical worktree card key when promoting a side chat', async () => {
+    const data = createFixtureData();
+    const project = data.projects[0]!;
+    const folder = project.folders[0]!;
+    const sideChat = {
+        id: 'c-side-wt',
+        projectId: project.id,
+        sideChat: true,
+        title: 'Worktree side chat',
+        mode: 'autopilot' as const,
+        folderId: folder.id,
+        workspace: {
+            id: 'wks_canon',
+            folderId: folder.id,
+            path: '/var/tmp/wt',
+            branch: 'feat/canon',
+            base: 'main',
+            ready: true,
+            managed: true,
+        },
+        createdAt: 10,
+        updatedAt: 10,
+    };
+    data.chats.push(sideChat);
+    const transport = new FixtureTransport({ data });
+    root.dispose();
+    root = new RootStore(transport);
+    await root.load();
+
+    const state = root.selectedProject!;
+    const ui = root.projectUi(state.id);
+    const side = sideChatsOf(state.id);
+    const canonicalKey = worktreeKey(folder.id, '/private/var/tmp/wt');
+    worktreeCache(transport).projects.set(worktreeCache(transport).projects.entry(state.id), {
+        folders: [
+            {
+                folderId: folder.id,
+                name: 'car-rental',
+                isRepository: true,
+                worktrees: [
+                    {
+                        path: '/private/var/tmp/wt',
+                        head: 'abc1234',
+                        branch: 'feat/canon',
+                        main: false,
+                        managed: true,
+                        missing: false,
+                        changes: 0,
+                        submodules: false,
+                        workspaceId: 'wks_canon',
+                        chats: [],
+                    },
+                ],
+            },
+        ],
+        failed: false,
+        refreshing: false,
+        worktreesSeq: 1,
+    });
+
+    act(() => {
+        ui.toggleWorktreeCollapsed(canonicalKey);
+        side.tabs = [];
+        side.selected = undefined;
+        side.setDocked(false);
+        side.add(sideChat.id);
+    });
+    expect(ui.collapsedWorktrees).toContain(canonicalKey);
+
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+
+    const menu = await openTabMenu('Worktree side chat');
+    await press(menu.querySelector<HTMLElement>('[role="menuitem"]')!);
+    await vi.waitFor(() => expect(state.chats.get(sideChat.id)?.sideChat).toBeUndefined());
+    expect(ui.collapsedWorktrees).not.toContain(canonicalKey);
+    expect(ui.chatId).toBe(sideChat.id);
+});
+
+it('reconciles persisted Ask tabs against authoritative snapshots and retains tabs when a peer is unavailable', async () => {
+    const projectId = 'prj_reconcile_local';
+    const data = createFixtureData();
+    data.projects = [{ ...data.projects[0]!, id: projectId, name: 'Reconcile Local' }];
+    data.chats = [
+        { ...data.chats[0]!, id: 'c-promoted', projectId, sideChat: undefined },
+        { ...data.chats[0]!, id: 'c-archived', projectId, sideChat: true, archivedAt: 100 },
+        { ...data.chats[0]!, id: 'c-active', projectId, sideChat: true },
+    ];
+    data.runs = [];
+    localStorage.setItem(
+        `clowdy:side-chats:${projectId}`,
+        JSON.stringify({ tabs: ['c-promoted', 'c-archived', 'c-deleted', 'c-active'], selected: 'c-promoted' })
+    );
+
+    root.dispose();
+    root = new RootStore(new FixtureTransport({ data }));
+    await root.load();
+    await vi.waitFor(() => expect(root.projectState(projectId)?.status).toBe('ready'));
+    expect(sideChatsOf(projectId).tabs).toEqual(['c-active']);
+    expect(sideChatsOf(projectId).selected).toBe('c-active');
+
+    // In a backend-linked space whose remote devices are not loaded, keep unknown tabs while dropping locally promoted ones.
+    const linkedProjectId = 'prj_reconcile_linked';
+    const linkedData = createFixtureData();
+    linkedData.projects = [{ ...linkedData.projects[0]!, id: linkedProjectId, name: 'Reconcile Linked' }];
+    linkedData.chats = [
+        { ...linkedData.chats[0]!, id: 'c-local-promoted', projectId: linkedProjectId, sideChat: undefined },
+        { ...linkedData.chats[0]!, id: 'c-local-side', projectId: linkedProjectId, sideChat: true },
+    ];
+    linkedData.runs = [];
+    localStorage.setItem(
+        `clowdy:side-chats:${linkedProjectId}`,
+        JSON.stringify({
+            tabs: ['c-local-promoted', 'c-remote-offline', 'c-local-side'],
+            selected: 'c-remote-offline',
+        })
+    );
+    const linkedBase = new FixtureTransport({ data: linkedData });
+    const linkedTransport = overrideTransport(linkedBase, {
+        getRootSnapshot: async () => ({
+            ...(await linkedBase.getRootSnapshot()),
+            spaceLinks: [{ projectId: linkedProjectId, backendId: 'b1', spaceId: 's1' }],
+        }),
+    });
+    root.dispose();
+    root = new RootStore(linkedTransport);
+    await root.load();
+    await vi.waitFor(() => expect(root.projectState(linkedProjectId)?.status).toBe('ready'));
+    expect(sideChatsOf(linkedProjectId).tabs).toEqual(['c-remote-offline', 'c-local-side']);
 });

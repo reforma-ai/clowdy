@@ -940,7 +940,7 @@ export const commandSchema = z.discriminatedUnion('type', [
         folderId: z.string().min(1).optional(),
         workspace: chatWorkspaceChoice.optional(),
     }),
-    /** Move a stopped thread and its descendants to the root list. Repeating the command changes nothing. */
+    /** Move a stopped thread and its descendants to the root list, or move a side chat into the main list. Repeating the command changes nothing. */
     z.object({ ...base, type: z.literal('chat.promote'), chatId: z.string() }),
     /** Change where the next turn of a stopped root chat works. The source binding pins the drag to the chat the person saw. */
     z.object({

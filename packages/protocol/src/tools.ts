@@ -17,6 +17,13 @@ export const DEVICE_TOOL_IDS = [
     'go',
     'rust',
     'docker',
+    'xcode',
+    'cocoapods',
+    'android',
+    'flutter',
+    'ruby',
+    'php',
+    'dotnet',
     'git',
     'gh',
     'glab',
@@ -24,7 +31,7 @@ export const DEVICE_TOOL_IDS = [
 
 export type DeviceToolId = (typeof DEVICE_TOOL_IDS)[number];
 
-/** One developer tool in the device catalog, as found on the machine the daemon runs on. */
+/** One developer tool in the device catalog, as found on the machine the daemon runs on. A tool its system cannot have (Xcode outside macOS) is not listed. */
 export interface DeviceTool {
     id: DeviceToolId;
     name: string;
@@ -40,6 +47,8 @@ export interface DeviceTool {
     /** What to know before the press, such as license terms or admin rights. */
     note?: string;
     noteMessage?: MessageDescriptor;
+    /** Terms the installer accepts for the person without asking: the app asks before it sends the install. */
+    licenseUrl?: string;
     maintenance?: AgentMaintenance;
 }
 
@@ -51,6 +60,8 @@ export interface DeviceTools {
 /** The body of `POST /v1/tools/install`. */
 export interface DeviceToolInstallRequest {
     tool: DeviceToolId;
+    /** The person accepted the terms at the tool's `licenseUrl`. Sent only for a tool that has one: an older device refuses a field it does not know. */
+    licenseAccepted?: true;
 }
 
 /** The body of `POST /v1/tools/ignore`. */

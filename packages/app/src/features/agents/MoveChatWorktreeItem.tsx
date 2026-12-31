@@ -99,6 +99,7 @@ const MoveChatDestinations = observer(function MoveChatDestinations({
                           !candidate.workspace &&
                           candidate.archivedAt === undefined &&
                           candidate.parentChatId === undefined &&
+                          !candidate.sideChat &&
                           folderById(project.project.folders, candidate.folderId).id === folder.id
                   ).length
                 : chatsUsing(chats, tree.path, card?.actual?.workspaceId).length;

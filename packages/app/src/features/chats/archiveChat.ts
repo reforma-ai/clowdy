@@ -7,6 +7,7 @@ import { when } from 'mobx';
 import { undoStack } from '../../hotkeys/undo';
 import { displayError } from '../../shared/i18nDaemon';
 import { ancestorChats, ancestorRuns, chatOfRun, visibleChats } from '../agents/agentTree';
+import { isSideChat, revealSideChat } from '../sideChats/sideChatsStore';
 import { recordUndo, showUndone } from '../tasks/taskUndo';
 import {
     applyInitialRemoval,
@@ -74,6 +75,7 @@ function recordArchiveUndo(root: RootStore, project: ProjectState, chat: Chat, a
                     continue;
                 }
                 if (!(await unarchiveChat(root, item))) return false;
+                if (isSideChat(item)) await revealRestored(root, project, item.id);
                 restored++;
             }
             if (restored !== affected.length) {
@@ -87,7 +89,8 @@ function recordArchiveUndo(root: RootStore, project: ProjectState, chat: Chat, a
     );
 }
 
-async function archiveChatDirect(
+/** Archives at once, with Undo and without offering to remove a worktree: what `archiveChat` does for most chats, and closing a side chat for every one. */
+export async function archiveChatDirect(
     root: RootStore,
     ui: ProjectUi,
     chat: Chat,
@@ -235,14 +238,27 @@ export async function bringBack(root: RootStore, project: ProjectState, chat: Ch
 
 /**
  * Shows the chat in the Agents section. A chat in the archive has no row and no page, so a link to one (a chip, a task's chat, a thread's card) brings
- * it back first, as picking it in the archive's list does, and with it the archived chats above it.
+ * it back first, as picking it in the archive's list does, and with it the archived chats above it. A side chat opens in Ask.
  */
 export async function openChat(root: RootStore, project: ProjectState, ui: ProjectUi, chatId: ChatId): Promise<void> {
     const chat = project.chats.get(chatId);
 
     if (chat && !(await bringBack(root, project, chat))) return;
 
-    ui.openChat(chatId);
+    // A thread of a side chat has no row of its own either: the side chat it belongs to comes back with it.
+    const side = chat && [chat, ...ancestorChats(project.chats, chatId)].find(isSideChat);
+    if (side) await revealRestored(root, project, side.id);
+    if (side?.id !== chatId) ui.openChat(chatId);
+}
+
+/** Opens a side chat in Ask once the event that takes it out of the archive is here: Ask drops the tab of a chat that is still archived. */
+async function revealRestored(root: RootStore, project: ProjectState, chatId: ChatId): Promise<void> {
+    try {
+        await when(() => project.chats.get(chatId)?.archivedAt === undefined, { timeout: 3000 });
+    } catch {
+        return;
+    }
+    if (project.chats.has(chatId)) revealSideChat(root.projectUi(project.id), chatId);
 }
 
 /**

@@ -20,9 +20,9 @@ So give a `port` (or a `url`) to what serves a page, and leave both out for what
 ## Rules first
 
 1. Two files, JSON with comments (`//`, `/* */`, trailing commas are fine): `.clowdy/launch.json` and `.claude/launch.json` (the file Claude Desktop reads). The app reads both and merges them by `name`; an entry of `.clowdy/launch.json` replaces the same-named entry of the other.
-2. Write `.clowdy/launch.json` for anything that uses a Clowdy field (`inputs`, `envFile`, `${env:NAME}`). Write `.claude/launch.json` only for a plain entry the user also wants in Claude Desktop. Edit the file that already holds the entry; make a new file only when neither exists.
+2. Respect an explicit file choice. Use `.clowdy/launch.json` for entries that need Clowdy fields (`inputs`, `envFile`, `${env:NAME}`), and `.claude/launch.json` for plain entries explicitly intended for Claude Desktop. Create the appropriate file if needed. For other plain entries, edit the file that holds the entry or add it to the existing launch file. If both exist or neither exists, prefer `.clowdy/launch.json` for new entries.
 3. Nothing runs by itself. Reading, opening a project, making a worktree and editing a file start no command: the user presses Play. Never start a launch entry yourself to show it works; run the command in your own shell if you need to test it.
-4. A worktree reads its own copy of each file, and for a file it does not have, the folder's checkout copy. A server always runs in the worktree. Servers work on this computer only; on a remote host the app says so and lists nothing.
+4. A worktree reads its own copy of each file, and for a file it does not have, the folder's checkout copy. Commands run in the selected checkout on its daemon. Opening a server depends on whether the browser can reach its address. A remote server's loopback address belongs to the remote device.
 5. The files are committed and shared: no passwords or tokens in `env`. Put them in an `envFile` that is not committed.
 6. Keep every `name` unique across both files. A name is what the app tells servers apart by.
 
@@ -156,4 +156,4 @@ The app reads the files again every couple of seconds while a list is on screen,
 
 ## Example
 
-The user asks for the API, a build command and a link to the staging board. Read both files; if only `.claude/launch.json` exists, add the server and the command there. Write the link and anything that needs `${env:...}` to `.clowdy/launch.json`. Give `api` its `port`, and give `build` none. Tell the user: "Added `api`, `build` and a link to the board. Open the Browser tab and press Play on `api` to open it in the browser, or Play on `build` to watch its output in the terminal."
+The user asks for the API, a build command and a link to the staging board. Read both files. If only `.claude/launch.json` exists, add the plain entries there. Write `api` to `.clowdy/launch.json` instead if it needs `${env:...}`. Give `api` its `port`, and give `build` none. Tell the user: "Added `api`, `build` and a link to the board. Open the Browser tab and press Play on `api` to open it in the browser, or Play on `build` to watch its output in the terminal."

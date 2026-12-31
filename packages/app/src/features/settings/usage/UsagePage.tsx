@@ -1,7 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Menu, MenuItem, MenuSection, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { openConfirmModal } from '@clowdy/components/modals';
-import { PanelLoadingState } from '@clowdy/components/Panel';
 import { Popover } from '@clowdy/components/Popover';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
@@ -354,7 +353,7 @@ export const UsagePage = observer(function UsagePage({ headerTarget }: { headerT
 
     const content = () => {
         const isEmpty = read.length === 0 && reading.kept.length === 0;
-        if (isEmpty && reading.isLoading) return <PanelLoadingState label={m.desktop_usage_loading()} />;
+        if (isEmpty && reading.isLoading) return <SettingsLayout.Loading label={m.desktop_usage_loading()} />;
 
         const usage = combineUsage(sources, range);
         const title = PER_UNIT[unit]({ metric: metricLabel(metric) });

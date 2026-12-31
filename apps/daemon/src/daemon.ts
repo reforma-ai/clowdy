@@ -63,6 +63,7 @@ import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
 import { GitInit } from './git/init';
 import { memberGitEnv } from './git/memberIdentity';
+import { mergeGitHubPullRequest } from './git/mergePullRequest';
 import { CommitMessages } from './git/message';
 import { CreatePullRequests as NativeCreatePullRequests } from './git/nativeCreatePullRequest';
 import { GitPublish as NativeGitPublish } from './git/nativePublish';
@@ -112,6 +113,7 @@ import { RunDriver } from './runs/driver';
 import { dropImageCopies, pruneImageCopies } from './runs/image-copies';
 import { ThreadNotices } from './runs/notices';
 import { PrTriageService, type PullRequestTriageProvider } from './runs/prTriage';
+import { PullRequestMerge } from './runs/pullRequestMerge';
 import { ChatQueue } from './runs/queue';
 import { RunService } from './runs/service';
 import { ThreadService } from './runs/threads';
@@ -382,6 +384,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                         gitRemote,
                         agentGit,
                         pullRequests: createPullRequests,
+                        prTriage,
                         ciRuns,
                         mcp,
                         runs,
@@ -541,6 +544,14 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             autopilot,
             pullRequests,
             pullRequestCi,
+            merge: new PullRequestMerge({
+                store,
+                dataDir: config.dataDir,
+                modes: githubModes,
+                // A merge takes GitHub longer than a read.
+                api: new GitHubApi({ tokens: githubApp, timeoutMs: 30_000 }),
+                mergeWithAccount: mergeGitHubPullRequest,
+            }),
             dataDir: config.dataDir,
             ...(options.prTriage !== false && options.prTriage ? options.prTriage : {}),
         });

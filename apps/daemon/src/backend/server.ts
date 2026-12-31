@@ -32,7 +32,11 @@ import {
     ratePeer,
 } from './http/guards';
 import { AUTH_RATE_ACCOUNT_LIMIT, AUTH_RATE_PEER_LIMIT, sharedRouteLimit } from './http/rateLimit';
-import { handleWorkerGitHubDeleteOrigin } from './http/routes/githubExecution';
+import {
+    handleWorkerGitHubDeleteOrigin,
+    handleWorkerGitHubMerge,
+    handleWorkerGitHubMergeReadiness,
+} from './http/routes/githubExecution';
 import { handleDaemonTunnelRequest, handlePairRequest, handleSpaceEnsure, machineRoutes } from './http/routes/machines';
 import { organizationsAndSpacesRoutes } from './http/routes/organizationsAndSpaces';
 import { taskRoutes } from './http/routes/tasks';
@@ -69,6 +73,8 @@ export { isLocalPeer, isLoopbackAddress };
 export interface BackendServeOptions {
     port?: number;
     githubIssuer?: TeamGitHubIssuer;
+    /** Optional HTTP client for backend GitHub API calls; tests inject a stubbed GitHub API here. */
+    githubFetch?: typeof fetch;
     /** `127.0.0.1` unless set. Any other address needs `tls`. */
     hostname?: string;
     /** PEM certificate chain and key: required to listen beyond loopback. */
@@ -100,6 +106,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         trustProxy = false,
         requestLimits,
         githubIssuer,
+        githubFetch,
         web,
         publicAuth,
         push: pushProviders,
@@ -154,6 +161,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
         social,
         github,
         githubIssuer,
+        githubFetch,
         idempotency,
         invitations,
         profiles,
@@ -329,6 +337,30 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
 
                     if (url.pathname === '/v1/worker/github/delete-origin' && request.method === 'POST') {
                         return await handleWorkerGitHubDeleteOrigin(services, request, token, actor, activeMachines);
+                    }
+                    const workerGitHubMergeMatch = /^\/v1\/spaces\/([^/]+)\/github\/merge$/.exec(url.pathname);
+                    if (workerGitHubMergeMatch && request.method === 'POST') {
+                        return await handleWorkerGitHubMerge(
+                            services,
+                            request,
+                            token,
+                            actor,
+                            activeMachines,
+                            decodeSegment(workerGitHubMergeMatch[1]!)
+                        );
+                    }
+                    const workerGitHubMergeReadinessMatch = /^\/v1\/spaces\/([^/]+)\/github\/merge-readiness$/.exec(
+                        url.pathname
+                    );
+                    if (workerGitHubMergeReadinessMatch && request.method === 'POST') {
+                        return await handleWorkerGitHubMergeReadiness(
+                            services,
+                            request,
+                            token,
+                            actor,
+                            activeMachines,
+                            decodeSegment(workerGitHubMergeReadinessMatch[1]!)
+                        );
                     }
                     if (url.pathname === '/v1/workspace-worker/connect') {
                         if (actor.kind !== 'worker' || request.method !== 'GET') throw new BackendError('forbidden');

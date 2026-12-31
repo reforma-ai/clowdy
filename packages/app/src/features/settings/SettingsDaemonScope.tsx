@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
@@ -76,7 +75,7 @@ export const SettingsDaemonScope = observer(function SettingsDaemonScope({
         ) : device.status === 'failed' ? (
             <ReadFailed message={device.error} onRetry={device.retry} />
         ) : (
-            <PanelLoadingState
+            <SettingsLayout.Loading
                 label={m.desktop_connections_connecting_to_v0({
                     v0: devices.find(({ daemonId }) => daemonId === chosenId)?.name ?? '',
                 })}

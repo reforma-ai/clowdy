@@ -4,6 +4,7 @@ import { browserStorage, readStored, writeStored } from '../../stores/storage';
 import { SIDE_PANEL_TABS, type SidePanelTab } from '../../stores/UiStore';
 
 import type { Chat } from '@clowdy/protocol';
+import type { ProjectUi } from '../../stores/UiStore';
 
 interface SavedSideChats {
     tabs: string[];
@@ -131,6 +132,21 @@ export function sideChatsOf(projectId: string): SideChatsStore {
         stores.set(projectId, store);
     }
     return store;
+}
+
+export function loadedOrStoredSideChatsOf(projectId: string): SideChatsStore | undefined {
+    const existing = stores.get(projectId);
+    if (existing) return existing;
+    const saved = readStored(browserStorage(), `clowdy:side-chats:${projectId}`) as SavedSideChats | undefined;
+    if (!saved || !Array.isArray(saved.tabs) || saved.tabs.length === 0) return undefined;
+    return sideChatsOf(projectId);
+}
+
+/** Shows a side chat in Ask, with a tab for it: a side chat has no row and no page of its own. */
+export function revealSideChat(ui: ProjectUi, chatId: string): void {
+    const store = sideChatsOf(ui.projectId);
+    store.add(chatId);
+    if (store.docked) ui.openSidePanelTab('sideChats');
 }
 
 export function isSideChat(chat: Chat): boolean {
