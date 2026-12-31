@@ -2,6 +2,7 @@ import { Scrollable } from '@clowdy/components/Scrollable';
 import * as m from '@clowdy/i18n/messages';
 import { type CSSProperties, useCallback, useLayoutEffect, useMemo, useRef, useState } from 'react';
 
+import { usePlaceTransport } from '../daemon/usePlaceTransport';
 import styles from './SharedImages.module.css';
 import { ToolImage } from './ToolCard';
 
@@ -43,6 +44,7 @@ export function fitSharedRowHeight(ratios: readonly number[], availableWidth: nu
 
 /** Shared screenshots and images from consecutive `chat_share_image` calls, laid out on one horizontal row with shared Lightbox navigation. */
 export function SharedImages({ items }: { items: StreamItem[] }) {
+    const transport = usePlaceTransport();
     const entries = useMemo(
         () =>
             items.flatMap(item => {
@@ -96,8 +98,8 @@ export function SharedImages({ items }: { items: StreamItem[] }) {
     const multi = entries.length > 1;
     const rowHeight = useMemo(() => {
         if (!multi) return undefined;
-        const ratios = entries.map(({ item, image }) => {
-            const size = dimensions[JSON.stringify([item.runId, item.id, image.id, 0])];
+        const ratios = entries.map(({ item, image }, index) => {
+            const size = dimensions[JSON.stringify([item.runId, item.id, image.id, index])] ?? image.dimensions;
             return size && size.height > 0 ? size.width / size.height : 1;
         });
         return fitSharedRowHeight(ratios, availableWidth);
@@ -106,22 +108,32 @@ export function SharedImages({ items }: { items: StreamItem[] }) {
     const gallery = useMemo<LightboxImage[]>(
         () =>
             entries.flatMap(({ item, image, label }, index) => {
-                const src = sources[JSON.stringify([item.runId, item.id, image.id, 0])];
-                return src ? [{ src, alt: label ?? m.desktop_action_screenshot({ number: index + 1 }) }] : [];
+                const src = sources[JSON.stringify([item.runId, item.id, image.id, index])];
+                if (!src) return [];
+                return [
+                    {
+                        src,
+                        alt: label ?? m.desktop_action_screenshot({ number: index + 1 }),
+                        ...(image.original && {
+                            verify: {
+                                check: async (signal: AbortSignal) => {
+                                    await transport.getToolImage(item.runId, item.id, image.id, signal);
+                                },
+                                error: m.desktop_image_unavailable({ number: index + 1 }),
+                            },
+                        }),
+                    },
+                ];
             }),
-        [entries, sources]
+        [entries, sources, transport]
     );
 
     if (entries.length === 0) return null;
 
-    const style = multi
-        ? ({
-              '--preview-max-height': `${rowHeight}px`,
-              ...(availableWidth > 0 && {
-                  '--preview-max-width': `${Math.min(availableWidth, SHARED_IMAGE_MAX_WIDTH)}px`,
-              }),
-          } as CSSProperties)
-        : undefined;
+    const style = {
+        ...(rowHeight !== undefined && { '--preview-max-height': `${rowHeight}px` }),
+        ...(availableWidth > 0 && { '--preview-max-width': `${Math.min(availableWidth, SHARED_IMAGE_MAX_WIDTH)}px` }),
+    } as CSSProperties;
 
     return (
         <div className={styles.wrapper}>
@@ -143,7 +155,7 @@ export function SharedImages({ items }: { items: StreamItem[] }) {
                         key={item.id}
                         image={image}
                         item={item}
-                        index={0}
+                        index={index}
                         preview={label ?? m.desktop_action_screenshot({ number: index + 1 })}
                         gallery={gallery.length > 1 ? gallery : undefined}
                         onSourceChange={onSourceChange}
