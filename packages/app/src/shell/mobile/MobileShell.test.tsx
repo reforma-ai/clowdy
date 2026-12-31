@@ -757,7 +757,9 @@ it('keeps the phone shell above the visual viewport keyboard and releases its fr
     );
     const shell = container.querySelector<HTMLElement>('[data-mobile-shell]')!;
     expect([shell.style.top, shell.style.height]).toEqual(['24px', `${window.innerHeight - 300}px`]);
+    expect(shell.style.getPropertyValue('--keyboard-height')).toBe('300px');
     Object.assign(viewport, { height: window.innerHeight, offsetTop: 0 });
     await act(async () => viewport.dispatchEvent(new Event('resize')));
     expect([shell.style.top, shell.style.height, shell.style.bottom]).toEqual(['', '', '']);
+    expect(shell.style.getPropertyValue('--keyboard-height')).toBe('');
 });

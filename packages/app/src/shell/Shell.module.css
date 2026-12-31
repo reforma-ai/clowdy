@@ -9,7 +9,8 @@
     display: flex;
     height: 100dvh;
     padding-left: env(safe-area-inset-left, 0px);
-    padding-bottom: env(safe-area-inset-bottom, 0px);
+    /* The keyboard covers the home indicator's room while it is open (`watchVisualViewport`). */
+    padding-bottom: max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px));
     overflow: hidden;
     overscroll-behavior: none;
     color: var(--color-text);

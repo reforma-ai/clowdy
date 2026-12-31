@@ -5,6 +5,8 @@
 .shell {
     --view-bar-height: var(--spacing-44);
     --view-slide: 240ms;
+    /* The home indicator's room, which the keyboard covers while it is open (`watchVisualViewport`). */
+    --bottom-safe-area: max(0px, env(safe-area-inset-bottom, 0px) - var(--keyboard-height, 0px));
     --list-width: min(calc(100% - var(--spacing-48)), 22rem);
     /* The plates of the wide shell are the views' own surfaces here. */
     --plate-inset: 0px;
@@ -70,7 +72,7 @@
     flex-direction: column;
     width: 100%;
     min-width: 0;
-    padding-block: env(safe-area-inset-top, 0px) env(safe-area-inset-bottom, 0px);
+    padding-block: env(safe-area-inset-top, 0px) var(--bottom-safe-area);
     background-color: var(--color-surface);
 }
 
@@ -348,7 +350,7 @@
     gap: var(--spacing-xs);
     min-height: 0;
     padding-block: calc(env(safe-area-inset-top, 0px) + var(--spacing-xs))
-        calc(env(safe-area-inset-bottom, 0px) + var(--spacing-xs));
+        calc(var(--bottom-safe-area) + var(--spacing-xs));
     padding-inline: var(--spacing-xs);
     border-inline-start: 1px solid var(--color-surface-border);
     background-color: var(--color-surface);
