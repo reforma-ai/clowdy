@@ -55,6 +55,7 @@ export class WorkerHub {
     private readonly expiry: ReturnType<typeof setInterval>;
     private pushSync: Promise<void> | undefined;
     private isPushStale = false;
+    private forcePushState = false;
     private isStopped = false;
 
     constructor(
@@ -64,7 +65,7 @@ export class WorkerHub {
         private readonly limits: BackendAccountLimits,
         private readonly push: BackendPush
     ) {
-        push.changed = () => this.syncPush();
+        push.changed = () => this.syncPush(true);
         this.expiry = setInterval(() => {
             void push
                 .forgetExpired()
@@ -81,7 +82,8 @@ export class WorkerHub {
     }
 
     /** Tells the machines whose owner got the first phone or lost the last one. Call it outside a transaction. */
-    syncPush(): void {
+    syncPush(force = false): void {
+        this.forcePushState ||= force;
         this.isPushStale = true;
         this.pushSync ??= this.tellPushState().finally(() => {
             this.pushSync = undefined;
@@ -92,12 +94,14 @@ export class WorkerHub {
     private async tellPushState(): Promise<void> {
         while (this.isPushStale && !this.isStopped) {
             this.isPushStale = false;
+            const force = this.forcePushState;
+            this.forcePushState = false;
             try {
                 const machines = await this.push.activeMachines();
                 for (const [machineId, socket] of this.sockets) {
                     const { push } = socket.data;
                     const active = machines.has(machineId);
-                    if (!push || push.active === active) continue;
+                    if (!push || (!force && push.active === active)) continue;
                     if (this.send(socket, { type: 'push-state', active })) push.active = active;
                 }
             } catch (error) {
@@ -183,6 +187,7 @@ export class WorkerHub {
     }
 
     open(socket: ServerWebSocket<WorkerSocketData>): void {
+        this.push.disconnected(socket.data.machineId);
         // One connection per machine: a newer one replaces the older, which may be a half-open leftover.
         this.sockets.get(socket.data.machineId)?.data.git?.disconnect();
         this.sockets.get(socket.data.machineId)?.close(4000, 'Replaced by a newer connection');
@@ -191,10 +196,14 @@ export class WorkerHub {
 
     close(socket: ServerWebSocket<WorkerSocketData>): void {
         socket.data.git?.disconnect();
-        if (this.sockets.get(socket.data.machineId) === socket) this.sockets.delete(socket.data.machineId);
+        if (this.sockets.get(socket.data.machineId) === socket) {
+            this.sockets.delete(socket.data.machineId);
+            this.push.disconnected(socket.data.machineId);
+        }
     }
 
     disconnect(machineId: string): void {
+        this.push.disconnected(machineId);
         this.sockets.get(machineId)?.data.git?.disconnect();
         this.sockets.get(machineId)?.close(4001, 'The machine was removed');
         this.sockets.delete(machineId);
@@ -217,7 +226,7 @@ export class WorkerHub {
             throw new BackendError('invalid');
         }
         // Reports on chats wait on the side, so they hold up nothing else. Git results answer what an account asked for.
-        const counted = message.type !== 'chat-activity' && message.type !== 'github.git.result';
+        const counted = !['chat-activity', 'github.git.result', 'push-remove', 'push-sync'].includes(message.type);
         if (counted && !this.limits.worker(machineId)) {
             await Bun.sleep(SLOWDOWN_MS);
             if (!this.current(socket)) return;
@@ -254,6 +263,13 @@ export class WorkerHub {
             // Google and Apple are slow at times: the machine's other messages do not wait for them.
             if ((await this.store.db.read(tx => this.authorized(tx, socket))) && this.current(socket))
                 void this.push.deliver(machineId, message.event);
+            return;
+        }
+        if (message.type === 'push-remove' || message.type === 'push-sync') {
+            if ((await this.store.db.read(tx => this.authorized(tx, socket))) && this.current(socket)) {
+                if (message.type === 'push-remove') void this.push.remove(machineId, message.event);
+                else void this.push.sync(machineId, message.event);
+            }
             return;
         }
         if (message.type === 'chat-activity') {

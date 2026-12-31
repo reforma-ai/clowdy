@@ -379,7 +379,10 @@ export type BackendWorkerMessage =
     /** Metadata-only chat activity summary for native chats running on this machine (no titles, prompts, or messages). */
     | { type: 'chat-activity'; id: string; entries: BackendChatActivityEntry[] }
     /** Only while `push-state` is active. Sent once and not kept: a push that is late is worth nothing. */
-    | { type: 'push'; id: string; event: BackendPushEvent };
+    | { type: 'push'; id: string; event: BackendPushEvent }
+    /** Transient routing metadata only. Older backends ignore these envelopes. */
+    | { type: 'push-remove'; id: string; event: BackendPushRemoval }
+    | { type: 'push-sync'; id: string; event: BackendPushSync };
 /** Backend → worker. */
 export type BackendServerMessage =
     | { type: 'welcome'; backendId: BackendId; machineId: BackendMachineId }
@@ -403,7 +406,26 @@ export interface BackendPushEvent {
     title: string;
     /** The Space's displayed name on the computer, when it has one. No chat message text. */
     spaceName?: string;
+    /** The computer's durable event cursor, shared by shows and removals. Older workers omit it. */
+    revision?: number;
 }
+
+export interface BackendPushRemoval {
+    chatIds: string[];
+    revision: number;
+}
+
+/** Ordered chunks of one complete unread snapshot. Partial snapshots never remove anything. */
+export interface BackendPushSync {
+    snapshotId: string;
+    part: number;
+    complete: boolean;
+    keepChatIds: string[];
+    revision: number;
+}
+
+export const MAX_PUSH_SYNC_CHAT_IDS = 100_000;
+export const MAX_PUSH_SYNC_CHUNK_IDS = 1000;
 export const BACKEND_PUSH_APP_IDS = ['app.clowdy.mobile', 'app.clowdy.mobile.nightly'] as const;
 /** A phone's address and what it wants to hear, kept with the signed-in session that sent it and gone with it. */
 export interface BackendPushRegistration {

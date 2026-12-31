@@ -1273,6 +1273,8 @@ test('v48 phones retain plain pushes until they register status drawing', async 
     const path = join(directory, 'backend.sqlite');
     const old = new Database(path);
     old.exec(`
+        DROP TABLE IF EXISTS push_deliveries;
+        DROP TABLE IF EXISTS push_sync_state;
         ALTER TABLE push_registrations DROP COLUMN drawsStatus;
         INSERT INTO users (id,name) VALUES ('ada','Ada');
         INSERT INTO credentials VALUES ('hash','{}');
@@ -1285,6 +1287,15 @@ test('v48 phones retain plain pushes until they register status drawing', async 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
     expect(versionOf(path)).toBe(49);
+    expect(
+        withSqlite(store, db =>
+            db
+                .query(
+                    "SELECT name FROM sqlite_master WHERE name IN ('push_deliveries','push_sync_state') ORDER BY name"
+                )
+                .all()
+        )
+    ).toEqual([{ name: 'push_deliveries' }, { name: 'push_sync_state' }]);
     expect(versionOf(store.upgradeBackup!)).toBe(48);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(withSqlite(store, db => db.query('SELECT token,drawsStatus FROM push_registrations').all())).toEqual([
