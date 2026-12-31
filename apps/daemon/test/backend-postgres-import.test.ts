@@ -77,6 +77,10 @@ postgres('PostgreSQL snapshot import', () => {
             INSERT INTO credentials VALUES ('phone-hash','{}');
             INSERT INTO credential_lifecycle VALUES ('phone-hash','phone','user',NULL);
             INSERT INTO push_registrations VALUES ('phone','android','app.clowdy.mobile','fcm-test-token','en','chats',0,1,1,5,1);
+            INSERT INTO machines (id,machineKey,name,ownerUserId,platform,arch,createdAt) VALUES ('push-machine','push-key','Computer','user','linux','x64',1);
+            INSERT INTO push_deliveries VALUES ('phone','push-machine','cht_shown',5,1,123);
+            INSERT INTO push_deliveries VALUES ('phone','push-machine','cht_removed',8,0,124);
+            INSERT INTO push_sync_state VALUES ('push-machine',8);
             INSERT INTO teams VALUES ('team','Cloud');
             INSERT INTO organization_icons VALUES ('team','data:image/png;base64,AP+AQQ==',789);
             INSERT INTO memberships VALUES ('team','user','admin','all');
@@ -118,6 +122,15 @@ postgres('PostgreSQL snapshot import', () => {
             expect(Array.from(await sql`SELECT * FROM identity`)).toEqual([{ id: 'backend-preserved' }]);
             expect(Array.from(await sql`SELECT token,"drawsStatus" FROM push_registrations`)).toEqual([
                 { token: 'fcm-test-token', drawsStatus: 1n },
+            ]);
+            expect(
+                Array.from(await sql`SELECT "chatId",revision,active FROM push_deliveries ORDER BY "chatId"`)
+            ).toEqual([
+                { chatId: 'cht_removed', revision: 8n, active: 0n },
+                { chatId: 'cht_shown', revision: 5n, active: 1n },
+            ]);
+            expect(Array.from(await sql`SELECT * FROM push_sync_state`)).toEqual([
+                { machineId: 'push-machine', revision: 8n },
             ]);
             expect(
                 Array.from(await sql`SELECT kind,"folderId",path,url,title FROM task_references ORDER BY position`)
@@ -216,7 +229,7 @@ postgres('PostgreSQL snapshot import', () => {
 
     test('upgrades PostgreSQL v47 with room for phones that go with their session', async () => {
         await migratePostgres(sql);
-        await sql.unsafe('DROP TABLE push_registrations');
+        await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_registrations');
         await sql`UPDATE clowdy_postgres_schema SET version=47`;
 
         await migratePostgres(sql);

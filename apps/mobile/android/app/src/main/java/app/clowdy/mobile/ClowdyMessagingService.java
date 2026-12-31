@@ -9,6 +9,7 @@ import com.capacitorjs.plugins.pushnotifications.MessagingService;
 import com.capacitorjs.plugins.pushnotifications.PushNotificationsPlugin;
 import com.google.firebase.messaging.RemoteMessage;
 import java.util.Map;
+import java.util.List;
 
 /** Keeps Capacitor's token/JavaScript delivery and draws only data pushes received out of sight. */
 public class ClowdyMessagingService extends MessagingService {
@@ -16,14 +17,26 @@ public class ClowdyMessagingService extends MessagingService {
     public void onMessageReceived(@NonNull RemoteMessage message) {
         super.onMessageReceived(message);
         // Firebase presents legacy notification messages itself in the background.
-        if (message.getNotification() != null || isAppActive()) return;
+        if (message.getNotification() != null) return;
         Map<String, String> data = message.getData();
+        String machineId = data.get("machineId");
+        Long revision = StatusPushRemoval.revision(data.get("revision"));
+        if ("remove".equals(data.get("operation"))) {
+            List<String> chatIds = StatusPushRemoval.chatIds(data.get("chatIds"));
+            if (machineId != null && !machineId.isEmpty() && machineId.length() <= 200 && revision != null && chatIds != null)
+                StatusNotifications.remove(this, machineId, chatIds, revision);
+            return;
+        }
+        if (data.get("operation") != null && !"show".equals(data.get("operation"))) return;
+        if (data.containsKey("revision") &&
+            (revision == null || machineId == null || machineId.isEmpty() || machineId.length() > 200)) return;
         String chatId = data.get("chatId");
         String projectId = data.get("projectId");
         String title = data.get("title");
         String body = data.get("body");
         String kind = data.get("kind");
-        if (chatId == null || chatId.isEmpty() || projectId == null || projectId.isEmpty() ||
+        if (chatId == null || chatId.isEmpty() || chatId.length() > 200 ||
+            projectId == null || projectId.isEmpty() || projectId.length() > 200 ||
             title == null || body == null || kind == null || StatusNotifications.icon(kind) == 0) return;
 
         Intent tap = new Intent(this, MainActivity.class)
@@ -41,7 +54,14 @@ public class ClowdyMessagingService extends MessagingService {
         // Capacitor recognizes this extra for both cold-start and already-running activity taps.
         tap.putExtra("google.message_id", message.getMessageId() == null ? chatId : message.getMessageId());
         StatusNotifications.show(this, title, body, kind, data.get("space"),
-            "true".equals(data.get("sound")), chatId, 0, tap, extras);
+            "true".equals(data.get("sound")), chatId, tap, extras, machineId, revision, message.getSentTime(), !isAppActive());
+    }
+
+    @Override
+    public void onDeletedMessages() {
+        super.onDeletedMessages();
+        // JavaScript owns authenticated backend access. Reconcile on resume without dropping unread notifications.
+        StatusNotifications.requestSync(this);
     }
 
     private boolean isAppActive() {

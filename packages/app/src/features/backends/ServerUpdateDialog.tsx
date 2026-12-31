@@ -1,6 +1,5 @@
 import { Button } from '@clowdy/components/Button';
-import { Modal } from '@clowdy/components/Modal';
-import { DialogLayout } from '@clowdy/components/modals';
+import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
@@ -24,13 +23,12 @@ interface ServerUpdateDialogProps {
 }
 
 export function openServerUpdateDialog(targetKey: string, props: ServerUpdateDialogProps) {
-    Modal.create({
+    openFormDialog({
         name: `server-update:${targetKey}`,
         reuseExisting: false,
         width: 420,
-        closeButton: true,
-        closeOnEscape: true,
-        clickOut: true,
+        layer: 'confirm',
+        ariaLabel: m.desktop_connections_update_server(),
         component: <ServerUpdateDialog {...props} />,
     });
 }

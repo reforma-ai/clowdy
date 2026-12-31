@@ -5,6 +5,7 @@ import { keepEqual } from '../features/changes/keepEqual';
 import { pullRequestCiOf } from '../features/ciRuns/pullRequestCi';
 import { refreshFolderGit } from '../features/openWith';
 import { afterVisible } from '../shared/afterVisible';
+import { DeviceToolsStore } from './DeviceToolsStore';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
 import { ModelsStore } from './ModelsStore';
@@ -41,6 +42,7 @@ export interface SessionEventBatchEffects {
     modelsChanged: Set<string>;
     githubChanged: boolean;
     gitlabChanged: boolean;
+    toolsChanged: boolean;
     gitChanged: Map<ProjectId, Set<string> | 'all'>;
     pullRequestCi: Map<string, Extract<EventData, { type: 'pullRequest.ci.changed' }>['checks']>;
     sharedRefresh: boolean;
@@ -55,6 +57,7 @@ export function createSessionEventBatchEffects(): SessionEventBatchEffects {
         modelsChanged: new Set(),
         githubChanged: false,
         gitlabChanged: false,
+        toolsChanged: false,
         gitChanged: new Map(),
         pullRequestCi: new Map(),
         sharedRefresh: false,
@@ -107,6 +110,7 @@ export class DaemonSession {
     readonly models: ModelsStore;
     readonly github: GitHubStore;
     readonly gitlab: GitLabStore;
+    readonly tools: DeviceToolsStore;
     readonly states = observable.map<ProjectId, ProjectState>({}, { deep: false });
     phase: RootPhase = 'loading';
     loadError = '';
@@ -196,6 +200,7 @@ export class DaemonSession {
         this.models = new ModelsStore(gatedTransport, { storage, scopeKey: daemonId });
         this.github = new GitHubStore(gatedTransport);
         this.gitlab = new GitLabStore(gatedTransport);
+        this.tools = new DeviceToolsStore(gatedTransport);
         makeAutoObservable<DaemonSession, 'transport' | 'gatedTransport' | 'daemonId' | 'kind'>(this, {
             daemonId: false,
             kind: false,
@@ -208,6 +213,7 @@ export class DaemonSession {
             models: false,
             github: false,
             gitlab: false,
+            tools: false,
             states: false,
             agents: observableRef,
             projects: observableRef,
@@ -502,9 +508,14 @@ export class DaemonSession {
         } else if (data.type === 'github.changed') {
             if (batchEffects) batchEffects.githubChanged = true;
             else this.github.changed();
+            if (!batchEffects) this.tools.changed();
+        } else if (data.type === 'tools.changed') {
+            if (batchEffects) batchEffects.toolsChanged = true;
+            else this.tools.changed();
         } else if (data.type === 'gitlab.changed') {
             if (batchEffects) batchEffects.gitlabChanged = true;
             else this.gitlab.changed();
+            if (!batchEffects) this.tools.changed();
         } else if (data.type === 'pullRequest.ci.changed') {
             if (batchEffects) {
                 batchEffects.pullRequestCi.set(data.url, data.checks);
@@ -542,6 +553,7 @@ export class DaemonSession {
         for (const agentId of batchEffects.modelsChanged) this.scheduleModelChange(agentId, isActive);
         if (batchEffects.githubChanged) this.github.changed();
         if (batchEffects.gitlabChanged) this.gitlab.changed();
+        if (batchEffects.toolsChanged || batchEffects.githubChanged || batchEffects.gitlabChanged) this.tools.changed();
         if (batchEffects.pullRequestCi.size > 0) {
             const transports = [...new Set([this.transport, this.gatedTransport])];
             for (const [url, checks] of batchEffects.pullRequestCi) {
@@ -656,6 +668,7 @@ export class DaemonSession {
                 void this.models.reloadOpened(undefined, { background: true });
                 this.github.changed();
                 this.gitlab.changed();
+                this.tools.changed();
                 return snapshot;
             } catch (error) {
                 if (!active()) return undefined;

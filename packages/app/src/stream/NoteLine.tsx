@@ -34,7 +34,7 @@ function DisclosureHeader({ label, command, at }: { label: string; command?: str
                 {command !== undefined && <code className={toolStyles.chip}>{command}</code>}
             </span>
             <ChevronDown
-                className={cn('chevron', 'next', toolStyles.chevron)}
+                className={cn('chevron', 'next', styles.chevron)}
                 aria-expanded={state.isExpanded}
                 aria-hidden
             />
@@ -52,9 +52,9 @@ export function NoteLine({ text, at, details }: NoteLineProps) {
                 <Marker variant="separator" className={styles.separator}>
                     <DisclosureHeader label={command?.[1] ?? text} command={command?.[2]} at={at} />
                 </Marker>
-                <CollapsibleMotionContent className={toolStyles.collapse}>
-                    <div className={toolStyles.content}>
-                        <pre className={toolStyles.pre}>{command ? `$ ${command[2]}` : details}</pre>
+                <CollapsibleMotionContent>
+                    <div className={styles.content}>
+                        <pre className={styles.pre}>{command ? `$ ${command[2]}` : details}</pre>
                     </div>
                 </CollapsibleMotionContent>
             </Collapsible>

@@ -9,6 +9,7 @@ import {
     browserSettingsUpdateSchema,
     chatReadUpdateSchema,
     commandSchema,
+    DEVICE_TOOL_IDS,
     deviceBrowserTabReplySchema,
     deviceBrowserTabRequestSchema,
     deviceBrowserTabsSchema,
@@ -204,6 +205,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/git\//,
     /^\/v1\/gitlab(?:\/|$)/,
     /^\/v1\/github(?:\/|$)/,
+    /^\/v1\/tools(?:\/|$)/,
     /^\/v1\/skills\/briefback(?:\/|$)/,
     /^\/v1\/mcp\/provider-config$/,
     /^\/v1\/projects\/[^/]+\/git\/(?:github-access|publish)$/,
@@ -1873,6 +1875,32 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/github$/,
             handle: async () => json(await services.github.read()),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/tools$/,
+            handle: async () => json(await services.tools.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/tools\/install$/,
+            handle: async request => {
+                const { tool } = await readJson(request, z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS) }));
+                await services.tools.install(tool);
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/tools\/ignore$/,
+            handle: async request => {
+                const { tool, ignored } = await readJson(
+                    request,
+                    z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS), ignored: z.boolean() })
+                );
+                services.tools.setIgnored(tool, ignored);
+                return json({ ok: true });
+            },
         },
         {
             method: 'POST',

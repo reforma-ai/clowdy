@@ -30,7 +30,7 @@ import {
 } from './machineSchema';
 import { MCP_SCHEMA, ORGANIZATION_RESOURCE_ACCESS_V45_SCHEMA } from './mcpSchema';
 import { MEMORY_SCHEMA } from './memorySchema';
-import { PUSH_SCHEMA, PUSH_STATUS_SCHEMA } from './push/schema';
+import { PUSH_DELIVERIES_SCHEMA, PUSH_SCHEMA, PUSH_STATUS_SCHEMA } from './push/schema';
 import {
     ATTACHMENT_DELETION_SCHEMA,
     FOLDER_ADDRESSES_SCHEMA,
@@ -892,6 +892,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
             if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 48) return;
             const columns = db.query('PRAGMA table_info(push_registrations)').all() as { name: string }[];
             if (!columns.some(column => column.name === 'drawsStatus')) db.exec(PUSH_STATUS_SCHEMA);
+            db.exec(PUSH_DELIVERIES_SCHEMA);
             db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
                 Date.now(),
                 JSON.stringify({ kind: 'system' }),
@@ -925,6 +926,7 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     db.exec(MCP_SCHEMA);
     db.exec(USAGE_SCHEMA);
     db.exec(PUSH_SCHEMA);
+    db.exec(PUSH_DELIVERIES_SCHEMA);
     if (!existing) {
         db.exec(PUSH_STATUS_SCHEMA);
         db.exec(MACHINE_WORKSPACE_SCHEMA);

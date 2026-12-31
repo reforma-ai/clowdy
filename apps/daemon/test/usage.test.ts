@@ -257,11 +257,11 @@ test('counts pull requests created through the HTTP endpoint on success only', a
     expect(rows[0]).toMatchObject({ projectId: project.id, pullRequests: 1, agentPullRequests: 0 });
 });
 
-test('upgrading from v86 keeps existing usage rows with zero pull requests', () => {
-    const path = join(tempDir('usage-v87'), 'clowdy.db');
+test('upgrading from v87 keeps existing usage rows with zero pull requests', () => {
+    const path = join(tempDir('usage-v88'), 'clowdy.db');
     const old = openDatabase(
         path,
-        MIGRATIONS.filter(({ version }) => version < 87)
+        MIGRATIONS.filter(({ version }) => version < 88)
     );
     old.query(
         `INSERT INTO usage_totals (

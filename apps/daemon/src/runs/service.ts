@@ -13,6 +13,7 @@ import { type ChatOwner, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberAct
 import { toAttachment } from '../attachments/service';
 import { readBrowserSiteAccess, readLocalWork } from '../db/appSettings';
 import { getChat } from '../db/chats';
+import { deleteQuestionDrafts } from '../db/clientState';
 import {
     canReusePendingSession,
     findApproval,
@@ -921,6 +922,7 @@ export class RunService {
                 autoAnswered: true,
                 autoAnsweredAfterMinutes: timeoutMinutes,
             });
+            if (run.chatId) deleteQuestionDrafts(this.store, run.chatId, questionId);
 
             if (baseBody.durable) {
                 this.setAwaitingUser(runId, false);
@@ -1152,6 +1154,7 @@ export class RunService {
                 ...((noteText || noteFiles.length > 0) && { note: { text: noteText, ...attached(noteFiles) } }),
                 ...attached(allFiles),
             });
+            if (run.chatId) deleteQuestionDrafts(this.store, run.chatId, questionId);
 
             this.store.afterCommit(() => this.clearQuestionTimeout(questionId));
 

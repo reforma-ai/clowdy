@@ -1222,6 +1222,31 @@ describe('merging branches from the sync menu', () => {
         }
     );
 
+    it.each([
+        ['PR #', 'github.com'],
+        ['MR !', 'gitlab.acme.dev'],
+    ])('opens the %s that already takes the branch into a protected destination', async (reference, host) => {
+        await start({
+            tweak: data => {
+                if (host !== 'github.com') data.git[CAR_RENTAL]!.remoteUrl = `git@${host}:acme/car-rental.git`;
+            },
+            gitWrites: { clean: true, remote: 'level' },
+        });
+        readPublishedDestination('protected');
+        await open('Merge into branch…');
+        await choose('dev');
+        const openRequest = () =>
+            [...document.querySelectorAll('button')].find(item => item.textContent?.startsWith(`Open ${reference}`));
+        await vi.waitFor(() => expect(openRequest()?.disabled).toBe(false));
+        const number = openRequest()!.textContent!.slice(`Open ${reference}`.length);
+        await press(openRequest()!);
+
+        expect(openEffects.openUrl).toHaveBeenCalledExactlyOnceWith(
+            expect.stringMatching(new RegExp(`^https://${host}/.*/${number}$`))
+        );
+        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+    });
+
     it('offers request generation as an alternative to merging into a regular destination', async () => {
         await start({ tweak: noPullRequest, gitWrites: { clean: true, remote: 'level' } });
         readPublishedDestination('unprotected');

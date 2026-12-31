@@ -198,6 +198,19 @@ export function findQuestion(db: Database, runId: string, questionId: string): S
     return row ? toItem(row, false) : undefined;
 }
 
+/** Whether a question of this chat has its answer. A question that was cancelled or expired has none. */
+export function isQuestionAnswered(db: Database, chatId: string, questionId: string): boolean {
+    return (
+        db
+            .query(
+                `SELECT 1 FROM runs r JOIN stream_items s ON s.run_id = r.id
+                 WHERE r.chat_id = ? AND ${isKind('s.body', 'question')} AND json_extract(s.body, '$.questionId') = ?
+                     AND json_extract(s.body, '$.answer') IS NOT NULL LIMIT 1`
+            )
+            .get(chatId, questionId) !== null
+    );
+}
+
 /** Unanswered questions that are open or being prepared. */
 export function listOpenQuestions(db: Database, runId: string): StreamItem[] {
     return (

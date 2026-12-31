@@ -132,6 +132,9 @@ import type {
     CommandResult,
     DatabaseCompactResult,
     DatabaseInfo,
+    DeviceTool,
+    DeviceToolId,
+    DeviceTools,
     DirectoryListing,
     DocsTree,
     EventData,
@@ -259,6 +262,7 @@ import type {
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
 } from '@clowdy/protocol';
+import type { TransportCapabilities } from './channelConfig';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
 import type { FixtureGitIdentityScript } from './fixtureGitIdentity';
 import type { FixtureGitLabScript } from './fixtureGitLabSetup';
@@ -276,6 +280,16 @@ export interface FixtureTransportOptions {
     branches?: readonly FixtureBranchScript[];
     /** How a clone of a repository ends (`fixtureGitClone.ts`): it goes through unless a script says otherwise. */
     clone?: FixtureCloneScript;
+    tools?:
+        | 'missing'
+        | 'running'
+        | 'failed'
+        | 'done'
+        | 'ignored'
+        | 'no_installer'
+        | 'unsupported'
+        | 'partial'
+        | 'profile';
     /** How the install of `git` and `gh` and the sign-in to GitHub end (`fixtureGitHubSetup.ts`): they go through unless a script says otherwise. */
     gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
     /** What the GitLab machine starts as (`fixtureGitLabSetup.ts`): `glab` installed and signed in on GitLab.com and the fixture's self-managed host unless a script says otherwise. Its install and sign-in end as `gitHub` says. */
@@ -444,6 +458,8 @@ function restartedFixtureCi<T extends CiRun>({ finishedAt: _, canRerun: __, ...r
 
 export class FixtureTransport implements Transport {
     isLocal = true;
+    /** Nothing until the fixture page or a test says it: without it the app goes by where the transport is used, and one fixture stands for any device. */
+    capabilities?: TransportCapabilities;
     readonly hasLocalTasks = true;
     readonly #data: FixtureData;
     readonly #folderRemovalTokens = new Map<string, { key: string; token: string }>();
@@ -496,6 +512,11 @@ export class FixtureTransport implements Transport {
     readonly #gitHub: FixtureGitHubSetup;
     /** The GitLab CLI, its hosts and logins, and what publishing a project to GitLab does (`fixtureGitLabSetup.ts`). */
     readonly #gitLab: FixtureGitLab;
+    readonly #toolMaintenance = new Map<DeviceToolId, NonNullable<DeviceTool['maintenance']>>();
+    readonly #toolsScript: FixtureTransportOptions['tools'];
+    readonly #toolInstallScript: FixtureGitHubSetupOptions['install'];
+    readonly #ignoredTools = new Set<DeviceToolId>();
+    readonly #installedFixtureTools = new Set<DeviceToolId>(['node', 'ripgrep', 'jq', 'git', 'gh', 'glab']);
     readonly #sshKey: FixtureSshKey;
     readonly #gitIdentity: FixtureGitIdentity;
     readonly #branches: FixtureGitBranches;
@@ -527,6 +548,7 @@ export class FixtureTransport implements Transport {
         branches,
         clone,
         gitHub,
+        tools,
         gitLab,
         sshKey,
         author,
@@ -539,6 +561,31 @@ export class FixtureTransport implements Transport {
         uiOrders,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
+        this.#toolsScript = tools;
+        this.#toolInstallScript = gitHub?.install;
+        if (tools === 'missing') this.#installedFixtureTools.delete('node');
+        if (tools === 'done' || tools === 'profile') this.#installedFixtureTools.add('bun');
+        if (tools === 'ignored') this.#ignoredTools.add('bun');
+        if (tools === 'profile')
+            this.#toolMaintenance.set('bun', {
+                state: 'done',
+                action: 'install',
+                message:
+                    'Installed Bun 1.5.0\nCould not update ~/.zshrc\nAdd ~/.local/bin to PATH in your shell profile',
+            });
+        if (tools === 'running' || tools === 'failed' || tools === 'done') {
+            this.#toolMaintenance.set('bun', {
+                state: tools === 'running' ? 'running' : tools,
+                action: 'install',
+                message:
+                    tools === 'failed'
+                        ? 'Could not download Bun: connection interrupted'
+                        : tools === 'done'
+                          ? 'Installed Bun 1.5.0'
+                          : 'Downloading Bun',
+                log: 'Downloading the official Bun archive\nVerifying SHA-256 checksum',
+            });
+        }
         this.#providerSignInScript = gitHub?.signin;
         this.#timeline = timeline;
         this.#chatCompletions = chatCompletions;
@@ -1866,6 +1913,159 @@ export class FixtureTransport implements Transport {
 
     removeGitLabHost(host: string): Promise<GitLabSetup> {
         return this.#gitLab.removeHost(host);
+    }
+
+    async getDeviceTools(): Promise<DeviceTools> {
+        const [github, gitlab] = await Promise.all([this.#gitHub.read(), this.#gitLab.read()]);
+        const entry = (
+            id: DeviceToolId,
+            name: string,
+            programs: string[],
+            installGuide: string,
+            extra: Partial<DeviceTool> = {}
+        ): DeviceTool => {
+            const installed = this.#installedFixtureTools.has(id);
+            const ignored = this.#ignoredTools.has(id);
+            return {
+                id,
+                name,
+                programs,
+                installed,
+                ...(installed && extra.version && { version: extra.version }),
+                ...(ignored && { ignored: true }),
+                ...(!installed && extra.canInstall && { canInstall: true, installCommand: extra.installCommand }),
+                installGuide,
+                ...(extra.required && { required: true }),
+                ...(extra.note && { note: extra.note }),
+                ...(extra.noteMessage && { noteMessage: extra.noteMessage }),
+                ...(this.#toolMaintenance.has(id) && { maintenance: this.#toolMaintenance.get(id) }),
+                ...(this.#toolsScript === 'no_installer' && { canInstall: false, installCommand: undefined }),
+                ...(this.#toolsScript === 'partial' &&
+                    id === 'bun' && { canInstall: false, installCommand: undefined, note: 'Bun is managed by asdf' }),
+            };
+        };
+        const fromSourceControl = (
+            id: 'git' | 'gh' | 'glab',
+            programs: string[],
+            tool: GitHubSetup['git'] | GitHubSetup['gh'] | GitLabSetup['glab']
+        ): DeviceTool => ({
+            id,
+            name: tool.name,
+            programs,
+            installed: tool.installed,
+            ...(tool.version && { version: tool.version }),
+            ...(this.#ignoredTools.has(id) && { ignored: true }),
+            ...(tool.canInstall && { canInstall: true, installCommand: tool.installCommand }),
+            installGuide: tool.installGuide,
+            ...(tool.maintenance && { maintenance: tool.maintenance }),
+        });
+
+        return {
+            tools: [
+                entry('node', 'Node.js', ['node', 'npm', 'npx'], 'https://nodejs.org/en/download', {
+                    required: true,
+                    version: '26.15.1',
+                    canInstall: true,
+                }),
+                entry('bun', 'Bun', ['bun', 'bunx'], 'https://bun.com/docs/installation', {
+                    version: '1.5.0',
+                    canInstall: true,
+                    installCommand: 'curl -fsSL https://bun.com/install | bash',
+                }),
+                entry('pnpm', 'pnpm', ['pnpm', 'pnpx'], 'https://pnpm.io/installation', {
+                    version: '12.31.0',
+                    canInstall: true,
+                    installCommand: 'curl -fsSL https://get.pnpm.io/install.sh | env PNPM_NO_MODIFY_PATH=1 sh -',
+                }),
+                entry('python', 'Python', ['python3', 'python', 'pip3', 'pip'], 'https://www.python.org/downloads/', {
+                    version: '3.15.3',
+                    canInstall: true,
+                    installCommand: 'uv python install --default',
+                }),
+                entry('uv', 'uv', ['uv', 'uvx'], 'https://docs.astral.sh/uv/getting-started/installation/', {
+                    version: '0.14.0',
+                    canInstall: true,
+                    installCommand: 'curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh',
+                }),
+                entry('ripgrep', 'ripgrep', ['rg'], 'https://github.com/BurntSushi/ripgrep#installation', {
+                    version: '16.0.0',
+                    canInstall: true,
+                }),
+                entry('jq', 'jq', ['jq'], 'https://jqlang.org/download/', {
+                    version: '1.8.2',
+                    canInstall: true,
+                }),
+                entry('java', 'Java', ['java', 'javac'], 'https://adoptium.net/installation/', {
+                    version: '25.0.5',
+                    canInstall: true,
+                }),
+                entry('go', 'Go', ['go', 'gofmt'], 'https://go.dev/doc/install', {
+                    version: '1.27.5',
+                    canInstall: true,
+                }),
+                entry('rust', 'Rust', ['rustc', 'cargo', 'rustup'], 'https://rustup.rs/', {
+                    version: '1.94.0',
+                    canInstall: true,
+                    installCommand:
+                        "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal",
+                }),
+                entry('docker', 'Docker', ['docker'], 'https://docs.docker.com/get-docker/', {
+                    version: '27.5.1',
+                    canInstall: true,
+                    installCommand: 'brew install --cask docker-desktop',
+                    note: 'Docker Desktop has its own license terms and may require administrator rights',
+                    noteMessage: { key: 'daemon_tool_docker_desktop' },
+                }),
+                fromSourceControl('git', ['git'], github.git),
+                fromSourceControl('gh', ['gh'], github.gh),
+                fromSourceControl('glab', ['glab'], gitlab.glab),
+            ],
+        };
+    }
+
+    async installDeviceTool(tool: DeviceToolId): Promise<void> {
+        if (tool === 'git' || tool === 'gh') {
+            this.#gitHub.install(tool);
+            return;
+        }
+        if (tool === 'glab') {
+            this.#gitLab.install();
+            return;
+        }
+        this.#toolMaintenance.set(tool, {
+            state: 'running',
+            action: 'install',
+            message: `Downloading ${tool}`,
+            log: 'Downloading the official archive\nVerifying SHA-256 checksum',
+        });
+        const changed = () => this.#data.projects.forEach(project => this.#emit(project.id, { type: 'tools.changed' }));
+        changed();
+        if (this.#toolInstallScript === 'running') return;
+        setTimeout(() => {
+            if (this.#toolInstallScript === 'failed') {
+                this.#toolMaintenance.set(tool, {
+                    state: 'failed',
+                    action: 'install',
+                    message: `Could not download ${tool}: connection interrupted`,
+                    log: 'Downloading the official archive\nConnection interrupted',
+                });
+            } else {
+                this.#installedFixtureTools.add(tool);
+                this.#toolMaintenance.set(tool, {
+                    state: 'done',
+                    action: 'install',
+                    message: `Installed ${tool}`,
+                    log: 'SHA-256 checksum verified\nInstallation complete',
+                });
+            }
+            changed();
+        }, 1200);
+    }
+
+    async ignoreDeviceTool(tool: DeviceToolId, ignored: boolean): Promise<void> {
+        if (ignored) this.#ignoredTools.add(tool);
+        else this.#ignoredTools.delete(tool);
+        this.#data.projects.forEach(project => this.#emit(project.id, { type: 'tools.changed' }));
     }
 
     async getGitIdentity(): Promise<GitIdentitySetup> {
