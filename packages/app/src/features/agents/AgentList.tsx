@@ -1945,7 +1945,7 @@ export function AgentList({
                 <ProjectMenu size={compact ? 'md' : 'sm'} />
             </SidebarHeading>
 
-            <PanelContent contentClass={styles.content} containerRef={scrollportRef}>
+            <PanelContent contentClass={styles.content} containerRef={scrollportRef} edgeFade>
                 <Button
                     variant="bordered"
                     size="sm"
