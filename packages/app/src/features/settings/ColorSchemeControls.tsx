@@ -8,7 +8,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Copy, More, Paste, Plus, Trash } from '@clowdy/icons/14';
+import { Copy, More, PaintBucket, Paste, Plus, Trash } from '@clowdy/icons/14';
 import { type CSSProperties, useEffect, useRef, useState } from 'react';
 
 import { pickReadableForeground } from '../../colorMath';
@@ -258,12 +258,16 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
 
                     <Button
                         variant="filled"
+                        color={activeEditingMode === mode ? 'primary' : undefined}
                         size="sm"
+                        iconOnly
+                        aria-label={m.desktop_color_scheme_edit()}
+                        tooltip={m.desktop_color_scheme_edit()}
                         aria-expanded={activeEditingMode === mode}
                         isDisabled={!activeCustom && !allowCreate}
                         onPress={() => toggleEdit(mode)}
                     >
-                        {m.desktop_color_scheme_edit()}
+                        <PaintBucket />
                     </Button>
 
                     <MenuTrigger>

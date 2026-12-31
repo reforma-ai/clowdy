@@ -66,19 +66,16 @@ afterEach(() => {
 
 describe('AppearancePage', () => {
     it('persists the chat diagram style and falls back to classic for unknown values', () => {
-        const choice = (label: string) =>
-            [...container.querySelectorAll('button')].find(button => button.textContent === label)!;
-
-        expect(choice('Classic').getAttribute('aria-checked')).toBe('true');
-        act(() => choice('Hand-drawn').click());
+        expect(card('Classic').getAttribute('aria-pressed')).toBe('true');
+        act(() => card('Hand-drawn').click());
         expect(localStorage.getItem('clowdy:chat-diagram-style')).toBe('"handDrawn"');
-        expect(choice('Hand-drawn').getAttribute('aria-checked')).toBe('true');
+        expect(card('Hand-drawn').getAttribute('aria-pressed')).toBe('true');
 
         act(() => {
             localStorage.setItem('clowdy:chat-diagram-style', '"unknown"');
             diagramStylePreference.reload();
         });
-        expect(choice('Classic').getAttribute('aria-checked')).toBe('true');
+        expect(card('Classic').getAttribute('aria-pressed')).toBe('true');
     });
 
     it('places the always-show-info switch in the side panel section and saves changes', () => {
@@ -250,7 +247,7 @@ describe('AppearancePage', () => {
         expect(darkSelect.textContent).toContain('Reforma');
 
         // Clicking Edit on the Dark row opens the editor and previews Dark mode while open.
-        const editButtons = [...container.querySelectorAll('button')].filter(button => button.textContent === 'Edit');
+        const editButtons = [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit"]')];
         expect(editButtons).toHaveLength(2);
         act(() => editButtons[1].click());
 
