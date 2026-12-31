@@ -306,7 +306,7 @@ function isSafeWin32ClowdyCommand(trimmed: string, shimCommand: string | undefin
 }
 
 /** The `clowdy` commands that send something to the repository's host. */
-const PUBLISHES = /(?:clowdy(?:\.cmd)?|CLOWDY_CLI\}?%?)\s+git[\s-]+(?:carry|pr-create|pr-merge)\b/i;
+const PUBLISHES = /(?:clowdy(?:\.cmd)?|CLOWDY_CLI\}?%?)\s+git[\s-]+(?:carry|pr-create|pr-merge|workflow-run)\b/i;
 
 /**
  * Reports whether `command` is a single, unchained invocation of Clowdy's own CLI (`clowdy`, `$CLOWDY_CLI`, or `shimCommand`),

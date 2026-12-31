@@ -1,4 +1,4 @@
-import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
+import { COMMIT_MESSAGE_SETTING_ID, parsePullRequestUrl } from '@clowdy/protocol';
 
 import { gitAnswer, gitRead } from '../domain/git';
 import { CommandError, conflict, invalid, unavailable } from '../errors';
@@ -6,6 +6,7 @@ import { failureMessage, GitHubApi, UNREADABLE } from '../github/api';
 import { PullRequestDescriptionError } from '../providers/prDescription';
 import { PULL_REQUEST_ATTRIBUTION } from '../runs/prompts';
 import { isGitHubComRemote, parseRemote } from './githubRemote';
+import { type GitHubPullRequestMergeMethod, mergeGitHubPullRequest } from './mergePullRequest';
 import { hostAccess } from './pullRequest';
 import { asObject, asString } from './pullRequestRollup';
 import { checkCreateRepository, checkRequestDestination, pullRequestBaseName } from './pullRequestTarget';
@@ -368,5 +369,207 @@ export class CreatePullRequests {
         } finally {
             this.#running.delete(key);
         }
+    }
+
+    /** Lists pull requests of the place's GitHub.com origin repository through the App API. */
+    async list(
+        place: Place,
+        request: { state?: 'open' | 'closed' | 'all'; head?: string; base?: string; limit?: number },
+        requestSignal: AbortSignal
+    ): Promise<{
+        repository: string;
+        pullRequests: Array<{
+            number: number;
+            title: string;
+            url: string;
+            state: string;
+            draft: boolean;
+            head: string;
+            base: string;
+            sha: string;
+        }>;
+    }> {
+        const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
+        signal.throwIfAborted();
+        const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
+        const repo = address && parseRemote(address);
+        if (!address || !repo || !isGitHubComRemote(address)) throw invalid('Add a GitHub.com origin remote');
+
+        const params = new URLSearchParams({
+            state: request.state ?? 'open',
+            per_page: String(Math.min(100, Math.max(1, request.limit ?? 30))),
+        });
+        if (request.head?.trim()) {
+            const head = request.head.trim();
+            params.set('head', head.includes(':') ? head : `${repo.owner}:${head}`);
+        }
+        if (request.base?.trim()) params.set('base', request.base.trim());
+
+        const path = `/repos/${repo.owner}/${repo.name}/pulls?${params.toString()}`;
+        const raw = await this.#api.repository(
+            repo.owner,
+            repo.name,
+            async call => {
+                const response = await call('GET', path);
+                signal.throwIfAborted();
+                if (response.status < 200 || response.status >= 300) throw unavailable(failureMessage(response));
+                if (!Array.isArray(response.body)) throw unavailable(UNREADABLE);
+                return response.body;
+            },
+            signal
+        );
+
+        const pullRequests = raw.flatMap(entry => {
+            const item = asObject(entry);
+            const number = typeof item?.number === 'number' ? item.number : undefined;
+            const title = asString(item?.title);
+            const url = asString(item?.html_url);
+            const state = asString(item?.state);
+            const head = asObject(item?.head);
+            const base = asObject(item?.base);
+            const headRef = asString(head?.ref);
+            const baseRef = asString(base?.ref);
+            const sha = asString(head?.sha);
+            if (!number || !title || !url || !state || !headRef || !baseRef || !sha) return [];
+            return [{ number, title, url, state, draft: item?.draft === true, head: headRef, base: baseRef, sha }];
+        });
+
+        return { repository: `${repo.owner}/${repo.name}`, pullRequests };
+    }
+
+    /**
+     * Merges an open pull request of the place's GitHub.com origin repository through the App API.
+     * Accepts a pull request URL of that repository or a plain PR number, optionally pinned to an exact head SHA.
+     */
+    async merge(
+        place: Place,
+        request: { url: string; sha?: string; method: GitHubPullRequestMergeMethod },
+        requestSignal: AbortSignal
+    ): Promise<{ url: string; sha: string }> {
+        const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
+        signal.throwIfAborted();
+        const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
+        const repo = address && parseRemote(address);
+        if (!address || !repo || !isGitHubComRemote(address)) throw invalid('Add a GitHub.com origin remote');
+
+        const slug = `${repo.owner}/${repo.name}`.toLowerCase();
+        const rawTarget = request.url.trim();
+        let number: number;
+        const plainNumber = /^#?(\d+)$/.exec(rawTarget)?.[1];
+        if (plainNumber) {
+            number = Number(plainNumber);
+        } else {
+            const parsed = parsePullRequestUrl(rawTarget);
+            if (!parsed || parsed.provider !== 'github' || new URL(parsed.url).host !== 'github.com') {
+                throw invalid('Give a GitHub pull request URL or number');
+            }
+            if (parsed.repo.toLowerCase() !== slug) {
+                throw invalid(`Pull request belongs to ${parsed.repo}, not ${repo.owner}/${repo.name}`);
+            }
+            number = parsed.number;
+        }
+        if (!Number.isSafeInteger(number) || number <= 0) throw invalid('Pull request number is not valid');
+
+        const live = await this.#api.repository(
+            repo.owner,
+            repo.name,
+            async call => {
+                const response = await call('GET', `/repos/${repo.owner}/${repo.name}/pulls/${number}`);
+                signal.throwIfAborted();
+                if (response.status === 404) throw unavailable('Pull request was not found on GitHub');
+                if (response.status < 200 || response.status >= 300) throw unavailable(failureMessage(response));
+                const body = asObject(response.body);
+                const state = asString(body?.state);
+                const headSha = asString(asObject(body?.head)?.sha);
+                const htmlUrl =
+                    asString(body?.html_url) ?? `https://github.com/${repo.owner}/${repo.name}/pull/${number}`;
+                if (!state || !headSha) throw unavailable(UNREADABLE);
+                return { state, merged: body?.merged === true, headSha, htmlUrl };
+            },
+            signal
+        );
+
+        if (live.merged) throw conflict('Pull request is already merged');
+        if (live.state !== 'open') throw conflict('Pull request is closed');
+        if (request.sha && live.headSha !== request.sha) {
+            throw conflict(`Pull request head changed to ${live.headSha}`);
+        }
+
+        const merged = await mergeGitHubPullRequest(
+            this.#api,
+            repo,
+            { number, sha: request.sha ?? live.headSha, method: request.method },
+            signal
+        );
+        return { url: live.htmlUrl, sha: merged.sha };
+    }
+
+    /** Triggers a GitHub Actions `workflow_dispatch` run on the place's GitHub.com origin repository through the App API. */
+    async dispatchWorkflow(
+        place: Place,
+        request: { workflow: string; ref?: string; inputs?: Record<string, string> },
+        requestSignal: AbortSignal
+    ): Promise<{ workflow: string; ref: string; repository: string; url: string }> {
+        const signal = AbortSignal.any([requestSignal, this.#stopper.signal]);
+        signal.throwIfAborted();
+        const workflow = request.workflow.trim();
+        if (!workflow || workflow === '.' || workflow === '..' || !/^[a-zA-Z0-9._-]+$/.test(workflow)) {
+            throw invalid('Give a workflow file name (such as release.yml) or numeric workflow ID');
+        }
+        if (request.ref !== undefined && (!request.ref.trim() || /[\s\0]/.test(request.ref.trim()))) {
+            throw invalid('Workflow ref is not valid');
+        }
+        const address = await gitAnswer(place.path, ['remote', 'get-url', 'origin']);
+        const repo = address && parseRemote(address);
+        if (!address || !repo || !isGitHubComRemote(address)) throw invalid('Add a GitHub.com origin remote');
+
+        const repoPath = `/repos/${repo.owner}/${repo.name}`;
+        const ref = await this.#api.repository(
+            repo.owner,
+            repo.name,
+            async call => {
+                let targetRef = request.ref?.trim();
+                if (!targetRef) {
+                    const info = await call('GET', repoPath);
+                    signal.throwIfAborted();
+                    if (info.status < 200 || info.status >= 300) throw unavailable(failureMessage(info));
+                    targetRef = asString(asObject(info.body)?.default_branch);
+                    if (!targetRef) throw unavailable(UNREADABLE);
+                }
+                const payload: Record<string, unknown> = { ref: targetRef };
+                if (request.inputs && Object.keys(request.inputs).length > 0) {
+                    payload.inputs = request.inputs;
+                }
+                const response = await call(
+                    'POST',
+                    `${repoPath}/actions/workflows/${encodeURIComponent(workflow)}/dispatches`,
+                    payload
+                );
+                signal.throwIfAborted();
+                if (response.rateLimited) throw unavailable(failureMessage(response));
+                if (response.status === 403) {
+                    throw unavailable(
+                        failureMessage(response, 'The Clowdy GitHub App does not have permission to dispatch workflows')
+                    );
+                }
+                if (response.status === 404 || response.status === 422) {
+                    throw conflict(
+                        `GitHub refused to dispatch ${workflow} on ${targetRef}: check the workflow file, ref, inputs, and workflow_dispatch trigger`
+                    );
+                }
+                if (response.status < 200 || response.status >= 300) {
+                    throw unavailable(failureMessage(response, 'GitHub did not dispatch the workflow'));
+                }
+                return targetRef;
+            },
+            signal
+        );
+
+        return {
+            workflow,
+            ref,
+            repository: `${repo.owner}/${repo.name}`,
+            url: `https://github.com/${repo.owner}/${repo.name}/actions/workflows/${encodeURIComponent(workflow)}`,
+        };
     }
 }
