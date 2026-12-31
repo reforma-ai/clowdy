@@ -263,7 +263,7 @@ describe('MobileShell', () => {
         expect(view()).toBe('chat');
     });
 
-    it('links to About alongside Settings while a mobile app update is available', async () => {
+    it('links to About from the start of the footer while a mobile app update is available', async () => {
         const availableVersion = observable.box<string | undefined>(undefined);
         const unregister = registerMobilePlatformHooks({
             appUpdates: {
@@ -290,7 +290,7 @@ describe('MobileShell', () => {
             expect(buttonLabels()).not.toContain(label);
 
             await act(async () => runInAction(() => availableVersion.set('0.1.18')));
-            expect(buttonLabels().slice(-2)).toEqual([label, m.desktop_settings_command_open_settings()]);
+            expect(buttonLabels().slice(0, 2)).toEqual([label, m.desktop_space_open_archived_chats()]);
             await press(label, footer());
             expect([store.ui.settingsOpen, store.ui.settingsPage]).toEqual([true, 'about']);
 

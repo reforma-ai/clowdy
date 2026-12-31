@@ -28,7 +28,7 @@ import { ShellOverlays } from '../ShellOverlays';
 import { ChatUsageStatus } from '../UsageStatus';
 import { useShellServices } from '../useShellServices';
 import { InfoEdge } from './InfoEdge';
-import { MobileListActions } from './MobileListActions';
+import { MobileListActions, MobileUpdateButton } from './MobileListActions';
 import styles from './MobileShell.module.css';
 import { type MobileView, useViewSwipe } from './useViewSwipe';
 
@@ -217,6 +217,7 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                         <div ref={setSlot} className={styles.slot} />
                         {drawsFallback && (
                             <div className={styles.fallbackActions}>
+                                <MobileUpdateButton />
                                 <MobileListActions />
                             </div>
                         )}

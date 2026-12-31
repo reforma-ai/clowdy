@@ -205,6 +205,15 @@
     padding: var(--spacing-8);
 }
 
+/* Its plate is always drawn, so it keeps a step from the plate its neighbor has under a finger. */
+.listUpdate {
+    margin-inline-end: var(--spacing-4);
+}
+
+.fallbackActions > .listUpdate {
+    margin-inline-end: auto;
+}
+
 .slot {
     display: flex;
     flex: 1;
