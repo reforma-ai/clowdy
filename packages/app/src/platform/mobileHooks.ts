@@ -28,6 +28,7 @@ export type MobileNotificationPermission = 'granted' | 'denied' | 'prompt' | 'pr
 export interface MobileNotification extends DesktopNotification {
     status?: 'completion' | 'attention' | 'failure' | 'reply';
     spaceName?: string;
+    eventId?: string;
 }
 
 export interface MobileNotifications {

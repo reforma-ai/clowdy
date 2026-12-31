@@ -406,6 +406,8 @@ export interface BackendPushEvent {
     title: string;
     /** The Space's displayed name on the computer, when it has one. No chat message text. */
     spaceName?: string;
+    /** Per-generation identity shared with live app events so a phone can correlate a push and its local replay. */
+    eventId?: string;
 }
 
 export interface BackendPushRemoval {

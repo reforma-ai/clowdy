@@ -271,9 +271,12 @@ export function createWebRoot({
     let stopPendingNotification: (() => void) | undefined;
     const stopNotificationClicks = onNotificationClick?.(({ projectId, chatId }) => {
         stopPendingNotification?.();
-        // A native tap can launch the app before its connected device has loaded the project.
+        // A native tap can launch the app before account spaces and connected devices are ready.
         stopPendingNotification = when(
-            () => !!root.projectById(projectId) && !!root.projectById(root.uiProjectIdFor(projectId)),
+            () =>
+                root.phase === 'ready' &&
+                !!root.projectById(projectId) &&
+                !!root.projectById(root.uiProjectIdFor(projectId)),
             () => root.activity.open(projectId, chatId),
             { timeout: 30_000, onError: () => undefined }
         );

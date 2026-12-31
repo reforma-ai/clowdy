@@ -83,7 +83,7 @@ export class FcmProvider implements PushProvider {
 
     private async ask(
         target: PushTarget,
-        { title, body, data, sound, kind, spaceName, revision }: PushMessage
+        { title, body, data, sound, kind, spaceName, revision, eventId }: PushMessage
     ): Promise<PushAnswer> {
         return this.request(target, {
             ...(!target.drawsStatus && { notification: { title, body } }),
@@ -96,6 +96,7 @@ export class FcmProvider implements PushProvider {
                       space: spaceName ?? '',
                       sound: String(sound),
                       ...(revision !== undefined && { operation: 'show', revision: String(revision) }),
+                      ...(eventId && { eventId }),
                   }
                 : data,
             android: {
