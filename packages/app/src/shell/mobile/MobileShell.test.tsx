@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import * as m from '@clowdy/i18n/messages';
+import { observable, runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +10,7 @@ import { spaceSwitcher } from '../../features/agents/spaceSwitcherPreference';
 import { editDraftKey } from '../../features/chats/composerDrafts';
 import { filesOf, setFiles } from '../../features/chats/composerFiles';
 import { panelOrder } from '../../features/sidePanel/panelOrder';
+import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { AppShell } from '../AppShell';
 
@@ -132,6 +134,44 @@ describe('MobileShell', () => {
 
         await press(m.desktop_conversation_chat());
         expect(view()).toBe('chat');
+    });
+
+    it('links to About alongside Settings while a mobile app update is available', async () => {
+        const availableVersion = observable.box<string | undefined>(undefined);
+        const unregister = registerMobilePlatformHooks({
+            appUpdates: {
+                get availableVersion() {
+                    return availableVersion.get();
+                },
+                getVersion: async () => '0.1.17',
+                check: async () => null,
+            },
+        });
+        const label = m.desktop_settings_mobile_update_available({ version: '0.1.18' });
+        const footer = () => container.querySelector('[data-sidebar-footer]')!;
+        const buttonLabels = () =>
+            [...footer().querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={store}>
+                        <AppShell key="native-updates" />
+                    </RootStoreProvider>
+                )
+            );
+            await press(m.desktop_settings_copy_chats());
+            expect(buttonLabels()).not.toContain(label);
+
+            await act(async () => runInAction(() => availableVersion.set('0.1.18')));
+            expect(buttonLabels().slice(-2)).toEqual([label, m.desktop_settings_command_open_settings()]);
+            await press(label, footer());
+            expect([store.ui.settingsOpen, store.ui.settingsPage]).toEqual([true, 'about']);
+
+            await act(async () => runInAction(() => availableVersion.set(undefined)));
+            expect(buttonLabels()).not.toContain(label);
+        } finally {
+            unregister();
+        }
     });
 
     it('slides between the views with two fingers', async () => {

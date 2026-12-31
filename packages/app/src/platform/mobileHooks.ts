@@ -15,6 +15,8 @@ export interface MobileAppUpdate {
 }
 
 export interface MobileAppUpdates {
+    /** The latest available version from a successful check. */
+    readonly availableVersion?: string;
     getVersion(): Promise<string | null>;
     check(): Promise<MobileAppUpdate | null>;
 }
