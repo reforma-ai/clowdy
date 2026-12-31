@@ -4,6 +4,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-30
 
+- Choose how a single message reaches a working agent: right-click Send, or hold it on a phone, and pick **Steer** or **Add to queue**. Enter keeps the way set in Settings → Chat (awaiting integration).
 - Clowdy for Android, iPhone and iPad delivers chat activity through system notifications while the app is running. Allow them in Settings → Notifications, then tap a notification to open the chat (awaiting integration).
 - New worktrees always fetch fresh commits from `origin` before branching, even when starting from a local branch such as `main`, and Sync, Update and worktree creation fast-forward clean, idle checkouts of the default branch automatically. **Smart mode** now runs in the daemon across all your devices inside the unified **Sync** card in Settings → Source Control, paired with a configurable **Background updates** schedule (every hour by default) that keeps clean, idle main checkouts and worktrees up to date from their base whenever there are no conflicts (awaiting integration).
 - A separate Clowdy Nightly app can be installed alongside Stable on Android, iPhone and iPad. Nightly uses daily builds from `next` and updates through its own GitHub prerelease or TestFlight app (awaiting Nightly signing setup).

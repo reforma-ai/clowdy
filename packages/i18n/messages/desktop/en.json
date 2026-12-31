@@ -2832,7 +2832,7 @@
     "desktop_settings_chat_show_work_progress_desc": "Show the step checklist above the message box",
     "desktop_settings_providers_not_listed": "The daemon reported no agents",
     "desktop_settings_providers_looking": "Looking for agents…",
-    "desktop_settings_chat_busy_enter_help": "Steer it into the current turn, or queue it for the next one. Press {shortcut} to use the other option.",
+    "desktop_settings_chat_busy_enter_help": "Steer it into the current turn, or queue it for the next one. Press {shortcut} to use the other option, or right-click or hold Send to choose.",
     "desktop_settings_worktree_current_chat": "Current chat",
     "desktop_settings_worktree_folder_checkout": "Folder checkout",
     "desktop_settings_worktree_chat_new": "New worktree",
