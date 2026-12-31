@@ -40,6 +40,7 @@ export * from './sshAgent';
 export * from './sshKey';
 export * from './sshRelay';
 export * from './terminals';
+export * from './tools';
 export * from './usage';
 export * from './workspaceAuthority';
 export * from './workspaceCapabilities';

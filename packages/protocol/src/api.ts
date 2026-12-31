@@ -255,6 +255,9 @@ export interface RunPromptSuggestion {
  * POST /v1/mcp/oauth/start                -> McpOAuthStartResult (starts PKCE + DCR for an HTTP MCP server; body: { id, projectId?, redirectUri })
  * POST /v1/mcp/oauth/finish               -> McpAuthResult (completes OAuth code exchange and stores tokens in SecretBox; body: { state, code?, error?, errorDescription? })
  * POST /v1/mcp/oauth/sign-out             -> McpAuthResult (removes stored OAuth tokens/registration for an MCP server; body: { id, projectId? })
+ * GET  /v1/tools                          -> DeviceTools (developer tools discovered on the daemon machine, with install capability and ignored flags)
+ * POST /v1/tools/install                  -> { ok: true } (body `DeviceToolInstallRequest`: installs a missing tool for the user's account; progress is `DeviceTool.maintenance`)
+ * POST /v1/tools/ignore                   -> { ok: true } (body `DeviceToolIgnoreRequest`: marks or unmarks a tool as ignored on this device)
  * GET  /v1/agents/:id/models              -> AgentModels (cached for one hour, persisted in SQLite, and refreshed in the background when stale; custom agents are probed only with `?probe=1`, which opens an ACP session without a prompt)
  * GET  /v1/agents                         -> AgentInfo[] (every agent the daemon knows, with whether it can start one on this machine, who is
  *                                            signed in, its subscription usage and its settings; answers at once with what is cached and
@@ -417,6 +420,9 @@ export const ROUTES = {
     mcpOauthFinish: '/v1/mcp/oauth/finish',
     mcpOauthSignOut: '/v1/mcp/oauth/sign-out',
     agents: '/v1/agents',
+    tools: '/v1/tools',
+    toolsInstall: '/v1/tools/install',
+    toolsIgnore: '/v1/tools/ignore',
     agentModels: (agentId: string) => `/v1/agents/${encodeURIComponent(agentId)}/models`,
     /** `POST` opens a terminal with the agent's sign-in command typed and run (`AgentInfo.canSignInInTerminal`); see `terminals.ts`. */
     agentSignInTerminal: (agentId: string) => `/v1/agents/${encodeURIComponent(agentId)}/sign-in-terminal`,

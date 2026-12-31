@@ -50,6 +50,7 @@ import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
 import { SSH_RELAY_OPERATION, SSH_RELAY_PATH } from './sshRelay';
 import { isTerminalSize } from './terminals';
+import { DEVICE_TOOL_IDS } from './tools';
 
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
 export type BackendWorkspaceMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
@@ -1482,6 +1483,27 @@ const OPERATION_SPECS = [
         query: { host: text(255) },
         required: ['host'],
         ownerOnly: true,
+    }),
+    defineOp({
+        operation: 'tools-get',
+        method: 'GET',
+        path: '/v1/tools',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'tools-install',
+        method: 'POST',
+        path: '/v1/tools/install',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS) }),
+    }),
+    defineOp({
+        operation: 'tools-ignore',
+        method: 'POST',
+        path: '/v1/tools/ignore',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS), ignored: z.boolean() }),
     }),
     defineOp({
         operation: 'ssh-key-get',
