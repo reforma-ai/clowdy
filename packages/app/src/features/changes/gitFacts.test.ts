@@ -882,6 +882,53 @@ describe('gitStatusComparison', () => {
         expect(
             gitStatusComparison({
                 ...branchStatus,
+                upstream: { name: 'origin/clowdy/ab12cd34', ahead: 3, behind: 0 },
+            })
+        ).toEqual({
+            branch: 'clowdy/ab12cd34',
+            comparisonAhead: { base: 'origin/main', count: 2 },
+            upstreamAhead: 3,
+        });
+        expect(
+            gitStatusComparison({
+                ...branchStatus,
+                upstream: { name: 'origin/clowdy/ab12cd34', ahead: 2, behind: 1 },
+            })
+        ).toEqual({
+            branch: 'clowdy/ab12cd34',
+            comparisonAhead: { base: 'origin/main', count: 2 },
+            upstreamAhead: 2,
+        });
+        expect(
+            gitStatusComparison({
+                ...branchStatus,
+                upstream: { name: 'origin/clowdy/ab12cd34', ahead: 0, behind: 1 },
+            })
+        ).toEqual({
+            branch: 'clowdy/ab12cd34',
+            comparisonAhead: { base: 'origin/main', count: 2 },
+        });
+        expect(
+            gitStatusComparison({
+                ...branchStatus,
+                upstream: { name: 'origin/clowdy/ab12cd34', ahead: 2, behind: 0, gone: true },
+            })
+        ).toEqual({
+            branch: 'clowdy/ab12cd34',
+            comparisonAhead: { base: 'origin/main', count: 2 },
+        });
+        expect(
+            gitStatusComparison({
+                ...branchStatus,
+                upstream: { name: 'origin/main', ahead: 2, behind: 0 },
+            })
+        ).toEqual({
+            branch: 'clowdy/ab12cd34',
+            comparisonAhead: { base: 'origin/main', count: 2 },
+        });
+        expect(
+            gitStatusComparison({
+                ...branchStatus,
                 head: { kind: 'detached', commit: '1234567' },
             })
         ).toBeNull();

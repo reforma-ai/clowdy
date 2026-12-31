@@ -4098,6 +4098,16 @@
     "desktop_workspace_scope_commit": "Commit {sha}",
     "desktop_settings_worktrees": "Worktrees",
     "desktop_workspace_comparison_base_ahead": "Rama de comparación: {current} está {ahead} delante de {base}",
+    "desktop_workspace_unpushed_commits": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} commit sin subir a origin",
+                "category=*": "{count} commits sin subir a origin"
+            }
+        }
+    ],
     "desktop_workspace_comparison_count_ahead": "{count} delante",
     "desktop_workspace_comparison_count_behind": "{count} detrás",
     "desktop_workspace_comparison_relation_ahead": "está {relation} de",

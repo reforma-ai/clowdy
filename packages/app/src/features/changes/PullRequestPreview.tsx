@@ -24,6 +24,7 @@ export const PullRequestPreview = observer(function PullRequestPreview({
     pr,
     provider,
     stale,
+    warning,
     note,
 }: {
     projectId: ProjectId;
@@ -31,6 +32,8 @@ export const PullRequestPreview = observer(function PullRequestPreview({
     /** `gitlab` for a merge request. */
     provider?: 'gitlab';
     stale?: boolean;
+    /** Something local that is not reflected in the pull request yet, such as unpushed commits. */
+    warning?: string;
     /** What else there is to know of the place it is shown at. */
     note?: string;
 }) {
@@ -53,6 +56,11 @@ export const PullRequestPreview = observer(function PullRequestPreview({
                         <PullRequestStatus state={pr.state} />
                         {run && !hasNoChecks && <CiRunSummary run={run} className={styles.summary} />}
                     </Text>
+                    {warning && (
+                        <Text variant="xs" color="warning">
+                            {warning}
+                        </Text>
+                    )}
                     {(stale || (run && failed)) && (
                         <Text variant="xs" color="secondary">
                             {m.desktop_git_request_last_known_status()}

@@ -4239,6 +4239,18 @@
     "desktop_workspace_scope_commit": "Коммит {sha}",
     "desktop_settings_worktrees": "Worktrees",
     "desktop_workspace_comparison_base_ahead": "Ветка сравнения: {current} опережает {base} на {ahead}",
+    "desktop_workspace_unpushed_commits": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} коммит не отправлен в origin",
+                "category=few": "{count} коммита не отправлены в origin",
+                "category=many": "{count} коммитов не отправлены в origin",
+                "category=*": "{count} коммита не отправлены в origin"
+            }
+        }
+    ],
     "desktop_workspace_comparison_count_ahead": "{count} впереди",
     "desktop_workspace_comparison_count_behind": "{count} позади",
     "desktop_workspace_comparison_relation_ahead": "на {relation}",

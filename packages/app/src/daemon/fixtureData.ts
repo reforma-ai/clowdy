@@ -922,7 +922,16 @@ export interface FixtureWorktree
         Partial<
             Pick<
                 WorktreeInfo,
-                'branch' | 'missing' | 'locked' | 'changes' | 'submodules' | 'merged' | 'active' | 'base'
+                | 'branch'
+                | 'missing'
+                | 'locked'
+                | 'changes'
+                | 'submodules'
+                | 'merged'
+                | 'active'
+                | 'base'
+                | 'comparisonAhead'
+                | 'upstreamAhead'
             >
         > {}
 
