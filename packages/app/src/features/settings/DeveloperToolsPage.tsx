@@ -12,12 +12,14 @@ import { Check, ChevronDown, ChevronRight, CodeBraces, CodeSlash, Search } from 
 import { Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
+import { createPortal } from 'react-dom';
 
 import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useRootStore } from '../../stores';
 import { deviceToolOperationId } from '../../stores/DeviceToolsStore';
 import { useTargetTransport } from '../../stores/daemonScope';
 import styles from './DeveloperToolsPage.module.css';
+import { groupDeveloperTools, sortDeveloperTools } from './developerToolGroups';
 import { InstallActions } from './providers/InstallActions';
 import { OperationDialog } from './providers/OperationDialog';
 import { useOperation } from './providers/useOperation';
@@ -170,7 +172,12 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
 });
 
 /** The developer tools of the device chosen in Settings, with its own installs and ignored reminders. */
-export const DeveloperToolsPage = observer(function DeveloperToolsPage() {
+export const DeveloperToolsPage = observer(function DeveloperToolsPage({
+    headerTarget,
+}: {
+    /** Where the page's own action goes, at the end of the title's line. */
+    headerTarget: HTMLElement | null;
+}) {
     const root = useRootStore();
     const transport = useTargetTransport();
     const store = root.toolsFor(transport);
@@ -199,78 +206,74 @@ export const DeveloperToolsPage = observer(function DeveloperToolsPage() {
         );
 
     const tools = store.tools ?? [];
-    const shown = tools
-        .filter(tool => !tool.ignored)
-        .sort(
-            (a, b) =>
-                Number(a.installed) - Number(b.installed) ||
-                Number(!!b.required) - Number(!!a.required) ||
-                a.name.localeCompare(b.name)
-        );
-    const ignored = tools.filter(tool => tool.ignored).sort((a, b) => a.name.localeCompare(b.name));
+    const groups = groupDeveloperTools(tools.filter(tool => !tool.ignored));
+    const ignored = sortDeveloperTools(tools.filter(tool => tool.ignored));
 
     return (
-        <SettingsLayout.Page>
-            <SettingsLayout.Section
-                title={m.desktop_settings_device_section()}
-                description={m.desktop_tools_description()}
-                searchId="developer-tools.catalog"
-                action={
+        <SettingsLayout.Page description={m.desktop_tools_description()}>
+            {headerTarget &&
+                createPortal(
                     <Button
                         size="sm"
                         isPending={checking || store.status === 'loading'}
                         onPress={() => void checkAgain()}
                     >
                         {m.desktop_connections_check_again()}
-                    </Button>
-                }
-            >
-                {store.status === 'failed' && <ReadFailed message={store.error} onRetry={() => void store.refresh()} />}
-                {!store.tools && store.status !== 'failed' && <PanelLoadingState label={m.desktop_tools_checking()} />}
-                {store.tools && (
+                    </Button>,
+                    headerTarget
+                )}
+            {store.status === 'failed' && <ReadFailed message={store.error} onRetry={() => void store.refresh()} />}
+            {!store.tools && store.status !== 'failed' && <PanelLoadingState label={m.desktop_tools_checking()} />}
+            {groups.map(group => (
+                <SettingsLayout.Section key={group.id} title={group.title()} searchId={`developer-tools.${group.id}`}>
                     <SettingsLayout.Card divided={false} className={styles.card}>
                         <GridList
-                            aria-label={m.desktop_tools_title()}
+                            aria-label={group.title()}
                             selectionMode="none"
                             keyboardNavigationBehavior="tab"
                             className={styles.list}
                         >
-                            {shown.map(tool => (
+                            {group.tools.map(tool => (
                                 <GridListItem key={tool.id} id={tool.id} textValue={tool.name}>
                                     <Slot slot="label" as="div">
                                         <ToolRow tool={tool} />
                                     </Slot>
                                 </GridListItem>
                             ))}
-                            {ignored.length > 0 && (
-                                <GridListItem
-                                    id="ignored"
-                                    textValue={m.desktop_tools_ignored()}
-                                    expanded={showIgnored}
-                                    onAction={() => setShowIgnored(value => !value)}
-                                >
-                                    <Slot slot="label" as="div" className={styles.fold}>
-                                        <span className={styles.mark}>
-                                            {showIgnored ? <ChevronDown /> : <ChevronRight />}
-                                        </span>
-                                        <Text variant="sm">
-                                            {m.desktop_tools_ignored_count({ count: ignored.length })}
-                                        </Text>
-                                    </Slot>
-                                </GridListItem>
-                            )}
-                            {showIgnored &&
-                                ignored.map(tool => (
-                                    <GridListItem key={tool.id} id={tool.id} textValue={tool.name}>
-                                        <Slot slot="label" as="div">
-                                            <ToolRow tool={tool} />
-                                        </Slot>
-                                    </GridListItem>
-                                ))}
                         </GridList>
                     </SettingsLayout.Card>
-                )}
-            </SettingsLayout.Section>
+                </SettingsLayout.Section>
+            ))}
+            {ignored.length > 0 && (
+                <SettingsLayout.Card divided={false} className={styles.card}>
+                    <GridList
+                        aria-label={m.desktop_tools_ignored()}
+                        selectionMode="none"
+                        keyboardNavigationBehavior="tab"
+                        className={styles.list}
+                    >
+                        <GridListItem
+                            id="ignored"
+                            textValue={m.desktop_tools_ignored()}
+                            expanded={showIgnored}
+                            onAction={() => setShowIgnored(value => !value)}
+                        >
+                            <Slot slot="label" as="div" className={styles.fold}>
+                                <span className={styles.mark}>{showIgnored ? <ChevronDown /> : <ChevronRight />}</span>
+                                <Text variant="sm">{m.desktop_tools_ignored_count({ count: ignored.length })}</Text>
+                            </Slot>
+                        </GridListItem>
+                        {showIgnored &&
+                            ignored.map(tool => (
+                                <GridListItem key={tool.id} id={tool.id} textValue={tool.name}>
+                                    <Slot slot="label" as="div">
+                                        <ToolRow tool={tool} />
+                                    </Slot>
+                                </GridListItem>
+                            ))}
+                    </GridList>
+                </SettingsLayout.Card>
+            )}
         </SettingsLayout.Page>
     );
 });
