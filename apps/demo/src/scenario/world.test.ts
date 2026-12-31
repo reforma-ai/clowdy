@@ -4,6 +4,8 @@ import { projectsOf } from '../runtime/boot';
 import { DemoTransport } from '../runtime/DemoTransport';
 import { createWorld } from './world';
 
+import type { CommandInput } from '@clowdy/app/daemon/transport';
+
 const world = createWorld();
 const devices = [world.computer, ...Object.values(world.devices)];
 
@@ -51,6 +53,23 @@ describe('DemoTransport', () => {
     const { projectId } = world.start;
     const transport = new DemoTransport(createWorld().computer, { isLocal: true });
     const place = { folderId: 'fld_orbit', workspaceId: 'wks_views' };
+
+    it('starts a new chat in any worktree of the scenario', async () => {
+        for (const device of [createWorld().computer, ...Object.values(createWorld().devices)]) {
+            const daemon = new DemoTransport(device, { isLocal: false });
+
+            for (const { projectId, workspace } of device.data.chats) {
+                if (!workspace) continue;
+
+                const { folderId, path, id } = workspace;
+
+                expect(
+                    await daemon.command({ type: 'workspace.open', projectId, folderId, path } as CommandInput),
+                    path
+                ).toMatchObject({ ok: true, data: { workspace: { id } } });
+            }
+        }
+    });
 
     it('commits the chosen files of a worktree', async () => {
         const before = await transport.getGitStatus(projectId, place);

@@ -1,6 +1,6 @@
 import { createFixtureData, DEFAULT_STATUSES } from '@clowdy/app/daemon/fixtureData';
 
-import { hashOf } from '../runtime/checkout';
+import { hashOf, headOf } from '../runtime/checkout';
 
 import type { FixtureData } from '@clowdy/app/daemon/fixtureData';
 import type {
@@ -303,6 +303,12 @@ export class DeviceBuilder {
     ) {
         this.device.repositories.push({ path, remoteUrl, checkout, worktrees });
         this.#data.git[path] = { remoteUrl, branch: checkout.branch };
+        // A new chat in a worktree of the scenario finds it here.
+        this.#data.worktrees![path] = worktrees.map(worktree => ({
+            path: worktree.path,
+            branch: worktree.checkout.branch,
+            head: headOf(worktree.checkout).slice(0, 7),
+        }));
         this.device.files[path] = files;
         this.#data.files[path] = Object.keys(files);
         this.device.servers[path] = servers;

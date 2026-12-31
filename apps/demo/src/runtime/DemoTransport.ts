@@ -121,9 +121,22 @@ export class DemoTransport extends FixtureTransport {
     override async command(command: CommandInput): Promise<CommandResult> {
         const result = await super.command(command);
 
-        if (result.ok) this.onCommand?.(command);
+        if (result.ok) {
+            if (command.type === 'chat.send') this.#nameChat(command.chatId, command.text);
+            this.onCommand?.(command);
+        }
 
         return result;
+    }
+
+    /** A new chat is named after its first message. In the app an agent names it. */
+    #nameChat(chatId: string, text: string): void {
+        const chat = this.device.data.chats.find(({ id }) => id === chatId);
+        const [line = ''] = text.trim().split('\n');
+        if (chat?.title !== 'New chat' || line === '') return;
+
+        chat.title = line.length > 48 ? `${line.slice(0, 47).trimEnd()}…` : line;
+        this.#publish(chat.projectId, { type: 'chat.upserted', chat });
     }
 
     /* The feed: the events of the fixture and those of the script share one count, so none is taken for a repeat. */
