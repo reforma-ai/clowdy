@@ -5,6 +5,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, Lock } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
 
 import { LinkButton } from '../../../shared/LinkButton';
 import { useTargetTransport } from '../../../stores/daemonScope';
@@ -39,8 +40,8 @@ export function SshKeyCard({ site }: SshKeyCardProps) {
     return (
         <SettingsLayout.Card as="section" aria-label={m.desktop_ssh_key()} className={providerStyles.card}>
             <SettingsLayout.Block className={providerStyles.identity}>
-                <span className={providerStyles.icon}>
-                    <Lock size={24} aria-hidden="true" />
+                <span className={cn(providerStyles.icon, providerStyles.iconBadge)}>
+                    <Lock size={14} aria-hidden="true" />
                 </span>
                 <div className={providerStyles.who}>
                     <Text variant="md" weight="medium">

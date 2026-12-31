@@ -50,6 +50,7 @@ import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
 import { SSH_RELAY_OPERATION, SSH_RELAY_PATH } from './sshRelay';
 import { isTerminalSize } from './terminals';
+import { DEVICE_TOOL_IDS } from './tools';
 
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
 export type BackendWorkspaceMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
@@ -131,6 +132,8 @@ const MEMBER_COMMAND_2 = { access: 'member', since: 2 } as const;
 const OWNER_COMMAND_3 = { access: 'owner', since: 3 } as const;
 /** Admitted since contract revision 4. */
 const OWNER_COMMAND_4 = { access: 'owner', since: 4 } as const;
+/** Admitted since contract revision 8. */
+const MEMBER_COMMAND_8 = { access: 'member', since: 8 } as const;
 const localOnlyCommand = (reason: string) => ({ access: 'local-only', reason }) as const;
 
 const RETIRED_TASKS_REASON = 'Tasks are managed by the collaboration backend';
@@ -167,6 +170,7 @@ export const BACKEND_WORKSPACE_COMMAND_POLICY = {
     'chat.delete': MEMBER_COMMAND,
     'chat.send': MEMBER_COMMAND,
     'chat.edit': MEMBER_COMMAND,
+    'chat.retrySetup': MEMBER_COMMAND_8,
     'chat.fork': MEMBER_COMMAND,
     'chat.removeQueued': MEMBER_COMMAND,
     'chat.moveQueued': MEMBER_COMMAND,
@@ -1357,6 +1361,7 @@ const OPERATION_SPECS = [
         operation: 'server-update-get',
         method: 'GET',
         path: '/v1/server-update',
+        query: { status: boolFlag },
         ownerOnly: true,
         deadlineMs: SLOW_DEADLINE_MS,
     }),
@@ -1482,6 +1487,35 @@ const OPERATION_SPECS = [
         query: { host: text(255) },
         required: ['host'],
         ownerOnly: true,
+    }),
+    defineOp({ operation: 'git-identity-get', method: 'GET', path: '/v1/git-identity', ownerOnly: true }),
+    defineOp({
+        operation: 'git-identity-set',
+        method: 'POST',
+        path: '/v1/git-identity',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ name: z.string().max(200), email: z.string().max(320) }),
+    }),
+    defineOp({
+        operation: 'tools-get',
+        method: 'GET',
+        path: '/v1/tools',
+        ownerOnly: true,
+        deadlineMs: SLOW_DEADLINE_MS,
+    }),
+    defineOp({
+        operation: 'tools-install',
+        method: 'POST',
+        path: '/v1/tools/install',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS) }),
+    }),
+    defineOp({
+        operation: 'tools-ignore',
+        method: 'POST',
+        path: '/v1/tools/ignore',
+        ownerOnly: true,
+        bodySchema: z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS), ignored: z.boolean() }),
     }),
     defineOp({
         operation: 'ssh-key-get',

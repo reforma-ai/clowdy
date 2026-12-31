@@ -10,6 +10,7 @@ import {
 } from '@clowdy/protocol';
 
 import type {
+    InteractiveCaughtUp,
     InteractiveErrorCode,
     InteractiveLane,
     InteractiveLimits,
@@ -48,6 +49,8 @@ export interface InteractiveFeed {
     head(): number;
     /** Why the feed cannot go on from `cursor`; `undefined` when it can. */
     refusal(cursor: number): InteractiveResync['details'] | undefined;
+    /** Whether replaying non-message events after `after` would be heavier than taking a fresh snapshot (`resync`). */
+    tooFarBehind?(after: number, projectId: string | undefined): boolean;
     rows(after: number, projectId: string | undefined, limit: number): InteractiveFeedRow[];
     /** Optional batch reader that also returns `nextCursor` across filtered-out rows so cursor keeps advancing. */
     batch?(
@@ -147,6 +150,8 @@ interface Subscription {
     position: number;
     /** The missed `stream.item` events up to here are left out: the client was told and reads the streams it shows. */
     skipItemsUpTo?: number;
+    /** The head cursor at subscribe time when catching up; once passed, `caught-up` is sent once and this clears. */
+    catchUpTo?: number;
     controller: AbortController;
 }
 
@@ -679,7 +684,8 @@ export class InteractiveSession {
         if (!feed) return this.error('unsupported_route', 'This target has no change feed', 'not_started', frame.id);
         if (this.subscriptions.size >= this.limits.maxSubscriptions)
             return this.error('overloaded', 'Too many subscriptions are open on this socket', 'not_started', frame.id);
-        const cursor = frame.cursor ?? feed.head();
+        const head = feed.head();
+        const cursor = frame.cursor ?? head;
         const refusal = feed.refusal(cursor);
         if (refusal) {
             const resync: InteractiveResync = {
@@ -691,11 +697,22 @@ export class InteractiveSession {
             this.send(JSON.stringify(resync));
             return;
         }
+        if (frame.cursor !== undefined && cursor < head && feed.tooFarBehind?.(cursor, frame.projectId)) {
+            const resync: InteractiveResync = {
+                v: INTERACTIVE_VERSION,
+                type: 'resync',
+                id: frame.id,
+                details: { reason: 'behind', cursor, head },
+            };
+            this.send(JSON.stringify(resync));
+            return;
+        }
         const subscription: Subscription = {
             id: frame.id,
             projectId: frame.projectId,
             position: cursor,
             skipItemsUpTo: frame.skipItems && feed.skipItemsUpTo?.(cursor),
+            catchUpTo: frame.cursor !== undefined && cursor < head ? head : undefined,
             controller: new AbortController(),
         };
         this.subscriptions.set(frame.id, subscription);
@@ -704,6 +721,7 @@ export class InteractiveSession {
             type: 'subscribed',
             id: frame.id,
             cursor,
+            head,
             ...(subscription.skipItemsUpTo !== undefined && { itemsSkipped: true }),
         };
         this.send(JSON.stringify(subscribed));
@@ -760,6 +778,18 @@ export class InteractiveSession {
                       };
                 if (batch.rows.length === 0) {
                     subscription.position = Math.max(subscription.position, batch.nextCursor);
+                    if (subscription.catchUpTo !== undefined) {
+                        const caughtUpCursor = Math.max(subscription.position, subscription.catchUpTo);
+                        subscription.position = caughtUpCursor;
+                        subscription.catchUpTo = undefined;
+                        const caughtUp: InteractiveCaughtUp = {
+                            v: INTERACTIVE_VERSION,
+                            type: 'caught-up',
+                            id: subscription.id,
+                            cursor: caughtUpCursor,
+                        };
+                        if (signal.aborted || !this.send(JSON.stringify(caughtUp))) return;
+                    }
                     await feed.wait(FEED_IDLE_MS, signal);
                     continue;
                 }
@@ -774,6 +804,17 @@ export class InteractiveSession {
                 // Only a batch that went out whole passes the rows filtered out behind it: the rest of a stopped one is still to be sent.
                 if (sent === batch.rows.length)
                     subscription.position = Math.max(subscription.position, batch.nextCursor);
+                if (subscription.catchUpTo !== undefined && subscription.position >= subscription.catchUpTo) {
+                    const caughtUpCursor = subscription.position;
+                    subscription.catchUpTo = undefined;
+                    const caughtUp: InteractiveCaughtUp = {
+                        v: INTERACTIVE_VERSION,
+                        type: 'caught-up',
+                        id: subscription.id,
+                        cursor: caughtUpCursor,
+                    };
+                    if (signal.aborted || !this.send(JSON.stringify(caughtUp))) return;
+                }
                 // Let requests and other subscriptions run between batches.
                 await new Promise(resolve => setImmediate(resolve));
             }

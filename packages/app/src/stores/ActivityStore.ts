@@ -104,6 +104,8 @@ function activityDraftTitle(doc: SyncedComposerDoc): string {
 interface ActivitySource {
     supported: boolean;
     chatCompletions: boolean;
+    failureReads: boolean;
+    questionReads: boolean;
     readSyncSupported: boolean;
     draftSyncSupported: boolean;
     cursor: number;
@@ -184,6 +186,14 @@ export class ActivityStore {
         return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.chatCompletions ?? false;
     }
 
+    failureReadsForDaemon(daemonId: string): boolean {
+        return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.failureReads ?? false;
+    }
+
+    questionReadsForDaemon(daemonId: string): boolean {
+        return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.questionReads ?? false;
+    }
+
     readSyncSupportedForDaemon(daemonId = this.primaryId): boolean {
         return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.readSyncSupported ?? false;
     }
@@ -260,7 +270,12 @@ export class ActivityStore {
         }
     }
 
-    /** Records an updated peer read state returned from `PUT /chat-read` so later rehydration stays current. */
+    /** The cached read document before the next activity event is applied. */
+    readStateForDaemon(projectId: ProjectId, daemonId: string): ChatReadState | undefined {
+        return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.readStates.get(projectId);
+    }
+
+    /** Records a successful peer read update for later rehydration. */
     recordPeerReadState(daemonId: string, projectId: ProjectId, readState: ChatReadState): void {
         const source = this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source;
         source?.readStates.set(projectId, readState);
@@ -293,6 +308,8 @@ export class ActivityStore {
         let source: ActivitySource = {
             supported: snapshot !== undefined,
             chatCompletions: snapshot?.chatCompletions === true,
+            failureReads: snapshot?.failureReads === true,
+            questionReads: snapshot?.questionReads === true,
             readSyncSupported: snapshot?.readStates !== undefined,
             draftSyncSupported: snapshot?.drafts !== undefined || snapshot?.newDrafts !== undefined,
             cursor,

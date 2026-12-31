@@ -39,13 +39,14 @@ export function outputLog(output: string): string {
     );
 }
 
-/** A progress bar redraws one line with carriage returns: only what it ended on says anything. */
+/** A progress bar redraws one line with carriage returns: only what it ended on says anything, and of curl's row of `#` only the percent beside it. */
 const lastRedraw = (line: string): string =>
     line
         .split('\r')
         .filter(part => part.trim())
         .at(-1)
-        ?.trim() ?? '';
+        ?.trim()
+        .replace(/^#[#=O\s-]*(?=\d|$)/, '') ?? '';
 
 /** What a program said last: escape sequences and progress redraws removed, the final few lines of what is left. */
 export function outputTail(output: string): string {

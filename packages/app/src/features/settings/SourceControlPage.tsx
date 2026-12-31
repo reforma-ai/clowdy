@@ -23,11 +23,11 @@ import {
     savePullRequestAttribution,
     sourceControlPreferences,
 } from '../changes/sourceControlPreferences';
+import { CommitAuthorRow } from './commitAuthor/CommitAuthorRow';
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
-import { openDeviceSettings } from './openDeviceSettings';
 import { isUsableProvider } from './providers/providerView';
-import { SettingsDaemonScope } from './SettingsDaemonScope';
+import { SettingsDaemonScope, selectedSettingsTransport } from './SettingsDaemonScope';
 import { settingReadError } from './settingReadError';
 import { SshKeySection } from './sshKey/SshKeyCard';
 import { WorktreeCleanupRow } from './WorktreeCleanupRow';
@@ -75,6 +75,14 @@ const AUTO_UPDATE_INTERVAL_OPTIONS: ReadonlyArray<{ id: GitAutoUpdateInterval; l
     },
 ];
 
+/** The worktree choices a daemon acts on. With an account they are the same on every device, and belong with the preferences of the person. */
+const DeviceWorktreeRows = () => (
+    <>
+        <WorktreeStartRow />
+        <WorktreeCleanupRow />
+    </>
+);
+
 /** What the daemon of the chosen device keeps: its sign-ins, how it writes commits, and where it starts worktrees. */
 const DeviceSourceControl = observer(function DeviceSourceControl() {
     const root = useRootStore();
@@ -91,12 +99,17 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
     const savingAttributionRef = useRef(false);
     const selected = commitMessageAgent(agents);
     const options = [
-        { id: '$off', label: 'Off', provider: null },
+        { id: '$off', label: 'Off', provider: null, isDisabled: false },
         ...agents
             .filter(agent => agent.gitTextPriority !== undefined && isUsableProvider(agent))
             .slice()
             .sort((a, b) => a.gitTextPriority! - b.gitTextPriority! || a.name.localeCompare(b.name))
-            .map(agent => ({ id: agent.id, label: agent.name, provider: agent.id })),
+            .map(agent => ({
+                id: agent.id,
+                label: agent.name,
+                provider: agent.id,
+                isDisabled: !writesCommitMessages(agent),
+            })),
     ];
 
     useEffect(() => {
@@ -206,30 +219,16 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                 title={m.desktop_settings_extra_commit_messages_and_pull_requests()}
             >
                 <SettingsLayout.Card>
+                    <CommitAuthorRow />
                     <SettingsLayout.Row
                         searchId="source-control.git-text-provider"
                         title={m.desktop_settings_extra_git_text_provider()}
                         description={m.desktop_settings_extra_generate_sends_changes_to_this_provider_for_commit_messages_and_pull_request_descriptions()}
                         footer={
-                            selected &&
-                            (selected.textNote || !writesCommitMessages(selected)) && (
-                                <>
-                                    {selected.textNote && (
-                                        <Text variant="sm" color="secondary">
-                                            {i18nDaemon(selected.textNote, selected.textNoteMessage)}
-                                        </Text>
-                                    )}
-                                    {!writesCommitMessages(selected) && (
-                                        <Button
-                                            variant="inline"
-                                            color="secondary"
-                                            size="sm"
-                                            onPress={() => openDeviceSettings(root, 'providers', transport)}
-                                        >
-                                            {m.desktop_settings_provider_setup_selected({ provider: selected.name })}
-                                        </Button>
-                                    )}
-                                </>
+                            selected?.textNote && (
+                                <Text variant="sm" color="secondary">
+                                    {i18nDaemon(selected.textNote, selected.textNoteMessage)}
+                                </Text>
                             )
                         }
                     >
@@ -238,7 +237,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                             size="sm"
                             isDisabled={saving || status !== 'ready'}
                             items={options}
-                            selectedKey={selected ? (isUsableProvider(selected) ? selected.id : null) : '$off'}
+                            selectedKey={selected ? (writesCommitMessages(selected) ? selected.id : null) : '$off'}
                             placeholder={
                                 selected
                                     ? m.desktop_settings_provider_selected_unavailable({ provider: selected.name })
@@ -250,7 +249,9 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                                 if (choice) void selectProvider(choice.provider);
                             }}
                         >
-                            {option => <ListBoxItem id={option.id} text={option.label} />}
+                            {option => (
+                                <ListBoxItem id={option.id} text={option.label} isDisabled={option.isDisabled} />
+                            )}
                         </Select>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
@@ -290,7 +291,11 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_extra_sync()} searchId="source-control.sync">
+            <SettingsLayout.Section
+                title={m.desktop_settings_extra_sync()}
+                description={devicePreferences.isShared ? m.desktop_settings_window_section_description() : undefined}
+                searchId="source-control.sync"
+            >
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         searchId="source-control.auto-sync"
@@ -356,18 +361,23 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
-                <SettingsLayout.Card>
-                    <WorktreeStartRow />
-                    <WorktreeCleanupRow />
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+            {!devicePreferences.isShared && (
+                <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
+                    <SettingsLayout.Card>
+                        <DeviceWorktreeRows />
+                    </SettingsLayout.Card>
+                </SettingsLayout.Section>
+            )}
         </>
     );
 });
 
-/** Settings > Source control: what the chosen device acts on, and below it the preferences of the person that only the app uses. */
+/** Settings > Source control: what the chosen device acts on, and below it the preferences of the person. */
 export const SourceControlPage = observer(function SourceControlPage() {
+    const root = useRootStore();
+    // The part of the device above says when it cannot be reached.
+    const isDeviceReady = selectedSettingsTransport(root) !== undefined;
+
     return (
         <SettingsLayout.Page>
             <SettingsDaemonScope isPart>
@@ -378,7 +388,13 @@ export const SourceControlPage = observer(function SourceControlPage() {
                 title={m.desktop_settings_window_section()}
                 description={m.desktop_settings_window_section_description()}
             >
-                <WorktreeDefaultsCard />
+                <WorktreeDefaultsCard>
+                    {devicePreferences.isShared && isDeviceReady && (
+                        <SettingsDaemonScope isPart>
+                            <DeviceWorktreeRows />
+                        </SettingsDaemonScope>
+                    )}
+                </WorktreeDefaultsCard>
             </SettingsLayout.Section>
             <SettingsLayout.Section title={m.desktop_settings_extra_diffs()} searchId="source-control.diffs">
                 <SettingsLayout.Card>

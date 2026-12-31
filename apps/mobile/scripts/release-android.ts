@@ -21,21 +21,29 @@ import {
 
 import type { MobileReleaseChannel } from './release-channel';
 
-const apkNamePattern = /^Clowdy-\d+\.\d+\.(\d+)-android\.apk$/;
-const retainedApks = 10;
+const apkNamePattern = /^Clowdy-\d+\.\d+\.([1-9]\d*)-android\.apk$/;
 
 function apkVersionCode(name: string): number {
     return Number(apkNamePattern.exec(name)?.[1] ?? 0);
 }
 
-async function writeMetadata(apk: string, output: string, version: string, versionCode: number): Promise<void> {
+async function writeMetadata(
+    apk: string,
+    output: string,
+    version: string,
+    versionCode: number,
+    revision?: string
+): Promise<void> {
     const info = await stat(apk);
     const { size } = info;
     if (!info.isFile() || size === 0 || size > 512 * 1024 * 1024)
         throw new Error(`Invalid Android release APK size: ${size}`);
     const hash = createHash('sha256');
     for await (const chunk of createReadStream(apk)) hash.update(chunk as Buffer);
-    await writeFile(output, `${JSON.stringify({ version, versionCode, sha256: hash.digest('hex'), size })}\n`);
+    await writeFile(
+        output,
+        `${JSON.stringify({ version, versionCode, sha256: hash.digest('hex'), size, revision })}\n`
+    );
 }
 
 /** Advance discovery only after the versioned APK is available. Retry from the uploaded bytes if the manifest upload failed. */
@@ -74,7 +82,9 @@ export async function publishAndroidRelease(
         if (existingApk) await downloadAssetTo(tag, name, staging);
         const apk = path.join(existingApk ? staging : dir, name);
         const metadata = path.join(staging, androidManifest);
-        await writeMetadata(apk, metadata, version, versionCode);
+        // A versioned APK from an older run may have the same build number on a different branch.
+        const revision = channel === 'nightly' && !existingApk ? target : undefined;
+        await writeMetadata(apk, metadata, version, versionCode, revision);
 
         if (!details) await createMobilePrerelease(channel, target);
         for (const asset of details ?? []) {
@@ -90,9 +100,14 @@ export async function publishAndroidRelease(
 
     const oldApks = assets
         .filter(asset => apkVersionCode(asset) > 0 && asset !== name)
-        .sort((a, b) => apkVersionCode(b) - apkVersionCode(a))
-        .slice(retainedApks - 1);
-    for (const asset of oldApks) {
+        .sort((a, b) => apkVersionCode(b) - apkVersionCode(a));
+    const previousVersion: unknown = previous ? JSON.parse(previous).version : undefined;
+    const previousName = typeof previousVersion === 'string' ? `Clowdy-${previousVersion}-android.apk` : undefined;
+    const keep =
+        oldApks.find(asset => asset === previousName && apkVersionCode(asset) === announcedCode) ??
+        oldApks.find(asset => apkVersionCode(asset) === announcedCode) ??
+        oldApks[0];
+    for (const asset of oldApks.filter(asset => asset !== keep)) {
         await deleteAsset(tag, asset).catch(error => console.warn(`Couldn't remove old APK ${asset}:`, error.message));
     }
     console.log(`Published Clowdy ${version} for Android in ${tag}`);

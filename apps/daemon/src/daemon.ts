@@ -3,12 +3,22 @@ import { join } from 'node:path';
 import { isTerminalRunStatus, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import pkg from '../package.json';
-import { actingFor, actingMember, actorChatOwner, getChatOwner, getRunOwner, isOwnersWork } from './actor';
+import {
+    actingFor,
+    actingMember,
+    actorChatOwner,
+    getChatOwner,
+    getRunOwner,
+    isOwnersWork,
+    isSomeoneElsesWork,
+} from './actor';
 import { AttachmentsService } from './attachments/service';
 import { closeWorkerStore, workerStoreFor } from './backend/client';
 import { WorkerChatActivity } from './backend/worker/chatActivity';
 import { WorkerOriginRendezvous, workerGitResolver } from './backend/worker/github';
+import { machineOwner } from './backend/worker/machineOwner';
 import { defaultWorkerOps } from './backend/worker/ops';
+import { WorkerPushEvents } from './backend/worker/pushEvents';
 import { SpaceSettingsPolicies } from './backend/worker/settings';
 import { WorkerSpaceEnsurer } from './backend/worker/spaceEnsure';
 import { WorkerSpaceFolders } from './backend/worker/spaceFolders';
@@ -37,6 +47,7 @@ import { ensurePersonalProject } from './domain/projects';
 import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
 import { reserveClone } from './domain/workspaces';
 import { createEngines } from './engine';
+import { readLoginPath } from './engine/acp/discovery';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
 import { FsService } from './fs/service';
@@ -46,6 +57,7 @@ import { CiReader } from './git/ciRuns';
 import { GitClone } from './git/clone';
 import { isPublicGitHubRepository } from './git/cloneEngine';
 import { GitWrites } from './git/commit';
+import { CommitIdentity, standInFile } from './git/commitIdentity';
 import { CreatePullRequests } from './git/createPullRequest';
 import { GitDiscard } from './git/discard';
 import { pruneDiscardCopies } from './git/discardCopies';
@@ -110,6 +122,9 @@ import { SshAgents } from './ssh/agents';
 import { Store } from './store';
 import { runTerminalOperation } from './terminals/operation';
 import { TerminalService } from './terminals/service';
+import { announceToolsChanged } from './tools/announce';
+import { withoutToolPaths } from './tools/paths';
+import { ToolsService } from './tools/service';
 import { recoverWorkflows } from './workflows';
 import { validateValue } from './workflows/schema';
 import { type Delay, WorkflowService } from './workflows/service';
@@ -171,6 +186,8 @@ export interface DaemonOptions {
         Partial<Pick<PullRequests, 'clearModeCache' | 'readTriageDetails' | 'readTitle'>>;
     /** Replaces the setup of GitHub in Settings (the install of `git` and `gh`, the sign-in); tests use it to put programs of their own in the place of the person's. */
     github?: GitHubSetupService;
+    /** Replaces the developer tools service; tests use it to isolate tool probing and installs. */
+    tools?: ToolsService;
     /** Replaces the user's `glab`; tests use it to put a `glab` of their own in its place. */
     glab?: Glab;
     sshKey?: SshKeyService;
@@ -322,13 +339,25 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         /** Commits made for a member carry the member's name, whichever way they are made. */
         const gitEnvOf = (member: ChatOwner | undefined) =>
             member ? memberGitEnv(readMemberProfile(store.db, member)) : {};
-        gitEnvironment.identity ??= () => gitEnvOf(actingMember());
+        const commitIdentity = new CommitIdentity({
+            db: store.db,
+            file: standInFile(config.dataDir),
+            github: githubApi,
+        });
+        gitEnvironment.identity ??= () => {
+            const member = actingMember();
+            if (member) return gitEnvOf(member);
+            return isSomeoneElsesWork() ? {} : commitIdentity.envForWrite();
+        };
         const driver = new RunDriver({
             // A member's chat on a shared machine does not get to ask the owner's desktop.
             environment: run => {
                 const member = run.chatId ? getChatOwner(store.db, run.chatId) : getRunOwner(store.db, run.id);
                 if (member) return gitEnvOf(member);
-                return (run.chatId && sshAgents?.env({ kind: 'chat', id: run.chatId })) || {};
+                return {
+                    ...commitIdentity.env(),
+                    ...(run.chatId && sshAgents?.env({ kind: 'chat', id: run.chatId })),
+                };
             },
             beforeLaunch: runId => hostedExecutions.begin(runId),
             store,
@@ -552,6 +581,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             remote: gitRemote,
             gitlab: { hosts: gitLabHosts, glab },
         });
+        const announceTools = () => announceToolsChanged(store);
         // Settings uses the same native gh discovery and account reader as source control.
         const github =
             options.github ??
@@ -559,16 +589,37 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 pullRequests: nativePullRequests,
                 publish: gitPublish,
                 operationRunner,
-                announce: () => announceGitHubChanged(store),
+                announce: () => {
+                    announceGitHubChanged(store);
+                    announceTools();
+                },
             });
         const gitlab = new GitLabSetupService({
             glab,
             hosts: gitLabHosts,
             operationRunner,
-            announce: () => announceGitLabChanged(store),
+            announce: () => {
+                announceGitLabChanged(store);
+                announceTools();
+            },
             forgetAccount: () => gitPublish.forgetAccount(),
             forgetPullRequests: () => pullRequests.clearModeCache?.(),
         });
+        const tools =
+            options.tools ??
+            new ToolsService({
+                db: store.db,
+                github,
+                gitlab,
+                operationRunner,
+                announce: announceTools,
+                onInstalled: () => agents.refresh(),
+                searchPath: () => agents.systemPath(),
+                loginPath: () =>
+                    process.platform === 'win32'
+                        ? Promise.resolve(undefined)
+                        : readLoginPath(withoutToolPaths(process.env)),
+            });
         const archiveRetention = new ArchiveRetentionService(
             store,
             () => services,
@@ -611,7 +662,10 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 modeChanged: () => pullRequests.clearModeCache?.(),
                 auth: githubApp,
                 network: gitNetwork,
-                announce: () => announceGitHubChanged(store),
+                announce: () => {
+                    commitIdentity.gitHubChanged();
+                    announceGitHubChanged(store);
+                },
             }),
             config,
             store,
@@ -675,6 +729,8 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             gitPublish,
             github,
             gitlab,
+            tools,
+            commitIdentity,
             sshKey: options.sshKey ?? new SshKeyService(),
             glab,
             gitLabHosts,
@@ -689,6 +745,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let server: ReturnType<typeof startServer> | undefined;
         let backendWorker: BackendWorker | undefined;
         let backendChatActivity: WorkerChatActivity | undefined;
+        let backendPushEvents: WorkerPushEvents | undefined;
         let spaceSettingsPolicies: SpaceSettingsPolicies | undefined;
         let removeInfo: (() => void) | undefined;
         let info: DaemonInfo;
@@ -705,6 +762,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 // Stop backend producers before any awaited shutdown can fail; their durable store stays open until runs drain.
                 unsubscribeLinks?.();
                 backendChatActivity?.stop();
+                backendPushEvents?.stop();
                 spaceSettingsPolicies?.stop();
                 backendWorker?.stop();
                 // First: every script is let go and nothing more is written, so a run that was working is found by `workflows.recover()` as a crash would leave it. The
@@ -752,6 +810,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.gitPublish.stop();
                 services.github.stop();
                 services.gitlab.stop();
+                services.tools.stop();
                 services.glab.stop();
                 chatTitles.stop();
                 services.commitMessages.stop();
@@ -833,6 +892,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         // The machine role: one outgoing connection to each backend this machine is paired with.
         if (machinePlatform()) {
             const workerStore = workerStoreFor(config.dataDir);
+            commitIdentity.account = () => machineOwner(workerStore);
             unsubscribeLinks = workerStore.subscribeLinks((projectId, link) => {
                 store.tx(() =>
                     store.emit(projectId, { type: 'project.spaceLink.changed', link }, `spaceLink:${projectId}`)
@@ -847,6 +907,11 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 new WorkerSpaceFolders(services, workerStore)
             );
             let chatActivityRef: WorkerChatActivity | undefined;
+            const pushEvents = new WorkerPushEvents(services.store, event => backendWorker?.push(event), undefined, {
+                remove: event => backendWorker?.removePush(event),
+                sync: event => backendWorker?.syncPush(event),
+            });
+            backendPushEvents = pushEvents;
             const worker = new BackendWorker(workerStore, {
                 version: pkg.version,
                 ...options.backendWorker,
@@ -856,7 +921,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 onConnected: backendId => {
                     chatActivityRef?.syncBackend(backendId);
                     void usageSync?.sync();
+                    commitIdentity.accountsChanged();
                 },
+                onPushState: active => pushEvents.setActive(active),
                 ops: defaultWorkerOps,
                 workspaceFetch: createWorkerTunnelHandler(
                     services,

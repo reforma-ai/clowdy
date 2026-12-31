@@ -10,9 +10,13 @@ import {
     FIXTURE_APPROVALS_CHAT_ID,
     FIXTURE_FORK_CHAT_ID,
     FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
     type FixtureData,
+    type FixtureSetupScript,
     withFixtureApprovals,
     withFixtureFork,
+    withFixtureSetup,
+    withFixtureWorkspace,
 } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { RootStore, RootStoreProvider } from '../../stores';
@@ -552,6 +556,69 @@ describe('a chat that can be written to', () => {
 
         expect(notice()).toBeNull();
         expect(field()).not.toBeNull();
+    });
+});
+
+describe('a worktree setup that failed', () => {
+    const button = (text: string) =>
+        [...container.querySelectorAll('button')].find(candidate => candidate.textContent === text);
+    const failing = (script: FixtureSetupScript) => (fixture: FixtureData) => {
+        withFixtureSetup(withFixtureWorkspace(fixture), script);
+    };
+
+    it('is tried again from its card, for the same message', async () => {
+        await start(undefined, failing('failed'));
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+
+        const command = vi.spyOn(store, 'command');
+
+        expect(container.querySelector('[role="alert"]')).toBeNull();
+        await act(async () => button('Try again')!.click());
+        expect(command).toHaveBeenCalledWith(
+            { type: 'chat.retrySetup', chatId: FIXTURE_WORKSPACE_CHAT_ID },
+            store.daemonIdForTransport(transport)
+        );
+
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        expect(button('Try again')).toBeUndefined();
+        expect(container.textContent?.split('Add the weekend surcharge')).toHaveLength(2);
+        expect(container.textContent).toContain('Prepared the worktree');
+    });
+
+    it('is left out by Continue anyway, which only a failed command offers', async () => {
+        await start(undefined, failing('failed'));
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+
+        const command = vi.spyOn(store, 'command');
+
+        await act(async () => button('Continue anyway')!.click());
+        expect(command).toHaveBeenCalledWith(
+            {
+                type: 'chat.retrySetup',
+                chatId: FIXTURE_WORKSPACE_CHAT_ID,
+                skipFailed: true,
+            },
+            store.daemonIdForTransport(transport)
+        );
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+        expect(container.textContent).toContain('Prepared without setup');
+    });
+
+    it('offers only another try when there is no worktree to go on in', async () => {
+        await start(undefined, failing('blocked'));
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+
+        expect(button('Try again')).toBeDefined();
+        expect(button('Continue anyway')).toBeUndefined();
+    });
+
+    it('offers nothing through a relay that does not know the command', async () => {
+        await start(undefined, failing('failed'));
+        Object.defineProperty(store.transport, 'capabilities', { value: { setupRetry: false }, configurable: true });
+        await draw(FIXTURE_WORKSPACE_CHAT_ID);
+
+        expect(button('Show log')).toBeDefined();
+        expect(button('Try again')).toBeUndefined();
     });
 });
 
@@ -1319,7 +1386,7 @@ describe('Fork in a chat', () => {
     });
 
     describe('where the agent cannot cut its session', () => {
-        // First version's answer loses its flag, as the answer of an agent with no `session/fork` (Cursor), one from before the rewind points or one of a stopped turn has none.
+        // First version's answer loses its flag, as the answer of an agent with no `session/fork` (Grok Build), one from before the rewind points or one of a stopped turn has none.
         const unflagged = (fixtures: FixtureData) => {
             const { canFork: _flag, ...answer } = fixtures.items['r-orch-2'][5];
 

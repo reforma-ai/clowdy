@@ -13,6 +13,7 @@ export function useGitLabCommands() {
     const gitlab = daemonGitLab(root, useTargetTransport());
     const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
     const isMounted = useRef(true);
+    const [signInError, setSignInError] = useState<string>();
 
     useEffect(() => {
         isMounted.current = true;
@@ -37,6 +38,7 @@ export function useGitLabCommands() {
     const send = useCallback(
         async (key: string, command?: () => Promise<void>): Promise<boolean> => {
             setPending(keys => new Set(keys).add(key));
+            if (key.startsWith('signIn')) setSignInError(undefined);
 
             let ok = true;
 
@@ -44,6 +46,7 @@ export function useGitLabCommands() {
                 await command?.();
             } catch (error) {
                 ok = false;
+                if (key.startsWith('signIn')) setSignInError(error instanceof Error ? error.message : String(error));
                 toast.error({ message: error instanceof Error ? error.message : String(error) });
             }
 
@@ -58,6 +61,7 @@ export function useGitLabCommands() {
 
     return {
         pending,
+        signInError,
         install: (_tool: 'glab') => send('install:glab', () => gitlab.install()),
         signIn: (host: string) => send(`signIn:${host}`, () => gitlab.signIn(host)),
         cancelSignIn: () => send('cancelSignIn', () => gitlab.cancelSignIn()),

@@ -15,6 +15,7 @@ import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
 import { backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
+import { newChatDefaults } from '../chats/newChatDefaults';
 import { remoteEnvironments } from '../remote/remoteStore';
 import { BUILD, buttonNamed, mockBridge, press, settle, type } from '../remote/testing';
 import { named } from '../settings/accessibleName';
@@ -104,7 +105,7 @@ describe('DeviceMenu in sidebar device headers', () => {
         ownerUserId?: string;
         controllerRequired?: boolean;
         sshBridge?: RemoteBridge;
-        cloudUpdateStatus?: ServerUpdateStatus;
+        cloudUpdateStatus?: ServerUpdateStatus | (() => ServerUpdateStatus);
         onApplyCloudUpdate?: (version: number) => void;
         onRenameBackend?: (name: string) => void;
     } = {}) {
@@ -143,11 +144,14 @@ describe('DeviceMenu in sidebar device headers', () => {
                     remoteMachine.name = name;
                     return { ok: true, status: 200, body: remoteMachine };
                 }
-                if (method === 'GET' && path === `/v1/machines/machine_build/daemon${ROUTES.serverUpdate}`) {
+                if (
+                    method === 'GET' &&
+                    path.split('?')[0] === `/v1/machines/machine_build/daemon${ROUTES.serverUpdate}`
+                ) {
                     return {
                         ok: true,
                         status: 200,
-                        body: cloudUpdateStatus ?? {
+                        body: (typeof cloudUpdateStatus === 'function' ? cloudUpdateStatus() : cloudUpdateStatus) ?? {
                             supported: true,
                             channel: 'dev',
                             installedVersion: 100,
@@ -308,13 +312,41 @@ describe('DeviceMenu in sidebar device headers', () => {
         expect(ui.draft).toBe(true);
         const activeDraft = ui.draftId ? ui.newChatDrafts.get(ui.draftId) : undefined;
         expect(activeDraft?.daemonId).toBe('enrolled:team:machine_build');
+        expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+
+        // Respects Folder checkout when explicitly configured.
+        const previous = newChatDefaults.worktree;
+        try {
+            newChatDefaults.setWorktree('main');
+            await press(more);
+            await settle();
+            await press(menuItemByKey('new-chat')!);
+            await settle();
+            expect(ui.draftWorkspace).toBeNull();
+        } finally {
+            newChatDefaults.setWorktree(previous);
+        }
     });
 
-    it('renames an owned device and checks/applies Cloud server updates while keeping the menu open', async () => {
+    it('shows why a Cloud server update was blocked by active runs and can still rename the device', async () => {
         const appliedVersions: number[] = [];
         const renamed: string[] = [];
         await mountSidebar({
             onApplyCloudUpdate: version => appliedVersions.push(version),
+            cloudUpdateStatus: () => ({
+                supported: true,
+                installedVersion: 100,
+                availableVersion: 101,
+                operation: appliedVersions.length
+                    ? {
+                          id: 'op_1',
+                          version: 101,
+                          startedAt: Date.now(),
+                          status: 'busy',
+                          output: 'clowdy-server: upgrade refused: 2 run(s) are active',
+                      }
+                    : null,
+            }),
             onRenameBackend: name => renamed.push(name),
         });
 
@@ -330,8 +362,21 @@ describe('DeviceMenu in sidebar device headers', () => {
         await press(menuItemByKey('server-update')!);
         await settle();
         expect(appliedVersions).toEqual([101]);
-        expect(document.body.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(0);
+        const updateDialog = Array.from(document.body.querySelectorAll('[role="dialog"]')).find(element =>
+            element
+                .querySelector('[role="status"]')
+                ?.textContent?.includes(m.desktop_connections_server_update_active_chats())
+        )!;
+        expect(updateDialog.textContent).toContain(m.desktop_connections_server_update_active_chats());
+        expect(updateDialog.textContent).not.toContain('2 run(s) are active');
 
+        await press(buttonNamed(updateDialog, m.desktop_workspace_details())!);
+        expect(updateDialog.textContent).toContain('2 run(s) are active');
+
+        await press(buttonNamed(updateDialog, m.common_close())!);
+        await settle();
+        await press(more);
+        await settle();
         await press(menuItemByKey('rename')!);
         await settle();
         const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input')!;

@@ -7,6 +7,7 @@ import { GitFolder } from '@clowdy/icons/14';
 import { mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -19,7 +20,7 @@ import { Composer, type ComposerHandle } from '../chats/Composer';
 import { dropDraft, hasDraftWords, newChatDraftKey, saveDraft } from '../chats/composerDrafts';
 import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
 import { pendingDraftSend, useDraftSending } from '../chats/draftSending';
-import { newChatDefaults, startingChoice } from '../chats/newChatDefaults';
+import { fallbackNewChatWorkspace, newChatDefaults, startingChoice } from '../chats/newChatDefaults';
 import { refreshFolderGit, useFolderGit } from '../openWith';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
 import { openSpaceFoldersDialog } from '../settings/projects/SpaceFoldersDialog';
@@ -40,6 +41,31 @@ import { worktreeCards, worktreeKey } from './worktreeCards';
 import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
 import type { draftDeviceTarget } from './draftDeviceTarget';
+
+async function moveComposerToChat(open: () => boolean): Promise<boolean> {
+    if (
+        !document.startViewTransition ||
+        !window.CSS?.supports('selector(:active-view-transition-type(chat-composer))') ||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+        return open();
+    }
+
+    let opened = false;
+    const transition = document.startViewTransition({
+        types: ['chat-composer'],
+        update: () => {
+            flushSync(() => {
+                opened = open();
+            });
+            if (!opened) transition.skipTransition();
+        },
+    });
+    // An interrupted animation still applies the navigation.
+    void transition.ready.catch(() => undefined);
+    await transition.updateCallbackDone;
+    return opened;
+}
 
 function MachineErrorBanner({
     machineName,
@@ -207,7 +233,9 @@ export const DraftChat = observer(function DraftChat({
     // A clone that this window started is waited for; one that something else started ends without telling.
     const isCloning = spaceClones.isRunning(project.id, targetFolderId ?? '');
     const workspace = setupState
-        ? undefined
+        ? clone && !clone.hasFiles && selected?.mode === 'new'
+            ? { mode: 'new' as const }
+            : undefined
         : (effectiveChoice(selected, repository) ??
           (selected?.mode === 'existing' || selected?.mode === 'new' ? selected : undefined));
 
@@ -296,21 +324,29 @@ export const DraftChat = observer(function DraftChat({
     });
 
     // The branch or base for a new worktree comes from the Git listing. An existing checkout is validated by path.
+    // Only apply repository waiting messages once the device and folder are ready, so they do not hide device/space preparation.
     const waiting = setupState
         ? setupState.cloning && !isCloning
             ? m.desktop_settings_clone_pending()
             : undefined
-        : selected?.mode === 'new' && repository.status !== 'loading' && !effectiveChoice(selected, repository)
-          ? "Couldn't use a new worktree in this folder"
-          : selected !== null && selected.mode !== 'existing' && repository.status === 'loading'
-            ? "Wait until the folder's worktrees are read"
-            : undefined;
+        : !placeReady || !targetFolderId || ensuringMachine
+          ? undefined
+          : selected?.mode === 'new' && repository.status !== 'loading' && !effectiveChoice(selected, repository)
+            ? "Couldn't use a new worktree in this folder"
+            : selected !== null && selected.mode !== 'existing' && repository.status === 'loading'
+              ? "Wait until the folder's worktrees are read"
+              : undefined;
 
     const defaultDraftDaemonId = project.backendOnly ? null : (selectedDaemonId ?? null);
     const worktreeDefault = newChatDefaults.worktree;
     const implicitDraftPlace = useCallback(() => {
         if (worktreeDefault === 'new') {
-            return { folderId: null, workspace: { mode: 'new' as const }, daemonId: defaultDraftDaemonId };
+            return {
+                folderId: null,
+                workspace: { mode: 'new' as const },
+                daemonId: defaultDraftDaemonId,
+                automaticWorkspace: true,
+            };
         }
         if (worktreeDefault === 'last') {
             const remembered = root.lastSpaceChatPlace(draftScopeId);
@@ -319,27 +355,31 @@ export const DraftChat = observer(function DraftChat({
                     folderId: remembered.binding ? remembered.folderId : null,
                     workspace: remembered.workspace,
                     daemonId: remembered.daemonId ?? defaultDraftDaemonId,
+                    automaticWorkspace: remembered.workspace?.mode === 'new',
                 };
             }
         }
-        return { folderId: null, workspace: null, daemonId: defaultDraftDaemonId };
+        const workspace = fallbackNewChatWorkspace(worktreeDefault);
+        return {
+            folderId: null,
+            workspace,
+            daemonId: defaultDraftDaemonId,
+            automaticWorkspace: workspace?.mode === 'new',
+        };
     }, [defaultDraftDaemonId, draftScopeId, root, worktreeDefault]);
     const openImplicitDraft = (daemonIdOverride?: string | null) => {
         if (ui.draft || ui.chatId || ui.runId) return;
         const place = implicitDraftPlace();
         const targetDaemonId = daemonIdOverride !== undefined ? daemonIdOverride : place.daemonId;
         const sameDevice = targetDaemonId === place.daemonId;
-        ui.openDraft(
-            [],
-            sameDevice ? place.folderId : null,
-            sameDevice ? place.workspace : place.workspace?.mode === 'new' ? { mode: 'new' } : null,
-            null,
-            targetDaemonId
-        );
+        const workspace = sameDevice ? place.workspace : fallbackNewChatWorkspace(worktreeDefault);
+        ui.openDraft([], sameDevice ? place.folderId : null, workspace, null, targetDaemonId, {
+            automaticWorkspace: sameDevice ? place.automaticWorkspace : workspace?.mode === 'new',
+        });
         if (ui.draftId) onClaimImplicitDraft?.(ui.draftId, ui.navigationVersion);
     };
 
-    // If an optimistic existing worktree (such as from Last used on a cold cache) is refused by the daemon and absent from the ready listing, degrade to folder checkout.
+    // If an optimistic existing worktree (such as from Last used on a cold cache) is refused by the daemon and absent from the ready listing, degrade to the default fallback.
     useEffect(() => {
         if (
             !locked &&
@@ -350,9 +390,25 @@ export const DraftChat = observer(function DraftChat({
             !effectiveChoice(selected, repository)
         ) {
             setMissingWorkspacePath(null);
-            ui.setDraftWorkspace(null);
+            const fallback = fallbackNewChatWorkspace(worktreeDefault);
+            ui.setDraftWorkspace(fallback && effectiveChoice(fallback, repository) ? fallback : null);
         }
-    }, [locked, selected, missingWorkspacePath, repository, ui]);
+    }, [locked, selected, missingWorkspacePath, repository, ui, worktreeDefault]);
+
+    // An automatic New worktree fallback degrades cleanly to folder checkout when the folder cannot create worktrees
+    // (not a git repository, no commits yet, or git not installed). Transient read failures, explicit New worktree picks,
+    // and already-confirmed repositories never degrade silently to main.
+    useEffect(() => {
+        if (locked || !placeReady || !targetFolderId || setupState) return;
+        if (!ui.draftWorkspaceAutomatic || selected?.mode !== 'new') return;
+        if (repository.status === 'loading') return;
+        if (effectiveChoice(selected, repository)) {
+            ui.confirmAutomaticDraftWorkspace();
+            return;
+        }
+        const shouldDegrade = repository.status === 'ready' || repository.gitNotInstalled;
+        if (shouldDegrade) ui.setDraftWorkspace(null);
+    }, [locked, placeReady, targetFolderId, setupState, ui, ui.draftWorkspaceAutomatic, selected, repository]);
 
     // A project with no chat shows this page whether or not the store says the new-chat page is open (`resolveSelection`), and the store keeps what is chosen here (the folder, where it works, the
     // branch) only while the page is open: an empty project's first chat would otherwise ignore every pick of the pill. Opening it changes nothing the person sees.
@@ -360,7 +416,9 @@ export const DraftChat = observer(function DraftChat({
     useEffect(() => {
         if (!deferOpenDraft && !ui.draft && !ui.chatId && !ui.runId) {
             const place = implicitDraftPlace();
-            ui.settleOnDraft(place.folderId, place.workspace, place.daemonId);
+            ui.settleOnDraft(place.folderId, place.workspace, place.daemonId, {
+                automaticWorkspace: place.automaticWorkspace,
+            });
             if (ui.draftId) onClaimImplicitDraft?.(ui.draftId, ui.navigationVersion);
         }
     }, [deferOpenDraft, ui, implicitDraftPlace, onClaimImplicitDraft]);
@@ -443,30 +501,36 @@ export const DraftChat = observer(function DraftChat({
                                         : !placeReady
                                           ? m.desktop_connecting_to_devices()
                                           : undefined),
-                                onStarted: (chatId, key) => {
+                                onStarted: (chatId, key, accepted) => {
                                     const id = key?.slice(keyFor('').length) ?? draftId;
-                                    const selected = ui.draft && ui.draftId === id;
-                                    const draft = id ? ui.newChatDrafts.get(id) : undefined;
-                                    const chosenWorkspace =
-                                        draft?.operation?.type === 'chat.create'
-                                            ? draft.operation.workspace
-                                            : (draft?.workspace ?? workspace);
-                                    const chosenFolderId =
-                                        draft?.operation?.type === 'chat.create'
-                                            ? (draft.operation.folderId ?? null)
-                                            : (draft?.folderId ?? folderId ?? null);
-                                    const chosenDaemonId = draft?.daemonId ?? daemonId;
-                                    if (id && !ui.newChatDrafts.remove(id)) return false;
-                                    if (id) ui.promoteDraftSidePanel(id, chatId);
-                                    root.rememberSpaceDevice(draftScopeId, chosenDaemonId);
-                                    root.rememberSpaceChatPlace(
-                                        draftScopeId,
-                                        chosenDaemonId,
-                                        chosenFolderId,
-                                        chosenWorkspace
-                                    );
-                                    if (selected) ui.openChat(chatId);
-                                    return true;
+                                    const open = () => {
+                                        const selected = ui.draft && ui.draftId === id;
+                                        const draft = id ? ui.newChatDrafts.get(id) : undefined;
+                                        const chosenWorkspace =
+                                            draft?.operation?.type === 'chat.create'
+                                                ? draft.operation.workspace
+                                                : (draft?.workspace ?? workspace);
+                                        const chosenFolderId =
+                                            draft?.operation?.type === 'chat.create'
+                                                ? (draft.operation.folderId ?? null)
+                                                : (draft?.folderId ?? folderId ?? null);
+                                        const chosenDaemonId = draft?.daemonId ?? daemonId;
+                                        if (id && !ui.newChatDrafts.remove(id)) return false;
+                                        if (accepted?.chat) project.rememberCreatedChat(accepted.chat, accepted.runId);
+                                        if (id) ui.promoteDraftSidePanel(id, chatId);
+                                        root.rememberSpaceDevice(draftScopeId, chosenDaemonId);
+                                        root.rememberSpaceChatPlace(
+                                            draftScopeId,
+                                            chosenDaemonId,
+                                            chosenFolderId,
+                                            chosenWorkspace
+                                        );
+                                        if (selected) ui.openChat(chatId);
+                                        return true;
+                                    };
+                                    return ui.draft && ui.draftId === id && root.selectedProjectId === draftScopeId
+                                        ? moveComposerToChat(open)
+                                        : open();
                                 },
                                 onOpenBoundChat: chatId => ui.openChat(chatId),
                                 defaults,

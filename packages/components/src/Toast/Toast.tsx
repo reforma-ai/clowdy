@@ -37,8 +37,8 @@ export type ToastOptions = {
     /** Shows ongoing work beside the toast text. */
     spinner?: boolean;
     cancel?: { label: string; onPress: () => void };
-    /** Pressing the button runs `onPress` and closes the toast. It can sit immediately after the title. */
-    action?: { label: string; onPress: () => void; placement?: 'title' };
+    /** Pressing the button runs `onPress` and closes the toast. */
+    action?: { label: string; onPress: () => void };
     /** Opens a link in a new window and keeps the toast open. */
     actionLink?: { label: string; href: string };
     /** Makes the toast pressable without adding a visible action button. */
@@ -81,7 +81,7 @@ const ToastProgressContent = observer(function ToastProgressContent({
 }) {
     const { value } = useSyncExternalStore(progress.subscribe, progress.getSnapshot);
     const { total } = progress;
-    const label = progress.phase?.() ?? title ?? m.common_progress();
+    const label = progress.phase?.() || title || m.common_progress();
     const measured = total !== undefined && value !== null;
     const description =
         progress.format?.(value) ?? (measured ? m.common_items_processed({ count: value, total }) : undefined);
@@ -227,7 +227,6 @@ export const ToastRegion = observer(function ToastRegion({
                 ) : (
                     t.content.title != null && <Text slot="title">{t.content.title}</Text>
                 );
-                const actionByTitle = Boolean(title) && action?.placement === 'title';
                 const actionButton = action && (
                     <Button
                         variant="filled"
@@ -242,7 +241,6 @@ export const ToastRegion = observer(function ToastRegion({
                         {action.label}
                     </Button>
                 );
-                const sideAction = actionByTitle ? undefined : actionButton;
                 const node = (
                     <Toast
                         toast={t}
@@ -251,6 +249,10 @@ export const ToastRegion = observer(function ToastRegion({
                         data-contrast={t.content.contrast === false ? 'false' : undefined}
                         data-toast-status={t.content.status ? '' : undefined}
                         data-toast-progress={Boolean(progress) || undefined}
+                        data-toast-live={
+                            Boolean(progress && (progress.total !== undefined || progress.phase || progress.format)) ||
+                            undefined
+                        }
                     >
                         {t.content.press && (
                             <button
@@ -273,17 +275,10 @@ export const ToastRegion = observer(function ToastRegion({
                                     {isValidElement(icon) ? icon : <Icon />}
                                 </span>
                             )}
-                            <div className={styles.content} data-title-action={actionByTitle || undefined}>
+                            <div className={styles.content}>
                                 <AriaToastContent>
                                     {t.content.status && <ToastStatusContent status={t.content.status} />}
-                                    {actionByTitle ? (
-                                        <div className={styles.titleRow}>
-                                            {title}
-                                            {actionButton}
-                                        </div>
-                                    ) : (
-                                        title
-                                    )}
+                                    {title}
 
                                     <Show when={t.content.message != null || t.content.source != null}>
                                         <Text slot="description">
@@ -305,7 +300,7 @@ export const ToastRegion = observer(function ToastRegion({
                             </div>
                         </div>
 
-                        {(t.content.actionLink || sideAction) && (
+                        {(t.content.actionLink || actionButton) && (
                             <div className={styles.actions}>
                                 {t.content.actionLink && (
                                     <Button
@@ -320,16 +315,16 @@ export const ToastRegion = observer(function ToastRegion({
                                         {t.content.actionLink.label}
                                     </Button>
                                 )}
-                                {sideAction}
+                                {actionButton}
                             </div>
                         )}
 
                         {t.content.cancel ? (
                             <Button
-                                variant="filling"
+                                variant="filled"
                                 color="secondary"
-                                size="sm"
-                                className={styles.close}
+                                size="xs"
+                                className={cn(styles.close, styles.action)}
                                 onPress={t.content.cancel.onPress}
                             >
                                 {t.content.cancel.label}

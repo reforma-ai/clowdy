@@ -71,7 +71,6 @@ export class McpService {
         private readonly config: Config,
         private readonly agents: AgentRegistry,
         private readonly env: Readonly<Record<string, string | undefined>> = process.env,
-        private readonly platform: NodeJS.Platform = process.platform,
         options: McpServiceOptions = {}
     ) {
         const configDir = config.configDir ?? config.dataDir;
@@ -118,8 +117,6 @@ export class McpService {
         const providerConfigs = actor.owner
             ? listProviderConfigs(agents, {
                   project,
-                  dataDir: this.config.dataDir,
-                  platform: this.platform,
                   env: this.env,
               })
             : [];
@@ -336,9 +333,7 @@ export class McpService {
             providerId: input.providerId,
             project: input.project,
             folderId: input.folderId,
-            dataDir: this.config.dataDir,
             configPath: this.settings.file,
-            platform: this.platform,
             env: this.env,
         });
     }

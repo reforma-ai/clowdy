@@ -1168,6 +1168,7 @@ export interface GitErrorDetails {
     /** For `POST .../git/message`, stash flows, and classified clone failures. */
     reason?:
         | GitMessageFailure
+        | 'commit_author_missing'
         | 'dirty_choice_required'
         | 'dirty_detached_head'
         | 'stash_occupied'

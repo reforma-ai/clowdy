@@ -231,8 +231,8 @@ export function addStorefront(computer: DeviceBuilder, link: Link): void {
         projectId: STORE,
         folderId: SHOP,
         title: 'Import the supplier catalog',
-        engine: 'cursor',
-        model: 'default',
+        engine: 'codex',
+        model: 'gpt-6.2-sol',
         status: 'failed',
         run: { error: 'The supplier refused the key: 401 Unauthorized' },
         entries: [

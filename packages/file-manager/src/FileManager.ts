@@ -319,6 +319,38 @@ export class FileManager {
         this.revealed = { path: normalizePath(path), ...(expand && { expand: true }) };
     }
 
+    /**
+     * Shows an open file in the tree: activates its tab, which the tree's selection follows, drops the name filter, lists and opens the folders above it, and brings the
+     * tree to the front. A hidden file gets a row until the next folder is chosen.
+     */
+    async showInTree(path: string): Promise<void> {
+        const normalized = normalizePath(path);
+
+        void this.filter('');
+        this.tabs.activate(normalized);
+        this.bringToFront('tree');
+
+        try {
+            await this.tree.loadAbove(normalized);
+        } catch (error) {
+            this.notify(m.common_couldn_t_list_the_folder(), error);
+        }
+
+        // Another tab was chosen while the folders were listed: the tree follows that one.
+        if (this.tabs.activePath !== normalized) {
+            return;
+        }
+
+        this.#openAbove(normalized);
+
+        // Not for a file that has a row already, as inside a hidden folder that is shown itself: its neighbors would go.
+        if (!this.tree.isVisible(normalized)) {
+            this.tree.revealPath(normalized);
+        }
+
+        this.reveal(normalized);
+    }
+
     /** Forget a previous request when navigating to the root. */
     @action
     clearReveal(): void {

@@ -1643,6 +1643,8 @@ export interface Run {
      * `shownRunStatus`.
      */
     awaitingUser?: boolean;
+    /** Newest persisted question or permission-request stream sequence while waiting for the person. */
+    attentionSeq?: number;
     /** The countdown of the run's open question. Absent when it waits for as long as it takes, and once the person began to answer. */
     autoAnswer?: AutoAnswerCountdown;
     createdAt: number;
@@ -1658,7 +1660,7 @@ export interface AutoAnswerCountdown {
     at: number;
 }
 
-/** How full the agent's context window was at its latest report, in tokens. Only agents that report it have one (Claude and Codex do, Cursor does not). */
+/** How full the agent's context window was at its latest report, in tokens. Only agents that report it have one, as Claude and Codex do. */
 export interface RunContext {
     used: number;
     size: number;
@@ -1754,12 +1756,36 @@ export interface ToolImageData {
 export interface ToolImageRef {
     id: string;
     mimeType: ToolImageMime;
+    /** The size of the source raster before display scaling, when recorded with the stream item. */
+    dimensions?: { width: number; height: number };
     /** Read from the agent's original file, which can disappear after the preview loads. */
     original?: true;
 }
 export const MAX_TOOL_IMAGES = 4;
 export const MAX_TOOL_IMAGE_BYTES = 4 * 1024 * 1024;
 export const SHARE_IMAGE_TOOL = 'chat_share_image';
+
+/** One step of preparing a chat's worktree, in the order they run. */
+export interface WorkspaceSetupStep {
+    id: string;
+    kind: 'fetch' | 'worktree' | 'files' | 'command';
+    /** The command line of a `command` step. */
+    command?: string;
+    /** `skipped`: the setup went on without it (a fetch that failed with an earlier copy to use, or what Continue anyway left out). */
+    state: 'pending' | 'running' | 'done' | 'error' | 'skipped';
+    startedAt?: number;
+    endedAt?: number;
+    /** Why it failed; a skipped step that was tried keeps it. */
+    error?: string;
+    /** The program the shell did not find, as typed (`bun`). */
+    missingProgram?: string;
+}
+
+export interface WorkspaceSetupProgress {
+    steps: WorkspaceSetupStep[];
+    /** `chat.retrySetup` takes `skipFailed`: the worktree has its checkout and one of its setup commands failed. */
+    canContinue?: true;
+}
 
 export type StreamItemBody =
     /** `text` is what the person wrote, and may be empty when files are attached; the line that tells the agent where the files are is not part of it. */
@@ -1793,6 +1819,8 @@ export type StreamItemBody =
           errorMessage?: MessageDescriptor;
           images?: ToolImageRef[];
           imageError?: string;
+          /** The steps of `Prepare workspace` (the `workspace` tool); absent from an older device. `output` has the whole log either way. */
+          setup?: WorkspaceSetupProgress;
       }
     /** A system line such as "Background command finished: bun test". */
     | { kind: 'note'; text: string }

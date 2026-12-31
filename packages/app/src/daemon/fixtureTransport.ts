@@ -69,6 +69,7 @@ import {
     fixtureHasCommit,
     fixtureProjectWorktrees,
     fixturePullRequestCi,
+    fixtureSetup,
     fixtureViewedProblem,
     fixtureWorkspaceLog,
 } from './fixtureData';
@@ -77,6 +78,7 @@ import { applyFolderSettings } from './fixtureFolderSettings';
 import { type FixtureBranchPlace, type FixtureBranchScript, FixtureGitBranches } from './fixtureGitBranches';
 import { type FixtureCloneScript, FixtureGitClone } from './fixtureGitClone';
 import { FixtureGitHubSetup, fixtureMachine } from './fixtureGitHubSetup';
+import { FixtureGitIdentity } from './fixtureGitIdentity';
 import { FixtureGitLab } from './fixtureGitLabSetup';
 import { FixtureGitPublish } from './fixtureGitPublish';
 import { FixtureGitRemote, type FixtureRemotePlace } from './fixtureGitRemote';
@@ -130,6 +132,9 @@ import type {
     CommandResult,
     DatabaseCompactResult,
     DatabaseInfo,
+    DeviceTool,
+    DeviceToolId,
+    DeviceTools,
     DirectoryListing,
     DocsTree,
     EventData,
@@ -163,6 +168,8 @@ import type {
     GitHubRepositoryAccess,
     GitHubSetup,
     GitHubToolId,
+    GitIdentity,
+    GitIdentitySetup,
     GitInitResult,
     GitLabAccountResult,
     GitLabSetup,
@@ -255,7 +262,9 @@ import type {
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
 } from '@clowdy/protocol';
+import type { TransportCapabilities } from './channelConfig';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
+import type { FixtureGitIdentityScript } from './fixtureGitIdentity';
 import type { FixtureGitLabScript } from './fixtureGitLabSetup';
 import type { FixtureSshKeyScript } from './fixtureSshKey';
 import type { TerminalStream, TerminalStreamHandlers } from './terminalStream';
@@ -271,12 +280,24 @@ export interface FixtureTransportOptions {
     branches?: readonly FixtureBranchScript[];
     /** How a clone of a repository ends (`fixtureGitClone.ts`): it goes through unless a script says otherwise. */
     clone?: FixtureCloneScript;
+    tools?:
+        | 'missing'
+        | 'running'
+        | 'failed'
+        | 'done'
+        | 'ignored'
+        | 'no_installer'
+        | 'unsupported'
+        | 'partial'
+        | 'profile';
     /** How the install of `git` and `gh` and the sign-in to GitHub end (`fixtureGitHubSetup.ts`): they go through unless a script says otherwise. */
     gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
     /** What the GitLab machine starts as (`fixtureGitLabSetup.ts`): `glab` installed and signed in on GitLab.com and the fixture's self-managed host unless a script says otherwise. Its install and sign-in end as `gitHub` says. */
     gitLab?: FixtureGitLabScript;
     /** What `~/.ssh` of the machine has (`fixtureSshKey.ts`): nothing yet unless a script says otherwise. */
     sshKey?: FixtureSshKeyScript;
+    /** Whom the machine commits as (`fixtureGitIdentity.ts`): git's own setting unless a script says otherwise. */
+    author?: FixtureGitIdentityScript;
     /** The preview servers the fixture project lists and what state each starts in (`fixtureServers.ts`): the two examples, stopped, unless a script says otherwise. */
     servers?: FixtureServersOptions;
     /** What the terminals print: an echo that runs nothing unless a script says otherwise. */
@@ -305,7 +326,8 @@ export interface FixtureTransportOptions {
 export interface FixtureTurn {
     chat: Chat;
     run: Run;
-    message: StreamItemBody;
+    /** None when a turn goes on after its worktree was set up again. */
+    message?: StreamItemBody;
     /** Ends the turn as the agent's own end does. Does nothing once the turn was stopped or another one began. */
     end: () => void;
 }
@@ -322,14 +344,14 @@ interface StoredFile {
 const FIXTURE_PROGRAMS: Record<string, string> = {
     claude: '/Users/dev/.local/bin/claude',
     codex: '/opt/homebrew/bin/codex',
-    cursor: '/Users/dev/.local/bin/cursor-agent',
+    grok: '/Users/dev/.local/bin/grok',
 };
 
 /** The sign-in link each fixture agent prints, and when the scripted sign-in prints it and ends. */
 const FIXTURE_SIGN_IN_LINKS: Record<string, string> = {
     claude: 'https://claude.ai/oauth/authorize?code=true&client_id=9d1c250a&response_type=code',
     codex: 'https://auth.openai.com/oauth/authorize?response_type=code&client_id=app_EMoamEEZ73',
-    cursor: 'https://cursor.com/loginDeepControl?challenge=3f9c1e&mode=login',
+    grok: 'https://cursor.com/api/auth/login?surface=grok-build',
 };
 const SIGN_IN_LINK_MS = 400;
 const SIGN_IN_DONE_MS = 4000;
@@ -454,6 +476,8 @@ function restartedFixtureCi<T extends CiRun>({ finishedAt: _, canRerun: __, ...r
 
 export class FixtureTransport implements Transport {
     isLocal = true;
+    /** Nothing until the fixture page or a test says it: without it the app goes by where the transport is used, and one fixture stands for any device. */
+    capabilities?: TransportCapabilities;
     readonly hasLocalTasks = true;
     readonly #data: FixtureData;
     readonly #folderRemovalTokens = new Map<string, { key: string; token: string }>();
@@ -506,7 +530,13 @@ export class FixtureTransport implements Transport {
     readonly #gitHub: FixtureGitHubSetup;
     /** The GitLab CLI, its hosts and logins, and what publishing a project to GitLab does (`fixtureGitLabSetup.ts`). */
     readonly #gitLab: FixtureGitLab;
+    readonly #toolMaintenance = new Map<DeviceToolId, NonNullable<DeviceTool['maintenance']>>();
+    readonly #toolsScript: FixtureTransportOptions['tools'];
+    readonly #toolInstallScript: FixtureGitHubSetupOptions['install'];
+    readonly #ignoredTools = new Set<DeviceToolId>();
+    readonly #installedFixtureTools = new Set<DeviceToolId>(['node', 'ripgrep', 'jq', 'git', 'gh', 'glab']);
     readonly #sshKey: FixtureSshKey;
+    readonly #gitIdentity: FixtureGitIdentity;
     readonly #branches: FixtureGitBranches;
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
     readonly #gitClone: FixtureGitClone;
@@ -521,6 +551,7 @@ export class FixtureTransport implements Transport {
     readonly #pullRequestCi = new Map<string, { ci: CiRun; checks: GitChecks }>();
     readonly #reply: string;
     readonly #onTurn: FixtureTransportOptions['onTurn'];
+    readonly #providerSignInScript: FixtureGitHubSetupOptions['signin'];
     readonly #chatCompletions: boolean;
     readonly #readSyncEnabled: boolean;
     readonly #readStates = new Map<ProjectId, ChatReadState>();
@@ -537,8 +568,10 @@ export class FixtureTransport implements Transport {
         branches,
         clone,
         gitHub,
+        tools,
         gitLab,
         sshKey,
+        author,
         servers,
         shell,
         reply = REPLY,
@@ -552,6 +585,32 @@ export class FixtureTransport implements Transport {
         uiOrders,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
+        this.#toolsScript = tools;
+        this.#toolInstallScript = gitHub?.install;
+        if (tools === 'missing') this.#installedFixtureTools.delete('node');
+        if (tools === 'done' || tools === 'profile') this.#installedFixtureTools.add('bun');
+        if (tools === 'ignored') this.#ignoredTools.add('bun');
+        if (tools === 'profile')
+            this.#toolMaintenance.set('bun', {
+                state: 'done',
+                action: 'install',
+                message:
+                    'Installed Bun 1.5.0\nCould not update ~/.zshrc\nAdd ~/.local/bin to PATH in your shell profile',
+            });
+        if (tools === 'running' || tools === 'failed' || tools === 'done') {
+            this.#toolMaintenance.set('bun', {
+                state: tools === 'running' ? 'running' : tools,
+                action: 'install',
+                message:
+                    tools === 'failed'
+                        ? 'Could not download Bun: connection interrupted'
+                        : tools === 'done'
+                          ? 'Installed Bun 1.5.0'
+                          : 'Downloading Bun',
+                log: 'Downloading the official Bun archive\nVerifying SHA-256 checksum',
+            });
+        }
+        this.#providerSignInScript = gitHub?.signin;
         this.#timeline = timeline;
         this.#terminals = new FixtureTerminals(shell);
         this.#reply = reply;
@@ -612,6 +671,7 @@ export class FixtureTransport implements Transport {
             this.#data.projects.forEach(project => this.#emit(project.id, { type: 'gitlab.changed' }))
         );
         this.#sshKey = new FixtureSshKey(sshKey);
+        this.#gitIdentity = new FixtureGitIdentity(author);
         this.#branches = new FixtureGitBranches(branches);
         this.#gitClone = new FixtureGitClone(clone);
 
@@ -674,6 +734,7 @@ export class FixtureTransport implements Transport {
             projects: this.#listed(),
             activity: {
                 ...(this.#chatCompletions && { chatCompletions: true }),
+                failureReads: true,
                 chats: activityChats.map(
                     ({
                         id,
@@ -1227,6 +1288,7 @@ export class FixtureTransport implements Transport {
     ): Promise<string> {
         return this.#gitClone.clone(request, onProgress, signal).then(path => {
             this.#folderSetups.delete(request.path);
+            this.#data.git[path] ??= { branch: 'main', remoteUrl: request.url };
             return path;
         });
     }
@@ -1881,6 +1943,167 @@ export class FixtureTransport implements Transport {
         return this.#gitLab.removeHost(host);
     }
 
+    async getDeviceTools(): Promise<DeviceTools> {
+        const [github, gitlab] = await Promise.all([this.#gitHub.read(), this.#gitLab.read()]);
+        const entry = (
+            id: DeviceToolId,
+            name: string,
+            programs: string[],
+            installGuide: string,
+            extra: Partial<DeviceTool> = {}
+        ): DeviceTool => {
+            const installed = this.#installedFixtureTools.has(id);
+            const ignored = this.#ignoredTools.has(id);
+            return {
+                id,
+                name,
+                programs,
+                installed,
+                ...(installed && extra.version && { version: extra.version }),
+                ...(ignored && { ignored: true }),
+                ...(!installed && extra.canInstall && { canInstall: true, installCommand: extra.installCommand }),
+                installGuide,
+                ...(extra.required && { required: true }),
+                ...(extra.note && { note: extra.note }),
+                ...(extra.noteMessage && { noteMessage: extra.noteMessage }),
+                ...(this.#toolMaintenance.has(id) && { maintenance: this.#toolMaintenance.get(id) }),
+                ...(this.#toolsScript === 'no_installer' && { canInstall: false, installCommand: undefined }),
+                ...(this.#toolsScript === 'partial' &&
+                    id === 'bun' && { canInstall: false, installCommand: undefined, note: 'Bun is managed by asdf' }),
+            };
+        };
+        const fromSourceControl = (
+            id: 'git' | 'gh' | 'glab',
+            programs: string[],
+            tool: GitHubSetup['git'] | GitHubSetup['gh'] | GitLabSetup['glab']
+        ): DeviceTool => ({
+            id,
+            name: tool.name,
+            programs,
+            installed: tool.installed,
+            ...(tool.version && { version: tool.version }),
+            ...(this.#ignoredTools.has(id) && { ignored: true }),
+            ...(tool.canInstall && { canInstall: true, installCommand: tool.installCommand }),
+            installGuide: tool.installGuide,
+            ...(tool.maintenance && { maintenance: tool.maintenance }),
+        });
+
+        return {
+            tools: [
+                entry('node', 'Node.js', ['node', 'npm', 'npx'], 'https://nodejs.org/en/download', {
+                    required: true,
+                    version: '26.15.1',
+                    canInstall: true,
+                }),
+                entry('bun', 'Bun', ['bun', 'bunx'], 'https://bun.com/docs/installation', {
+                    version: '1.5.0',
+                    canInstall: true,
+                    installCommand: 'curl -fsSL https://bun.com/install | bash',
+                }),
+                entry('pnpm', 'pnpm', ['pnpm', 'pnpx'], 'https://pnpm.io/installation', {
+                    version: '12.31.0',
+                    canInstall: true,
+                    installCommand: 'curl -fsSL https://get.pnpm.io/install.sh | env PNPM_NO_MODIFY_PATH=1 sh -',
+                }),
+                entry('python', 'Python', ['python3', 'python', 'pip3', 'pip'], 'https://www.python.org/downloads/', {
+                    version: '3.15.3',
+                    canInstall: true,
+                    installCommand: 'uv python install --default',
+                }),
+                entry('uv', 'uv', ['uv', 'uvx'], 'https://docs.astral.sh/uv/getting-started/installation/', {
+                    version: '0.14.0',
+                    canInstall: true,
+                    installCommand: 'curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh',
+                }),
+                entry('ripgrep', 'ripgrep', ['rg'], 'https://github.com/BurntSushi/ripgrep#installation', {
+                    version: '16.0.0',
+                    canInstall: true,
+                }),
+                entry('jq', 'jq', ['jq'], 'https://jqlang.org/download/', {
+                    version: '1.8.2',
+                    canInstall: true,
+                }),
+                entry('java', 'Java', ['java', 'javac'], 'https://adoptium.net/installation/', {
+                    version: '25.0.5',
+                    canInstall: true,
+                }),
+                entry('go', 'Go', ['go', 'gofmt'], 'https://go.dev/doc/install', {
+                    version: '1.27.5',
+                    canInstall: true,
+                }),
+                entry('rust', 'Rust', ['rustc', 'cargo', 'rustup'], 'https://rustup.rs/', {
+                    version: '1.94.0',
+                    canInstall: true,
+                    installCommand:
+                        "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal",
+                }),
+                entry('docker', 'Docker', ['docker'], 'https://docs.docker.com/get-docker/', {
+                    version: '27.5.1',
+                    canInstall: true,
+                    installCommand: 'brew install --cask docker-desktop',
+                    note: 'Docker Desktop has its own license terms and may require administrator rights',
+                    noteMessage: { key: 'daemon_tool_docker_desktop' },
+                }),
+                fromSourceControl('git', ['git'], github.git),
+                fromSourceControl('gh', ['gh'], github.gh),
+                fromSourceControl('glab', ['glab'], gitlab.glab),
+            ],
+        };
+    }
+
+    async installDeviceTool(tool: DeviceToolId): Promise<void> {
+        if (tool === 'git' || tool === 'gh') {
+            this.#gitHub.install(tool);
+            return;
+        }
+        if (tool === 'glab') {
+            this.#gitLab.install();
+            return;
+        }
+        this.#toolMaintenance.set(tool, {
+            state: 'running',
+            action: 'install',
+            message: `Downloading ${tool}`,
+            log: 'Downloading the official archive\nVerifying SHA-256 checksum',
+        });
+        const changed = () => this.#data.projects.forEach(project => this.#emit(project.id, { type: 'tools.changed' }));
+        changed();
+        if (this.#toolInstallScript === 'running') return;
+        setTimeout(() => {
+            if (this.#toolInstallScript === 'failed') {
+                this.#toolMaintenance.set(tool, {
+                    state: 'failed',
+                    action: 'install',
+                    message: `Could not download ${tool}: connection interrupted`,
+                    log: 'Downloading the official archive\nConnection interrupted',
+                });
+            } else {
+                this.#installedFixtureTools.add(tool);
+                this.#toolMaintenance.set(tool, {
+                    state: 'done',
+                    action: 'install',
+                    message: `Installed ${tool}`,
+                    log: 'SHA-256 checksum verified\nInstallation complete',
+                });
+            }
+            changed();
+        }, 1200);
+    }
+
+    async ignoreDeviceTool(tool: DeviceToolId, ignored: boolean): Promise<void> {
+        if (ignored) this.#ignoredTools.add(tool);
+        else this.#ignoredTools.delete(tool);
+        this.#data.projects.forEach(project => this.#emit(project.id, { type: 'tools.changed' }));
+    }
+
+    async getGitIdentity(): Promise<GitIdentitySetup> {
+        return structuredClone(this.#gitIdentity.read());
+    }
+
+    async saveGitIdentity(identity: GitIdentity): Promise<GitIdentitySetup> {
+        return structuredClone(this.#gitIdentity.save(identity));
+    }
+
     async getSshKey(type?: SshKeyType): Promise<SshKeySetup> {
         return structuredClone(this.#sshKey.read(type));
     }
@@ -2331,18 +2554,26 @@ export class FixtureTransport implements Transport {
             blockedReason,
         });
 
+        if (chat.sideChat) return blocked('Side chats do not own a worktree', false);
         if (!workspace.managed) return blocked('Clowdy did not make this worktree', false);
 
         const below = new Set([chat.id, ...this.#threadsBelow(chat).map(thread => thread.id)]);
         const other = this.#data.chats.find(
-            each => each.workspace?.id === workspace.id && each.archivedAt === undefined && !below.has(each.id)
+            each =>
+                !each.sideChat &&
+                each.workspace?.id === workspace.id &&
+                each.archivedAt === undefined &&
+                !below.has(each.id)
         );
 
         if (other) return blocked(`The chat "${other.title}" works in this worktree too`, false);
         if (!workspace.ready) return blocked('The worktree is gone from the disk', false);
         if (!folder) return blocked('The folder of this worktree is gone', true);
         if (row?.locked !== undefined) return blocked('The worktree is locked', true);
-        if (row?.active) return blocked('A run is still working in this worktree', true);
+        const busyLinked = this.#data.chats.some(
+            each => each.workspace?.id === workspace.id && !below.has(each.id) && this.#isChatBusy(each)
+        );
+        if (row?.active || busyLinked) return blocked('A run is still working in this worktree', true);
         if (row?.blocked === 'other-space') return blocked('Another space or folder has chats in this worktree', true);
 
         const head = this.#data.git[folder.path];
@@ -2446,7 +2677,13 @@ export class FixtureTransport implements Transport {
         this.#opened.delete(workspace.id);
 
         for (const linked of this.#data.chats.filter(each => each.workspace?.id === workspace.id)) {
-            linked.workspace = { ...linked.workspace!, ready: false };
+            if (linked.sideChat) {
+                linked.folderId = linked.folderId ?? workspace.folderId;
+                delete linked.workspace;
+                delete linked.lastRun;
+            } else {
+                linked.workspace = { ...linked.workspace!, ready: false };
+            }
             this.#emit(linked.projectId, { type: 'chat.upserted', chat: linked });
         }
     }
@@ -2540,8 +2777,9 @@ export class FixtureTransport implements Transport {
                 'invalid',
                 'Finishing a missing worktree requires confirmed chats and leaves files and branch untouched'
             );
+        const mainLinkedHere = linkedHere.filter(chat => !chat.sideChat);
         if (command.forgetMissing && listed) return fail('conflict', 'Git lists this worktree again');
-        if (!listed && (!command.forgetMissing || !linkedHere.length))
+        if (!listed && (!command.forgetMissing || !mainLinkedHere.length))
             return fail('conflict', 'Git does not list it as a worktree of the folder');
         if (
             command.forgetMissing &&
@@ -2563,7 +2801,7 @@ export class FixtureTransport implements Transport {
             changes: 0,
             submodules: false,
             managed: false,
-            chats: linkedHere.map(chat => ({
+            chats: mainLinkedHere.map(chat => ({
                 id: chat.id,
                 title: chat.title,
                 archived: chat.archivedAt !== undefined,
@@ -2605,8 +2843,12 @@ export class FixtureTransport implements Transport {
 
         if (busy && !command.chatDisposition)
             return fail('conflict', `The chat "${busy.title}" works in this worktree`);
+        const sideChatsHere = linkedHere.filter(chat => chat.sideChat);
         if ((command.chatDisposition ? affected : linked).some(chat => this.#isChatBusy(chat))) {
             return fail('conflict', 'The agents of this chat or of its threads are still working. Stop them first.');
+        }
+        if (sideChatsHere.some(chat => this.#isChatBusy(chat))) {
+            return fail('conflict', 'A run is still working in this worktree');
         }
 
         if (worktree.active) return fail('conflict', 'A run is still working in this worktree');
@@ -2669,6 +2911,13 @@ export class FixtureTransport implements Transport {
             }
         } else if (command.chatDisposition === 'delete') {
             this.#deleteChats(affected);
+        }
+
+        for (const sideChat of sideChatsHere) {
+            sideChat.folderId = sideChat.folderId ?? folder.id;
+            delete sideChat.workspace;
+            delete sideChat.lastRun;
+            this.#emit(sideChat.projectId, { type: 'chat.upserted', chat: sideChat });
         }
 
         const edits = this.#worktreeEdits(folder.path);
@@ -4180,13 +4429,20 @@ export class FixtureTransport implements Transport {
                 step: 'waiting',
                 startedAt,
                 url: FIXTURE_SIGN_IN_LINKS[id] ?? 'https://example.com/sign-in',
-                // Claude Code's login waits for a code on a server; the scripted one still ends by itself.
-                ...(id === 'claude' && { pasteCode: { hint: 'the code the page shows' } }),
+                // Pasted-code logins need a submitted code, device logins show their one-time code.
+                ...(['claude', 'antigravity'].includes(id) && { pasteCode: { hint: 'the code the page shows' } }),
+                ...(['copilot', 'kimi', 'hermes'].includes(id) && { code: 'ABCD-1234' }),
             };
             this.#agentsChanged();
         });
         this.#later(SIGN_IN_DONE_MS, () => {
-            if (!running()) return;
+            if (!running() || this.#providerSignInScript === 'running') return;
+            if (this.#providerSignInScript === 'failed') {
+                agent.signInSession = { step: 'failed', startedAt, message: 'The sign-in page could not be reached' };
+                this.#agentsChanged();
+                return;
+            }
+            if (agent.signInSession?.pasteCode) return;
 
             agent.signInSession = { step: 'done', startedAt };
             agent.signIn = {
@@ -4205,14 +4461,22 @@ export class FixtureTransport implements Transport {
     }
 
     /** The fixture takes any code for a sign-in that asked for one, and ends it signed in a moment later; it keeps nothing of what was pasted. */
-    #submitSignInCode(id: string): Outcome {
+    #submitSignInCode(id: string, code: string): Outcome {
         const agent = this.#agent(id);
         const session = agent?.signInSession;
 
         if (!agent || !session?.pasteCode || (session.step !== 'waiting' && session.step !== 'starting'))
             return fail('invalid', `${agent?.name ?? id} is not waiting for a code`);
 
-        agent.signInSession = { ...session, pasteCode: { ...session.pasteCode, sent: true } };
+        if (code.trim().length < 8) {
+            agent.signInSession = {
+                ...session,
+                pasteCode: { ...session.pasteCode, sent: true, reply: 'The code is incomplete, paste the full code' },
+            };
+            this.#agentsChanged();
+            return ok({ id });
+        }
+        agent.signInSession = { ...session, pasteCode: { ...session.pasteCode, sent: true, reply: undefined } };
         this.#agentsChanged();
         this.#later(SIGN_IN_LINK_MS, () => {
             if (agent.signInSession?.startedAt !== session.startedAt || agent.signInSession.step !== 'waiting') return;
@@ -4742,7 +5006,7 @@ export class FixtureTransport implements Transport {
                 };
 
                 data.chats.push(chat);
-                this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat, creationRequestId: command.requestId });
 
                 if (task) {
                     const link = { chatId: id, taskId: task.id };
@@ -5097,6 +5361,8 @@ export class FixtureTransport implements Transport {
                 return this.#sendQueued(command.chatId, command.itemId);
             case 'chat.fork':
                 return this.#forkChat(command.chatId, command.itemId);
+            case 'chat.retrySetup':
+                return this.#retrySetup(command.chatId, command.skipFailed === true);
             case 'chat.edit':
                 return this.#editMessage(
                     command.chatId,
@@ -5577,7 +5843,7 @@ export class FixtureTransport implements Transport {
             case 'agent.cancelSignIn':
                 return this.#cancelSignIn(command.id);
             case 'agent.submitSignInCode':
-                return this.#submitSignInCode(command.id);
+                return this.#submitSignInCode(command.id, command.code);
             case 'agents.refresh': {
                 const now = Date.now();
 
@@ -6137,8 +6403,44 @@ export class FixtureTransport implements Transport {
         );
     }
 
+    /** `chat.retrySetup` as the daemon does it: the turn that failed in its setup goes on with its own message, after a setup that works now or without what failed. */
+    #retrySetup(chatId: string, skipFailed: boolean): Outcome {
+        const chat = this.#data.chats.find(candidate => candidate.id === chatId);
+        const run = this.#data.runs.find(candidate => candidate.id === chat?.orchestratorRunId);
+
+        if (!chat) return fail('not_found', 'No such chat');
+        if (run && !isTerminalRunStatus(run.status)) return fail('conflict', 'The agent is working already');
+
+        const items = (run && this.#data.items[run.id]) ?? [];
+        const item = items.findLast(({ body }) => body.kind !== 'error');
+
+        if (run?.status !== 'failed' || item?.body.kind !== 'tool' || item.body.name !== 'workspace')
+            return fail('invalid', 'The last turn of this chat did not fail while its worktree was prepared');
+        if (skipFailed && !item.body.setup?.canContinue)
+            return fail('invalid', 'The worktree is not ready to work in. Try the setup again');
+
+        const fromSeq = skipFailed ? item.seq + 1 : item.seq;
+
+        this.#data.items[run.id] = items.filter(({ seq }) => seq < fromSeq);
+        this.#rewrites.set(run.id, (this.#rewrites.get(run.id) ?? 0) + 1);
+        this.#emit(run.projectId, { type: 'stream.truncated', runId: run.id, fromSeq, removedRunIds: [] });
+        delete run.error;
+
+        if (skipFailed) {
+            const { error: _, ...body } = item.body;
+
+            item.body = { ...body, state: 'done', setup: fixtureSetup('skipped', item.at) };
+            this.#emit(run.projectId, { type: 'stream.item', item: structuredClone(item) });
+            if (chat.workspace) chat.workspace.ready = true;
+        }
+
+        this.#startTurn(chat, run, undefined);
+
+        return ok({ chatId, runId: run.id });
+    }
+
     /** A turn of a chat's orchestrator: the message that starts it, a canned reply, and the end of the turn, after which the queue gives the next one. */
-    #startTurn(chat: Chat, run: Run, body: StreamItemBody, reply = this.#reply): void {
+    #startTurn(chat: Chat, run: Run, body: StreamItemBody | undefined, reply = this.#reply): void {
         const turn = (this.#turns.get(run.id) ?? 0) + 1;
 
         this.#turns.set(run.id, turn);
@@ -6151,7 +6453,7 @@ export class FixtureTransport implements Transport {
             this.#saveRun(run);
         }
 
-        this.#appendItem(run, body);
+        if (body) this.#appendItem(run, body);
         this.#prepareWorkspace(chat, run);
 
         const end = () => {
@@ -6184,6 +6486,7 @@ export class FixtureTransport implements Transport {
             state: 'done',
             input: { path: workspace.path, ...(workspace.branch && { branch: workspace.branch }), base },
             output: fixtureWorkspaceLog(workspace, base),
+            setup: fixtureSetup('done', Date.now()),
         });
         workspace.ready = true;
         this.#emit(chat.projectId, { type: 'chat.upserted', chat });

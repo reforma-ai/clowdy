@@ -74,13 +74,13 @@ describe('pickableModels', () => {
         expect(defaultModel(models)?.id).toBe('opus');
     });
 
-    it("keeps a default row that is a model of its own, like Cursor's Auto", () => {
-        const cursor: AgentModel[] = [
+    it("keeps a default row that is a model of its own, like Grok Build's Auto", () => {
+        const grok: AgentModel[] = [
             { id: 'default', name: 'Auto', isDefault: true },
             { id: 'gpt-5.5', name: 'GPT-5.5' },
         ];
 
-        expect(pickableModels(cursor)).toEqual(cursor);
+        expect(pickableModels(grok)).toEqual(grok);
         expect(pickableModels([])).toEqual([]);
     });
 
@@ -288,12 +288,12 @@ describe('modelRow', () => {
     });
 
     it('keeps a default row that is a model of its own', () => {
-        const cursor: AgentModel[] = [
+        const grok: AgentModel[] = [
             { id: 'default', name: 'Auto', isDefault: true },
             { id: 'gpt-5.5', name: 'GPT-5.5' },
         ];
 
-        expect(modelRow(cursor, 'default')?.name).toBe('Auto');
+        expect(modelRow(grok, 'default')?.name).toBe('Auto');
     });
 });
 
@@ -381,7 +381,7 @@ describe('choiceForModel', () => {
 describe('startingEngine', () => {
     it('is the provider last picked while it can be used, else the first that can', () => {
         expect(startingEngine(['claude', 'codex'], { ...NOTHING, engine: 'codex' })).toBe('codex');
-        expect(startingEngine(['claude', 'cursor'], { ...NOTHING, engine: 'codex' })).toBe('claude');
+        expect(startingEngine(['claude', 'grok'], { ...NOTHING, engine: 'codex' })).toBe('claude');
         expect(startingEngine(['codex'], NOTHING)).toBe('codex');
         expect(startingEngine([], { ...NOTHING, engine: 'codex' })).toBeUndefined();
     });
@@ -389,8 +389,8 @@ describe('startingEngine', () => {
     it('is the provider the project asks for while it can be used, whatever was last picked', () => {
         expect(startingEngine(['claude', 'codex'], { ...NOTHING, engine: 'codex' }, 'claude')).toBe('claude');
         expect(startingEngine(['claude', 'codex'], NOTHING, 'codex')).toBe('codex');
-        expect(startingEngine(['claude', 'codex'], { ...NOTHING, engine: 'codex' }, 'cursor')).toBe('codex');
-        expect(startingEngine(['claude'], NOTHING, 'cursor')).toBe('claude');
+        expect(startingEngine(['claude', 'codex'], { ...NOTHING, engine: 'codex' }, 'grok')).toBe('codex');
+        expect(startingEngine(['claude'], NOTHING, 'grok')).toBe('claude');
     });
 });
 
@@ -422,16 +422,16 @@ describe('what is remembered', () => {
     });
 
     it('forgets the previous model when the provider default is picked', () => {
-        const before = remember(NOTHING, { engine: 'cursor', model: 'old' });
-        const after = remember(before, { engine: 'cursor' });
+        const before = remember(NOTHING, { engine: 'grok', model: 'old' });
+        const after = remember(before, { engine: 'grok' });
 
-        expect(startingChoice('cursor', [], after)).toEqual({ engine: 'cursor' });
-        expect(before.models).toEqual({ cursor: 'old' });
+        expect(startingChoice('grok', [], after)).toEqual({ engine: 'grok' });
+        expect(before.models).toEqual({ grok: 'old' });
     });
 
     it('survives a round trip through storage', () => {
         const storage = store();
-        const remembered = remember(NOTHING, { engine: 'cursor', model: 'gpt-5.5', effort: 'extra-high' });
+        const remembered = remember(NOTHING, { engine: 'grok', model: 'gpt-5.5', effort: 'extra-high' });
 
         writeRemembered(remembered, storage);
 
@@ -527,7 +527,7 @@ describe('what is remembered', () => {
             { engine: 'claude', model: 'opus' },
             { engine: 'codex', model: 'gpt-6-sol' },
         ]);
-        expect(remember(memory, { engine: 'cursor' }).recent).toEqual(memory.recent);
+        expect(remember(memory, { engine: 'grok' }).recent).toEqual(memory.recent);
         expect(remember({ models: {}, efforts: {} }, { engine: 'claude', model: 'opus' }).recent).toEqual([
             { engine: 'claude', model: 'opus' },
         ]);

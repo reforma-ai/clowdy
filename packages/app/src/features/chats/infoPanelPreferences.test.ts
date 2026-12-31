@@ -50,6 +50,7 @@ describe('info panel preferences', () => {
             'commands',
             'workProgress',
             'outputs',
+            'commits',
             'changedFiles',
             'lastRun',
         ]);
@@ -59,6 +60,24 @@ describe('info panel preferences', () => {
         expect(preferences.isShown('tasks')).toBe(true);
         expect(preferences.isCollapsed('changes')).toBe(true);
         expect(preferences.isCollapsed('commits')).toBe(false);
+    });
+
+    it('keeps the previous position and visibility when splitting the old Changed files section', () => {
+        const storage = memory({
+            'clowdy:info-panel-order': JSON.stringify(['agents', 'changedFiles', 'tasks']),
+            'clowdy:info-panel-visible': JSON.stringify({ changedFiles: false }),
+        });
+        const preferences = new InfoPanelPreferences(storage);
+        expect(preferences.order.slice(0, 4)).toEqual(['agents', 'commits', 'changedFiles', 'tasks']);
+        expect(preferences.isShown('commits')).toBe(false);
+        expect(preferences.isShown('changedFiles')).toBe(false);
+
+        preferences.setShown('commits', true);
+        preferences.setOrder(['agents', 'changedFiles', 'tasks', 'commits']);
+        const restored = new InfoPanelPreferences(storage);
+        expect(restored.order.slice(0, 4)).toEqual(['agents', 'changedFiles', 'tasks', 'commits']);
+        expect(restored.isShown('commits')).toBe(true);
+        expect(restored.isShown('changedFiles')).toBe(false);
     });
 
     it('persists reordering, visibility toggles, and reset across reloads', () => {

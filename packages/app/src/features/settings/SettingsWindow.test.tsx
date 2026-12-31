@@ -228,6 +228,7 @@ describe('Settings', () => {
             'Browser',
             'Computer Use',
             'Source Control',
+            m.desktop_tools_title(),
             'Shortcuts',
             'Spaces',
             'Worktrees',
@@ -499,8 +500,8 @@ describe('Settings', () => {
         await pick('Claude Code');
         expect(commitMessageAgent(await store.transport.getAgents())?.id).toBe('claude');
 
-        await pick('Cursor');
-        expect(commitMessageAgent(await store.transport.getAgents())?.id).toBe('cursor');
+        await pick('Grok Build');
+        expect(commitMessageAgent(await store.transport.getAgents())?.id).toBe('grok');
 
         await pick('Off');
         expect(commitMessageAgent(await store.transport.getAgents())).toBeUndefined();
@@ -509,7 +510,7 @@ describe('Settings', () => {
     it('omits disabled and missing Git text providers while keeping the saved preference', async () => {
         const data = createFixtureData();
         data.agents.find(agent => agent.id === 'codex')!.enabled = false;
-        data.agents.find(agent => agent.id === 'cursor')!.status = 'missing';
+        data.agents.find(agent => agent.id === 'grok')!.status = 'missing';
         store.dispose();
         store = new RootStore(new FixtureTransport({ data }), { storage: undefined });
         await store.load();
@@ -527,6 +528,26 @@ describe('Settings', () => {
             'Claude Code',
         ]);
         expect(commitMessageAgent(await store.transport.getAgents())?.id).toBe('codex');
+    });
+
+    it('lists a signed-out Git text provider as disabled, also when it is the saved one', async () => {
+        const data = createFixtureData();
+        data.agents.find(agent => agent.id === 'codex')!.signIn = { status: 'signed-out', checkedAt: Date.now() };
+        store.dispose();
+        store = new RootStore(new FixtureTransport({ data }), { storage: undefined });
+        await store.load();
+        store.ui.openSettings('source-control');
+        await draw();
+
+        const select = named(container, 'button', 'Git text provider');
+        expect(select?.textContent).toBe('Codex (unavailable)');
+        await press(select);
+        const option = (name: string) =>
+            [...document.body.querySelectorAll('[role="listbox"] [role="option"]')].find(
+                item => item.textContent === name
+            );
+        expect(option('Codex')?.getAttribute('aria-disabled')).toBe('true');
+        expect(option('Claude Code')?.getAttribute('aria-disabled')).toBeNull();
     });
 
     it('says what a run costs under the Git text provider when the chosen agent bills it', async () => {

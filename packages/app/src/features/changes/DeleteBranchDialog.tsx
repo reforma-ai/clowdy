@@ -127,12 +127,6 @@ export async function openDeleteBranch(
                         title: localizedMessages.desktop_settings_branch_delete_pending({ branch: display }),
                         icon: Trash,
                         initialValue: null,
-                        format: () =>
-                            choice.origin && preview.localCommit
-                                ? localizedMessages.desktop_settings_branch_delete_both_pending()
-                                : choice.origin
-                                  ? localizedMessages.desktop_settings_branch_delete_origin_pending()
-                                  : localizedMessages.desktop_settings_branch_delete_local_pending(),
                     });
                     void (async () => {
                         try {

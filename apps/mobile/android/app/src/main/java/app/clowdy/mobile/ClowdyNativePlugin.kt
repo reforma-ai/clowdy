@@ -1,6 +1,9 @@
 package app.clowdy.mobile
 
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
+import android.os.Bundle
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
 import android.security.keystore.KeyProperties
@@ -10,6 +13,7 @@ import com.getcapacitor.Plugin
 import com.getcapacitor.PluginCall
 import com.getcapacitor.PluginMethod
 import com.getcapacitor.annotation.CapacitorPlugin
+import com.capacitorjs.plugins.localnotifications.LocalNotificationManager
 import okhttp3.Call
 import okhttp3.Callback
 import okhttp3.OkHttpClient
@@ -25,6 +29,7 @@ import java.io.IOException
 import java.security.KeyStore
 import java.security.UnrecoverableKeyException
 import java.util.Locale
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -37,6 +42,57 @@ import javax.crypto.spec.GCMParameterSpec
 /** Explicit backend transport. WebView fetch and WebSocket remain untouched. */
 @CapacitorPlugin(name = "ClowdyNative")
 class ClowdyNativePlugin : Plugin() {
+    @PluginMethod
+    fun showStatusNotification(call: PluginCall) {
+        try {
+            val id = call.getInt("id") ?: throw IllegalArgumentException("Missing notification ID")
+            val extra = call.getObject("extra") ?: throw IllegalArgumentException("Missing notification target")
+            val projectId = extra.getString("projectId") ?: throw IllegalArgumentException("Missing project ID")
+            val chatId = extra.getString("chatId") ?: throw IllegalArgumentException("Missing chat ID")
+            val title = required(call, "title")
+            val body = required(call, "body")
+            val kind = required(call, "kind")
+            require(id >= 0 && projectId.isNotEmpty() && chatId.isNotEmpty() && StatusNotifications.icon(kind) != 0)
+            val notification = JSObject().put("id", id).put("title", title).put("body", body).put("extra", extra)
+            val tap = Intent(context, MainActivity::class.java).apply {
+                action = Intent.ACTION_MAIN
+                addCategory(Intent.CATEGORY_LAUNCHER)
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                data = Uri.Builder().scheme("clowdy-notification").authority("local").appendPath(chatId).build()
+                putExtra(LocalNotificationManager.NOTIFICATION_INTENT_KEY, id)
+                putExtra(LocalNotificationManager.ACTION_INTENT_KEY, "tap")
+                putExtra(LocalNotificationManager.NOTIFICATION_OBJ_INTENT_KEY, notification.toString())
+            }
+            val extras = Bundle().apply {
+                putString("projectId", projectId)
+                putString("chatId", chatId)
+                call.getString("machineId")?.let { putString("machineId", it) }
+            }
+            StatusNotifications.show(context, title, body, kind, call.getString("space"),
+                call.getBoolean("sound") == true, chatId, tap, extras, call.getString("machineId"),
+                null, 0, true)
+            call.resolve()
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Invalid notification")
+        }
+    }
+
+    @PluginMethod
+    fun removeStatusNotification(call: PluginCall) {
+        try {
+            StatusNotifications.remove(context, call.getString("machineId"),
+                Collections.singletonList(required(call, "chatId")), null)
+            call.resolve()
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Invalid notification target")
+        }
+    }
+
+    @PluginMethod
+    fun takePushSyncNeeded(call: PluginCall) {
+        call.resolve(payload("needed" to StatusNotifications.takeSyncNeeded(context)))
+    }
+
     private val client = OkHttpClient.Builder()
         .followRedirects(false)
         .followSslRedirects(false)
@@ -455,6 +511,23 @@ class ClowdyNativePlugin : Plugin() {
                 call.reject(error.message ?: "Could not delete secret")
             }
         }
+    }
+
+    @PluginMethod
+    fun isPushConfigured(call: PluginCall) {
+        val configured = try {
+            val resId = context.resources.getIdentifier("google_app_id", "string", context.packageName)
+            if (resId == 0 || context.getString(resId).isBlank()) {
+                false
+            } else {
+                val firebaseAppClass = Class.forName("com.google.firebase.FirebaseApp")
+                val apps = firebaseAppClass.getMethod("getApps", Context::class.java).invoke(null, context) as? List<*>
+                apps?.isNotEmpty() == true
+            }
+        } catch (_: Throwable) {
+            false
+        }
+        call.resolve(payload("configured" to configured))
     }
 
     override fun handleOnDestroy() {

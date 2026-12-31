@@ -27,7 +27,7 @@ import {
 } from '../db/clientState';
 import { clean, parseJson } from '../db/json';
 import { listProjects } from '../db/projects';
-import { listRuns } from '../db/runs';
+import { listRuns, withRunAttentionSeq } from '../db/runs';
 import { requireProject } from './projects';
 
 import type {
@@ -136,14 +136,19 @@ function activitySnapshot(store: Store, actor: ActorContext): ActivitySnapshot {
 
     return {
         chatCompletions: true,
+        failureReads: true,
+        questionReads: true,
         chats: parsedChats,
         runs: runs.map(run =>
-            clean({
-                ...run,
-                awaitingUser: run.awaitingUser ? true : undefined,
-                autoAnswer: parseJson<ActivityRun['autoAnswer']>(run.autoAnswer),
-                workPlan: keepWorkPlanIds.has(run.id) ? parseJson<WorkPlan>(run.workPlan) : undefined,
-            })
+            withRunAttentionSeq(
+                store.db,
+                clean({
+                    ...run,
+                    awaitingUser: run.awaitingUser ? true : undefined,
+                    autoAnswer: parseJson<ActivityRun['autoAnswer']>(run.autoAnswer),
+                    workPlan: keepWorkPlanIds.has(run.id) ? parseJson<WorkPlan>(run.workPlan) : undefined,
+                })
+            )
         ),
         readStates,
         drafts: listActorActivityComposerDrafts(store.db, actor),

@@ -244,7 +244,7 @@ export const CheckoutOverview = observer(function CheckoutOverview({
                     <PopoverTrigger isOpen={archiveOpen} onOpenChange={setArchiveOpen}>
                         <Button className={styles.checkoutButton} variant="bordered" fullWidth truncate>
                             <Archive aria-hidden="true" />
-                            <Text truncate>{m.desktop_settings_copy_archived_chats()}</Text>
+                            <Text truncate>{m.desktop_workspace_archive()}</Text>
                             <ChevronRight aria-hidden="true" />
                         </Button>
                         {archiveOpen && (

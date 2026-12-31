@@ -242,7 +242,7 @@ export interface NativeToolObservation {
 }
 
 /**
- * Intercepts native provider checklist tool calls (Antigravity `update_steps`, Codex `update_plan`, Claude/Grok/Cursor
+ * Intercepts native provider checklist tool calls (Antigravity `update_steps`, Codex `update_plan`, Claude/Grok
  * `TodoWrite`/`todo_write`/`update_todos`, and raw PascalCase `TaskCreate`/`TaskUpdate`) for the parent session and
  * translates them into `work_plan` events.
  */

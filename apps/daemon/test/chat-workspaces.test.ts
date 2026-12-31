@@ -62,7 +62,7 @@ import {
     waitFor,
 } from './helpers';
 
-import type { Chat, Project, Run, StreamItem } from '@clowdy/protocol';
+import type { Chat, CommandResult, Project, Run, StreamItem } from '@clowdy/protocol';
 import type { Timings } from '../src/config';
 import type { GitNetwork } from '../src/github/gitTransport';
 import type { Harness, Script } from './helpers';
@@ -2237,6 +2237,316 @@ describe('the setup of a new worktree', () => {
         }
     );
 
+    describe('its steps, and trying it again', () => {
+        const kinds = (step: ReturnType<Awaited<ReturnType<typeof setup>>['stepOf']>[number]) =>
+            step.setup?.steps.map(({ kind, command, state }) => `${command ?? kind} ${state}`);
+        const failure = (result: CommandResult) => {
+            if (result.ok) throw new Error('The command went through');
+
+            return result.error;
+        };
+
+        /** A chat whose first message has a file, a quote and a reply, and whose setup needs `flag`: `test -f flag`, then `touch after`. */
+        async function failing() {
+            const context = await setup();
+            const { h, repo, root, project, make, chatOf, runOf } = context;
+            const flag = join(root, 'flag');
+
+            mkdirSync(join(repo, '.clowdy'));
+            writeFileSync(
+                join(repo, '.clowdy', 'config.json'),
+                JSON.stringify({ worktree: { init: [`test -f '${flag}'`, 'touch after'] } })
+            );
+            writeFileSync(join(repo, '.env'), 'TOKEN=1\n');
+            context.configure({ setup: { files: ['.env'] } });
+
+            const chat = await make({ mode: 'new' });
+            const uploaded = await h.fetch(`${ROUTES.projectAttachments(project.id)}?name=plan.txt`, {
+                method: 'POST',
+                body: 'The plan',
+            });
+            const { id: fileId } = (await uploaded.json()) as { id: string };
+
+            h.ok('chat.send', {
+                chatId: chat.id,
+                text: 'Start here',
+                attachmentIds: [fileId],
+                quotes: [{ id: 'q1', kind: 'file', path: 'src/app.ts', from: 1, to: 2, text: 'quoted words' }],
+                reply: { chatId: 'cht_other', itemId: 'itm_other', role: 'assistant', text: 'an earlier answer' },
+            });
+            await waitFor(
+                () => chatOf(chat.id).orchestratorRunId && runOf(chat.id).status === 'failed',
+                'the setup to fail'
+            );
+
+            const retry = async (extra: { skipFailed?: true } = {}) =>
+                h.sendAsync('chat.retrySetup', { chatId: chat.id, ...extra });
+
+            return { ...context, chat, fileId, flag, retry };
+        }
+
+        test.skipIf(!posix)('are all listed from the start, each with its state and time', async () => {
+            const { make, h, chatOf, stepOf, configure, repo, root, runOf } = await setup({ origin: true });
+            const gate = join(root, 'gate');
+
+            writeFileSync(join(repo, '.env'), 'TOKEN=1\n');
+            configure({ setup: { files: ['.env'], command: `while [ ! -f '${gate}' ]; do sleep 0.05; done` } });
+
+            const chat = await make({ mode: 'new', base: 'origin/main' });
+
+            h.ok('chat.send', { chatId: chat.id, text: 'Start' });
+            await waitFor(
+                () =>
+                    chatOf(chat.id).orchestratorRunId &&
+                    stepOf(chat)[0]?.setup?.steps.some(step => step.kind === 'command' && step.state === 'running'),
+                'the command to run'
+            );
+            expect(stepOf(chat)[0].setup?.steps.map(({ kind, state }) => `${kind} ${state}`)).toEqual([
+                'fetch done',
+                'worktree done',
+                'files done',
+                'command running',
+            ]);
+
+            writeFileSync(gate, '');
+            await waitFor(() => runOf(chat.id).status === 'succeeded', 'the turn to end');
+
+            const [{ setup: progress }] = stepOf(chat);
+
+            expect(progress?.canContinue).toBeUndefined();
+            for (const step of progress!.steps) {
+                expect(step.state).toBe('done');
+                expect(step.endedAt!).toBeGreaterThanOrEqual(step.startedAt!);
+            }
+        });
+
+        test('a fetch that fails with an earlier copy to use is skipped with its reason, and one without fails with only another try', async () => {
+            const { make, send, stepOf, remote, h } = await setup({ origin: true });
+            const chat = await make({ mode: 'new', base: 'origin/main' });
+            const other = await make({ mode: 'new', base: 'origin/dev' });
+
+            rmSync(remote!.origin, { recursive: true, force: true });
+            await send(chat, 'Start');
+            expect(stepOf(chat)[0].setup?.steps[0]).toMatchObject({
+                kind: 'fetch',
+                state: 'skipped',
+                error: expect.any(String),
+            });
+
+            git(remote!.work, 'update-ref', '-d', 'refs/remotes/origin/dev');
+            await send(other, 'Start', 'failed');
+            expect(kinds(stepOf(other)[0])).toEqual(['fetch error', 'worktree pending']);
+            expect(stepOf(other)[0].setup?.canContinue).toBeUndefined();
+            expect(await h.sendAsync('chat.retrySetup', { chatId: other.id, skipFailed: true })).toMatchObject({
+                ok: false,
+                error: { code: 'invalid' },
+            });
+        });
+
+        test.skipIf(!posix)('names the program the shell did not find', async () => {
+            const { make, send, stepOf, configure } = await setup();
+            const chat = await make({ mode: 'new' });
+
+            configure({ setup: { command: 'clowdy-no-such-program install' } });
+            await send(chat, 'Start', 'failed');
+            expect(stepOf(chat)[0].setup).toMatchObject({
+                canContinue: true,
+                steps: [{ kind: 'worktree' }, { state: 'error', missingProgram: 'clowdy-no-such-program' }],
+            });
+        });
+
+        test.skipIf(!posix)(
+            'run again for the same message, with all it carries, in place of the failure',
+            async () => {
+                const { engine, chat, fileId, flag, retry, items, stepOf, runOf, chatOf, h } = await failing();
+                const [message] = items(chat);
+
+                expect(kinds(stepOf(chat)[0])).toEqual([
+                    'worktree done',
+                    'files done',
+                    `test -f '${flag}' error`,
+                    'touch after pending',
+                ]);
+                expect(items(chat).map(({ body }) => body.kind)).toEqual(['user', 'tool', 'error']);
+
+                // Still broken: it fails again, and only the latest failure shows.
+                expect((await retry()).ok).toBe(true);
+                await waitFor(() => runOf(chat.id).status === 'failed', 'the setup to fail again');
+                expect(items(chat).map(({ body }) => body.kind)).toEqual(['user', 'tool', 'error']);
+                expect(engine.turns).toHaveLength(0);
+
+                writeFileSync(flag, '');
+                expect(await retry()).toMatchObject({ data: { chatId: chat.id, runId: runOf(chat.id).id } });
+                await waitFor(() => runOf(chat.id).status === 'succeeded', 'the turn to end');
+
+                expect(items(chat).filter(({ body }) => body.kind === 'user')).toEqual([message]);
+                expect(items(chat).map(({ body }) => body.kind)).toEqual(['user', 'tool', 'assistant']);
+                expect(kinds(stepOf(chat)[0])).toEqual([
+                    'worktree done',
+                    'files done',
+                    `test -f '${flag}' done`,
+                    'touch after done',
+                ]);
+                expect(engine.turns).toHaveLength(1);
+                expect(engine.turns[0].prompt.split('Start here')).toHaveLength(2);
+                expect(engine.turns[0].prompt).toContain('quoted words');
+                expect(engine.turns[0].prompt).toContain('cht_other');
+                expect(engine.turns[0].prompt).not.toContain('did not finish');
+                expect(engine.turns[0].files?.map(({ id }) => id)).toEqual([fileId]);
+                expect(chatOf(chat.id).workspace?.ready).toBe(true);
+                expect(failure(await retry()).code).toBe('invalid');
+                expect(failure(await h.sendAsync('chat.retrySetup', { chatId: 'cht_none' })).code).toBe('not_found');
+            }
+        );
+
+        test.skipIf(!posix)(
+            'left out by Continue anyway: the agent starts in the worktree, is told what is missing, and no later turn runs them',
+            async () => {
+                const { engine, chat, fileId, flag, retry, items, stepOf, runOf, chatOf, send } = await failing();
+                const { path } = chat.workspace!;
+
+                expect(stepOf(chat)[0].setup?.canContinue).toBe(true);
+                expect((await retry({ skipFailed: true })).ok).toBe(true);
+                await waitFor(() => runOf(chat.id).status === 'succeeded', 'the turn to end');
+
+                expect(items(chat).map(({ body }) => body.kind)).toEqual(['user', 'tool', 'assistant']);
+                expect(stepOf(chat)[0]).toMatchObject({ state: 'done' });
+                expect(stepOf(chat)[0].error).toBeUndefined();
+                expect(stepOf(chat)[0].setup?.canContinue).toBeUndefined();
+                expect(kinds(stepOf(chat)[0])).toEqual([
+                    'worktree done',
+                    'files done',
+                    `test -f '${flag}' skipped`,
+                    'touch after skipped',
+                ]);
+                expect(engine.turns.map(({ cwd }) => cwd)).toEqual([path]);
+                expect(engine.turns[0].prompt).toContain('Start here');
+                expect(engine.turns[0].prompt).toContain('failed with exit code 1');
+                expect(engine.turns[0].prompt).toContain('"touch after": did not run');
+                expect(engine.turns[0].files?.map(({ id }) => id)).toEqual([fileId]);
+                expect(chatOf(chat.id).workspace?.ready).toBe(true);
+
+                await send(chat, 'Go on');
+                expect(stepOf(chat)).toHaveLength(1);
+                expect(existsSync(join(path, 'after'))).toBe(false);
+            }
+        );
+
+        test.skipIf(!posix)('are not left out once the worktree is gone, which the item does not know', async () => {
+            const { chat, retry, repo, flag, runOf, items } = await failing();
+            const before = items(chat);
+
+            git(repo, 'worktree', 'remove', '--force', chat.workspace!.path);
+            expect(failure(await retry({ skipFailed: true }))).toMatchObject({
+                code: 'invalid',
+                message: 'The worktree is gone. Try the setup again',
+            });
+            expect(items(chat)).toEqual(before);
+
+            writeFileSync(flag, '');
+            expect((await retry()).ok).toBe(true);
+            await waitFor(() => runOf(chat.id).status === 'succeeded', 'the worktree to be made again');
+        });
+
+        test.skipIf(!posix)(
+            'keep a later message of a conversation, and let the queue it held go on once the turn does',
+            async () => {
+                const { engine, make, send, configure, root, repo, h, runOf, chatOf, items, stepOf } = await setup();
+                const flag = join(root, 'flag');
+                const chat = await make({ mode: 'new' });
+
+                writeFileSync(flag, '');
+                configure({ setup: { command: `sleep 0.3; test -f '${flag}'` } });
+                await send(chat, 'First');
+                git(repo, 'worktree', 'remove', '--force', chat.workspace!.path);
+                rmSync(flag);
+
+                h.ok('chat.send', { chatId: chat.id, text: 'Second' });
+                h.ok('chat.send', { chatId: chat.id, text: 'Third' });
+                await waitFor(() => runOf(chat.id).status === 'failed', 'the setup to fail');
+                await waitFor(() => chatOf(chat.id).queuePaused === 'failed', 'the queue to be held');
+                expect(engine.turns).toHaveLength(1);
+
+                writeFileSync(flag, '');
+                expect((await h.sendAsync('chat.retrySetup', { chatId: chat.id })).ok).toBe(true);
+                expect(failure(await h.sendAsync('chat.retrySetup', { chatId: chat.id })).code).toBe('conflict');
+                await waitFor(() => engine.turns.length === 3 && runOf(chat.id).status === 'succeeded', 'both turns');
+
+                expect(engine.turns[1].prompt).toContain('Second');
+                expect(engine.turns[1].resumeSessionId).toBe('s1');
+                expect(engine.turns[2].prompt).toContain('Third');
+                expect(items(chat).flatMap(({ body }) => (body.kind === 'user' ? [body.text] : []))).toEqual([
+                    'First',
+                    'Second',
+                    'Third',
+                ]);
+                expect(stepOf(chat).map(({ state }) => state)).toEqual(['done', 'done']);
+            }
+        );
+
+        test.skipIf(!posix)(
+            'of a worktree another chat went on in: trying again runs them, and leaving them out says they may have run since',
+            async () => {
+                const { engine, chat, flag, retry, make, send, h, chatOf, runOf, stepOf } = await failing();
+                const { path } = chat.workspace!;
+                const again = await make({ mode: 'existing', path });
+                const late = await make({ mode: 'existing', path });
+
+                await send(again, 'Again', 'failed');
+                await send(late, 'Late', 'failed');
+                expect(chatOf(again.id).workspace?.id).toBe(chat.workspace!.id);
+
+                // The first chat starts without the setup, which makes the worktree ready for all of them.
+                expect((await retry({ skipFailed: true })).ok).toBe(true);
+                await waitFor(() => runOf(chat.id).status === 'succeeded', 'the first chat to go on');
+                expect(engine.turns[0].prompt).not.toContain('may have run them since');
+
+                writeFileSync(flag, '');
+                expect((await h.sendAsync('chat.retrySetup', { chatId: again.id })).ok).toBe(true);
+                await waitFor(() => runOf(again.id).status === 'succeeded', 'the setup to run again');
+                expect(existsSync(join(path, 'after'))).toBe(true);
+                expect(kinds(stepOf(again)[0])).toContain('touch after done');
+
+                expect((await h.sendAsync('chat.retrySetup', { chatId: late.id, skipFailed: true })).ok).toBe(true);
+                await waitFor(() => runOf(late.id).status === 'succeeded', 'the last chat to go on');
+                expect(engine.turns.at(-1)!.prompt).toContain('may have run them since');
+                expect(chatOf(late.id).workspace?.ready).toBe(true);
+            }
+        );
+
+        test.skipIf(!posix)('are not left out for the worktree a chat moved to after the failure', async () => {
+            const { engine, chat, retry, make, send, h, chatOf, runOf } = await failing();
+            const target = await make({ mode: 'new' });
+
+            await send(target, 'Target', 'failed');
+            await h.okAsync('chat.move', {
+                chatId: chat.id,
+                folderId: target.folderId!,
+                worktreePath: target.workspace!.path,
+                expected: { folderId: chat.folderId, workspaceId: chat.workspace!.id },
+            });
+
+            expect(failure(await retry({ skipFailed: true })).code).toBe('invalid');
+            expect(chatOf(target.id).workspace?.ready).toBe(false);
+            expect(runOf(chat.id).status).toBe('failed');
+            expect(engine.turns).toHaveLength(0);
+        });
+
+        test('are not tried again after a turn that failed for another reason', async () => {
+            const { make, send, h } = await setup({
+                // biome-ignore lint/correctness/useYield: a session that fails at once
+                script: async function* () {
+                    throw new Error('the agent broke');
+                },
+            });
+            const chat = await make({ mode: 'new' });
+
+            expect(failure(await h.sendAsync('chat.retrySetup', { chatId: chat.id })).code).toBe('invalid');
+            await send(chat, 'Start', 'failed');
+            expect(failure(await h.sendAsync('chat.retrySetup', { chatId: chat.id })).code).toBe('invalid');
+        });
+    });
+
     test.skipIf(!posix)(
         'stops a command that runs over the time, with everything it started, and fails the turn; the next message runs it again',
         async () => {
@@ -2448,6 +2758,32 @@ describe('the setup of a new worktree', () => {
             expect(log).toContain('Running .clowdy/config.json worktree init');
             expect(chatOf(chat.id).workspace?.ready).toBe(true);
             expect(engine.turns).toHaveLength(1);
+        }
+    );
+
+    test.skipIf(!posix)(
+        'names the command that was not found instead of the exit code, and keeps the code when the shell named none',
+        async () => {
+            const { make, send, configure } = await setup();
+            const chat = await make({ mode: 'new' });
+
+            configure({ setup: { command: 'clowdy-no-such-tool install' } });
+            expect((await send(chat, 'Tool', 'failed')).error).toBe(
+                'The setup command failed: clowdy-no-such-tool is not installed or not on the PATH'
+            );
+
+            configure({ setup: { command: "echo 'zsh:1: command not found: pnpm'; exit 127" } });
+            expect((await send(chat, 'Zsh', 'failed')).error).toBe(
+                'The setup command failed: pnpm is not installed or not on the PATH'
+            );
+
+            configure({ setup: { command: './no-such-script.sh' } });
+            expect((await send(chat, 'Script', 'failed')).error).toBe(
+                'The setup command failed: ./no-such-script.sh was not found'
+            );
+
+            configure({ setup: { command: 'exit 127' } });
+            expect((await send(chat, 'Silent', 'failed')).error).toBe('The setup command failed with exit code 127');
         }
     );
 

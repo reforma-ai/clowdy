@@ -10,6 +10,7 @@ import {
 import { queryOne } from '../../database';
 import { BackendError } from '../../errors';
 import { explicitLocale } from '../../locale';
+import { pushRegistrationSchema } from '../../push/service';
 import { AUTH_RATE_ACCOUNT_LIMIT } from '../rateLimit';
 import { emptyBodySchema, parseJson, profileUpdateSchema } from '../validation';
 import { AfterBackendCommit } from './types';
@@ -54,7 +55,8 @@ const revokeByIdSchema = z.strictObject({
 });
 
 export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[] {
-    const { store, auth, limiter, profiles, publicAccounts, publicAuth, social, clientTrust, hub, tunnel } = services;
+    const { store, auth, limiter, profiles, publicAccounts, publicAuth, social, clientTrust, hub, push, tunnel } =
+        services;
     const publicOrigin = () => publicAuth?.config.publicOrigin ?? '';
 
     return [
@@ -154,15 +156,49 @@ export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[]
             },
         ],
         [
+            'PUT',
+            /^\/v1\/session\/push$/,
+            async ({ tx, actor, token, body }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const identity = await auth.clientIdentity(tx, actor.userId, token);
+                if (identity.kind !== 'desktop') throw new BackendError('forbidden');
+                const registration = parseJson(body, pushRegistrationSchema);
+                return { active: await push.register(tx, identity.id, registration) };
+            },
+        ],
+        [
+            'DELETE',
+            /^\/v1\/session\/push$/,
+            async ({ tx, actor, token }) => {
+                if (actor.kind !== 'client') throw new BackendError('forbidden');
+                const identity = await auth.clientIdentity(tx, actor.userId, token);
+                if (identity.kind !== 'desktop') throw new BackendError('forbidden');
+                await push.unregister(tx, identity.id);
+                return { ok: true };
+            },
+        ],
+        [
             'GET',
             /^\/v1\/identity$/,
             async ({ tx, actor }) => {
-                const user = actor.kind === 'client' ? await profiles.identityUser(tx, actor.userId) : undefined;
+                const userId =
+                    actor.kind === 'client'
+                        ? actor.userId
+                        : actor.kind === 'worker'
+                          ? (
+                                await tx.one<{ ownerUserId: string }>(
+                                    'SELECT "ownerUserId" FROM machines WHERE id=$1 AND "revokedAt" IS NULL',
+                                    [actor.machineId]
+                                )
+                            )?.ownerUserId
+                          : undefined;
+                const user = userId === undefined ? undefined : await profiles.identityUser(tx, userId);
                 return {
                     backendId: store.backendId,
                     protocol: BACKEND_PROTOCOL_VERSION,
                     principal: actor,
-                    ...(user && { user }),
+                    // A machine only puts its owner's name into commits.
+                    ...(user && { user: actor.kind === 'worker' ? { ...user, avatar: undefined } : user }),
                 };
             },
         ],

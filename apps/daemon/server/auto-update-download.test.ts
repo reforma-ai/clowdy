@@ -1,12 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
-import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { sha256, signManifest } from '../../desktop/src/main/bundleManifest';
 import { signServerManifest } from '../../desktop/src/main/serverManifest';
-import { discoverAutoUpdate, downloadAutoUpdate } from './auto-update-download';
+import { discoverAutoUpdate, downloadAutoUpdate, verifyPreparedUpdate } from './auto-update-download';
 
 const keyPair = () =>
     generateKeyPairSync('ed25519', {
@@ -186,4 +186,19 @@ test('Dev discovery never falls back to Stable when its immutable server release
             },
         })
     ).rejects.toThrow('Release download failed (HTTP 404)');
+});
+
+test('retained preparation verifies offline against the installed key and rejects changed bytes or metadata', async () => {
+    await download({
+        [`${root}/download/ota/manifest.json`]: announcement(41),
+        [`${root}/download/server-41/server-manifest-41.json`]: serverManifest(41),
+        [`${root}/download/server-41/clowdy-server-41-linux-arm64.tar.gz`]: payload,
+    });
+    await verifyPreparedUpdate(destination, source, 'arm64', 41, 3);
+    await expect(
+        verifyPreparedUpdate(destination, { ...source, publicKey: keyPair().publicKey }, 'arm64', 41, 3)
+    ).rejects.toThrow('signature');
+    await expect(verifyPreparedUpdate(destination, source, 'arm64', 42, 3)).rejects.toThrow();
+    await writeFile(destination, 'modified');
+    await expect(verifyPreparedUpdate(destination, source, 'arm64', 41, 3)).rejects.toThrow('manifest');
 });

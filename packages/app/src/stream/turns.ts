@@ -7,6 +7,7 @@ import { isImageGenerateCommand, isShareImageCommand } from './clowdyActivity';
 import { COMPACT_TOOL } from './compaction';
 import { isImageView } from './imageViews';
 import { isBrowserCall, isImageGenerationTool, WORKSPACE_TOOL } from './toolView';
+import { dropSetupErrors, isFailedSetup } from './workspaceSetup';
 
 import type { StreamItem } from '@clowdy/protocol';
 
@@ -68,6 +69,7 @@ const needsAttention = (item: StreamItem) =>
     item.body.kind === 'error' ||
     item.body.kind === 'session-handoff' ||
     item.body.kind === 'question' ||
+    isFailedSetup(item) ||
     (item.body.kind === 'tool' &&
         !isImageView(item.body) &&
         !isBrowserCall(item.body.name) &&
@@ -223,7 +225,7 @@ function splitTurns(items: readonly StreamItem[]): StreamItem[][] {
         else turns.at(-1)!.push(item);
     }
 
-    return turns.map(dropPairedImageCommands);
+    return turns.map(turn => dropSetupErrors(dropPairedImageCommands(turn)));
 }
 
 /** The blocks of each turn the person has written past, by the turn's first item, with the items they were made of. */

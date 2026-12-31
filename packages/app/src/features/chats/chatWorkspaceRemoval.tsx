@@ -8,6 +8,7 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
+import { observable, observableRef, runInAction } from 'mobx';
 import { observer } from 'mobx-react-lite';
 import { createElement, type ReactElement, useEffect, useRef, useState } from 'react';
 
@@ -20,23 +21,32 @@ import { refreshFolderGit } from '../openWith';
 import type { Chat, ChatWorkspaceRemoval, ChatWorkspaceRemovalOptions } from '@clowdy/protocol';
 import type { ProjectState, RootStore } from '../../stores';
 
-/** What the person chose in the Delete or Archive dialog besides acting on the chat. Read when Confirm is pressed. */
+/** What the person chose in the Delete or Archive dialog besides acting on the chat. Read when Confirm is pressed, and observable so the button can follow it. */
 export interface ChatWorkspaceRemovalChoice {
     removeWorkspace: boolean;
     workspaceRemoval?: ChatWorkspaceRemovalOptions;
+    /** Confirm deletes something that restoring the chat does not bring back: a branch, changes that are not committed, or commits that no branch has. */
+    losesWork?: boolean;
 }
 
-export const createRemovalChoice = (): ChatWorkspaceRemovalChoice => ({ removeWorkspace: false });
+export const createRemovalChoice = (): ChatWorkspaceRemovalChoice =>
+    observable<ChatWorkspaceRemovalChoice>(
+        { removeWorkspace: false, workspaceRemoval: undefined, losesWork: false },
+        { workspaceRemoval: observableRef }
+    );
 
 /**
- * Whether `chat` is the last active (unarchived) chat in a ready Clowdy-managed worktree, ignoring its own threads below it
- * and any archived sibling chats. Used to decide when an unused delete or an archive opens the confirmation modal.
+ * Whether `chat` is the last active (unarchived) main chat in a ready Clowdy-managed worktree, ignoring its own threads below it,
+ * archived sibling chats, and Ask side chats (which detach back to the folder if the worktree is removed). Used to decide when an
+ * unused delete or an archive opens the confirmation modal.
  */
 export function isLastActiveChatInManagedWorktree(
     root: RootStore,
-    chat: Pick<Chat, 'id' | 'projectId' | 'workspace'>,
+    chat: Pick<Chat, 'id' | 'projectId' | 'workspace' | 'sideChat'>,
     projectState?: ProjectState
 ): boolean {
+    if (chat.sideChat) return false;
+
     const workspace = chat.workspace;
     if (!workspace?.managed || !workspace.ready) return false;
 
@@ -46,7 +56,11 @@ export function isLastActiveChatInManagedWorktree(
     const below = new Set([chat.id, ...project.threadsBelow(chat.id).map(thread => thread.id)]);
 
     return ![...project.chats.values()].some(
-        other => other.workspace?.id === workspace.id && other.archivedAt === undefined && !below.has(other.id)
+        other =>
+            !other.sideChat &&
+            other.workspace?.id === workspace.id &&
+            other.archivedAt === undefined &&
+            !below.has(other.id)
     );
 }
 
@@ -187,25 +201,16 @@ function buildWarnings(
     return warnings;
 }
 
-function writeChoice(
-    choice: ChatWorkspaceRemovalChoice,
+/** What the switches ask of the daemon: nothing while the worktree stays. */
+function choiceOf(
     answer: ChatWorkspaceRemoval | undefined,
     legacy: boolean,
     removeWorktree: boolean,
     deleteBranch: boolean,
     autoSync: boolean
-): void {
-    if (!answer || !answer.eligible || answer.blockedReason || !removeWorktree) {
-        choice.removeWorkspace = false;
-        choice.workspaceRemoval = undefined;
-        return;
-    }
-
-    choice.removeWorkspace = true;
-    if (legacy) {
-        choice.workspaceRemoval = undefined;
-        return;
-    }
+): ChatWorkspaceRemovalChoice {
+    if (!answer?.eligible || answer.blockedReason || !removeWorktree) return { removeWorkspace: false };
+    if (legacy) return { removeWorkspace: true };
 
     const discard = Boolean((answer.changes ?? 0) > 0 || answer.submodules);
     const wantBranch = Boolean(deleteBranch && answer.branch && !answer.isBaseBranch);
@@ -215,12 +220,26 @@ function writeChoice(
             ? { name: answer.branch, commit: answer.branchCommit }
             : undefined;
 
-    choice.workspaceRemoval = {
-        ...(discard && { discard: true }),
-        deleteBranch: wantBranch,
-        ...(wantOrigin && { deleteOrigin: true }),
-        ...(expectedBranch && { expectedBranch }),
+    return {
+        removeWorkspace: true,
+        losesWork: discard || wantBranch || Boolean(answer.stranded),
+        workspaceRemoval: {
+            ...(discard && { discard: true }),
+            deleteBranch: wantBranch,
+            ...(wantOrigin && { deleteOrigin: true }),
+            ...(expectedBranch && { expectedBranch }),
+        },
     };
+}
+
+function writeChoice(choice: ChatWorkspaceRemovalChoice, ...picked: Parameters<typeof choiceOf>): void {
+    const { removeWorkspace, workspaceRemoval, losesWork = false } = choiceOf(...picked);
+
+    runInAction(() => {
+        choice.removeWorkspace = removeWorkspace;
+        choice.workspaceRemoval = workspaceRemoval;
+        choice.losesWork = losesWork;
+    });
 }
 
 export interface ChatWorktreeRemovalMessageProps {

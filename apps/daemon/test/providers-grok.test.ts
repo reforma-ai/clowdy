@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -47,7 +47,7 @@ test('offers Grok device sign-in and allows cancelling it', async () => {
     const path = join(root, 'grok');
     writeFileSync(
         path,
-        '#!/bin/sh\n[ "$1" = login ] && [ "$2" = --device-auth ] || exit 1\necho "Visit https://example.com/device and enter ABCD-1234"\nsleep 30\n'
+        '#!/bin/sh\n[ "$1" = login ] && [ "$2" = --device-auth ] || exit 1\necho "Open this URL in a browser to sign in:"\necho\necho "  https://cursor.com/api/auth/login?surface=grok-build"\necho\necho "Waiting for the sign-in to finish..."\nsleep 30\n'
     );
     chmodSync(path, 0o755);
     const service = serviceFor(path);
@@ -56,12 +56,14 @@ test('offers Grok device sign-in and allows cancelling it', async () => {
     try {
         expect(agent().canSignIn).toBe(true);
         service.signIn('grok');
-        for (let i = 0; i < 200 && !agent().signInSession?.code; i++) await Bun.sleep(20);
+        for (let i = 0; i < 200 && !agent().signInSession?.url; i++) await Bun.sleep(20);
         expect(agent().signInSession).toMatchObject({
             step: 'waiting',
-            url: 'https://example.com/device',
-            code: 'ABCD-1234',
+            url: 'https://cursor.com/api/auth/login?surface=grok-build',
         });
+        // One link and nothing to type: it ends by itself.
+        expect(agent().signInSession?.code).toBeUndefined();
+        expect(agent().signInSession?.pasteCode).toBeUndefined();
         service.cancelSignIn('grok');
         for (let i = 0; i < 200 && agent().signInSession?.step !== 'cancelled'; i++) await Bun.sleep(20);
         expect(agent().signInSession?.step).toBe('cancelled');
@@ -70,48 +72,26 @@ test('offers Grok device sign-in and allows cancelling it', async () => {
     }
 });
 
-test('publishes who is signed in to Grok and why its usage is unavailable, from auth.json and a fake program', async () => {
+test('publishes who is signed in to Grok, and that nobody is after a sign-out', async () => {
     const path = join(root, 'grok');
+    const answer = join(root, 'whoami.json');
     writeFileSync(
         path,
-        '#!/bin/sh\n[ "$1" = usage ] && [ "$2" = --json ] || exit 99\necho "Error: `grok usage` can\'t show your plan\'s usage here yet. Run /usage inside grok instead." >&2\nexit 1\n'
+        `#!/bin/sh\n[ "$1" = whoami ] && exec cat '${answer}'\n[ "$1" = usage ] && { echo '{"status":"noBillingData"}'; exit 0; }\nexit 99\n`
     );
     chmodSync(path, 0o755);
-    mkdirSync(join(root, 'home', '.grok'), { recursive: true });
-    writeFileSync(
-        join(root, 'home', '.grok', 'auth.json'),
-        JSON.stringify({
-            'https://auth.x.ai::b1a00492-073a-47ea-816f-4c329264a828': {
-                key: 'access-token-value',
-                auth_mode: 'oidc',
-                create_time: new Date().toISOString(),
-                expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-                refresh_token: 'refresh-token-value',
-                email: 'ada@example.com',
-                oidc_issuer: 'https://auth.x.ai',
-            },
-        })
-    );
+    writeFileSync(answer, JSON.stringify({ isAuthenticated: true, userInfo: { email: 'ada@example.com' } }));
 
     const service = serviceFor(path);
 
     try {
         await service.readNow('grok');
-
-        const agent = service.decorate([info])[0]!;
-
-        expect(agent.signIn).toMatchObject({
-            status: 'signed-in',
-            account: { method: 'subscription', email: 'ada@example.com' },
+        expect(service.decorate([info])[0]).toMatchObject({
+            signIn: { status: 'signed-in', account: { method: 'subscription', email: 'ada@example.com' } },
+            usage: { state: 'unavailable', detail: 'Grok Build has no plan usage to show' },
         });
-        expect(agent.usage).toEqual({
-            state: 'unavailable',
-            windows: [],
-            detail: 'Grok Build shows its plan usage only in its own screen, with /usage',
-        });
-        expect(JSON.stringify(agent)).not.toContain('token-value');
 
-        rmSync(join(root, 'home', '.grok', 'auth.json'));
+        writeFileSync(answer, JSON.stringify({ isAuthenticated: false, message: 'Not logged in' }));
         await service.readNow('grok');
         expect(service.decorate([info])[0]?.signIn).toMatchObject({ status: 'signed-out' });
     } finally {

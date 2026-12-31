@@ -40,7 +40,7 @@ const noteOf = (text: string) =>
         .join('\n')}\n`;
 
 async function answer(transport: DemoTransport, { chat, run, message, end }: FixtureTurn): Promise<void> {
-    const text = message.kind === 'user' ? message.text : '';
+    const text = message?.kind === 'user' ? message.text : '';
     const turn = new Turn(transport, run.id);
     const folder = transport.device.data.projects
         .find(({ id }) => id === chat.projectId)
@@ -99,7 +99,7 @@ async function answer(transport: DemoTransport, { chat, run, message, end }: Fix
 export function answerVisitors(transport: DemoTransport): void {
     transport.onTurn = turn => {
         // The agent answers the news of its threads in its own words.
-        if (turn.message.kind !== 'user' || turn.message.from !== undefined) return false;
+        if (turn.message?.kind !== 'user' || turn.message.from !== undefined) return false;
 
         follow(answer(transport, turn), turn.end);
 

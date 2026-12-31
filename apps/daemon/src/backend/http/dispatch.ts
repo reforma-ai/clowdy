@@ -423,7 +423,14 @@ export function createBackendDispatcher(services: BackendRouteServices, routes: 
                         }
                         // Socket requests have a synthetic URL; mail links use the guarded upgrade origin instead.
                         const answer = await dispatch(req, token, activeMachines, new URL(request.url).origin);
-                        if (req.method !== 'GET') void services.tunnel.sweep();
+                        if (req.method !== 'GET') {
+                            void services.tunnel.sweep();
+                            services.hub.syncPush(
+                                answer.ok && req.method === 'PUT' && path === '/v1/session/push'
+                                    ? actor.userId
+                                    : undefined
+                            );
+                        }
                         return answer;
                     } catch (error) {
                         return errorResponse(error);

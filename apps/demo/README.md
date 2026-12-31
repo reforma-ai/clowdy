@@ -55,7 +55,7 @@ Two things about the host:
 
 | Space | Chat | Shows |
 | --- | --- | --- |
-| Orbit | `cht_launch` | Claude at work with sub-agents, threads on Codex and Cursor, and work progress. It finishes in about 40 seconds |
+| Orbit | `cht_launch` | Claude at work with sub-agents, threads on Codex and Grok, and work progress. It finishes in about 40 seconds |
 | Orbit | `cht_pricing` | A question with live mockups |
 | Orbit | `cht_import` | Three questions, one with several answers |
 | Orbit | `cht_revenue` | A chart with a filter, a table and a calculator in the answers |

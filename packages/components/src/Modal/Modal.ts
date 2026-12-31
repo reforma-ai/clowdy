@@ -84,6 +84,19 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         return visible.at(-1);
     }
 
+    /** Keeps `body.overflow` locked while any visible modal with an overlay remains open. */
+    private static syncBodyScrollLock() {
+        const locksBody = this.opened.some(
+            modal =>
+                !modal.isClosing &&
+                !modal.hidden &&
+                Boolean(modal.overlay) &&
+                (modal.currentOptions.type === 'overlay' || modal.currentOptions.overlay)
+        );
+
+        document.body.classList.toggle('overflow', locksBody);
+    }
+
     /** The focused element, or null when nothing is (`body` has focus). */
     private static focusedElement(): HTMLElement | null {
         const { activeElement } = document;
@@ -263,6 +276,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
     #resizeObserver!: ResizeObserver;
     #disposers: Array<() => void> = [];
+    #backdropOpts: { overlay?: boolean; shadow?: boolean } = {};
     interactions: ModalInteractions;
 
     /** Whether `close` has started. A modal that is closing is not found again by `create`. */
@@ -291,6 +305,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             this.activeTab = activeTab;
             this.tabOptions = this.normalizeOptions({
                 ...this.options,
+                ...this.#backdropOpts,
                 ...activeTabOptions,
                 ...activeTabDerivedOptions,
             });
@@ -345,7 +360,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             scrollable: true,
 
             overlay: false,
-            shadow: !!opts.overlay, // Enable shadow if overlay is active
+            shadow: opts.overlay ?? (!target && !opts.fromModal),
 
             clickOut: isWindowStyle,
             clickOutExclude: opts.clickOutExclude || [],
@@ -435,8 +450,9 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         if (options.fromModal && options.type !== 'overlay' && opts.overlay !== true) {
             options.shadow = false;
             options.overlay = false;
-        } else if (options.shadow) {
-            options.overlay = true;
+        } else {
+            options.shadow = opts.shadow ?? opts.overlay ?? (!target && !options.fromModal);
+            options.overlay = Boolean(options.shadow || opts.overlay);
         }
 
         options.tabs = (options.tabs ?? []).filter(tab => tab && !tab.hide);
@@ -485,6 +501,8 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
                 opts = { ...opts, fromModal: parent };
             }
         }
+
+        this.#backdropOpts = { overlay: opts.overlay, shadow: opts.shadow };
 
         // Normalize options
         const options = this.normalizeOptions(opts);
@@ -545,10 +563,21 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
     updateOptions(options: Partial<Opts>) {
         const prevWidth = this.currentOptions.width;
         const prevHeight = this.currentOptions.height;
+        const prevParent = this.options.fromModal;
+
+        if ('overlay' in options) {
+            this.#backdropOpts.overlay = options.overlay;
+        }
+
+        if ('shadow' in options) {
+            this.#backdropOpts.shadow = options.shadow;
+        }
 
         let nextOptions: Partial<Opts> = {
             ...this.options,
             ...options,
+            overlay: this.#backdropOpts.overlay,
+            shadow: this.#backdropOpts.shadow,
         };
 
         if (typeof nextOptions.getOptions === 'function') {
@@ -559,8 +588,10 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         }
 
         this.options = this.normalizeOptions(nextOptions);
+        this.#syncParent(prevParent);
         this.type = this.options.type;
         this.setTabOptions(this.defaultTabId);
+        this.#syncBackdropEffects();
 
         if (this.currentOptions.width !== prevWidth || this.currentOptions.height !== prevHeight) {
             this.refreshLayout();
@@ -572,6 +603,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
      */
     @action
     private replaceOptions(options: Partial<Opts>) {
+        const prevParent = this.options.fromModal;
         let nextOptions: Partial<Opts> = {
             id: this.id,
             name: this.name,
@@ -585,11 +617,56 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             };
         }
 
+        const fromPrevParent = !nextOptions.target || Boolean(prevParent?.windowEl?.contains(nextOptions.target));
+
+        if (
+            nextOptions.fromModal === undefined &&
+            prevParent &&
+            !prevParent.isClosing &&
+            fromPrevParent &&
+            (nextOptions.type ?? 'window') !== 'overlay' &&
+            nextOptions.overlay !== true
+        ) {
+            nextOptions = { ...nextOptions, fromModal: prevParent };
+        }
+
+        this.#backdropOpts = { overlay: nextOptions.overlay, shadow: nextOptions.shadow };
         this.options = this.normalizeOptions(nextOptions);
+        this.#syncParent(prevParent);
+
         this.name = this.options.name ?? this.name;
         this.id = this.options.id ?? this.id;
         this.type = this.options.type;
         this.setTabOptions(this.defaultTabId);
+        this.#syncBackdropEffects();
+    }
+
+    #syncParent(prevParent: Opts['fromModal']) {
+        if (prevParent && this.options.fromModal !== prevParent) {
+            this.#returnToParent(prevParent);
+        }
+
+        if (!this.#closing && !this.hidden && this.options.fromModal && this.options.fromModal !== prevParent) {
+            this.options.fromModal.disable();
+        }
+    }
+
+    /** Keeps back-layer registration and body scroll lock in step after dynamic backdrop or parent changes. */
+    #syncBackdropEffects() {
+        if (this.#closing || this.hidden || !this.overlay) {
+            return;
+        }
+
+        const { backStep, fromModal } = this.currentOptions;
+        const isInTheWay = this.isModal || this.isDrawer || Boolean(fromModal);
+
+        if (backStep === false || !isInTheWay) {
+            this.#leaveBack();
+        } else {
+            this.#enterBack();
+        }
+
+        Modal.syncBodyScrollLock();
     }
 
     private canReuseWith(options: Partial<Opts>, reuseExisting = options.reuseExisting ?? !options.duplicate) {
@@ -1103,9 +1180,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
         const isOverlayStyle = options.type === 'overlay';
 
-        if (isOverlayStyle || options.overlay) {
-            document.body.classList.add('overflow');
-        }
+        Modal.syncBodyScrollLock();
 
         const shouldAnimate = options.animate && (!this.isDrawer || !this.reducedMotion) && isNew && win;
 
@@ -1188,8 +1263,6 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
     async #close({ restoreFocus = true }: CloseOptions) {
         const { options } = this;
 
-        const isOverlayStyle = options.type === 'overlay';
-
         // Abort all event listeners
         this.#eventsAbortController.abort();
 
@@ -1245,6 +1318,8 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
         this.triggerEvent('close');
 
+        Modal.syncBodyScrollLock();
+
         // Opened from another window, show it
         if (options.fromModal) {
             this.#returnToParent(options.fromModal);
@@ -1255,10 +1330,6 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
         // An element that is gone by now (a deleted row) cannot take focus, so it stays where the browser put it and the caller picks the next place.
         if (restoreFocus) {
             this.#prevActiveElement?.focus();
-        }
-
-        if (isOverlayStyle || options.overlay) {
-            document.body.classList.remove('overflow');
         }
     }
 
@@ -1580,7 +1651,12 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
      */
     initResizeObserver() {
         const onResize = () => {
-            if (this.hidden || this.isDrawer || this.interactions.isDragging || this.interactions.isResizing) {
+            if (
+                this.hidden ||
+                this.skipsWindowPositioning() ||
+                this.interactions.isDragging ||
+                this.interactions.isResizing
+            ) {
                 return;
             }
 
@@ -1625,7 +1701,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
             this.options.fromModal.hide();
         }
 
-        document.body.classList.remove('overflow');
+        Modal.syncBodyScrollLock();
 
         if (trigger) {
             this.overlay.dispatchEvent(new CustomEvent('hide'));
@@ -1652,6 +1728,7 @@ class Modal<Opts extends ModalOptions = ModalOptions> {
 
         this.hidden = false;
         this.#enterBack();
+        Modal.syncBodyScrollLock();
 
         // Restore scroll position if it existed
         this.#restoreScrollPosition();

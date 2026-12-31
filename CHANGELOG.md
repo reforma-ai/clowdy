@@ -5,13 +5,26 @@ Major product additions by date, newest first. Dates describe implementation mil
 ## 2026-12-31
 
 - An interactive demo of the app for the website: the real interface on made-up data, with Spaces, agents of several providers at work, questions with mockups, worktrees, pull requests, CI and other devices. Its mocked backend keeps the agents moving and answers a visitor's messages. It is a static folder and one `<clowdy-demo>` element for any page (awaiting integration, not on the website yet).
+- See developer tools for each device in Settings, install missing tools or ignore them, and install a missing tool from a failed worktree setup card before it retries the same message automatically (awaiting integration).
+- Android chat notifications show a colored status icon, a short status and the Space name, including notifications shown while the app is running. They disappear when their chat is read or no longer needs attention (awaiting integration, needs a new Android build and server update).
+- Managed Linux servers prepare manual and automatic updates while chats are active. The server switches to the verified release when it can restart safely, and **Update server** shows when a release is waiting (awaiting integration).
+- A device with no name and email in Git can commit, merge and pull right away: the commits carry the name of your connected GitHub account, or of your Clowdy account. **Commit author** in Settings → Source control shows who that is and lets you change it (awaiting integration).
+- See how a chat's worktree is prepared, step by step, in a card with the time each step took. When the setup fails, the card says why, **Try again** runs it for the same message, and **Continue anyway** starts the agent without the setup command that failed (awaiting integration).
+- Maintainers can promote a tested revision to Stable through one release PR. The PR lists the mobile builds and whether Desktop needs OTA or new installers. Cloud Preview and Nightly build from main (awaiting integration).
+- **Background updates** pull from origin and merge the base into clean, idle checkouts whenever Git can do so without conflicts. With Sync enabled, they also send commits to existing non-default branches on origin. If only the base merge conflicts, a safe push can still go ahead (awaiting integration).
+
+- Signing in to a provider, GitHub or GitLab opens a window with numbered steps: open the page, copy or paste the code, done. The message box and the usage popover open it in place, without a trip to Settings.
+- Grok Build runs on version 2, with its own account and usage readings.
+- The Cursor agent is no longer supported: it is gone from Providers, the model picker, image generation and Git text. A chat that ran on it still opens, but takes no new messages. Opening folders and files in the Cursor editor works as before.
+- Clowdy for Android can receive push notifications while the app is closed. When a chat finishes, fails or needs an answer and stays unread for about 30 seconds, Clowdy Cloud sends its title to your phone, and a tap opens the chat. iPhone and iPad follow once their TestFlight release is set up. Self-hosted servers keep notifications while the app is running.
+- On a wide phone or unfolded foldable, open tools from a rail on the right and see both panes of Changes, Files, Docs and Tasks wherever they fit. A short landscape chat shows the conversation and message box side by side.
 
 ## 2026-12-30
 
 - Choose how a single message reaches a working agent: right-click Send, or hold it on a phone, and pick **Steer** or **Add to queue**. Enter keeps the way set in Settings → Chat (awaiting integration).
-- Clowdy for Android, iPhone and iPad delivers chat activity through system notifications while the app is running. Allow them in Settings → Notifications, then tap a notification to open the chat (awaiting integration).
+- Clowdy for Android, iPhone and iPad delivers chat activity through system notifications while the app is running. The app asks for permission on first launch, and Settings → Notifications shows its state. Tap a notification to open the chat.
 - New worktrees always fetch fresh commits from `origin` before branching, even when starting from a local branch such as `main`, and Sync, Update and worktree creation fast-forward clean, idle checkouts of the default branch automatically. **Smart mode** now runs in the daemon across all your devices inside the unified **Sync** card in Settings → Source Control, paired with a configurable **Background updates** schedule (every hour by default) that keeps clean, idle main checkouts and worktrees up to date from their base whenever there are no conflicts (awaiting integration).
-- A separate Clowdy Nightly app can be installed alongside Stable on Android, iPhone and iPad. Nightly uses daily builds from `next` and updates through its own GitHub prerelease or TestFlight app (awaiting Nightly signing setup).
+- A separate Clowdy Nightly app can be installed alongside Stable on Android, iPhone and iPad. Nightly builds from `main` and updates through its own GitHub prerelease or TestFlight app (awaiting Nightly signing setup).
 - Clowdy for Android can check for a newer APK in Settings, verify the download and open Android's installer to update a sideloaded copy (Android preview).
 - Changes to the mobile app and its shared packages on `main` can publish a signed Android APK to the mobile GitHub prerelease and upload the matching iPhone and iPad build to TestFlight (Android preview, with TestFlight signing pending).
 - Run a command an agent suggests with one click: the play button on its block opens the Terminal tab in the chat's folder or worktree and runs it there. The terminal stays open, and the next command runs in it too. The agent decides which commands get the button (awaiting integration).
@@ -81,7 +94,7 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-24
 
-- Track total elapsed duration of the current or last agent run across steers, waits, and nested child threads, displayed in the Info panel's Context usage block while preserving the working indicator during pending thread notices (awaiting integration).
+- Track total elapsed duration of the current or last agent run across steers, waits, and nested child threads, displayed in the Info panel's Context usage block, which shows how long ago the run ended once it is over, while preserving the working indicator during pending thread notices (awaiting integration).
 - Desktop now signs in through a browser on a fullscreen login screen before opening a workspace, automatically pairs this computer and Personal Space to your account, and keeps custom server URL selection tucked in the bottom-right corner (awaiting integration).
 - Keep reading and updating tasks, notes, and Space settings when Cloud is unreachable or slow: local persistent caches and ordered outbox queues apply changes immediately and sync once the connection returns, while direct SSH tunnels to Linux hosts continue to work (awaiting integration).
 - Follow an agent's live checklist above the message box across all providers (through Clowdy's own checklist tool/CLI or native checklist fallback). Expand it for step status, priority, descriptions, and plan notes, and see recent child-agent activity as it changes (awaiting integration).

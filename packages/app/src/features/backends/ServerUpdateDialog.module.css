@@ -1,0 +1,31 @@
+.dialog {
+    gap: var(--spacing-md);
+}
+
+.status {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.details {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--spacing-xs);
+}
+
+.log {
+    width: 100%;
+}
+
+.output {
+    max-height: min(18rem, 45vh);
+    overflow: auto;
+    padding: var(--spacing-md);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+}

@@ -4,7 +4,7 @@ import { join } from 'node:path';
 
 import { type ActorContext, LOCAL_OWNER_ACTOR } from '../src/actor';
 import { executeCommandAsync } from '../src/commands';
-import { writeGitAutoUpdateInterval, writeGitSmartMode } from '../src/db/appSettings';
+import { writeGitAutoSync, writeGitAutoUpdateInterval, writeGitSmartMode } from '../src/db/appSettings';
 import { getChat } from '../src/db/chats';
 import { listWorkspacesOfProject } from '../src/db/workspaces';
 import { lastFetchedAt } from '../src/git/lastFetch';
@@ -212,11 +212,12 @@ describe('WorktreeAutoUpdate', () => {
         });
     });
 
-    test('merges clean base into active worktree with ahead > 0 locally and never pushes to origin', async () => {
+    test('pulls and merges the base without pushing when Sync is disabled', async () => {
         const h = await startHarness();
         harnesses.push(h);
         const { project, folder, origin } = await openOriginProject(h);
 
+        writeGitAutoSync(h.store.db, false);
         const workspace = await createWorktree(h, project.id, folder.id, 'wt-merge');
         await h.okAsync('chat.create', {
             projectId: project.id,
@@ -229,7 +230,7 @@ describe('WorktreeAutoUpdate', () => {
         git(workspace.path, 'add', 'local.txt');
         git(workspace.path, 'commit', '-q', '-m', 'Worktree local commit');
         git(workspace.path, 'push', '-q', '-u', 'origin', branch);
-        const localBefore = git(workspace.path, 'rev-parse', 'HEAD');
+        const peer = pushToOrigin(origin, branch, { 'peer.txt': 'from the published branch\n' }, 'Peer change');
 
         const upstreamTip = pushToOrigin(origin, 'main', { 'base.txt': 'upstream\n' }, 'Upstream commit');
 
@@ -237,16 +238,143 @@ describe('WorktreeAutoUpdate', () => {
         await updater.sweep();
 
         const localAfter = git(workspace.path, 'rev-parse', 'HEAD');
-        expect(localAfter).not.toBe(localBefore);
+        expect(localAfter).not.toBe(peer);
         expect(git(workspace.path, 'rev-list', '--parents', '-n', '1', 'HEAD').split(' ')).toEqual([
             localAfter,
-            localBefore,
+            peer,
             upstreamTip,
         ]);
         expect(readFileSync(join(workspace.path, 'base.txt'), 'utf8')).toBe('upstream\n');
         expect(readFileSync(join(workspace.path, 'local.txt'), 'utf8')).toBe('worktree work\n');
-        // Origin's branch must NOT have been pushed.
-        expect(git(origin, 'rev-parse', `refs/heads/${branch}`)).toBe(localBefore);
+        expect(git(origin, 'rev-parse', `refs/heads/${branch}`)).toBe(peer);
+    });
+
+    test('merges the published branch before its base and pushes the combined history', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { repo, origin } = await openOriginProject(h);
+        git(repo, 'switch', '-q', '-c', 'next');
+        git(repo, 'push', '-q', '-u', 'origin', 'next');
+        const peer = pushToOrigin(origin, 'next', { 'peer.txt': 'from next\n' }, 'Peer change');
+        const base = pushToOrigin(origin, 'main', { 'base.txt': 'from main\n' }, 'Base change');
+        writeFileSync(join(repo, 'local.txt'), 'from this checkout\n');
+        git(repo, 'add', 'local.txt');
+        git(repo, 'commit', '-q', '-m', 'Local change');
+        const local = git(repo, 'rev-parse', 'HEAD');
+
+        const updater = new WorktreeAutoUpdate(h.daemon.services);
+        await updater.sweep();
+
+        const tip = git(repo, 'rev-parse', 'HEAD');
+        expect(git(repo, 'rev-parse', 'HEAD^2')).toBe(base);
+        expect(git(repo, 'rev-parse', 'HEAD^1^1', 'HEAD^1^2').split('\n')).toEqual([local, peer]);
+        expect(git(origin, 'rev-parse', 'refs/heads/next')).toBe(tip);
+        expect(git(repo, 'status', '--porcelain')).toBe('');
+    });
+
+    test('pulls a published worktree branch and pushes local work when only the base conflicts', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { project, folder, origin } = await openOriginProject(h);
+        const { path } = await createWorktree(h, project.id, folder.id, 'work');
+        const branch = git(path, 'branch', '--show-current');
+        git(path, 'push', '-q', '-u', 'origin', branch);
+        const peer = pushToOrigin(origin, branch, { 'peer.txt': 'from work\n' }, 'Peer change');
+        pushToOrigin(origin, 'main', { 'README.md': 'base edit\n' }, 'Base change');
+        writeFileSync(join(path, 'README.md'), 'local edit\n');
+        git(path, 'commit', '-qam', 'Local change');
+        const local = git(path, 'rev-parse', 'HEAD');
+
+        await new WorktreeAutoUpdate(h.daemon.services).sweep();
+
+        const tip = git(path, 'rev-parse', 'HEAD');
+        expect(git(path, 'rev-parse', 'HEAD^1', 'HEAD^2').split('\n')).toEqual([local, peer]);
+        expect(git(origin, 'rev-parse', `refs/heads/${branch}`)).toBe(tip);
+        expect(git(path, 'status', '--porcelain')).toBe('');
+        expect(hasMergeHead(path)).toBe(false);
+    });
+
+    test('leaves an upstream conflict to the user without merging the base or pushing', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { repo, origin } = await openOriginProject(h);
+        git(repo, 'switch', '-q', '-c', 'next');
+        git(repo, 'push', '-q', '-u', 'origin', 'next');
+        const peer = pushToOrigin(origin, 'next', { 'README.md': 'peer edit\n' }, 'Peer change');
+        pushToOrigin(origin, 'main', { 'base.txt': 'from main\n' }, 'Base change');
+        writeFileSync(join(repo, 'README.md'), 'local edit\n');
+        git(repo, 'commit', '-qam', 'Local change');
+        const local = git(repo, 'rev-parse', 'HEAD');
+
+        await new WorktreeAutoUpdate(h.daemon.services).sweep();
+
+        expect(git(repo, 'rev-parse', 'HEAD')).toBe(local);
+        expect(git(origin, 'rev-parse', 'refs/heads/next')).toBe(peer);
+        expect(git(repo, 'status', '--porcelain')).toBe('');
+        expect(hasMergeHead(repo)).toBe(false);
+    });
+
+    test('does not recreate a published branch deleted just before the push', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { repo, origin } = await openOriginProject(h);
+        git(repo, 'switch', '-q', '-c', 'next');
+        git(repo, 'push', '-q', '-u', 'origin', 'next');
+        writeFileSync(join(repo, 'README.md'), 'local edit\n');
+        git(repo, 'commit', '-qam', 'Local change');
+        const network = h.daemon.services.gitRemote.network;
+        const services = {
+            ...h.daemon.services,
+            gitRemote: Object.assign(Object.create(Object.getPrototypeOf(h.daemon.services.gitRemote)), {
+                ...h.daemon.services.gitRemote,
+                network: {
+                    run: (...args: Parameters<typeof network.run>) => {
+                        if (args[1] === 'write') git(origin, 'update-ref', '-d', 'refs/heads/next');
+                        return network.run(...args);
+                    },
+                } as typeof network,
+            }),
+        };
+
+        await new WorktreeAutoUpdate(services).sweep();
+
+        expect(git(origin, 'for-each-ref', '--format=%(refname)', 'refs/heads/next')).toBe('');
+        expect(git(repo, 'status', '--porcelain')).toBe('');
+    });
+
+    test('skips push when origin points to a different repository for writes', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { repo, origin } = await openOriginProject(h);
+        const other = tempDir('background-push-url');
+        git(other, 'clone', '-q', '--bare', origin, '.');
+        git(repo, 'switch', '-q', '-c', 'next');
+        git(repo, 'push', '-q', '-u', 'origin', 'next');
+        const published = git(repo, 'rev-parse', 'HEAD');
+        git(other, 'update-ref', 'refs/heads/next', published);
+        git(repo, 'remote', 'set-url', '--push', 'origin', other);
+        writeFileSync(join(repo, 'README.md'), 'local edit\n');
+        git(repo, 'commit', '-qam', 'Local change');
+
+        await new WorktreeAutoUpdate(h.daemon.services).sweep();
+
+        expect(git(other, 'rev-parse', 'refs/heads/next')).toBe(published);
+    });
+
+    test('checks the remote default before pushing even when origin/HEAD is stale', async () => {
+        const h = await startHarness();
+        harnesses.push(h);
+        const { repo, origin } = await openOriginProject(h);
+        git(repo, 'switch', '-q', '-c', 'next');
+        git(repo, 'push', '-q', '-u', 'origin', 'next');
+        const published = git(repo, 'rev-parse', 'HEAD');
+        git(origin, 'symbolic-ref', 'HEAD', 'refs/heads/next');
+        writeFileSync(join(repo, 'README.md'), 'local edit\n');
+        git(repo, 'commit', '-qam', 'Local change');
+
+        await new WorktreeAutoUpdate(h.daemon.services).sweep();
+
+        expect(git(origin, 'rev-parse', 'refs/heads/next')).toBe(published);
     });
 
     test('skips conflicting worktree via merge-tree leaving clean tree and no MERGE_HEAD', async () => {
@@ -621,7 +749,6 @@ describe('WorktreeAutoUpdate', () => {
         const updater = new WorktreeAutoUpdate(servicesWithRace);
         await updater.sweep();
 
-        expect(calls).toBe(2);
         expect(git(repo, 'rev-parse', 'HEAD')).toBe(upstreamTip);
         expect(readFileSync(join(repo, 'raced.txt'), 'utf8')).toBe('after retry\n');
     });

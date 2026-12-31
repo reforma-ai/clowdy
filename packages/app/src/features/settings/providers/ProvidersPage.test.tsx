@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -126,18 +127,18 @@ describe('chat titles', () => {
 });
 
 describe('the cards', () => {
-    it('has one card each for Claude, Codex and Cursor, with who is signed in and the plan', async () => {
+    it('has one card each for Claude, Codex and Grok Build, with who is signed in and the plan', async () => {
         await start();
 
         expect(
             [...container.querySelectorAll('section[aria-label]')]
                 .map(section => section.getAttribute('aria-label'))
-                .filter(label => ['Claude Code', 'Codex', 'Cursor'].includes(label!))
-        ).toEqual(['Claude Code', 'Codex', 'Cursor']);
+                .filter(label => ['Claude Code', 'Codex', 'Grok Build'].includes(label!))
+        ).toEqual(['Claude Code', 'Codex', 'Grok Build']);
         expect(card('Claude Code').textContent).toContain('dev@example.com');
         expect(card('Claude Code').textContent).toContain('Max');
         expect(card('Codex').textContent).toContain('Plus');
-        expect(card('Cursor').textContent).toContain('Pro+');
+        expect(card('Grok Build').textContent).toContain('SuperGrok');
     });
 
     it('shows registered built-in and custom agents in the daemon order', async () => {
@@ -325,8 +326,8 @@ describe('the cards', () => {
         expect(bars.map(bar => bar.getAttribute('aria-label'))).toEqual(['Session used', 'Week used', 'Fable used']);
         expect(bars.map(bar => bar.getAttribute('aria-valuenow'))).toEqual(['8', '20', '0']);
         expect(card('Claude Code').textContent).toMatch(/8%.*?2\dm/);
-        expect(card('Cursor').textContent).toContain('Plan usage');
-        expect(card('Cursor').textContent).toMatch(/25d 2\dh|26d/);
+        expect(card('Grok Build').textContent).toContain('Plan usage');
+        expect(card('Grok Build').textContent).toMatch(/25d 2\dh|26d/);
     });
 
     it('lists the provider settings but leaves commit messages to Source Control', async () => {
@@ -335,7 +336,7 @@ describe('the cards', () => {
         expect(switchOf(card('Claude Code'), 'Memory').checked).toBe(false);
         expect(named(card('Claude Code'), 'input', 'Commit messages')).toBeNull();
         expect(named(card('Codex'), 'input', 'Commit messages')).toBeNull();
-        expect(named(card('Cursor'), 'input', 'Suggest next messages')).toBeNull();
+        expect(named(card('Grok Build'), 'input', 'Suggest next messages')).toBeNull();
     });
 
     it('hides the custom command input when custom is unconfigured or disabled, while keeping Advanced', async () => {
@@ -441,7 +442,7 @@ describe('the cards', () => {
 
     it('confirms before installing a missing provider with the vendor installer and shows the command', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.status = 'missing';
                 agent.canInstall = true;
                 agent.installCommand = 'curl -fsSL https://example.org/install.sh | bash';
@@ -451,7 +452,7 @@ describe('the cards', () => {
             })
         );
         const command = vi.spyOn(store.transport, 'command');
-        await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
+        await press(switchOf(card('Grok Build'), 'Use Grok Build in Clowdy'));
         expect(command).toHaveBeenCalledTimes(1);
         expect(command).toHaveBeenCalledWith({ type: 'agents.refresh' });
         const dialog = document.querySelector<HTMLElement>('[role="dialog"]')!;
@@ -461,26 +462,26 @@ describe('the cards', () => {
         expect(button(dialog, 'Check again')).toBeUndefined();
         await press(button(dialog, 'Install'));
         expect(command).toHaveBeenCalledTimes(2);
-        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'install' });
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'grok', action: 'install' });
         await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).not.toBeNull());
-        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'cursor')?.status).toBe('ready'));
+        await vi.waitFor(() => expect(store.agents.find(agent => agent.id === 'grok')?.status).toBe('ready'));
         await draw();
-        expect(toasts.success).toHaveBeenCalledWith(expect.objectContaining({ title: 'Cursor' }));
-        await vi.waitFor(() => expect(document.querySelector('[data-modal="provider-update-cursor"]')).toBeNull());
+        expect(toasts.success).toHaveBeenCalledWith(expect.objectContaining({ title: 'Grok Build' }));
+        await vi.waitFor(() => expect(document.querySelector('[data-modal="provider-update-grok"]')).toBeNull());
     });
 
     it('shows what the installer prints while it runs', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.status = 'missing';
                 agent.canInstall = true;
                 agent.maintenance = { state: 'running', action: 'install', message: 'Unpacking the binary' };
                 delete agent.path;
             })
         );
-        expect(button(card('Cursor'), 'Installing')).toBeDefined();
-        expect(card('Cursor').textContent).toContain('Unpacking the binary');
-        expect(button(card('Cursor'), 'Install')).toBeUndefined();
+        expect(button(card('Grok Build'), 'Installing')).toBeDefined();
+        expect(card('Grok Build').textContent).toContain('Unpacking the binary');
+        expect(button(card('Grok Build'), 'Install')).toBeUndefined();
     });
 
     it('shows a provider-declared managed installation consequence in the install dialog', async () => {
@@ -563,18 +564,18 @@ describe('the cards', () => {
 
     it('asks a CLI that updates itself to update even when nothing says a newer version exists', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.canUpdate = true;
-                agent.updateCommand = 'cursor-agent update';
+                agent.updateCommand = 'grok update';
                 delete agent.release;
             })
         );
-        expect(button(card('Cursor'), 'Update available')).toBeUndefined();
+        expect(button(card('Grok Build'), 'Update available')).toBeUndefined();
         const command = vi.spyOn(store.transport, 'command');
-        await press(button(card('Cursor'), 'Update'));
-        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'update' });
+        await press(button(card('Grok Build'), 'Update'));
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'grok', action: 'update' });
         await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'cursor')?.maintenance?.state).toBe('done')
+            expect(store.agents.find(agent => agent.id === 'grok')?.maintenance?.state).toBe('done')
         );
     });
 
@@ -586,7 +587,7 @@ describe('the cards', () => {
         store.dispose();
 
         const data = createFixtureData();
-        for (const id of ['codex', 'cursor']) {
+        for (const id of ['codex', 'grok']) {
             const agent = data.agents.find(candidate => candidate.id === id)!;
             agent.canUpdate = true;
             agent.updateCommand = `${id} update`;
@@ -597,12 +598,12 @@ describe('the cards', () => {
         const command = vi.spyOn(store.transport, 'command');
         await press(button(container, 'Update all'));
         expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'codex', action: 'update' });
-        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'cursor', action: 'update' });
+        expect(command).toHaveBeenCalledWith({ type: 'agent.maintain', id: 'grok', action: 'update' });
         expect(command).not.toHaveBeenCalledWith({ type: 'agent.maintain', id: 'claude', action: 'update' });
         await vi.waitFor(() =>
             expect(store.agents.filter(agent => agent.maintenance?.state === 'done').map(agent => agent.id)).toEqual([
                 'codex',
-                'cursor',
+                'grok',
             ])
         );
         await draw();
@@ -749,22 +750,22 @@ describe('the cards', () => {
 
     it('shows a note, and no usage or sign-in, for a program that is not installed', async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.status = 'missing';
-                agent.detail = 'Cursor is not installed: no `cursor-agent` command was found.';
+                agent.detail = 'Grok Build is not installed: no `grok` command was found.';
                 delete agent.signIn;
                 delete agent.usage;
             })
         );
 
-        const cursor = card('Cursor');
+        const grok = card('Grok Build');
 
-        expect(cursor.textContent).toContain('Not installed');
-        expect(cursor.querySelector('[role=note]')).toBeNull();
-        expect(cursor.querySelector('[role="progressbar"]')).toBeNull();
-        expect(button(cursor, 'Sign in')).toBeUndefined();
-        expect(switchOf(cursor, 'Use Cursor in Clowdy').disabled).toBe(false);
-        expect(button(cursor, 'Advanced')).toBeDefined();
+        expect(grok.textContent).toContain('Not installed');
+        expect(grok.querySelector('[role=note]')).toBeNull();
+        expect(grok.querySelector('[role="progressbar"]')).toBeNull();
+        expect(button(grok, 'Sign in')).toBeUndefined();
+        expect(switchOf(grok, 'Use Grok Build in Clowdy').disabled).toBe(false);
+        expect(button(grok, 'Advanced')).toBeDefined();
     });
 });
 
@@ -873,7 +874,7 @@ describe('the switch of a provider', () => {
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id, contextLimit: 450_000 });
         await pick(auto, 'auto');
         expect(command).toHaveBeenCalledWith({ type: 'agent.update', id, contextLimit: 'auto' });
-        expect(named(card('Cursor'), 'button', 'Auto-compact at')).toBeNull();
+        expect(named(card('Grok Build'), 'button', 'Auto-compact at')).toBeNull();
     });
 
     it('leaves shared delegation and suggestion controls to global settings', async () => {
@@ -905,13 +906,15 @@ describe('the switch of a provider', () => {
 });
 
 describe('provider advanced settings', () => {
-    it.each(['Claude Code', 'Codex', 'Cursor'])('has no permission picker for %s', async name => {
+    it.each(['Claude Code', 'Codex', 'Grok Build'])('has no permission picker for %s', async name => {
         await start();
         await press(button(card(name), 'Advanced'));
         await vi.waitFor(() => expect(card(name).querySelector('textarea')).not.toBeNull());
         expect(permissionSelect(card(name))).toBeNull();
     });
 });
+
+const signInDialog = (id: string) => document.querySelector<HTMLElement>(`[data-modal="provider-sign-in-${id}"]`)!;
 
 describe('signing in', () => {
     const signedOut = () =>
@@ -942,76 +945,78 @@ describe('signing in', () => {
         expect(button(card('Claude Code'), 'Sign in')).toBeUndefined();
     });
 
-    it("follows the daemon's sign-in with a button that opens its page, then shows the account", async () => {
+    it('opens the window from the card before the link arrives and shows the account after success', async () => {
         await start(signedOut());
-        await press(button(card('Codex'), 'Sign in'));
+        await press(button(card('Codex'), m.desktop_settings_account_sign_in()));
+        expect(signInDialog('codex')).not.toBeNull();
+        expect(signInDialog('codex').querySelector('a')).toBeNull();
         await act(async () => {
             await vi.advanceTimersByTimeAsync(500);
         });
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.signInSession?.step).toBe('waiting')
-        );
         await draw();
 
-        const codex = card('Codex');
-        const open = button(codex, 'Open OpenAI') as HTMLAnchorElement;
-
-        expect(codex.textContent).toContain('Continue in your browser');
-        expect(codex.textContent).toContain('Waiting for sign-in');
-        expect(codex.textContent).not.toContain('Not signed in');
-        expect(button(codex, 'Copy link')).toBeUndefined();
-        expect(open.getAttribute('href')).toContain('https://auth.openai.com/oauth/authorize');
-        expect(open.getAttribute('target')).toBe('_blank');
-        expect(button(codex, 'Cancel')).toBeUndefined();
-        expect(button(codex, 'Sign in')).toBeUndefined();
-        expect(button(codex, 'Refresh usage')).toBeUndefined();
+        const open = signInDialog('codex').querySelector<HTMLAnchorElement>('a')!;
+        expect(open.href).toContain('https://auth.openai.com/oauth/authorize');
+        expect(open.target).toBe('_blank');
+        expect(card('Codex').querySelector('a')).toBeNull();
+        expect(button(card('Codex'), m.desktop_settings_account_waiting())).toBeDefined();
+        expect(button(card('Codex'), m.desktop_settings_account_sign_in())).toBeUndefined();
 
         await act(async () => {
             await vi.advanceTimersByTimeAsync(5000);
         });
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.signIn?.status).toBe('signed-in')
-        );
         await draw();
 
+        expect(signInDialog('codex')).toBeNull();
         expect(card('Codex').textContent).toContain('dev@example.com');
-        expect(button(card('Codex'), 'Sign in again')).toBeDefined();
+        expect(button(card('Codex'), m.desktop_settings_account_sign_in_again())).toBeDefined();
     });
 
-    it('shows why a sign-in failed, and offers it again', async () => {
+    it('starts a fresh sign-in from the card after a previous failure', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
                 agent.signInSession = {
                     step: 'failed',
                     startedAt: 1,
-                    message: 'codex login ended without signing in.',
+                    message: 'codex login ended without signing in',
                 };
             })
         );
 
-        expect(card('Codex').textContent).toContain('codex login ended without signing in.');
-        expect(button(card('Codex'), 'Sign in')).toBeDefined();
+        expect(card('Codex').querySelector('[role="alert"]')).toBeNull();
+        await press(button(card('Codex'), m.desktop_settings_account_sign_in()));
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(500);
+        });
+        await draw();
+
+        expect(signInDialog('codex').querySelector('a')).not.toBeNull();
+        expect(signInDialog('codex').querySelector('[role="alert"]')).toBeNull();
+        expect(store.agents.find(agent => agent.id === 'codex')?.signInSession?.step).toBe('waiting');
     });
 
-    it('shows a one-time code to enter on the page when the sign-in has one', async () => {
-        await start(
-            withAgent('codex', agent => {
-                agent.signIn = { status: 'signed-out', checkedAt: 1 };
-                agent.signInSession = {
-                    step: 'waiting',
-                    startedAt: Date.now(),
-                    url: 'https://auth.openai.com/codex/device',
-                    code: 'ABCD-1234',
-                };
-            })
-        );
+    it('reopens a running device-code sign-in from the card without starting another', async () => {
+        const base = withAgent('codex', agent => {
+            agent.signIn = { status: 'signed-out', checkedAt: 1 };
+            agent.signInSession = {
+                step: 'waiting',
+                startedAt: Date.now(),
+                url: 'https://auth.openai.com/codex/device',
+                code: 'ABCD-1234',
+            };
+        });
+        const send = vi.spyOn(base, 'command');
+        await start(base);
+        expect(card('Codex').querySelector('code')).toBeNull();
+        await press(button(card('Codex'), m.desktop_settings_account_waiting()));
 
-        expect(card('Codex').textContent).toContain('Enter this code on OpenAI');
-        expect(card('Codex').textContent).toContain('ABCD-1234');
+        expect(signInDialog('codex').querySelector('code')?.textContent).toBe('ABCD-1234');
+        expect(signInDialog('codex').querySelector('a')?.href).toBe('https://auth.openai.com/codex/device');
+        expect(send.mock.calls.filter(([command]) => command.type === 'agent.signIn')).toEqual([]);
     });
 
-    it('can only copy a link that is not https, because the app opens nothing else', async () => {
+    it('copies a non-https link from the window without offering to open it', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
@@ -1022,22 +1027,23 @@ describe('signing in', () => {
                 };
             })
         );
+        await press(button(card('Codex'), m.desktop_settings_account_waiting()));
 
-        expect(button(card('Codex'), 'Copy link')).toBeDefined();
-        expect(button(card('Codex'), 'Open OpenAI')).toBeUndefined();
+        expect(button(signInDialog('codex'), m.desktop_settings_account_copy_link())).toBeDefined();
+        expect(signInDialog('codex').querySelector('a')).toBeNull();
     });
 
-    it("shows the vendor's command when the daemon cannot run the sign-in", async () => {
+    it("shows the vendor's command in the window when the daemon cannot run the sign-in", async () => {
         await start(
-            withAgent('cursor', agent => {
+            withAgent('grok', agent => {
                 agent.canSignIn = false;
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
             })
         );
+        await press(button(card('Grok Build'), 'Sign in'));
 
-        expect(button(card('Cursor'), 'Sign in')).toBeUndefined();
-        expect(card('Cursor').textContent).toContain('Run cursor-agent login in a terminal');
-        expect(card('Cursor').querySelector('code')?.textContent).toBe('cursor-agent login');
+        expect(signInDialog('grok').querySelector('code')?.textContent).toBe('grok login --device-auth');
+        expect(button(signInDialog('grok'), 'Done')).toBeDefined();
     });
 });
 
@@ -1053,40 +1059,26 @@ describe('signing in with a code pasted back', () => {
                 pasteCode: { hint: 'the code the page shows' },
             };
         });
-    const field = () =>
-        card('Claude Code').querySelector<HTMLInputElement>('input[aria-label="Paste the code the page shows"]')!;
+    const field = () => signInDialog('claude').querySelector<HTMLInputElement>('input')!;
     const type = (input: HTMLInputElement, value: string) =>
         act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
             input.dispatchEvent(new Event('input', { bubbles: true }));
         });
 
-    it('shows a box for the code beside the link, and no box for a sign-in that waits for none', async () => {
+    it('reopens the pasted-code steps from a compact card without inline input or browser controls', async () => {
         await start(waitingForCode());
+        expect(card('Claude Code').querySelector('input[type="text"]')).toBeNull();
+        expect(card('Claude Code').querySelector('a')).toBeNull();
+        await press(button(card('Claude Code'), m.desktop_settings_account_waiting()));
 
         expect(field()).not.toBeNull();
-        expect(card('Claude Code').textContent).toContain('Sign in on the page, then paste what it shows');
-        expect(button(card('Claude Code'), 'Open Claude')).toBeDefined();
-        expect(button(card('Claude Code'), 'Cancel')).toBeUndefined();
-        // Nothing to submit until something is pasted.
-        expect(button(card('Claude Code'), 'Submit code')).toBeUndefined();
-
-        await start(
-            withAgent('codex', agent => {
-                agent.signInSession = {
-                    step: 'waiting',
-                    startedAt: Date.now(),
-                    url: 'https://auth.openai.com/x',
-                    code: 'ABCD-1234',
-                };
-            })
-        );
-
-        expect(card('Codex').querySelector('input[aria-label^="Paste"]')).toBeNull();
-        expect(button(card('Codex'), 'Submit code')).toBeUndefined();
+        expect(signInDialog('claude').querySelector('a')?.href).toBe('https://claude.ai/oauth/authorize?id=abc');
+        expect(signInDialog('claude').querySelectorAll('ol > li')).toHaveLength(3);
+        expect(button(signInDialog('claude'), m.desktop_conversation_done())?.hasAttribute('disabled')).toBe(true);
     });
 
-    it('keeps the spinner, and no Sign in button, while the account of a finished sign-in is read', async () => {
+    it('reopens the finishing step while the account is being read', async () => {
         await start(
             withAgent('claude', agent => {
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
@@ -1095,159 +1087,81 @@ describe('signing in with a code pasted back', () => {
                     finishing: true,
                     startedAt: Date.now(),
                     url: 'https://claude.ai/oauth/authorize?id=abc',
+                    pasteCode: { hint: 'the code the page shows', sent: true },
                 };
             })
         );
+        await press(button(card('Claude Code'), m.desktop_settings_account_waiting()));
 
-        const claude = card('Claude Code');
-
-        expect(claude.textContent).toContain('Finishing sign-in…');
-        expect(claude.textContent).not.toContain('Not signed in');
-        expect(button(claude, 'Sign in')).toBeUndefined();
-        expect(button(claude, 'Open Claude')).toBeUndefined();
+        expect(field().disabled).toBe(true);
+        expect(button(signInDialog('claude'), m.desktop_conversation_done())?.hasAttribute('disabled')).toBe(true);
+        expect(signInDialog('claude').querySelector('[role="status"]')).not.toBeNull();
+        expect(button(card('Claude Code'), m.desktop_settings_account_sign_in())).toBeUndefined();
     });
 
-    it('sends what was pasted to the daemon as one command, and empties the box at once', async () => {
+    it('submits with Enter and shows a refusal beside the cleared input without repeating the code', async () => {
         const base = waitingForCode();
-        const send = vi.spyOn(base, 'command');
-
-        await start(base);
-        await type(field(), `  ${SECRET}  `);
-
-        expect(field().value).toBe(`  ${SECRET}  `);
-        // What was pasted is the next step: Submit takes the place of the button that opens the page.
-        expect(button(card('Claude Code'), 'Submit code')).toBeDefined();
-        expect(button(card('Claude Code'), 'Open Claude')).toBeUndefined();
-
-        await press(button(card('Claude Code'), 'Submit code'));
-
-        const sent = send.mock.calls.filter(([command]) => command.type === 'agent.submitSignInCode');
-
-        expect(sent).toHaveLength(1);
-        expect(sent[0]![0]).toMatchObject({ type: 'agent.submitSignInCode', id: 'claude', code: SECRET });
-        expect(field().value).toBe('');
-        expect(card('Claude Code').textContent).not.toContain(SECRET);
-        await vi.waitFor(() => expect(button(card('Claude Code'), 'Open Claude')).toBeDefined());
-    });
-
-    it('says the code was sent while the program goes on, and leaves the box for another one', async () => {
-        await start(waitingForCode());
-        await type(field(), SECRET);
-        await press(button(card('Claude Code'), 'Submit code'));
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'claude')?.signInSession?.pasteCode?.sent).toBe(true)
-        );
-        await draw();
-
-        expect(card('Claude Code').textContent).toContain('Code sent, waiting for Claude Code to finish');
-        expect(field()).not.toBeNull();
-        expect(card('Claude Code').textContent).not.toContain(SECRET);
-    });
-
-    it('shows what the program said about a code it did not take, under the box', async () => {
-        await start(
-            withAgent('claude', agent => {
-                agent.signIn = { status: 'signed-out', checkedAt: 1 };
-                agent.signInSession = {
-                    step: 'waiting',
-                    startedAt: Date.now(),
-                    url: 'https://claude.ai/oauth/authorize?id=abc',
-                    pasteCode: {
-                        hint: 'the code the page shows',
-                        sent: true,
-                        reply: "That doesn't look like the full code. Copy all of it, including the # in the middle.",
-                    },
-                };
-            })
-        );
-
-        expect(card('Claude Code').textContent).toContain('Code sent, waiting for Claude Code to finish');
-        expect(card('Claude Code').textContent).toContain("That doesn't look like the full code.");
-        expect(field()).not.toBeNull();
-    });
-
-    it('submits with Enter, and a refusal is a toast that does not repeat the code', async () => {
-        const base = waitingForCode();
-
-        vi.spyOn(base, 'command').mockImplementation(async command => ({
+        const send = vi.spyOn(base, 'command').mockImplementation(async command => ({
             ok: false,
             requestId: 'r1',
             error: { code: 'invalid', message: `Claude Code is not waiting for a code (${command.type})` },
         }));
         await start(base);
-        await type(field(), SECRET);
+        await press(button(card('Claude Code'), m.desktop_settings_account_waiting()));
+        await type(field(), `  ${SECRET}  `);
         await act(async () => {
             field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
             await new Promise(resolve => requestAnimationFrame(() => resolve(undefined)));
         });
 
-        expect(toasts.error).toHaveBeenCalledTimes(1);
-        expect(JSON.stringify(toasts.error.mock.calls)).not.toContain(SECRET);
+        const submitted = send.mock.calls.filter(([command]) => command.type === 'agent.submitSignInCode');
+        expect(submitted).toHaveLength(1);
+        expect(submitted[0]?.[0]).toMatchObject({ type: 'agent.submitSignInCode', id: 'claude', code: SECRET });
+        expect(signInDialog('claude').querySelector('[role="alert"]')).not.toBeNull();
+        expect(signInDialog('claude').textContent).not.toContain(SECRET);
+        expect(toasts.error).not.toHaveBeenCalled();
         expect(field().value).toBe('');
     });
 });
 
 describe('signing in in a terminal', () => {
     const noLogin = () =>
-        withAgent('cursor', agent => {
+        withAgent('grok', agent => {
             agent.canSignIn = false;
             agent.canSignInInTerminal = true;
             agent.signIn = { status: 'signed-out', checkedAt: 1 };
         });
-    const terminalDialog = () => document.querySelector<HTMLElement>('[data-modal="provider-terminal-cursor"]');
+    const terminalDialog = () => document.querySelector<HTMLElement>('[data-modal="provider-terminal-grok"]');
     const terminalHost = () => terminalDialog()?.querySelector('[data-terminal]') ?? null;
 
-    it('offers Sign in in terminal in place of the command to run by hand', async () => {
-        await start(noLogin());
+    const signIn = () => press(button(card('Grok Build'), 'Sign in'));
 
-        const terminalSignIn = button(card('Cursor'), 'Sign in in terminal')!;
-
-        expect(terminalSignIn).toBeDefined();
-        expect(terminalSignIn.closest('[data-always-visible]')).not.toBeNull();
-        expect(button(card('Cursor'), 'Sign in')).toBeUndefined();
-        expect(card('Cursor').textContent).not.toContain('in a terminal');
-    });
-
-    it('opens the terminal of the daemon this page shows, in a dialog, and reads the sign-in again when it ends', async () => {
+    it('opens the terminal of the daemon this page shows, in a dialog, and closes it with the account once the login ends', async () => {
         const base = noLogin();
         const open = vi.spyOn(base, 'createSignInTerminal');
         const send = vi.spyOn(base, 'command');
 
         await start(base);
-        await press(button(card('Cursor'), 'Sign in in terminal'));
+        await signIn();
         await vi.waitFor(() => expect(terminalHost()).not.toBeNull());
 
-        expect(open).toHaveBeenCalledWith('cursor', { cols: 80, rows: 24 });
-        expect(terminalDialog()?.textContent).toContain('Finish signing in to Cursor in the terminal');
-        expect(button(terminalDialog()!, 'Cancel')).toBeDefined();
-        // The terminal is the card's: no second button while it runs.
-        expect(button(card('Cursor'), 'Sign in in terminal')).toBeUndefined();
+        expect(open).toHaveBeenCalledWith('grok', { cols: 80, rows: 24 });
+        expect(terminalDialog()?.textContent).toContain('Finish signing in to Grok Build in the terminal');
+        // The terminal is the card's: the button leads back to it while it runs.
+        expect(button(card('Grok Build'), 'Waiting for sign-in')).toBeDefined();
 
         const refreshes = () => send.mock.calls.filter(([command]) => command.type === 'agents.refresh').length;
         const before = refreshes();
         const session = [...terminalsStoreOf(store.transport).signIns.values()][0]!;
 
         // The command ended: the shell it replaced is gone.
-        act(() => session.update({ state: 'exited', exitCode: 0 }));
-        await draw();
+        await act(async () => session.update({ state: 'exited', exitCode: 0 }));
         await vi.waitFor(() => expect(refreshes()).toBe(before + 1));
-
-        expect(terminalDialog()?.textContent).toContain('The sign-in ended');
-        expect(button(terminalDialog()!, 'Close')).toBeDefined();
-
-        await draw();
-
-        // Drawn again, the page does not read twice.
-        expect(refreshes()).toBe(before + 1);
-
-        await press(
-            [...terminalDialog()!.querySelectorAll('button')].find(item => item.textContent?.trim() === 'Close')
-        );
-        await draw();
-
         await vi.waitFor(() => expect(terminalHost()).toBeNull());
 
-        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
+        // Nobody signed in: the program was only quit, and nothing says otherwise.
+        expect(toasts.success).not.toHaveBeenCalled();
+        expect(button(card('Grok Build'), 'Sign in')).toBeDefined();
     });
 
     it('ends the terminal, and the login with it, when Cancel is pressed', async () => {
@@ -1255,7 +1169,7 @@ describe('signing in in a terminal', () => {
         const close = vi.spyOn(base, 'closeTerminal');
 
         await start(base);
-        await press(button(card('Cursor'), 'Sign in in terminal'));
+        await signIn();
         await vi.waitFor(() => expect(terminalHost()).not.toBeNull());
 
         const id = [...terminalsStoreOf(store.transport).signIns.values()][0]!.id;
@@ -1267,18 +1181,18 @@ describe('signing in in a terminal', () => {
         expect(terminalHost()).toBeNull();
     });
 
-    it('says why when the terminal could not be started, and shows no panel', async () => {
+    it('says why in the window when the terminal could not be started, and offers to try again', async () => {
         const base = noLogin();
 
         vi.spyOn(base, 'createSignInTerminal').mockRejectedValue(new Error('This machine already runs 16 terminals'));
         await start(base);
-        await press(button(card('Cursor'), 'Sign in in terminal'));
-
-        expect(toasts.error).toHaveBeenCalledWith(
-            expect.objectContaining({ message: 'This machine already runs 16 terminals' })
+        await signIn();
+        await vi.waitFor(() =>
+            expect(signInDialog('grok').textContent).toContain('This machine already runs 16 terminals')
         );
+
+        expect(button(signInDialog('grok'), 'Try again')).toBeDefined();
         expect(terminalHost()).toBeNull();
-        expect(button(card('Cursor'), 'Sign in in terminal')).toBeDefined();
     });
 });
 
@@ -1687,7 +1601,7 @@ describe('the advanced settings', () => {
 });
 
 describe('Node.js for the clients npm installs', () => {
-    /** Codex and Cursor both wait for a Node.js: `Codex` needs none in particular, `Cursor` stands in for a client with a minimum. */
+    /** Codex and Grok Build both wait for a Node.js: `Codex` needs none in particular, `Grok Build` stands in for a client with a minimum. */
     const waiting = (state: 'missing' | 'old' = 'missing') =>
         new FixtureTransport({
             data: (() => {
@@ -1696,7 +1610,7 @@ describe('Node.js for the clients npm installs', () => {
                 for (const [id, node] of [
                     ['codex', { state, canInstall: true }],
                     [
-                        'cursor',
+                        'grok',
                         { state, required: '22.19.0', canInstall: true, ...(state === 'old' && { found: '18.19.1' }) },
                     ],
                 ] as const) {
@@ -1715,12 +1629,12 @@ describe('Node.js for the clients npm installs', () => {
     it('does not offer to install Node.js or block a provider install', async () => {
         await start(waiting('old'));
         expect(button(container, 'Install Node.js')).toBeUndefined();
-        expect(switchOf(card('Cursor'), 'Use Cursor in Clowdy').disabled).toBe(false);
-        await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
+        expect(switchOf(card('Grok Build'), 'Use Grok Build in Clowdy').disabled).toBe(false);
+        await press(switchOf(card('Grok Build'), 'Use Grok Build in Clowdy'));
         expect(button(document.querySelector('[role="dialog"]')!, 'Install')!.hasAttribute('disabled')).toBe(false);
         expect(container.textContent).not.toContain('Needs Node.js');
         expect(document.querySelector('[role="dialog"]')!.textContent).toContain(
-            'Clowdy will also download its own copy of Node.js, which Cursor needs'
+            'Clowdy will also download its own copy of Node.js, which Grok Build needs'
         );
     });
 
@@ -2054,10 +1968,10 @@ describe('install and update operations', () => {
     it('reports each background provider independently', async () => {
         const data = createFixtureData();
         const codex = data.agents.find(agent => agent.id === 'codex')!;
-        const cursor = data.agents.find(agent => agent.id === 'cursor')!;
+        const grok = data.agents.find(agent => agent.id === 'grok')!;
         codex.maintenance = { state: 'running', action: 'update' };
-        cursor.maintenance = { state: 'running', action: 'update' };
-        toasts.queue.add.mockReturnValueOnce('codex-progress').mockReturnValueOnce('cursor-progress');
+        grok.maintenance = { state: 'running', action: 'update' };
+        toasts.queue.add.mockReturnValueOnce('codex-progress').mockReturnValueOnce('grok-progress');
         await start(new FixtureTransport({ data }));
         await press(button(card('Codex'), 'Updating'));
         await press(
@@ -2066,20 +1980,20 @@ describe('install and update operations', () => {
             )
         );
         await vi.waitFor(() => expect(modal('codex')).toBeNull());
-        await press(button(card('Cursor'), 'Updating'));
+        await press(button(card('Grok Build'), 'Updating'));
         await press(
-            [...modal('cursor')!.querySelectorAll<HTMLElement>('button')].find(
+            [...modal('grok')!.querySelectorAll<HTMLElement>('button')].find(
                 item => item.getAttribute('aria-label') === 'Close'
             )
         );
         codex.maintenance = { state: 'done', action: 'update', message: 'Codex updated' };
-        cursor.maintenance = { state: 'failed', action: 'update', message: 'Cursor failed' };
+        grok.maintenance = { state: 'failed', action: 'update', message: 'Grok Build failed' };
         await act(async () => store.refreshAgents());
         expect(toasts.queue.close.mock.calls.map(call => call[0])).toEqual(
-            expect.arrayContaining(['codex-progress', 'cursor-progress'])
+            expect.arrayContaining(['codex-progress', 'grok-progress'])
         );
         expect(toasts.success).toHaveBeenCalledWith({ title: 'Codex', message: 'Codex updated' });
-        expect(toasts.error).toHaveBeenCalledWith({ title: 'Cursor', message: 'Cursor failed' });
+        expect(toasts.error).toHaveBeenCalledWith({ title: 'Grok Build', message: 'Grok Build failed' });
     });
 
     it.each(['X', 'Escape', 'backdrop'] as const)('keeps the operation running when closed by %s', async method => {
@@ -2109,10 +2023,10 @@ describe('install and update operations', () => {
     });
 
     it('says the installed version when the daemon gives none', async () => {
-        const { agent, base } = fixture('cursor', cursor => {
-            cursor.status = 'missing';
-            cursor.canInstall = true;
-            delete cursor.path;
+        const { agent, base } = fixture('grok', grok => {
+            grok.status = 'missing';
+            grok.canInstall = true;
+            delete grok.path;
         });
         const { transport, release } = held(base, () => {
             agent.maintenance = { state: 'done', action: 'install' };
@@ -2121,16 +2035,16 @@ describe('install and update operations', () => {
             agent.canInstall = false;
         });
         await start(transport);
-        await press(switchOf(card('Cursor'), 'Use Cursor in Clowdy'));
+        await press(switchOf(card('Grok Build'), 'Use Grok Build in Clowdy'));
         await press(button(document.querySelector('[role="dialog"]')!, 'Install'));
-        expect(modal('cursor')?.textContent).toContain('Install Cursor');
-        expect(modal('cursor')?.querySelector('[aria-hidden="true"]')).not.toBeNull();
+        expect(modal('grok')?.textContent).toContain('Install Grok Build');
+        expect(modal('grok')?.querySelector('[aria-hidden="true"]')).not.toBeNull();
         await act(async () => release());
         await vi.waitFor(() =>
-            expect(store.agents.find(candidate => candidate.id === 'cursor')?.version).toBe('2.1.325')
+            expect(store.agents.find(candidate => candidate.id === 'grok')?.version).toBe('2.1.325')
         );
         await draw();
-        expect(toasts.success).toHaveBeenCalledWith({ title: 'Cursor', message: 'Installed 2.1.325' });
+        expect(toasts.success).toHaveBeenCalledWith({ title: 'Grok Build', message: 'Installed 2.1.325' });
     });
 });
 

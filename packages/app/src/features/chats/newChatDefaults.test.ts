@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { NewChatDefaults, startingChoice } from './newChatDefaults';
+import { fallbackNewChatWorkspace, NewChatDefaults, startingChoice } from './newChatDefaults';
 
 const memoryStorage = () => {
     const data: Record<string, string> = {};
@@ -21,6 +21,15 @@ describe('startingChoice', () => {
 
     it('leaves Last used to the composer', () => {
         expect(startingChoice({})).toEqual({});
+    });
+});
+
+describe('fallbackNewChatWorkspace', () => {
+    it('falls back to New worktree unless Folder checkout is selected', () => {
+        expect(fallbackNewChatWorkspace('last')).toEqual({ mode: 'new' });
+        expect(fallbackNewChatWorkspace('current')).toEqual({ mode: 'new' });
+        expect(fallbackNewChatWorkspace('new')).toEqual({ mode: 'new' });
+        expect(fallbackNewChatWorkspace('main')).toBeNull();
     });
 });
 

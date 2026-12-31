@@ -20,10 +20,12 @@ import {
     daemonFailureEnvelope,
     type ErrorCode,
     FS_VERSION_HEADER,
+    INTERACTIVE_HIGH_WATER_BYTES,
     INTERACTIVE_SUBPROTOCOL,
     isBackendWorkspaceSpaceFolderOperation,
     isTerminalSize,
     MAX_FS_FILE_BYTES,
+    MAX_INTERACTIVE_BUFFERED_BYTES,
     MAX_TERMINAL_INPUT_BYTES,
     PROTOCOL_HEADER,
     PROTOCOL_VERSION,
@@ -170,7 +172,7 @@ const isTransientResolveError = (error: unknown): boolean =>
 
 function sameTurn(a: RemoteBrowserTurn, b: RemoteBrowserTurn): boolean {
     if (a.type !== b.type || a.requestId !== b.requestId || a.chatId !== b.chatId) return false;
-    return a.type === 'chat.send' || (b.type !== 'chat.send' && a.itemId === b.itemId);
+    return ('itemId' in a ? a.itemId : undefined) === ('itemId' in b ? b.itemId : undefined);
 }
 
 function awaitWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
@@ -214,6 +216,20 @@ function sendFailure(res: ServerResponse, status: number, code: ErrorCode, messa
     res.writeHead(status, { 'content-type': 'application/json' }).end(
         JSON.stringify(daemonFailureEnvelope(code, message, undefined, details))
     );
+}
+
+/**
+ * Passes one frame on. Past the high water `from` is not read until `to` has taken what waits: one answer may be over it by itself, so frames right
+ * behind a long chat history are no sign of a reader that is stuck. Throws when `to` is closed or far behind.
+ */
+function relayFrame(from: WebSocket, to: WebSocket, bytes: Buffer, binary: boolean, close: () => void): void {
+    if (to.readyState !== WebSocket.OPEN || to.bufferedAmount > MAX_INTERACTIVE_BUFFERED_BYTES)
+        throw new Error('The socket does not take frames');
+    to.send(bytes, { binary }, error => {
+        if (error) close();
+        else if (from.isPaused && to.bufferedAmount <= INTERACTIVE_HIGH_WATER_BYTES) from.resume();
+    });
+    if (to.bufferedAmount > INTERACTIVE_HIGH_WATER_BYTES) from.pause();
 }
 
 const RESPONSE_HEADERS = new Set([
@@ -1567,11 +1583,7 @@ export class WorkspaceConnection {
                                 ) {
                                     throw new Error();
                                 }
-                                if (upstream.readyState !== WebSocket.OPEN || upstream.bufferedAmount > 1024 * 1024)
-                                    throw new Error();
-                                upstream.send(bytes, { binary }, error => {
-                                    if (error) close();
-                                });
+                                relayFrame(client, upstream, bytes, binary, close);
                             } catch {
                                 close();
                             }
@@ -1593,11 +1605,7 @@ export class WorkspaceConnection {
                                     )
                                         throw new Error();
                                 }
-                                if (client.readyState !== WebSocket.OPEN || client.bufferedAmount > 1024 * 1024)
-                                    throw new Error();
-                                client.send(bytes, { binary }, error => {
-                                    if (error) close();
-                                });
+                                relayFrame(upstream, client, bytes, binary, close);
                             } catch {
                                 close();
                             }

@@ -11,16 +11,7 @@ import { COMMIT_MESSAGE_SETTING_ID } from '@clowdy/protocol';
 import { useState } from 'react';
 
 import { LinkButton } from '../../../shared/LinkButton';
-import { useTerminalsStore } from '../../terminal/useTerminalsStore';
-import {
-    AccountLine,
-    AccountNotice,
-    SignInAction,
-    SignInPanel,
-    SignInStatus,
-    SignInTerminalPanel,
-    signInControlKind,
-} from './Account';
+import { AccountLine, AccountNotice, SignInAction, signInControlKind } from './Account';
 import { CustomAgent } from './CustomAgent';
 import { CustomAgentCheck } from './CustomAgentCheck';
 import { MissingProviderDialog } from './MissingProviderDialog';
@@ -43,12 +34,11 @@ function updateHint(agent: AgentInfo, version: string): string {
 
 /**
  * One provider. Its first block is one row: the mark; the name over who is signed in; and at the end the button that reads the usage
- * again (not while a sign-in runs), the sign-in button and the switch. A running sign-in is a plate under that row.
+ * again (not while a sign-in runs), the sign-in button and the switch. A running sign-in has a compact action that reopens its window.
  * Then what is left of its plan, its settings, and Advanced (which holds its program and environment), each in a block of its own. A provider that is off or not installed shows
  * less, because there is nothing to sign in to or to read.
  */
 export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo; unconfigured?: boolean }) {
-    const terminals = useTerminalsStore();
     const commands = useAgentCommands(agent.id);
     const operation = useOperation(agent);
     const { showUpdate, maintenance, fresh, watched } = operation;
@@ -77,8 +67,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
     const showUpdates = agent.enabled;
     const usage = isOn ? agent.usage : undefined;
     const signedIn = agent.signIn?.status === 'signed-in';
-    const alwaysShowSignIn =
-        !signedIn && signInControlKind(agent, Boolean(terminals.signIns.get(agent.id)?.isRunning)) !== undefined;
+    const alwaysShowSignIn = !signedIn && signInControlKind(agent) !== undefined;
     const updating =
         (agent.maintenance?.state === 'running' && agent.maintenance.action === 'update') ||
         watched?.action === 'update' ||
@@ -192,7 +181,6 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                 </div>
 
                 <div className={styles.actions}>
-                    <SignInStatus session={agent.signInSession} />
                     <SettingsLayout.RowActions className={styles.actions} alwaysVisible={alwaysShowSignIn}>
                         {uncheckedUpdateCommand && (
                             <Tooltip
@@ -216,7 +204,7 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                                     {m.desktop_settings_provider_update_instructions()}
                                 </LinkButton>
                             )}
-                        <SignInAction agent={agent} commands={commands} />
+                        <SignInAction agent={agent} />
                     </SettingsLayout.RowActions>
                     <Switch
                         size="sm"
@@ -316,8 +304,6 @@ export function ProviderCard({ agent, unconfigured = false }: { agent: AgentInfo
                         {m.desktop_settings_provider_update_check_failed()}
                     </Text>
                 )}
-                <SignInPanel agent={agent} commands={commands} className={styles.signIn} />
-                <SignInTerminalPanel agent={agent} commands={commands} />
             </SettingsLayout.Block>
             <OperationDialog
                 name={`provider-update-${agent.id}`}

@@ -1,8 +1,9 @@
 import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE } from './api';
+import { shownRunStatus } from './domain';
 
-import type { SyncedComposerDoc, SyncedComposerNode, WorktreeName, WorktreeNamesUpdate } from './domain';
+import type { Run, SyncedComposerDoc, SyncedComposerNode, WorktreeName, WorktreeNamesUpdate } from './domain';
 
 /** Maximum nesting depth of a synced composer JSON document. */
 export const MAX_COMPOSER_DOC_DEPTH = 32;
@@ -116,9 +117,21 @@ export function syncedComposerDocText(doc: SyncedComposerDoc): string {
     return blocks.join('\n').trim();
 }
 
-/** Extracts the `chatId` from a read-state target key (`<chatId>` or `reply:<chatId>`), or `undefined` if malformed. */
+/** What `failure:<chatId>` holds once the person saw the chat fail. A run goes on under its ID after a failure, so the time tells two failures apart. */
+export function failureReadId(run: Pick<Run, 'id' | 'status' | 'finishedAt'>): string | undefined {
+    return run.status === 'failed' ? `${run.id}:${run.finishedAt ?? 0}` : undefined;
+}
+
+/** A seen question does not change waiting state. A later request in the same run has a newer durable sequence. */
+export function questionReadId(run: Pick<Run, 'id' | 'status' | 'awaitingUser' | 'attentionSeq'>): string | undefined {
+    return shownRunStatus(run) === 'waiting_user' && run.attentionSeq !== undefined
+        ? `${run.id}:${run.attentionSeq}`
+        : undefined;
+}
+
+/** Extracts the `chatId` from a read-state target key (`<chatId>`, `reply:<chatId>` `failure:<chatId>` or `question:<chatId>`), or `undefined` if malformed. */
 export function chatIdFromReadTargetKey(targetKey: string): string | undefined {
-    const raw = targetKey.startsWith('reply:') ? targetKey.slice('reply:'.length) : targetKey;
+    const raw = targetKey.replace(/^(?:reply|failure|question):/, '');
     return SAFE_ID_PATTERN.test(raw) ? raw : undefined;
 }
 

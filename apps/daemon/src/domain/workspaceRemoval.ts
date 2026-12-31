@@ -5,9 +5,9 @@ import { dirname, isAbsolute, join, resolve } from 'node:path';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { type ActorContext, getChatOwner, isOwnerVisible, isWorkspaceVisible } from '../actor';
-import { getChat, listChatDescendants, runsOfChat } from '../db/chats';
+import { getChat, listChatDescendants, runsOfChat, setChatPlace } from '../db/chats';
 import { getProject, listProjects } from '../db/projects';
-import { getRunWork, listActiveRuns } from '../db/runs';
+import { getRun, getRunWork, listActiveRuns, setRunWork, upsertRun } from '../db/runs';
 import {
     chatsOfWorkspace,
     deleteWorkspace,
@@ -29,9 +29,11 @@ import {
     workingTreeRoot,
 } from '../git/state';
 import { resolveRef } from '../git/status';
-import { readWorktreeBase, resolveWorktreeBase } from '../git/worktreeBase';
+import { chosenBase, landedBase, readWorktreeBase, resolveWorktreeBase } from '../git/worktreeBase';
+import { MOVED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
 import { archiveStoppedChats, deleteChat, parentChain, requireChat, stoppedSubtree } from './chats';
 import { gitRead } from './git';
+import { forgetRewindPoints } from './items';
 import { setTreeAside } from './removedTrees';
 import {
     assertChatAvailable,
@@ -134,13 +136,48 @@ interface Choices {
 }
 
 /** The unarchived chat outside the ones that go with the removal that works in the worktree, in the words that refuse it; nothing when there is none. Reads the database only. */
+/** Whether another chat linked to the worktree (including a queued or running side chat) still has an active run. */
+function hasActiveChatRun(store: Store, workspaceId: string, allowed: ReadonlySet<string>): boolean {
+    return chatsOfWorkspace(store.db, workspaceId).some(
+        id => !allowed.has(id) && runsOfChat(store.db, id).some(run => !isTerminalRunStatus(run.status))
+    );
+}
+
+/** Moves side chats linked to a removed worktree back to its folder and resets stale session/cwd state so Ask history stays usable without recreating the deleted tree. */
+function detachSideChats(store: Store, record: WorkspaceRecord): void {
+    for (const id of chatsOfWorkspace(store.db, record.id)) {
+        const chat = getChat(store.db, id);
+        if (!chat?.sideChat) continue;
+
+        const owner = getChatOwner(store.db, chat.id);
+        setChatPlace(store.db, chat.id, chat.folderId ?? record.folderId, undefined);
+        if (chat.orchestratorRunId) {
+            const run = getRun(store.db, chat.orchestratorRunId);
+            if (run) {
+                setRunWork(store.db, run.id, { cwd: null });
+                forgetRewindPoints(store, run);
+                if (run.sessionId) {
+                    const nextSessionId = sessionReconstructionPrefix(run.sessionId) ?? MOVED_SESSION_PREFIX;
+                    if (nextSessionId !== run.sessionId) {
+                        const updatedRun = { ...run, sessionId: nextSessionId };
+                        upsertRun(store.db, updatedRun);
+                        store.emit(updatedRun.projectId, { type: 'run.upserted', run: updatedRun }, undefined, owner);
+                    }
+                }
+            }
+        }
+        const updated = getChat(store.db, chat.id);
+        if (updated) store.emit(updated.projectId, { type: 'chat.upserted', chat: updated }, undefined, owner);
+    }
+}
+
 function busyChat(store: Store, target: Pick<Target, 'record' | 'allowed'>): string | undefined {
     const other =
         target.record &&
         chatsOfWorkspace(store.db, target.record.id)
             .filter(id => !target.allowed.has(id))
             .map(id => getChat(store.db, id))
-            .find(chat => chat && chat.archivedAt === undefined);
+            .find(chat => chat && !chat.sideChat && chat.archivedAt === undefined);
 
     return other === undefined
         ? undefined
@@ -323,6 +360,7 @@ function chatTree(store: Store, chat: Chat, services: ChatRemovalServices): Chat
     const no = (reason: string, eligible = false): ChatTree => ({ refused: refused(reason, record), eligible });
 
     if (!record) return no('This chat has no worktree to remove');
+    if (chat.sideChat) return no('Side chats do not own a worktree');
     if (!record.managed) return no('Clowdy did not make this worktree');
 
     const allowed = new Set([chat.id, ...listChatDescendants(store.db, chat.id).map(entry => entry.chat.id)]);
@@ -339,7 +377,9 @@ function chatTree(store: Store, chat: Chat, services: ChatRemovalServices): Chat
     if (otherWorkspaceChatUse(store, record.path, record.id)) {
         return no('Another space or folder has chats in this worktree', true);
     }
-    if (activeRunInWorktree(store, record.path)) return no('A run is still working in this worktree', true);
+    if (activeRunInWorktree(store, record.path) || hasActiveChatRun(store, record.id, allowed)) {
+        return no('A run is still working in this worktree', true);
+    }
     if (terminalInWorktree(services, record)) return no('A terminal is running in this worktree', true);
 
     const siblings = otherProjectFolders(store, record.projectId, record.folderId);
@@ -378,9 +418,13 @@ async function checkedOutBranchOfTree(
 }
 
 /** Whether the branch is one the repository or the worktree starts from: the recorded base, the folder's own, the configured one and the default. */
-async function isBaseBranch(folder: ProjectFolder, record: WorkspaceRecord, branch: string): Promise<boolean> {
+async function isBaseBranch(
+    folder: ProjectFolder,
+    record: WorkspaceRecord | undefined,
+    branch: string
+): Promise<boolean> {
     const bases = [
-        record.base,
+        record?.base,
         folder.settings?.baseBranch,
         ...(await Promise.all([baseOf(folder), defaultBranchOf(folder.path)])),
     ];
@@ -451,7 +495,7 @@ interface Assessment {
 }
 
 /**
- * Compares the work of the worktree with its bases as last fetched: the one it was made from and the folder's own, each as `resolveRef` reads it (`origin/main` when the local
+ * Compares the work of the worktree with its bases as last fetched: the one the person compares it with, the one it was made from and the folder's own, each as `resolveRef` reads it (`origin/main` when the local
  * `main` is behind). The commit the tree is on counts as well as the branch: an agent may have moved it to another branch or to a detached HEAD.
  */
 async function assess(
@@ -462,7 +506,9 @@ async function assess(
 ): Promise<Assessment> {
     const cwd = folder.path;
     const { branch, head, changes, submodules } = verdict;
-    const names = [...new Set([record.base, await baseOf(folder)])].filter(name => name !== undefined);
+    const names = [...new Set([chosenBase(record, branch?.name), record.base, await baseOf(folder)])].filter(
+        name => name !== undefined
+    );
     const [resolved, pullRequestResult, protectedBranch, origin] = await Promise.all([
         Promise.all(names.map(name => resolveRef(cwd, name))),
         branch && !verdict.missing
@@ -746,6 +792,7 @@ async function failedRemoval(store: Store, verdict: Removable, reason: string, o
     if (forgotten && (await isOnDisk(path))) {
         if (record) {
             store.tx(() => {
+                detachSideChats(store, record);
                 const chats = chatsOfWorkspace(store.db, record.id);
 
                 if (chats.length === 0) {
@@ -963,7 +1010,12 @@ export async function removeChatWorkspace(
             store.assertIdleSessionsStopped({ chatIds: linked, path: record.path });
             const release = reserveRemoval(store, chat.projectId, record.path, linked);
             try {
-                await removeWorktreeAndBranch(store, config, verdict, () => store.tx(() => markGone(store, record.id)));
+                await removeWorktreeAndBranch(store, config, verdict, () =>
+                    store.tx(() => {
+                        detachSideChats(store, record);
+                        markGone(store, record.id);
+                    })
+                );
             } finally {
                 release();
             }
@@ -1001,9 +1053,13 @@ function markGone(store: Store, workspaceId: string): void {
     }
 }
 
-/** A linked thread is a root only if none of its ancestors is linked: disposition cascades exactly once. */
+/** A linked thread is a root only if none of its ancestors is linked: disposition cascades exactly once. Side chats detach on removal instead of being disposed. */
 function linkedRoots(store: Store, record: WorkspaceRecord | undefined): Chat[] {
-    const linked = record ? chatsOfWorkspace(store.db, record.id).map(id => requireChat(store, id)) : [];
+    const linked = record
+        ? chatsOfWorkspace(store.db, record.id)
+              .map(id => requireChat(store, id))
+              .filter(chat => !chat.sideChat)
+        : [];
     const ids = new Set(linked.map(chat => chat.id));
     return linked.filter(chat => !parentChain(store, chat).some(parent => ids.has(parent.id)));
 }
@@ -1199,10 +1255,17 @@ export async function previewWorktreeRemoval(
             if (verdict.force) throw conflict('Tidy cannot discard changes');
             await checkTidy(verdict, folder, record);
         }
-        if (otherWorkspaceChatUse(store, snapshot.path, workspaceId) || activeRunInWorktree(store, snapshot.path))
+        if (
+            otherWorkspaceChatUse(store, snapshot.path, workspaceId) ||
+            activeRunInWorktree(store, snapshot.path) ||
+            hasActiveChatRun(store, workspaceId, new Set())
+        )
             throw conflict('Another workspace or run is using this worktree');
         for (const root of affectedChats(store, record).roots) stoppedSubtree(store, root);
-        store.assertIdleSessionsStopped({ chatIds: new Set(snapshot.localChatIds), path: snapshot.path });
+        store.assertIdleSessionsStopped({
+            chatIds: new Set([...snapshot.localChatIds, ...chatsOfWorkspace(store.db, workspaceId)]),
+            path: snapshot.path,
+        });
         if (JSON.stringify(worktreeRemovalSnapshot(store, projectId, workspaceId)) !== JSON.stringify(snapshot))
             throw conflict('The worktree binding or affected chats changed');
         assertWorkspaceAvailable(store, snapshot.path);
@@ -1252,6 +1315,7 @@ function disposeWorktreeChats(
                 [...affected.ids].map(id => requireChat(store, id))
             );
         }
+        detachSideChats(store, record);
         if (chatsOfWorkspace(store.db, record.id).length === 0) deleteWorkspace(store.db, record.id);
         afterLocalDisposition?.();
     });
@@ -1281,11 +1345,18 @@ export async function completeRemovedWorktreeDisposition(
                 )
             )
                 throw conflict('The space folders changed. Try again');
-            if (activeRunInWorktree(store, snapshot.path)) throw conflict('A run is still working in this worktree');
-            store.assertIdleSessionsStopped({ chatIds: new Set(snapshot.localChatIds), path: snapshot.path });
+            if (activeRunInWorktree(store, snapshot.path) || hasActiveChatRun(store, snapshot.workspaceId, new Set()))
+                throw conflict('A run is still working in this worktree');
+            const linkedIds = new Set([...snapshot.localChatIds, ...chatsOfWorkspace(store.db, snapshot.workspaceId)]);
+            store.assertIdleSessionsStopped({ chatIds: linkedIds, path: snapshot.path });
         };
         check();
-        let release = reserveRemoval(store, snapshot.projectId, snapshot.path, new Set(snapshot.localChatIds));
+        let release = reserveRemoval(
+            store,
+            snapshot.projectId,
+            snapshot.path,
+            new Set([...snapshot.localChatIds, ...chatsOfWorkspace(store.db, snapshot.workspaceId)])
+        );
         try {
             await hooks.beforeEffects?.();
             check();
@@ -1311,6 +1382,7 @@ function sameIds(first: ReadonlySet<string>, second: ReadonlySet<string>): boole
 /** Clowdy-managed worktrees whose linked chats are all long-archived (or standalone with no linked chats and old enough) are automatic candidates. */
 export function idleArchivedWorktree(store: Store, record: WorkspaceRecord | undefined, cutoff: number): boolean {
     if (!record?.managed || !record.ready) return false;
+    if (hasActiveChatRun(store, record.id, new Set())) return false;
     const { ids } = affectedChats(store, record);
     if (ids.size === 0) return isStandaloneWorktree(record) && record.createdAt <= cutoff;
     return [...ids].every(id => {
@@ -1340,16 +1412,24 @@ async function checkTidy(
     record: WorkspaceRecord | undefined,
     allowFallback = true
 ): Promise<string> {
-    const base = await resolveWorktreeBase(
+    const base = await landedBase(
+        chosenBase(record, verdict.branch?.name),
         record?.base,
         () => (allowFallback ? baseOf(folder) : undefined),
-        name => readWorktreeBase(folder.path, name)
+        name => readWorktreeBase(folder.path, name),
+        commit => isMerged(verdict.path, 'HEAD', commit)
     );
-    if (!base || !(await isMerged(verdict.path, 'HEAD', base.commit))) {
+    if (!base?.merged) {
         throw conflict('The worktree is not merged into its base');
     }
     if (verdict.branch) {
-        if (verdict.branch.name === base.name || verdict.branch.name === base.name.slice(base.name.indexOf('/') + 1)) {
+        const { name } = verdict.branch;
+        // The base that has the work may be a chosen one, which says nothing of the folder's own.
+        if (
+            name === base.name ||
+            name === base.name.slice(base.name.indexOf('/') + 1) ||
+            (await isBaseBranch(folder, record, name))
+        ) {
             throw conflict('The base branch cannot be deleted by Tidy up');
         }
         if (!(await isMerged(folder.path, verdict.branch.commit, base.commit))) {
@@ -1515,6 +1595,7 @@ export async function removeWorktree(
             record?.id !== automatic.workspaceId ||
             record.branch !== first?.branch ||
             record.base !== first?.base ||
+            record.comparisonBase !== first?.comparisonBase ||
             !idleArchivedWorktree(store, record, cutoff) ||
             automatic.inUse()
         ) {
@@ -1605,6 +1686,9 @@ export async function removeWorktree(
             if (request.chatDisposition || automatic) {
                 if (!automatic) hooks.beforeChatDisposition?.(affected.roots);
                 for (const root of affected.roots) stoppedSubtree(store, root);
+                if (current.record && hasActiveChatRun(store, current.record.id, affected.ids)) {
+                    throw conflict('A run is still working in this worktree');
+                }
             } else if (
                 current.record &&
                 chatsOfWorkspace(store.db, current.record.id).some(id =>
@@ -1643,7 +1727,11 @@ export async function removeWorktree(
                 throw conflict('A run is still working in this worktree');
             }
 
-            store.assertIdleSessionsStopped({ chatIds: affected.ids, path: request.path });
+            const allLinkedIds = new Set([
+                ...affected.ids,
+                ...(current.record ? chatsOfWorkspace(store.db, current.record.id) : []),
+            ]);
+            store.assertIdleSessionsStopped({ chatIds: allLinkedIds, path: request.path });
 
             const record = current.record;
             assertIdle(record);
@@ -1672,7 +1760,9 @@ export async function removeWorktree(
                 store,
                 project.id,
                 request.path,
-                request.chatDisposition || automatic ? affected.ids : new Set()
+                request.chatDisposition || automatic
+                    ? allLinkedIds
+                    : new Set(current.record ? chatsOfWorkspace(store.db, current.record.id) : [])
             );
             try {
                 if (expectedBranch) {
@@ -1701,6 +1791,7 @@ export async function removeWorktree(
                 const disposeChats = () => {
                     if (automatic && record) {
                         store.tx(() => {
+                            detachSideChats(store, record);
                             const linked = chatsOfWorkspace(store.db, record.id);
                             if (linked.length === 0) {
                                 deleteWorkspace(store.db, record.id);
@@ -1740,7 +1831,13 @@ export async function removeWorktree(
                             ...verdict,
                             ...(record && { record }),
                             ...(tidyBase && {
-                                tidyBase: { name: tidyBase, recorded: record?.base, projectId: project.id, folder },
+                                tidyBase: {
+                                    name: tidyBase,
+                                    recorded:
+                                        tidyBase === chosenBase(record, verdict.branch?.name) ? tidyBase : record?.base,
+                                    projectId: project.id,
+                                    folder,
+                                },
                             }),
                             expectedBranch,
                         },

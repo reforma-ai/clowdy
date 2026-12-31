@@ -1,47 +1,30 @@
 name: Release mobile
 
 on:
+    workflow_call:
+        inputs:
+            revision:
+                type: string
+                required: true
+            android:
+                type: boolean
+                required: true
+            ios:
+                type: boolean
+                required: true
     push:
-        branches:
-            - main
-        paths:
-            - 'apps/mobile/**'
-            - 'packages/app/**'
-            - 'packages/components/**'
-            - 'packages/config-typescript/**'
-            - 'packages/constants/**'
-            - 'packages/file-manager/**'
-            - 'packages/i18n/**'
-            - 'packages/icons/**'
-            - 'packages/lib/**'
-            - 'packages/protocol/**'
-            - 'packages/styles/**'
-            - 'scripts/observing-components.ts'
-            - 'scripts/opendil-runtime.ts'
-            - 'apps/desktop/scripts/github.ts'
-            - 'package.json'
-            - 'bun.lock'
-            - 'bunfig.toml'
-            - 'postcss.config.mjs'
-            - '.github/workflows/release-mobile.yml'
-    schedule:
-        - cron: '0 6 * * *'
-          timezone: America/Montevideo
+        branches: [main]
     workflow_dispatch:
         inputs:
-            channel:
-                description: Mobile release channel
-                type: choice
-                options: [stable, nightly]
-                default: stable
             retry_testflight:
                 description: Retry the selected Nightly revision if Apple rejected it after upload
                 type: boolean
                 default: false
 
+# Stable supplies the approved revision through workflow_call. Direct pushes and dispatches build Nightly.
 # Queue builds per channel so a release can finish without replacing a pending build.
 concurrency:
-    group: release-mobile-${{ github.ref }}-${{ (github.event_name == 'schedule' || inputs.channel == 'nightly') && 'nightly' || 'stable' }}
+    group: release-mobile-${{ github.ref }}-${{ inputs.revision && 'stable' || 'nightly' }}
     queue: max
 
 permissions:
@@ -49,7 +32,7 @@ permissions:
 
 env:
     NODE_VERSION: 24
-    CLOWDY_MOBILE_CHANNEL: ${{ (github.event_name == 'schedule' || inputs.channel == 'nightly') && 'nightly' || 'stable' }}
+    CLOWDY_MOBILE_CHANNEL: ${{ inputs.revision && 'stable' || 'nightly' }}
 
 jobs:
     web:
@@ -66,8 +49,8 @@ jobs:
             - name: Select source and enabled platforms
               id: source
               env:
-                  STABLE_ANDROID: ${{ vars.CLOWDY_ANDROID_RELEASE == 'true' }}
-                  STABLE_IOS: ${{ vars.CLOWDY_TESTFLIGHT_RELEASE == 'true' }}
+                  STABLE_ANDROID: ${{ inputs.android }}
+                  STABLE_IOS: ${{ inputs.ios }}
                   NIGHTLY_ANDROID: ${{ vars.CLOWDY_ANDROID_NIGHTLY_RELEASE == 'true' }}
                   NIGHTLY_IOS: ${{ vars.CLOWDY_TESTFLIGHT_NIGHTLY_RELEASE == 'true' }}
               run: |
@@ -91,36 +74,37 @@ jobs:
             - name: Set mobile release version
               id: version
               if: steps.source.outputs.android == 'true' || steps.source.outputs.ios == 'true'
+              env:
+                  APPROVED_REVISION: ${{ inputs.revision }}
               run: |
                   if [[ "$CLOWDY_MOBILE_CHANNEL" == nightly ]]; then
-                      # next may fast-forward through a merge whose first parent was main.
-                      revision="$(git rev-parse --verify 'refs/remotes/origin/next^{commit}')"
+                      revision="$GITHUB_SHA"
                       build_code="$(git rev-list --count "$revision")"
                   else
-                      revision="$GITHUB_SHA"
+                      revision="$APPROVED_REVISION"
+                      [[ "$revision" =~ ^[0-9a-f]{40}$ ]]
                       build_code="$(git rev-list --first-parent --count "$revision")"
                   fi
                   series="$(git show "$revision:apps/mobile/package.json" | bun -e 'const { version } = await Bun.stdin.json(); console.log(version.split(".").slice(0, 2).join("."));')"
                   [[ "$series" =~ ^[0-9]+\.[0-9]+$ ]]
                   printf 'version=%s.%s\nbuild-code=%s\nrevision=%s\n' \
                       "$series" "$build_code" "$build_code" "$revision" >> "$GITHUB_OUTPUT"
-            - name: Skip already published Nightly builds
+            - name: Skip already published mobile builds
               id: builds
               if: steps.source.outputs.android == 'true' || steps.source.outputs.ios == 'true'
               env:
                   GH_TOKEN: ${{ github.token }}
                   BUILD_CODE: ${{ steps.version.outputs.build-code }}
+                  MOBILE_REVISION: ${{ steps.version.outputs.revision }}
                   ANDROID: ${{ steps.source.outputs.android }}
                   IOS: ${{ steps.source.outputs.ios }}
                   RETRY_TESTFLIGHT: ${{ inputs.retry_testflight == true }}
               run: |
-                  if [[ "$CLOWDY_MOBILE_CHANNEL" == nightly ]]; then
-                      bun apps/mobile/scripts/release-nightly.ts plan "$BUILD_CODE" "$ANDROID" "$IOS" "$RETRY_TESTFLIGHT"
-                  else
-                      printf 'android=%s\nios=%s\n' "$ANDROID" "$IOS" >> "$GITHUB_OUTPUT"
-                  fi
+                  bun apps/mobile/scripts/release-mobile.ts plan "$BUILD_CODE" "$ANDROID" "$IOS" "$RETRY_TESTFLIGHT"
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-              if: steps.source.outputs.channel == 'nightly' && (steps.builds.outputs.android == 'true' || steps.builds.outputs.ios == 'true')
+              if: >-
+                  ${{ (steps.builds.outputs.android == 'true' || steps.builds.outputs.ios == 'true') &&
+                      steps.version.outputs.revision != github.sha }}
               with:
                   ref: ${{ steps.version.outputs.revision }}
                   persist-credentials: false
@@ -174,6 +158,16 @@ jobs:
                   name: mobile-web
                   path: apps/mobile/dist
             - run: bun run --cwd apps/mobile cap:sync android
+            - name: Write Firebase config for Android push
+              if: ${{ vars.GOOGLE_SERVICES_JSON != '' }}
+              env:
+                  GOOGLE_SERVICES_JSON: ${{ vars.GOOGLE_SERVICES_JSON }}
+              run: |
+                  printf '%s' "$GOOGLE_SERVICES_JSON" | base64 --decode > apps/mobile/android/app/google-services.json
+                  if [[ ! -s apps/mobile/android/app/google-services.json ]] || ! grep -q '[^[:space:]]' apps/mobile/android/app/google-services.json; then
+                      echo '::error::GOOGLE_SERVICES_JSON decoded to an empty file'
+                      exit 1
+                  fi
             - name: Build the Android APK
               working-directory: apps/mobile/android
               run: >-
@@ -300,9 +294,10 @@ jobs:
         runs-on: xcode-27
         environment: ${{ needs.web.outputs.channel == 'nightly' && 'mobile-nightly-release' || 'mobile-release' }}
         steps:
-            # Never run an upload script from next with signing credentials.
+            # Stable builds the approved main revision. Nightly signs an existing archive using the workflow revision.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ needs.web.outputs.channel == 'stable' && needs.web.outputs.revision || github.sha }}
                   persist-credentials: false
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               if: needs.web.outputs.channel == 'stable'
@@ -361,12 +356,11 @@ jobs:
                   APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
                   APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
 
-    record-nightly-testflight:
+    record-testflight:
         needs: [web, ios-testflight]
-        if: needs.web.outputs.channel == 'nightly'
         runs-on: ubuntu-latest
         concurrency:
-            group: release-mobile-assets-nightly
+            group: release-mobile-assets-${{ needs.web.outputs.channel }}
             queue: max
         permissions:
             contents: write
@@ -377,8 +371,8 @@ jobs:
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
                   bun-version-file: package.json
-            - name: Record successful Nightly upload
-              run: bun apps/mobile/scripts/release-nightly.ts record-testflight "$BUILD_CODE"
+            - name: Record successful TestFlight upload
+              run: bun apps/mobile/scripts/release-mobile.ts record-testflight "$BUILD_CODE"
               env:
                   GH_TOKEN: ${{ github.token }}
                   BUILD_CODE: ${{ needs.web.outputs.build-code }}

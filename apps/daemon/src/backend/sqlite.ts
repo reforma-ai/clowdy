@@ -30,6 +30,7 @@ import {
 } from './machineSchema';
 import { MCP_SCHEMA, ORGANIZATION_RESOURCE_ACCESS_V45_SCHEMA } from './mcpSchema';
 import { MEMORY_SCHEMA } from './memorySchema';
+import { PUSH_DELIVERIES_SCHEMA, PUSH_SCHEMA, PUSH_STATUS_SCHEMA } from './push/schema';
 import {
     ATTACHMENT_DELETION_SCHEMA,
     FOLDER_ADDRESSES_SCHEMA,
@@ -40,7 +41,7 @@ import {
 } from './taskSchema';
 import { USAGE_SCHEMA } from './usageSchema';
 
-export const SCHEMA_VERSION = 47;
+export const SCHEMA_VERSION = 49;
 const PROFILE_SCHEMA = `CREATE TABLE user_profiles (userId TEXT PRIMARY KEY REFERENCES users(id), avatar TEXT NOT NULL)`;
 
 /** Identity, Organization and access tables at v10. `teams` are Organizations; their IDs stay stable across the rename. */
@@ -866,6 +867,42 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
         }).immediate();
         upgradeBackup ??= backup;
     }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 47) {
+        const backup = join(directory, `backend.v47-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 47) return;
+            db.exec(PUSH_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 47, to: 48, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=48');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
+    if (existing && (db.query('PRAGMA user_version').get() as { user_version: number }).user_version === 48) {
+        const backup = join(directory, `backend.v48-${Date.now()}-${randomBytes(4).toString('hex')}.sqlite`);
+        db.run('VACUUM INTO ?', [backup]);
+        chmodSync(backup, 0o600);
+        db.transaction(() => {
+            if ((db.query('PRAGMA user_version').get() as { user_version: number }).user_version !== 48) return;
+            const columns = db.query('PRAGMA table_info(push_registrations)').all() as { name: string }[];
+            if (!columns.some(column => column.name === 'drawsStatus')) db.exec(PUSH_STATUS_SCHEMA);
+            db.exec(PUSH_DELIVERIES_SCHEMA);
+            db.run('INSERT INTO audit_events (at,actor,action,detail) VALUES (?,?,?,?)', [
+                Date.now(),
+                JSON.stringify({ kind: 'system' }),
+                'backend.upgraded',
+                JSON.stringify({ from: 48, to: 49, backup: basename(backup) }),
+            ]);
+            db.exec('PRAGMA user_version=49');
+        }).immediate();
+        upgradeBackup ??= backup;
+    }
     db.exec(CORE_SCHEMA);
     if (!existing) {
         db.exec(V10_TABLES);
@@ -888,7 +925,10 @@ export function openBackendSqlite(directory: string): { db: Database; upgradeBac
     db.exec(USER_MACHINE_PREFERENCES_SCHEMA);
     db.exec(MCP_SCHEMA);
     db.exec(USAGE_SCHEMA);
+    db.exec(PUSH_SCHEMA);
+    db.exec(PUSH_DELIVERIES_SCHEMA);
     if (!existing) {
+        db.exec(PUSH_STATUS_SCHEMA);
         db.exec(MACHINE_WORKSPACE_SCHEMA);
         db.exec(MACHINE_WORKSPACE_EPOCH_SCHEMA);
         db.exec(MACHINE_CONTROLLER_SCHEMA);

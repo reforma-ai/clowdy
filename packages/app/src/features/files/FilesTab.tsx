@@ -1,7 +1,6 @@
 import { FileManagerView } from '@clowdy/file-manager/react';
 import * as m from '@clowdy/i18n/messages';
 import { Message } from '@clowdy/icons/14';
-import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef } from 'react';
 
@@ -41,7 +40,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
     const ui = useProjectUi();
     const files = useFilesStore();
     const manager = files.managerOf(project.project.id, place, variant);
-    const viewOnly = useCompactScreen();
+    const viewOnly = root.ui.compact;
     const openCount = manager.tabs.documents.length;
     // The count at the previous render of this same manager. A different manager is another place, or Files against Docs.
     const seen = useRef({ manager, openCount });
@@ -143,9 +142,9 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
                 onToggleHidden={
                     variant === 'files' ? () => treeLayout.setShowHidden(!treeLayout.showHidden) : undefined
                 }
-                sidebarOpen={treeLayout.open}
+                sidebarOpen={treeLayout.isOpen(viewOnly)}
                 sidebarWidth={treeLayout.width}
-                onSidebarToggle={() => treeLayout.toggle()}
+                onSidebarToggle={() => treeLayout.toggle(viewOnly)}
                 onSidebarWidthChange={width => treeLayout.setWidth(width)}
             />
         </div>
@@ -156,7 +155,7 @@ const PlaceFiles = observer(function PlaceFiles({ place, variant }: { place: Pla
  * The side panel's Files tab: the editor with the files that are open in tabs, and at its right the tree of the place the window is working in: the folder, or the worktree
  * of the open chat when it works in one (the same place the Info and Terminal tabs name). Each place keeps its own tabs, so the tree and the tabs change with the place, and come
  * back with it; two chats in one worktree share them. A chat whose worktree is not made yet gets a note in place of the view. Add to chat in a row menu or a drag to the
- * chat adds path mentions for the selected files and folders. The menu also offers Open in Terminal (a folder), Copy path and Open in….
+ * chat adds path mentions for the selected files and folders. The menu also offers Open in Terminal (a folder), Copy path and Open in…. The menu of a file's tab has the same items for its file.
  *
  * The Docs tab is this same view over a file manager of its own for the place: the tabs, the editor and the buffers are the Docs tab's, so the documents open there
  * are not the files open in the Files tab, and the tree at the right draws the place's document sources (`docsScopeOf`: Briefback, `.clowdy/docs`, Spec Kit, OpenSpec, Kiro) in place of every file. The component stays mounted when

@@ -71,6 +71,8 @@ import type {
     TaskComment,
     TaskLabel,
     TaskStatus,
+    WorkspaceSetupProgress,
+    WorkspaceSetupStep,
     WorktreeInfo,
 } from '@clowdy/protocol';
 
@@ -266,8 +268,8 @@ const CLAUDE_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'];
 const CODEX_EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max', 'ultra'];
 
 /**
- * The models the three agents list, in the spelling of each: Claude's `default` row stands for Opus and its aliases are `featured`, a Cursor id
- * is a family (in Cursor's own order, Auto first), Codex has `ultra` and more models than a picker shows at once.
+ * The models the three agents list, in the spelling of each: Claude's `default` row stands for Opus and its aliases are `featured`, a Grok Build id
+ * is a family (in its own order, Auto first), Codex has `ultra` and more models than a picker shows at once.
  */
 function fixtureAgentModels(now: number): Record<string, AgentModels> {
     return {
@@ -393,15 +395,15 @@ function fixtureAgentModels(now: number): Record<string, AgentModels> {
                 },
             ],
         },
-        cursor: {
+        grok: {
             state: 'ok',
             fetchedAt: now,
-            // Cursor's own order, and its models as families: Auto first, each family with the levels of its own option.
+            // The agent's own order, and its models as families: Auto first, each family with the levels of its own option, the models a person added among them.
             models: [
                 {
                     id: 'default',
                     name: 'Auto',
-                    description: 'Cursor picks the model for each request',
+                    description: 'Grok Build picks the model for each request',
                     isDefault: true,
                 },
                 {
@@ -416,7 +418,7 @@ function fixtureAgentModels(now: number): Record<string, AgentModels> {
                     efforts: ['low', 'medium', 'high', 'xhigh'],
                     defaultEffort: 'medium',
                 },
-                { id: 'composer-2.5', name: 'Composer 2.5' },
+                { id: 'grok-code-fast-1', name: 'Grok Code Fast 1' },
                 { id: 'claude-opus-5-5', name: 'Claude Opus 5.5', efforts: CLAUDE_EFFORTS, defaultEffort: 'medium' },
                 { id: 'claude-opus-5', name: 'Claude Opus 5', efforts: CLAUDE_EFFORTS, defaultEffort: 'medium' },
                 {
@@ -684,20 +686,19 @@ function fixtureAgents(now: number): AgentInfo[] {
             }),
         },
         {
-            id: 'cursor',
-            gitTextPriority: 2,
+            id: 'grok',
+            gitTextPriority: 5,
             chatTitles: { selected: false },
-            imageGeneration: { edits: true, choice: DEFAULT_IMAGE_GENERATION },
-            name: 'Cursor',
+            name: 'Grok Build',
             custom: false,
             enabled: true,
             status: 'ready',
-            path: '/Users/dev/.local/bin/cursor-agent',
-            version: '2026.11.13-eacade1',
-            launch: 'cursor-agent --trust acp',
-            login: 'cursor-agent login',
+            path: '/Users/dev/.local/bin/grok',
+            version: '2.0.31',
+            launch: 'grok agent stdio',
+            login: 'grok login --device-auth',
             canSignIn: true,
-            signIn: { status: 'signed-in', account: { ...account, plan: 'Pro+' }, checkedAt: now },
+            signIn: { status: 'signed-in', account: { ...account, plan: 'SuperGrok' }, checkedAt: now },
             usage: {
                 state: 'ok',
                 fetchedAt: now,
@@ -979,6 +980,7 @@ export function fixtureProjectWorktrees(
                     chat.workspace?.folderId === folder.id &&
                     chat.workspace.path === worktree.path
             );
+            const listedChats = chats.filter(chat => !chat.sideChat);
             const workspace = chats[0]?.workspace;
             const locked = worktree.locked;
             const base =
@@ -1008,12 +1010,16 @@ export function fixtureProjectWorktrees(
                 ...(workspace && { workspaceId: workspace.id }),
                 managed: workspace?.managed ?? worktree.path.startsWith(`${FIXTURE_WORKSPACES_ROOT}/`),
                 ...(worktree.active && { active: true }),
-                chats: chats.map(chat => ({ id: chat.id, title: chat.title, archived: chat.archivedAt !== undefined })),
+                chats: listedChats.map(chat => ({
+                    id: chat.id,
+                    title: chat.title,
+                    archived: chat.archivedAt !== undefined,
+                })),
                 ...(locked !== undefined
                     ? { blocked: 'locked' as const }
                     : elsewhere
                       ? { blocked: 'other-space' as const }
-                      : chats.some(chat => chat.archivedAt === undefined) && { blocked: 'chats' as const }),
+                      : listedChats.some(chat => chat.archivedAt === undefined) && { blocked: 'chats' as const }),
             };
         });
 
@@ -2025,6 +2031,90 @@ export function withFixtureWorkspace(data: FixtureData, now = Date.now()): Fixtu
     return data;
 }
 
+export const FIXTURE_SETUP_SCRIPTS = ['running', 'failed', 'blocked', 'done', 'skipped'] as const;
+export type FixtureSetupScript = (typeof FIXTURE_SETUP_SCRIPTS)[number];
+
+/** The steps of a setup as a device tells them: `failed` at a command, `blocked` at the checkout, which nothing can go on without. */
+export function fixtureSetup(script: FixtureSetupScript, startedAt: number): WorkspaceSetupProgress {
+    const at = (from: number, to?: number) => ({
+        startedAt: startedAt + from,
+        ...(to !== undefined && { endedAt: startedAt + to }),
+    });
+    const fetch: WorkspaceSetupStep = { id: 'fetch', kind: 'fetch', state: 'done', ...at(0, 2100) };
+    const worktree: WorkspaceSetupStep = { id: 'worktree', kind: 'worktree', state: 'done', ...at(2100, 2900) };
+    const files: WorkspaceSetupStep = { id: 'files', kind: 'files', state: 'done', ...at(2900, 2950) };
+    const install: WorkspaceSetupStep = { id: 'init-0', kind: 'command', command: 'bun install', state: 'pending' };
+    const build: WorkspaceSetupStep = { id: 'init-1', kind: 'command', command: 'bun run build', state: 'pending' };
+    const missing = {
+        error: 'The worktree init command failed: bun is not installed or not on the PATH',
+        missingProgram: 'bun',
+        ...at(2950, 3100),
+    };
+
+    switch (script) {
+        case 'running':
+            return { steps: [fetch, worktree, files, { ...install, state: 'running', ...at(2950) }, build] };
+        case 'failed':
+            return {
+                steps: [fetch, worktree, files, { ...install, state: 'error', ...missing }, build],
+                canContinue: true,
+            };
+        case 'skipped':
+            return {
+                steps: [
+                    fetch,
+                    worktree,
+                    files,
+                    { ...install, state: 'skipped', ...missing },
+                    { ...build, state: 'skipped' },
+                ],
+            };
+        case 'blocked':
+            return {
+                steps: [
+                    fetch,
+                    { ...worktree, state: 'error', error: "Couldn't make the worktree: No space left on device" },
+                    { id: 'files', kind: 'files', state: 'pending' },
+                    install,
+                    build,
+                ],
+            };
+        case 'done':
+            return {
+                steps: [
+                    fetch,
+                    worktree,
+                    files,
+                    { ...install, state: 'done', ...at(2950, 21_400) },
+                    { ...build, state: 'done', ...at(21_400, 74_000) },
+                ],
+            };
+    }
+}
+
+/** Puts the chat of `withFixtureWorkspace` where its setup is as `script` says, and gives the data back. */
+export function withFixtureSetup(data: FixtureData, script: FixtureSetupScript, now = Date.now()): FixtureData {
+    const run = data.runs.find(candidate => candidate.id === FIXTURE_WORKSPACE_RUN_ID) as Run;
+    const chat = data.chats.find(candidate => candidate.id === FIXTURE_WORKSPACE_CHAT_ID) as Chat;
+    const items = data.items[FIXTURE_WORKSPACE_RUN_ID];
+    const setup = fixtureSetup(script, script === 'running' ? now - 12_000 : items[1].at);
+    const error = setup.steps.find(step => step.state === 'error')?.error;
+    const step = items[1].body as Extract<StreamItemBody, { kind: 'tool' }>;
+
+    Object.assign(step, { setup, state: error ? 'error' : script === 'running' ? 'running' : 'done', error });
+    if (error) step.output += '\nRunning .clowdy/config.json worktree init\nsh: 1: bun: not found';
+    if (script === 'done' || script === 'skipped') return data;
+
+    items.splice(2);
+    if (error) items.push({ ...items[1], id: `${items[1].id}-error`, seq: 3, body: { kind: 'error', text: error } });
+    delete run.result;
+    if (script === 'running') delete run.finishedAt;
+    Object.assign(run, { status: error ? 'failed' : 'running', ...(error && { error }) });
+    if (chat.workspace) chat.workspace.ready = false;
+
+    return data;
+}
+
 export const FIXTURE_LAST_RUN_CHAT_ID = 'c-11';
 export const FIXTURE_LAST_RUN_RUN_ID = 'r-orch-11';
 export const FIXTURE_QUIET_CHAT_ID = 'c-12';
@@ -2392,8 +2482,8 @@ export function withFixtureImages(data: FixtureData, now = Date.now()): FixtureD
                 input: {
                     prompt: 'Four monochrome icon concepts for a cloud workspace switcher on a warm stone background',
                     count: 4,
-                    provider: 'cursor',
-                    providerName: 'Cursor',
+                    provider: 'antigravity',
+                    providerName: 'Antigravity',
                 },
                 images: [image('2a'), image('2b'), image('2c'), image('2d')],
             },
@@ -2408,8 +2498,8 @@ export function withFixtureImages(data: FixtureData, now = Date.now()): FixtureD
                 input: {
                     prompt: 'Minimal line diagram showing multi-agent task handoffs across two worktrees',
                     count: 1,
-                    provider: 'cursor',
-                    providerName: 'Cursor',
+                    provider: 'antigravity',
+                    providerName: 'Antigravity',
                     fallbackFrom: 'Codex',
                 },
                 images: [image('3')],
@@ -2436,7 +2526,7 @@ export function withFixtureImages(data: FixtureData, now = Date.now()): FixtureD
             {
                 kind: 'assistant',
                 done: true,
-                text: 'Generated the workshop hero (saved to `assets/workshop.png`), four switcher icon variants, and the worktree diagram through the Cursor fallback.',
+                text: 'Generated the workshop hero (saved to `assets/workshop.png`), four switcher icon variants, and the worktree diagram through the Antigravity fallback.',
             },
         ],
         [

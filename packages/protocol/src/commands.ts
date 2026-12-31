@@ -1108,6 +1108,18 @@ export const commandSchema = z.discriminatedUnion('type', [
             .optional(),
         handoffDoc: z.unknown().optional(),
     }),
+    /**
+     * Runs the turn again whose worktree could not be prepared (a `workspace` tool item that ended as an error), with the message it already has: nothing is
+     * added to the stream for it, and the failed step and its error make way for the new attempt. `skipFailed` starts the agent in the worktree as it is
+     * instead and tells it what did not run. Refused (`conflict`) while the orchestrator works, `invalid` when the chat's last turn did not fail in that
+     * step, and for `skipFailed` without `WorkspaceSetupProgress.canContinue` or without the checkout. Answers `{ chatId, runId }` like `chat.send`.
+     */
+    z.object({
+        ...base,
+        type: z.literal('chat.retrySetup'),
+        chatId: z.string(),
+        skipFailed: z.literal(true).optional(),
+    }),
 
     /* Tasks */
     z.object({

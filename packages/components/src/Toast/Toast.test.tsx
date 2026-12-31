@@ -92,7 +92,7 @@ it('uses one leading tile for messages, status, results, and progress', async ()
     element.remove();
 });
 
-it('shows a contextual icon and an action immediately after the toast title', async () => {
+it('shows a contextual icon and the action beside the close button', async () => {
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
@@ -105,15 +105,15 @@ it('shows a contextual icon and an action immediately after the toast title', as
             key = toast.show({
                 title: 'Archived chat',
                 icon: Icon,
-                action: { label: 'Undo', placement: 'title', onPress },
+                action: { label: 'Undo', onPress },
             });
         });
         const item = document.body.querySelector('[data-toast]')!;
         expect(item.querySelector('[data-toast-icon] [data-archive-icon]')).not.toBeNull();
-        const title = item.querySelector('[slot="title"]')!;
-        const undo = title.nextElementSibling as HTMLButtonElement;
-        expect(undo.tagName).toBe('BUTTON');
+        const [undo, close] = item.querySelectorAll('button');
+        expect(item.querySelector('[slot="title"]')?.textContent).toBe('Archived chat');
         expect(undo.textContent).toBe('Undo');
+        expect(undo.parentElement?.nextElementSibling).toBe(close);
         await act(async () => undo.click());
         expect(onPress).toHaveBeenCalledOnce();
         expect(document.body.querySelector('[data-toast]')).toBeNull();
@@ -453,5 +453,46 @@ it('leaves on a swipe up from the top of the screen, and stays after a short one
     await swipeUp(60, 10);
     expect(shown()).toBeUndefined();
     await act(async () => root.unmount());
+    element.remove();
+});
+
+it('styles cancel as a filled pill and marks live progress toasts for stable width', async () => {
+    const element = document.createElement('div');
+    document.body.append(element);
+    const root = createRoot(element);
+    const onCancel = vi.fn();
+    await act(async () => root.render(<ToastRegion />));
+
+    let live!: ReturnType<typeof toast.progress>;
+    let steady!: ReturnType<typeof toast.progress>;
+    let label = 'Starting the clone';
+    await act(async () => {
+        live = toast.progress({
+            title: 'Cloning repository',
+            phase: () => label,
+            cancel: { label: 'Cancel', onPress: onCancel },
+        });
+        steady = toast.progress({ title: 'Updating server' });
+    });
+
+    const toasts = [...document.querySelectorAll<HTMLElement>('[data-toast]')];
+    const liveToast = toasts.find(node => node.textContent?.includes('Starting the clone'))!;
+    const steadyToast = toasts.find(node => node.textContent?.includes('Updating server'))!;
+    const cancel = liveToast.querySelector<HTMLButtonElement>('button')!;
+    expect(liveToast.hasAttribute('data-toast-live')).toBe(true);
+    expect(steadyToast.hasAttribute('data-toast-live')).toBe(false);
+    expect(cancel.textContent).toBe('Cancel');
+    expect(cancel.dataset.variant).toBe('filled');
+    expect(liveToast.querySelector('[slot="description"]')).toBeNull();
+
+    label = 'Receiving objects 42%';
+    await act(async () => live.update(null));
+    expect(liveToast.querySelector('[slot="title"]')?.textContent).toBe('Receiving objects 42%');
+
+    await act(async () => {
+        live.close();
+        steady.close();
+        root.unmount();
+    });
     element.remove();
 });

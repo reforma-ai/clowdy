@@ -89,6 +89,11 @@ export async function setUserDisabledState(
         const spaces = (await access.spacesOf(tx, userId)).map(space => space.id);
         await tx.execute('UPDATE users SET "disabledAt"=$1 WHERE id=$2', [Date.now(), userId]);
         await revokeSpaceAccess(tx, userId, spaces);
+        // The credentials stay for when the account is enabled, but its phones hear nothing until they start again.
+        await tx.execute(
+            'DELETE FROM push_registrations WHERE "credentialId" IN (SELECT id FROM credential_lifecycle WHERE "userId"=$1)',
+            [userId]
+        );
     } else {
         await tx.execute('UPDATE users SET "disabledAt"=NULL WHERE id=$1', [userId]);
         await tx.execute(

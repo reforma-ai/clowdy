@@ -407,7 +407,7 @@ it('shows the path of a found folder, says what the others need and offers to cl
     expect({
         docs: row('f_docs').textContent,
         docsClone: cloneIn('f_docs'),
-        app: row('f_app').textContent?.includes(m.desktop_space_folders_not_cloned()),
+        app: row('f_app').textContent?.includes(`~/Clowdy/Projects/App ${m.desktop_space_folders_not_cloned_tag()}`),
         notes: row('f_plain').textContent?.includes(m.desktop_space_folders_needs_files()),
         notesClone: cloneIn('f_plain'),
     }).toEqual({ docs: 'docs/existing/docs', docsClone: null, app: true, notes: true, notesClone: null });
@@ -636,7 +636,7 @@ it('says that it looks for a folder with nothing in it, until the device has ans
     );
     await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_looking()));
     await act(async () => answer());
-    await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_not_cloned()));
+    await vi.waitFor(() => expect(container.textContent).toContain(m.desktop_space_folders_not_cloned_tag()));
     expect(container.textContent).not.toContain(m.desktop_space_folders_looking());
 
     // Opened again, it says what it knows at once, while the device answers anew.
@@ -649,7 +649,7 @@ it('says that it looks for a folder with nothing in it, until the device has ans
             </RootStoreProvider>
         )
     );
-    expect(container.textContent).toContain(m.desktop_space_folders_not_cloned());
+    expect(container.textContent).toContain(m.desktop_space_folders_not_cloned_tag());
     expect(cloneIn('f_docs')?.disabled).toBe(false);
 });
 it('asks which copy to use when the device has several', async () => {

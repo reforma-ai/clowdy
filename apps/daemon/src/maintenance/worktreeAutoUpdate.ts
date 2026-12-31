@@ -1,5 +1,5 @@
 import { getWorkspaceOwner } from '../actor';
-import { readGitAutoUpdateInterval, readGitSmartMode } from '../db/appSettings';
+import { readGitAutoSync, readGitAutoUpdateInterval, readGitSmartMode } from '../db/appSettings';
 import { getChat } from '../db/chats';
 import { listProjects } from '../db/projects';
 import { chatsOfWorkspace, listWorkspacesOfProject } from '../db/workspaces';
@@ -73,14 +73,16 @@ export interface WorktreeAutoUpdateOptions {
     environment?: WriteEnvironment;
 }
 
-interface UpdateTarget {
+interface Checkout {
     place: Place;
-    repoKey: string;
-    headBranch: string;
-    headCommit: string;
-    targetCommit: string;
-    targetRef?: string;
-    targetLabel: string;
+    branch: string;
+    commit: string;
+}
+
+interface MergeTarget {
+    commit: string;
+    ref?: string;
+    name: string;
 }
 
 function stripOrigin(branch: string): string {
@@ -100,7 +102,7 @@ async function revCounts(
 
 /**
  * Periodically fetches `origin` once per repository and applies conflict-free local updates to clean, idle main checkouts
- * and active/standalone worktrees while Smart mode and background auto-updates are enabled. Never pushes in the background.
+ * and active/standalone worktrees. Pulls the tracked branch before merging the base and pushes existing branches when Sync is enabled.
  */
 export class WorktreeAutoUpdate {
     readonly #environment: WriteEnvironment;
@@ -246,42 +248,22 @@ export class WorktreeAutoUpdate {
 
     async #fetchOrigin(cwd: string, repoKey: string): Promise<boolean> {
         try {
-            const originUrl = await gitAnswer(cwd, ['remote', 'get-url', ORIGIN]);
-            if (!originUrl) return false;
+            if (!(await gitAnswer(cwd, ['remote', 'get-url', ORIGIN]))) return false;
 
             return await exclusive(this.services.store, repoKey, this.#stopper.signal, async () => {
                 if (this.#stopper.signal.aborted) return false;
 
-                const baseEnv = await this.#environment.of(cwd);
-                const hasCustomSsh = (await gitLine(cwd, ['config', '--get', 'core.sshCommand'])) !== undefined;
-                const env = hasCustomSsh
-                    ? { ...baseEnv, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', LANGUAGE: 'C' }
-                    : await prepareSshEnv(baseEnv);
+                const fetch = () =>
+                    this.#runOrigin(cwd, 'read', remote => [
+                        'fetch',
+                        '--no-recurse-submodules',
+                        '--no-tags',
+                        '--no-prune',
+                        '--no-prune-tags',
+                        remote,
+                    ]);
 
-                const doFetch = () =>
-                    this.services.gitRemote.network.run(
-                        { cwd, remote: ORIGIN },
-                        'read',
-                        env,
-                        (config, scoped, remote) =>
-                            runGitWrite(
-                                cwd,
-                                [
-                                    ...config,
-                                    'fetch',
-                                    '--no-recurse-submodules',
-                                    '--no-tags',
-                                    '--no-prune',
-                                    '--no-prune-tags',
-                                    remote,
-                                ],
-                                scoped,
-                                this.#stopper.signal,
-                                FETCH_TIMEOUT_MS
-                            )
-                    );
-
-                let run = await doFetch();
+                let run = await fetch();
                 if (
                     run.code !== 0 &&
                     !run.timedOut &&
@@ -289,7 +271,7 @@ export class WorktreeAutoUpdate {
                     !this.#stopper.signal.aborted &&
                     REF_RACE.test(`${run.stderr}\n${run.stdout}`)
                 ) {
-                    run = await doFetch();
+                    run = await fetch();
                 }
 
                 if (run.code !== 0 || run.timedOut || run.error !== undefined) return false;
@@ -299,6 +281,30 @@ export class WorktreeAutoUpdate {
         } catch {
             return false;
         }
+    }
+
+    async #runOrigin(
+        cwd: string,
+        kind: 'read' | 'write',
+        args: (remote: string) => string[],
+        mayRun: () => boolean | Promise<boolean> = () => true
+    ) {
+        const env = await this.#gitEnv(cwd);
+        const hasCustomSsh = (await gitLine(cwd, ['config', '--get', 'core.sshCommand'])) !== undefined;
+        return this.services.gitRemote.network.run(
+            { cwd, remote: ORIGIN },
+            kind,
+            hasCustomSsh ? env : await prepareSshEnv(env),
+            async (config, scoped, remote) => {
+                if (this.#stopper.signal.aborted || !(await mayRun())) throw new Error('Background update paused');
+                return runGitWrite(cwd, [...config, ...args(remote)], scoped, this.#stopper.signal, FETCH_TIMEOUT_MS);
+            }
+        );
+    }
+
+    async #gitEnv(cwd: string) {
+        const env = await this.#environment.of(cwd);
+        return { ...env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', LANGUAGE: 'C' };
     }
 
     async #processMainCheckout(
@@ -319,8 +325,7 @@ export class WorktreeAutoUpdate {
             return wasUpdated;
         }
 
-        const target = await this.#resolveMainTarget(place, repoKey);
-        const updated = target ? await this.#updateCheckout(target) : false;
+        const updated = await this.#syncCheckout(place, repoKey);
         visitedPaths.set(checkoutKey, updated);
 
         if (updated) {
@@ -328,59 +333,6 @@ export class WorktreeAutoUpdate {
             await this.#notifyUpdated(project.id, place);
         }
         return updated;
-    }
-
-    async #resolveMainTarget(place: Place, repoKey: string): Promise<UpdateTarget | undefined> {
-        try {
-            const cwd = place.path;
-            const headRef = await gitAnswer(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
-            if (!headRef?.startsWith(HEADS)) return undefined;
-            const headBranch = headRef.slice(HEADS.length);
-            const headCommit = await commitAt(cwd, 'HEAD');
-            if (!headCommit) return undefined;
-
-            const rawDefault = (await baseOf(place.folder)) ?? (await defaultBranchOf(cwd));
-            const defaultBranchName = rawDefault ? stripOrigin(rawDefault) : undefined;
-
-            if (defaultBranchName && headBranch === defaultBranchName) {
-                const remoteName = await gitAnswer(cwd, ['config', '--get', `branch.${headBranch}.remote`]);
-                const mergeRef = await gitAnswer(cwd, ['config', '--get', `branch.${headBranch}.merge`]);
-                // Match `ownName` in remote.ts: only use configured upstream when it tracks the same branch name on origin.
-                const upstreamBranch =
-                    remoteName === ORIGIN && mergeRef === `${HEADS}${headBranch}`
-                        ? mergeRef.slice(HEADS.length)
-                        : headBranch;
-                const targetRef = `${REMOTE_HEADS}${upstreamBranch}`;
-                const targetCommit = await commitAt(cwd, targetRef);
-                if (!targetCommit) return undefined;
-                return {
-                    place,
-                    repoKey,
-                    headBranch,
-                    headCommit,
-                    targetCommit,
-                    targetRef,
-                    targetLabel: `${ORIGIN}/${upstreamBranch}`,
-                };
-            }
-
-            const base = await mergeBaseOf(place, { syncBase: true });
-            if (base.state !== 'ready') return undefined;
-            const baseName = stripOrigin(base.name);
-            if (headBranch === baseName || headBranch === base.name) return undefined;
-
-            return {
-                place,
-                repoKey,
-                headBranch,
-                headCommit,
-                targetCommit: base.commit,
-                targetRef: base.ref,
-                targetLabel: base.name,
-            };
-        } catch {
-            return undefined;
-        }
     }
 
     async #advanceUncheckedDefaultBranch(folder: ProjectFolder): Promise<boolean> {
@@ -447,8 +399,7 @@ export class WorktreeAutoUpdate {
             return;
         }
 
-        const target = await this.#resolveWorktreeTarget(place, repoKey);
-        const updated = target ? await this.#updateCheckout(target) : false;
+        const updated = await this.#syncCheckout(place, repoKey);
         visitedPaths.set(checkoutKey, updated);
 
         if (updated) {
@@ -457,161 +408,224 @@ export class WorktreeAutoUpdate {
         }
     }
 
-    async #resolveWorktreeTarget(place: Place, repoKey: string): Promise<UpdateTarget | undefined> {
-        try {
-            const cwd = place.path;
-            const headRef = await gitAnswer(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
-            if (!headRef?.startsWith(HEADS)) return undefined;
-            const headBranch = headRef.slice(HEADS.length);
-            const headCommit = await commitAt(cwd, 'HEAD');
-            if (!headCommit) return undefined;
-
-            const base = await mergeBaseOf(place, { syncBase: true });
-            if (base.state !== 'ready') return undefined;
-            const baseName = stripOrigin(base.name);
-            if (headBranch === baseName || headBranch === base.name) return undefined;
-
-            return {
-                place,
-                repoKey,
-                headBranch,
-                headCommit,
-                targetCommit: base.commit,
-                targetRef: base.ref,
-                targetLabel: base.name,
-            };
-        } catch {
-            return undefined;
-        }
-    }
-
-    async #updateCheckout(target: UpdateTarget): Promise<boolean> {
-        const { place, repoKey, headBranch, headCommit, targetCommit, targetRef, targetLabel } = target;
+    async #syncCheckout(place: Place, repoKey: string): Promise<boolean> {
         const { store } = this.services;
-
-        if (headCommit === targetCommit) return false;
-        const preCounts = await revCounts(place.path, targetCommit, headCommit);
-        if (!preCounts || preCounts.behind === 0) return false;
+        const cwd = place.path;
+        let updated = false;
 
         try {
-            return await exclusive(store, writeLine(place), this.#stopper.signal, () =>
+            const head = await gitAnswer(cwd, ['symbolic-ref', '--quiet', 'HEAD']);
+            const start = await commitAt(cwd, 'HEAD');
+            if (!head?.startsWith(HEADS) || !start) return false;
+
+            await exclusive(store, writeLine(place), this.#stopper.signal, () =>
                 exclusive(store, repoKey, this.#stopper.signal, async () => {
-                    if (this.#stopper.signal.aborted) return false;
-                    if (!(await workingTreeRoot(place.path))) return false;
-                    if ((await switchRepositoryKey(place.path)) !== repoKey) return false;
+                    const checkout = { place, branch: head.slice(HEADS.length), commit: start };
+                    if (!(await workingTreeRoot(cwd)) || (await switchRepositoryKey(cwd)) !== repoKey) return;
+                    if (!(await this.#canWrite(checkout)) || !this.#idle(place)) return;
 
-                    if ((await gitAnswer(place.path, ['symbolic-ref', '--quiet', 'HEAD'])) !== `${HEADS}${headBranch}`)
-                        return false;
-                    if ((await commitAt(place.path, 'HEAD')) !== headCommit) return false;
-                    if (targetRef !== undefined && (await commitAt(place.path, targetRef)) !== targetCommit)
-                        return false;
-                    if (targetRef === undefined && (await commitAt(place.path, targetCommit)) !== targetCommit)
-                        return false;
-
-                    const counts = await revCounts(place.path, targetCommit, headCommit);
-                    if (!counts || counts.behind === 0) return false;
-
-                    if (counts.ahead > 0) {
-                        const shared = await gitRead(place.path, ['merge-base', headCommit, targetCommit]);
-                        if (!shared.ok) return false;
+                    const defaultBranch = await defaultBranchOf(cwd);
+                    const onDefault = defaultBranch !== undefined && stripOrigin(defaultBranch) === checkout.branch;
+                    const upstream = await this.#upstreamOf(checkout, onDefault);
+                    if (upstream && upstream.commit !== start) {
+                        const pulled = await this.#merge(checkout, upstream);
+                        if (!pulled || pulled === 'conflict') return;
+                        checkout.commit = pulled;
+                        updated = pulled !== start;
                     }
 
-                    if ((await operationUnderWay(place.path)) !== undefined) return false;
-                    if ((await countChanges(place.path)) !== 0) return false;
+                    if (onDefault) return;
 
-                    const baseEnv = await this.#environment.of(place.path);
-                    const env = { ...baseEnv, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: 'never', LANGUAGE: 'C' };
-
-                    if (counts.ahead > 0) {
-                        const check = await runProgram(
-                            'git',
-                            ['merge-tree', '--write-tree', headCommit, targetCommit],
-                            {
-                                cwd: place.path,
-                                env,
-                                timeoutMs: CHECK_TIMEOUT_MS,
-                                maxChars: MAX_PRINTED_CHARS,
-                                signal: this.#stopper.signal,
-                                stopSignal: 'SIGTERM',
-                                leftoverGraceMs: LEFTOVER_GRACE_MS,
-                            }
-                        );
-                        if (check.code !== 0 || check.timedOut || check.error !== undefined) return false;
-                    }
-
-                    // Check active orchestrator runs LAST with nothing awaited between this check and spawning git.
-                    if (this.#stopper.signal.aborted) return false;
-                    try {
-                        assertWorkspaceAvailable(store, place.path);
-                    } catch {
-                        return false;
-                    }
-                    if (workspacePreparationInProgress(store, place.path) || anyChatsWorkingIn(store, place.path) > 0)
-                        return false;
-
-                    const mergeArgs =
-                        counts.ahead === 0
-                            ? [
-                                  '-c',
-                                  'submodule.recurse=false',
-                                  'merge',
-                                  '--ff-only',
-                                  '--no-autostash',
-                                  '--no-squash',
-                                  '--no-overwrite-ignore',
-                                  '--',
-                                  targetCommit,
-                              ]
-                            : [
-                                  '-c',
-                                  'submodule.recurse=false',
-                                  'merge',
-                                  '--ff',
-                                  '--no-edit',
-                                  '--no-autostash',
-                                  '--no-overwrite-ignore',
-                                  '--no-squash',
-                                  '--commit',
-                                  '-m',
-                                  `Merge branch '${targetLabel}' into ${headBranch}`,
-                                  '--',
-                                  targetCommit,
-                              ];
-
-                    // Never pass `#stopper.signal` to git merge so daemon shutdown cannot leave a half-merged tree.
-                    const merged = await runProgram('git', mergeArgs, {
-                        cwd: place.path,
-                        env,
-                        timeoutMs: MERGE_TIMEOUT_MS,
-                        maxChars: MAX_PRINTED_CHARS,
-                        stopSignal: 'SIGTERM',
-                        leftoverGraceMs: LEFTOVER_GRACE_MS,
-                    });
-
-                    const mergeHead = await gitRead(place.path, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
-                    const mergeInProgress = mergeHead.ok && mergeHead.stdout.trim() !== '';
-
-                    if (merged.code !== 0 || mergeInProgress) {
-                        if (mergeInProgress) {
-                            await runProgram('git', ['-c', 'submodule.recurse=false', 'merge', '--abort'], {
-                                cwd: place.path,
-                                env,
-                                timeoutMs: ABORT_TIMEOUT_MS,
-                                maxChars: MAX_PRINTED_CHARS,
-                                stopSignal: 'SIGTERM',
-                                leftoverGraceMs: LEFTOVER_GRACE_MS,
-                            });
+                    const base = await mergeBaseOf(place, { syncBase: true });
+                    if (base.state === 'ready' && stripOrigin(base.name) !== checkout.branch) {
+                        const merged = await this.#merge(checkout, base);
+                        if (!merged) return;
+                        if (merged !== 'conflict') {
+                            checkout.commit = merged;
+                            updated ||= merged !== start;
                         }
-                        return false;
                     }
 
-                    const newCommit = await commitAt(place.path, 'HEAD');
-                    return newCommit !== undefined && newCommit !== headCommit;
+                    if (upstream && (await this.#push(checkout, upstream))) updated = true;
                 })
             );
         } catch {
+            // This checkout may have moved, or origin may be temporarily unavailable. Try again next sweep.
+        }
+        return updated;
+    }
+
+    async #upstreamOf({ place, branch }: Checkout, onDefault: boolean): Promise<MergeTarget | undefined> {
+        const { path, folder, workspace } = place;
+        const projectBase = workspace ? undefined : ((await baseOf(folder)) ?? (await defaultBranchOf(path)));
+        if (!onDefault && (!projectBase || stripOrigin(projectBase) !== branch)) {
+            if (!(await this.#tracksOwnOrigin(path, branch))) return undefined;
+        }
+
+        const ref = `${REMOTE_HEADS}${branch}`;
+        const commit = await commitAt(path, ref);
+        return commit ? { commit, ref, name: `${ORIGIN}/${branch}` } : undefined;
+    }
+
+    async #tracksOwnOrigin(cwd: string, branch: string): Promise<boolean> {
+        const tracking = await gitAnswer(cwd, [
+            'for-each-ref',
+            '--format=%(upstream:remotename) %(upstream:remoteref) %(upstream)',
+            `${HEADS}${branch}`,
+        ]);
+        return tracking === `origin ${HEADS}${branch} ${REMOTE_HEADS}${branch}`;
+    }
+
+    async #push(checkout: Checkout, upstream: MergeTarget): Promise<boolean> {
+        const { place, branch, commit } = checkout;
+        if (commit === upstream.commit || !readGitAutoSync(this.services.store.db)) return false;
+
+        const cwd = place.path;
+        const [fetchUrl, pushUrls, ancestor] = await Promise.all([
+            gitAnswer(cwd, ['remote', 'get-url', ORIGIN]),
+            gitAnswer(cwd, ['remote', 'get-url', '--push', '--all', ORIGIN]),
+            gitRead(cwd, ['--no-replace-objects', 'merge-base', '--is-ancestor', upstream.commit, commit]),
+        ]);
+        if (!fetchUrl || fetchUrl !== pushUrls || !ancestor.ok) return false;
+
+        const head = await this.#runOrigin(cwd, 'read', remote => ['ls-remote', '--symref', remote, 'HEAD']);
+        const remoteDefault = /^ref: (refs\/heads\/[^\t\n]+)\tHEAD$/m.exec(head.stdout)?.[1];
+        if (head.code !== 0 || head.timedOut || head.error !== undefined || !remoteDefault) return false;
+        if (remoteDefault === `${HEADS}${branch}`) return false;
+
+        // The ancestry check and pinned tips make this strictly fast-forward. The lease
+        // rejects a remote ref moved or deleted after the fetch instead of recreating it.
+        const pushed = await this.#runOrigin(
+            place.path,
+            'write',
+            remote => [
+                '--no-replace-objects',
+                'push',
+                '--no-force',
+                `--force-with-lease=${HEADS}${branch}:${upstream.commit}`,
+                '--no-follow-tags',
+                '--no-recurse-submodules',
+                remote,
+                `${commit}:${HEADS}${branch}`,
+            ],
+            async () =>
+                (await this.#tracksOwnOrigin(cwd, branch)) &&
+                (await this.#canWrite(checkout)) &&
+                this.#idle(place) &&
+                readGitAutoSync(this.services.store.db)
+        );
+        return pushed.code === 0 && !pushed.timedOut && pushed.error === undefined;
+    }
+
+    async #canWrite({ place, branch, commit }: Checkout, target?: MergeTarget): Promise<boolean> {
+        const cwd = place.path;
+        return (
+            this.#configuredIntervalMs() !== undefined &&
+            (await operationUnderWay(cwd)) === undefined &&
+            (await countChanges(cwd)) === 0 &&
+            (!target?.ref || (await commitAt(cwd, target.ref)) === target.commit) &&
+            (await gitAnswer(cwd, ['symbolic-ref', '--quiet', 'HEAD'])) === `${HEADS}${branch}` &&
+            (await commitAt(cwd, 'HEAD')) === commit
+        );
+    }
+
+    #idle(place: Place): boolean {
+        if (this.#stopper.signal.aborted) return false;
+        const { store } = this.services;
+        try {
+            assertWorkspaceAvailable(store, place.path);
+        } catch {
             return false;
         }
+        return !workspacePreparationInProgress(store, place.path) && anyChatsWorkingIn(store, place.path) === 0;
+    }
+
+    /** Returns the current tip for a no-op, or undefined when integration was unsafe or failed. */
+    async #merge(checkout: Checkout, target: MergeTarget): Promise<string | undefined> {
+        const { place, branch, commit } = checkout;
+        const cwd = place.path;
+        if (commit === target.commit) return commit;
+
+        const counts = await revCounts(cwd, target.commit, commit);
+        if (!counts) return undefined;
+        if (counts.behind === 0) return commit;
+        if (target.ref?.startsWith(REMOTE_HEADS)) {
+            // Fetch keeps deleted tracking refs. Verify an incoming remote tip before merging it.
+            const ref = `${HEADS}${target.ref.slice(REMOTE_HEADS.length)}`;
+            const remoteTip = await this.#runOrigin(cwd, 'read', remote => ['ls-remote', '--refs', remote, ref]);
+            if (
+                remoteTip.code !== 0 ||
+                remoteTip.timedOut ||
+                remoteTip.error !== undefined ||
+                remoteTip.stdout.trim() !== `${target.commit}\t${ref}`
+            )
+                return undefined;
+        }
+        const env = await this.#gitEnv(cwd);
+
+        if (counts.ahead > 0) {
+            const shared = await gitRead(cwd, ['merge-base', commit, target.commit]);
+            if (!shared.ok) return undefined;
+
+            const check = await runProgram('git', ['merge-tree', '--write-tree', commit, target.commit], {
+                cwd,
+                env,
+                timeoutMs: CHECK_TIMEOUT_MS,
+                maxChars: MAX_PRINTED_CHARS,
+                signal: this.#stopper.signal,
+                stopSignal: 'SIGTERM',
+                leftoverGraceMs: LEFTOVER_GRACE_MS,
+            });
+            if (check.timedOut || check.error !== undefined) return undefined;
+            if (check.code === 1) return 'conflict';
+            if (check.code !== 0) return undefined;
+        }
+
+        const mergeArgs = [
+            '-c',
+            'submodule.recurse=false',
+            'merge',
+            '--no-autostash',
+            '--no-squash',
+            '--no-overwrite-ignore',
+            ...(counts.ahead === 0
+                ? ['--ff-only']
+                : ['--ff', '--no-edit', '--commit', '-m', `Merge branch '${target.name}' into ${branch}`]),
+            '--',
+            target.commit,
+        ];
+
+        // Check active runs last. Never interrupt a merge just because the daemon is stopping.
+        if (!(await this.#canWrite(checkout, target)) || !this.#idle(place)) return undefined;
+        const merged = await runProgram('git', mergeArgs, {
+            cwd,
+            env,
+            timeoutMs: MERGE_TIMEOUT_MS,
+            maxChars: MAX_PRINTED_CHARS,
+            stopSignal: 'SIGTERM',
+            leftoverGraceMs: LEFTOVER_GRACE_MS,
+        });
+
+        const mergeHead = await gitRead(cwd, ['rev-parse', '-q', '--verify', 'MERGE_HEAD']);
+        if (mergeHead.ok && mergeHead.stdout.trim() !== '') {
+            await runProgram('git', ['-c', 'submodule.recurse=false', 'merge', '--abort'], {
+                cwd,
+                env,
+                timeoutMs: ABORT_TIMEOUT_MS,
+                maxChars: MAX_PRINTED_CHARS,
+                leftoverGraceMs: LEFTOVER_GRACE_MS,
+            });
+            return undefined;
+        }
+        if (merged.code !== 0 || merged.timedOut || merged.error !== undefined) return undefined;
+
+        const tip = await commitAt(cwd, 'HEAD');
+        if (!tip) return undefined;
+        const [keptHead, keptTarget] = await Promise.all([
+            gitRead(cwd, ['merge-base', '--is-ancestor', commit, tip]),
+            gitRead(cwd, ['merge-base', '--is-ancestor', target.commit, tip]),
+        ]);
+        return keptHead.ok && keptTarget.ok ? tip : undefined;
     }
 
     async #checkoutPathKey(path: string): Promise<string | undefined> {

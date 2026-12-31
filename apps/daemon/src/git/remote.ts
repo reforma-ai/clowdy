@@ -10,6 +10,7 @@ import { LEFTOVER_GRACE_MS, runProgram } from '../process/run';
 import { tryFastForwardLocalBranch } from './advanceBranch';
 import { prepareSshEnv } from './cloneEngine';
 import { isHookProblem, isHookProgress, printedLines, shownLine, writeLine } from './commit';
+import { missingIdentity } from './commitIdentity';
 import { isGitHubComRemote, parseRemote, sameGitRepository } from './githubRemote';
 import { rememberFetch } from './lastFetch';
 import { checkoutOf, defaultBranchOf, workingTreeRoot } from './state';
@@ -173,6 +174,9 @@ export function checkGitWrite(
     const overwrite = mergeOverwriteFailure(run.stderr);
     if (overwrite)
         throw conflict(overwrite.message, { hint, overwrittenFiles: overwrite.files } satisfies GitErrorDetails);
+
+    const nobody = missingIdentity(run.stderr);
+    if (nobody) throw nobody;
 
     const line = remoteFailureLine(run.stderr, run.stdout, `git could not ${failure}`);
 

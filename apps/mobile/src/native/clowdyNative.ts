@@ -49,6 +49,20 @@ export interface ClowdyNativePlugin {
     secretGet(options: { key: string }): Promise<{ value: string | null }>;
     secretSet(options: { key: string; value: string }): Promise<void>;
     secretDelete(options: { key: string }): Promise<void>;
+    isPushConfigured(): Promise<{ configured: boolean }>;
+    /** Android only. Uses the same native presentation as background pushes. */
+    showStatusNotification(options: {
+        id: number;
+        title: string;
+        body: string;
+        kind: 'completion' | 'attention' | 'failure' | 'reply';
+        space?: string;
+        sound: boolean;
+        machineId?: string;
+        extra: { projectId: string; chatId: string; daemonId?: string };
+    }): Promise<void>;
+    removeStatusNotification(options: { chatId: string; machineId?: string }): Promise<void>;
+    takePushSyncNeeded(): Promise<{ needed: boolean }>;
     addListener<K extends keyof NativeEvents>(
         eventName: K,
         listener: (event: NativeEvents[K]) => void

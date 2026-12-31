@@ -301,9 +301,15 @@ describe('organization and Space shared MCP execution', () => {
             actorKey(alice)
         );
         auth.setEntry(id, shared.url!, { status: 'unauthorized' }, actorKey(f.member));
-        const service = new McpService(f.h.store, f.h.config, f.h.daemon.services.agents, {}, 'darwin', {
-            autoProbe: false,
-        });
+        const service = new McpService(
+            f.h.store,
+            f.h.config,
+            f.h.daemon.services.agents,
+            {},
+            {
+                autoProbe: false,
+            }
+        );
         cleanup.push(() => service.stop());
         expect((await service.catalog(f.project, alice)).servers[0]?.auth?.status).toBe('authorized');
         expect((await service.catalog(f.project, f.member)).servers[0]?.auth?.status).toBe('unauthorized');

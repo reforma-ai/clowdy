@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import * as m from '@clowdy/i18n/messages';
+import { observable, runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -9,6 +10,7 @@ import { spaceSwitcher } from '../../features/agents/spaceSwitcherPreference';
 import { editDraftKey } from '../../features/chats/composerDrafts';
 import { filesOf, setFiles } from '../../features/chats/composerFiles';
 import { panelOrder } from '../../features/sidePanel/panelOrder';
+import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { AppShell } from '../AppShell';
 
@@ -21,13 +23,15 @@ let container: HTMLDivElement;
 let reactRoot: Root;
 let store: RootStore;
 let phone = true;
+let wideTouch = false;
 const screenListeners = new Set<() => void>();
 
 beforeEach(async () => {
     phone = true;
+    wideTouch = false;
     vi.stubGlobal('matchMedia', (query: string) => ({
         get matches() {
-            return query.includes('767px') && phone;
+            return (query.includes('767px') && phone) || (wideTouch && /1023px|720px/.test(query));
         },
         media: query,
         addEventListener: (_: string, listener: () => void) => screenListeners.add(listener),
@@ -107,6 +111,41 @@ const swipe = (
     });
 
 describe('MobileShell', () => {
+    it('keeps a chat mounted when the wide touch rail opens Info or Changes', async () => {
+        wideTouch = true;
+        await resize(false);
+
+        const chat = track().querySelector('main');
+        const rail = container.querySelector<HTMLElement>('[data-side-navigation] > nav')!;
+        expect(rail).not.toBeNull();
+
+        await press('Info', rail);
+        expect(track().hasAttribute('data-info-beside-chat')).toBe(true);
+        expect(store.selectedProjectUi?.sidePanelCoversChat).toBe(false);
+        expect(chat?.inert).toBe(false);
+
+        await press('Changes', rail);
+        expect(track().hasAttribute('data-info-beside-chat')).toBe(false);
+        expect(store.selectedProjectUi?.sidePanelCoversChat).toBe(true);
+        expect(chat?.inert).toBe(true);
+
+        await press(m.desktop_conversation_chat(), rail);
+        expect(track().querySelector('main')).toBe(chat);
+        expect(chat?.inert).toBe(false);
+    });
+
+    it('opens Settings from the foot of the wide touch rail', async () => {
+        wideTouch = true;
+        await resize(false);
+
+        const rail = container.querySelector<HTMLElement>('[data-side-navigation] > nav')!;
+        const label = m.desktop_settings_command_open_settings();
+        expect(rail.lastElementChild?.getAttribute('aria-label')).toBe(label);
+
+        await press(label, rail);
+        expect(store.ui.settingsOpen).toBe(true);
+    });
+
     it('opens on the chat, and the list and the tools are a press away', async () => {
         expect(view()).toBe('chat');
 
@@ -132,6 +171,44 @@ describe('MobileShell', () => {
 
         await press(m.desktop_conversation_chat());
         expect(view()).toBe('chat');
+    });
+
+    it('links to About alongside Settings while a mobile app update is available', async () => {
+        const availableVersion = observable.box<string | undefined>(undefined);
+        const unregister = registerMobilePlatformHooks({
+            appUpdates: {
+                get availableVersion() {
+                    return availableVersion.get();
+                },
+                getVersion: async () => '0.1.17',
+                check: async () => null,
+            },
+        });
+        const label = m.desktop_settings_mobile_update_available({ version: '0.1.18' });
+        const footer = () => container.querySelector('[data-sidebar-footer]')!;
+        const buttonLabels = () =>
+            [...footer().querySelectorAll('button')].map(button => button.getAttribute('aria-label'));
+        try {
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={store}>
+                        <AppShell key="native-updates" />
+                    </RootStoreProvider>
+                )
+            );
+            await press(m.desktop_settings_copy_chats());
+            expect(buttonLabels()).not.toContain(label);
+
+            await act(async () => runInAction(() => availableVersion.set('0.1.18')));
+            expect(buttonLabels().slice(-2)).toEqual([label, m.desktop_settings_command_open_settings()]);
+            await press(label, footer());
+            expect([store.ui.settingsOpen, store.ui.settingsPage]).toEqual([true, 'about']);
+
+            await act(async () => runInAction(() => availableVersion.set(undefined)));
+            expect(buttonLabels()).not.toContain(label);
+        } finally {
+            unregister();
+        }
     });
 
     it('slides between the views with two fingers', async () => {
@@ -168,6 +245,19 @@ describe('MobileShell', () => {
             await swipe(280, 100, { count: 1 });
             expect(view()).toBe('list');
             await swipe(340, 140, { count: 1 });
+            expect(view()).toBe('chat');
+        });
+
+        it('uses the usable left edge to interpret swipes with a side inset', async () => {
+            vi.spyOn(track().parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(60, 0, 300, 600));
+
+            await swipe(190, 390, { count: 1 });
+            expect(view()).toBe('list');
+
+            await swipe(340, 140, { count: 1 });
+            expect(view()).toBe('list');
+
+            await swipe(400, 200, { count: 1 });
             expect(view()).toBe('chat');
         });
 
@@ -253,6 +343,142 @@ describe('MobileShell', () => {
                 await swipe(40, 240, { count: 1, target: tools() });
                 expect(view()).toBe('chat');
             } finally {
+                await act(async () => panelOrder.setOrder(order));
+            }
+        });
+
+        it('tracks one-finger tab swipes in the tools panel and slides into the target or back on cancel', async () => {
+            const order = panelOrder.order;
+            try {
+                await act(async () => panelOrder.setOrder(['info', 'changes', 'files', 'docs', 'tasks']));
+                await press(m.desktop_conversation_tools());
+                await press('Info', tools());
+
+                const tabTrack = () => tools().querySelector<HTMLElement>('[data-tool-track]')!;
+                const panes = () =>
+                    [...tools().querySelectorAll<HTMLElement>('[data-tool-pane]')].map(pane => pane.dataset.toolPane);
+                const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+                const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
+
+                expect(panes()).toEqual(['info']);
+
+                let paint: FrameRequestCallback | undefined;
+                await act(() => {
+                    touch(tools(), 'touchstart', 260, 0, 1);
+                    touch(tools(), 'touchmove', 200, 40, 1);
+                    paint = frames.mock.lastCall![0];
+                    const scheduled = frames.mock.calls.length;
+                    touch(tools(), 'touchmove', 140, 60, 1);
+                    touch(tools(), 'touchmove', 100, 80, 1);
+                    expect(frames).toHaveBeenCalledTimes(scheduled);
+                });
+
+                expect(tabTrack().hasAttribute('data-dragging')).toBe(true);
+                expect(track().hasAttribute('data-dragging')).toBe(false);
+                expect(panes()).toEqual(['info', 'changes']);
+                expect(tools().querySelector<HTMLElement>('[data-tool-pane="changes"]')!.inert).toBe(true);
+
+                paint!(100);
+                expect(tabTrack().style.transform).toBe('translate3d(-100px, 0, 0)');
+
+                await act(() => {
+                    touch(tools(), 'touchmove', 90, 90, 1);
+                    touch(tools(), 'touchend', 90, 100, 0);
+                });
+                expect(cancel).toHaveBeenCalledWith(1);
+                expect(toolTab()).toBe('changes');
+                expect(tabTrack().hasAttribute('data-dragging')).toBe(false);
+                expect(tabTrack().hasAttribute('data-sliding')).toBe(true);
+                expect(tabTrack().style.transform).toBe('');
+                expect(tabTrack().style.getPropertyValue('--tab-index')).toBe('1');
+                expect(panes()).toEqual(['info', 'changes']);
+                expect(tools().querySelector<HTMLElement>('[data-tool-pane="info"]')!.inert).toBe(true);
+
+                // Tapping a distant tab in the bar cancels the in-flight slide immediately instead of animating across unmounted tabs.
+                await press('Tasks', tools());
+                expect(toolTab()).toBe('tasks');
+                expect(tabTrack().hasAttribute('data-sliding')).toBe(false);
+                expect(panes()).toEqual(['tasks']);
+
+                // A short pull that cancels keeps the peeking neighbor mounted until the snap-back ends.
+                await act(() => {
+                    touch(tools(), 'touchstart', 40, 0, 1);
+                    touch(tools(), 'touchmove', 70, 80, 1);
+                    paint = frames.mock.lastCall![0];
+                });
+                paint!(120);
+                expect(panes()).toEqual(['docs', 'tasks']);
+                await act(() => {
+                    touch(tools(), 'touchend', 70, 200, 0);
+                });
+                expect(toolTab()).toBe('tasks');
+                expect(tabTrack().hasAttribute('data-sliding')).toBe(true);
+                expect(panes()).toEqual(['docs', 'tasks']);
+
+                await act(async () => {
+                    await new Promise(resolve => setTimeout(resolve, 260));
+                });
+                expect(tabTrack().hasAttribute('data-sliding')).toBe(false);
+                expect(panes()).toEqual(['tasks']);
+            } finally {
+                await act(async () => panelOrder.setOrder(order));
+            }
+        });
+
+        it('catches an in-flight tab settle without jumping and ignores stale drag frames if tools close mid-drag', async () => {
+            const order = panelOrder.order;
+            const OriginalMatrix = globalThis.DOMMatrixReadOnly;
+            try {
+                await act(async () => panelOrder.setOrder(['info', 'changes', 'files']));
+                await press(m.desktop_conversation_tools());
+                await press('Info', tools());
+
+                const tabTrack = () => tools().querySelector<HTMLElement>('[data-tool-track]')!;
+                const panes = () =>
+                    [...tools().querySelectorAll<HTMLElement>('[data-tool-pane]')].map(pane => pane.dataset.toolPane);
+                const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+
+                // Commit Info -> Changes so Info is still settling out.
+                await swipe(260, 60, { count: 1, target: tools() });
+                expect(toolTab()).toBe('changes');
+                expect(panes()).toEqual(['info', 'changes']);
+
+                // Simulate catching the CSS transition mid-flight at -220px while starting Changes -> Files.
+                vi.stubGlobal(
+                    'DOMMatrixReadOnly',
+                    class {
+                        m41 = -220;
+                    }
+                );
+                const computed = vi.spyOn(window, 'getComputedStyle').mockReturnValue({
+                    transform: 'matrix(1, 0, 0, 1, -220, 0)',
+                } as CSSStyleDeclaration);
+
+                let paint: FrameRequestCallback | undefined;
+                await act(() => {
+                    touch(tools(), 'touchstart', 260, 0, 1);
+                    touch(tools(), 'touchmove', 200, 40, 1);
+                    paint = frames.mock.lastCall![0];
+                });
+                computed.mockRestore();
+
+                // Both the still-visible leaving pane (info) and the incoming pane (files) stay mounted at the caught offset.
+                expect(panes()).toEqual(['info', 'changes', 'files']);
+                expect(tabTrack().style.transform).toBe('translate3d(-220px, 0, 0)');
+
+                // If the tools view closes while that animation frame is pending, running the stale frame must not leave an inline transform behind.
+                await act(() => {
+                    store.selectedProjectUi!.closeSidePanel();
+                });
+                expect(view()).toBe('chat');
+                paint!(100);
+                expect(tabTrack().style.transform).toBe('');
+                await act(() => {
+                    touch(tools(), 'touchend', 200, 60, 0);
+                });
+                expect(tabTrack().style.transform).toBe('');
+            } finally {
+                vi.stubGlobal('DOMMatrixReadOnly', OriginalMatrix);
                 await act(async () => panelOrder.setOrder(order));
             }
         });

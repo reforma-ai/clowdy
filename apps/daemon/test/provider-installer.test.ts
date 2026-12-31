@@ -137,7 +137,7 @@ describe('PowerShell vendor installation', () => {
     });
 
     test('does not start PowerShell for an HTML response', async () => {
-        const provider = PROVIDERS.find(provider => provider.spec.id === 'cursor')!;
+        const provider = PROVIDERS.find(provider => provider.spec.id === 'hermes')!;
         const result = await runInstaller(provider, {
             shell: 'powershell.exe',
             env: {},

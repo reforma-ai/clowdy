@@ -13,6 +13,7 @@ import { ReadFailed } from './ReadFailed';
 
 /** Global settings pages whose whole state belongs to the daemon of the device chosen in the header. A page with preferences of this window as well scopes its own part. */
 export const MACHINE_SCOPED_SETTINGS_PAGES: ReadonlySet<SettingsPage> = new Set([
+    'developer-tools',
     'providers',
     'delegation',
     'skills',

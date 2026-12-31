@@ -123,11 +123,14 @@ export const INTERACTIVE_ROUTES: readonly Admitted[] = [
     read('/v1/git/clone-target'),
     read('/v1/git/space-clone-target'),
     read('/v1/fs/directories'),
-    read('/v1/(?:github|gitlab|github/app)'),
+    read('/v1/(?:github|gitlab|github/app|tools)'),
     write('POST', '/v1/(?:github|gitlab)/(?:install|sign-in|sign-in/cancel)'),
+    write('POST', '/v1/tools/(?:install|ignore)'),
     write('POST', '/v1/github/app/(?:authorize|authorize/cancel|disconnect)'),
     write('POST', '/v1/gitlab/hosts'),
     write('DELETE', '/v1/gitlab/hosts'),
+    read('/v1/git-identity'),
+    write('POST', '/v1/git-identity'),
     read('/v1/ssh-key'),
     write('POST', '/v1/ssh-key'),
     read(`/v1/projects/${ID}/(?:docs|files|annotation-draft-state|annotation-drafts)`),
@@ -183,6 +186,8 @@ export function describeInteractiveRoute(method: InteractiveMethod, pathname: st
 
 /** Messages a client missed that are replayed to it one by one; past them, reading the few streams it shows again costs less than every chat's text. */
 const MAX_REPLAYED_ITEMS = 100;
+/** Non-message events a client missed that are replayed one by one; past them, a fresh compressed snapshot is smaller and avoids replaying stale state. */
+export const MAX_REPLAYED_EVENTS = 200;
 
 /** The daemon's change feed as a session follows it: the same rows, refusals and wake-ups as `GET /v1/events`. */
 export function storeFeed(store: Store, actor: ActorContext = LOCAL_OWNER_ACTOR): InteractiveFeed {
@@ -194,6 +199,7 @@ export function storeFeed(store: Store, actor: ActorContext = LOCAL_OWNER_ACTOR)
     return {
         head: () => store.headCursor(),
         refusal: cursor => resumeRefusal(store, cursor),
+        tooFarBehind: (after, projectId) => store.hasMoreNonItemEventsAfter(after, MAX_REPLAYED_EVENTS, projectId),
         rows: (after, projectId, limit) => store.eventRowsAfter(after, projectId, limit, actor).map(mapRow),
         batch: (after, projectId, limit, skipItemsUpTo) => {
             const result = store.eventBatchAfter(after, projectId, limit, actor, skipItemsUpTo);

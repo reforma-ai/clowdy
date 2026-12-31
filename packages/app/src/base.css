@@ -52,9 +52,10 @@ body:has([data-mobile-shell]) [data-toast-region] {
     --toast-leading: var(--leading-sm);
     /* The bar's height and the plate's, as `MobileShell` and the lines below have them. */
     --toast-bar: var(--spacing-44);
-    --clowdy-toast-max-width: min(30rem, calc(100vw - 2 * var(--toast-bar)));
+    --clowdy-toast-max-width: min(30rem, calc(100vw - var(--spacing-24)));
 
     top: calc(env(safe-area-inset-top) + (var(--toast-bar) - var(--toast-mark) - 2 * var(--toast-inset) - 2px) / 2);
+    right: var(--spacing-12);
     bottom: auto;
     left: var(--spacing-12);
     flex-direction: column;
@@ -86,8 +87,8 @@ body:has([data-mobile-shell]) [data-toast-status] button[slot='close'] {
     display: none;
 }
 
-/* A bar of progress needs a length; words take their own. */
-body:has([data-mobile-shell]) [data-toast]:not(:has([role='progressbar'])) {
+/* Live progress keeps a steady width so ticking values do not shift the toast; static messages take their own. */
+body:has([data-mobile-shell]) [data-toast]:not([data-toast-live]):not(:has([role='progressbar'])) {
     min-width: 0;
 }
 
@@ -351,6 +352,31 @@ html.dark[data-window-material] body {
 body:has([data-modal-overlay].on) [data-overlay-container],
 body:has([data-modal-overlay].shadow) [data-overlay-container] {
     z-index: var(--z-popover-elevated);
+}
+
+:root:active-view-transition-type(chat-composer) {
+    view-transition-name: none;
+}
+
+:root:active-view-transition-type(chat-composer)::view-transition {
+    pointer-events: none;
+}
+
+::view-transition-group(chat-composer) {
+    animation-duration: 280ms;
+    animation-timing-function: cubic-bezier(0.2, 0, 0, 1);
+}
+
+::view-transition-image-pair(chat-composer) {
+    overflow: clip;
+}
+
+::view-transition-old(chat-composer) {
+    display: none;
+}
+
+::view-transition-new(chat-composer) {
+    animation: none;
 }
 
 /*

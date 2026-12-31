@@ -1,14 +1,25 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { FormField } from '@clowdy/components/FormField';
-import { GridList, GridListItem, ListBoxItem, RowControls } from '@clowdy/components/List';
+import {
+    GridList,
+    GridListItem,
+    ListBoxItem,
+    Menu,
+    MenuItem,
+    MenuTrigger,
+    RowActionButton,
+    RowControls,
+} from '@clowdy/components/List';
 import { useModalContext } from '@clowdy/components/Modal';
-import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
+import { DialogLayout, openConfirmModal, openFormDialog } from '@clowdy/components/modals';
+import { Popover } from '@clowdy/components/Popover';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
+import { EditPen, More, Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useRef, useState } from 'react';
 
@@ -88,9 +99,10 @@ export const OrganizationDevices = observer(function OrganizationDevices({
         if (connection) await backends.refreshDirectory(connection);
         await load();
     };
-    const access = (machine: BackendOrganizationMachineView) => {
-        if (!connection) return;
+    const edit = (machine: BackendOrganizationMachineView) => {
+        if (!connection || !isAdmin) return;
         openResourceAccessDialog({
+            title: m.org_devices_edit_title(),
             teamId,
             organizationName,
             resourceTitle: machine.name,
@@ -105,7 +117,18 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                 await setResourceAccess(backends, connection, teamId, 'machine', machine.id, input);
                 await refresh();
             },
-            onDetach: async () => {
+        });
+    };
+    const remove = (machine: BackendOrganizationMachineView) => {
+        if (!connection || !isAdmin) return;
+        openConfirmModal({
+            title: m.desktop_remove_name({ name: machine.name }),
+            message: m.org_devices_remove_description({ organization: organizationName }),
+            confirmLabel: m.common_remove(),
+            destructive: true,
+            initialFocus: 'cancel',
+            errorIn: 'dialog',
+            onConfirm: async () => {
                 await removeResourceAccess(backends, connection, teamId, 'machine', machine.id);
                 await refresh();
             },
@@ -170,9 +193,15 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                 machine.workspace?.access === 'none' &&
                                 Boolean(connection);
                             return (
-                                <GridListItem id={machine.id} textValue={machine.name}>
+                                <GridListItem
+                                    id={machine.id}
+                                    textValue={machine.name}
+                                    onAction={isAdmin ? () => edit(machine) : undefined}
+                                    data-settings-action-row
+                                >
                                     <Slot as="div" slot="label">
                                         <SettingsLayout.Row
+                                            className={styles.deviceRow}
                                             icon={
                                                 <span className={styles.mark}>
                                                     <Icon aria-hidden />
@@ -213,32 +242,32 @@ export const OrganizationDevices = observer(function OrganizationDevices({
                                             }
                                         >
                                             {(needsClientTrust || isAdmin) && (
-                                                <RowControls className={styles.deviceActions}>
+                                                <div className={styles.deviceActions}>
                                                     {needsClientTrust && connection && (
-                                                        <Button
-                                                            variant="bordered"
-                                                            size="sm"
-                                                            onPress={() =>
-                                                                openClientTrustConfirmation(
-                                                                    backends,
-                                                                    connection,
-                                                                    () => void refresh()
-                                                                )
-                                                            }
-                                                        >
-                                                            {m.web_confirm_this_client()}
-                                                        </Button>
+                                                        <RowControls>
+                                                            <Button
+                                                                variant="bordered"
+                                                                size="sm"
+                                                                onPress={() =>
+                                                                    openClientTrustConfirmation(
+                                                                        backends,
+                                                                        connection,
+                                                                        () => void refresh()
+                                                                    )
+                                                                }
+                                                            >
+                                                                {m.web_confirm_this_client()}
+                                                            </Button>
+                                                        </RowControls>
                                                     )}
                                                     {isAdmin && (
-                                                        <Button
-                                                            variant="bordered"
-                                                            size="sm"
-                                                            onPress={() => access(machine)}
-                                                        >
-                                                            {m.org_devices_access()}
-                                                        </Button>
+                                                        <OrganizationDeviceMenu
+                                                            deviceName={machine.name}
+                                                            onEdit={() => edit(machine)}
+                                                            onRemove={() => remove(machine)}
+                                                        />
                                                     )}
-                                                </RowControls>
+                                                </div>
                                             )}
                                         </SettingsLayout.Row>
                                     </Slot>
@@ -260,6 +289,44 @@ export const OrganizationDevices = observer(function OrganizationDevices({
         </SettingsLayout.Section>
     );
 });
+
+function OrganizationDeviceMenu({
+    deviceName,
+    onEdit,
+    onRemove,
+}: {
+    deviceName: string;
+    onEdit: () => void;
+    onRemove: () => void;
+}) {
+    const label = m.org_devices_actions({ device: deviceName });
+    return (
+        <SettingsLayout.RowActions className={styles.deviceMenu}>
+            <RowControls>
+                <MenuTrigger>
+                    <RowActionButton size="sm" label={label} icon={<More aria-hidden />} />
+                    <Popover placement="bottom end">
+                        <Menu aria-label={label}>
+                            <MenuItem
+                                id="edit"
+                                text={m.org_devices_edit()}
+                                icon={<EditPen aria-hidden />}
+                                onAction={onEdit}
+                            />
+                            <MenuItem
+                                id="remove"
+                                text={m.common_remove()}
+                                icon={<Trash aria-hidden />}
+                                isDanger
+                                onAction={onRemove}
+                            />
+                        </Menu>
+                    </Popover>
+                </MenuTrigger>
+            </RowControls>
+        </SettingsLayout.RowActions>
+    );
+}
 
 function AddOrganizationDeviceDialog({
     store,

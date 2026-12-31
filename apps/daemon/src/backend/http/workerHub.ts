@@ -8,6 +8,7 @@ import type { InteractiveSession } from '../../http/interactive-session';
 import type { BackendTransaction } from '../database';
 import type { EphemeralGitResponse } from '../githubChannel';
 import type { BackendMachines } from '../machines';
+import type { BackendPush } from '../push/service';
 import type { BackendStore } from '../store';
 import type { BackendTasks } from '../tasks';
 import type { TunnelSocketBridge } from '../workspace/socket';
@@ -23,10 +24,16 @@ export interface WorkerSocketData {
     machineId: string;
     ready: boolean;
     git?: EphemeralGitChannel;
+    /** Set while the worker takes `push-state`, with what it was told last. */
+    push?: { active?: boolean };
 }
 
 /** Past its limit a machine goes on with one message, or one batch of its chats, in this time. */
 const SLOWDOWN_MS = 1000;
+/** Changes of who has a phone are told in batches this far apart. */
+const PUSH_SYNC_MS = 1000;
+/** Sessions also end by running out, which no request says. */
+const PUSH_EXPIRY_MS = 60_000;
 const MAX_REPORTED_CHATS = 500;
 /** More than this waiting for its turn ends the connection; a machine reports all its chats when it connects again. */
 const MAX_HELD_BYTES = 8 * 1024 * 1024;
@@ -45,13 +52,67 @@ export class WorkerHub {
         { tail: Promise<void>; jobs: number; bytes: number }
     >();
     private readonly held = new WeakMap<ServerWebSocket<WorkerSocketData>, HeldReports>();
+    private readonly expiry: ReturnType<typeof setInterval>;
+    private pushSync: Promise<void> | undefined;
+    private isPushStale = false;
+    private readonly forcePushUsers = new Set<string>();
+    private isStopped = false;
 
     constructor(
         private readonly store: BackendStore,
         private readonly machines: BackendMachines,
         private readonly tasks: BackendTasks,
-        private readonly limits: BackendAccountLimits
-    ) {}
+        private readonly limits: BackendAccountLimits,
+        private readonly push: BackendPush
+    ) {
+        push.changed = () => this.syncPush();
+        this.expiry = setInterval(() => {
+            void push
+                .forgetExpired()
+                .catch(error => console.warn('Could not forget expired phones:', nameOf(error)))
+                .finally(() => this.syncPush());
+        }, PUSH_EXPIRY_MS);
+        this.expiry.unref();
+    }
+
+    stop(): void {
+        this.isStopped = true;
+        clearInterval(this.expiry);
+        this.push.close();
+    }
+
+    /** Tells the machines whose owner got the first phone or lost the last one. Call it outside a transaction. */
+    syncPush(userId?: string): void {
+        if (userId) this.forcePushUsers.add(userId);
+        this.isPushStale = true;
+        this.pushSync ??= this.tellPushState().finally(() => {
+            this.pushSync = undefined;
+            if (this.isPushStale && !this.isStopped) this.syncPush();
+        });
+    }
+
+    private async tellPushState(): Promise<void> {
+        while (this.isPushStale && !this.isStopped) {
+            this.isPushStale = false;
+            const users = [...this.forcePushUsers];
+            this.forcePushUsers.clear();
+            try {
+                const machines = await this.push.activeMachines();
+                const forced = new Set(
+                    (await Promise.all(users.map(id => this.push.activeMachines(id)))).flatMap(ids => [...ids])
+                );
+                for (const [machineId, socket] of this.sockets) {
+                    const { push } = socket.data;
+                    const active = machines.has(machineId);
+                    if (!push || (!forced.has(machineId) && push.active === active)) continue;
+                    if (this.send(socket, { type: 'push-state', active })) push.active = active;
+                }
+            } catch (error) {
+                if (!this.isStopped) console.warn('Could not read who takes pushes:', nameOf(error));
+            }
+            await Bun.sleep(PUSH_SYNC_MS);
+        }
+    }
 
     online = (machineId: string) => this.sockets.get(machineId)?.data.ready === true;
 
@@ -129,6 +190,7 @@ export class WorkerHub {
     }
 
     open(socket: ServerWebSocket<WorkerSocketData>): void {
+        this.push.disconnected(socket.data.machineId);
         // One connection per machine: a newer one replaces the older, which may be a half-open leftover.
         this.sockets.get(socket.data.machineId)?.data.git?.disconnect();
         this.sockets.get(socket.data.machineId)?.close(4000, 'Replaced by a newer connection');
@@ -137,10 +199,14 @@ export class WorkerHub {
 
     close(socket: ServerWebSocket<WorkerSocketData>): void {
         socket.data.git?.disconnect();
-        if (this.sockets.get(socket.data.machineId) === socket) this.sockets.delete(socket.data.machineId);
+        if (this.sockets.get(socket.data.machineId) === socket) {
+            this.sockets.delete(socket.data.machineId);
+            this.push.disconnected(socket.data.machineId);
+        }
     }
 
     disconnect(machineId: string): void {
+        this.push.disconnected(machineId);
         this.sockets.get(machineId)?.data.git?.disconnect();
         this.sockets.get(machineId)?.close(4001, 'The machine was removed');
         this.sockets.delete(machineId);
@@ -163,7 +229,7 @@ export class WorkerHub {
             throw new BackendError('invalid');
         }
         // Reports on chats wait on the side, so they hold up nothing else. Git results answer what an account asked for.
-        const counted = message.type !== 'chat-activity' && message.type !== 'github.git.result';
+        const counted = !['chat-activity', 'github.git.result', 'push-remove', 'push-sync'].includes(message.type);
         if (counted && !this.limits.worker(machineId)) {
             await Bun.sleep(SLOWDOWN_MS);
             if (!this.current(socket)) return;
@@ -182,6 +248,8 @@ export class WorkerHub {
                 msg => socket.send(JSON.stringify(msg)) !== 0
             );
             this.send(socket, { type: 'welcome', backendId, machineId });
+            socket.data.push = message.capabilities?.push === true ? {} : undefined;
+            if (socket.data.push) this.syncPush();
             await this.flushSocket(socket);
             return;
         }
@@ -192,6 +260,19 @@ export class WorkerHub {
         if (message.type === 'github.git.result') {
             if ((await this.store.db.read(tx => this.authorized(tx, socket))) && this.current(socket))
                 socket.data.git?.receive(message);
+            return;
+        }
+        if (message.type === 'push') {
+            // Google and Apple are slow at times: the machine's other messages do not wait for them.
+            if ((await this.store.db.read(tx => this.authorized(tx, socket))) && this.current(socket))
+                void this.push.deliver(machineId, message.event);
+            return;
+        }
+        if (message.type === 'push-remove' || message.type === 'push-sync') {
+            if ((await this.store.db.read(tx => this.authorized(tx, socket))) && this.current(socket)) {
+                if (message.type === 'push-remove') void this.push.remove(machineId, message.event);
+                else void this.push.sync(machineId, message.event);
+            }
             return;
         }
         if (message.type === 'chat-activity') {
@@ -284,6 +365,8 @@ export class WorkerHub {
         timer.unref();
     }
 }
+
+const nameOf = (error: unknown) => (error instanceof Error ? error.name : 'unknown');
 
 const isShort = (value: unknown): value is string => typeof value === 'string' && value.length <= 200;
 

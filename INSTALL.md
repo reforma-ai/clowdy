@@ -31,6 +31,8 @@ Once Clowdy opens on macOS or Windows, install or sign in to a supported coding 
 
 On Linux, Clowdy runs `clowdy-daemon` as a per-user `systemd` service under your own account.
 
+Install it as a regular user with `sudo` rights instead of `root`. Agents run with the rights of that account, so under `root` they get full control of the host. An installation under `root` still works.
+
 ### Requirements
 
 - Ubuntu 22.04+ or Debian 12+ (`x64` or `arm64`, glibc and a `systemd` user manager)

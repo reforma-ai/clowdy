@@ -11,6 +11,7 @@ export const INFO_PANEL_BLOCKS = [
     'agents',
     'tasks',
     'outputs',
+    'commits',
     'changedFiles',
     'lastRun',
 ] as const;
@@ -19,10 +20,10 @@ export type InfoPanelBlock = (typeof INFO_PANEL_BLOCKS)[number];
 /** All toggleable sections inside the Info panel, including the sticky Context usage footer. */
 export type InfoPanelSection = InfoPanelBlock | 'context';
 /** Collapsible groups inside the Info panel body. */
-export type InfoPanelGroupId = InfoPanelBlock | 'backgroundWork' | 'commits';
+export type InfoPanelGroupId = InfoPanelBlock | 'backgroundWork';
 
 export const INFO_PANEL_SECTIONS: readonly InfoPanelSection[] = [...INFO_PANEL_BLOCKS, 'context'];
-export const INFO_PANEL_GROUPS: readonly InfoPanelGroupId[] = [...INFO_PANEL_BLOCKS, 'backgroundWork', 'commits'];
+export const INFO_PANEL_GROUPS: readonly InfoPanelGroupId[] = [...INFO_PANEL_BLOCKS, 'backgroundWork'];
 
 const ORDER_KEY = 'clowdy:info-panel-order';
 const VISIBLE_KEY = 'clowdy:info-panel-visible';
@@ -36,6 +37,9 @@ function normalizedOrder(value: unknown): InfoPanelBlock[] {
             const block = INFO_PANEL_BLOCKS.find(candidate => candidate === item);
             if (block && !order.includes(block)) order.push(block);
         }
+        // Commits used to share the Changed files section and its saved position.
+        const files = order.indexOf('changedFiles');
+        if (files !== -1 && !order.includes('commits')) order.splice(files, 0, 'commits');
     }
     for (const block of INFO_PANEL_BLOCKS) {
         if (!order.includes(block)) order.push(block);
@@ -51,6 +55,7 @@ function defaultVisibility(): Record<InfoPanelSection, boolean> {
         agents: true,
         tasks: true,
         outputs: true,
+        commits: true,
         changedFiles: true,
         lastRun: false,
         context: true,
@@ -61,6 +66,7 @@ function normalizedVisibility(value: unknown): Record<InfoPanelSection, boolean>
     const result = defaultVisibility();
     if (value && typeof value === 'object' && !Array.isArray(value)) {
         const record = value as Record<string, unknown>;
+        if (typeof record.changedFiles === 'boolean') result.commits = record.changedFiles;
         for (const section of INFO_PANEL_SECTIONS) {
             if (typeof record[section] === 'boolean') result[section] = record[section];
         }

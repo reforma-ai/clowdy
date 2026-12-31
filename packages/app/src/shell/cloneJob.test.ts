@@ -75,11 +75,11 @@ describe('a clone job', () => {
         control.report!({ label: 'Receiving objects', percent: 41.6 });
 
         expect(job.getSnapshot()).toEqual({ label: 'Receiving objects', percent: 42 });
-        // The notification has no bar: its line says the percent.
+        // The notification has no bar: its single line says the current phase and percent.
         expect(toasts.handle.update).toHaveBeenLastCalledWith(null);
-        expect(toasts.progress).toHaveBeenLastCalledWith(expect.objectContaining({ format: expect.any(Function) }));
-        const { format } = (toasts.progress.mock.lastCall as unknown as [{ format: () => string }])[0];
-        expect(format()).toBe('Receiving objects 42%');
+        expect(toasts.progress).toHaveBeenLastCalledWith(expect.objectContaining({ phase: expect.any(Function) }));
+        const { phase } = (toasts.progress.mock.lastCall as unknown as [{ phase: () => string }])[0];
+        expect(phase()).toBe('Receiving objects 42%');
         expect(listener).toHaveBeenCalledTimes(1);
 
         control.report!({ label: 'Resolving deltas', percent: 140 });

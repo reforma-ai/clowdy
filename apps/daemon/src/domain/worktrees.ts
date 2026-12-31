@@ -32,7 +32,7 @@ import {
     workingTreeRoot,
 } from '../git/state';
 import { type BaseOptions, mergeBaseOf, resolveRef } from '../git/status';
-import { readWorktreeBase, resolveWorktreeBase } from '../git/worktreeBase';
+import { chosenBase, landedBase, readWorktreeBase } from '../git/worktreeBase';
 import { Slots } from '../lib/slots';
 import { gitLine, gitRead } from './git';
 import { pathKey, placeOf as realPlace } from './workspaces';
@@ -207,10 +207,14 @@ function blockOf(owner: WorktreeOwner, locked: boolean, chats: readonly Worktree
     return owner.otherActor || chats.some(chat => !chat.archived) ? 'chats' : undefined;
 }
 
+/** Whether the branch is what one of the bases names, `origin/<branch>` too: it stays marked as a base, whatever it is compared with. */
+const isBase = (branch: string | undefined, ...bases: (string | undefined)[]): boolean =>
+    branch !== undefined && bases.some(base => base === branch || base === `origin/${branch}`);
+
 /**
  * What the Manage dialog shows of one worktree git lists: what is checked out, whether its folder is there, how many files are changed and whether a submodule is checked out
- * (read in the worktree itself, so only when it is there), whether its work is in the base, who works in it and why it cannot be removed. The base is the one the worktree was made
- * from (the record's), else the folder's own; the folder's own checkout has none, and a base the repository no longer has says nothing about merging. Every read is asynchronous,
+ * (read in the worktree itself, so only when it is there), whether its work is in the base, who works in it and why it cannot be removed. The base is the one that has the work: the
+ * comparison branch the person chose or the one it was made from (`landedBase`), else the folder's own; the folder's own checkout has none, and a base the repository no longer has says nothing about merging. Every read is asynchronous,
  * bounded in time, and changes nothing.
  */
 export async function inspectWorktree(
@@ -222,7 +226,15 @@ export async function inspectWorktree(
     const present = place !== undefined && (await isOnDisk(join(place, '.git'))) ? place : undefined;
     const base = owner.main
         ? undefined
-        : await resolveWorktreeBase(owner.record?.base, () => context.defaultBase, context.commitOfBase);
+        : await landedBase(
+              isBase(entry.branch, owner.record?.base, context.defaultBase)
+                  ? undefined
+                  : chosenBase(owner.record, entry.branch),
+              owner.record?.base,
+              () => context.defaultBase,
+              context.commitOfBase,
+              commit => isInBase(context, entry, commit)
+          );
     const counts =
         present === undefined
             ? ([0, undefined] as const)
@@ -234,12 +246,11 @@ export async function inspectWorktree(
                         )
                       : keptCheckedOutSubmodules(present),
               ]);
-    const [merged, ahead] = await Promise.all([
-        base === undefined ? undefined : isInBase(context, entry, base.commit),
+    const merged = base?.merged;
+    const ahead =
         present !== undefined && entry.branch !== undefined
-            ? comparisonAhead(context, entry.head, entry.branch, owner)
-            : undefined,
-    ]);
+            ? await comparisonAhead(context, entry.head, entry.branch, owner)
+            : undefined;
     const chats = owner.chats ?? [];
     const blocked = blockOf(owner, entry.locked !== undefined, chats);
 
@@ -289,7 +300,9 @@ function readWorkspaces(
                     if (!isOwnerVisible(getChatOwner(store.db, id), actor)) return [];
                     const chat = getChat(store.db, id);
 
-                    return chat ? [{ id: chat.id, title: chat.title, archived: chat.archivedAt !== undefined }] : [];
+                    return chat && !chat.sideChat
+                        ? [{ id: chat.id, title: chat.title, archived: chat.archivedAt !== undefined }]
+                        : [];
                 })
             );
         }
@@ -471,7 +484,8 @@ export async function projectWorktrees(
         listActiveRuns(store.db).flatMap(run => {
             if (!isOwnerVisible(getRunOwner(store.db, run.id), actor)) return [];
             const { cwd } = getRunWork(store.db, run.id);
-            return cwd === undefined ? [] : [realPlace(cwd)];
+            const path = cwd ?? (run.chatId ? getChat(store.db, run.chatId)?.workspace?.path : undefined);
+            return path === undefined ? [] : [realPlace(path)];
         })
     );
     const used = store.read(() => workspacePathsWithChats(store));

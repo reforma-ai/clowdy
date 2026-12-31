@@ -25,7 +25,7 @@ const usage = (id: string, windows: UsageWindow[]): AgentInfo['usage'] => ({
 
 /** An agent the fixture has no sample of: it has what a standard ACP client has. */
 function acpAgent(id: string, name: string, version: string): AgentInfo {
-    const sample = base.agents.find(agent => agent.id === 'cursor')!;
+    const sample = base.agents.find(agent => agent.id === 'grok')!;
 
     return {
         ...sample,
@@ -50,7 +50,6 @@ export function agentsOf(home: string, accounts: Record<string, Account>): Agent
     const known = [
         ...base.agents,
         acpAgent('antigravity', 'Antigravity', '1.12.4'),
-        acpAgent('grok', 'Grok Build', '0.9.31'),
         acpAgent('opencode', 'OpenCode', '1.4.7'),
     ];
 
@@ -121,7 +120,6 @@ export const COMPUTER_AGENTS = agentsOf('/Users/alex', {
             ['Week', 64, 2 * DAY + 5 * HOUR],
         ],
     },
-    cursor: { plan: 'Pro+', windows: [['Plan usage', 37, 12 * DAY]] },
     antigravity: {
         plan: 'Pro',
         windows: [

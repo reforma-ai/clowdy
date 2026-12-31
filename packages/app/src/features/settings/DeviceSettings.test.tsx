@@ -9,6 +9,7 @@ import { FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { TransportError } from '../../daemon/transport';
 import { RootStore, RootStoreProvider, type SettingsPage } from '../../stores';
+import { accountPreferences } from '../../stores/accountPreferences';
 import { Backends } from '../backends/backendsStore';
 import { CLOUD_IN, machine, mockBackends, ok, TEAM_BACKEND } from '../backends/testing';
 import { named } from './accessibleName';
@@ -372,7 +373,7 @@ describe('the settings of a device', () => {
         const here = vi.spyOn(mac, 'command');
         const there = vi.spyOn(server, 'command');
         await press(await control('input', 'Suggest next messages'));
-        await choose('Title provider', 'Cursor');
+        await choose('Title provider', 'Grok Build');
         const types = there.mock.calls.map(([command]) => command.type);
         expect(types).toContain('agents.setSharedSetting');
         expect(types).toContain('agents.setChatTitleProvider');
@@ -432,6 +433,26 @@ describe('the settings of a device', () => {
             expect(root.worktreeStart).toBe('checkout');
         }
     );
+
+    it('shows the worktree choices of Source Control with the preferences of the person once an account keeps them', async () => {
+        const groupOf = async (name: string) =>
+            (await control('button', name)).closest('section')?.querySelector('h2')?.textContent;
+        await open('source-control');
+        expect(await groupOf('Start from')).toBe('Worktrees');
+
+        routes!['GET /v1/preferences'] = ok({ values: {}, revision: 1 });
+        routes!['PATCH /v1/preferences'] = ok({ values: {}, revision: 1 });
+        const stopAccount = accountPreferences.start(root.backends!);
+        try {
+            await act(async () => vi.waitFor(() => expect(accountPreferences.isSynced).toBe(true)));
+            expect(await groupOf('Start from')).toBe('Your preferences');
+            expect(await groupOf('Auto-clean worktrees')).toBe('Your preferences');
+            await choose('Start from', 'Default branch');
+            await vi.waitFor(async () => expect((await server.getRootSnapshot()).worktreeStart).toBe('base'));
+        } finally {
+            act(stopAccount);
+        }
+    });
 
     it('sets the sync, Smart mode, and background updates of the chosen device', async () => {
         await open('source-control');

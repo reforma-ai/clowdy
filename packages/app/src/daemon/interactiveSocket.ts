@@ -137,6 +137,8 @@ interface Pending {
     lane: InteractiveLane;
     /** A slow read on the `background` lane: only so many go out at once (`slowSlots`). */
     slow: boolean;
+    /** A `GET`: it changes nothing, so its failure does not wonder whether it ran. */
+    read: boolean;
     text: string;
     /** UTF-8 bytes of `text`, counted against `MAX_QUEUED_BYTES` while it waits. */
     bytes: number;
@@ -159,6 +161,8 @@ interface Subscription {
     onEvent: (event: ClowdyEvent) => void;
     onStatus: FeedStatusListener;
     live: boolean;
+    /** True while the daemon is replaying missed events up to `subscribed.head` before sending `caught-up`. */
+    catchingUp?: boolean;
     /** When the `subscribe` went out on the current socket; a subscription unconfirmed past `SOCKET_PROBE_TIMEOUT_MS` drops the socket. */
     sentAt?: number;
     retry?: ReturnType<typeof setTimeout>;
@@ -310,6 +314,7 @@ export class InteractiveSocket {
                 onState: init.onState,
                 lane: init.lane,
                 slow: init.lane === 'background' && slowRead(init),
+                read: init.method === 'GET',
                 text,
                 bytes,
                 timeoutMs,
@@ -552,7 +557,27 @@ export class InteractiveSocket {
                 subscription.live = true;
                 subscription.sentAt = undefined;
                 this.#retries = 0;
-                return subscription.onStatus('connected', frame.itemsSkipped);
+                if (frame.head !== undefined) {
+                    const catchingUp = frame.head > frame.cursor;
+                    subscription.catchingUp = catchingUp;
+                    return subscription.onStatus('connected', frame.itemsSkipped, { head: frame.head, catchingUp });
+                }
+                subscription.catchingUp = false;
+                return subscription.onStatus('connected', frame.itemsSkipped, { catchingUp: false, legacy: true });
+            }
+            case 'caught-up': {
+                const subscription = this.#subscriptions.get(frame.id);
+                if (!subscription) return;
+                subscription.cursor = Math.max(subscription.cursor, frame.cursor);
+                if (subscription.catchingUp) {
+                    subscription.catchingUp = false;
+                    subscription.onStatus('connected', undefined, {
+                        head: frame.cursor,
+                        catchingUp: false,
+                        caughtUp: true,
+                    });
+                }
+                return;
             }
             case 'event': {
                 const subscription = this.#subscriptions.get(frame.id);
@@ -656,7 +681,9 @@ export class InteractiveSocket {
         if (this.#socket !== socket || this.#inFlight.get(pending.id) !== pending) return;
         this.#settle(pending, {
             error: failure(
-                "The daemon did not answer in time, so it isn't known whether the request ran",
+                pending.read
+                    ? 'The daemon did not answer in time'
+                    : "The daemon did not answer in time, so it isn't known whether the request ran",
                 { code: 'timeout', outcome: 'unknown' },
                 504
             ),
@@ -677,6 +704,7 @@ export class InteractiveSocket {
 
     #sendSubscribe(subscription: Subscription): void {
         subscription.live = false;
+        subscription.catchingUp = false;
         subscription.sentAt = this.#now();
         this.#send(
             JSON.stringify({
@@ -692,6 +720,7 @@ export class InteractiveSocket {
     #subscriptionFailed(subscription: Subscription, message: string): void {
         console.error(`[connection] The change feed could not follow (${this.#options.name}): ${message}`);
         subscription.live = false;
+        subscription.catchingUp = false;
         subscription.sentAt = undefined;
         subscription.onStatus('reconnecting');
         clearTimeout(subscription.retry);
@@ -706,19 +735,23 @@ export class InteractiveSocket {
     #lost(code: number, reason: string): void {
         const wasReady = this.#ready;
         this.#detach();
-        const lost = failure(
-            "Lost the connection to the daemon before it answered, so it isn't known whether the request ran",
-            { code: 'disconnected', outcome: 'unknown' },
-            503,
-            { closeCode: code, reason }
-        );
+        const lost = (read: boolean) =>
+            failure(
+                read
+                    ? 'Lost the connection to the daemon'
+                    : "Lost the connection to the daemon before it answered, so it isn't known whether the request ran",
+                { code: 'disconnected', outcome: 'unknown' },
+                503,
+                { closeCode: code, reason }
+            );
         for (const pending of this.#inFlight.values()) {
             clearTimeout(pending.deadline);
-            this.#settle(pending, { error: lost });
+            this.#settle(pending, { error: lost(pending.read) });
         }
         this.#inFlight.clear();
         for (const subscription of this.#subscriptions.values()) {
             clearTimeout(subscription.retry);
+            subscription.catchingUp = false;
             subscription.sentAt = undefined;
             if (wasReady) subscription.onStatus('reconnecting');
         }
@@ -740,7 +773,10 @@ export class InteractiveSocket {
 
     #failedOpen(cause: unknown): void {
         this.#detach();
-        for (const subscription of this.#subscriptions.values()) subscription.onStatus('reconnecting');
+        for (const subscription of this.#subscriptions.values()) {
+            subscription.catchingUp = false;
+            subscription.onStatus('reconnecting');
+        }
         const unreachable = () => {
             if (!this.#hasConnected) {
                 this.#rejectQueue(
@@ -839,7 +875,10 @@ export class InteractiveSocket {
             }
         }
         this.#rejectQueue(error);
-        for (const subscription of this.#subscriptions.values()) subscription.onStatus('reconnecting');
+        for (const subscription of this.#subscriptions.values()) {
+            subscription.catchingUp = false;
+            subscription.onStatus('reconnecting');
+        }
     }
 
     #rejectQueue(error: unknown): void {

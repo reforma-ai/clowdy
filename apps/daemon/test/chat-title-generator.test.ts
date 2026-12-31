@@ -46,10 +46,10 @@ const turnOf = (titles: string[] = [], gate?: { wait(signal?: AbortSignal): Prom
 const silent = turnOf();
 
 /**
- * A stand-in `claude`, `codex` or `cursor-agent`: it prints what `answer` holds and records how it was called (its arguments, its standard input, the folder it ran in and what that
+ * A stand-in `claude` or `codex`: it prints what `answer` holds and records how it was called (its arguments, its standard input, the folder it ran in and what that
  * folder held, the names of the variables it got).
  */
-function standIn(name: 'claude' | 'codex' | 'cursor-agent') {
+function standIn(name: 'claude' | 'codex') {
     const dir = tempDir('chat-title-stand-in');
     const program = join(dir, name);
     const file = (item: string) => join(dir, item);
@@ -106,7 +106,7 @@ function standIn(name: 'claude' | 'codex' | 'cursor-agent') {
 }
 
 /**
- * A daemon whose chats of `cursor`, `claude` and `codex` go to one script engine, and whose `claude`, `codex` and Cursor programs are stand-ins. `cursor` stands for an agent that does not
+ * A daemon whose chats of `copilot`, `claude` and `codex` go to one script engine, and whose `claude` and `codex` programs are stand-ins. `copilot` stands for an agent that does not
  * name chats; `claude` and `codex` for agents that do.
  */
 async function setup(script: Script = silent, options: { timeoutMs?: number } = {}) {
@@ -115,11 +115,11 @@ async function setup(script: Script = silent, options: { timeoutMs?: number } = 
         ['fake', engine],
         ['claude', engine],
         ['codex', engine],
-        ['cursor', engine],
+        ['copilot', engine],
     ]);
     const config = testConfig();
     const agents = testAgents(config);
-    const programs = { claude: standIn('claude'), codex: standIn('codex'), cursor: standIn('cursor-agent') };
+    const programs = { claude: standIn('claude'), codex: standIn('codex') };
     const textGeneration =
         options.timeoutMs === undefined
             ? undefined
@@ -183,7 +183,7 @@ withStandIn('a chat with a provider chosen to write titles', () => {
         h.ok('agents.setChatTitleProvider', { provider: 'claude' });
         programs.claude.title('"Fix login redirect on settings."');
 
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'copilot' });
 
         h.ok('chat.send', { chatId: chat.id, text: FIRST });
         // The first words are the name until the writer answers.
@@ -193,7 +193,6 @@ withStandIn('a chat with a provider chosen to write titles', () => {
 
         expect(programs.claude.runs).toBe(1);
         expect(programs.codex.runs).toBe(0);
-        expect(programs.cursor.runs).toBe(0);
 
         // It was given the person's message and nothing of Clowdy's: not the entry line, not the system prompt, not the folder of the project.
         const given = programs.claude.read('stdin');
@@ -222,17 +221,17 @@ withStandIn('a chat with a provider chosen to write titles', () => {
         expect(titleOf(h, chat.id)).toBe('Fix login redirect on settings');
     });
 
-    test('is titled in the language of the message by Codex or Cursor as well, through the same machinery', async () => {
+    test('is titled in the language of the message by Codex as well, through the same machinery', async () => {
         const { h, engine, programs, project } = await setup();
         const text = 'Исправь редирект после входа на странице настроек';
 
         h.ok('agents.setChatTitleProvider', { provider: 'codex' });
         programs.codex.title('Исправить редирект после входа');
 
-        const first = h.ok('chat.create', { projectId: project.id, engine: 'cursor' }).chat;
+        const chat = h.ok('chat.create', { projectId: project.id, engine: 'copilot' }).chat;
 
-        h.ok('chat.send', { chatId: first.id, text });
-        await waitFor(() => titleOf(h, first.id) === 'Исправить редирект после входа', "Codex's title");
+        h.ok('chat.send', { chatId: chat.id, text });
+        await waitFor(() => titleOf(h, chat.id) === 'Исправить редирект после входа', "Codex's title");
         expect(programs.codex.read('stdin')).toBe(`<message>\n${text}\n</message>`);
         expect(programs.codex.read('argv')).toContain('--ephemeral');
         expect(programs.codex.read('argv')).toContain(join(h.config.dataDir, 'codex-chat-title-instructions.md'));
@@ -242,19 +241,7 @@ withStandIn('a chat with a provider chosen to write titles', () => {
         // The commit message instructions are another file, which a title does not write.
         expect(existsSync(join(h.config.dataDir, 'codex-commit-message-instructions.md'))).toBe(false);
 
-        h.ok('agents.setChatTitleProvider', { provider: 'cursor' });
-        programs.cursor.title('Fix login redirect');
-
-        const second = h.ok('chat.create', { projectId: project.id, engine: 'cursor' }).chat;
-
-        h.ok('chat.send', { chatId: second.id, text: FIRST });
-        await waitFor(() => titleOf(h, second.id) === 'Fix login redirect', "Cursor's title");
-        // Cursor has no system prompt of its own: the instructions are the first lines of what it is given, and the message follows between its tags.
-        expect(programs.cursor.read('stdin')).toContain('You write titles for chats');
-        expect(programs.cursor.read('stdin')).toContain(`<message>\n${FIRST}\n</message>`);
-        expect(programs.cursor.read('stdin')).not.toContain(FIRST_MESSAGE_START);
-        expect(programs.cursor.read('cwd-entries').trim()).toBe('0');
-        await waitFor(() => engine.closed === 2, 'both turns to end');
+        await waitFor(() => engine.closed === 1, 'the turn to end');
     });
 
     test('is given the names of the files attached to the first message, never their content', async () => {
@@ -267,7 +254,7 @@ withStandIn('a chat with a provider chosen to write titles', () => {
             body: 'SECRET CONTENT OF THE FILE',
         });
         const file = (await upload.json()) as { id: string };
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'copilot' });
 
         h.ok('chat.send', { chatId: chat.id, text: FIRST, attachmentIds: [file.id] });
         await waitFor(() => titleOf(h, chat.id) === 'Title from claude', 'the generated title');
@@ -284,7 +271,7 @@ withStandIn('a chat with a provider chosen to write titles', () => {
         h.ok('agents.setChatTitleProvider', { provider: 'claude' });
         programs.claude.sleep(1);
 
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'copilot' });
 
         h.ok('chat.send', { chatId: chat.id, text: FIRST });
         await waitFor(() => programs.claude.runs === 1, 'the writer to start');
@@ -304,7 +291,7 @@ withStandIn('a chat with a provider chosen to write titles', () => {
             h.ok('agents.setChatTitleProvider', { provider: 'claude' });
             programs.claude.exit(1);
 
-            const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+            const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'copilot' });
 
             h.ok('chat.send', { chatId: chat.id, text: FIRST });
             await waitFor(() => engine.closed === 1, 'the turn to end');
@@ -337,7 +324,7 @@ withStandIn('a chat with a provider chosen to write titles', () => {
             h.ok('agents.setChatTitleProvider', { provider: 'claude' });
             programs.claude.title('  \n');
 
-            const empty = h.ok('chat.create', { projectId: project.id, engine: 'cursor' }).chat;
+            const empty = h.ok('chat.create', { projectId: project.id, engine: 'copilot' }).chat;
 
             h.ok('chat.send', { chatId: empty.id, text: FIRST });
             await waitFor(() => warn.mock.calls.length === 1, 'the warning for the empty answer');
@@ -346,7 +333,7 @@ withStandIn('a chat with a provider chosen to write titles', () => {
             programs.claude.title('Too late');
             programs.claude.sleep(3);
 
-            const slow = h.ok('chat.create', { projectId: project.id, engine: 'cursor' }).chat;
+            const slow = h.ok('chat.create', { projectId: project.id, engine: 'copilot' }).chat;
 
             h.ok('chat.send', { chatId: slow.id, text: 'Another request' });
             await waitFor(() => warn.mock.calls.length === 2, 'the warning for the slow writer');
@@ -360,12 +347,12 @@ withStandIn('a chat with a provider chosen to write titles', () => {
 
     test('is the first words when no provider is chosen, and nothing leaves the chat', async () => {
         const { h, engine, programs, project } = await setup();
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'copilot' });
 
         h.ok('chat.send', { chatId: chat.id, text: FIRST });
         await waitFor(() => engine.closed === 1, 'the turn to end');
         expect(titleOf(h, chat.id)).toBe(FIRST);
-        expect([programs.claude.runs, programs.codex.runs, programs.cursor.runs]).toEqual([0, 0, 0]);
+        expect([programs.claude.runs, programs.codex.runs]).toEqual([0, 0]);
     });
 
     test('is not asked at the start of the run, only when the first turn is over', async () => {
@@ -374,7 +361,7 @@ withStandIn('a chat with a provider chosen to write titles', () => {
 
         h.ok('agents.setChatTitleProvider', { provider: 'claude' });
 
-        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'cursor' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'copilot' });
 
         h.ok('chat.send', { chatId: chat.id, text: FIRST });
         await waitFor(() => engine.turns.length === 1, 'the turn to start');
@@ -392,7 +379,7 @@ withStandIn('a chat with a provider chosen to write titles', () => {
 
         h.ok('agents.setChatTitleProvider', { provider: 'claude' });
 
-        for (const agent of ['claude', 'codex', 'cursor']) {
+        for (const agent of ['claude', 'codex', 'copilot']) {
             const { chat } = h.ok('chat.create', { projectId: project.id, engine: agent });
 
             h.ok('chat.send', { chatId: chat.id, text: FIRST });
@@ -400,7 +387,7 @@ withStandIn('a chat with a provider chosen to write titles', () => {
         }
 
         await waitFor(() => engine.closed === 3, 'the turns to end');
-        expect([programs.claude.runs, programs.codex.runs, programs.cursor.runs]).toEqual([0, 0, 0]);
+        expect([programs.claude.runs, programs.codex.runs]).toEqual([0, 0]);
     });
 
     test('asks when the agent gave only titles that were refused: the echo of the message, and one that names Clowdy', async () => {
@@ -442,8 +429,8 @@ withStandIn('a chat with a provider chosen to write titles', () => {
         h.ok('agents.setChatTitleProvider', { provider: 'claude' });
 
         const { id: taskId } = h.fixtureTask({ projectId: project.id, title: 'Fix it' }).task;
-        const named = h.startFixture({ taskId, engine: 'cursor' });
-        const renamed = h.ok('chat.create', { projectId: project.id, engine: 'cursor' }).chat;
+        const named = h.startFixture({ taskId, engine: 'copilot' });
+        const renamed = h.ok('chat.create', { projectId: project.id, engine: 'copilot' }).chat;
 
         h.ok('chat.send', { chatId: renamed.id, text: FIRST });
         await waitFor(() => engine.turns.length === 2, 'both turns to start');
@@ -461,12 +448,12 @@ withStandIn('a chat with a provider chosen to write titles', () => {
 
         h.ok('agents.setChatTitleProvider', { provider: 'claude' });
 
-        const cursorChat = h.ok('chat.create', { projectId: project.id, engine: 'cursor' }).chat;
+        const copilotChat = h.ok('chat.create', { projectId: project.id, engine: 'copilot' }).chat;
 
-        h.ok('chat.send', { chatId: cursorChat.id, text: FIRST });
+        h.ok('chat.send', { chatId: copilotChat.id, text: FIRST });
         await waitFor(() => engine.closed === 1, 'the first turn to end');
-        await waitFor(() => titleOf(h, cursorChat.id) === 'Title from claude', 'the generated title');
-        h.ok('chat.send', { chatId: cursorChat.id, text: 'One more thing' });
+        await waitFor(() => titleOf(h, copilotChat.id) === 'Title from claude', 'the generated title');
+        h.ok('chat.send', { chatId: copilotChat.id, text: 'One more thing' });
         await waitFor(() => engine.closed === 2, 'the second turn to end');
 
         expect(engine.turns[0].title).toMatchObject({ onTitle: expect.any(Function) });
@@ -484,8 +471,8 @@ describe('the chat title provider setting', () => {
 
         expect(await chosen(h)).toEqual([]);
 
-        h.ok('agents.setChatTitleProvider', { provider: 'cursor' });
-        expect(await chosen(h)).toEqual(['cursor']);
+        h.ok('agents.setChatTitleProvider', { provider: 'copilot' });
+        expect(await chosen(h)).toEqual(['copilot']);
 
         for (const provider of ['antigravity', 'kimi', 'nobody']) {
             const result = h.send('agents.setChatTitleProvider', { provider });
@@ -493,18 +480,18 @@ describe('the chat title provider setting', () => {
             expect(result).toMatchObject({ ok: false, error: { code: 'invalid' } });
         }
 
-        expect(await chosen(h)).toEqual(['cursor']);
+        expect(await chosen(h)).toEqual(['copilot']);
 
         // The stored choice is in `agents.json`, which the next daemon reads.
         expect(JSON.parse(readFileSync(join(h.config.dataDir, 'agents.json'), 'utf8')).chatTitleProvider).toBe(
-            'cursor'
+            'copilot'
         );
         await h.stop();
 
         const restarted = await startHarness(h.config, { agents: testAgents(h.config) });
 
         harnesses.push(restarted);
-        expect(await chosen(restarted)).toEqual(['cursor']);
+        expect(await chosen(restarted)).toEqual(['copilot']);
 
         restarted.ok('agents.setChatTitleProvider', { provider: null });
         expect(await chosen(restarted)).toEqual([]);

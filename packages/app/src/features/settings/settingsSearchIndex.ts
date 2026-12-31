@@ -49,6 +49,15 @@ export interface SettingsSearchEntry {
 }
 
 const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
+    {
+        id: 'developer-tools.catalog',
+        pageId: 'developer-tools',
+        targetId: 'developer-tools.catalog',
+        label: m.desktop_tools_title,
+        description: m.desktop_tools_description,
+        keywords:
+            'node npm npx bun pnpm python uv ripgrep rg jq java go rust cargo rustup docker git gh glab install ignore version developer tools',
+    },
     // Appearance
     {
         id: 'appearance.language',
@@ -584,6 +593,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'bitbucket codeberg azure devops gitea public key id_ed25519 id_rsa openssh',
     },
     {
+        id: 'source-control.commit-author',
+        pageId: 'source-control',
+        targetId: 'source-control.commit-author',
+        label: m.desktop_commit_author,
+        description: m.desktop_commit_author_form_description,
+        keywords: 'git identity user.name user.email name email committer',
+    },
+    {
         id: 'source-control.git-text-provider',
         pageId: 'source-control',
         targetId: 'source-control.git-text-provider',
@@ -789,7 +806,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         pageId: 'providers',
         targetId: 'providers.clis',
         label: m.desktop_settings_copy_provider_clis,
-        keywords: 'agent claude codex cursor gemini custom',
+        keywords: 'agent claude codex gemini custom',
     },
 
     // Delegation

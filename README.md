@@ -7,7 +7,7 @@
   <p>Pronounced “cloudy” /ˈklaʊdi/</p>
   <p><strong>Build with a whole team of AI agents. Stay in control of everything.</strong></p>
   <p>Clowdy is a free, open-source Agentic Development Environment (ADE). Run agents across providers and worktrees in one workspace using the models and subscriptions you already have.</p>
-  <p>Works with Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent, Pi and Oh My Pi (omp).</p>
+  <p>Works with Claude Code, Codex, Antigravity, Grok Build, Kimi Code, OpenCode, GitHub Copilot CLI, Hermes Agent, Pi and Oh My Pi (omp).</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
   <p>
     <a href="https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-arm64.dmg"><strong>Download for Mac (Apple silicon)</strong></a> |
@@ -23,6 +23,7 @@
 Running one coding agent is easy. Running a whole team across several projects without losing track of decisions, changes and responsibilities is a different challenge. That's why Clowdy exists.
 
 - **Control your agents:** Pick providers, models and roles. Delegate, monitor and steer their work. Enable fast mode in supported chats.
+- **Developer tools (preview, awaiting integration):** Check each device’s developer tools in Settings, install or ignore missing ones, and recover a failed worktree setup by installing its missing tool from the card.
 - **Set up tools once:** Share skills and MCP servers across supported agents. Give each Space the tools its projects need.
 - **Keep context across agents:** One memory shared by Claude, Codex and every other agent, and a chat that can move to another provider mid-conversation without losing its history.
 - **Control the process:** Define how agents plan, review and deliver. Decide when they need your input.
@@ -31,7 +32,7 @@ Running one coding agent is easy. Running a whole team across several projects w
 
 And it all feels effortless: the tools you use dozens of times a day are right beside the conversation, not scattered across apps and terminal windows.
 
-The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. System notifications for activity received while the app is running are awaiting integration. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), changes to the mobile app and its shared packages on `main` publish Android APKs to the mobile GitHub prerelease and upload iPhone and iPad builds to TestFlight. An optional Nightly app builds from `next` and can be installed alongside Stable. The GitHub APK checks its own channel for updates in Settings.
+The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. System notifications cover activity received while the app is running. On Android, Clowdy Cloud also sends push notifications while it is closed, and iPhone and iPad follow with their TestFlight release. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), an approved [Stable release](GITFLOW.md#releases) publishes Android APKs to the mobile GitHub prerelease and uploads iPhone and iPad builds to TestFlight (release workflow awaiting integration). An optional Nightly app builds from `main` and can be installed alongside Stable. The GitHub APK checks its own channel for updates in Settings.
 
 ## Installation
 
@@ -53,7 +54,7 @@ Open Clowdy, install or sign in to a supported agent, add a Space with your proj
 
 On Desktop, **Continue without signing in** opens a local workspace for your folders and configured agents (awaiting release integration). Sign in for tasks, shared memory, sync and collaboration. To use an existing local Space with your account, open its settings and choose **Connect**. The folders and chats already on the device stay with that Space.
 
-The **Release channel** setting in **About** lets you choose Stable or daily Nightly updates from `next`. The choice belongs to your account: your other desktop apps and the managed Linux servers you own follow it. Compatible desktop updates apply on relaunch (awaiting release integration).
+The **Release channel** setting in **About** lets you choose Stable or Nightly updates that build after changes land on `main` (workflow change awaiting integration). The choice belongs to your account. Your other desktop apps and the managed Linux servers you own follow it. Compatible desktop updates apply on relaunch (awaiting release integration).
 
 ## What makes Clowdy different
 
@@ -126,7 +127,7 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Outputs in one place** (awaiting integration): The Info panel lists the files, folders, links and generated images a chat, its threads and its tasks produced, so a plan, report, image preview or link is one click away.
 
-**Image generation from any agent** (awaiting integration): Agents without an image tool of their own can generate and edit images through Codex, Antigravity or Cursor. Choose the image provider and an optional fallback in Settings → Chat. Generated images appear as native cards in the conversation and open in the gallery preview from Outputs.
+**Image generation from any agent** (awaiting integration): Agents without an image tool of their own can generate and edit images through Codex or Antigravity. Choose the image provider and an optional fallback in Settings → Chat. Generated images appear as native cards in the conversation and open in the gallery preview from Outputs.
 
 **Screenshots in chat** (awaiting integration): Open an image an agent shares from the conversation or its Outputs while the original file is available.
 
@@ -146,6 +147,7 @@ A monorepo, frontend and backend in separate repositories, or a dozen unrelated 
 - **Shared Spaces on a new device (awaiting integration):** Open the Space and start working. Clowdy links the folders it finds on this computer and prepares a place for each of the others, which stay grey in the sidebar until they have files, or in one row when you have the Space on another device. In **Edit folders** you choose this computer or an enrolled device, locate a folder that is somewhere else, and clone the missing repositories in the background. New users can learn how Spaces work and create their first one from Personal.
 - **Commands and links:** Keep commands, preview servers, and links for a repository. Add scripts from `package.json` in Info and configure commands to ask for arguments before starting.
 - **Worktree groups:** Chats are grouped by the folder and worktree they run in. Select a group heading to see its path, open Files or Terminal, browse archived chats, and manage that checkout even if it has no active chats. The worktree menu can save a custom name for the sidebar on this device (awaiting integration). Use the chevron to fold the group. By default, the side panel remembers whether it's open and which tab you're using for each checkout. Leave Files open in one worktree and Changes in another, or remember the panel by Space, by chat or across the app.
+- **Background Git updates:** On a schedule you choose, clean and idle checkouts pull from origin and merge their base when there are no conflicts. Turn on Sync to also push commits to published non-default branches (awaiting integration).
 - **Worktree setup and cleanup:** When Clowdy creates a worktree, it can copy local files such as `.env` and run setup commands such as `bun install`. Share these defaults in your repository. Remove worktrees from Settings or let Clowdy clean them up once their changes are merged, their checkouts are clean, and their chats have been archived long enough. [Configure worktree setup](./docs/worktree-setup.md).
 - **Move chats between checkouts:** Drag an idle chat onto a folder or worktree heading in the same Space and on the same machine, or use its worktree menu to choose a checkout or create one. The next turn uses the destination and keeps the chat history.
 
@@ -212,7 +214,7 @@ Clowdy brings the developer tools and the conversation together:
 
 In the remote execution preview, connect to a Linux machine over managed SSH or pair execution machines with your self-hosted collaboration backend. Start a remote chat and use the same Files, Terminal, Changes and project controls from your desktop. Agents can keep working on the server while your laptop is closed. Reconnect to pick up the same chat and worktree. Share Spaces and tasks with your team in the collaboration preview.
 
-Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Cloud & Devices**, over SSH or an authorized Cloud connection (awaiting release integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package; source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
+Managed Linux devices have shared **Check for server updates**, **Update server** and **Automatic updates** controls in **Cloud & Devices**, over SSH or an authorized Cloud connection (awaiting release integration). The server can download and verify a release while chats are active and apply it when the device can restart safely (awaiting integration). Manual updates use the host’s signed release channel and retain their outcome after reconnect. Initial SSH setup installs a verified published package. Source installations require replacement with a supported package. Updated native shells are required for the SSH host-update bridge.
 
 Each device keeps its own agents, permissions, limits, memory and storage settings. Choose the device in **Settings** and change them as you do for this computer (awaiting integration).
 
@@ -240,7 +242,7 @@ Network access serves functionality such as updates, Git hosting integrations an
 
 ## Supported agents
 
-**Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent, Pi and Oh My Pi (omp).** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
+**Claude Code, Codex, Antigravity, Grok Build, Kimi Code, OpenCode, GitHub Copilot CLI, Hermes Agent, Pi and Oh My Pi (omp).** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
 
 Windows installation of built-in provider CLIs through WinGet and vendor PowerShell installers is awaiting integration. Clowdy offers official setup instructions when the selected computer cannot run the installer.
 
@@ -253,7 +255,7 @@ Clowdy starts with one developer and a team of agents. The ambition is to bring 
 Here's where we want to take it:
 
 - **Teams and Clowdy Cloud:** Build together in shared Spaces, coordinate people and agents on the same tasks, and manage access to shared repositories and execution machines. Build on the self-hosted collaboration preview with a managed cloud option.
-- **Mobile app:** Check on your agents, answer their questions and steer development from your phone, while the work continues elsewhere.
+- **Mobile app (development preview):** Check on your agents, answer their questions and steer work from your phone. Side-by-side chat and tool panes for wide phones and foldables are awaiting integration.
 - **Software factories:** Turn a ready backlog into an engineering pipeline. Set rules that trigger agents when tasks are ready, coordinate implementation and review, and keep delivery under your control.
 - **Scheduled automations:** Run recurring or one-off agent jobs, with execution history, progress, and the ability to stop them.
 - **A built-in engineering knowledge base:** Create rich, nested documents attached directly to tasks, like a lightweight Confluence. Bring specs, research, plans, decisions and handoffs into one place where people and agents can collaborate. Deepen the integration with Briefback and other specification workflows.

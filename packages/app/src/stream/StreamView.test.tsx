@@ -1087,8 +1087,8 @@ describe('StreamView', () => {
         const compact = item(4, {
             kind: 'session-handoff',
             reason: 'compact',
-            engine: 'cursor',
-            providerName: 'Cursor',
+            engine: 'grok',
+            providerName: 'Grok Build',
         });
 
         await act(async () => root.render(<StreamView items={[...items, compact]} active />));
@@ -1841,7 +1841,7 @@ describe('StreamView', () => {
 
                     await drawWith(oneMarked, {
                         active: false,
-                        messageActions: { onFork, onHandoff, ownAgent: 'cursor' },
+                        messageActions: { onFork, onHandoff, ownAgent: 'grok' },
                     });
 
                     expect(handoffButtons()).toHaveLength(1);
@@ -1865,7 +1865,7 @@ describe('StreamView', () => {
 
                     await drawWith(twoTurns, {
                         active: false,
-                        messageActions: { onHandoff, ownAgent: 'cursor' },
+                        messageActions: { onHandoff, ownAgent: 'grok' },
                     });
 
                     expect(forkButtons()).toHaveLength(0);
@@ -1878,7 +1878,7 @@ describe('StreamView', () => {
                 });
 
                 it('draws none without a hand-off to make it with, or without the agent to make it on', async () => {
-                    await drawWith(twoTurns, { active: false, messageActions: { ownAgent: 'cursor' } });
+                    await drawWith(twoTurns, { active: false, messageActions: { ownAgent: 'grok' } });
 
                     expect(forkButtons()).toHaveLength(0);
                     expect(handoffButtons()).toHaveLength(0);
@@ -1895,7 +1895,7 @@ describe('StreamView', () => {
                 it('does not wait for a fork that is being made, since a hand-off asks nothing of the daemon', async () => {
                     await drawWith(oneMarked, {
                         active: false,
-                        messageActions: { onFork: vi.fn(), onHandoff: vi.fn(), ownAgent: 'cursor', forkingId: 'i-5' },
+                        messageActions: { onFork: vi.fn(), onHandoff: vi.fn(), ownAgent: 'grok', forkingId: 'i-5' },
                     });
 
                     expect(

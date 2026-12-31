@@ -454,9 +454,9 @@ describe('the sync button in the sidebar', () => {
         vi.spyOn(transport, 'setGitHubRepositoryAccessMode').mockReturnValueOnce(pending.promise);
 
         await openRequestMenu();
-        const choice = (label: string) =>
-            document.querySelector<HTMLElement>(`[role="radiogroup"] [role="radio"][aria-label="${label}"]`)!;
-        const submenu = choice('GitHub CLI').closest('[data-trigger="SubmenuTrigger"]')!;
+        // The access card in the sidebar has the same choice once a switch was refused.
+        const submenu = document.querySelector('[role="radiogroup"]')!.closest('[data-trigger="SubmenuTrigger"]')!;
+        const choice = (label: string) => submenu.querySelector<HTMLElement>(`[role="radio"][aria-label="${label}"]`)!;
         expect(isOff('Generate PR')).toBe(false);
         expect(isOff('Create PR on GitHub')).toBe(false);
         await act(async () => choice('GitHub App').focus());

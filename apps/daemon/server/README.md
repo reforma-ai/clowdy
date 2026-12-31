@@ -16,6 +16,7 @@ Once unpacked manually or built with `./clowdy server build [linux-x64|linux-arm
 - `tar`, coreutils, and `flock` from `util-linux` are needed to unpack or install the package. The direct download also needs `curl` and a working HTTPS trust store.
 - On Ubuntu and Debian, a fresh install or adding a role installs missing runtime packages via APT. Both roles need `ca-certificates`. The daemon also needs Git, an OpenSSH client for SSH Git remotes, and `libatomic1` for provider tools that run on Node.js. It installs `curl` when neither `curl` nor `wget` is available for provider setup. APT runs as root or through passwordless `sudo`. If it cannot install the packages, the script prints the package command for an administrator and exits with code 6. Run the installer again under the account that will use Clowdy.
 - Install, update, and sign in to agents (`claude`, `codex` and the rest) from the app's Providers page or on the host as the same account. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders. Private Git repositories use credentials available to the account that runs the daemon.
+- A regular user with `sudo` rights rather than `root`: agents run with the rights of the account. The installer warns when it installs the daemon as root and goes on.
 - Lingering for the account, so the service survives logout. The installer tries `loginctl enable-linger` itself and, if the host refuses, prints the exact command for someone with root.
 
 ## Roles
@@ -104,9 +105,11 @@ New managed execution devices installed from an official release update automati
 
 The Linux package checks for a higher release number shortly after startup and about once an hour after each check. It uses the release public key packaged with the server to verify the announcement, the versioned server manifest, and the archive for its own architecture before unpacking. A systemd user timer runs the check independently of the daemon. On hosts using Clowdy's background-process launcher, checks run while the daemon is running.
 
-On Stable, eligible packages come from the stable OTA channel and the latest stable desktop release. On Nightly they come from the daily server announcement. When a release changes the daemon protocol, update older desktop apps before connecting them to an upgraded host.
+On Stable, eligible packages come from the stable OTA channel and the latest stable desktop release. On Nightly they come from the server announcement published when relevant changes land on `main`. When a release changes the daemon protocol, update older desktop apps before connecting them to an upgraded host.
 
-The updater skips a stopped daemon or one with active runs. It uses the manual upgrade's database backup, restart, and health checks. A failed or manually rolled-back release is skipped until a newer release is published. Manual upgrades can still install any supported package. Review automatic checks in `journalctl --user -u clowdy-server-update.service` or the daemon log when using the background launcher.
+Manual updates requested from the app and automatic checks prepare one verified archive while chats run, then wait for the first safe idle window. Closing the app does not cancel the request. Waiting does not block new runs or hold the installation lock. Queued and waiting runs, queued and active workflows, pending Autopilot turns, and Git writes all postpone activation. The installer reserves admission only when that work is idle, then uses the manual upgrade's database backup, restart, and health checks.
+
+The request, operation ID, log, and signed archive survive updater and daemon restarts. A watchdog retries stopped preparation or waiting workers at most five times, at intervals of at least 15 seconds. A completed archive is verified again before activation rather than downloaded again. A changed installed release or channel cancels pending work, as does switching automatic updates off for a periodic request. Manual requests remain independent of that setting. A stopped or externally supervised daemon is never restarted by this lifecycle. An updater interrupted during activation reports a failure for inspection instead of repeating an uncertain switch. A failed or manually rolled-back release is skipped until a newer release is published. Manual upgrades can still install any supported package. The server keeps installer output in `server-update-<id>.log` in the installation directory. Review release checks in `journalctl --user -u clowdy-server-update.service` or the daemon log when using the background launcher.
 
 ### Manual upgrades
 
@@ -190,7 +193,7 @@ With the app connected to this host (Settings > Connections), Settings > Provide
 | --- | --- | --- |
 | Install, a copy Clowdy makes (Codex, Kimi Code, Copilot, OpenCode, Pi) | `npm install` into `<data>/provider-clients/<id>`, with the install scripts off | Node.js and npm from you (`~/.local/bin` or the system `PATH`; Kimi Code and Pi need 22.19 or newer), or nothing: Install then first puts a private copy of the newest LTS from nodejs.org in `<data>/node/<version>`: no root, nothing system-wide, your own Node.js stays first wherever it works. Download over https, SHA-256 checked against nodejs.org's `SHASUMS256.txt` (which is not verified with its GPG signature), at most 100 MB, the archive listing checked before it is unpacked. On arm64 and x64 Linux that Node.js needs `libatomic.so.1`: on Debian and Ubuntu `sudo apt install libatomic1`, which a bare image lacks and the card says so when it fails |
 | Install, the vendor's script (Claude Code, Grok, Antigravity, Hermes) | the script of the vendor, fetched by the daemon over https and run by `bash` | `bash`; Claude Code's script also `curl` or `wget` (its own message says so when neither is there); Hermes needs the `libatomic1` package (Debian and Ubuntu: `sudo apt install libatomic1`, which a bare host lacks and the script cannot add without a password) |
-| Update | the CLI's own updater (`claude update`, `codex update`, `grok update`, `agy update`, `cursor-agent update`), or a newer npm copy for the ones Clowdy made | what the CLI's updater needs, such as npm for a Codex that npm installed |
+| Update | the CLI's own updater (`claude update`, `codex update`, `grok update`, `agy update`), or a newer npm copy for the ones Clowdy made | what the CLI's updater needs, such as npm for a Codex that npm installed |
 | Sign in | the vendor's login on the host; the app shows its link and code, and you finish it in the browser of the Mac | see below |
 
 The browser is on the Mac, never on the host, so a login that sends the browser back to `localhost` cannot finish there. The daemon uses the device-code login where the vendor has one:
@@ -198,8 +201,8 @@ The browser is on the Mac, never on the host, so a login that sends the browser 
 | Agent | On a server |
 | --- | --- |
 | Codex | `codex login --device-auth`: a link and a code. The ChatGPT account or workspace must allow device-code sign-in |
-| Kimi Code, Copilot, Grok, Hermes | their own device-code login (`kimi login`, `copilot login --device-code`, `grok login --device-auth`, `hermes auth add nous --type oauth --no-browser`): a link and a code |
-| Cursor | `cursor-agent login`: a link; the program waits for the answer, and nothing is entered |
+| Kimi Code, Copilot, Hermes | their own device-code login (`kimi login`, `copilot login --device-code`, `hermes auth add nous --type oauth --no-browser`): a link and a code |
+| Grok | `grok login --device-auth`: a link with no code, and it finishes by itself |
 | Claude Code, Antigravity | the login (`claude auth login --claudeai`, `agy acp --login`) prints a link and waits on its standard input for the code the page shows: the card shows the link and a box, and what you paste goes to the program on the host and nowhere else (it is never logged or shown again) |
 | Pi, OpenCode | a login only a terminal runs (Pi's `/login` menu; `opencode auth login` picks an integration and a method, and OpenAI has a method named `chatgpt-headless`): the card has **Sign in in terminal**, which opens a terminal on this host, in the personal space, with the command already typed and run, so you never need an ssh connection of your own. The terminal ends when the login does and the card reads the sign-in again |
 
@@ -344,6 +347,27 @@ For local testing only, set `CLOWDY_BACKEND_MAIL_DEVELOPMENT=1` and either
 `CLOWDY_BACKEND_MAIL=file` with an absolute `CLOWDY_BACKEND_MAIL_DIR`. Never
 use development mail settings for real accounts.
 
+## Push notifications
+
+A backend with keys for Google or Apple tells a signed-in phone about a chat that finished, failed or needs an answer while the app is closed. Without keys the phones keep the notifications they show themselves. The keys must belong to the project and the team that the phone apps are built with, so this is for Clowdy Cloud and not for a backend that serves the published apps.
+
+Put the files beside the settings and let only the service account read them:
+
+```sh
+install -m 600 firebase.json ~/.config/clowdy/fcm-service-account.json
+install -m 600 AuthKey_KEYID12345.p8 ~/.config/clowdy/apns-key.p8
+```
+
+Then name them with their full paths in `~/.config/clowdy/backend.env` and restart the backend:
+
+| Variable | Value |
+| --- | --- |
+| `CLOWDY_BACKEND_FCM_SERVICE_ACCOUNT` | Path to the JSON key of the Firebase service account, for Android |
+| `CLOWDY_BACKEND_APNS_KEY` | Path to the `.p8` key from Apple, for iPhone and iPad |
+| `CLOWDY_BACKEND_APNS_KEY_ID`, `CLOWDY_BACKEND_APNS_TEAM_ID` | The 10-character IDs of that key and of the team |
+
+Each platform is on only with all its settings. A part of the Apple ones, or a file that is missing or not valid, stops the start with a message that names the setting. The server needs outgoing HTTPS to `oauth2.googleapis.com`, `fcm.googleapis.com` and `api.push.apple.com`. The title of the chat passes through to Google or Apple and is not kept. `uninstall --purge` does not know these files: delete them yourself.
+
 ## Task attachment storage
 
 Clowdy Cloud and backends with public registration default to a 1 GiB allowance for each Organization, including an account's personal Organization, and a 5 GiB free-space reserve on the attachment volume. All Spaces in an Organization share the allowance. The charge includes detached attachments, an estimate for filesystem allocation, and files awaiting deletion. When an Organization exceeds its allowance, existing attachments remain accessible and new uploads are refused. An upload also fails if the attachment volume would fall below the reserve.
@@ -393,7 +417,7 @@ The service runs in the account's cgroup: stopping or restarting it ends its age
 
 ## Build and release
 
-`bun apps/daemon/scripts/server-bundle.ts <outdir> <version> <linux-x64|linux-arm64>` writes `clowdy-server-<version>-linux-<arch>.tar.gz` and its `.sha256` (`sha256sum -c` format). It downloads the pinned Bun and ripgrep once, checks them against the hashes in `apps/desktop/scripts/bun-runtime.ts` and `ripgrep.ts`, and reuses `apps/desktop/runtime/<target>`. The x64 package carries Bun's baseline build, which runs on CPUs without AVX2. `.github/workflows/release-ota.yml` (`apps/desktop/scripts/publish-ota.ts`) builds, signs, and publishes these packages with `server-manifest-<version>.json` under release tag `server-<version>`.
+`bun apps/daemon/scripts/server-bundle.ts <outdir> <version> <linux-x64|linux-arm64>` writes `clowdy-server-<version>-linux-<arch>.tar.gz` and its `.sha256` (`sha256sum -c` format). It downloads the pinned Bun and ripgrep once, checks them against the hashes in `apps/desktop/scripts/bun-runtime.ts` and `ripgrep.ts`, and reuses `apps/desktop/runtime/<target>`. The x64 package carries Bun's baseline build, which runs on CPUs without AVX2. `.github/workflows/release-ota.yml` (`apps/desktop/scripts/publish-ota.ts`) builds, signs, and publishes these packages with `server-manifest-<version>.json` under release tag `server-<version>`. A shell release carries the same signed Linux assets as a bootstrap. Stable OTA publication also copies those files to the versioned server release for existing installers and version-pinned installs.
 
 The files of the package:
 

@@ -66,6 +66,60 @@ describe('affectedChats', () => {
             delete: '1 chat and 3 threads will be permanently deleted',
         });
     });
+
+    it('excludes idle side chats from affectedChats while keeping an active side chat as a blocker', () => {
+        const workspace = { id: 'wks_1', folderId: 'fld', path: '/wt', managed: true, ready: true };
+        const side = chat('side', { title: 'Quick ask', sideChat: true, workspace, orchestratorRunId: 'run_side' });
+        const main = chat('main', { title: 'Main', workspace, archivedAt: 1 });
+
+        const idle = affectedChats(
+            { path: '/wt', workspaceId: 'wks_1', chats: [{ id: 'main', title: 'Main', archived: true }] },
+            {
+                chats: [main, side],
+                runs: [
+                    {
+                        id: 'run_side',
+                        rootRunId: 'run_side',
+                        projectId: 'p',
+                        chatId: 'side',
+                        role: 'orchestrator',
+                        name: 'Orchestrator',
+                        summary: '',
+                        engine: 'codex',
+                        status: 'succeeded',
+                        createdAt: 1,
+                    },
+                ],
+            },
+            'fld'
+        );
+        expect([...idle.ids]).toEqual(['main']);
+        expect(idle.blocker).toBeUndefined();
+
+        const active = affectedChats(
+            { path: '/wt', workspaceId: 'wks_1', chats: [{ id: 'main', title: 'Main', archived: true }] },
+            {
+                chats: [main, side],
+                runs: [
+                    {
+                        id: 'run_side',
+                        rootRunId: 'run_side',
+                        projectId: 'p',
+                        chatId: 'side',
+                        role: 'orchestrator',
+                        name: 'Orchestrator',
+                        summary: '',
+                        engine: 'codex',
+                        status: 'running',
+                        createdAt: 1,
+                    },
+                ],
+            },
+            'fld'
+        );
+        expect([...active.ids]).toEqual(['main']);
+        expect(active.blocker).toContain('Quick ask');
+    });
 });
 
 describe('the device of a removal', () => {

@@ -321,7 +321,7 @@ describe('ChatPage', () => {
     it('omits unavailable agents from the choices even when saved', async () => {
         act(() => {
             store.agents.find(agent => agent.id === 'codex')!.status = 'missing';
-            store.agents.find(agent => agent.id === 'cursor')!.enabled = false;
+            store.agents.find(agent => agent.id === 'grok')!.enabled = false;
             newChatDefaults.setEngine('codex');
         });
         expect(select('Agent').textContent).toBe('Codex (unavailable)');
@@ -330,9 +330,9 @@ describe('ChatPage', () => {
             item => item.textContent === 'Codex'
         );
         expect(unavailable).toBeUndefined();
-        expect([...document.body.querySelectorAll('[role="option"]')].some(item => item.textContent === 'Cursor')).toBe(
-            false
-        );
+        expect(
+            [...document.body.querySelectorAll('[role="option"]')].some(item => item.textContent === 'Grok Build')
+        ).toBe(false);
         await press(
             [...document.body.querySelectorAll<HTMLElement>('[role="option"]')].find(
                 item => item.textContent === 'Last used'

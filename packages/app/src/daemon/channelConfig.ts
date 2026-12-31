@@ -4,11 +4,14 @@ export interface TransportCapabilities {
     /** Default clone previews scoped to the Space on the selected device. */
     spaceCloneTarget?: boolean;
     spaceFolderReset?: boolean;
+    deviceTools?: boolean;
     deviceBrowserTabs?: boolean;
     /** Exact hosted target resolution; absent until an authenticated provider is enabled */
     hostedBrowserTargets?: boolean;
     /** Explicit hosted-browser-stream operation advertisement; absent means HTTP polling */
     hostedBrowserStream?: boolean;
+    /** The relay on the way takes `chat.retrySetup`. */
+    setupRetry?: boolean;
     localFilesystem: boolean;
     localClientTrust: boolean;
     healthRequiresAuth: boolean;
@@ -34,7 +37,7 @@ export function resolveChannelConfig(options: {
         capabilities: {
             localFilesystem: kind === 'local',
             localClientTrust: kind === 'local',
-            healthRequiresAuth: kind === 'cloud-web',
+            healthRequiresAuth: kind !== 'local',
             protocolHeader: kind === 'cloud-web' ? 'x-clowdy-backend-protocol' : PROTOCOL_HEADER,
             protocolVersion: kind === 'cloud-web' ? BACKEND_PROTOCOL_VERSION : PROTOCOL_VERSION,
         },

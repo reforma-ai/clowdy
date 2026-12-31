@@ -44,6 +44,8 @@ export class RunStream {
     #cursor: string | undefined;
     #eventCursor = 0;
     #overflow = false;
+    /** Spent by `retryFailed` until a fetch succeeds: a history whose fetch itself drops the connection must not drop it again on every reconnect. */
+    #retried = false;
     #read: AbortController | undefined;
     #olderRead: AbortController | undefined;
     #olderPending: Array<({ item: StreamItem } | { fromSeq: number }) & { cursor?: number }> | undefined;
@@ -179,6 +181,7 @@ export class RunStream {
                     .filter(change => change.cursor === undefined || change.cursor > this.#eventCursor)
                     .forEach(change => ('item' in change ? this.#put(change.item) : this.#cut(change.fromSeq)));
                 this.status = 'ready';
+                this.#retried = false;
                 this.#markFirstEntrance();
                 this.error = '';
             });
@@ -194,6 +197,14 @@ export class RunStream {
                       : String(error);
             });
         }
+    }
+
+    /** After a reconnect: fetches again what failed, once until a fetch succeeds. */
+    async retryFailed(): Promise<void> {
+        if (this.status !== 'failed' || this.#retried) return;
+
+        this.#retried = true;
+        await this.reload(this.#cursor === undefined, true);
     }
 
     /** Older pages cannot override changes observed while the request was in flight. */
@@ -401,6 +412,11 @@ export class StreamStore {
                 this.#released.delete(runId);
             }
         });
+    }
+
+    /** After a reconnect that needs no resync: a stream whose fetch the drop took would otherwise stay failed until the person retries. */
+    retryFailed(): void {
+        for (const stream of this.#streams.values()) void stream.retryFailed();
     }
 
     /** After a resync: every held stream may have missed items and is fetched again; the rest are dropped. */

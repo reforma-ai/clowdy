@@ -256,26 +256,14 @@ describe('Composer without a chat', () => {
         expect(text()).toBe('');
     });
 
-    it('opens the new chat after its first messages have loaded', async () => {
-        let finish!: (items: never[]) => void;
-        transport.getItems.mockImplementationOnce(() => new Promise(resolve => (finish = resolve)));
-        await mount(input => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted({ runId: 'run-1' })));
-        type('Build the thing');
-        await pressEnter();
-
-        expect(started).toEqual([]);
-        await act(async () => finish([]));
-        expect(started).toEqual(['c-new']);
-    });
-
-    it('opens the new chat when loading its messages fails, without sending again', async () => {
-        transport.getItems.mockRejectedValueOnce(new Error('Offline'));
+    it('hands the chat to the conversation without waiting for history', async () => {
+        transport.getItems.mockImplementationOnce(() => new Promise(() => {}));
         await mount(input => (input.type === 'chat.create' ? accepted({ chat: made }) : accepted({ runId: 'run-1' })));
         type('Build the thing');
         await pressEnter();
 
         expect(started).toEqual(['c-new']);
-        expect(sent.map(input => input.type)).toEqual(['chat.create', 'chat.send']);
+        expect(transport.getItems).not.toHaveBeenCalled();
     });
 
     it('makes nothing for an empty or blank message', async () => {

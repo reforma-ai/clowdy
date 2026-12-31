@@ -28,7 +28,6 @@ it('defaults to checkout and persists the selected base policy in the daemon', a
             )
         );
         const button = () => named<HTMLButtonElement>(container, 'button', 'Start from')!;
-        expect(container.querySelector('[data-settings-search-id="worktrees.start-from"] svg')).not.toBeNull();
         expect(button().textContent).toBe('Main worktree branch');
         await act(async () => button().click());
         const options = [...document.querySelectorAll<HTMLElement>('[role="option"]')];

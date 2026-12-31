@@ -106,6 +106,7 @@ function standIns({ ssh, shell }: { ssh?: string; shell?: string }) {
         dir,
         'shell',
         `echo "$@" >> '${shellLog}'`,
+        `pwd > '${join(dir, 'shell.cwd')}'`,
         'echo "Last login: Mon"',
         `printf '__CLOWDY_SOCK__%s__CLOWDY_SOCK__' '${shell ?? ''}'`,
         'echo "motd"'
@@ -191,6 +192,8 @@ withStandIns('WriteEnvironment', () => {
             // Run as the `PATH` is taken: an interactive login shell, whose startup noise is ignored.
             expect(calls(stand.shellLog)).toHaveLength(1);
             expect(calls(stand.shellLog)[0]).toStartWith('-ilc printf');
+            // Not from the temporary folder, where another account can leave files that the startup files' programs read.
+            expect(calls(join(stand.dir, 'shell.cwd'))).toEqual(['/']);
         }
     });
 
@@ -260,5 +263,19 @@ withStandIns('WriteEnvironment', () => {
 
         expect(env).toMatchObject({ GIT_TERMINAL_PROMPT: '0', SSH_AUTH_SOCK: LAUNCHD });
         expect(calls(stand.sshLog)).toEqual([]);
+    });
+
+    test('includes existing user tool directories on PATH so commit hooks find installed tools', async () => {
+        const stand = standIns({ ssh: '/tmp/clowdy-test/secretive.sock' });
+        const home = tempDir('write-env-tools');
+        const localBin = join(home, '.local', 'bin');
+        const bunBin = join(home, '.bun', 'bin');
+        mkdirSync(localBin, { recursive: true });
+        mkdirSync(bunBin, { recursive: true });
+
+        const env = await environment({ HOME: home, PATH: stand.bin }, { home }).of(repositoryWithOrigin());
+        const entries = env.PATH.split(':');
+        expect(entries).toContain(localBin);
+        expect(entries).toContain(bunBin);
     });
 });

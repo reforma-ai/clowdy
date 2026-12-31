@@ -34,6 +34,7 @@ import { prepareFork } from '../runs/fork';
 import { requireEnabled, sendMessage } from '../runs/messages';
 import { boundNote } from '../runs/prompts';
 import { isAtRest } from '../runs/queue';
+import { prepareSetupRetry } from '../runs/retrySetup';
 import { PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
 import { deleteOriginBranch } from './originBranch';
 
@@ -229,6 +230,7 @@ function makeChat(
         {
             ...rest,
             owner,
+            creationRequestId: command.requestId,
             ...(task && !command.title?.trim() && { title: titleFrom(task.title) }),
             ...(worktree && { workspace: worktree }),
             ...(repository && { repository }),
@@ -405,7 +407,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
  */
 export const chatAsyncHandlers: Pick<
     AsyncHandlers,
-    'chat.create' | 'chat.fork' | 'chat.edit' | 'chat.setArchived' | 'chat.delete'
+    'chat.create' | 'chat.fork' | 'chat.edit' | 'chat.retrySetup' | 'chat.setArchived' | 'chat.delete'
 > = {
     /**
      * A task can require a backend read. A `workspace` waits for git after the task, agent, folder and project have been checked.
@@ -494,6 +496,8 @@ export const chatAsyncHandlers: Pick<
             handoffDoc: command.handoffDoc,
         }),
 
+    'chat.retrySetup': (services, command) => prepareSetupRetry(services, command.chatId, command.skipFailed === true),
+
     'chat.setArchived': async (services, command) => {
         assertRemovalAsked(command);
         if (!command.archived) throw invalid('A chat that is brought back keeps its worktree');
@@ -562,12 +566,13 @@ async function removeWithChat(
 ): Promise<() => unknown> {
     const { store, config } = services;
     const chat = requireChat(store, command.chatId);
-    // An archived chat of the same worktree may still hold a session open in it.
-    const archived = (chat.workspace ? chatsOfWorkspace(store.db, chat.workspace.id) : []).filter(
-        id => getChat(store.db, id)?.archivedAt !== undefined
-    );
+    // An archived chat or an idle side chat of the same worktree may still hold a session open in it.
+    const linked = (chat.workspace ? chatsOfWorkspace(store.db, chat.workspace.id) : []).filter(id => {
+        const candidate = getChat(store.db, id);
+        return candidate !== undefined && (candidate.archivedAt !== undefined || candidate.sideChat === true);
+    });
 
-    const closing = closeIdleSessions(services, workflowTree(store, chat.id), archived);
+    const closing = closeIdleSessions(services, workflowTree(store, chat.id), linked);
     if (closing) await closing;
     cancelWorkflowsOfTree(services, chat.id, `The chat that started the workflow was ${done}`);
 

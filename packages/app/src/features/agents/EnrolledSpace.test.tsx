@@ -12,7 +12,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createUnavailableTransport } from '../../daemon/config';
-import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
@@ -21,7 +26,7 @@ import { DeviceStatusToast } from '../../shell/DeviceStatusToast';
 import { deviceStatusBecomes, deviceStatusText } from '../../shell/deviceStatusText.testing';
 import { Shell } from '../../shell/Shell';
 import { ProjectProvider, ProjectUiProvider, RootStore, RootStoreProvider } from '../../stores';
-import { BANNER_DELAY_MS } from '../../stores/RootStore';
+import { BANNER_DELAY_MS, ENROLLED_OFFLINE_STALE_MS } from '../../stores/RootStore';
 import { Backends } from '../backends/backendsStore';
 import { fixtureBackends } from '../backends/fixtureBackends';
 import { newChatDraftKey } from '../chats/composerDrafts';
@@ -33,6 +38,7 @@ import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { SettingsWindow } from '../settings/SettingsWindow';
+import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { AgentList } from './AgentList';
 import { DraftChat } from './DraftChat';
 import { DraftFolderSelect } from './DraftFolderSelect';
@@ -44,6 +50,7 @@ import { worktreeKey } from './worktreeCards';
 
 import type { BackendMachineView, Project, RootSnapshot, WorkerSpaceFolderAttachRequest } from '@clowdy/protocol';
 import type { BackendConnection, BackendsBridge, BackendWorkspaceBinding } from '../../bridge/backends';
+import type { FixtureData } from '../../daemon/fixtureData';
 import type { KeyValueStorage } from '../../stores/storage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -62,6 +69,7 @@ describe('Enrolled machines in one Space', () => {
     let reactRoot: Root;
     let localTransport: FixtureTransport;
     let remoteTransport: FixtureTransport;
+    let remoteData: FixtureData;
     let ensureCalls: string[];
 
     beforeEach(() => {
@@ -71,7 +79,7 @@ describe('Enrolled machines in one Space', () => {
         reactRoot = createRoot(container);
         ensureCalls = [];
         localTransport = new FixtureTransport({ data: createFixtureData() });
-        const remoteData = createFixtureData();
+        remoteData = createFixtureData();
         remoteData.projects = [
             {
                 id: 'prj_remote',
@@ -733,6 +741,88 @@ describe('Enrolled machines in one Space', () => {
         }
     );
 
+    it('opens the other device’s worktree overview with its running terminal', async () => {
+        localTransport = new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) });
+        const remoteChat = remoteData.chats[0]!;
+        const workspace = {
+            id: 'ws_remote',
+            folderId: 'fld_remote',
+            path: '/home/build/site-preview',
+            branch: 'preview',
+            managed: true,
+            ready: true,
+        };
+        remoteChat.workspace = workspace;
+        remoteData.git['/home/build/site'] = { branch: 'main' };
+        remoteData.worktrees = {
+            '/home/build/site': [{ path: workspace.path, branch: 'preview', head: 'abcdef1' }],
+        };
+        remoteTransport = new FixtureTransport({ data: remoteData });
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const daemonId = 'enrolled:team:machine_build';
+        const started = backends.start(bridge);
+        const ObservedScreen = observer(Screen);
+        try {
+            await started.loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.projectState(remoteChat.projectId)?.status).toBe('ready'));
+            const ui = root.projectUi(FIXTURE_PROJECT_ID);
+            await act(async () => {
+                ui.setGroupByWorktree(true);
+                ui.openChat(FIXTURE_WORKSPACE_CHAT_ID);
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+            expect(root.activePlaceBinding()?.transport).toBe(localTransport);
+
+            const terminals = terminalsStoreOf(remoteWrapped);
+            const startTerminal = () =>
+                terminals.start(remoteChat.projectId, workspace.folderId, undefined, workspace.id);
+            let busyTerminalId: string | undefined;
+            await act(async () => {
+                const session = (await startTerminal())!;
+                session.update({ busy: true });
+                busyTerminalId = session.info.id;
+                await startTerminal();
+            });
+            const button = await vi.waitFor(() => {
+                const target = container.querySelector<HTMLButtonElement>(
+                    `[data-device-section="${daemonId}"] button[aria-label^="${m.desktop_terminal_running_commands({ count: 1 })}"]`
+                );
+                expect(target).not.toBeNull();
+                return target!;
+            });
+            await press(button);
+
+            expect(ui.chatId).toBeNull();
+            expect(ui.checkout).toMatchObject({ daemonId, workspace });
+            expect(ui.sidePanelPlace).toBeNull();
+            expect(ui.sidePanelOpen).toBe(true);
+            expect(ui.sidePanelTab).toBe('terminal');
+            expect(root.panelPlaceBinding()?.transport).toBe(remoteWrapped);
+            expect(terminals.activeOf(remoteChat.projectId, workspace.folderId, workspace.id)?.info.id).toBe(
+                busyTerminalId
+            );
+            expect(
+                container.querySelector(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)?.textContent
+            ).toContain('preview');
+        } finally {
+            root.dispose();
+            started.stop();
+        }
+    });
+
     it('opens folder placement when this computer has no copy of the Space', async () => {
         const { root, backends, bridge } = createMultiMachineSetup();
         const started = backends.start(bridge);
@@ -1373,6 +1463,64 @@ describe('Enrolled machines in one Space', () => {
         await renderWebList([{ ...webBinding, status: 'connecting' }]);
         expect(container.querySelector('[aria-label="Agents"]')?.textContent).not.toContain('No chats yet');
         webRoot.dispose();
+    });
+
+    it('keeps the header of a device that stays offline after its chats are dropped, until they are back', async () => {
+        const daemonId = 'enrolled:team:machine_build';
+        const { root, backends, bridge } = createMultiMachineSetup();
+        const ObservedScreen = observer(Screen);
+        const started = backends.start(bridge);
+        try {
+            await started.loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                )
+            );
+            const section = () => container.querySelector(`[data-device-section="${daemonId}"]`);
+            await vi.waitFor(() => expect(section()?.textContent).toContain('Remote deploy check'));
+
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+            try {
+                act(() => root.applyWorkspaceStatus({ daemonId, status: 'offline' }));
+                expect(section()?.textContent).toContain('Remote deploy check');
+                await act(async () => {
+                    vi.advanceTimersByTime(ENROLLED_OFFLINE_STALE_MS);
+                });
+            } finally {
+                vi.useRealTimers();
+            }
+            expect(root.projectBindings(FIXTURE_PROJECT_ID).find(b => b.daemonId === daemonId)?.state).toBeUndefined();
+            expect(section()?.textContent).toContain('Build box');
+            expect(section()?.querySelector('[data-status="offline"]')?.textContent).toBe('Offline');
+            expect(section()?.textContent).not.toContain('Remote deploy check');
+            expect(section()?.querySelector('button[aria-expanded="true"]')).toBeNull();
+
+            // The cloud that stops answering too does not take the device away.
+            await act(async () => backends.apply([{ ...backends.connectionOf('team')!, status: 'unreachable' }]));
+            expect(section()?.querySelector('[data-status="offline"]')).not.toBeNull();
+            await act(async () => backends.apply([{ ...backends.connectionOf('team')!, status: 'connected' }]));
+
+            // Its place is kept while the chats load again.
+            act(() => root.applyWorkspaceStatus({ daemonId, status: 'connected' }));
+            expect(section()).not.toBeNull();
+            await vi.waitFor(() => expect(section()?.textContent).toContain('Remote deploy check'));
+            expect(section()?.querySelector('[data-status]')).toBeNull();
+        } finally {
+            root.dispose();
+            started.stop();
+        }
     });
 
     it('useOptionalPlaceTransport respects active draftDaemonId even while ui.chatId retains a local chat', async () => {
@@ -3350,6 +3498,8 @@ describe('Enrolled machines in one Space', () => {
             if (args.method === 'POST' && args.path === '/v1/machines/machine_build/spaces/space_site/ensure') {
                 ensureBodies.push(args.body);
                 docsCloned = true;
+                remoteData.projects[0]!.folders.push({ id: 'fld_remote_docs', path: '/home/build/docs' });
+                remoteData.git['/home/build/docs'] = { remoteUrl: 'git@github.com:org/docs.git', branch: 'main' };
                 return {
                     ok: true,
                     status: 200,
@@ -3398,6 +3548,10 @@ describe('Enrolled machines in one Space', () => {
             await vi.waitFor(() => expect(ensureBodies).toEqual([{ folderIds: ['bf_docs'] }]));
             await vi.waitFor(() => expect(ui.draftDaemonId).toBe('enrolled:team:machine_build'));
             expect(ui.draftFolderId).toBe('fld_remote_docs');
+            expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+            // Wait for the remote git read to confirm the repository supports new worktrees.
+            await vi.waitFor(() => expect(ui.draftWorkspaceAutomatic).toBe(false));
+            expect(ui.draftWorkspace).toEqual({ mode: 'new' });
         } finally {
             root.dispose();
         }

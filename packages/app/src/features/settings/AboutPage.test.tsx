@@ -11,9 +11,10 @@ import { RootStore, RootStoreProvider } from '../../stores';
 import { devicePreferences } from '../../stores/devicePreferences';
 import { AboutPage } from './AboutPage';
 import { nameOf } from './accessibleName';
+import { SettingsWindow } from './SettingsWindow';
 
 import type { DesktopBridge, UpdateStatus } from '../../bridge/bridge';
-import type { MobileAppUpdates } from '../../platform/mobileHooks';
+import type { MobileAppUpdates, MobilePlatformHooks } from '../../platform/mobileHooks';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -42,6 +43,24 @@ const press = (name: string) =>
     act(async () => {
         button(name)!.click();
     });
+
+const aboutOption = () =>
+    [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
+        option => option.textContent?.trim() === m.desktop_about()
+    );
+
+async function drawCloudSettings(mobileHooks?: MobilePlatformHooks) {
+    if (mobileHooks) stopMobileUpdates = registerMobilePlatformHooks(mobileHooks);
+    store.dispose();
+    store = new RootStore(undefined, { cloudOnly: true, ownsSignIn: Boolean(mobileHooks), storage: undefined });
+    await act(async () => {
+        reactRoot.render(
+            <RootStoreProvider value={store}>
+                <SettingsWindow />
+            </RootStoreProvider>
+        );
+    });
+}
 
 const STATUS: UpdateStatus = { shell: '0.1.2', bundle: 250, ready: null, daemonWaiting: false };
 
@@ -243,9 +262,12 @@ describe('AboutPage', () => {
         const firstInstall = Promise.withResolvers<'permission'>();
         const install = vi.fn<() => Promise<'installer' | 'permission'>>(async () => 'installer');
         install.mockReturnValueOnce(firstInstall.promise);
-        fakeMobileUpdates({ getVersion: async () => '0.1.7', check: async () => ({ version: '0.1.8', install }) });
+        await drawCloudSettings({
+            getAppVersion: async () => '0.1.7',
+            appUpdates: { getVersion: async () => '0.1.7', check: async () => ({ version: '0.1.8', install }) },
+        });
+        await act(async () => aboutOption()!.click());
 
-        await draw();
         expect(updates().textContent).toContain('0.1.7');
         expect(updates().textContent).toContain(m.desktop_settings_mobile_update_available({ version: '0.1.8' }));
 
@@ -259,6 +281,21 @@ describe('AboutPage', () => {
 
         expect(install).toHaveBeenCalledTimes(2);
         expect(updates().textContent).not.toContain(m.desktop_settings_mobile_update_permission());
+    });
+
+    it('opens About and shows the installed iOS app version without an APK update action', async () => {
+        await drawCloudSettings({ getAppVersion: async () => '0.1.8' });
+        await act(async () => aboutOption()!.click());
+
+        expect(updates().textContent).toContain('0.1.8');
+        expect(updates().textContent).not.toContain(m.desktop_settings_about_daemon());
+        expect(button(m.main_check_for_updates())).toBeUndefined();
+    });
+
+    it('keeps the native About page out of browser settings', async () => {
+        await drawCloudSettings();
+
+        expect(aboutOption()).toBeUndefined();
     });
 
     it('offers a restart once an update is installed, and restarts on it', async () => {

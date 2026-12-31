@@ -24,7 +24,6 @@ import { COMPACT_TOOL } from './mapper-core';
 import { NativeImages } from './native-images';
 import { promptImages } from './prompt-images';
 import { PromptSuggestionWindow } from './promptSuggestions';
-import { subagentTransport, V1Subagents } from './v1-subagents';
 
 import type {
     ClientCapabilities,
@@ -136,9 +135,7 @@ export const clientCapabilities = (
 });
 
 type Item =
-    | { kind: 'update'; sessionId: string; update: SessionUpdate }
-    /** The agent named the file of an image it made (`NativeImageAdapter.report`). */
-    | { kind: 'image'; params: unknown }
+    | { kind: 'update'; update: SessionUpdate }
     | { kind: 'stop'; response: PromptResponse }
     | { kind: 'failed'; error: unknown }
     | { kind: 'exited' }
@@ -398,47 +395,22 @@ export class V1Layer implements ProtocolLayer {
         const suggestions = Boolean(agent.promptSuggestions && options.promptSuggestions);
         let prompting = false;
         let reading = true;
-        let children: V1Subagents | undefined;
-        const childSessions = new Set<string>();
-        const rawInput = toWebReadable(proc.child.stdout as Readable);
-        const transport = agent.v1Subagents ? subagentTransport(rawInput, agent.v1Subagents, signal) : undefined;
 
         const app = client({ name: 'clowdy' })
             .onNotification(methods.client.session.update, ({ params }) => {
-                let queued = false;
-                try {
+                if (!replaying && params.sessionId === current && !isResumeWarningUpdate(params.update)) {
                     if (
-                        !replaying &&
-                        (params.sessionId === current || childSessions.has(params.sessionId)) &&
-                        !isResumeWarningUpdate(params.update)
+                        params.update.sessionUpdate === 'session_info_update' &&
+                        typeof params.update.title === 'string'
                     ) {
-                        if (
-                            params.sessionId === current &&
-                            params.update.sessionUpdate === 'session_info_update' &&
-                            typeof params.update.title === 'string'
-                        ) {
-                            host.offerTitle(params.update.title);
-                        }
-
-                        if (params.update.sessionUpdate === 'prompt_suggestions_update') {
-                            if (params.sessionId === current && suggestions && prompting)
-                                this.prediction.observe(params.update.suggestions);
-                            return;
-                        }
-                        if (params.update.sessionUpdate === 'subagent_update') {
-                            const notice = params.update._meta?.clowdyV1Subagent as
-                                | { id?: unknown; state?: unknown }
-                                | undefined;
-                            if (notice?.state === 'running' && typeof notice.id === 'string')
-                                childSessions.add(notice.id);
-                        }
-                        if (reading && (prompting || !transport)) {
-                            channel.push({ kind: 'update', sessionId: params.sessionId, update: params.update });
-                            queued = true;
-                        }
+                        host.offerTitle(params.update.title);
                     }
-                } finally {
-                    transport?.routed(params.update, queued);
+
+                    if (params.update.sessionUpdate === 'prompt_suggestions_update') {
+                        if (suggestions && prompting) this.prediction.observe(params.update.suggestions);
+                        return;
+                    }
+                    if (reading) channel.push({ kind: 'update', update: params.update });
                 }
             })
             .onRequest(methods.client.session.requestPermission, async ({ params, signal }) => {
@@ -459,24 +431,7 @@ export class V1Layer implements ProtocolLayer {
                 }
             });
 
-        const report = agent.nativeImages?.report;
-
-        if (report) {
-            // The agent asks or only tells, as it likes; the params are read when their turn in the channel comes.
-            const reported = ({ params }: { params: unknown }) => {
-                if (reading && prompting) channel.push({ kind: 'image', params });
-
-                return {};
-            };
-
-            app.onRequest(report.method, (params: unknown) => params, reported).onNotification(
-                report.method,
-                (params: unknown) => params,
-                context => void reported(context)
-            );
-        }
-
-        const input = transport?.input ?? rawInput;
+        const input = toWebReadable(proc.child.stdout as Readable);
         const output = Writable.toWeb(proc.child.stdin as Writable) as WritableStream<Uint8Array>;
         const connection = app.connect(ndJsonStream(output, input));
 
@@ -707,9 +662,6 @@ export class V1Layer implements ProtocolLayer {
                 compactWindow: await host.compactWindow,
             });
 
-            if (agent.v1Subagents)
-                children = new V1Subagents(mapper, { toolNames: options.tools.map(tool => tool.name), log: deps.log });
-
             const watchPrompt = (seq: number, promise: Promise<PromptResponse>) => {
                 void promise.then(
                     response => {
@@ -764,7 +716,6 @@ export class V1Layer implements ProtocolLayer {
             const images = agent.nativeImages
                 ? await NativeImages.open(agent.nativeImages, {
                       env: { ...inheritedEnv(deps.env), ...agent.env },
-                      cwd: options.cwd,
                       sessionId: id,
                   })
                 : undefined;
@@ -831,26 +782,15 @@ export class V1Layer implements ProtocolLayer {
                 }
 
                 if (item.kind === 'update') {
-                    transport?.consumed(item.update);
-                    if (children && (item.sessionId !== id || item.update.sessionUpdate === 'subagent_update')) {
-                        for (const event of children.update(item.sessionId, item.update, id)) yield shown(event);
-                    } else {
-                        for (const event of mapper.update(item.update)) {
-                            yield shown(event);
-                            const auto = observe(event);
-                            if (auto) yield auto;
-                        }
+                    for (const event of mapper.update(item.update)) {
+                        yield shown(event);
+                        const auto = observe(event);
+                        if (auto) yield auto;
                     }
                     if (images) yield* await images.look();
                     continue;
                 }
 
-                if (item.kind === 'image') {
-                    if (images) yield* await images.report(item.params);
-                    continue;
-                }
-
-                for (const event of children?.finish() ?? []) yield shown(event);
                 if (images && (item.kind === 'stop' || item.kind === 'failed')) yield* await images.finish();
 
                 // Whatever ended it, the prompt takes no steer any more.

@@ -12,6 +12,7 @@ import type { BackendMemory } from '../../memory';
 import type { BackendProfiles } from '../../profiles';
 import type { BackendPublicAccounts } from '../../publicAccounts';
 import type { BackendPublicAuthConfig } from '../../publicAuthConfig';
+import type { BackendPush } from '../../push/service';
 import type { BackendSettingsService } from '../../settings';
 import type { BackendSocialAuth } from '../../social';
 import type { BackendStore } from '../../store';
@@ -65,5 +66,6 @@ export interface BackendRouteServices {
     mcp: BackendMcpService;
     tunnel: BackendDaemonTunnel;
     hub: WorkerHub;
+    push: BackendPush;
     withEnsureLock: <T>(key: string, work: () => Promise<T>) => Promise<T>;
 }

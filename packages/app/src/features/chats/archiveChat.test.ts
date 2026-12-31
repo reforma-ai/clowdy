@@ -71,7 +71,7 @@ describe('archiveChat', () => {
         expect(shown).toMatchObject({
             title: 'Archived chat',
             icon: Archive,
-            action: { label: 'Undo', placement: 'title' },
+            action: { label: 'Undo' },
         });
         expect(shown?.message).toBeUndefined();
         shown!.action!.onPress();
@@ -182,6 +182,18 @@ describe('archiveChat', () => {
         expect(ui().chatId).toBe('c-1');
         expect(undoStack.canUndo(FIXTURE_PROJECT_ID)).toBe(false);
     });
+
+    it('keeps the mobile chat list open when archiving the currently open chat', async () => {
+        store.ui.setCompact(true);
+        ui().openChat('c-4');
+        store.ui.setChatListOpen(true);
+
+        await archiveChat(store, ui(), project().chats.get('c-4')!, true);
+        await archived('c-4', true);
+
+        expect(ui().chatId).not.toBe('c-4');
+        expect(store.ui.chatListOpen).toBe(true);
+    });
 });
 
 describe('a sub-agent in the archive', () => {
@@ -197,12 +209,15 @@ describe('a sub-agent in the archive', () => {
 
     describe('archiveRun', () => {
         it('puts a finished sub-agent in the archive, and moves the page off it when it was the one open, to its chat', async () => {
+            store.ui.setCompact(true);
             ui().openRun('r-na-01');
+            store.ui.setChatListOpen(true);
             await archiveRun(store, project(), ui(), run('r-na-01'), run('r-na-01'));
             await runArchived('r-na-01', true);
 
             expect(ui().runId).toBeNull();
             expect(ui().chatId).toBe('c-1');
+            expect(store.ui.chatListOpen).toBe(true);
         });
 
         it('leaves the page where it is when another sub-agent was open', async () => {
@@ -427,10 +442,16 @@ describe('archiveChat with a managed worktree', () => {
         expect(inputs[0]!.checked).toBe(false);
         expect(inputs[1]!.checked).toBe(false);
 
+        const confirmColor = () =>
+            [...dialog().querySelectorAll('button')].find(button => button.textContent === 'Archive chat')!.dataset
+                .color;
+        expect(confirmColor()).toBe('contrast');
+
         // Turning branch deletion ON enables worktree removal too, with discard confirmed.
         await act(async () => inputs[1]!.click());
         expect(inputs[0]!.checked).toBe(true);
         expect(inputs[1]!.checked).toBe(true);
+        expect(confirmColor()).toBe('danger');
 
         await modalOptions.onConfirm();
         await expect(promise).resolves.toBe(true);
@@ -537,6 +558,53 @@ describe('archiveChat with a managed worktree', () => {
         const data = withFixtureWorkspace(createFixtureData());
         const source = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
         data.chats.push({ ...source, id: 'c-other-active', title: 'Other active' });
+        store = new RootStore(new FixtureTransport({ data }), { storage: memoryStorage() });
+        await store.load();
+
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        await expect(archiveChat(store, ui(), chat, false)).resolves.toBe(true);
+        await archived(chat.id, true);
+        expect(openConfirmModal).not.toHaveBeenCalled();
+    });
+
+    it('opens the Archive modal when only idle side chats share the worktree and detaches them on removal', async () => {
+        store.dispose();
+        const data = withFixtureWorkspace(createFixtureData());
+        const source = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        data.chats.push({
+            ...source,
+            id: 'c-side',
+            title: 'Side ask',
+            sideChat: true,
+            orchestratorRunId: undefined,
+            archivedAt: undefined,
+        });
+        const transport = new FixtureTransport({ data });
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        const promise = archiveChat(store, ui(), chat, false);
+        await settle();
+        expect(openConfirmModal).toHaveBeenCalledTimes(1);
+
+        const inputs = [...dialog().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+        await act(async () => inputs[0]!.click());
+        const modalOptions = vi.mocked(openConfirmModal).mock.calls[0]![0];
+        await modalOptions.onConfirm();
+        await expect(promise).resolves.toBe(true);
+        await archived(chat.id, true);
+
+        const sideChat = project().chats.get('c-side')!;
+        expect(sideChat.archivedAt).toBeUndefined();
+        expect(sideChat.workspace).toBeUndefined();
+    });
+
+    it('does not open the Archive modal when archiving a side chat itself', async () => {
+        store.dispose();
+        const data = withFixtureWorkspace(createFixtureData());
+        const source = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        source.sideChat = true;
         store = new RootStore(new FixtureTransport({ data }), { storage: memoryStorage() });
         await store.load();
 

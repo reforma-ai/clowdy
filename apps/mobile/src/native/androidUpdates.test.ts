@@ -67,6 +67,20 @@ describe('Android update discovery', () => {
         await expect(updates.check()).resolves.toBeNull();
     });
 
+    it('keeps a known update through a failed check and clears it when no newer release is found', async () => {
+        const { updates, fetchRelease } = sideloaded(() => Response.json(apk));
+        await updates.check();
+        expect(updates.availableVersion).toBe('0.1.18');
+
+        fetchRelease.mockRejectedValueOnce(new Error('Offline'));
+        await expect(updates.check()).rejects.toThrow('Offline');
+        expect(updates.availableVersion).toBe('0.1.18');
+
+        fetchRelease.mockResolvedValueOnce(Response.json({ ...apk, version: '0.1.17', versionCode: 100 }));
+        await updates.check();
+        expect(updates.availableVersion).toBeUndefined();
+    });
+
     it('treats a release without an APK as having no update', async () => {
         const { updates } = sideloaded(() => new Response(null, { status: 404 }));
         await expect(updates.check()).resolves.toBeNull();

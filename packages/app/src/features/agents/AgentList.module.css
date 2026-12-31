@@ -358,7 +358,7 @@
         pointer-events: auto;
     }
 
-    .group:is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible)) .groupIcon {
+    .group:has(.groupFold):is(:hover, [data-hovered], [data-focus-visible], :has(:focus-visible)) .groupIcon {
         opacity: 0;
         pointer-events: none;
     }
@@ -366,7 +366,7 @@
 
 /* A finger does not hover: the icon stays and the chevron stands after the name, as in the Space's title above, with the room of a finger. The name opens the folder, as the rest of the row. */
 @media (hover: none) {
-    .groupTitle {
+    .groupTitle:has(.groupFold) {
         position: relative;
         padding-inline-end: var(--spacing-24);
     }
@@ -568,6 +568,10 @@
     transition: color var(--transition-duration-fast);
 }
 
+.deviceHeader:not([data-foldable]) {
+    cursor: default;
+}
+
 .deviceHeader[data-collapsed] {
     padding-block: var(--spacing-12);
 }
@@ -654,7 +658,7 @@
     pointer-events: auto;
 }
 
-.deviceHeader:is(:hover, :focus-within, [data-open]) .deviceIcon {
+.deviceHeader[data-foldable]:is(:hover, :focus-within, [data-open]) .deviceIcon {
     opacity: 0;
     pointer-events: none;
 }

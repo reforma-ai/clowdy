@@ -16,6 +16,7 @@ import {
     Page,
     PaintBucket,
     RobotMessage,
+    Tool,
     User,
     Version,
     WorktreeFolder,
@@ -25,6 +26,7 @@ import { usesScreenKeyboard } from '@clowdy/lib/screenKeyboard';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
+import { getMobilePlatformHooks } from '../../platform/mobileHooks';
 import { type SettingsPage, useRootStore } from '../../stores';
 import { MachinesPage } from '../backends';
 import { backends } from '../backends/backendsStore';
@@ -37,6 +39,7 @@ import { AccountPage } from './account/AccountPage';
 import { ChatPage } from './ChatPage';
 import { ComputerUsePage } from './ComputerUsePage';
 import { DelegationPage } from './DelegationPage';
+import { DeveloperToolsPage } from './DeveloperToolsPage';
 import { DictationPage } from './DictationPage';
 import { FilesPage } from './FilesPage';
 import { McpSection } from './mcp';
@@ -177,6 +180,17 @@ const PAGES: readonly PageView[] = [
         },
         icon: <Version />,
         render: () => <SourceControlPage />,
+    },
+    {
+        id: 'developer-tools',
+        get label() {
+            return m.desktop_tools_title();
+        },
+        get group() {
+            return m.desktop_general();
+        },
+        icon: <Tool />,
+        render: () => <DeveloperToolsPage />,
     },
     {
         id: 'shortcuts',
@@ -370,15 +384,18 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const [footerTarget, setFooterTarget] = useState<HTMLDivElement | null>(null);
     const webAuth = root.webAuth;
     const hasWebAuth = Boolean(webAuth);
+    const hasAppVersion = Boolean(getMobilePlatformHooks().getAppVersion);
     const visiblePages = useMemo(
         () =>
             PAGES.filter(candidate => {
-                if (root.isWebPage && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) return false;
+                if (root.isWebPage && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) {
+                    return candidate.id === 'about' && hasAppVersion;
+                }
                 if (!hasShortcuts && candidate.id === 'shortcuts') return false;
                 if (!hasWebAuth && WEB_AUTH_SETTINGS_PAGES.has(candidate.id)) return false;
                 return true;
             }),
-        [root.isWebPage, hasWebAuth, hasShortcuts]
+        [root.isWebPage, hasWebAuth, hasShortcuts, hasAppVersion]
     );
     const spaces = root.inSpaceOrder([...localProjects, ...sharedSpaces.map(choice => root.sharedProject(choice))]);
     const scopedTransport = selectedSettingsTransport(root);

@@ -25,6 +25,8 @@ import type {
     CommandResult,
     DatabaseCompactResult,
     DatabaseInfo,
+    DeviceToolId,
+    DeviceTools,
     DirectoryListing,
     DocsTree,
     FolderGit,
@@ -54,6 +56,8 @@ import type {
     GitHubRepositoryAccessMode,
     GitHubSetup,
     GitHubToolId,
+    GitIdentity,
+    GitIdentitySetup,
     GitInitResult,
     GitLabAccountResult,
     GitLabSetup,
@@ -164,8 +168,19 @@ export type StreamTarget = { runId: RunId } | { chatId: ChatId };
  */
 export type FeedStatus = 'connected' | 'reconnecting' | 'resync';
 
+export interface FeedConnectedInfo {
+    /** The server's newest cursor when the subscription started, or when catch-up completed. */
+    head?: number;
+    /** True while missed events up to `head` are still streaming in before a `caught-up` signal. */
+    catchingUp?: boolean;
+    /** True once the daemon has sent or skipped every missed event up to `head`. */
+    caughtUp?: boolean;
+    /** True when the daemon omitted `head` on `subscribed` (older daemon without server-side replay caps or `caught-up`). */
+    legacy?: boolean;
+}
+
 /** `itemsSkipped` comes with `connected`: the gap was long, so its `stream.item` events are not sent and the streams on screen have to be read again. */
-export type FeedStatusListener = (status: FeedStatus, itemsSkipped?: boolean) => void;
+export type FeedStatusListener = (status: FeedStatus, itemsSkipped?: boolean, info?: FeedConnectedInfo) => void;
 
 /** Safe, aggregate diagnostics; never includes request paths, bodies, credentials or file names. */
 export interface CommunicationRequest {
@@ -430,6 +445,16 @@ export interface Transport {
     addGitLabHost: (host: string) => Promise<GitLabSetup>;
     /** Removes a self-managed GitLab host (`DELETE /v1/gitlab/hosts?host=`) and answers the setup after it. 400 for GitLab.com. */
     removeGitLabHost: (host: string) => Promise<GitLabSetup>;
+    /** Developer tools on the machine the daemon runs on (`GET /v1/tools`). */
+    getDeviceTools: () => Promise<DeviceTools>;
+    /** Installs a missing developer tool for the user's account (`POST /v1/tools/install`) and answers at once; progress is `DeviceTool.maintenance`. */
+    installDeviceTool: (tool: DeviceToolId) => Promise<void>;
+    /** Marks or unmarks a developer tool as ignored on this device (`POST /v1/tools/ignore`). */
+    ignoreDeviceTool: (tool: DeviceToolId, ignored: boolean) => Promise<void>;
+    /** Who the commits made on the daemon's machine are by (`GET /v1/git-identity`): git's own setting, else an account Clowdy fills in. */
+    getGitIdentity: () => Promise<GitIdentitySetup>;
+    /** Saves the author in git's own configuration there (`POST /v1/git-identity`). Rejects with the reason for a name or an email git cannot take. */
+    saveGitIdentity: (identity: GitIdentity) => Promise<GitIdentitySetup>;
     /** The SSH key git signs in with on the daemon's machine (`GET /v1/ssh-key`), of the type a server asks for. Rejects with 404 on a daemon from before keys were shown. */
     getSshKey: (type?: SshKeyType) => Promise<SshKeySetup>;
     /** Creates the key when there is none (`POST /v1/ssh-key`) and answers what is there then. Never replaces a key. */

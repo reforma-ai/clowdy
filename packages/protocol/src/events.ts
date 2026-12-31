@@ -63,7 +63,7 @@ export type EventData =
     | { type: 'project.deleted' }
     | { type: 'settings.worktreeStart.changed'; value: WorktreeStart }
     | { type: 'settings.autopilotProfiles.changed'; profiles: Partial<AutopilotLevelProfiles> }
-    | { type: 'chat.upserted'; chat: Chat }
+    | { type: 'chat.upserted'; chat: Chat; creationRequestId?: string }
     /** The chat and `runIds` (its orchestrator and every run below it, with their streams and task links) are gone. */
     | { type: 'chat.deleted'; chatId: string; runIds: string[] }
     /** Pull requests linked to `chatId` (or discovered from its descendant threads) changed. */
@@ -142,6 +142,8 @@ export type EventData =
     | { type: 'github.changed' }
     /** What Settings > Source control > GitLab shows changed (`glab` installed, a sign-in that printed its code or ended, a host added). Clients refetch `GET /v1/gitlab`. */
     | { type: 'gitlab.changed' }
+    /** What Settings > Developer tools shows changed (a tool installed, being installed, or ignored). Clients refetch `GET /v1/tools`. */
+    | { type: 'tools.changed' }
     /** Background Git activity updated a folder checkout or worktree. Clients refresh Git status for that place. */
     | { type: 'git.changed'; folderId?: FolderId; workspaceId?: WorkspaceId }
     /** Per-actor chat read state for the event's `projectId`. Carries the full project read state so log coalescing is lossless. */
@@ -236,6 +238,7 @@ export type ActivityRun = Pick<
     | 'summary'
     | 'status'
     | 'awaitingUser'
+    | 'attentionSeq'
     | 'autoAnswer'
     | 'archivedAt'
     | 'finishedAt'
@@ -259,6 +262,10 @@ export interface ActivityNewChatDraft {
 export interface ActivitySnapshot {
     /** The daemon emits durable whole-chat completion generations. */
     chatCompletions?: boolean;
+    /** The daemon takes `failure:<chatId>` in a read state (`failureReadId`). An older one refuses the whole update for it. */
+    failureReads?: true;
+    /** The daemon accepts seen question generations without changing attention state. */
+    questionReads?: true;
     chats: ActivityChat[];
     runs: ActivityRun[];
     /** Per-actor chat read state indexed by `ProjectId`. Present on daemons that support synced read state. */

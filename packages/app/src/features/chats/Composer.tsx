@@ -41,6 +41,7 @@ import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
+import { ProviderSignInDialog } from '../settings/providers/ProviderSignInDialog';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
 import { reconcileAnnotationCaptures } from './annotationCapture';
@@ -340,7 +341,7 @@ export interface ComposerProps {
          */
         around?: (create: () => Promise<CommandResult>) => Promise<CommandResult | undefined>;
         waiting?: string;
-        onStarted: (chatId: ChatId, draftKey?: string) => unknown;
+        onStarted: (chatId: ChatId, draftKey?: string, accepted?: { chat?: Chat; runId?: string }) => unknown;
         onOpenBoundChat?: (chatId: ChatId) => void;
         defaults?: { engine?: string; mode?: ChatMode; autopilotLevel?: AutopilotLevel };
         initialModel?: import('./modelSelection').ModelChoice;
@@ -603,16 +604,21 @@ export function Composer({
     const replyTo = useReplyQuote(key);
     const { agents } = useAgents();
     const selectedAgent = agents.find(agent => agent.id === model.choice?.engine);
+    const [signIn, setSignIn] = useState<{ agentId: string; transport: Transport }>();
     const providerSetupLabel =
         unresolved || !deviceReady
             ? undefined
             : model.noProvider
               ? m.desktop_conversation_set_up_a_provider()
-              : !target && selectedAgent?.signIn?.status === 'signed-out'
+              : selectedAgent?.signIn?.status === 'signed-out'
                 ? m.desktop_sign_in_to_name({ name: selectedAgent.name })
                 : undefined;
     const setupOnSend = !editMode && !discarding && !unresolved && providerSetupLabel !== undefined;
     const openProviderSettings = () => {
+        if (!model.noProvider && selectedAgent?.signIn?.status === 'signed-out') {
+            setSignIn({ agentId: selectedAgent.id, transport });
+            return;
+        }
         if (
             daemonId &&
             !root
@@ -1341,7 +1347,8 @@ export function Composer({
             const attachments = previous?.firstMessage
                 ? (previous.attachments ?? [])
                 : files.flatMap(file => (file.attachment ? [file.attachment] : []));
-            let chatId = previous?.createdChat?.id ?? target?.id;
+            let createdChat = previous?.createdChat;
+            let chatId = createdChat?.id ?? target?.id;
 
             if (!chatId) {
                 if (!start) {
@@ -1438,7 +1445,8 @@ export function Composer({
                 )
                     throw new Error('Could not save the new chat');
                 setMade({ chat: fresh.chat, where, key });
-                chatId = fresh.chat.id;
+                createdChat = fresh.chat;
+                chatId = createdChat.id;
             }
 
             if (!chat && daemonId) root.rememberChatDaemon(chatId, daemonId);
@@ -1485,45 +1493,27 @@ export function Composer({
             }
 
             if (!chat) {
-                // Keep the send indicator until the new conversation is ready to show its first message.
                 const { runId } = result.data as { runId?: string };
                 const targetStreams = root.streamsFor({ transport });
-                if (runId) {
-                    const stream = targetStreams.of(runId);
-                    const release = targetStreams.hold(stream);
-                    try {
-                        await stream.load();
-                    } finally {
-                        release();
-                    }
-                }
-                const entrance = runId && !pending && activeKey.current === key ? targetStreams.of(runId) : undefined;
-                entrance?.markFirstEntrance();
                 if (annotationDraftKey) {
                     const source = annotationDraftOf(sendKey);
                     const submitted = new Map((firstMessage.annotations ?? []).map(item => [item.id, item]));
-                    const confirmed =
-                        firstMessage.annotationRevision !== undefined
-                            ? await refreshComments(chatId).catch(() => undefined)
-                            : undefined;
-                    const remaining =
-                        confirmed?.annotations ??
-                        source.annotations.filter(item => {
-                            const sent = submitted.get(item.id);
-                            return (
-                                !sent ||
-                                JSON.stringify({ ...item, owner: { ...item.owner, draftId: chatId } }) !==
-                                    JSON.stringify(sent)
-                            );
-                        });
+                    const remaining = source.annotations.filter(item => {
+                        const sent = submitted.get(item.id);
+                        return (
+                            !sent ||
+                            JSON.stringify({ ...item, owner: { ...item.owner, draftId: chatId } }) !==
+                                JSON.stringify(sent)
+                        );
+                    });
                     const destination = annotationDraftOf(chatId);
                     const present = new Set(destination.annotations.map(item => item.id));
                     if (
                         !setAnnotationDraft(chatId, {
                             annotations: [
-                                ...(confirmed ? [] : destination.annotations),
+                                ...destination.annotations,
                                 ...remaining
-                                    .filter(item => confirmed || !present.has(item.id))
+                                    .filter(item => !present.has(item.id))
                                     .map(item => ({ ...item, owner: { ...item.owner, draftId: chatId } })),
                             ],
                             annotationEdit: destination.annotationEdit ?? source.annotationEdit,
@@ -1538,8 +1528,13 @@ export function Composer({
                     )
                         throw new Error('Could not save comments');
                     moveAnnotationReferences(sendKey, chatId);
+                    if (firstMessage.annotationRevision) void refreshComments(chatId).catch(() => {});
                 }
-                if (start?.onStarted(chatId, journal?.key) === false) {
+                // The open conversation loads its own history. Register the entrance before it
+                // mounts so it can animate the first message even if that history arrives later.
+                const entrance = runId && !pending && activeKey.current === key ? targetStreams.of(runId) : undefined;
+                entrance?.markFirstEntrance();
+                if ((await start?.onStarted(chatId, journal?.key, { chat: createdChat, runId })) === false) {
                     // The daemon took the message, but the page could not let go of the draft: it keeps the same request, which Send repeats without sending it twice.
                     entrance?.clearEntrances();
                     toast.error({
@@ -1846,6 +1841,13 @@ export function Composer({
     return (
         // `contents` keeps the box where it stands in the page; hidden, it takes no room.
         <div hidden={hidden} style={hidden ? undefined : { display: 'contents' }}>
+            {signIn && (
+                <ProviderSignInDialog
+                    agentId={signIn.agentId}
+                    transport={signIn.transport}
+                    onClose={() => setSignIn(undefined)}
+                />
+            )}
             <div
                 ref={box}
                 className={styles.surface}

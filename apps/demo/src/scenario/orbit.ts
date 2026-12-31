@@ -481,8 +481,8 @@ function addLaunch(computer: DeviceBuilder): void {
         folderId: FOLDER,
         parent: LAUNCH_CHAT,
         title: 'Dashboard tiles and charts',
-        engine: 'cursor',
-        model: 'default',
+        engine: 'grok',
+        model: 'grok-code',
         status: 'succeeded',
         entries: [
             [
@@ -836,8 +836,8 @@ function addWorktrees(computer: DeviceBuilder): void {
         projectId: ORBIT,
         workspace: TIMEZONE_TREE,
         title: 'Fix the time zone drift',
-        engine: 'cursor',
-        model: 'default',
+        engine: 'opencode',
+        model: 'glm',
         status: 'succeeded',
         pullRequests: [TIMEZONE_PR],
         ci: [{ ...DEPLOY, id: 'ci_timezone', kind: 'checks' }],

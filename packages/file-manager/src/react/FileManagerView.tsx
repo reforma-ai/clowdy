@@ -4,8 +4,6 @@ import { Spinner } from '@clowdy/components/Spinner';
 import { SplitView } from '@clowdy/components/SplitView';
 import * as m from '@clowdy/i18n/messages';
 import { Folder } from '@clowdy/icons/14';
-import { useBackSteps } from '@clowdy/lib/backLayers';
-import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useRef, useState } from 'react';
 
@@ -22,14 +20,14 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import type { FileManager } from '../FileManager';
 import type { FileEntry } from '../provider';
 import type { ExplorerHandle, ExplorerProps } from './explorer/Explorer';
-import type { FileMenuItem } from './explorer/ExplorerMenu';
 import type { ExplorerScope } from './explorer/explorerContext';
+import type { FileMenuItem } from './HostMenuItem';
 
 export interface FileManagerViewProps {
     manager: FileManager;
     /** Converts a provider-relative path to the path shown on a file tab. */
     displayPath?: (path: string) => string;
-    /** Items the host adds to the explorer's row menus, for the files and folders they act on. */
+    /** Items the host adds to the explorer's row menus and to the menus of the file tabs, for the files and folders they act on. */
     menuItems?: (targets: readonly FileEntry[]) => FileMenuItem[];
     /** Toggles the host's hidden-file preference from the root area's menu. */
     onToggleHidden?: () => void;
@@ -92,8 +90,6 @@ export const FileManagerView = observer(function FileManagerView({
     // would hide it is not there. The host's choice is not changed: it applies again as soon as a file is open, which is how a single file can be edited with the tree away.
     const nothingOpen = manager.tabs.documents.length === 0;
     const treeInFront = nothingOpen || manager.front === 'tree';
-    // On a phone the file is over the tree it was opened from. Where both are on show nothing covers the tree.
-    useBackSteps(useCompactScreen() && !treeInFront ? 1 : 0, () => manager.bringToFront('tree'));
     const rootsKey = scope ? scope.roots.map(({ root }) => root).join('\n') : '';
 
     useEffect(() => {
@@ -110,8 +106,25 @@ export const FileManagerView = observer(function FileManagerView({
     const [scopeQuery, setScopeQuery] = useState('');
     const scoped = scope ? scopeFilter(manager.tree, scope, scopeQuery) : undefined;
 
+    // Out of the menu of a tab. A name typed in a filter could leave the file without a row, so both filters are dropped.
+    // In one column the tree comes to the front instead, and the host's choice for two columns stays.
+    const showInTree = (path: string, compact: boolean) => {
+        setScopeQuery('');
+
+        if (!compact && !sidebarOpen) {
+            onSidebarToggle?.();
+        }
+
+        void manager.showInTree(path);
+    };
+
     // ⌘ on macOS and Ctrl elsewhere, by physical key like the app's hotkeys.
     const handleKeyDown = (event: KeyboardEvent) => {
+        // A key pressed in an open menu bubbles here through React, though the menu is not inside the view.
+        if (!event.currentTarget.contains(event.target as Node)) {
+            return;
+        }
+
         const mod = isMac ? event.metaKey : event.ctrlKey;
         const alt = event.altKey && !event.metaKey && !event.ctrlKey;
 
@@ -152,12 +165,17 @@ export const FileManagerView = observer(function FileManagerView({
             onSidebarToggle={nothingOpen ? undefined : onSidebarToggle}
             onSidebarWidthChange={onSidebarWidthChange}
             front={treeInFront ? 'sidebar' : 'main'}
+            backTo="sidebar"
             onFrontChange={nothingOpen ? undefined : front => manager.bringToFront(front === 'main' ? 'file' : 'tree')}
-            main={actions => (
+            main={(actions, compact) => (
                 <EditorArea
                     manager={manager}
                     displayPath={displayPath}
                     editorExtensions={editorExtensions}
+                    menuItems={menuItems}
+                    onShowInTree={
+                        compact || sidebarOpen || onSidebarToggle ? path => showInTree(path, compact) : undefined
+                    }
                     toolbar={actions && <div className={styles.closedActions}>{actions}</div>}
                 />
             )}

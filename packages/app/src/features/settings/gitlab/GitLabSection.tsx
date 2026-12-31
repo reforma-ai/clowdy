@@ -7,6 +7,7 @@ import { useModalContext } from '@clowdy/components/Modal';
 import { DialogLayout, openFormDialog } from '@clowdy/components/modals';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { AttentionCircle, Plus, Trash } from '@clowdy/icons/14';
 import { gitLabHostOf } from '@clowdy/protocol';
@@ -16,9 +17,9 @@ import { useEffect, useRef, useState } from 'react';
 import { useRootStore } from '../../../stores';
 import { daemonGitLab, useTargetTransport } from '../../../stores/daemonScope';
 import { GitHubToolLoadingCard, ToolCard } from '../github/ToolCard';
-import { SignInPlate, SignInStatus } from '../providers/Account';
 import { OperationDialog } from '../providers/OperationDialog';
 import { isSignInRunning } from '../providers/providerView';
+import { SignInWindow } from '../providers/SignInWindow';
 import { ReadFailed } from '../ReadFailed';
 import styles from './GitLabSection.module.css';
 import { gitLabHostLine, gitLabHostName, isGitLabHostSignedIn } from './gitLabView';
@@ -123,16 +124,36 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
     const session = setup.signInSession?.host === host.host ? setup.signInSession : undefined;
     const terminal = setup.terminalSignIn?.host === host.host ? setup.terminalSignIn.maintenance : undefined;
     const running = isSignInRunning(session) || terminal?.state === 'running';
-    const failure =
-        session?.step === 'failed' ? (session.message ?? m.desktop_settings_git_sign_in_failed()) : undefined;
     const name = gitLabHostName(host.host);
+    const [open, setOpen] = useState(false);
+    const [starting, setStarting] = useState(false);
+    const startRequest = useRef<Promise<boolean> | undefined>(undefined);
+    const [failure, setFailure] = useState<string>();
+    const start = async () => {
+        if (host.signInMethod === 'device') setOpen(true);
+        setStarting(true);
+        setFailure(undefined);
+        startRequest.current = commands.signIn(host.host);
+        if (!(await startRequest.current)) setFailure(m.desktop_settings_git_sign_in_failed());
+        setStarting(false);
+    };
+    useEffect(() => {
+        if (open && !starting && session?.step === 'done') {
+            setOpen(false);
+            toast.success({
+                message: host.signIn?.login
+                    ? m.desktop_sign_in_success({ name: host.signIn.login })
+                    : m.desktop_signed_in(),
+            });
+        }
+    }, [open, starting, session?.step, host.signIn?.login]);
     const signIn = !running && (
         <Button
             variant={signedIn ? 'bordered' : 'filled'}
             color={signedIn ? 'secondary' : 'contrast'}
             size="sm"
             isPending={commands.pending.has(`signIn:${host.host}`)}
-            onPress={() => void commands.signIn(host.host)}
+            onPress={() => void start()}
         >
             {signedIn ? m.desktop_settings_account_sign_in_again() : m.desktop_settings_account_sign_in()}
         </Button>
@@ -163,15 +184,27 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
                 </>
             }
             footer={
-                (failure ||
-                    (session?.step === 'waiting' && !session.finishing) ||
-                    (terminal && terminal.state !== 'done')) && (
-                    <div className={styles.notices}>
-                        {failure && <SignInFailed message={failure} />}
-                        {isSignInRunning(session) && <SignInPlate session={session} site="GitLab" />}
-                        {terminal && <TerminalSignIn host={host.host} terminal={terminal} commands={commands} />}
-                    </div>
-                )
+                <>
+                    {terminal && <TerminalSignIn host={host} terminal={terminal} commands={commands} />}
+                    <SignInWindow
+                        name={`gitlab-sign-in-${host.host}`}
+                        title={m.desktop_sign_in_to_name({ name })}
+                        site="GitLab"
+                        isOpen={open}
+                        session={session}
+                        starting={starting}
+                        error={commands.signInError || failure}
+                        onRetry={() => void start()}
+                        onCancel={() => {
+                            setOpen(false);
+                            if (isSignInRunning(session) || starting)
+                                void (async () => {
+                                    await startRequest.current;
+                                    await commands.cancelSignIn();
+                                })();
+                        }}
+                    />
+                </>
             }
         >
             {!host.builtIn && (
@@ -188,10 +221,9 @@ function GitLabHostRow({ setup, host, commands }: { setup: GitLabSetup; host: Gi
                 </SettingsLayout.RowActions>
             )}
             {isSignInRunning(session) && (
-                <>
-                    <SignInStatus session={session} />
-                    {!session.finishing && <CancelSignIn commands={commands} />}
-                </>
+                <Button variant="filled" size="sm" onPress={() => setOpen(true)}>
+                    {m.desktop_sign_in_continue()}
+                </Button>
             )}
             {signedIn ? signIn && <SettingsLayout.RowActions>{signIn}</SettingsLayout.RowActions> : signIn}
         </SettingsLayout.Row>
@@ -232,20 +264,38 @@ function TerminalSignIn({
     terminal,
     commands,
 }: {
-    host: string;
+    host: GitLabHost;
     terminal: NonNullable<GitLabSetup['terminalSignIn']>['maintenance'];
     commands: GitLabCommands;
 }) {
-    const [open, setOpen] = useState(false);
+    const [open, setOpen] = useState(terminal.state === 'running');
+    const previousState = useRef(terminal.state);
+    useEffect(() => {
+        if (terminal.state === 'running' && previousState.current !== 'running') setOpen(true);
+        if (terminal.state === 'done' && previousState.current === 'running') {
+            setOpen(false);
+            toast.success({
+                message: host.signIn?.login
+                    ? m.desktop_sign_in_success({ name: host.signIn.login })
+                    : m.desktop_signed_in(),
+            });
+        }
+        previousState.current = terminal.state;
+    }, [terminal.state, host.signIn?.login]);
     const hasOutput = !!(terminal.terminal || terminal.log);
     const dialog = (
         <OperationDialog
             name="gitlab-sign-in"
-            title={m.desktop_sign_in_to_name({ name: gitLabHostName(host) })}
+            title={m.desktop_sign_in_to_name({ name: gitLabHostName(host.host) })}
             running={terminal.state === 'running'}
             isOpen={open}
             onOpenChange={setOpen}
             maintenance={terminal}
+            instruction={m.desktop_gitlab_answer_in_terminal()}
+            onRetry={() => {
+                setOpen(true);
+                void commands.signIn(host.host);
+            }}
         />
     );
 
@@ -267,7 +317,7 @@ function TerminalSignIn({
         );
     }
 
-    if (terminal.state !== 'running') return null;
+    if (terminal.state !== 'running') return dialog;
 
     return (
         <div className={styles.terminal} role="status">

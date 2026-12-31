@@ -419,12 +419,11 @@ describe('the blink of the eyes', () => {
     });
 });
 
-describe('mascot CPU load polling across devices', () => {
-    it('polls the bound active device transport instead of always polling this computer', async () => {
+describe('mascot CPU load polling', () => {
+    it('polls this computer and never the other device a chat works on', async () => {
         const baseHealth = await store.transport.getHealth();
-        const localHealth = vi.spyOn(store.transport, 'getHealth');
-        localHealth.mockClear();
-        const remoteHealth = vi.fn(async () => ({ ...baseHealth, cpuLoad: 0.95 }));
+        const localHealth = vi.spyOn(store.transport, 'getHealth').mockResolvedValue({ ...baseHealth, cpuLoad: 0.95 });
+        const remoteHealth = vi.fn(async () => baseHealth);
         const remoteTransport = overrideTransport(new FixtureTransport(), {
             isLocal: false,
             getHealth: remoteHealth,
@@ -441,8 +440,8 @@ describe('mascot CPU load polling across devices', () => {
         });
 
         await pass(10_000);
-        expect(remoteHealth).toHaveBeenCalled();
-        expect(localHealth).not.toHaveBeenCalled();
+        expect(localHealth).toHaveBeenCalled();
+        expect(remoteHealth).not.toHaveBeenCalled();
         expect(mascot().hasAttribute('data-high-load')).toBe(true);
     });
 

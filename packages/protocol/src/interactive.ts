@@ -71,7 +71,7 @@ export const INTERACTIVE_LANES = ['control', 'interactive', 'background'] as con
 export type InteractiveLane = (typeof INTERACTIVE_LANES)[number];
 
 const SLOW_READ =
-    /^\/v1\/(?:projects\/[^/]+\/(?:worktrees|worktree-removal-options|chats\/[^/]+\/pull-requests|git(?:\/(?:pull-requests?|github-access))?)|github(?:\/app)?|gitlab|git\/(?:github|gitlab)\/account|skills\/briefback\/update)$/;
+    /^\/v1\/(?:projects\/[^/]+\/(?:worktrees|worktree-removal-options|chats\/[^/]+\/pull-requests|git(?:\/(?:pull-requests?|github-access))?)|github(?:\/app)?|gitlab|tools|git\/(?:github|gitlab)\/account|skills\/briefback\/update)$/;
 const MODELS_READ = /^\/v1\/agents\/[^/]+\/models$/;
 
 /**
@@ -249,8 +249,18 @@ export interface InteractiveSubscribed {
     type: 'subscribed';
     id: string;
     cursor: number;
+    /** The server's newest cursor when the subscription started. When `head > cursor`, `caught-up` follows once missed events up to `head` have been sent or skipped. */
+    head?: number;
     /** The gap was long, so its `stream.item` events do not follow: the client reads the streams it shows again. Every other event does. */
     itemsSkipped?: true;
+}
+
+/** Every missed event up to the head at subscribe time has been sent or skipped; events after this are live. */
+export interface InteractiveCaughtUp {
+    v: typeof INTERACTIVE_VERSION;
+    type: 'caught-up';
+    id: string;
+    cursor: number;
 }
 
 /** One event of a subscription: the same `ClowdyEvent` that `GET /v1/events` sends as an SSE frame's data. */
@@ -261,12 +271,12 @@ export interface InteractiveEvent<Event = unknown> {
     event: Event;
 }
 
-/** The feed cannot go on from `details.cursor`: the subscription is over, and the client takes a new snapshot. `details` is the 410 body's of `GET /v1/events`. */
+/** The feed cannot go on from `details.cursor`: the subscription is over, and the client takes a new snapshot. `details` is the 410 body's of `GET /v1/events`, or `behind` when too many non-message events were missed. */
 export interface InteractiveResync {
     v: typeof INTERACTIVE_VERSION;
     type: 'resync';
     id: string;
-    details: { reason: 'ahead' | 'pruned'; cursor: number; head: number; oldest?: number };
+    details: { reason: 'ahead' | 'pruned' | 'behind'; cursor: number; head: number; oldest?: number };
 }
 
 /** A subscription ended at the client's `unsubscribe`. */
@@ -282,6 +292,7 @@ export type InteractiveServerFrame<Event = unknown> =
     | InteractiveResponse
     | InteractiveError
     | InteractiveSubscribed
+    | InteractiveCaughtUp
     | InteractiveEvent<Event>
     | InteractiveResync
     | InteractiveUnsubscribed;

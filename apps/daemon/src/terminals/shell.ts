@@ -3,6 +3,7 @@ import { basename, win32 } from 'node:path';
 
 import { unavailable } from '../errors';
 import { inheritedEnv } from '../process/env';
+import { withToolPaths } from '../tools/paths';
 
 /** The program a terminal runs: what to execute, with which arguments, and the name a tab can be given. */
 export interface Shell {
@@ -67,5 +68,10 @@ export function resolveShell({
  * draws colors.
  */
 export function terminalEnvironment(env: Record<string, string | undefined> = process.env): Record<string, string> {
-    return { ...inheritedEnv(env), TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Clowdy' };
+    return {
+        ...withToolPaths(inheritedEnv(env)),
+        TERM: 'xterm-256color',
+        COLORTERM: 'truecolor',
+        TERM_PROGRAM: 'Clowdy',
+    };
 }

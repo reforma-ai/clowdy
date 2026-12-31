@@ -5,7 +5,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { readPullRequestAttribution, writePullRequestAttribution } from '../src/db/appSettings';
-import { COMMIT_ATTRIBUTION, PULL_REQUEST_ATTRIBUTION, PULL_REQUEST_ATTRIBUTION_TURN } from '../src/runs/prompts';
+import {
+    COMMIT_ATTRIBUTION,
+    PROVIDER_ATTRIBUTION_OFF,
+    PROVIDER_ATTRIBUTION_ON,
+    PULL_REQUEST_ATTRIBUTION,
+    PULL_REQUEST_ATTRIBUTION_TURN,
+} from '../src/runs/prompts';
 import { cleanTempDirs, latch, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
 const dir = mkdtempSync(join(tmpdir(), 'clowdy-attribution-'));
@@ -102,17 +108,24 @@ test('a resumed chat is instructed to read the current preference and can read i
         answers.push(yield* turn.call('git_pr_attribution', {}));
         yield { type: 'done', result: 'ok' };
     });
-    const h = await startHarness({}, { engines: scriptEngines(engine) });
+    const engines = scriptEngines(engine);
+    engines.set('claude', engine);
+    const h = await startHarness({}, { engines });
     try {
         const project = h.openRepo();
-        const { chat } = h.ok('chat.create', { projectId: project.id });
+        const { chat } = h.ok('chat.create', { projectId: project.id, engine: 'claude' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'First' });
         await waitFor(() => h.run(runId).status === 'succeeded', 'first turn');
+        expect(engine.turns[0].prompt).toContain(PROVIDER_ATTRIBUTION_OFF);
+        h.daemon.services.agents.update('claude', { settings: { gitAttribution: true } });
         writePullRequestAttribution(h.store.db, false);
         h.ok('chat.send', { chatId: chat.id, text: 'Create a PR' });
         await waitFor(() => engine.turns.length === 2 && h.run(runId).status === 'succeeded', 'resumed turn');
         expect(engine.turns[1].resumeSessionId).toBe('session');
         expect(engine.turns[1].prompt).toContain('clowdy git pr-attribution');
+        expect(engine.turns[1].prompt).toContain(PROVIDER_ATTRIBUTION_ON);
+        expect(engine.turns[1].prompt).not.toContain(PROVIDER_ATTRIBUTION_OFF);
+        expect(h.daemon.services.agents.setting('copilot', 'gitAttribution')).toBe(false);
         expect(answers).toEqual([{ enabled: true }, { enabled: false }]);
     } finally {
         await h.stop();
@@ -166,6 +179,7 @@ test('a turn that is started again from its stored prompt carries the instructio
         expect(engine.turns[0].prompt).toContain('Commit the work');
         expect(engine.turns[0].prompt.endsWith(`\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`)).toBe(true);
         expect(engine.turns[1].prompt).toBe(engine.turns[0].prompt);
+        expect(engine.turns[1].prompt.split(PROVIDER_ATTRIBUTION_OFF)).toHaveLength(2);
         expect(engine.turns[1].prompt.split(COMMIT_ATTRIBUTION)).toHaveLength(2);
     } finally {
         release.release();

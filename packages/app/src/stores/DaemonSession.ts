@@ -5,6 +5,7 @@ import { keepEqual } from '../features/changes/keepEqual';
 import { pullRequestCiOf } from '../features/ciRuns/pullRequestCi';
 import { refreshFolderGit } from '../features/openWith';
 import { afterVisible } from '../shared/afterVisible';
+import { DeviceToolsStore } from './DeviceToolsStore';
 import { GitHubStore } from './GitHubStore';
 import { GitLabStore } from './GitLabStore';
 import { ModelsStore } from './ModelsStore';
@@ -17,6 +18,7 @@ import type {
     ClowdyEvent,
     CommandResult,
     DelegationSettings,
+    EventData,
     Project,
     ProjectId,
     RootSnapshot,
@@ -24,12 +26,53 @@ import type {
     WorktreeStart,
 } from '@clowdy/protocol';
 import type { DaemonEntryKind } from '../daemon/registry';
-import type { CommandInput, FeedStatus, FeedStatusListener, Transport } from '../daemon/transport';
+import type { CommandInput, FeedConnectedInfo, FeedStatus, Transport } from '../daemon/transport';
 import type { RootPhase, SyncStatus } from './RootStore';
 import type { KeyValueStorage } from './storage';
 
 const ITEMS_RETRY_MS = 2000;
 const ITEMS_RETRY_MAX_MS = 60_000;
+/** Max missed events buffered during catch-up from a daemon without a server-side replay cap before falling back to a snapshot resync. */
+export const MAX_LEGACY_CATCHUP_EVENTS = 200;
+/** Idle window before falling back to a snapshot resync when a legacy daemon's replay has not reached `snapshot.cursor` (stalled, slow, or filtered tail). */
+export const LEGACY_CATCHUP_SETTLE_MS = 500;
+
+export interface SessionEventBatchEffects {
+    agentsChanged: boolean;
+    modelsChanged: Set<string>;
+    githubChanged: boolean;
+    gitlabChanged: boolean;
+    toolsChanged: boolean;
+    gitChanged: Map<ProjectId, Set<string> | 'all'>;
+    pullRequestCi: Map<string, Extract<EventData, { type: 'pullRequest.ci.changed' }>['checks']>;
+    sharedRefresh: boolean;
+    legacyLinkReload: boolean;
+    skillsChanged: boolean;
+    mcpChanged: boolean;
+}
+
+export function createSessionEventBatchEffects(): SessionEventBatchEffects {
+    return {
+        agentsChanged: false,
+        modelsChanged: new Set(),
+        githubChanged: false,
+        gitlabChanged: false,
+        toolsChanged: false,
+        gitChanged: new Map(),
+        pullRequestCi: new Map(),
+        sharedRefresh: false,
+        legacyLinkReload: false,
+        skillsChanged: false,
+        mcpChanged: false,
+    };
+}
+
+export interface SessionCatchUpResult {
+    snapshot?: RootSnapshot;
+    missed: readonly ClowdyEvent[];
+    later: readonly ClowdyEvent[];
+    caughtUpCursor: number;
+}
 
 /** Fields of an agent that determine which models it offers; usage and release checks are excluded so polls do not reload models. */
 function modelIdentity(agent: AgentInfo): string {
@@ -67,6 +110,7 @@ export class DaemonSession {
     readonly models: ModelsStore;
     readonly github: GitHubStore;
     readonly gitlab: GitLabStore;
+    readonly tools: DeviceToolsStore;
     readonly states = observable.map<ProjectId, ProjectState>({}, { deep: false });
     phase: RootPhase = 'loading';
     loadError = '';
@@ -89,8 +133,30 @@ export class DaemonSession {
     bannerVisible = false;
     #delegationRevision = 0;
     #feedLive = false;
-    /** What the feed told since it was lost, until the snapshot that says what of it still holds is there. */
+    /** Events buffered while catching up after a lost feed or during a replay, flushed atomically in one action. */
     #missed?: ClowdyEvent[];
+    #missedCursor = -1;
+    /** True when the feed was lost (or a peer resumed) and catch-up needs a fresh `RootSnapshot` for ActivityStore. */
+    #needSnapshot = false;
+    /** True while the daemon confirmed `subscribed` with `head > cursor` and has not sent `caught-up` yet. */
+    #awaitingFeedCatchUp = false;
+    /** Whether the daemon reports `head` and `caught-up` on `subscribed` (and enforces server-side replay caps). */
+    #serverSignalsCatchUp = false;
+    /** Whether the connected daemon explicitly omitted `head` on `subscribed` (older daemon without `caught-up`). */
+    #legacyCatchUp = false;
+    /** For a legacy daemon whose snapshot returned before replay finished: buffer until events reach this cursor or go idle. */
+    #legacyBoundary?: number;
+    #legacySettleTimer?: ReturnType<typeof setTimeout>;
+    /** Whether this catch-up's `connected` status reported `itemsSkipped` (retained across `#readMissedItems` until catch-up finishes). */
+    #catchUpItemsSkipped = false;
+    /** Highest cursor confirmed caught up by the daemon's `caught-up` frame during this catch-up. */
+    #caughtUpCursor = 0;
+    /** Snapshot fetched during catch-up, waiting for `caught-up` when `getRootSnapshot` finishes first. */
+    #catchUpSnapshot?: RootSnapshot;
+    #catchUpCallbacks?: {
+        caughtUp: (result: SessionCatchUpResult) => void;
+        resync: () => void;
+    };
     #catchUps = 0;
     #catchUpTimer?: ReturnType<typeof setTimeout>;
     /** The opened streams lack what the feed skipped. */
@@ -100,6 +166,7 @@ export class DaemonSession {
     #cancelBanner?: () => void;
     #feedRecoveryTimer?: ReturnType<typeof setTimeout>;
     offlineStale = false;
+    wentOffline = false;
     unsubscribe?: () => void;
     resyncTimer?: ReturnType<typeof setTimeout>;
     offlineStaleTimer?: ReturnType<typeof setTimeout>;
@@ -133,6 +200,7 @@ export class DaemonSession {
         this.models = new ModelsStore(gatedTransport, { storage, scopeKey: daemonId });
         this.github = new GitHubStore(gatedTransport);
         this.gitlab = new GitLabStore(gatedTransport);
+        this.tools = new DeviceToolsStore(gatedTransport);
         makeAutoObservable<DaemonSession, 'transport' | 'gatedTransport' | 'daemonId' | 'kind'>(this, {
             daemonId: false,
             kind: false,
@@ -145,6 +213,7 @@ export class DaemonSession {
             models: false,
             github: false,
             gitlab: false,
+            tools: false,
             states: false,
             agents: observableRef,
             projects: observableRef,
@@ -161,15 +230,61 @@ export class DaemonSession {
         });
     }
 
-    follow(cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: FeedStatusListener): void {
+    /** True while catch-up is still buffering missed events or waiting for its snapshot and caught-up boundary. */
+    get catchingUp(): boolean {
+        return this.#missed !== undefined;
+    }
+
+    follow(cursor: number, onEvent: (event: ClowdyEvent) => void, onStatus: (status: FeedStatus) => void): void {
         if (this.#disposed) return;
         this.stopFeed();
         this.cursor = cursor;
-        this.unsubscribe = this.gatedTransport.subscribe(cursor, onEvent, (status, itemsSkipped) => {
+        this.unsubscribe = this.gatedTransport.subscribe(cursor, onEvent, (status, itemsSkipped, info) => {
+            if (info?.caughtUp) {
+                this.#onFeedCaughtUp(info.head);
+                return;
+            }
             if (itemsSkipped) this.#itemsMissed = true;
+            if (status === 'connected') this.#onFeedConnected(itemsSkipped, info);
             onStatus(status);
             if (status === 'connected' && this.#itemsMissed) void this.#readMissedItems();
         });
+    }
+
+    #onFeedConnected(itemsSkipped?: boolean, info?: FeedConnectedInfo): void {
+        this.#serverSignalsCatchUp = info?.head !== undefined;
+        this.#legacyCatchUp = info?.legacy === true;
+        this.#awaitingFeedCatchUp = Boolean(info?.catchingUp);
+        this.#clearLegacyBoundary();
+        if (itemsSkipped) this.#catchUpItemsSkipped = true;
+        this.#caughtUpCursor = 0;
+        if (this.#awaitingFeedCatchUp && !this.#missed) {
+            this.#missed = [];
+            this.#missedCursor = -1;
+        }
+    }
+
+    #clearLegacyBoundary(): void {
+        this.#legacyBoundary = undefined;
+        clearTimeout(this.#legacySettleTimer);
+        this.#legacySettleTimer = undefined;
+    }
+
+    #armLegacySettle(): void {
+        clearTimeout(this.#legacySettleTimer);
+        this.#legacySettleTimer = setTimeout(() => {
+            this.#legacySettleTimer = undefined;
+            const resync = this.#catchUpCallbacks?.resync;
+            this.#clearCatchUp();
+            resync?.();
+        }, LEGACY_CATCHUP_SETTLE_MS);
+    }
+
+    #onFeedCaughtUp(cursor?: number): void {
+        if (this.#disposed) return;
+        if (cursor !== undefined) this.#caughtUpCursor = Math.max(this.#caughtUpCursor, cursor);
+        this.#awaitingFeedCatchUp = false;
+        this.#tryFinishCatchUp();
     }
 
     /** The feed left out what the opened streams said during a long gap: they are read again until that works, over a later connection too. */
@@ -194,12 +309,40 @@ export class DaemonSession {
         this.#feedLive = false;
         this.#itemReads++;
         clearTimeout(this.#itemsTimer);
+        this.#awaitingFeedCatchUp = false;
+        this.#clearLegacyBoundary();
         this.#pauseCatchUp();
     }
 
-    /** From here on the feed repeats what was missed: nothing of it is news before the device has said what still holds. */
+    /** From here on the feed repeats what was missed: nothing of it is applied live before catch-up completes. */
     startCatchUp(): void {
-        this.#missed ??= [];
+        if (!this.#missed) {
+            this.#missed = [];
+            this.#missedCursor = -1;
+        }
+        this.#needSnapshot = true;
+        this.#awaitingFeedCatchUp = false;
+        this.#serverSignalsCatchUp = false;
+        this.#legacyCatchUp = false;
+        this.#clearLegacyBoundary();
+        this.#catchUpItemsSkipped = false;
+        this.#caughtUpCursor = 0;
+        this.#catchUpSnapshot = undefined;
+        this.#pauseCatchUp();
+    }
+
+    #clearCatchUp(): void {
+        this.#missed = undefined;
+        this.#missedCursor = -1;
+        this.#needSnapshot = false;
+        this.#awaitingFeedCatchUp = false;
+        this.#serverSignalsCatchUp = false;
+        this.#legacyCatchUp = false;
+        this.#clearLegacyBoundary();
+        this.#catchUpItemsSkipped = false;
+        this.#caughtUpCursor = 0;
+        this.#catchUpSnapshot = undefined;
+        this.#catchUpCallbacks = undefined;
         this.#pauseCatchUp();
     }
 
@@ -211,33 +354,80 @@ export class DaemonSession {
     /** Keeps an event for the end of the catch-up; false when the feed is up to date. */
     keepMissed(event: ClowdyEvent): boolean {
         if (!this.#missed) return false;
-        if (event.data.type !== 'stream.item') this.#missed.push(event);
+        if (event.cursor > this.#missedCursor) {
+            this.#missed.push(event);
+            this.#missedCursor = event.cursor;
+        } else if (!this.#missed.some(existing => existing.cursor === event.cursor)) {
+            this.#missed.push(event);
+            this.#missed.sort((a, b) => a.cursor - b.cursor);
+        }
+        if (!this.#serverSignalsCatchUp && this.#missed.length > MAX_LEGACY_CATCHUP_EVENTS) {
+            const resync = this.#catchUpCallbacks?.resync;
+            this.#clearCatchUp();
+            resync?.();
+            return true;
+        }
+        if (this.#legacyBoundary !== undefined) {
+            if (event.cursor >= this.#legacyBoundary) {
+                this.#clearLegacyBoundary();
+                this.#tryFinishCatchUp();
+            } else {
+                this.#armLegacySettle();
+            }
+        }
         return true;
     }
 
-    /** The feed does not say where its repeats end, a snapshot does: it holds everything up to its cursor. */
-    async #catchUp(
-        done: (snapshot: RootSnapshot, later: readonly ClowdyEvent[]) => void,
-        retryMs: number
-    ): Promise<void> {
+    /** Fetches the catch-up root snapshot, then flushes buffered events once the feed has also caught up. */
+    async #catchUp(retryMs: number): Promise<void> {
         const run = ++this.#catchUps;
         try {
             const snapshot = await this.gatedTransport.getRootSnapshot();
             if (this.#disposed || run !== this.#catchUps || !this.#missed) return;
-            const later = this.#missed.filter(event => event.cursor > snapshot.cursor);
-            this.#missed = undefined;
-            runInAction(() => done(snapshot, later));
+            const reached = Math.max(this.cursor, this.#missedCursor);
+            if (!this.#serverSignalsCatchUp) {
+                if (
+                    (this.#legacyCatchUp || this.#catchUpItemsSkipped) &&
+                    snapshot.cursor - reached > MAX_LEGACY_CATCHUP_EVENTS
+                ) {
+                    const resync = this.#catchUpCallbacks?.resync;
+                    this.#clearCatchUp();
+                    resync?.();
+                    return;
+                }
+                if (this.#legacyCatchUp && snapshot.cursor > reached) {
+                    this.#catchUpSnapshot = snapshot;
+                    this.#legacyBoundary = snapshot.cursor;
+                    this.#armLegacySettle();
+                    return;
+                }
+            }
+            this.#catchUpSnapshot = snapshot;
+            this.#tryFinishCatchUp();
         } catch {
             if (this.#disposed || run !== this.#catchUps) return;
-            this.#catchUpTimer = setTimeout(() => void this.#catchUp(done, retryMs), retryMs);
+            this.#catchUpTimer = setTimeout(() => void this.#catchUp(retryMs), retryMs);
         }
+    }
+
+    #tryFinishCatchUp(): void {
+        if (this.#disposed || !this.#missed || this.#awaitingFeedCatchUp || this.#legacyBoundary !== undefined) return;
+        if (this.#needSnapshot && !this.#catchUpSnapshot) return;
+        const snapshot = this.#catchUpSnapshot;
+        const missed = this.#missed;
+        const caughtUpCursor = this.#caughtUpCursor;
+        const done = this.#catchUpCallbacks?.caughtUp;
+        this.#clearCatchUp();
+        if (!done) return;
+        const later = snapshot ? missed.filter(event => event.cursor > snapshot.cursor) : missed;
+        runInAction(() => done({ snapshot, missed, later, caughtUpCursor }));
     }
 
     handleFeedStatus(
         status: FeedStatus,
         callbacks: {
             connected: () => void;
-            caughtUp: (snapshot: RootSnapshot, later: readonly ClowdyEvent[]) => void;
+            caughtUp: (result: SessionCatchUpResult) => void;
             resync: () => void;
             recover: () => void;
         },
@@ -254,11 +444,18 @@ export class DaemonSession {
             this.syncStatus = 'connected';
             this.bannerVisible = false;
             if (this.agentsStatus === 'failed') void this.refreshAgents();
+            this.streams.retryFailed();
+            this.#catchUpCallbacks = { caughtUp: callbacks.caughtUp, resync: callbacks.resync };
             callbacks.connected();
-            if (this.#missed) void this.#catchUp(callbacks.caughtUp, retryMs);
+            if (this.#needSnapshot) {
+                void this.#catchUp(retryMs);
+            } else if (this.#missed && !this.#awaitingFeedCatchUp) {
+                this.#tryFinishCatchUp();
+            }
             return;
         }
         this.startCatchUp();
+        this.#catchUpCallbacks = { caughtUp: callbacks.caughtUp, resync: callbacks.resync };
         if (this.syncStatus === 'connected') {
             this.syncStatus = 'reconnecting';
             this.#cancelBanner?.();
@@ -285,7 +482,7 @@ export class DaemonSession {
     }
 
     /** Applies the feed updates shared by local and enrolled daemons. */
-    applyEvent(event: ClowdyEvent, isActive: () => boolean): void {
+    applyEvent(event: ClowdyEvent, isActive: () => boolean, batchEffects?: SessionEventBatchEffects): void {
         if (this.#disposed) return;
         const { data } = event;
         if (data.type === 'project.spaceLink.changed') {
@@ -303,30 +500,43 @@ export class DaemonSession {
         } else if (data.type === 'chat.deleted') {
             this.streams.forget(data.runIds);
         } else if (data.type === 'agents.changed') {
-            this.scheduleAgents(isActive);
+            if (batchEffects) batchEffects.agentsChanged = true;
+            else this.scheduleAgents(isActive);
         } else if (data.type === 'models.changed') {
-            this.scheduleModelChange(data.agentId, isActive);
+            if (batchEffects) batchEffects.modelsChanged.add(data.agentId);
+            else this.scheduleModelChange(data.agentId, isActive);
         } else if (data.type === 'github.changed') {
-            this.github.changed();
+            if (batchEffects) batchEffects.githubChanged = true;
+            else this.github.changed();
+            if (!batchEffects) this.tools.changed();
+        } else if (data.type === 'tools.changed') {
+            if (batchEffects) batchEffects.toolsChanged = true;
+            else this.tools.changed();
         } else if (data.type === 'gitlab.changed') {
-            this.gitlab.changed();
+            if (batchEffects) batchEffects.gitlabChanged = true;
+            else this.gitlab.changed();
+            if (!batchEffects) this.tools.changed();
         } else if (data.type === 'pullRequest.ci.changed') {
-            // Panels read through either of the two.
-            for (const transport of new Set([this.transport, this.gatedTransport]))
-                pullRequestCiOf(transport).note(data.url, data.checks);
-        } else if (data.type === 'git.changed') {
-            const folderIds = data.folderId
-                ? [data.folderId]
-                : (
-                      this.states.get(event.projectId)?.project.folders ??
-                      this.projects.find(project => project.id === event.projectId)?.folders ??
-                      []
-                  ).map(folder => folder.id);
-            for (const transport of new Set([this.transport, this.gatedTransport])) {
-                const facts = gitFactsOf(transport);
-                for (const folderId of folderIds) facts.refreshFolder({ projectId: event.projectId, folderId });
+            if (batchEffects) {
+                batchEffects.pullRequestCi.set(data.url, data.checks);
+            } else {
+                // Panels read through either of the two.
+                for (const transport of new Set([this.transport, this.gatedTransport]))
+                    pullRequestCiOf(transport).note(data.url, data.checks);
             }
-            for (const folderId of folderIds) refreshFolderGit(event.projectId, folderId);
+        } else if (data.type === 'git.changed') {
+            if (batchEffects) {
+                const current = batchEffects.gitChanged.get(event.projectId);
+                if (!data.folderId) {
+                    batchEffects.gitChanged.set(event.projectId, 'all');
+                } else if (current !== 'all') {
+                    const set = current ?? new Set<string>();
+                    set.add(data.folderId);
+                    batchEffects.gitChanged.set(event.projectId, set);
+                }
+            } else {
+                this.#refreshGitFolders(event.projectId, data.folderId);
+            }
         } else if (data.type === 'settings.worktreeStart.changed') {
             this.setWorktreeStart(data.value);
         } else if (data.type === 'settings.autopilotProfiles.changed') {
@@ -334,6 +544,44 @@ export class DaemonSession {
         }
         this.states.get(event.projectId)?.applyEvent(event);
         this.cursor = Math.max(this.cursor, event.cursor);
+    }
+
+    /** Flushes coalesced side-effects collected across a catch-up batch. */
+    flushBatchEffects(batchEffects: SessionEventBatchEffects, isActive: () => boolean): void {
+        if (this.#disposed) return;
+        if (batchEffects.agentsChanged) this.scheduleAgents(isActive);
+        for (const agentId of batchEffects.modelsChanged) this.scheduleModelChange(agentId, isActive);
+        if (batchEffects.githubChanged) this.github.changed();
+        if (batchEffects.gitlabChanged) this.gitlab.changed();
+        if (batchEffects.toolsChanged || batchEffects.githubChanged || batchEffects.gitlabChanged) this.tools.changed();
+        if (batchEffects.pullRequestCi.size > 0) {
+            const transports = [...new Set([this.transport, this.gatedTransport])];
+            for (const [url, checks] of batchEffects.pullRequestCi) {
+                for (const transport of transports) pullRequestCiOf(transport).note(url, checks);
+            }
+        }
+        for (const [projectId, folders] of batchEffects.gitChanged) {
+            if (folders === 'all') {
+                this.#refreshGitFolders(projectId, undefined);
+            } else {
+                for (const folderId of folders) this.#refreshGitFolders(projectId, folderId);
+            }
+        }
+    }
+
+    #refreshGitFolders(projectId: ProjectId, folderId: string | undefined): void {
+        const folderIds = folderId
+            ? [folderId]
+            : (
+                  this.states.get(projectId)?.project.folders ??
+                  this.projects.find(project => project.id === projectId)?.folders ??
+                  []
+              ).map(folder => folder.id);
+        for (const transport of new Set([this.transport, this.gatedTransport])) {
+            const facts = gitFactsOf(transport);
+            for (const id of folderIds) facts.refreshFolder({ projectId, folderId: id });
+        }
+        for (const id of folderIds) refreshFolderGit(projectId, id);
     }
 
     setWorktreeStart(value: WorktreeStart, expectedRevision?: number): void {
@@ -412,7 +660,7 @@ export class DaemonSession {
                     this.loadError = '';
                     this.offlineStale = false;
                     this.cursor = snapshot.cursor;
-                    this.#missed = undefined;
+                    this.#clearCatchUp();
                     callbacks.publish(snapshot);
                     this.reloadFailing = false;
                 });
@@ -420,6 +668,7 @@ export class DaemonSession {
                 void this.models.reloadOpened(undefined, { background: true });
                 this.github.changed();
                 this.gitlab.changed();
+                this.tools.changed();
                 return snapshot;
             } catch (error) {
                 if (!active()) return undefined;
@@ -580,6 +829,7 @@ export class DaemonSession {
         clearTimeout(this.#feedRecoveryTimer);
         this.#agentsSeq++;
         this.#pendingModelChanges.clear();
+        this.#clearCatchUp();
         this.stopFeed();
         clearTimeout(this.resyncTimer);
         this.resyncTimer = undefined;

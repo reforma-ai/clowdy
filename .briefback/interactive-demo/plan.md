@@ -37,19 +37,19 @@ different providers in different states, sub-agents, worktrees, devices, usage a
 | --- | --- |
 | Spaces | Personal, Orbit and Storefront (organization Northwind), Tidepool (organization Open source) |
 | Activity pill | Agents at work and questions waiting |
-| Usage | Claude, Codex, Antigravity, Grok, Cursor at different levels, one near its limit. The server has its own accounts |
+| Usage | Claude, Codex, Antigravity, Grok at different levels, one near its limit. The server has its own accounts |
 
 ### Orbit, the Space that opens first
 
 | Place | Chat | Provider | Shows |
 | --- | --- | --- | --- |
-| This Mac, `orbit` | Launch the new dashboard | Claude | Running live, work progress, sub-agents, threads on Codex and Cursor, tasks |
+| This Mac, `orbit` | Launch the new dashboard | Claude | Running live, work progress, sub-agents, threads on Codex and Grok, tasks |
 | This Mac, `orbit` | Pick a pricing page | Claude | `ask_user` with HTML previews |
 | This Mac, `orbit` | Revenue report | Codex | GenUI: chart, filter, table, calculator |
 | This Mac, `orbit` | Plan the CSV import | Antigravity | `ask_user` without previews, several questions, multi-select |
 | Worktree `saved-views` | Saved views | Codex | Uncommitted changes, commits ahead, diff |
 | Worktree `sso` | Sign in with SSO | Claude | Open PR, CI running |
-| Worktree `timezone-fix` | Fix the timezone drift | Cursor | Merged PR, deploy after the merge |
+| Worktree `timezone-fix` | Fix the timezone drift | OpenCode | Merged PR, deploy after the merge |
 | Build server (Ubuntu), `orbit` | Upgrade Postgres | Claude | Approval of a command |
 | Build server | Nightly load test | Codex | Waits for a background command |
 | Build server, worktree `query-cache` | Cache slow queries | Grok | Failed CI with the log lines |

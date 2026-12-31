@@ -317,7 +317,7 @@ start_daemon_bg() {
         else
             exec "$dir/bun/bun" "$dir/daemon/main.js"
         fi
-    ) </dev/null >>"$log_file" 2>&1 9>&- &
+    ) </dev/null >>"$log_file" 2>&1 9>&- 8>&- &
     LAST_DAEMON_BG_PID=$!
 }
 
@@ -349,7 +349,7 @@ start_backend_bg() {
         else
             exec "$dir/bun/bun" "$dir/daemon/backend.js"
         fi
-    ) </dev/null >>"$log_file" 2>&1 9>&- &
+    ) </dev/null >>"$log_file" 2>&1 9>&- 8>&- &
     LAST_BACKEND_BG_PID=$!
 }
 
@@ -477,14 +477,24 @@ BACKEND_HELD=
 MANUAL_UPDATE_ID=
 MANUAL_UPDATE_VERSION=
 MANUAL_UPDATE_FINISHED=0
+DEFERRED_UPDATE=0
+UPDATE_WORKER_LOCKED=0
+UPDATE_PHASE=
+RESERVED_DAEMON_PID=
 
 cleanup() {
     local update_exit=$?
+    # Interrupted preparation/waiting is recoverable. Activation failures retain the existing rollback result.
+    if [ "$DEFERRED_UPDATE" = 1 ] && [ "$update_exit" = 143 ] && [ "$UPDATE_PHASE" != activating ]; then
+        [ -z "$STAGING" ] || rm -rf "$STAGING"
+        return
+    fi
     if [ -n "$MANUAL_UPDATE_ID" ] && [ "$MANUAL_UPDATE_FINISHED" = 0 ]; then
         local update_status=failed
         [ "$update_exit" != "$EXIT_ACTIVE_RUNS" ] || update_status=busy
         ctl server-update-state "$SERVER_DIR" "$MANUAL_UPDATE_ID" "$MANUAL_UPDATE_VERSION" "$update_status" || true
     fi
+    [ "$DEFERRED_UPDATE" = 0 ] || ctl server-update-pending "$SERVER_DIR" clear || true
     if [ -n "$SUPERSEDED_VERSION" ] && [ "$(current_version || true)" != "$SUPERSEDED_VERSION" ] &&
         [ ! -e "$SERVER_DIR/releases/$SUPERSEDED_VERSION" ] && [ ! -L "$SERVER_DIR/releases/$SUPERSEDED_VERSION" ]; then
         mv "$STAGING/.superseded" "$SERVER_DIR/releases/$SUPERSEDED_VERSION" || warn "could not restore the superseded release"
@@ -517,7 +527,11 @@ acquire_lock() {
     chmod 700 "$SERVER_DIR" || die "could not make server state directory private"
     exec 9>>"$SERVER_DIR/.lock"
     if ! flock -n 9; then
-        [ -z "$MANUAL_UPDATE_ID" ] || exit "$EXIT_ACTIVE_RUNS"
+        [ "$DEFERRED_UPDATE" = 0 ] || return 1
+        if [ -n "$MANUAL_UPDATE_ID" ]; then
+            warn "another $PROG command is changing this installation: wait for it to finish"
+            exit "$EXIT_ACTIVE_RUNS"
+        fi
         die "another $PROG command is changing this installation: wait for it to finish"
     fi
 }
@@ -1230,6 +1244,12 @@ cmd_install() {
     fi
 
     ensure_host_dependencies "$roles"
+    case " $roles " in
+    *" daemon "*)
+        [ "$(id -u)" != 0 ] ||
+            warn "installing as root, so agents get full control of this host: a regular user with sudo rights is recommended. To switch, run \`$PROG uninstall\` and install again from that user"
+        ;;
+    esac
     say "Installing Clowdy server $version for $(id -un)"
     place_release "$RELEASE_DIR" "$version"
     switch_current "$version"
@@ -1729,16 +1749,33 @@ unpack_upgrade() {
 
 # Only restart the daemon controlled by this service or the detached launcher. An inactive or externally supervised daemon stays alone.
 auto_update_idle() {
-    local current="$1" background_pid="$2" managed_pid
-    read_health || return 1
-    [ "$(health_value version)" = "$current" ] && [ "$(health_value activeRuns)" = 0 ] || return 1
+    local current="$1" background_pid="$2" manual="${3:-0}" managed_pid runs allow_busy="${4:-0}"
+    if ! read_health; then
+        [ "$manual" = 0 ] || die 'could not read the daemon health'
+        return 1
+    fi
+    runs=$(health_value activeRuns)
+    if [ "$manual" = 1 ] && [ "${runs:-0}" -gt 0 ] 2>/dev/null; then
+        refuse_runs "$runs" upgrade
+    fi
+    if [ "$(health_value version)" != "$current" ] || { [ "$allow_busy" = 0 ] && [ "$runs" != 0 ]; }; then
+        [ "$manual" = 0 ] || die 'the running daemon does not match the installed release or did not report its active runs'
+        return 1
+    fi
     if have_systemd; then
-        service_active || return 1
+        if ! service_active; then
+            [ "$manual" = 0 ] || die 'the managed daemon service is not running'
+            return 1
+        fi
         managed_pid=$(sc show "$UNIT" --value --property=MainPID)
     else
         managed_pid=$background_pid
     fi
-    [ -n "$managed_pid" ] && [ "$managed_pid" = "$(health_value pid)" ]
+    if [ -z "$managed_pid" ] || [ "$managed_pid" != "$(health_value pid)" ]; then
+        [ "$manual" = 0 ] || die 'the running daemon is not managed by this installation'
+        return 1
+    fi
+    return 0
 }
 
 AUTO_UPGRADE=0
@@ -1783,63 +1820,150 @@ cmd_auto_update() {
         ;;
     setup) setup_auto_update_timer ;;
     check)
+        acquire_update_worker || return 0
+        # A persisted manual request also resumes when periodic installation has been switched off.
+        if [ -f "$SERVER_DIR/server-update-pending.json" ]; then
+            version=$(ctl server-update-pending "$SERVER_DIR" get version)
+            update=$(ctl server-update-pending "$SERVER_DIR" get id)
+            cmd_server_update "$version" "$update" "$background_pid"
+            return
+        fi
         [ "$(ctl auto-update-setting "$SERVER_DIR")" = on ] || return 0
         current=$(current_version)
-        auto_update_idle "$current" "$background_pid" || return 0
-
-        AUTO_CHANNEL=$(ctl release-channel "$SERVER_DIR")
-        UPDATE_DOWNLOAD=$(mktemp -d "$SERVER_DIR/.auto-update-XXXXXX")
-        trap cleanup EXIT
-        update=$(ctl auto-update-download "$SERVER_DIR" "$(host_arch)" "$current" "$(auto_update_floor)" "$UPDATE_DOWNLOAD/package.tar.gz")
+        auto_update_idle "$current" "$background_pid" 0 1 || return 0
+        update=$(ctl server-update-discover "$SERVER_DIR" "$(host_arch)" "$current" "$(auto_update_floor)" --plain)
         [ -n "$update" ] || return 0
         version=${update% *}
-        protocol=${update#* }
-
-        acquire_lock
-        [ "$(current_version)" = "$current" ] && auto_update_wanted || return 0
-        [ "$version" -gt "$(auto_update_floor)" ] || return 0
-        auto_update_idle "$current" "$background_pid" || return 0
-        unpack_upgrade "$UPDATE_DOWNLOAD/package.tar.gz"
-        [ "$(cat "$UNPACKED/VERSION")" = "$version" ] && [ "$(cat "$UNPACKED/PROTOCOL")" = "$protocol" ] ||
-            die 'the signed update package has a different version or protocol'
-        AUTO_UPGRADE=1
-        AUTO_BACKGROUND_PID=$background_pid
-        upgrade_from_dir "$UNPACKED" 0
+        cmd_server_update "$version" "auto-$(date +%s)-$$" "$background_pid" 1
         ;;
     *) usage_error 'auto-update takes status, on, off or check' ;;
     esac
 }
 
-# Explicit updates use exactly the verified automatic installer, independent of its scheduling preference.
+# Preparation and idle waiting have a separate worker lock, never the installation lock.
+acquire_update_worker() {
+    [ "$UPDATE_WORKER_LOCKED" = 0 ] || return 0
+    command -v flock >/dev/null 2>&1 || die 'server updates require flock'
+    check_fresh_path "$SERVER_DIR"
+    [ ! -L "$SERVER_DIR" ] && [ ! -L "$SERVER_DIR/.server-update-worker.lock" ] || die 'invalid update worker lock'
+    exec 8>>"$SERVER_DIR/.server-update-worker.lock"
+    flock -n 8 || return 1
+    UPDATE_WORKER_LOCKED=1
+}
+
+update_phase() {
+    UPDATE_PHASE=$1
+    ctl server-update-state "$SERVER_DIR" "$MANUAL_UPDATE_ID" "$MANUAL_UPDATE_VERSION" running "$$" "$1"
+}
+
+# Recovery claims and terminalization share the worker lock with all update entry points.
+cmd_server_update_recover() {
+    [ $# -eq 1 ] || usage_error 'server-update-recover requires an operation identifier'
+    acquire_update_worker || return "$EXIT_ACTIVE_RUNS"
+    ctl server-update-recovery "$SERVER_DIR" "$1"
+}
+
+# Accept requests under the worker lock too, so discovery cannot overwrite a periodic request that just started.
+cmd_server_update_request() {
+    [ $# -eq 4 ] || usage_error 'server-update-request requires version, operation, installed version and channel'
+    acquire_update_worker || return "$EXIT_ACTIVE_RUNS"
+    ctl server-update-request "$SERVER_DIR" "$@"
+}
+
+# Explicit and periodic requests share one durable verified archive and the existing upgrade/rollback path.
 cmd_server_update() {
-    local selected="${1:-}" operation="${2:-}" background_pid="${3:-}" current update version protocol
+    local selected="${1:-}" operation="${2:-}" background_pid="${3:-}" automatic="${4:-0}" current update version protocol channel code
     case $selected in '' | *[!0-9]*) usage_error 'server-update requires a numeric version' ;; esac
     case $operation in '' | *[!A-Za-z0-9-]*) usage_error 'server-update requires an operation identifier' ;; esac
-    [ $# -eq 3 ] || usage_error 'server-update requires version, operation and daemon pid'
+    [ $# -eq 3 ] || [ $# -eq 4 ] || usage_error 'server-update requires version, operation and daemon pid'
+    acquire_update_worker || return 0
+    exec >> "$SERVER_DIR/server-update-$operation.log" 2>&1
+    current=$(current_version)
+    channel=$(ctl release-channel "$SERVER_DIR")
+    ctl server-update-pending "$SERVER_DIR" begin "$operation" "$selected" "$automatic" "$current" "$channel" || return 0
     MANUAL_UPDATE_ID=$operation
     MANUAL_UPDATE_VERSION=$selected
+    DEFERRED_UPDATE=1
     trap cleanup EXIT
-    ctl server-update-state "$SERVER_DIR" "$operation" "$selected" running "$$"
-    acquire_lock
-    current=$(current_version)
-    auto_update_idle "$current" "$background_pid" || exit "$EXIT_ACTIVE_RUNS"
-    UPDATE_DOWNLOAD=$(mktemp -d "$SERVER_DIR/.auto-update-XXXXXX")
-    update=$(ctl auto-update-download "$SERVER_DIR" "$(host_arch)" "$current" 0 "$UPDATE_DOWNLOAD/package.tar.gz" "$selected") ||
-        die 'could not verify the selected server update'
-    [ -n "$update" ] || die 'the selected server update is no longer available'
-    version=${update% *}
-    protocol=${update#* }
-    [ "$version" = "$selected" ] || die 'the advertised update changed'
-    unpack_upgrade "$UPDATE_DOWNLOAD/package.tar.gz"
-    [ "$(cat "$UNPACKED/VERSION")" = "$version" ] && [ "$(cat "$UNPACKED/PROTOCOL")" = "$protocol" ] ||
-        die 'the signed update package has a different version or protocol'
+    trap 'exit 143' TERM INT
+    update_phase preparing
+    ctl server-update-pending "$SERVER_DIR" attempt || die 'the server updater exhausted its recovery attempts'
+    current=$(ctl server-update-pending "$SERVER_DIR" get installedVersion)
+    AUTO_CHANNEL=$(ctl server-update-pending "$SERVER_DIR" get channel)
+    automatic=$(ctl server-update-pending "$SERVER_DIR" get automatic)
     AUTO_UPGRADE=1
     MANUAL_UPGRADE=1
+    [ "$automatic" != true ] || MANUAL_UPGRADE=0
     AUTO_BACKGROUND_PID=$background_pid
-    upgrade_from_dir "$UNPACKED" 0
-    [ "$(current_version)" = "$selected" ] || die 'the selected server update was not installed'
-    ctl server-update-state "$SERVER_DIR" "$operation" "$selected" successful
-    MANUAL_UPDATE_FINISHED=1
+    [ "$(current_version)" = "$current" ] || die 'the installed release changed while the update was pending'
+    [ "$(ctl release-channel "$SERVER_DIR")" = "$AUTO_CHANNEL" ] || die 'the release channel changed while the update was pending'
+    [ "$automatic" != true ] || auto_update_wanted || die 'automatic updates were switched off'
+    protocol=$(ctl server-update-pending "$SERVER_DIR" get protocol)
+    UPDATE_DOWNLOAD=$SERVER_DIR/.server-update-package
+    [ ! -L "$UPDATE_DOWNLOAD" ] || die 'the prepared update path is a link'
+    mkdir -p "$UPDATE_DOWNLOAD"
+    if [ -z "$protocol" ]; then
+        # Only an interrupted, incomplete transfer is discarded. Completed preparation is reused after restart.
+        rm -f "$UPDATE_DOWNLOAD/package.tar.gz" "$UPDATE_DOWNLOAD/package.tar.gz.manifest"
+        say "Downloading and verifying server release $selected"
+        update=$(ctl auto-update-download "$SERVER_DIR" "$(host_arch)" "$current" 0 "$UPDATE_DOWNLOAD/package.tar.gz" "$selected") ||
+            die 'could not verify the selected server update'
+        [ -n "$update" ] || die 'the selected server update is no longer available'
+        version=${update% *}
+        protocol=${update#* }
+        [ "$version" = "$selected" ] || die 'the advertised update changed'
+        ctl server-update-pending "$SERVER_DIR" ready "$protocol"
+    fi
+    ctl server-update-verify "$SERVER_DIR" "$(host_arch)" "$UPDATE_DOWNLOAD/package.tar.gz" "$selected" "$protocol"
+    update_phase waiting-for-idle
+    say "Server release $selected is verified and waiting for this device to become idle"
+    while :; do
+        [ "$(current_version)" = "$current" ] || die 'the installed release changed while the update was pending'
+        [ "$(ctl release-channel "$SERVER_DIR")" = "$AUTO_CHANNEL" ] || die 'the release channel changed while the update was pending'
+        [ "$automatic" != true ] || auto_update_wanted || die 'automatic updates were switched off'
+        [ "$automatic" != true ] || [ "$selected" -gt "$(auto_update_floor)" ] || die 'the automatic release is no longer eligible'
+        if ! have_systemd; then
+            AUTO_BACKGROUND_PID=$(ctl server-background-pid "$SERVER_DIR" "$(data_dir)" || true)
+        fi
+        if auto_update_idle "$current" "$AUTO_BACKGROUND_PID" && acquire_lock; then
+            # Verify under the installation lock too. Neither a newer installation nor a changed policy may be overwritten.
+            [ "$(current_version)" = "$current" ] || die 'the installed release changed while the update was pending'
+            [ "$(ctl release-channel "$SERVER_DIR")" = "$AUTO_CHANNEL" ] || die 'the release channel changed while the update was pending'
+            [ "$automatic" != true ] || auto_update_wanted || die 'automatic updates were switched off'
+            ctl server-update-verify "$SERVER_DIR" "$(host_arch)" "$UPDATE_DOWNLOAD/package.tar.gz" "$selected" "$protocol"
+            [ "$(current_version)" = "$current" ] || die 'the installed release changed while the update was pending'
+            [ "$(ctl release-channel "$SERVER_DIR")" = "$AUTO_CHANNEL" ] || die 'the release channel changed while the update was pending'
+            [ "$automatic" != true ] || auto_update_wanted || die 'automatic updates were switched off'
+            [ "$automatic" != true ] || [ "$selected" -gt "$(auto_update_floor)" ] || die 'the automatic release is no longer eligible'
+            # Health is only a preliminary check. This local reservation also covers workflows, Autopilot, and Git writes.
+            code=0
+            if auto_update_idle "$current" "$AUTO_BACKGROUND_PID"; then
+                ctl prepare-auto-update "$SERVER_DIR" "$(data_dir)" "$(health_value pid)" "$$" || code=$?
+            else
+                code=$EXIT_ACTIVE_RUNS
+            fi
+            case $code in
+            0)
+                RESERVED_DAEMON_PID=$(health_value pid)
+                update_phase activating
+                unpack_upgrade "$UPDATE_DOWNLOAD/package.tar.gz"
+                [ "$(cat "$UNPACKED/VERSION")" = "$selected" ] && [ "$(cat "$UNPACKED/PROTOCOL")" = "$protocol" ] ||
+                    die 'the signed update package has a different version or protocol'
+                say "Installing server release $selected"
+                upgrade_from_dir "$UNPACKED" 0
+                [ "$(current_version)" = "$selected" ] || die 'the selected server update was not installed'
+                ctl server-update-state "$SERVER_DIR" "$operation" "$selected" successful
+                MANUAL_UPDATE_FINISHED=1
+                return 0
+                ;;
+            "$EXIT_ACTIVE_RUNS") ;;
+            *) die 'the daemon could not reserve a restart for the server update' ;;
+            esac
+            flock -u 9
+            exec 9>&-
+        fi
+        sleep 5
+    done
 }
 
 # Checks the tarball against `<tarball>.sha256` (sha256sum format) or an explicit hash, when there is one.
@@ -1957,7 +2081,7 @@ upgrade_from_dir() {
         [ "$(ctl compare-versions "$old_ver" "$new_ver" 2>/dev/null || true)" = 1 ]; then
         warn "the backend is stopped, so nothing checks that $new_ver opens its database: if it refuses it at its next start, go back with \`$PROG rollback\`"
     fi
-    [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
+    [ "$daemon_role" = 0 ] || [ "$AUTO_UPGRADE" = 1 ] || refuse_active_runs 0 upgrade
     trap cleanup EXIT
 
     placed=0
@@ -1977,6 +2101,10 @@ upgrade_from_dir() {
     BACKEND_BACKUP=
     BACKEND_SCHEMA_BEFORE=
 
+    if [ "$AUTO_UPGRADE" = 1 ]; then
+        [ "$was_active" = 1 ] && [ "$old_pid" = "$RESERVED_DAEMON_PID" ] || die 'the reserved daemon changed before activation'
+    fi
+
     # A consistent copy of the database before anything changes. A new version may migrate it, and an old one cannot read a migrated database.
     if [ "$daemon_role" = 0 ]; then
         :
@@ -1991,20 +2119,14 @@ upgrade_from_dir() {
         say "backup:    none (no database yet)"
     fi
 
-    [ "$daemon_role" = 0 ] || refuse_active_runs 0 upgrade
+    [ "$daemon_role" = 0 ] || [ "$AUTO_UPGRADE" = 1 ] || refuse_active_runs 0 upgrade
     if [ "$AUTO_UPGRADE" = 1 ]; then
-        [ "$was_active" = 1 ] || return 0
-        [ "$MANUAL_UPGRADE" = 1 ] || auto_update_wanted || return 0
-        if ! auto_update_idle "$old_ver" "$AUTO_BACKGROUND_PID" || [ "$(health_value pid)" != "$old_pid" ]; then
-            [ "$MANUAL_UPGRADE" = 0 ] || exit "$EXIT_ACTIVE_RUNS"
-            return 0
-        fi
-        ctl prepare-auto-update "$SERVER_DIR" "$data" "$old_pid" "$$" || prepare_code=$?
-        case $prepare_code in
-        0) ;;
-        "$EXIT_ACTIVE_RUNS") [ "$MANUAL_UPGRADE" = 0 ] || exit "$EXIT_ACTIVE_RUNS"; return 0 ;;
-        *) die 'the daemon could not reserve a restart for the automatic update' ;;
-        esac
+        # A daemon restart loses its in-memory reservation. Never switch a replacement that could have admitted work.
+        auto_update_idle "$old_ver" "$AUTO_BACKGROUND_PID" && [ "$(health_value pid)" = "$RESERVED_DAEMON_PID" ] ||
+            die 'the reserved daemon changed or became busy before activation'
+        [ "$(current_version)" = "$old_ver" ] || die 'the installed release changed before activation'
+        [ "$(ctl release-channel "$SERVER_DIR")" = "$AUTO_CHANNEL" ] || die 'the release channel changed before activation'
+        [ "$MANUAL_UPGRADE" = 1 ] || auto_update_wanted || die 'automatic updates were switched off'
         # Move an uncommitted attempt or locally built package aside. Only the freshly verified archive may be activated.
         if [ -e "$SERVER_DIR/releases/$new_ver" ] || [ -L "$SERVER_DIR/releases/$new_ver" ]; then
             mv "$SERVER_DIR/releases/$new_ver" "$STAGING/.superseded"
@@ -2685,6 +2807,8 @@ main() {
     upgrade) cmd_upgrade "$@" ;;
     auto-update) cmd_auto_update "$@" ;;
     server-update) cmd_server_update "$@" ;;
+    server-update-request) cmd_server_update_request "$@" ;;
+    server-update-recover) cmd_server_update_recover "$@" ;;
     rollback) cmd_rollback "$@" ;;
     uninstall) cmd_uninstall "$@" ;;
     roles) cmd_roles "$@" ;;

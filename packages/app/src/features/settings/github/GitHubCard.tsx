@@ -1,12 +1,12 @@
-import { Alert, AlertDescription, AlertIcon } from '@clowdy/components/Alert';
 import { Button } from '@clowdy/components/Button';
 import { MenuItem } from '@clowdy/components/List';
 import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { AttentionCircle } from '@clowdy/icons/14';
+import { useEffect, useRef, useState } from 'react';
 
-import { SignInPlate, SignInStatus } from '../providers/Account';
 import { isSignInRunning } from '../providers/providerView';
+import { SignInWindow } from '../providers/SignInWindow';
 import { gitHubLine, isGitHubSignedIn } from './gitHubView';
 import { TOOL_NOTICE_CLASS, ToolCard } from './ToolCard';
 
@@ -31,10 +31,28 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
     const tool = installGitOnly ? git : installBoth ? { ...gh, installCommand: undefined } : gh;
     const signedIn = isGitHubSignedIn(setup);
     const running = isSignInRunning(signInSession);
-    const failure =
-        signInSession?.step === 'failed'
-            ? (signInSession.message ?? m.desktop_settings_git_sign_in_failed())
-            : undefined;
+    const [open, setOpen] = useState(false);
+    const [starting, setStarting] = useState(false);
+    const startRequest = useRef<Promise<boolean> | undefined>(undefined);
+    const [failure, setFailure] = useState<string>();
+    const start = async () => {
+        setOpen(true);
+        setStarting(true);
+        setFailure(undefined);
+        startRequest.current = commands.signIn();
+        if (!(await startRequest.current)) setFailure(m.desktop_settings_git_sign_in_failed());
+        setStarting(false);
+    };
+    useEffect(() => {
+        if (open && !starting && signInSession?.step === 'done') {
+            setOpen(false);
+            toast.success({
+                message: setup.signIn?.login
+                    ? m.desktop_sign_in_success({ name: setup.signIn.login })
+                    : m.desktop_signed_in(),
+            });
+        }
+    }, [open, starting, signInSession?.step, setup.signIn?.login]);
 
     return (
         <ToolCard
@@ -58,15 +76,16 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
             commands={commands}
             actions={
                 running ? (
-                    <SignInStatus session={signInSession} />
+                    <Button variant="filled" size="sm" onPress={() => setOpen(true)}>
+                        {m.desktop_sign_in_continue()}
+                    </Button>
                 ) : gh.installed ? (
                     <Button
                         variant="bordered"
                         color="secondary"
                         size="sm"
                         isDisabled={waiting}
-                        isPending={commands.pending.has('signIn')}
-                        onPress={() => void commands.signIn()}
+                        onPress={() => void start()}
                     >
                         {signedIn ? m.desktop_settings_account_sign_in_again() : m.desktop_settings_account_sign_in()}
                     </Button>
@@ -78,15 +97,24 @@ export function GitHubCard({ setup, commands }: { setup: GitHubSetup; commands: 
                     {line.detail}
                 </Text>
             )}
-            {failure && (
-                <Alert color="danger" className={TOOL_NOTICE_CLASS}>
-                    <AlertIcon>
-                        <AttentionCircle />
-                    </AlertIcon>
-                    <AlertDescription>{failure}</AlertDescription>
-                </Alert>
-            )}
-            {running && <SignInPlate session={signInSession} site="GitHub" className={TOOL_NOTICE_CLASS} />}
+            <SignInWindow
+                name="github-sign-in"
+                title={m.desktop_sign_in_to_name({ name: 'GitHub' })}
+                isOpen={open}
+                session={signInSession}
+                site="GitHub"
+                starting={starting}
+                error={commands.signInError || failure}
+                onRetry={() => void start()}
+                onCancel={() => {
+                    setOpen(false);
+                    if (running || starting)
+                        void (async () => {
+                            await startRequest.current;
+                            await commands.cancelSignIn();
+                        })();
+                }}
+            />
         </ToolCard>
     );
 }

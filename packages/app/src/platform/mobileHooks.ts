@@ -9,22 +9,32 @@ export { writeClipboardText } from '@clowdy/lib/clipboard';
 export { openExternalUrl } from '@clowdy/lib/externalLink';
 export { triggerHaptic } from '@clowdy/lib/haptics';
 
+export { NotificationPreferences, notificationPreferences } from '../features/notifications/notificationPreferences';
+
 export interface MobileAppUpdate {
     version: string;
     install(): Promise<'installer' | 'permission'>;
 }
 
 export interface MobileAppUpdates {
+    /** The latest available version from a successful check. */
+    readonly availableVersion?: string;
     getVersion(): Promise<string | null>;
     check(): Promise<MobileAppUpdate | null>;
 }
 
 export type MobileNotificationPermission = 'granted' | 'denied' | 'prompt' | 'prompt-with-rationale';
 
+export interface MobileNotification extends DesktopNotification {
+    status?: 'completion' | 'attention' | 'failure' | 'reply';
+    spaceName?: string;
+}
+
 export interface MobileNotifications {
     getPermission(): Promise<MobileNotificationPermission>;
     requestPermission(): Promise<MobileNotificationPermission>;
-    show(notification: DesktopNotification, playSound: boolean): Promise<void>;
+    show(notification: MobileNotification, playSound: boolean): Promise<void>;
+    remove?(target: { chatId: string; daemonId?: string }): Promise<void>;
 }
 
 /** What a native mobile shell does instead of the browser. Each one is optional, and the desktop and web apps register none. */
@@ -37,6 +47,7 @@ export interface MobilePlatformHooks {
     triggerHaptic?: (style: HapticStyle) => void;
     /** Where the shell serves the page of `@clowdy/protocol/previewFrame`. */
     previewFramePath?: string;
+    getAppVersion?: () => Promise<string>;
     appUpdates?: MobileAppUpdates;
 }
 

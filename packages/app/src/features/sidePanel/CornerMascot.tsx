@@ -3,7 +3,6 @@ import * as m from '@clowdy/i18n/messages';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
-import { useBoundPlaceTransport } from '../../daemon/usePlaceTransport';
 import { useRootStore } from '../../stores';
 import styles from './CornerMascot.module.css';
 import { colors, shapes, useMascotAppearance } from './mascotAppearance';
@@ -28,8 +27,8 @@ const randomSymbol = () => codingSymbols[Math.floor(Math.random() * codingSymbol
 export const CornerMascot = observer(function CornerMascot({ placement }: { placement?: 'title' }) {
     const appearance = useMascotAppearance();
     const root = useRootStore();
-    const boundTransport = useBoundPlaceTransport();
-    const healthTransport = boundTransport ?? (root.cloudOnly ? undefined : root.transport);
+    // The mascot tires with the computer it sits on, whichever device the open chat works on.
+    const healthTransport = root.cloudOnly ? undefined : root.computer;
     const spaces = root.activity.spaces;
     const attention = spaces.some(space => space.attention);
     const working = spaces.some(space => space.working);
