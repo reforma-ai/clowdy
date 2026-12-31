@@ -94,6 +94,21 @@ function renderDiagram(
     return result;
 }
 
+const readColorScheme = () =>
+    typeof document === 'undefined' ? '' : (document.documentElement.getAttribute('data-color-scheme') ?? '');
+
+function useColorSchemeSignature(): string {
+    const [sig, setSig] = useState(readColorScheme);
+
+    useEffect(() => {
+        const observer = new MutationObserver(() => setSig(readColorScheme()));
+        observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-color-scheme'] });
+        return () => observer.disconnect();
+    }, []);
+
+    return sig;
+}
+
 export const MermaidDiagram = observer(function MermaidDiagram({
     source,
     children,
@@ -110,9 +125,11 @@ export const MermaidDiagram = observer(function MermaidDiagram({
     onPreviewVisibilityChange?: (visible: boolean) => void;
 }) {
     const dark = useDarkTheme();
+    const colorScheme = useColorSchemeSignature();
     const [showSource, setShowSource] = useState(false);
-    const [result, setResult] = useState<{ source: string; dark: boolean; url?: string }>();
-    const current = result?.source === source && result.dark === dark ? result : undefined;
+    const [result, setResult] = useState<{ source: string; dark: boolean; colorScheme: string; url?: string }>();
+    const current =
+        result?.source === source && result.dark === dark && result.colorScheme === colorScheme ? result : undefined;
     const visible = !showSource && !forceSource && !!current?.url;
 
     useLayoutEffect(() => {
@@ -124,10 +141,10 @@ export const MermaidDiagram = observer(function MermaidDiagram({
         const timer = setTimeout(() => {
             void renderDiagram(source, dark, chatLook, controller.signal).then(
                 url => {
-                    if (!controller.signal.aborted) setResult({ source, dark, url });
+                    if (!controller.signal.aborted) setResult({ source, dark, colorScheme, url });
                 },
                 () => {
-                    if (!controller.signal.aborted) setResult({ source, dark });
+                    if (!controller.signal.aborted) setResult({ source, dark, colorScheme });
                 }
             );
         }, 250);
@@ -135,7 +152,7 @@ export const MermaidDiagram = observer(function MermaidDiagram({
             controller.abort();
             clearTimeout(timer);
         };
-    }, [source, dark, chatLook]);
+    }, [source, dark, colorScheme, chatLook]);
 
     return (
         <div className={styles.root}>
@@ -163,7 +180,7 @@ export const MermaidDiagram = observer(function MermaidDiagram({
                     src={current.url}
                     alt={m.common_mermaid_diagram()}
                     contentEditable={false}
-                    onError={() => setResult({ source, dark })}
+                    onError={() => setResult({ source, dark, colorScheme })}
                 />
             )}
             {children && <div hidden={visible}>{children}</div>}

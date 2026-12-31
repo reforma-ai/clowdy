@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resetModeColorScheme } from '../../theme';
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
 import { diagramStylePreference } from '../chats/diagramStylePreference';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
@@ -14,13 +15,18 @@ import { AppearancePage } from './AppearancePage';
 
 const theme = vi.hoisted(() => ({ current: 'system', set: vi.fn() }));
 
-vi.mock('../../theme', () => ({
-    getTheme: () => theme.current,
-    setTheme: (next: string) => {
-        theme.current = next;
-        theme.set(next);
-    },
-}));
+vi.mock('../../theme', async () => {
+    const actual = await vi.importActual<typeof import('../../theme')>('../../theme');
+
+    return {
+        ...actual,
+        getTheme: () => theme.current,
+        setTheme: (next: string) => {
+            theme.current = next;
+            theme.set(next);
+        },
+    };
+});
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -33,6 +39,9 @@ const card = (label: string) => container.querySelector<HTMLElement>(`[role="but
 beforeEach(() => {
     localStorage.removeItem('clowdy:mascot-appearance');
     localStorage.removeItem('clowdy:side-panel-memory');
+    localStorage.removeItem('clowdy:color-scheme');
+    resetModeColorScheme('light');
+    resetModeColorScheme('dark');
     panelMemory.setMode('place');
     theme.current = 'system';
     theme.set.mockClear();
@@ -231,5 +240,86 @@ describe('AppearancePage', () => {
         expect([card('Normal').getAttribute('aria-pressed'), localStorage.getItem('clowdy:side-panel-labels')]).toEqual(
             ['true', 'true']
         );
+    });
+
+    it('lets you pick a color scheme preset, tweak custom values, and reset back to default', () => {
+        const presets = container.querySelector('[role="group"][aria-label="Color scheme presets"]')!;
+        const presetButton = (name: string) =>
+            [...presets.querySelectorAll('button')].find(button => button.textContent?.includes(name))!;
+
+        expect(presetButton('Default').getAttribute('aria-pressed')).toBe('true');
+
+        act(() => presetButton('Nordic').click());
+        expect(presetButton('Nordic').getAttribute('aria-pressed')).toBe('true');
+        expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-primary: #4f83f3;');
+
+        // Adjusting contrast moves the mode to custom and updates the style tag.
+        const slider = container.querySelector<HTMLInputElement>('input[type="range"][aria-label="Contrast"]')!;
+        act(() => {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+            setter.call(slider, '78');
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            slider.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(presetButton('Nordic').getAttribute('aria-pressed')).toBe('false');
+        expect(presetButton('Custom').getAttribute('aria-pressed')).toBe('true');
+        expect(document.documentElement.getAttribute('data-color-scheme')).toContain(',78');
+
+        // Switching to another preset keeps the Custom choice available so saved tweaks can be restored.
+        act(() => presetButton('Pure').click());
+        expect(presetButton('Pure').getAttribute('aria-pressed')).toBe('true');
+        expect(presetButton('Custom').getAttribute('aria-pressed')).toBe('false');
+        act(() => presetButton('Custom').click());
+        expect(presetButton('Custom').getAttribute('aria-pressed')).toBe('true');
+        expect(document.documentElement.getAttribute('data-color-scheme')).toContain(',78');
+
+        // Reset restores the default preset and clears injected styles and the Custom pill.
+        const resetBtn = [...container.querySelectorAll('button')].find(button =>
+            button.textContent?.includes('Reset')
+        )!;
+        act(() => resetBtn.click());
+        expect(presetButton('Default').getAttribute('aria-pressed')).toBe('true');
+        expect(presetButton('Custom')).toBeUndefined();
+        expect(document.getElementById('clowdy-color-scheme')).toBeNull();
+    });
+
+    it('switches between light and dark scheme editors and pastes Linear theme strings', async () => {
+        const readText = vi.fn(async () => '#121824,#4f8cf5,55');
+        Object.defineProperty(navigator, 'clipboard', {
+            configurable: true,
+            value: { readText, writeText: vi.fn(async () => undefined) },
+        });
+
+        const pasteBtn = [...container.querySelectorAll('button')].find(button =>
+            button.textContent?.includes('Paste')
+        )!;
+        await act(async () => {
+            pasteBtn.click();
+            await Promise.resolve();
+        });
+
+        expect(readText).toHaveBeenCalledTimes(1);
+        expect(document.documentElement.getAttribute('data-color-scheme')).toContain('d:#121824,#4F8CF5,55');
+        // Successful clipboard paste does not open the manual paste fallback popover.
+        expect(document.querySelector('input[placeholder*="BASE"]')).toBeNull();
+        // Editor switches to Dark mode to reflect the pasted dark theme.
+        const modeGroup = container.querySelector('[aria-label="Edited theme mode"]')!;
+        const darkToggle = [...modeGroup.querySelectorAll('button')].find(b => b.textContent === 'Dark')!;
+        expect(darkToggle.getAttribute('aria-checked')).toBe('true');
+
+        // Blocked clipboard read opens the manual paste popover fallback.
+        readText.mockRejectedValueOnce(new Error('denied'));
+        await act(async () => {
+            pasteBtn.click();
+            await Promise.resolve();
+        });
+        expect(document.querySelector('input[placeholder*="BASE"]')).not.toBeNull();
+
+        // Clicking a color swatch opens the color picker popover with separate saturation, brightness, and hue sliders.
+        const accentSwatch = container.querySelector<HTMLButtonElement>('button[aria-label="Accent"]')!;
+        act(() => accentSwatch.click());
+        expect(document.querySelector('input[type="range"][aria-label="Accent saturation"]')).not.toBeNull();
+        expect(document.querySelector('input[type="range"][aria-label="Accent brightness"]')).not.toBeNull();
+        expect(document.querySelector('input[type="range"][aria-label="Accent hue"]')).not.toBeNull();
     });
 });
