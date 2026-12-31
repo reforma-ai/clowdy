@@ -142,6 +142,20 @@
     text-align: right;
 }
 
+.translucencyRow {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    width: 252px;
+    max-width: 100%;
+    height: var(--spacing-30);
+}
+
+.translucencyValue {
+    min-width: 34px;
+    text-align: right;
+}
+
 .pastePopover {
     display: flex;
     align-items: center;

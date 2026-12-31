@@ -17,6 +17,7 @@ import {
 } from '../actor';
 import { chatsListingImagesOf } from '../db/chatOutputs';
 import {
+    clearSideChat,
     deleteChatAndRuns,
     detachChat,
     getChat,
@@ -464,18 +465,25 @@ export function setChatArchived(store: Store, chatId: string, archived: boolean)
     });
 }
 
-/** Move a stopped thread and its descendants into a separate tree, retaining its workspace and history. */
+/** Move a stopped thread and its descendants into a separate tree, or move a side chat into the main list, retaining its workspace and history. */
 export function promoteChat(store: Store, chatId: string): Chat {
     return store.tx(() => {
         const chat = requireChat(store, chatId);
-        if (!chat.parentChatId) return chat;
-        if (chat.queue?.some(item => item.command === 'compact'))
-            throw conflict('Remove the queued compact request before moving this chat');
-        for (const each of stoppedSubtree(store, chat)) {
-            assertChatAvailable(store, each.id);
-            assertNoPendingChatChange(store, each.id);
+        if (!chat.parentChatId && !chat.sideChat) return chat;
+        if (chat.parentChatId) {
+            if (chat.queue?.some(item => item.command === 'compact'))
+                throw conflict('Remove the queued compact request before moving this chat');
+            for (const each of stoppedSubtree(store, chat)) {
+                assertChatAvailable(store, each.id);
+                assertNoPendingChatChange(store, each.id);
+            }
+            detachChat(store.db, chat.id);
         }
-        detachChat(store.db, chat.id);
+        if (chat.sideChat) {
+            assertChatAvailable(store, chat.id);
+            assertNoPendingChatChange(store, chat.id);
+            clearSideChat(store.db, chat.id);
+        }
         const promoted = requireChat(store, chat.id);
         store.emit(promoted.projectId, { type: 'chat.upserted', chat: promoted });
         return promoted;

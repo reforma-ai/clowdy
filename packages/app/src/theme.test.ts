@@ -6,14 +6,17 @@ import {
     applyThemeString,
     getActiveCodeHighlighterTheme,
     getColorSchemeState,
+    getEffectiveWindowTranslucency,
     getSystemBarTheme,
     getTheme,
     initTheme,
     onSystemBarThemeChange,
     resetModeColorScheme,
+    resetModeWindowTranslucency,
     saveCustomTheme,
     setColorSchemePreview,
     setModeThemeSelection,
+    setModeWindowTranslucency,
     setTheme,
     syncThemeToDocument,
 } from './theme';
@@ -264,5 +267,31 @@ describe('custom color schemes and account sync', () => {
         // Custom themes fall back to the polarity matching their base color.
         saveCustomTheme('light', { base: '#121824', accent: '#4f8cf5', contrast: 50 });
         expect(getActiveCodeHighlighterTheme()).toBe('github-dark');
+    });
+
+    it('auto-tunes window material tint per theme and supports per-mode manual translucency overrides', () => {
+        setTheme('dark');
+        // Reforma and Everforest keep the default 50% dark vibrancy tint (no inline override needed).
+        expect(getEffectiveWindowTranslucency('dark')).toBe(50);
+        expect(document.documentElement.style.getPropertyValue('--window-material-tint')).toBe('');
+
+        setModeThemeSelection('dark', 'everforest');
+        expect(getEffectiveWindowTranslucency('dark')).toBe(50);
+        expect(document.documentElement.style.getPropertyValue('--window-material-tint')).toBe('');
+
+        // Tinted dark presets raise material tint automatically so desktop blur does not wash out their hue.
+        setModeThemeSelection('dark', 'catppuccin');
+        expect(getEffectiveWindowTranslucency('dark')).toBe(18);
+        expect(document.documentElement.style.getPropertyValue('--window-material-tint')).toBe('82%');
+
+        // Manual override persists locally and beats the preset auto value until reset.
+        setModeWindowTranslucency('dark', 0);
+        expect(document.documentElement.style.getPropertyValue('--window-material-tint')).toBe('100%');
+        expect(JSON.parse(localStorage.getItem('clowdy:window-translucency') ?? '{}')).toEqual({ dark: 0 });
+
+        resetModeWindowTranslucency('dark');
+        expect(getEffectiveWindowTranslucency('dark')).toBe(18);
+        expect(document.documentElement.style.getPropertyValue('--window-material-tint')).toBe('82%');
+        expect(localStorage.getItem('clowdy:window-translucency')).toBeNull();
     });
 });

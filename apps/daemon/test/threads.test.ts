@@ -412,6 +412,59 @@ describe('chat.promote', () => {
         });
         expect(chatOf(child.threadId).parentChatId).toBe(parent.chat.id);
     });
+
+    test('moves a side chat into the main list, preserves descendants, and persists across restart', async () => {
+        const { h, store, project, engine } = await setup();
+        const side = createChat(store, { projectId: project.id, sideChat: true, title: 'Side question' });
+        const child = createChat(store, { projectId: project.id, parentChatId: side.id });
+        const cursor = store.headCursor();
+        const promoted = h.ok('chat.promote', { chatId: side.id }).chat as Chat;
+        expect([promoted.id, promoted.sideChat, getChat(store.db, child.id)?.parentChatId]).toEqual([
+            side.id,
+            undefined,
+            side.id,
+        ]);
+        expect(h.events(cursor).map(event => event.data)).toMatchObject([
+            { type: 'chat.upserted', chat: { id: side.id } },
+        ]);
+        expect(h.ok('chat.promote', { chatId: side.id }).chat.sideChat).toBeUndefined();
+        await h.stop();
+        const restarted = await restartHarness(h, { engines: scriptEngines(engine) });
+        harnesses.push(restarted);
+        expect(getChat(restarted.store.db, side.id)?.sideChat).toBeUndefined();
+        expect(getChat(restarted.store.db, child.id)?.parentChatId).toBe(side.id);
+    });
+
+    test('moves a running side chat into the main list without resetting its session', async () => {
+        const { h, store, project, engine, on, runOf, chatOf } = await setup();
+        const gate = latch();
+        const side = createChat(store, { projectId: project.id, sideChat: true, title: 'Busy side chat' });
+        on('Start in Ask', held(gate));
+        h.ok('chat.send', { chatId: side.id, text: 'Start in Ask' });
+        await waitFor(() => runOf(side.id).status === 'running', 'side chat starts');
+        const sessionBefore = runOf(side.id).sessionId;
+
+        const promoted = h.ok('chat.promote', { chatId: side.id }).chat as Chat;
+        expect(promoted.sideChat).toBeUndefined();
+        expect(chatOf(side.id).sideChat).toBeUndefined();
+        expect(runOf(side.id).sessionId).toBe(sessionBefore);
+
+        gate.release();
+        await waitFor(() => runOf(side.id).status === 'succeeded', 'side chat finishes');
+        expect(chatOf(side.id).sideChat).toBeUndefined();
+
+        const sessionAfterFirst = runOf(side.id).sessionId;
+        on('Continue in main', says('Second answer'));
+        h.ok('chat.send', { chatId: side.id, text: 'Continue in main' });
+        await waitFor(
+            () => engine.turns.some(turn => messageOf(turn.prompt).endsWith('Continue in main')),
+            'follow-up turn'
+        );
+        const followUp = engine.turns.find(turn => messageOf(turn.prompt).endsWith('Continue in main'))!;
+        expect(followUp.resumeSessionId).toBe(sessionAfterFirst);
+        expect(followUp.systemPrompt ?? '').not.toContain('former parent');
+        await waitFor(() => runOf(side.id).status === 'succeeded', 'follow-up ends');
+    });
 });
 
 describe('task_start', () => {

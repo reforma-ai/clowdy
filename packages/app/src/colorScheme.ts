@@ -53,10 +53,18 @@ export interface ColorSchemePreset {
     id: string;
     label: string;
     config: ColorSchemeConfig;
+    /** Default desktop window blur translucency (0 = solid theme color, 100 = full native blur). */
+    translucency?: number;
     /** Bundled Shiki theme name or inline TextMate theme for chat code blocks. */
     shikiTheme?: CodeHighlighterTheme;
     /** Syntax token colors (`--color-code-*`) for CodeMirror editors and diff views. */
     codeTokens?: CodeSyntaxPalette;
+}
+
+/** Device-local manual translucency overrides per mode (`0..100`); `undefined` follows the active theme's auto value. */
+export interface WindowTranslucencyOverrides {
+    light?: number;
+    dark?: number;
 }
 
 /** Account-synced custom theme per mode (at most one custom light and one custom dark theme). */
@@ -78,6 +86,8 @@ export interface ColorSchemeState {
 }
 
 export const DEFAULT_CONTRAST = 40;
+export const DEFAULT_LIGHT_TRANSLUCENCY = 40;
+export const DEFAULT_DARK_TRANSLUCENCY = 50;
 export const DEFAULT_PRESET_ID = 'default';
 export const CUSTOM_THEME_ID = 'custom';
 
@@ -174,12 +184,14 @@ export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
         id: 'default',
         label: 'Reforma',
         config: { base: '#f8f7f5', accent: '#d97348', contrast: 40 },
+        translucency: DEFAULT_LIGHT_TRANSLUCENCY,
         shikiTheme: SHIKI_THEME_LIGHT,
     },
     {
         id: 'github',
         label: 'GitHub',
         config: { base: '#ffffff', accent: '#0969da', contrast: 42 },
+        translucency: 35,
         shikiTheme: 'github-light',
         codeTokens: {
             keyword: '#cf222e',
@@ -195,6 +207,7 @@ export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
         id: 'ayu',
         label: 'Ayu',
         config: { base: '#fcfcfc', accent: '#fa8d3e', contrast: 42 },
+        translucency: 35,
         shikiTheme: 'ayu-light',
         codeTokens: {
             keyword: '#fa8532',
@@ -210,6 +223,7 @@ export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
         id: 'catppuccin',
         label: 'Catppuccin',
         config: { base: '#eff1f5', accent: '#8839ef', contrast: 42 },
+        translucency: 24,
         shikiTheme: 'catppuccin-latte',
         codeTokens: {
             keyword: '#8839ef',
@@ -225,6 +239,7 @@ export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
         id: 'tokyo-night',
         label: 'Tokyo Night',
         config: { base: '#d5d6db', accent: '#34548a', contrast: 42 },
+        translucency: 18,
         shikiTheme: TOKYO_NIGHT_LIGHT_SHIKI_THEME,
         codeTokens: {
             keyword: '#5a4a78',
@@ -240,6 +255,7 @@ export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
         id: 'solarized',
         label: 'Solarized',
         config: { base: '#fdf6e3', accent: '#268bd2', contrast: 44 },
+        translucency: 18,
         shikiTheme: 'solarized-light',
         codeTokens: {
             keyword: '#859900',
@@ -255,6 +271,7 @@ export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
         id: 'rose-pine',
         label: 'Rosé Pine',
         config: { base: '#faf4ed', accent: '#b4637a', contrast: 42 },
+        translucency: 24,
         shikiTheme: 'rose-pine-dawn',
         codeTokens: {
             keyword: '#286983',
@@ -270,6 +287,7 @@ export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
         id: 'vitesse',
         label: 'Vitesse',
         config: { base: '#f4f7f5', accent: '#1c6b48', contrast: 42 },
+        translucency: 26,
         shikiTheme: 'vitesse-light',
         codeTokens: {
             keyword: '#1e754f',
@@ -288,12 +306,14 @@ export const DARK_PRESETS: readonly ColorSchemePreset[] = [
         id: 'default',
         label: 'Reforma',
         config: { base: '#242526', accent: '#d97348', contrast: 40 },
+        translucency: DEFAULT_DARK_TRANSLUCENCY,
         shikiTheme: SHIKI_THEME_DARK,
     },
     {
         id: 'github',
         label: 'GitHub',
         config: { base: '#0d1117', accent: '#2f81f7', contrast: 45 },
+        translucency: 22,
         shikiTheme: 'github-dark-default',
         codeTokens: {
             keyword: '#ff7b72',
@@ -309,6 +329,7 @@ export const DARK_PRESETS: readonly ColorSchemePreset[] = [
         id: 'atom-one',
         label: 'Atom One',
         config: { base: '#282c34', accent: '#528bff', contrast: 42 },
+        translucency: 22,
         shikiTheme: 'one-dark-pro',
         codeTokens: {
             keyword: '#c678dd',
@@ -324,6 +345,7 @@ export const DARK_PRESETS: readonly ColorSchemePreset[] = [
         id: 'ayu',
         label: 'Ayu',
         config: { base: '#0b0e14', accent: '#e6b450', contrast: 45 },
+        translucency: 18,
         shikiTheme: 'ayu-dark',
         codeTokens: {
             keyword: '#ff8f40',
@@ -339,6 +361,7 @@ export const DARK_PRESETS: readonly ColorSchemePreset[] = [
         id: 'catppuccin',
         label: 'Catppuccin',
         config: { base: '#1e1e2e', accent: '#cba6f7', contrast: 42 },
+        translucency: 18,
         shikiTheme: 'catppuccin-mocha',
         codeTokens: {
             keyword: '#cba6f7',
@@ -354,6 +377,7 @@ export const DARK_PRESETS: readonly ColorSchemePreset[] = [
         id: 'nord',
         label: 'Nord',
         config: { base: '#2e3440', accent: '#88c0d0', contrast: 42 },
+        translucency: 20,
         shikiTheme: 'nord',
         codeTokens: {
             keyword: '#81a1c1',
@@ -369,6 +393,7 @@ export const DARK_PRESETS: readonly ColorSchemePreset[] = [
         id: 'cobalt2',
         label: 'Cobalt2',
         config: { base: '#193549', accent: '#ffc600', contrast: 45 },
+        translucency: 14,
         shikiTheme: COBALT2_SHIKI_THEME,
         codeTokens: {
             keyword: '#ff9d00',
@@ -384,6 +409,7 @@ export const DARK_PRESETS: readonly ColorSchemePreset[] = [
         id: 'monokai',
         label: 'Monokai',
         config: { base: '#272822', accent: '#f92672', contrast: 44 },
+        translucency: 28,
         shikiTheme: 'monokai',
         codeTokens: {
             keyword: '#f92672',
@@ -396,24 +422,10 @@ export const DARK_PRESETS: readonly ColorSchemePreset[] = [
         },
     },
     {
-        id: 'synthwave-84',
-        label: "SynthWave '84",
-        config: { base: '#262335', accent: '#ff7edb', contrast: 48 },
-        shikiTheme: 'synthwave-84',
-        codeTokens: {
-            keyword: '#fede5d',
-            string: '#ff8b39',
-            number: '#f97e72',
-            comment: '#848bbd',
-            function: '#36f9f6',
-            type: '#fe4450',
-            tag: '#72f1b8',
-        },
-    },
-    {
         id: 'everforest',
         label: 'Everforest',
         config: { base: '#2d353b', accent: '#a7c080', contrast: 42 },
+        translucency: 50,
         shikiTheme: 'everforest-dark',
         codeTokens: {
             keyword: '#e67e80',
@@ -429,6 +441,7 @@ export const DARK_PRESETS: readonly ColorSchemePreset[] = [
         id: 'dracula',
         label: 'Dracula',
         config: { base: '#282a36', accent: '#bd93f9', contrast: 45 },
+        translucency: 18,
         shikiTheme: 'dracula',
         codeTokens: {
             keyword: '#ff79c6',
@@ -444,6 +457,7 @@ export const DARK_PRESETS: readonly ColorSchemePreset[] = [
         id: 'solarized',
         label: 'Solarized',
         config: { base: '#002b36', accent: '#2aa198', contrast: 44 },
+        translucency: 14,
         shikiTheme: 'solarized-dark',
         codeTokens: {
             keyword: '#859900',
@@ -585,6 +599,70 @@ export function resolveModeConfig(state: ColorSchemeState, mode: ThemeMode): Col
     }
 
     return findPreset(mode, activeId)?.config ?? defaultModeConfig(mode);
+}
+
+/** Computes an automatic desktop window blur translucency (`0..100`) so saturated or deep custom surfaces keep their hue over system vibrancy. */
+export function computeAutoTranslucency(baseHex: string, mode: ThemeMode): number {
+    const { l, c } = rgbToOklch(hexToRgb(baseHex));
+
+    if (mode === 'dark') {
+        const chromaDrop = clamp((c - 0.015) / 0.035, 0, 1) * 34;
+        const depthDrop = clamp((0.23 - l) / 0.14, 0, 1) * 32;
+
+        return Math.round(
+            clamp(DEFAULT_DARK_TRANSLUCENCY - Math.max(chromaDrop, depthDrop), 14, DEFAULT_DARK_TRANSLUCENCY)
+        );
+    }
+
+    const chromaDrop = clamp((c - 0.005) / 0.025, 0, 1) * 22;
+    const toneDrop = clamp((0.95 - l) / 0.1, 0, 1) * 22;
+
+    return Math.round(
+        clamp(DEFAULT_LIGHT_TRANSLUCENCY - Math.max(chromaDrop, toneDrop), 16, DEFAULT_LIGHT_TRANSLUCENCY)
+    );
+}
+
+export function sanitizeWindowTranslucency(raw: unknown): WindowTranslucencyOverrides {
+    if (!raw || typeof raw !== 'object') return {};
+    const candidate = raw as Record<string, unknown>;
+    const result: WindowTranslucencyOverrides = {};
+    if (typeof candidate.light === 'number' && Number.isFinite(candidate.light)) {
+        result.light = Math.round(clamp(candidate.light, 0, 100));
+    }
+    if (typeof candidate.dark === 'number' && Number.isFinite(candidate.dark)) {
+        result.dark = Math.round(clamp(candidate.dark, 0, 100));
+    }
+
+    return result;
+}
+
+/** Returns the active theme's auto-tuned translucency (`0..100`), ignoring any manual override. */
+export function resolveDefaultTranslucency(
+    state: ColorSchemeState,
+    mode: ThemeMode,
+    preview?: ColorSchemePreviewOverride | null
+): number {
+    if (preview && preview.mode === mode) {
+        return computeAutoTranslucency(preview.config.base, mode);
+    }
+    const activeId = resolveActiveId(state, mode);
+    const preset = findPreset(mode, activeId);
+    if (preset?.translucency !== undefined) return preset.translucency;
+
+    return computeAutoTranslucency(resolveModeConfig(state, mode).base, mode);
+}
+
+/** Returns the effective window translucency (`0..100`), applying any device-local override over the theme's auto value. */
+export function resolveWindowTranslucency(
+    state: ColorSchemeState,
+    mode: ThemeMode,
+    overrides: WindowTranslucencyOverrides,
+    preview?: ColorSchemePreviewOverride | null
+): number {
+    const manual = overrides[mode];
+    if (manual !== undefined) return Math.round(clamp(manual, 0, 100));
+
+    return resolveDefaultTranslucency(state, mode, preview);
 }
 
 /** Returns the Shiki syntax theme matching the active preset, or a polarity-safe default for Custom schemes. */

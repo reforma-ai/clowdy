@@ -5,6 +5,7 @@ import {
     buildColorSchemeCss,
     type ColorSchemeState,
     colorSchemeSignature,
+    computeAutoTranslucency,
     DARK_PRESETS,
     defaultSelection,
     formatThemeString,
@@ -12,6 +13,7 @@ import {
     LIGHT_PRESETS,
     parseThemeString,
     resolveCodeHighlighterTheme,
+    resolveWindowTranslucency,
     sanitizeCustomThemes,
     sanitizeSelection,
 } from './colorScheme';
@@ -244,5 +246,22 @@ describe('colorScheme', () => {
         expect(resolveCodeHighlighterTheme(state, 'dark')).toEqual(
             expect.objectContaining({ name: 'cobalt2', type: 'dark' })
         );
+
+        expect(DARK_PRESETS.find(preset => preset.id === 'synthwave-84')).toBeUndefined();
+        expect(
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'everforest' } }, 'dark', {})
+        ).toBe(50);
+        expect(
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'catppuccin' } }, 'dark', {})
+        ).toBe(18);
+        expect(
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'cobalt2' } }, 'dark', {})
+        ).toBe(14);
+        expect(
+            resolveWindowTranslucency({ ...state, selection: { light: 'default', dark: 'solarized' } }, 'dark', {})
+        ).toBe(14);
+        expect(computeAutoTranslucency('#242526', 'dark')).toBe(50);
+        expect(computeAutoTranslucency('#002b36', 'dark')).toBeLessThanOrEqual(20);
+        expect(computeAutoTranslucency('#000000', 'dark')).toBeLessThanOrEqual(20);
     });
 });

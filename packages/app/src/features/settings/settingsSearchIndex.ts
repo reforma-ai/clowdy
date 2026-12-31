@@ -127,7 +127,15 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
             ]),
         ],
         keywords:
-            'custom palette reforma github atom one ayu catppuccin nord cobalt2 monokai synthwave everforest dracula solarized tokyo night rose pine vitesse base background accent contrast colors presets',
+            'custom palette reforma github atom one ayu catppuccin nord cobalt2 monokai everforest dracula solarized tokyo night rose pine vitesse base background accent contrast colors presets',
+    },
+    {
+        id: 'appearance.window-translucency',
+        pageId: 'appearance',
+        targetId: 'appearance.window-translucency',
+        label: m.desktop_window_translucency,
+        description: m.desktop_window_translucency_description,
+        keywords: 'blur glass transparency vibrancy mica material opacity solid frame chrome',
     },
     {
         id: 'appearance.diagram-style',
