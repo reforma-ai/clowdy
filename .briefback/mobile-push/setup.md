@@ -22,6 +22,7 @@ Already done: the Android signing key, the `mobile-release` GitHub environment a
 - [ ] In the [Firebase console](https://console.firebase.google.com), create a project named `Clowdy`. Skip Gemini and Google Analytics.
 - [ ] On the project overview, choose **Add app → Android**. Package name `app.clowdy.mobile`, nickname `Clowdy`, then **Register app**. Skip the remaining SDK steps.
 - [ ] Add a second Android app: `app.clowdy.mobile.nightly`, nickname `Clowdy Nightly`.
+- Do not add an iOS app. The server sends to iPhone and iPad directly through Apple, with the push key from part 2.
 - [ ] After adding the second app, download `google-services.json` from **Project settings → General → Your apps**.
 - [ ] Check that the file names both apps. This must print two lines:
 
