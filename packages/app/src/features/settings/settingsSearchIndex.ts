@@ -127,7 +127,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
             ]),
         ],
         keywords:
-            'custom palette reforma github atom one ayu catppuccin nord cobalt2 monokai synthwave everforest dracula solarized tokyo night gruvbox rose pine base background accent contrast colors presets',
+            'custom palette reforma github atom one ayu catppuccin nord cobalt2 monokai synthwave everforest dracula solarized tokyo night rose pine vitesse base background accent contrast colors presets',
     },
     {
         id: 'appearance.diagram-style',
