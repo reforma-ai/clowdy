@@ -4,6 +4,8 @@ import {
     chatIdFromReadTargetKey,
     isValidComposerDraftKey,
     MAX_WORKTREE_NAMES_BYTES,
+    QUESTION_ANSWERED_REASON,
+    questionIdFromComposerDraftKey,
     syncedComposerDocHasContent,
     syncedComposerDocText,
 } from '@clowdy/protocol';
@@ -13,12 +15,14 @@ import {
     actorChatOwner,
     actorKey,
     assertProjectAccess,
+    chatOwnerOfActorKey,
     LOCAL_OWNER_ACTOR,
     sqlChatOwnerCondition,
 } from '../actor';
 import { requireChat } from '../domain/chats';
 import { requireProject } from '../domain/projects';
-import { invalid, notFound } from '../errors';
+import { conflict, invalid, notFound } from '../errors';
+import { isQuestionAnswered } from './items';
 import { parseJson } from './json';
 
 import type { Database } from 'bun:sqlite';
@@ -389,6 +393,12 @@ export function upsertComposerDraft(
         const chat = requireChat(store, input.chatId, actor);
         if (chat.projectId !== projectId) throw notFound('Chat', input.chatId);
 
+        // A client that was away when the question was answered still holds its copy and would bring the draft back.
+        const questionId = questionIdFromComposerDraftKey(draftKey);
+        if (questionId && isQuestionAnswered(store.db, input.chatId, questionId)) {
+            throw conflict('This question has already been answered', { reason: QUESTION_ANSWERED_REASON });
+        }
+
         const key = actorKey(actor);
         const { revision } = store.db
             .query(`
@@ -475,6 +485,28 @@ export function deleteComposerDraft(
 
         return { ok: true, deleted: changes > 0 };
     });
+}
+
+/** Deletes what anyone kept for a question that has just been answered: its answers, by sub-question, and its note. Runs in the transaction of the answer. */
+export function deleteQuestionDrafts(store: Store, chatId: string, questionId: string): void {
+    const base = `question:${chatId}:${questionId}`;
+    const rows = store.db
+        .query(`
+            DELETE FROM composer_drafts
+            WHERE chat_id = ? AND instr(draft_key || ':', ?) = 1
+            RETURNING project_id, actor_key, draft_key
+        `)
+        .all(chatId, `${base}:`) as Array<{ project_id: string; actor_key: string; draft_key: string }>;
+
+    for (const row of rows) {
+        store.emit(
+            row.project_id,
+            { type: 'composerDraft.deleted', chatId, key: row.draft_key },
+            undefined,
+            chatOwnerOfActorKey(row.actor_key),
+            true
+        );
+    }
 }
 
 /* ----------------------------- New-chat drafts ---------------------------- */

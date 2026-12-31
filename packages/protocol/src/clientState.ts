@@ -150,6 +150,16 @@ export function chatIdFromComposerDraftKey(draftKey: string): string | undefined
     return chatId;
 }
 
+/** Extracts the `questionId` from a `question:<chatId>:<questionId>...` draft key, for the answer, its sub-questions and the note alike. */
+export function questionIdFromComposerDraftKey(draftKey: string): string | undefined {
+    const chatId = chatIdFromComposerDraftKey(draftKey);
+    if (!chatId || chatId === draftKey) return undefined;
+    return draftKey.slice(`question:${chatId}:`.length).split(':', 1)[0];
+}
+
+/** `error.details.reason` of a refused draft upsert: the question has its answer, so nothing typed for it can still be sent. */
+export const QUESTION_ANSWERED_REASON = 'question-answered';
+
 /** Validates that `draftKey` is either `chatId` or a well-formed `question:<chatId>:<questionId>...` key. */
 export function isValidComposerDraftKey(draftKey: string, chatId: string): boolean {
     return SAFE_ID_PATTERN.test(chatId) && chatIdFromComposerDraftKey(draftKey) === chatId;
