@@ -116,6 +116,25 @@ describe('mergeToolPath and withToolPaths', () => {
         expect(linux.PATH).toBe(`/usr/bin:/bin:${local}:${cargo}`);
     });
 
+    test('withToolPaths names an SDK in its default folder, unless the person has set one or another dotnet comes first', () => {
+        const home = makeTemp('clowdy-sdk-vars-');
+        const sdk = join(home, 'Android', 'Sdk');
+        const other = join(home, 'other');
+        for (const dir of [join(sdk, 'platform-tools'), join(home, '.dotnet'), other])
+            mkdirSync(dir, { recursive: true });
+        writeFileSync(join(home, '.dotnet', 'dotnet'), '');
+        writeFileSync(join(other, 'dotnet'), '');
+        const read = (env: Record<string, string>) =>
+            withToolPaths({ HOME: home, PATH: '/nowhere', ...env }, { platform: 'linux', home });
+
+        const found = read({});
+        expect(found).toMatchObject({ ANDROID_HOME: sdk, DOTNET_ROOT: join(home, '.dotnet') });
+        expect(found.PATH?.split(':')).toContain(join(sdk, 'platform-tools'));
+        expect(read({ ANDROID_HOME: '/opt/sdk' }).ANDROID_HOME).toBe('/opt/sdk');
+        expect(read({ ANDROID_SDK_ROOT: '/opt/sdk' }).ANDROID_HOME).toBeUndefined();
+        expect(read({ PATH: other }).DOTNET_ROOT).toBeUndefined();
+    });
+
     test('withoutToolPaths leaves a login shell to say what the profile of the person adds', () => {
         const env = { PATH: '/home/u/.local/bin:/home/u/.bun/bin/:/custom/cargo/bin:/usr/bin:/bin', HOME: '/home/u' };
 

@@ -1508,7 +1508,7 @@ const OPERATION_SPECS = [
         method: 'POST',
         path: '/v1/tools/install',
         ownerOnly: true,
-        bodySchema: z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS) }),
+        bodySchema: z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS), licenseAccepted: z.literal(true).optional() }),
     }),
     defineOp({
         operation: 'tools-ignore',

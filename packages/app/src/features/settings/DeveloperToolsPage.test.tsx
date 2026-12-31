@@ -85,19 +85,22 @@ it('groups tools by purpose in a fixed order, with ignored reminders folded at t
         tool('node', { required: true, installed: true }),
         tool('future' as DeviceTool['id']),
         tool('jq'),
+        tool('flutter'),
+        tool('xcode'),
     ]);
     expect([...container.querySelectorAll('h2')].map(title => title.textContent)).toEqual([
         m.desktop_tools_languages(),
+        m.desktop_tools_mobile(),
         m.desktop_tools_package_managers(),
         m.desktop_workspace_source_control(),
         m.desktop_tools_utilities(),
     ]);
-    expect(shownTools()).toEqual(['node', 'bun', 'uv', 'git', 'jq', 'future']);
+    expect(shownTools()).toEqual(['node', 'xcode', 'flutter', 'bun', 'uv', 'git', 'jq', 'future']);
     expect(container.querySelector('[data-tool="bun"]')?.closest('section')?.textContent).toContain(
         m.desktop_tools_package_managers()
     );
     await act(async () => container.querySelector<HTMLElement>('[role="row"][aria-expanded="false"]')!.click());
-    expect(shownTools()).toEqual(['node', 'bun', 'uv', 'git', 'jq', 'future', 'docker']);
+    expect(shownTools()).toEqual(['node', 'xcode', 'flutter', 'bun', 'uv', 'git', 'jq', 'future', 'docker']);
 });
 
 it('ignores a missing tool on the selected device and restores it from the folded group', async () => {
@@ -122,6 +125,17 @@ it('offers the guide without an install action where the device has no installer
     expect(row.textContent).toContain('Managed by asdf');
     expect(row.textContent).not.toContain(m.desktop_connections_not_installed());
     expect(button(row, m.desktop_provider_install())).toBeUndefined();
+});
+
+it('installs a tool with terms only after they are accepted', async () => {
+    const transport = await start([tool('android', { licenseUrl: 'https://example.com/terms' })]);
+    const install = vi.spyOn(transport, 'installDeviceTool').mockResolvedValue(undefined);
+    await act(async () => button(container, m.desktop_provider_install()).click());
+    expect(install).not.toHaveBeenCalled();
+    const dialog = document.querySelector('[role="alertdialog"]')!;
+    expect(dialog.querySelector('a')?.getAttribute('href')).toBe('https://example.com/terms');
+    await act(async () => button(dialog, m.desktop_tools_license_accept()).click());
+    await vi.waitFor(() => expect(install).toHaveBeenCalledWith('android', true));
 });
 
 it('does not read tools on a device without the capability', async () => {

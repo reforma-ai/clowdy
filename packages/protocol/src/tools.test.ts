@@ -37,6 +37,11 @@ describe('device tools protocol contract', () => {
             });
         }
 
+        const accepted = JSON.stringify({ tool: 'android', licenseAccepted: true });
+        expect(validateBackendWorkspaceJsonBody('tools-install', accepted, true)).toEqual({
+            ok: true,
+            canonical: accepted,
+        });
         expect(validateBackendWorkspaceJsonBody('tools-install', JSON.stringify({ tool: 'unknown' }), true)).toEqual({
             ok: false,
             reason: 'invalid',

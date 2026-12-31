@@ -8,11 +8,12 @@ import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { Check, ChevronDown, ChevronRight, CodeBraces, CodeSlash, Search } from '@clowdy/icons/14';
-import { Github, Gitlab } from '@clowdy/icons/logo';
+import { Apple, Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 
+import { confirmToolLicense } from '../../shared/confirmToolLicense';
 import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { useRootStore } from '../../stores';
 import { deviceToolOperationId } from '../../stores/DeviceToolsStore';
@@ -38,11 +39,18 @@ const LOGO_FILE: Partial<Record<DeviceToolId, string>> = {
     rust: 'main.rs',
     docker: 'Dockerfile',
     git: '.gitignore',
+    cocoapods: 'Podfile',
+    android: 'app.apk',
+    flutter: 'main.dart',
+    ruby: 'main.rb',
+    php: 'index.php',
+    dotnet: 'Program.cs',
 };
 
 function ToolMark({ tool }: { tool: DeviceTool }) {
     const file = LOGO_FILE[tool.id];
     if (file) return <FileIcon path={file} kind="file" className={styles.logo} />;
+    if (tool.id === 'xcode') return <Apple size={20} />;
     if (tool.id === 'gh') return <Github size={20} />;
     if (tool.id === 'glab') return <Gitlab size={20} />;
     if (tool.id === 'ripgrep') return <Search size={20} />;
@@ -73,7 +81,11 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
             setPending(false);
         }
     };
-    const install = () => void operation.start('install', () => send(() => store.install(tool.id)));
+    const install = () =>
+        confirmToolLicense(
+            tool,
+            accepted => void operation.start('install', () => send(() => store.install(tool.id, accepted)))
+        );
     const sourceControl = tool.id === 'git' || tool.id === 'gh' || tool.id === 'glab';
     // A note takes the place of "Not installed": the buttons of the row already say that, and the note says why or what to know first.
     const line = running
@@ -133,6 +145,10 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
                             canInstall={!!tool.canInstall}
                             installCommand={tool.installCommand}
                             installGuide={tool.installGuide}
+                            {...(tool.id === 'xcode' && {
+                                guideLabel: m.desktop_tools_open_app_store(),
+                                guideIcon: <Apple size={14} aria-hidden="true" />,
+                            })}
                             isPending={pending}
                             isChecking={store.status === 'loading'}
                             fallbackTooltip={m.desktop_tools_install_for_user()}

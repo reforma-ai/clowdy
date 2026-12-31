@@ -105,6 +105,32 @@ export function pnpmBinDirs(home: string, platform: NodeJS.Platform = process.pl
     return [join(base, 'bin'), base];
 }
 
+/** The Android SDK folder: `ANDROID_HOME` (or the older `ANDROID_SDK_ROOT`), else where Android Studio and the Android CLI put it. */
+export function androidSdkDir(home: string, platform: NodeJS.Platform = process.platform, env: Env = {}): string {
+    const own = env.ANDROID_HOME || env.ANDROID_SDK_ROOT;
+    if (own) return own;
+    if (platform === 'win32') {
+        return win32.join(env.LOCALAPPDATA || win32.join(home, 'AppData', 'Local'), 'Android', 'Sdk');
+    }
+    return platform === 'darwin' ? join(home, 'Library', 'Android', 'sdk') : join(home, 'Android', 'Sdk');
+}
+
+export function androidBinDirs(home: string, platform: NodeJS.Platform = process.platform, env: Env = {}): string[] {
+    const sdk = androidSdkDir(home, platform, env);
+    const path = platform === 'win32' ? win32 : { join };
+    return [path.join(sdk, 'platform-tools'), path.join(sdk, 'cmdline-tools', 'latest', 'bin')];
+}
+
+/** Where Clowdy keeps the Flutter SDK it installs. */
+export function managedFlutterDir(home: string): string {
+    return join(managedToolsRoot(home), 'flutter');
+}
+
+/** Where Microsoft's install script puts the .NET SDK of an account. */
+export function dotnetDir(home: string): string {
+    return join(home, '.dotnet');
+}
+
 /** Standard user-level tool bin directories under `home` for the platform, respecting tool environment overrides. */
 export function userToolDirs(home: string, platform: NodeJS.Platform = process.platform, env: Env = {}): string[] {
     if (platform === 'win32') {
@@ -116,6 +142,8 @@ export function userToolDirs(home: string, platform: NodeJS.Platform = process.p
             ...pnpmBinDirs(home, platform, env),
             cargoBinDir(home, platform, env),
             win32.join(home, 'go', 'bin'),
+            ...androidBinDirs(home, platform, env),
+            win32.join(home, '.dotnet', 'tools'),
         ];
     }
 
@@ -126,6 +154,10 @@ export function userToolDirs(home: string, platform: NodeJS.Platform = process.p
         ...pnpmBinDirs(home, platform, env),
         cargoBinDir(home, platform, env),
         join(home, 'go', 'bin'),
+        join(managedFlutterDir(home), 'bin'),
+        ...androidBinDirs(home, platform, env),
+        dotnetDir(home),
+        join(dotnetDir(home), 'tools'),
     ];
 }
 
@@ -307,7 +339,35 @@ export function mergeToolPath(
 }
 
 /**
+ * The variables builds find an SDK by, for the ones that are in their default folder and that the person has set nothing for: Gradle reads only `ANDROID_HOME`, and
+ * the programs of `dotnet tool` only `DOTNET_ROOT` (left alone when another `dotnet` comes first).
+ */
+export function sdkVariables(
+    env: Record<string, string>,
+    home: string,
+    platform: NodeJS.Platform = process.platform,
+    exists: (path: string) => boolean = existsSync
+): Record<string, string> {
+    const found: Record<string, string> = {};
+
+    if (!env.ANDROID_HOME && !env.ANDROID_SDK_ROOT) {
+        const sdk = androidSdkDir(home, platform, env);
+        if (exists(androidBinDirs(home, platform, env)[0]!)) found.ANDROID_HOME = sdk;
+    }
+    if (platform !== 'win32' && !env.DOTNET_ROOT) {
+        const own = dotnetDir(home);
+        if (exists(join(own, 'dotnet'))) {
+            const first = (env.PATH ?? '').split(delimiter).find(dir => dir && exists(join(dir, 'dotnet')));
+            if (first === undefined || first === own) found.DOTNET_ROOT = own;
+        }
+    }
+
+    return found;
+}
+
+/**
  * Returns `env` with any existing user-level tool bin directories merged into `PATH`.
+ * and the variables of the SDKs in them (`sdkVariables`).
  * Leaves `env` untouched when none of those directories exist on disk (e.g. a synthetic test `HOME`).
  * Only on macOS, the directories recorded for its stubs are placed ahead of the system ones; all others are appended.
  */
@@ -328,9 +388,10 @@ export function withToolPaths(
 
     const priorityDirs = options.priorityDirs ?? (platform === 'darwin' ? readClowdyInstalledDirs(home) : undefined);
     const merged = mergeToolPath(env.PATH, dirs, platform, priorityDirs);
-    if (merged === (env.PATH ?? '')) return env;
+    const variables = sdkVariables(env, home, platform, options.exists);
+    if (merged === (env.PATH ?? '') && Object.keys(variables).length === 0) return env;
 
-    return { ...env, PATH: merged };
+    return { ...env, ...variables, PATH: merged };
 }
 
 /**
