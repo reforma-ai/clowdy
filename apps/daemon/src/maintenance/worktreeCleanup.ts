@@ -1,7 +1,8 @@
 import { deleteOriginBranch } from '../commands/originBranch';
 import { readGitAutoSync, readSweptAt, readWorktreeCleanupDelay } from '../db/appSettings';
+import { getChat, runsOfChat } from '../db/chats';
 import { listProjects } from '../db/projects';
-import { listWorkspacesOfProject } from '../db/workspaces';
+import { chatsOfWorkspace, listWorkspacesOfProject } from '../db/workspaces';
 import { clockIsBelieved } from '../domain/archiveRetention';
 import { idleArchivedWorktree, removeWorktree } from '../domain/workspaceRemoval';
 import { placeOf } from '../domain/workspaces';
@@ -101,7 +102,7 @@ export class WorktreeCleanup {
     }
 
     async #sweep(): Promise<void> {
-        const { store, config, attachments, terminals, pullRequests } = this.services;
+        const { store, config, attachments, terminals, pullRequests, driver } = this.services;
         const cutoffOf = (): number | undefined => {
             const delay = this.#readDelay();
             if (delay === 'off') return undefined;
@@ -125,6 +126,13 @@ export class WorktreeCleanup {
                 const cutoff = cutoffOf();
                 if (cutoff === undefined) return;
                 if (!idleArchivedWorktree(store, record, cutoff)) continue;
+                const closing = chatsOfWorkspace(store.db, record.id)
+                    .filter(chatId => getChat(store.db, chatId)?.sideChat === true)
+                    .flatMap(chatId => runsOfChat(store.db, chatId))
+                    .map(run => driver.closeIdleSession(run.id))
+                    .filter(each => each !== undefined);
+                if (closing.length > 0) await Promise.all(closing);
+                if (this.#stopper.signal.aborted) return;
                 const inUse = () =>
                     terminals
                         .list()

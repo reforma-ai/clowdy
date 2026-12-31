@@ -13,9 +13,11 @@ import { join } from 'node:path';
 
 import { executeCommandAsync } from '../src/commands';
 import { getChat } from '../src/db/chats';
+import { getRun, getRunWork, setRunWork } from '../src/db/runs';
 import { chatsOfWorkspace, listWorkspacesOfProject } from '../src/db/workspaces';
 import { createChat } from '../src/domain/chats';
 import { isBeingRemoved } from '../src/domain/workspaceRemoval';
+import { MOVED_SESSION_PREFIX } from '../src/runs/sessionReconstruction';
 import {
     cleanTempDirs,
     git,
@@ -1225,5 +1227,204 @@ describe('review regressions: pinned branch tip and switched checkout', () => {
         expect(existsSync(path)).toBe(false);
         expect(git(repo, 'branch', '--list', 'feature/switched')).toBe('');
         expect(git(repo, 'branch', '--list', originalBranch!)).toContain(originalBranch!);
+    });
+});
+
+describe('side chats linked to a worktree', () => {
+    test('idle side chats do not block archiving with worktree removal and detach back to the folder', async () => {
+        const { h, project, store, start, removal, chatOf, send } = await setup();
+        const chat = await start();
+        const { path, id: workspaceId, folderId } = chat.workspace!;
+
+        const { chat: sideChat } = (await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId,
+            sideChat: true,
+            workspace: { mode: 'existing', path },
+        })) as { chat: Chat };
+        expect(sideChat.workspace?.id).toBe(workspaceId);
+
+        // Side chats themselves do not own a worktree.
+        expect(await removal(sideChat)).toMatchObject({
+            removable: false,
+            eligible: false,
+            blockedReason: 'Side chats do not own a worktree',
+        });
+
+        // The main chat still sees the worktree as removable despite the idle side chat.
+        expect(await removal(chat)).toMatchObject({
+            removable: true,
+            eligible: true,
+            safe: true,
+            path,
+        });
+
+        const archived = await h.sendAsync('chat.setArchived', {
+            chatId: chat.id,
+            archived: true,
+            removeWorkspace: true,
+            workspaceRemoval: { deleteBranch: true },
+        });
+        expect(archived.ok).toBe(true);
+        expect(existsSync(path)).toBe(false);
+        expect(chatOf(chat.id).archivedAt).toBeDefined();
+
+        // The side chat stays active and unarchived, detached back to the folder instead of pointing at the deleted tree.
+        const detached = chatOf(sideChat.id);
+        expect(detached.archivedAt).toBeUndefined();
+        expect(detached.workspace).toBeUndefined();
+        expect(detached.folderId).toBe(folderId);
+        expect(chatsOfWorkspace(store.db, workspaceId)).toEqual([chat.id]);
+
+        // Continuing the detached side chat runs in the folder without recreating the removed worktree.
+        await send(detached, 'Follow up');
+        expect(existsSync(path)).toBe(false);
+    });
+
+    test('detaching an already-started side chat resets its session and cwd so a follow-up reconstructs in the folder', async () => {
+        const { h, project, store, start, chatOf, send } = await setup();
+        const chat = await start();
+        const { path, folderId } = chat.workspace!;
+
+        const { chat: sideChat } = (await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId,
+            sideChat: true,
+            workspace: { mode: 'existing', path },
+        })) as { chat: Chat };
+
+        // Complete a turn in the side chat while it is attached to the worktree so it has a sessionId (and verify any stored run_work.cwd is cleared).
+        const initialRun = await send(sideChat, 'Ask before archive');
+        expect(initialRun.sessionId).toBeDefined();
+        setRunWork(store.db, initialRun.id, { cwd: path });
+        expect(getRunWork(store.db, initialRun.id).cwd).toBe(path);
+
+        const archived = await h.sendAsync('chat.setArchived', {
+            chatId: chat.id,
+            archived: true,
+            removeWorkspace: true,
+            workspaceRemoval: { deleteBranch: true },
+        });
+        expect(archived.ok).toBe(true);
+        expect(existsSync(path)).toBe(false);
+
+        const detached = chatOf(sideChat.id);
+        expect(detached.workspace).toBeUndefined();
+        expect(getRunWork(store.db, initialRun.id).cwd).toBeUndefined();
+        expect(getRun(store.db, initialRun.id)?.sessionId).toBe(MOVED_SESSION_PREFIX);
+
+        // Sending another turn reconstructs in the main folder without recreating the deleted worktree.
+        await send(detached, 'Ask after archive');
+        expect(existsSync(path)).toBe(false);
+    });
+
+    test('deleting the last main chat with removeWorkspace detaches idle side chats and drops the workspace row', async () => {
+        const { h, project, store, start, chatOf } = await setup();
+        const chat = await start();
+        const { path, id: workspaceId, folderId } = chat.workspace!;
+
+        const { chat: sideChat } = (await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId,
+            sideChat: true,
+            workspace: { mode: 'existing', path },
+        })) as { chat: Chat };
+
+        const deleted = await h.sendAsync('chat.delete', {
+            chatId: chat.id,
+            removeWorkspace: true,
+            workspaceRemoval: { deleteBranch: true },
+        });
+        expect(deleted.ok).toBe(true);
+        expect(existsSync(path)).toBe(false);
+        expect(chatOf(sideChat.id).workspace).toBeUndefined();
+        expect(chatOf(sideChat.id).archivedAt).toBeUndefined();
+        expect(listWorkspacesOfProject(store.db, project.id)).toEqual([]);
+    });
+
+    test('an actively running side chat still blocks worktree removal with eligible true', async () => {
+        const hold = latch();
+        let turn = 0;
+        const script: Script = async function* ({ number, signal }) {
+            turn++;
+            yield { type: 'session', sessionId: `s${number}` };
+            if (turn === 2) await hold.wait(signal);
+            yield { type: 'text', delta: 'Done', done: false };
+            yield { type: 'text', delta: '', done: true, messageId: `m${number}` };
+            yield { type: 'done', result: 'Done' };
+        };
+        const { h, project, start, removal, refusal, chatOf, runOf } = await setup({ script });
+        const chat = await start();
+        const { path, folderId } = chat.workspace!;
+
+        const { chat: sideChat } = (await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId,
+            sideChat: true,
+            workspace: { mode: 'existing', path },
+        })) as { chat: Chat };
+
+        h.ok('chat.send', { chatId: sideChat.id, text: 'Working in side chat' });
+        await waitFor(() => {
+            const runId = chatOf(sideChat.id).orchestratorRunId;
+            return runId !== undefined && runOf(sideChat.id).status === 'running';
+        }, 'side chat run to start');
+
+        try {
+            expect(await removal(chat)).toMatchObject({
+                removable: false,
+                eligible: true,
+                blockedReason: 'A run is still working in this worktree',
+            });
+
+            const blocked = await h.sendAsync('chat.setArchived', {
+                chatId: chat.id,
+                archived: true,
+                removeWorkspace: true,
+                workspaceRemoval: { deleteBranch: true },
+            });
+            expect(refusal(blocked)?.code).toBe('conflict');
+            expect(existsSync(path)).toBe(true);
+        } finally {
+            hold.release();
+            await waitFor(() => runOf(sideChat.id).status === 'succeeded', 'side chat run to finish');
+        }
+    });
+
+    test('worktree listing ignores side chats and workspace.remove detaches them', async () => {
+        const { h, project, start, chatOf } = await setup();
+        const chat = await start();
+        const { path, folderId } = chat.workspace!;
+
+        const { chat: sideChat } = (await h.okAsync('chat.create', {
+            projectId: project.id,
+            folderId,
+            sideChat: true,
+            workspace: { mode: 'existing', path },
+        })) as { chat: Chat };
+
+        // Archive the main chat without removing the worktree: only the idle side chat remains unarchived.
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+
+        const response = await h.fetch(`/v1/projects/${project.id}/worktrees`);
+        expect(response.status).toBe(200);
+        const groups = (await response.json()) as Array<{
+            folderId: string;
+            worktrees: Array<{ path: string; chats: Array<{ id: string; archived: boolean }>; blocked?: string }>;
+        }>;
+        const row = groups[0]!.worktrees.find(item => realpathSync(item.path) === realpathSync(path))!;
+        expect(row.chats.map(item => item.id)).toEqual([chat.id]);
+        expect(row.blocked).toBeUndefined();
+
+        const removed = await h.sendAsync('workspace.remove', {
+            projectId: project.id,
+            folderId,
+            path,
+            deleteBranch: true,
+        });
+        expect(removed.ok).toBe(true);
+        expect(existsSync(path)).toBe(false);
+        expect(chatOf(sideChat.id).workspace).toBeUndefined();
+        expect(chatOf(sideChat.id).archivedAt).toBeUndefined();
     });
 });

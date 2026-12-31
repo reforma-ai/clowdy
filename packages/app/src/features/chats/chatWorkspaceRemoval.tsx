@@ -29,14 +29,17 @@ export interface ChatWorkspaceRemovalChoice {
 export const createRemovalChoice = (): ChatWorkspaceRemovalChoice => ({ removeWorkspace: false });
 
 /**
- * Whether `chat` is the last active (unarchived) chat in a ready Clowdy-managed worktree, ignoring its own threads below it
- * and any archived sibling chats. Used to decide when an unused delete or an archive opens the confirmation modal.
+ * Whether `chat` is the last active (unarchived) main chat in a ready Clowdy-managed worktree, ignoring its own threads below it,
+ * archived sibling chats, and Ask side chats (which detach back to the folder if the worktree is removed). Used to decide when an
+ * unused delete or an archive opens the confirmation modal.
  */
 export function isLastActiveChatInManagedWorktree(
     root: RootStore,
-    chat: Pick<Chat, 'id' | 'projectId' | 'workspace'>,
+    chat: Pick<Chat, 'id' | 'projectId' | 'workspace' | 'sideChat'>,
     projectState?: ProjectState
 ): boolean {
+    if (chat.sideChat) return false;
+
     const workspace = chat.workspace;
     if (!workspace?.managed || !workspace.ready) return false;
 
@@ -46,7 +49,11 @@ export function isLastActiveChatInManagedWorktree(
     const below = new Set([chat.id, ...project.threadsBelow(chat.id).map(thread => thread.id)]);
 
     return ![...project.chats.values()].some(
-        other => other.workspace?.id === workspace.id && other.archivedAt === undefined && !below.has(other.id)
+        other =>
+            !other.sideChat &&
+            other.workspace?.id === workspace.id &&
+            other.archivedAt === undefined &&
+            !below.has(other.id)
     );
 }
 
