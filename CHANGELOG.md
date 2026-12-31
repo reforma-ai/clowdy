@@ -4,6 +4,8 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-31
 
+- Managed Linux servers prepare manual and automatic updates while chats are active. The server switches to the verified release when it can restart safely, and **Update server** shows when a release is waiting (awaiting integration).
+
 - Maintainers can promote a tested revision to Stable through one release PR. The PR lists the mobile builds and whether Desktop needs OTA or new installers. Cloud Preview and Nightly build from main (awaiting integration).
 
 - Signing in to a provider, GitHub or GitLab opens a window with numbered steps: open the page, copy or paste the code, done. The message box and the usage popover open it in place, without a trip to Settings (awaiting integration).

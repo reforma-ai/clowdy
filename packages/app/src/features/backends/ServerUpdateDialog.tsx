@@ -94,6 +94,7 @@ function ServerUpdateDialog({ request, version, operation, statusOnly }: ServerU
     }, [request, version, operation, statusOnly]);
 
     const running = !error && (!result || result.status === 'running');
+    const waiting = running && result?.phase === 'waiting-for-idle';
     const failed = Boolean(error) || result?.status === 'failed';
     // Older updaters also use "busy" for a held installer lock, so only report active chats when the log confirms it.
     const activeChats =
@@ -113,21 +114,24 @@ function ServerUpdateDialog({ request, version, operation, statusOnly }: ServerU
         message = m.desktop_connections_server_updated({ version });
     } else if (reconnecting) {
         message = m.desktop_connections_server_update_reconnecting();
+    } else if (waiting) {
+        message = m.desktop_connections_server_update_waiting_for_idle();
     }
     const output = [error?.detail ?? result?.detail, result?.output].filter(Boolean).join('\n\n');
-    const showOutput = running || detailsOpen;
+    const showLiveOutput = running && !waiting;
+    const showOutput = showLiveOutput || detailsOpen;
 
     return (
         <DialogLayout title={m.desktop_connections_update_server()} className={styles.dialog}>
             <div className={styles.status} role={failed ? 'alert' : 'status'}>
-                {running && <Spinner size="xs" aria-hidden="true" />}
+                {running && (!waiting || reconnecting) && <Spinner size="xs" aria-hidden="true" />}
                 <Text variant="sm" color="secondary" wrap="anywhere">
                     {message}
                 </Text>
             </div>
             {output && (
                 <div className={styles.details}>
-                    {!running && (
+                    {!showLiveOutput && (
                         <Button
                             variant="inline"
                             color="secondary"

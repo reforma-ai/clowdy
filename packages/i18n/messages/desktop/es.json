@@ -4250,6 +4250,8 @@
     "desktop_connections_server_update_reconnecting": "Esperando a que se vuelva a conectar el servidor",
     "desktop_connections_server_update_busy": "Vuelve a intentarlo cuando el servidor esté disponible",
     "desktop_connections_server_update_active_chats": "Espera a que terminen los chats activos y vuelve a intentar la actualización",
+    "desktop_connections_server_update_waiting_for_idle": "La actualización se instalará cuando el servidor esté libre",
+    "desktop_connections_server_update_scheduled": "Actualización del servidor programada",
     "desktop_connections_server_update_failed": "No se pudo actualizar el servidor",
     "desktop_connections_server_update_result_unavailable": "No se pudo confirmar el resultado de la actualización del servidor",
     "desktop_connections_server_updated": "Servidor actualizado a la versión {version}",

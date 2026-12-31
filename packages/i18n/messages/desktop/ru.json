@@ -4400,6 +4400,8 @@
     "desktop_connections_server_update_reconnecting": "Ожидаем подключения к серверу",
     "desktop_connections_server_update_busy": "Попробуй ещё раз, когда сервер освободится",
     "desktop_connections_server_update_active_chats": "Дождись завершения активных чатов и попробуй обновить сервер снова",
+    "desktop_connections_server_update_waiting_for_idle": "Обновление установится, когда сервер освободится",
+    "desktop_connections_server_update_scheduled": "Обновление сервера запланировано",
     "desktop_connections_server_update_failed": "Не удалось обновить сервер",
     "desktop_connections_server_update_result_unavailable": "Не удалось подтвердить результат обновления сервера",
     "desktop_connections_server_updated": "Сервер обновлён до версии {version}",

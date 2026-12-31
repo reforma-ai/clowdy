@@ -58,6 +58,14 @@ it('launches one update and shows its verified result after the device reconnect
     await act(async () => root.render(null));
     check.mockResolvedValue({
         ...status,
+        operation: { ...running, phase: 'waiting-for-idle', output: 'Release verified' },
+    });
+    await act(async () => vi.advanceTimersByTimeAsync(2000));
+    expect(text()).toContain(m.desktop_connections_server_update_waiting_for_idle());
+    expect(text()).not.toContain('Release verified');
+
+    check.mockResolvedValue({
+        ...status,
         installedVersion: 12,
         availableVersion: null,
         operation: { ...running, status: 'successful', output: 'Server is ready' },
