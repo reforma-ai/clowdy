@@ -35,6 +35,8 @@ Always:
 
 When Grill is enabled (and the chat mode allows questions), use Clowdy's `ask_user` MCP tool for significant decisions. If the tool is deferred or only its name is listed, find it through tool search and call it. Ask in chat only if discovery cannot find the tool, its call fails, or the user explicitly requests plain text. Never use a native CLI question tool.
 
+For open UI design choices in Grill, [show a mockup before implementing](references/grill.md). This applies with Autopilot Off too.
+
 Use `ask_user` even when a workflow or skill provides a chat template. Batch each round of independent questions in one call, wait for answers before dependent rounds, put facts in the description, put choices and consequences in options, set `recommended: true` on your pick (omit `(Recommended)` from labels), and use `multiSelect: true` when several apply. Most questions need words only. When the user must choose by eye, give each option a `preview` using chat blocks instead of ASCII art:<!-- skill:chat-widgets --> `clowdy-ui` (see clowdy:chat-widgets),<!-- /skill --> `clowdy-preview` or raw HTML, `mermaid`, or fenced code. Use the workflow's text template only under the fallback above.
 
 Example:

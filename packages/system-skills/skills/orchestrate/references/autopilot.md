@@ -18,12 +18,3 @@ Honor the chat's **Delivery** mode (`Keep here`, `Merge into target branch`, or 
 For substantial work, research the current behavior and constraints before settling the design. Follow the project's decision workflow, such as Briefback Grill. In Safe or Full with Grill enabled, take open decisions to the user after checking the facts. With Grill disabled, settle those decisions within the request and use an `advisor` sub-agent or thread to challenge material choices when useful. Record settled decisions and assumptions for the plan and working threads.
 
 In Safe and Full, set up [tracked planning](plan-and-sizing.md) before implementing a multi-stage plan. Link the feature and every stage task to the coordinating chat even if threads or a workflow will do the work. Keep the plan and task statuses current during the run. Before resuming, read the linked tasks and plan to recover settled decisions, recorded checks, active assignments, and the next ready stage.
-
-### Explore UI designs in Grill
-
-When Grill is enabled and the chat allows questions, show a polished mockup before editing the production UI if the user wants to explore a new layout, visual direction, or interaction and a significant design choice is open. Use the project's visual language and representative content and states. Make the mockup interactive when switching states or trying a flow helps the user decide.
-
-- For one proposed direction, show the mockup in chat or in the `ask_user` description. Ask whether to proceed or revise.
-- For several viable directions, put a prototype in each `ask_user` option's `preview` so the user can compare them.
-
-Wait for the design decision before implementing it. Proceed directly for routine fixes and settled designs. With Grill disabled, make design decisions within the request and proceed without a mockup or approval round unless the user asks for one.
