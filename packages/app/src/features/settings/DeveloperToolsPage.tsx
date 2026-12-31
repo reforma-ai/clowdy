@@ -75,6 +75,7 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
     };
     const install = () => void operation.start('install', () => send(() => store.install(tool.id)));
     const sourceControl = tool.id === 'git' || tool.id === 'gh' || tool.id === 'glab';
+    // A note takes the place of "Not installed": the buttons of the row already say that, and the note says why or what to know first.
     const line = running
         ? tool.maintenance?.message || m.desktop_installing()
         : failed?.message ||
@@ -82,7 +83,9 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
               ? m.desktop_tools_ignored()
               : tool.installed
                 ? tool.version || m.desktop_tools_installed()
-                : m.desktop_connections_not_installed());
+                : tool.note
+                  ? i18nDaemon(tool.note, tool.noteMessage)
+                  : m.desktop_connections_not_installed());
 
     return (
         <div className={styles.row} data-tool={tool.id}>
@@ -107,11 +110,6 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
                 {tool.installed && tool.maintenance?.state === 'done' && tool.maintenance.message && (
                     <Text variant="xs" color="secondary" wrap="anywhere" whitespace="pre-wrap">
                         {tool.maintenance.message}
-                    </Text>
-                )}
-                {!tool.installed && !tool.ignored && tool.note && (
-                    <Text variant="xs" color="secondary" wrap="anywhere" whitespace="normal">
-                        {i18nDaemon(tool.note, tool.noteMessage)}
                     </Text>
                 )}
             </div>

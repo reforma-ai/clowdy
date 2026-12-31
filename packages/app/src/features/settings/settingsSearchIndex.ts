@@ -55,7 +55,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'developer-tools.languages',
         label: m.desktop_tools_languages,
         description: m.desktop_tools_description,
-        keywords: 'node npm npx bun python java go rust cargo rustup runtime install ignore version',
+        keywords: 'node npm npx python java go rust cargo rustup runtime install ignore version',
     },
     {
         id: 'developer-tools.package-managers',
@@ -63,7 +63,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'developer-tools.package-managers',
         label: m.desktop_tools_package_managers,
         description: m.desktop_tools_description,
-        keywords: 'pnpm uv install ignore version',
+        keywords: 'bun pnpm uv install ignore version',
     },
     {
         id: 'developer-tools.source-control',

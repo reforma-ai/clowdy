@@ -93,6 +93,9 @@ it('groups tools by purpose in a fixed order, with ignored reminders folded at t
         m.desktop_tools_utilities(),
     ]);
     expect(shownTools()).toEqual(['node', 'bun', 'uv', 'git', 'jq', 'future']);
+    expect(container.querySelector('[data-tool="bun"]')?.closest('section')?.textContent).toContain(
+        m.desktop_tools_package_managers()
+    );
     await act(async () => container.querySelector<HTMLElement>('[role="row"][aria-expanded="false"]')!.click());
     expect(shownTools()).toEqual(['node', 'bun', 'uv', 'git', 'jq', 'future', 'docker']);
 });
@@ -117,6 +120,7 @@ it('offers the guide without an install action where the device has no installer
     const row = container.querySelector('[data-tool="docker"]')!;
     expect(row.querySelector('a')?.getAttribute('href')).toBe('https://example.com/install');
     expect(row.textContent).toContain('Managed by asdf');
+    expect(row.textContent).not.toContain(m.desktop_connections_not_installed());
     expect(button(row, m.desktop_provider_install())).toBeUndefined();
 });
 
