@@ -106,6 +106,7 @@ function standIns({ ssh, shell }: { ssh?: string; shell?: string }) {
         dir,
         'shell',
         `echo "$@" >> '${shellLog}'`,
+        `pwd > '${join(dir, 'shell.cwd')}'`,
         'echo "Last login: Mon"',
         `printf '__CLOWDY_SOCK__%s__CLOWDY_SOCK__' '${shell ?? ''}'`,
         'echo "motd"'
@@ -191,6 +192,8 @@ withStandIns('WriteEnvironment', () => {
             // Run as the `PATH` is taken: an interactive login shell, whose startup noise is ignored.
             expect(calls(stand.shellLog)).toHaveLength(1);
             expect(calls(stand.shellLog)[0]).toStartWith('-ilc printf');
+            // Not from the temporary folder, where another account can leave files that the startup files' programs read.
+            expect(calls(join(stand.dir, 'shell.cwd'))).toEqual(['/']);
         }
     });
 

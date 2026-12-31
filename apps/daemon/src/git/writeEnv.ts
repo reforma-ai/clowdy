@@ -27,6 +27,12 @@ export function namesSigningKey(text: string): boolean {
 const SSH_TIMEOUT_MS = 5000;
 const SHELL_TIMEOUT_MS = 3000;
 
+/**
+ * Where `ssh -G` and the login shell run. The person's startup files may start programs that read the folder they are in (a relative `PATH` entry, a
+ * `rust-toolchain.toml`), and on Linux any account can put files into the temporary folder. Windows has no such shared folder.
+ */
+const NEUTRAL_CWD = process.platform === 'win32' ? tmpdir() : '/';
+
 /** Prints the socket between markers, so whatever the person's shell startup files print does not end up in it. */
 const MARKER = '__CLOWDY_SOCK__';
 const PRINT_SOCKET = `printf '${MARKER}%s${MARKER}' "$SSH_AUTH_SOCK"`;
@@ -154,7 +160,7 @@ export class WriteEnvironment {
 
         if (!ssh) return undefined;
 
-        const run = await runProgram(ssh, ['-G', '--', host], { env, cwd: tmpdir(), timeoutMs: this.#sshTimeoutMs });
+        const run = await runProgram(ssh, ['-G', '--', host], { env, cwd: NEUTRAL_CWD, timeoutMs: this.#sshTimeoutMs });
 
         if (run.code !== 0) return undefined;
 
@@ -173,7 +179,7 @@ export class WriteEnvironment {
         const shell = env.SHELL || (this.#platform === 'darwin' ? '/bin/zsh' : '/bin/sh');
         const run = await runProgram(shell, ['-ilc', PRINT_SOCKET], {
             env: { ...env, TERM: 'dumb' },
-            cwd: tmpdir(),
+            cwd: NEUTRAL_CWD,
             timeoutMs: this.#shellTimeoutMs,
         });
         const value = new RegExp(`${MARKER}(.*?)${MARKER}`, 's').exec(run.stdout)?.[1];
