@@ -14,6 +14,9 @@ import { compileMessages } from '../../packages/i18n/scripts/vite.ts';
 import { pinCssLayerOrderPlugin } from '../../packages/styles/layer-order.ts';
 import { observingComponents } from '../../scripts/observing-components.ts';
 import { opendilRuntimePlugin } from '../../scripts/opendil-runtime.ts';
+import { lazyParts } from './plugins/lazyParts.ts';
+import { lightIcons } from './plugins/lightIcons.ts';
+import { lightMessages } from './plugins/lightMessages.ts';
 
 const require = createRequire(import.meta.url);
 const demoRoot = resolve(import.meta.dirname);
@@ -52,6 +55,9 @@ export default defineConfig({
     plugins: [
         // The catalogs take a minute to compile. `CLOWDY_DEMO_KEEP_MESSAGES=1` keeps the last result while only the demo changes.
         process.env.CLOWDY_DEMO_KEEP_MESSAGES !== '1' && compileMessages(),
+        lightMessages(),
+        lightIcons(),
+        lazyParts(),
         opendilRuntimePlugin(),
         { ...localesPlugin.vite({ locales: ['en-US', 'es-ES', 'ru-RU'] }), enforce: 'pre' },
         pinCssLayerOrderPlugin(),

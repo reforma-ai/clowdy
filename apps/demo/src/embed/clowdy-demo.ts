@@ -1,7 +1,10 @@
 /*
  * `<clowdy-demo>`: the demo for any page, with or without a framework. The app brings its own global styles and shortcuts, so it runs in a frame,
- * and this element loads the frame when it comes near and fits it to the page.
+ * and this element loads the frame and fits it to the page. On a computer it does that by itself, after the page around it. On a phone it waits for a tap: the
+ * app is a large download there, and starting it holds up the page.
  */
+
+import icon from '../../../../assets/icon-light.svg?raw';
 
 import type { DemoChat, DemoMessage } from './messages';
 
@@ -11,6 +14,10 @@ const LARGEST_SHRINK = 1.3;
 /** Below this width the frame shows the app as it is on a phone. */
 const COMPACT_BELOW = 760;
 const COMPACT_HEIGHT = 760;
+/** The height of the invitation on a phone, before the app is there. */
+const COVER_HEIGHT = 280;
+/** The shorter side of the largest phones is below this, and that of tablets above. */
+const PHONE_BELOW = 600;
 
 const STYLES = `
 :host { display: block; position: relative; overflow: hidden; border-radius: 12px; background: #f0eee9; contain: content; }
@@ -19,13 +26,38 @@ iframe { position: absolute; inset: 0 auto auto 0; border: 0; transform-origin: 
 iframe[data-ready] { opacity: 1; }
 @media (prefers-color-scheme: dark) { :host(:not([theme='light'])) { background: #1b1a18; } }
 :host([theme='dark']) { background: #1b1a18; }
-@media (prefers-reduced-motion: reduce) { iframe { transition: none; } }
+button { position: absolute; inset: 0; display: none; flex-direction: column; align-items: center; justify-content: center; gap: 20px; width: 100%; padding: 0; border: 0; background: none; color: #1b1a18; font: 500 16px/20px ui-sans-serif, system-ui, sans-serif; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+button[data-shown] { display: flex; }
+button svg { width: 64px; height: 64px; }
+button span { padding: 12px 20px; border-radius: 12px; background: #1b1a18; color: #fff; }
+button:focus-visible span { outline: 2px solid currentColor; outline-offset: 2px; }
+button[aria-busy='true'] span { animation: wait 1.2s ease-in-out infinite alternate; }
+@keyframes wait { to { opacity: 0.5; } }
+@media (prefers-color-scheme: dark) { :host(:not([theme='light'])) button span { background: #fff; color: #1b1a18; } }
+:host([theme='dark']) button span { background: #fff; color: #1b1a18; }
+@media (prefers-reduced-motion: reduce) { iframe { transition: none; } button[aria-busy='true'] span { animation: none; opacity: 0.6; } }
 `;
+
+const isPhone = () => matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < PHONE_BELOW;
+
+/** Once the page around has loaded and has nothing else to do. */
+async function pageIsReady(): Promise<void> {
+    if (document.readyState !== 'complete')
+        await new Promise(resolve => window.addEventListener('load', resolve, { once: true }));
+
+    // Safari has no idle callback.
+    await new Promise<unknown>(resolve =>
+        'requestIdleCallback' in window ? requestIdleCallback(resolve, { timeout: 1000 }) : setTimeout(resolve, 200)
+    );
+}
 
 export class ClowdyDemo extends HTMLElement {
     static readonly observedAttributes = ['theme', 'chat'];
 
     readonly #frame = document.createElement('iframe');
+    /** The invitation on a phone. */
+    readonly #cover = document.createElement('button');
+    readonly #coverLabel = document.createElement('span');
     #width = 0;
     readonly #resize = new ResizeObserver(() => {
         // The height of a phone's window changes as its bars hide, which is no reason to move the page.
@@ -33,7 +65,7 @@ export class ClowdyDemo extends HTMLElement {
     });
     readonly #near = new IntersectionObserver(
         entries => {
-            if (entries.some(entry => entry.isIntersecting)) this.#load();
+            if (entries.some(entry => entry.isIntersecting)) void pageIsReady().then(() => this.#load());
         },
         { rootMargin: '600px' }
     );
@@ -50,13 +82,20 @@ export class ClowdyDemo extends HTMLElement {
 
         style.textContent = STYLES;
         this.#frame.allow = 'clipboard-write';
-        this.attachShadow({ mode: 'open' }).append(style, this.#frame);
+        this.#cover.type = 'button';
+        this.#cover.innerHTML = icon;
+        this.#cover.firstElementChild?.setAttribute('aria-hidden', 'true');
+        this.#cover.append(this.#coverLabel);
+        this.#cover.addEventListener('click', () => this.#load());
+        this.attachShadow({ mode: 'open' }).append(style, this.#frame, this.#cover);
     }
 
     connectedCallback(): void {
         this.#frame.title = this.getAttribute('label') ?? 'Interactive demo of the Clowdy app';
         this.#resize.observe(this);
-        this.#near.observe(this);
+        this.#coverLabel.textContent = this.getAttribute('start-label') ?? 'Try the demo';
+        this.#cover.toggleAttribute('data-shown', isPhone());
+        if (!isPhone()) this.#near.observe(this);
         window.addEventListener('message', this.#listen);
         this.#fit();
     }
@@ -67,6 +106,7 @@ export class ClowdyDemo extends HTMLElement {
         window.removeEventListener('message', this.#listen);
         // A frame that is put back into a page loads again.
         this.#isReady = false;
+        this.#cover.removeAttribute('aria-busy');
         this.#frame.removeAttribute('src');
         this.#frame.removeAttribute('data-ready');
     }
@@ -80,7 +120,11 @@ export class ClowdyDemo extends HTMLElement {
     /** Opens a chat of the scenario, for a button of the page. `chats` has the ids. */
     show(chat: string): void {
         if (this.#isReady) this.#send({ type: 'clowdy-demo:show', chat });
-        else this.#wanted = chat;
+        else {
+            this.#wanted = chat;
+            // On a phone nothing else starts it.
+            if (this.isConnected && this.#cover.hasAttribute('data-shown')) this.#load();
+        }
     }
 
     readonly #listen = (event: MessageEvent) => {
@@ -92,6 +136,7 @@ export class ClowdyDemo extends HTMLElement {
         this.chats = message.chats;
         this.#isReady = true;
         this.#frame.toggleAttribute('data-ready', true);
+        this.#cover.removeAttribute('data-shown');
         // What changed while the frame was loading.
         this.#send({ type: 'clowdy-demo:theme', theme: this.getAttribute('theme') ?? 'system' });
         if (this.#wanted !== undefined) this.#send({ type: 'clowdy-demo:show', chat: this.#wanted });
@@ -109,6 +154,10 @@ export class ClowdyDemo extends HTMLElement {
 
     #load(): void {
         this.#near.disconnect();
+        // It was taken out of the page, or has begun.
+        if (!this.isConnected || this.#frame.hasAttribute('src')) return;
+
+        this.#cover.setAttribute('aria-busy', 'true');
 
         const address = new URL(this.#address());
 
@@ -119,6 +168,7 @@ export class ClowdyDemo extends HTMLElement {
         }
 
         this.#frame.src = address.href;
+        this.#fit();
     }
 
     #fit(): void {
@@ -137,7 +187,9 @@ export class ClowdyDemo extends HTMLElement {
             : Math.max(WINDOW.lowest, Math.round((frameWidth * WINDOW.height) / WINDOW.width));
         const scale = width / frameWidth;
 
-        this.style.height = `${Math.round(frameHeight * scale)}px`;
+        const isWaiting = this.#cover.hasAttribute('data-shown') && !this.#frame.hasAttribute('src');
+
+        this.style.height = `${isWaiting ? COVER_HEIGHT : Math.round(frameHeight * scale)}px`;
         Object.assign(this.#frame.style, {
             width: `${frameWidth}px`,
             height: `${frameHeight}px`,

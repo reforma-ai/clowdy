@@ -8,7 +8,8 @@
         ".": "./src/index.ts",
         "./daemon-messages": "./src/daemon-messages.generated.ts",
         "./messages": "./src/generated/messages.js",
-        "./react": "./src/react.tsx"
+        "./react": "./src/react.tsx",
+        "./registry": "./src/generated/registry.js"
     },
     "scripts": {
         "build": "paraglide-js compile --project ./project.inlang --outdir ./src/generated && bun scripts/generate-daemon-messages.ts",
