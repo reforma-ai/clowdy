@@ -5,7 +5,12 @@ import {
 } from '@clowdy/app/platform/mobileHooks';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { attachMobileRoot, installPlatformBridge, onNotificationClick } from './platformBridge';
+import {
+    attachMobileRoot,
+    installPlatformBridge,
+    onNotificationClick,
+    requestNotificationsOnLaunch,
+} from './platformBridge';
 
 import type { RootStore } from '@clowdy/app/stores';
 
@@ -173,7 +178,7 @@ describe('native platform integration', () => {
         );
     });
 
-    it('requests notification permission only through its explicit action', async () => {
+    it('does not request notification permission when delivering or resuming', async () => {
         const notifications = getMobilePlatformHooks().notifications!;
         boundary.checkPermissions.mockResolvedValueOnce({ display: 'prompt' });
         await notifications.show(notification, true);
@@ -185,6 +190,19 @@ describe('native platform integration', () => {
         boundary.listeners.get('appStateChange')!({ isActive: true });
         await expect(notifications.requestPermission()).resolves.toBe('granted');
         expect(boundary.requestPermissions).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks for notifications on launch only when the system has never asked', async () => {
+        for (const display of ['granted', 'denied', 'prompt-with-rationale']) {
+            boundary.checkPermissions.mockResolvedValueOnce({ display });
+            await requestNotificationsOnLaunch();
+        }
+        expect(boundary.requestPermissions).not.toHaveBeenCalled();
+        boundary.checkPermissions.mockResolvedValueOnce({ display: 'prompt' });
+        await requestNotificationsOnLaunch();
+        expect(boundary.requestPermissions).toHaveBeenCalledTimes(1);
+        boundary.checkPermissions.mockRejectedValueOnce(new Error('unavailable'));
+        await expect(requestNotificationsOnLaunch()).resolves.toBeUndefined();
     });
 
     it('wakes the root and sign-in polling after resume and reconnection', () => {

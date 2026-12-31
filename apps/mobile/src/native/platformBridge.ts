@@ -265,3 +265,14 @@ function colorHex(color: string): string {
 export function hideLaunchSplash(): void {
     if (isNativeMobile()) void SplashScreen.hide().catch(() => undefined);
 }
+
+/** Asks for notifications on launch, only while the system has never asked: after a refusal the choice stays in Settings. */
+export async function requestNotificationsOnLaunch(): Promise<void> {
+    const notifications = getMobilePlatformHooks().notifications;
+    if (!notifications) return;
+    try {
+        if ((await notifications.getPermission()) === 'prompt') await notifications.requestPermission();
+    } catch {
+        // Settings → Notifications still offers to allow them.
+    }
+}
