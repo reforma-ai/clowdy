@@ -93,7 +93,7 @@ describe('toolInstallPlan', () => {
         expect(pyNoUv).toMatchObject({ kind: 'uv-python' });
         if (pyNoUv?.kind === 'uv-python') {
             expect(pyNoUv.command).toContain('https://astral.sh/uv/install.sh');
-            expect(pyNoUv.command).toEndWith('&& uv python install --default');
+            expect(pyNoUv.command).toEndWith('&& ~/.local/bin/uv python install --default');
         }
 
         // Python with uv already present shows only uv python install --default.

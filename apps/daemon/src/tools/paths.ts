@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto';
 import {
+    accessSync,
     chmodSync,
     chownSync,
     closeSync,
+    constants,
     existsSync,
     fsyncSync,
     lstatSync,
@@ -151,6 +153,7 @@ function normalizeEntry(entry: string, platform: NodeJS.Platform): string {
 /**
  * Atomically writes `content` to `targetFile`: resolves symlinks first so a symlinked target keeps its link intact,
  * preserves existing file mode and owner when possible, writes + fsyncs a sibling temporary file, and renames it into place.
+ * A file the account may not write, or that belongs to another account, is refused: renaming over it would get around its protection.
  */
 function atomicWritePreserving(targetFile: string, content: string, defaultMode = 0o644): void {
     let realTarget = targetFile;
@@ -170,6 +173,14 @@ function atomicWritePreserving(targetFile: string, content: string, defaultMode 
         const stat = statSync(realTarget);
         mode = stat.mode & 0o7777;
         owner = { uid: stat.uid, gid: stat.gid };
+
+        const uid = process.getuid?.();
+        if (uid !== undefined && uid !== 0 && stat.uid !== uid) throw new Error('it belongs to another account');
+        try {
+            accessSync(realTarget, constants.W_OK);
+        } catch {
+            throw new Error('it is read-only');
+        }
     } catch (error) {
         if ((error as { code?: string }).code !== 'ENOENT') throw error;
     }
@@ -229,7 +240,7 @@ export function readClowdyInstalledDirs(home: string): Set<string> {
     }
 }
 
-/** Records directories that Clowdy installed tools into so they may take precedence over system stubs. */
+/** Records directories that hold a tool macOS has a stub of, so they take precedence over the stub. */
 export function recordClowdyInstalledDirs(home: string, dirs: readonly string[]): void {
     const existing = readClowdyInstalledDirs(home);
     let changed = false;
@@ -249,8 +260,8 @@ export function recordClowdyInstalledDirs(home: string, dirs: readonly string[])
 /**
  * Merges `dirs` into `currentPath` without duplicates.
  * Appends directories by default so pre-existing user folders (such as a stale `~/.cargo/bin`) never shadow
- * system binaries. Only directories explicitly listed in `priorityDirs` (folders Clowdy installed a tool into)
- * are inserted ahead of Unix system directories (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`) so Clowdy-installed
+ * system binaries. Only directories explicitly listed in `priorityDirs` (macOS folders with a Java or Python Clowdy
+ * installed) are inserted ahead of Unix system directories (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`) so Clowdy-installed
  * tools override macOS `/usr/bin/java` and `/usr/bin/python3` stubs while keeping Homebrew ahead.
  */
 export function mergeToolPath(
@@ -298,7 +309,7 @@ export function mergeToolPath(
 /**
  * Returns `env` with any existing user-level tool bin directories merged into `PATH`.
  * Leaves `env` untouched when none of those directories exist on disk (e.g. a synthetic test `HOME`).
- * Only directories recorded by Clowdy installs are placed ahead of Unix system dirs; all others are appended.
+ * Only on macOS, the directories recorded for its stubs are placed ahead of the system ones; all others are appended.
  */
 export function withToolPaths(
     env: Record<string, string>,
@@ -315,11 +326,33 @@ export function withToolPaths(
 
     if (dirs.length === 0) return env;
 
-    const priorityDirs = options.priorityDirs ?? readClowdyInstalledDirs(home);
+    const priorityDirs = options.priorityDirs ?? (platform === 'darwin' ? readClowdyInstalledDirs(home) : undefined);
     const merged = mergeToolPath(env.PATH, dirs, platform, priorityDirs);
     if (merged === (env.PATH ?? '')) return env;
 
     return { ...env, PATH: merged };
+}
+
+/**
+ * `env` without the user-level tool dirs in its `PATH`. A login shell started with it answers with what the person's own profile adds: the Linux service has these
+ * dirs in its `PATH` already, and a shell that inherits them would look as if the person had them everywhere.
+ */
+export function withoutToolPaths(env: Env, platform: NodeJS.Platform = process.platform, home?: string): Env {
+    if (env.PATH === undefined) return env;
+
+    const sepChar = platform === 'win32' ? win32.delimiter : delimiter;
+    const tools = new Set(
+        userToolDirs(home ?? (platform === 'win32' ? env.USERPROFILE : env.HOME) ?? homedir(), platform, env).map(dir =>
+            normalizeEntry(dir, platform)
+        )
+    );
+
+    return {
+        ...env,
+        PATH: env.PATH.split(sepChar)
+            .filter(entry => entry && !tools.has(normalizeEntry(entry, platform)))
+            .join(sepChar),
+    };
 }
 
 /** Checks whether `linkPath` is a symlink that points inside `managedRoot`. */

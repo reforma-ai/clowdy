@@ -113,6 +113,7 @@ import { Store } from './store';
 import { runTerminalOperation } from './terminals/operation';
 import { TerminalService } from './terminals/service';
 import { announceToolsChanged } from './tools/announce';
+import { withoutToolPaths } from './tools/paths';
 import { ToolsService } from './tools/service';
 import { recoverWorkflows } from './workflows';
 import { validateValue } from './workflows/schema';
@@ -593,7 +594,9 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 onInstalled: () => agents.refresh(),
                 searchPath: () => agents.systemPath(),
                 loginPath: () =>
-                    process.platform === 'win32' ? Promise.resolve(undefined) : readLoginPath(process.env),
+                    process.platform === 'win32'
+                        ? Promise.resolve(undefined)
+                        : readLoginPath(withoutToolPaths(process.env)),
             });
         const archiveRetention = new ArchiveRetentionService(
             store,

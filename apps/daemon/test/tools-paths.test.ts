@@ -34,6 +34,7 @@ import {
     recordClowdyInstalledDirs,
     shellProfileTarget,
     userToolDirs,
+    withoutToolPaths,
     withToolPaths,
 } from '../src/tools/paths';
 
@@ -109,6 +110,18 @@ describe('mergeToolPath and withToolPaths', () => {
         recordClowdyInstalledDirs(home, [local]);
         const prioritized = withToolPaths({ PATH: '/usr/bin:/bin', HOME: home }, { platform: 'darwin', home });
         expect(prioritized.PATH).toBe(`${local}:/usr/bin:/bin:${cargo}`);
+
+        // Linux has no stubs to get ahead of, so the system's own programs stay first there.
+        const linux = withToolPaths({ PATH: '/usr/bin:/bin', HOME: home }, { platform: 'linux', home });
+        expect(linux.PATH).toBe(`/usr/bin:/bin:${local}:${cargo}`);
+    });
+
+    test('withoutToolPaths leaves a login shell to say what the profile of the person adds', () => {
+        const env = { PATH: '/home/u/.local/bin:/home/u/.bun/bin/:/custom/cargo/bin:/usr/bin:/bin', HOME: '/home/u' };
+
+        expect(withoutToolPaths({ ...env, CARGO_HOME: '/custom/cargo' }, 'linux').PATH).toBe('/usr/bin:/bin');
+        expect(withoutToolPaths(env, 'linux').PATH).toBe('/custom/cargo/bin:/usr/bin:/bin');
+        expect(withoutToolPaths({ HOME: '/home/u' }, 'linux')).toEqual({ HOME: '/home/u' });
     });
 
     test('resolves BUN_INSTALL, CARGO_HOME, PNPM_HOME and XDG_DATA_HOME consistently', () => {
@@ -405,6 +418,27 @@ describe('ensureShellProfilePath', () => {
         } finally {
             chmodSync(dotfiles, 0o755);
         }
+    });
+
+    test('leaves a read-only profile as it is', () => {
+        const home = makeTemp('clowdy-readonly-profile-');
+        const file = join(home, '.zshrc');
+        writeFileSync(file, '# mine\n', { mode: 0o444 });
+
+        // Root may write any file, so there is no protection to keep there.
+        if (process.getuid?.() === 0) return;
+
+        expect(() =>
+            ensureShellProfilePath({
+                home,
+                platform: 'darwin',
+                shell: '/bin/zsh',
+                neededDirs: [join(home, '.bun', 'bin')],
+                existingShellPath: '/usr/bin',
+            })
+        ).toThrow('read-only');
+        expect(readFileSync(file, 'utf8')).toBe('# mine\n');
+        expect(statSync(file).mode & 0o777).toBe(0o444);
     });
 
     test('supports fish and bash profiles', () => {

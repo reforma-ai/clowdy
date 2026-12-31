@@ -291,7 +291,8 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 if (uvPlan && uvPlan.kind !== 'archive') {
                     return {
                         kind: 'uv-python',
-                        command: `${uvPlan.command} && uv python install --default`,
+                        // A shell that was open before uv has no `uv` on its PATH yet.
+                        command: `${uvPlan.command} && ~/.local/bin/uv python install --default`,
                         profileDirs: [...new Set([...(uvPlan.profileDirs ?? []), localBinDir(machine.home)])],
                     };
                 }

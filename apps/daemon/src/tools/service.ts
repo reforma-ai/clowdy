@@ -148,8 +148,24 @@ const SHIM_PATTERNS: ReadonlyArray<{ name: string; pattern: RegExp }> = [
     { name: 'jenv', pattern: /[/\\]\.jenv[/\\]shims[/\\]/i },
 ];
 
+/** The variable that moves a manager's folder, and where its shims are in it. */
+const SHIM_HOMES: ReadonlyArray<{ name: string; variable: string; dir: string }> = [
+    { name: 'asdf', variable: 'ASDF_DATA_DIR', dir: 'shims' },
+    { name: 'mise', variable: 'MISE_DATA_DIR', dir: 'shims' },
+    { name: 'pyenv', variable: 'PYENV_ROOT', dir: 'shims' },
+    { name: 'nodenv', variable: 'NODENV_ROOT', dir: 'shims' },
+    { name: 'Volta', variable: 'VOLTA_HOME', dir: 'bin' },
+    { name: 'goenv', variable: 'GOENV_ROOT', dir: 'shims' },
+    { name: 'jenv', variable: 'JENV_ROOT', dir: 'shims' },
+];
+
 /** Identifies a version manager shim (asdf, mise, pyenv, nodenv, Volta, Corepack) from its path, link target or output. */
-function detectVersionManagerShim(candidate: string, toolId: ManagedToolId, output: string): string | undefined {
+function detectVersionManagerShim(
+    candidate: string,
+    toolId: ManagedToolId,
+    output: string,
+    env: Env
+): string | undefined {
     const pathsToCheck = [candidate];
     try {
         if (lstatSync(candidate).isSymbolicLink()) {
@@ -163,6 +179,10 @@ function detectVersionManagerShim(candidate: string, toolId: ManagedToolId, outp
     for (const path of pathsToCheck) {
         for (const { name, pattern } of SHIM_PATTERNS) {
             if (pattern.test(path)) return name;
+        }
+        for (const { name, variable, dir } of SHIM_HOMES) {
+            const base = env[variable];
+            if (base && dirname(path) === resolve(base, dir)) return name;
         }
         if (toolId === 'pnpm' && /[/\\]corepack[/\\]/i.test(path)) return 'Corepack';
     }
@@ -337,8 +357,13 @@ export class ToolsService {
         return this.#home ?? (this.#platform === 'win32' ? env.USERPROFILE : env.HOME) ?? homedir();
     }
 
-    /** Account-owned working directory for probes: uses `$HOME` so reads never touch `/tmp` and never create `~/.local/share/clowdy-tools`. */
+    /**
+     * Where probes run. Programs such as `rustc` read settings from their folder and every folder above it, and on Unix nobody else can put such a file into `/`,
+     * unlike `/tmp` or the parent of a home folder a group shares.
+     */
     #probeCwd(): string {
+        if (this.#platform !== 'win32') return '/';
+
         const home = this.#homeDir();
         return existsSync(home) ? home : process.cwd();
     }
@@ -423,7 +448,12 @@ export class ToolsService {
             if (this.#platform === 'darwin' && candidate === '/usr/bin/java') continue;
 
             if (!shimBlock) {
-                const manager = detectVersionManagerShim(candidate, entry.id, `${run.stdout}\n${run.stderr}`);
+                const manager = detectVersionManagerShim(
+                    candidate,
+                    entry.id,
+                    `${run.stdout}\n${run.stderr}`,
+                    this.#env()
+                );
                 if (manager) {
                     shimBlock = `${entry.name} is managed by ${manager} (${candidate}). Install or select a version there instead.`;
                 }
@@ -639,7 +669,9 @@ export class ToolsService {
         }
     }
 
-    #recordInstalledDirs(profileDirs: readonly string[] | undefined): void {
+    /** Only macOS has stubs that hide an installed tool (`/usr/bin/java`, `/usr/bin/python3`). Elsewhere the system's own programs stay first. */
+    #recordInstalledDirs(tool: ManagedToolId, profileDirs: readonly string[] | undefined): void {
+        if (this.#platform !== 'darwin' || (tool !== 'java' && tool !== 'python')) return;
         if (!profileDirs || profileDirs.length === 0) return;
         try {
             recordClowdyInstalledDirs(this.#homeDir(), profileDirs);
@@ -663,7 +695,7 @@ export class ToolsService {
                 path: searchPath,
                 onProgress: message => this.#appendOutput(job, `${message}\n`, message),
             });
-            this.#recordInstalledDirs(plan.profileDirs);
+            this.#recordInstalledDirs(entry.id, plan.profileDirs);
             profileWarning = await this.#updateShellProfile(plan.profileDirs, job);
         } else if (plan.kind === 'uv-python') {
             let currentPath = searchPath;
@@ -684,7 +716,6 @@ export class ToolsService {
                     },
                     currentPath
                 );
-                this.#recordInstalledDirs(uvPlan.profileDirs);
                 profileWarning = await this.#updateShellProfile(uvPlan.profileDirs, job);
                 this.#onInstalled();
                 currentPath = await this.#effectivePath();
@@ -695,10 +726,11 @@ export class ToolsService {
             this.#appendOutput(job, 'Installing Python\n', 'Installing Python');
             await this.#runTerminalCommand(
                 job,
-                { program: uvBin, args: ['python', 'install', '--default'] },
+                // Without this uv follows a `.python-version` or `uv.toml` of any folder above, an old pin of the home folder included.
+                { program: uvBin, args: ['python', 'install', '--default'], extraEnv: { UV_NO_CONFIG: '1' } },
                 currentPath
             );
-            this.#recordInstalledDirs(plan.profileDirs);
+            this.#recordInstalledDirs(entry.id, plan.profileDirs);
             profileWarning = (await this.#updateShellProfile(plan.profileDirs, job)) ?? profileWarning;
         } else {
             await this.#runTerminalCommand(
@@ -710,7 +742,7 @@ export class ToolsService {
                 },
                 searchPath
             );
-            this.#recordInstalledDirs(plan.profileDirs);
+            this.#recordInstalledDirs(entry.id, plan.profileDirs);
             profileWarning = await this.#updateShellProfile(plan.profileDirs, job);
         }
 

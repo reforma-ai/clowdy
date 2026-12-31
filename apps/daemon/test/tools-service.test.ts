@@ -1,22 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import {
-    chmodSync,
-    existsSync,
-    mkdirSync,
-    mkdtempSync,
-    readFileSync,
-    realpathSync,
-    rmSync,
-    statSync,
-    writeFileSync,
-} from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEVICE_TOOL_IDS, type DeviceTools, ROUTES } from '@clowdy/protocol';
 
 import { openDatabase } from '../src/db/connection';
 import { runProgram } from '../src/process/run';
-import { managedToolsRoot, toolsWorkDir } from '../src/tools/paths';
+import { managedToolsRoot, readClowdyInstalledDirs, toolsWorkDir } from '../src/tools/paths';
 import { ToolsService } from '../src/tools/service';
 import { startHarness } from './helpers';
 
@@ -269,7 +259,7 @@ describe('ToolsService', () => {
         const steps: string[] = [];
 
         const operationRunner: OperationRunner = async command => {
-            steps.push(`${command.program} ${command.args.join(' ')}`);
+            steps.push(`${command.program} ${command.args.join(' ')} UV_NO_CONFIG=${command.env.UV_NO_CONFIG}`);
             if (command.args.join(' ').includes('astral.sh/uv/install.sh')) {
                 makeFakeExecutable(join(home, '.local', 'bin'), 'uv', 'uv 0.14.0');
             } else if (command.args.includes('install') && command.args.includes('--default')) {
@@ -302,6 +292,10 @@ describe('ToolsService', () => {
             expect(steps.length).toBe(2);
             expect(steps[0]).toContain('https://astral.sh/uv/install.sh');
             expect(steps[1]).toContain('python install --default');
+            // An old pin in the home folder does not choose the version.
+            expect(steps[1]).toEndWith('UV_NO_CONFIG=1');
+            // Nothing goes ahead of the system's programs on Linux.
+            expect(readClowdyInstalledDirs(home).size).toBe(0);
 
             const tools = (await service.read()).tools;
             expect(tools.find(t => t.id === 'uv')?.installed).toBe(true);
@@ -506,11 +500,12 @@ describe('ToolsService', () => {
         }
     });
 
-    test('probes run in home (never /tmp) and do not offer install for incomplete tools or version manager shims', async () => {
+    test('probes run in / (never /tmp or a shared parent) and do not offer install for incomplete tools or version manager shims', async () => {
         const root = makeTemp('clowdy-tools-shims-');
         const home = join(root, 'home');
         const bin = join(root, 'bin');
-        const asdfShims = join(home, '.asdf', 'shims');
+        // asdf keeps its shims where ASDF_DATA_DIR says.
+        const asdfShims = join(root, 'tools', 'shims');
         const pyenvShims = join(home, '.pyenv', 'shims');
         const cwdLog = join(root, 'probe-cwd.log');
         mkdirSync(home, { recursive: true });
@@ -518,7 +513,7 @@ describe('ToolsService', () => {
         mkdirSync(asdfShims, { recursive: true });
         mkdirSync(pyenvShims, { recursive: true });
 
-        // Incomplete node (no npm) also logs its cwd to verify probes run in home, not tmpdir().
+        // Incomplete node (no npm) also logs its cwd to verify probes run where nobody else can leave settings for them.
         writeFileSync(join(bin, 'node'), `#!/bin/sh\npwd > ${JSON.stringify(cwdLog)}\necho v22.0.0\n`, { mode: 0o755 });
         // Failing asdf shim for go.
         writeFileSync(join(asdfShims, 'go'), '#!/bin/sh\necho "No version is set for command go" >&2\nexit 126\n', {
@@ -547,7 +542,12 @@ describe('ToolsService', () => {
             gitlab: fakeGitLab([]),
             operationRunner: async () => 0,
             announce: () => {},
-            env: () => ({ PATH: `${asdfShims}:${pyenvShims}:${bin}`, HOME: home, SHELL: '/bin/sh' }),
+            env: () => ({
+                PATH: `${asdfShims}:${pyenvShims}:${bin}`,
+                HOME: home,
+                SHELL: '/bin/sh',
+                ASDF_DATA_DIR: join(root, 'tools'),
+            }),
             platform: 'linux',
             arch: 'x64',
             home,
@@ -558,8 +558,8 @@ describe('ToolsService', () => {
             const { tools } = await service.read();
             const byId = new Map(tools.map(t => [t.id, t]));
 
-            // Probe ran in home, not /tmp, and did not create ~/.local/share/clowdy-tools.
-            expect(readFileSync(cwdLog, 'utf8').trim()).toBe(realpathSync(home));
+            // The probe did not create ~/.local/share/clowdy-tools.
+            expect(readFileSync(cwdLog, 'utf8').trim()).toBe('/');
             expect(existsSync(managedToolsRoot(home))).toBe(false);
 
             // Incomplete node without npm gets no canInstall and explains why in note.
