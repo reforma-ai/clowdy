@@ -181,12 +181,24 @@ export function usersAndAuthRoutes(services: BackendRouteServices): RouteEntry[]
             'GET',
             /^\/v1\/identity$/,
             async ({ tx, actor }) => {
-                const user = actor.kind === 'client' ? await profiles.identityUser(tx, actor.userId) : undefined;
+                const userId =
+                    actor.kind === 'client'
+                        ? actor.userId
+                        : actor.kind === 'worker'
+                          ? (
+                                await tx.one<{ ownerUserId: string }>(
+                                    'SELECT "ownerUserId" FROM machines WHERE id=$1 AND "revokedAt" IS NULL',
+                                    [actor.machineId]
+                                )
+                            )?.ownerUserId
+                          : undefined;
+                const user = userId === undefined ? undefined : await profiles.identityUser(tx, userId);
                 return {
                     backendId: store.backendId,
                     protocol: BACKEND_PROTOCOL_VERSION,
                     principal: actor,
-                    ...(user && { user }),
+                    // A machine only puts its owner's name into commits.
+                    ...(user && { user: actor.kind === 'worker' ? { ...user, avatar: undefined } : user }),
                 };
             },
         ],

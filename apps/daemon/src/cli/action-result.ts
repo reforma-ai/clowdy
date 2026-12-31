@@ -6,9 +6,20 @@ function fields(value: unknown, keys: readonly string[]): Record<string, unknown
 
 /** Default receipts for writes. Read results and explicit JSON keep the full response. */
 export function actionResultText(tool: string, result: unknown): string | undefined {
-    if (tool === 'board_post') return '';
-    if (!result || typeof result !== 'object' || Array.isArray(result)) return undefined;
+    if (!result || typeof result !== 'object' || Array.isArray(result)) {
+        return tool === 'board_post' ? '' : undefined;
+    }
     const value = result as Record<string, unknown>;
+    if (tool === 'board_post') {
+        if (value.broadcast && typeof value.broadcast === 'object' && !Array.isArray(value.broadcast)) {
+            return JSON.stringify({
+                ...(typeof value.text === 'string' && { text: value.text }),
+                ...(value.truncated === true && { truncated: true }),
+                broadcast: value.broadcast,
+            });
+        }
+        return '';
+    }
 
     switch (tool) {
         case 'task_create':

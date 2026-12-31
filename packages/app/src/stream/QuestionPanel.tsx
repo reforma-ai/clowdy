@@ -33,6 +33,7 @@ import { ComposerButtonRing } from '../shared/ComposerButtonRing';
 import { isPicture } from '../shared/pictures';
 import { AskOptionMarker } from './AskOptionMarker';
 import { Markdown } from './Markdown';
+import { WidgetStreamingContext } from './markdown/widgetContext';
 import { OptionPreview, OptionPreviewDialog, type PreviewedOption } from './OptionPreviews';
 import { OwnAnswerContext } from './ownAnswerContext';
 import { personMarkdown } from './personMarkdown';
@@ -117,7 +118,9 @@ export function QuestionProse({
                     {label}
                 </Chip>
             )}
-            <Markdown text={body} />
+            <WidgetStreamingContext value={false}>
+                <Markdown text={body} />
+            </WidgetStreamingContext>
             <Show when={note}>
                 {text => (
                     <Text variant="sm" color="secondary">
@@ -1133,15 +1136,17 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                 }}
             </For>
             {question.note && (
-                <div className={styles.roundNote}>
-                    <Text variant="sm" color="secondary">
+                <div className={styles.roundNote} data-answered="" data-slot="question-note">
+                    <Text variant="sm" color="secondary" className={styles.roundNoteLabel}>
                         {m.desktop_conversation_additional_note()}
                     </Text>
-                    {question.note.text && (
-                        <Markdown
-                            text={personMarkdown(question.note.text, { taskOfKey, skillOfName, chatOfId })}
-                            fromPerson
-                        />
+                    {question.note.text.trim() !== '' && (
+                        <div className={styles.roundNoteText} data-slot="question-note-text">
+                            <Markdown
+                                text={personMarkdown(question.note.text, { taskOfKey, skillOfName, chatOfId })}
+                                fromPerson
+                            />
+                        </div>
                     )}
                     <AnsweredFiles attachments={question.note.attachments ?? []} />
                 </div>

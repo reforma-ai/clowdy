@@ -744,6 +744,24 @@ export const SQLITE_SCHEMA = [
         tbl_name: 'users',
         sql: 'CREATE TRIGGER workspace_user_disabled AFTER UPDATE OF disabledAt ON users\n    WHEN OLD.disabledAt IS NULL AND NEW.disabledAt IS NOT NULL BEGIN\n        INSERT INTO workspace_user_epochs VALUES (NEW.id, 1)\n        ON CONFLICT(userId) DO UPDATE SET epoch=epoch+1;\n    END',
     },
+    {
+        type: 'table',
+        name: 'push_deliveries',
+        tbl_name: 'push_deliveries',
+        sql: 'CREATE TABLE push_deliveries (\n        credentialId TEXT NOT NULL REFERENCES push_registrations(credentialId) ON DELETE CASCADE,\n        machineId TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,\n        chatId TEXT NOT NULL,\n        revision INTEGER NOT NULL,\n        active INTEGER NOT NULL CHECK(active IN (0,1)),\n        updatedAt INTEGER NOT NULL,\n        PRIMARY KEY(credentialId,machineId,chatId)\n    )',
+    },
+    {
+        type: 'index',
+        name: 'push_deliveries_machine',
+        tbl_name: 'push_deliveries',
+        sql: 'CREATE INDEX push_deliveries_machine ON push_deliveries(machineId)',
+    },
+    {
+        type: 'table',
+        name: 'push_sync_state',
+        tbl_name: 'push_sync_state',
+        sql: 'CREATE TABLE push_sync_state (\n        machineId TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,\n        revision INTEGER NOT NULL\n    )',
+    },
 ];
 
 export const TABLES: {
@@ -3063,6 +3081,24 @@ export const TABLES: {
             { name: 'attentionSound', type: 'INTEGER', pk: 0 },
             { name: 'updatedAt', type: 'INTEGER', pk: 0 },
             { name: 'drawsStatus', type: 'INTEGER', pk: 0 },
+        ],
+    },
+    {
+        name: 'push_deliveries',
+        columns: [
+            { name: 'credentialId', type: 'TEXT', pk: 1 },
+            { name: 'machineId', type: 'TEXT', pk: 2 },
+            { name: 'chatId', type: 'TEXT', pk: 3 },
+            { name: 'revision', type: 'INTEGER', pk: 0 },
+            { name: 'active', type: 'INTEGER', pk: 0 },
+            { name: 'updatedAt', type: 'INTEGER', pk: 0 },
+        ],
+    },
+    {
+        name: 'push_sync_state',
+        columns: [
+            { name: 'machineId', type: 'TEXT', pk: 1 },
+            { name: 'revision', type: 'INTEGER', pk: 0 },
         ],
     },
 ];

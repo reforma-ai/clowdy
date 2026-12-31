@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 import { executeCommand, executeCommandAsync } from '../src/commands';
 import { startDaemon } from '../src/daemon';
@@ -10,7 +10,14 @@ import { appendItem } from '../src/domain/items';
 import { REMOVED_DIR } from '../src/domain/removedTrees';
 import { Discovery } from '../src/engine/acp/discovery';
 import { AgentRegistry } from '../src/engine/acp/registry';
-import { firstMessage, PULL_REQUEST_ATTRIBUTION_TURN, taskMessage } from '../src/runs/prompts';
+import { standInFile } from '../src/git/commitIdentity';
+import {
+    firstMessage,
+    PROVIDER_ATTRIBUTION_OFF,
+    PROVIDER_ATTRIBUTION_ON,
+    PULL_REQUEST_ATTRIBUTION_TURN,
+    taskMessage,
+} from '../src/runs/prompts';
 import { taskBackend } from './task-backend';
 
 import type { ClowdyEvent, Command, CommandResult, EngineId, Project, Run, Task, TaskStatus } from '@clowdy/protocol';
@@ -32,14 +39,21 @@ const roots: string[] = [];
 const backendCleanups: (() => Promise<void>)[] = [];
 
 const ATTRIBUTION_SUFFIX = `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`;
+const ATTRIBUTION_SUFFIXES = [
+    `\n\n${PROVIDER_ATTRIBUTION_OFF}${ATTRIBUTION_SUFFIX}`,
+    `\n\n${PROVIDER_ATTRIBUTION_ON}${ATTRIBUTION_SUFFIX}`,
+    ATTRIBUTION_SUFFIX,
+];
 
 /** A non-compact turn: the message, then the pull request attribution instruction. Compact turns stay the command alone. */
 export const withAttribution = (prompt: string) =>
     prompt.endsWith(ATTRIBUTION_SUFFIX) ? prompt : `${prompt}${ATTRIBUTION_SUFFIX}`;
 
 /** The message a turn carried, without the attribution instruction appended to every non-compact turn. */
-export const messageOf = (prompt: string) =>
-    prompt.endsWith(ATTRIBUTION_SUFFIX) ? prompt.slice(0, -ATTRIBUTION_SUFFIX.length) : prompt;
+export const messageOf = (prompt: string) => {
+    const suffix = ATTRIBUTION_SUFFIXES.find(item => prompt.endsWith(item));
+    return suffix ? prompt.slice(0, -suffix.length) : prompt;
+};
 
 /** The `spec` of a provider a test makes up: it names an agent and starts nothing. */
 export function testSpec(id: string): Pick<Provider, 'spec'> {
@@ -59,6 +73,8 @@ export async function cleanTempDirs(): Promise<void> {
     const directories = roots.splice(0);
     for (const close of backendCleanups.splice(0)) await close();
     for (const dir of directories) {
+        // Root's daemon keeps this one outside its data folder.
+        rmSync(dirname(standInFile(join(dir, 'data'))), { recursive: true, force: true });
         rmSync(dir, { recursive: true, force: true });
     }
 }

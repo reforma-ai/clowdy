@@ -7,18 +7,21 @@ import * as m from '@clowdy/i18n/messages';
 import { Expand, Play } from '@clowdy/icons/12';
 import { ChevronLeft, ChevronRight } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
-import { isHtmlPreview } from '@clowdy/protocol';
+import { extractHtmlPreview } from '@clowdy/protocol';
 import { PREVIEW_FRAME_SANDBOX } from '@clowdy/protocol/previewFrame';
 import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { getPreviewFramePath } from '../platform/mobileHooks';
 import { Markdown } from './Markdown';
+import { WidgetStreamingContext } from './markdown/widgetContext';
 import styles from './OptionPreviews.module.css';
 import {
     asciiPreview,
     DIALOG_KEYS,
     hasClasses,
+    hasWidgetPreview,
     htmlPreviewPage,
+    isInteractiveWidget,
     PREVIEW_COLORS,
     THUMBNAIL_VIEWPORT,
 } from './optionPreview';
@@ -30,6 +33,8 @@ export type PreviewedOption = NormalizedOption & { preview: string };
 
 /** The width an HTML preview is laid out at before it is made smaller to fit its card; `ask_user` names it for the agent. */
 const HTML_WIDTH = 480;
+/** Width for `clowdy-ui` (OpenDIL) thumbnails: above OpenDIL's 520px breakpoint so multi-column grids stay intact. */
+const WIDGET_WIDTH = 560;
 /** Hard upper bounds for thumbnail frames so viewport-relative elements cannot grow without limit. */
 const MAX_THUMBNAIL_HEIGHT = 1200;
 const MAX_THUMBNAIL_WIDTH = 1200;
@@ -41,6 +46,9 @@ const LARGE_SHARE = 0.7;
 /** The picture of an option in its card: the whole preview made smaller, cut at the bottom when it is long. A press on it is the card's own. */
 export function OptionPreview({ option, onOpen }: { option: PreviewedOption; onOpen: () => void }) {
     const { label, preview } = option;
+    const html = extractHtmlPreview(preview);
+    const isWidget = html === undefined && hasWidgetPreview(preview);
+    const showRun = html !== undefined || (isWidget && isInteractiveWidget(preview));
     const view = useRef<HTMLDivElement>(null);
     const stage = useRef<HTMLDivElement>(null);
     const metrics = useRef<{ width?: number; height?: number }>({});
@@ -60,21 +68,23 @@ export function OptionPreview({ option, onOpen }: { option: PreviewedOption; onO
         fit();
     }, [preview, fit]);
 
-    useFitToWidth(view, fit);
+    useFitToSize(view, stage, fit);
 
     return (
         <div className={styles.plate} data-slot="option-preview">
             <div ref={view} className={styles.view}>
-                <div ref={stage} className={styles.stage} inert>
+                <div ref={stage} className={styles.stage} data-preview-kind={isWidget ? 'widget' : undefined} inert>
                     <PreviewContent
+                        key={preview}
                         label={label}
                         preview={preview}
+                        html={html}
                         viewport={THUMBNAIL_VIEWPORT}
                         onMeasure={onMeasure}
                     />
                 </div>
             </div>
-            {isHtmlPreview(preview) ? (
+            {showRun ? (
                 <Button
                     type="button"
                     size="xs"
@@ -230,13 +240,15 @@ export function OptionPreviewDialog({
 
 function LargePreview({ option, forceHtml = false }: { option: PreviewedOption; forceHtml?: boolean }) {
     const [viewport] = useState(() => Math.round(window.innerHeight * LARGE_SHARE));
+    const html = forceHtml ? option.preview : extractHtmlPreview(option.preview);
 
-    if (forceHtml || isHtmlPreview(option.preview))
-        return <LiveMockup label={option.label} preview={option.preview} viewport={viewport} dialogKeys />;
+    if (html !== undefined) return <LiveMockup label={option.label} preview={html} viewport={viewport} dialogKeys />;
 
     return (
         <div className={styles.large} style={{ maxHeight: viewport }}>
-            <TextPreview preview={option.preview} />
+            <WidgetStreamingContext value={false}>
+                <TextPreview preview={option.preview} />
+            </WidgetStreamingContext>
         </div>
     );
 }
@@ -314,17 +326,23 @@ export function LiveMockup({
 interface ContentProps {
     label: string;
     preview: string;
+    /** Extracted HTML fragment when the preview is raw HTML or a standalone `clowdy-preview` fence. */
+    html?: string;
     /** What `100vh` means in an HTML preview. */
     viewport: number;
     /** An HTML preview reported its rendered size so the thumbnail can scale to fit. */
     onMeasure: (size: { width: number; height: number }) => void;
 }
 
-function PreviewContent({ label, preview, viewport, onMeasure }: ContentProps) {
-    if (isHtmlPreview(preview))
-        return <HtmlPicture label={label} preview={preview} viewport={viewport} onMeasure={onMeasure} />;
+function PreviewContent({ label, preview, html, viewport, onMeasure }: ContentProps) {
+    if (html !== undefined)
+        return <HtmlPicture label={label} preview={html} viewport={viewport} onMeasure={onMeasure} />;
 
-    return <TextPreview preview={preview} />;
+    return (
+        <WidgetStreamingContext value={false}>
+            <TextPreview preview={preview} />
+        </WidgetStreamingContext>
+    );
 }
 
 function TextPreview({ preview }: { preview: string }) {
@@ -379,6 +397,7 @@ function HtmlPicture({ label, preview, viewport, onMeasure }: ContentProps) {
             key={page}
             ref={frame}
             className={styles.frame}
+            data-html-preview=""
             data-ready={ready || undefined}
             title={m.desktop_conversation_option_preview({ label })}
             sandbox={PREVIEW_FRAME_SANDBOX}
@@ -427,37 +446,46 @@ function usePreviewCss(html: string): string | undefined {
     return styled ? css : '';
 }
 
-/** Runs `fit` when the element gets its width and each time that changes; a height is the result of a fit, so it starts none. */
-function useFitToWidth(view: RefObject<HTMLElement | null>, fit: () => void) {
+/** Runs `fit` when the card width or the stage's async content height changes (e.g. lazy OpenDIL widgets or Mermaid diagrams). */
+function useFitToSize(view: RefObject<HTMLElement | null>, stage: RefObject<HTMLElement | null>, fit: () => void) {
     useEffect(() => {
-        const element = view.current;
-        if (!element) return;
+        const viewEl = view.current;
+        const stageEl = stage.current;
+        if (!viewEl || !stageEl) return;
         let pending = 0;
-        let fitted = 0;
+        let fittedWidth = 0;
+        let fittedHeight = 0;
         const observer = new ResizeObserver(() => {
-            const { clientWidth } = element;
-            if (clientWidth === fitted) return;
-            fitted = clientWidth;
+            const { clientWidth } = viewEl;
+            const { offsetHeight } = stageEl;
+            if (clientWidth === fittedWidth && offsetHeight === fittedHeight) return;
+            fittedWidth = clientWidth;
+            fittedHeight = offsetHeight;
             cancelAnimationFrame(pending);
             pending = requestAnimationFrame(fit);
         });
 
-        observer.observe(element);
+        observer.observe(viewEl);
+        observer.observe(stageEl);
         return () => {
             cancelAnimationFrame(pending);
             observer.disconnect();
         };
-    }, [view, fit]);
+    }, [view, stage, fit]);
 }
 
 /** Lays the preview out at its own width, wider when it needs more, and makes it as small as the card is. */
 function fitThumbnail(view: HTMLElement, stage: HTMLElement, measured?: { width?: number; height?: number }) {
     const room = view.clientWidth;
-    const frame = stage.querySelector('iframe');
+    const frame = stage.querySelector<HTMLIFrameElement>('iframe[data-html-preview]');
     if (room === 0) return;
 
+    const widget = stage.dataset.previewKind === 'widget';
     const drawing = stage.firstElementChild?.tagName === 'PRE';
-    let width = Math.max(room, frame ? Math.max(HTML_WIDTH, measured?.width ?? 0) : drawing ? 0 : TEXT_WIDTH);
+    let width = Math.max(
+        room,
+        frame ? Math.max(HTML_WIDTH, measured?.width ?? 0) : widget ? WIDGET_WIDTH : drawing ? 0 : TEXT_WIDTH
+    );
     stage.style.width = `${width}px`;
     if (frame) {
         const frameHeight = measured?.height ?? THUMBNAIL_VIEWPORT;
@@ -469,8 +497,10 @@ function fitThumbnail(view: HTMLElement, stage: HTMLElement, measured?: { width?
 
     const scale = room / width;
     const contentHeight = frame ? (measured?.height ?? THUMBNAIL_VIEWPORT) : stage.offsetHeight;
-    const height = Math.ceil(contentHeight * scale);
     stage.style.transform = `scale(${scale})`;
+    // Keep the card's default min-height while an async widget or diagram has not measured yet.
+    if (!frame && contentHeight === 0) return;
+    const height = Math.ceil(contentHeight * scale);
     view.style.setProperty('--preview-height', `${height}px`);
     view.toggleAttribute('data-cut', height > view.clientHeight);
 }

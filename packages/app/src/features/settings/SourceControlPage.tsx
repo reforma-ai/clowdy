@@ -23,6 +23,7 @@ import {
     savePullRequestAttribution,
     sourceControlPreferences,
 } from '../changes/sourceControlPreferences';
+import { CommitAuthorRow } from './commitAuthor/CommitAuthorRow';
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
 import { isUsableProvider } from './providers/providerView';
@@ -75,11 +76,11 @@ const AUTO_UPDATE_INTERVAL_OPTIONS: ReadonlyArray<{ id: GitAutoUpdateInterval; l
 ];
 
 /** The worktree choices a daemon acts on. With an account they are the same on every device, and belong with the preferences of the person. */
-const DeviceWorktreesCard = () => (
-    <SettingsLayout.Card>
+const DeviceWorktreeRows = () => (
+    <>
         <WorktreeStartRow />
         <WorktreeCleanupRow />
-    </SettingsLayout.Card>
+    </>
 );
 
 /** What the daemon of the chosen device keeps: its sign-ins, how it writes commits, and where it starts worktrees. */
@@ -218,6 +219,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                 title={m.desktop_settings_extra_commit_messages_and_pull_requests()}
             >
                 <SettingsLayout.Card>
+                    <CommitAuthorRow />
                     <SettingsLayout.Row
                         searchId="source-control.git-text-provider"
                         title={m.desktop_settings_extra_git_text_provider()}
@@ -361,7 +363,9 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
             </SettingsLayout.Section>
             {!devicePreferences.isShared && (
                 <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
-                    <DeviceWorktreesCard />
+                    <SettingsLayout.Card>
+                        <DeviceWorktreeRows />
+                    </SettingsLayout.Card>
                 </SettingsLayout.Section>
             )}
         </>
@@ -384,12 +388,13 @@ export const SourceControlPage = observer(function SourceControlPage() {
                 title={m.desktop_settings_window_section()}
                 description={m.desktop_settings_window_section_description()}
             >
-                <WorktreeDefaultsCard />
-                {devicePreferences.isShared && isDeviceReady && (
-                    <SettingsDaemonScope isPart>
-                        <DeviceWorktreesCard />
-                    </SettingsDaemonScope>
-                )}
+                <WorktreeDefaultsCard>
+                    {devicePreferences.isShared && isDeviceReady && (
+                        <SettingsDaemonScope isPart>
+                            <DeviceWorktreeRows />
+                        </SettingsDaemonScope>
+                    )}
+                </WorktreeDefaultsCard>
             </SettingsLayout.Section>
             <SettingsLayout.Section title={m.desktop_settings_extra_diffs()} searchId="source-control.diffs">
                 <SettingsLayout.Card>

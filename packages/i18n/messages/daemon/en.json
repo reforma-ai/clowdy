@@ -151,6 +151,9 @@
     "daemon_claude_memory_desc": "Let Claude Code read and write its own auto-memory in your runs",
     "daemon_claude_connectors": "claude.ai connectors",
     "daemon_claude_connectors_desc": "Load the connectors set up on claude.ai (Drive, Docs and the like) into every run",
+    "daemon_provider_git_attribution": "Provider attribution",
+    "daemon_provider_git_attribution_desc": "Allow this provider to add its signature to commits and pull requests",
+    "daemon_claude_git_attribution_desc": "Allow Claude Code to add its signature to commits and pull requests. Claude Code picks up this setting when a session starts.",
     "daemon_claude_chrome": "Claude Code Chrome integration",
     "daemon_claude_chrome_desc": "Allow Claude Code to use its Chrome integration when enabled in Claude Code. Changes apply when a new session starts.",
     "daemon_claude_native_workflows": "Native workflows",
@@ -188,5 +191,14 @@
     "daemon_text_storage_full": "This organization has no space left for tasks and comments. Delete old ones to add more.",
     "daemon_too_many_requests": "Too many requests. Try again in a minute.",
     "daemon_device_limit": "This account has reached its limit of {limit} devices. Remove one you no longer use to add another.",
-    "daemon_git_others_checkout": "{branch} is checked out in a worktree you can't use"
+    "daemon_git_author_email_invalid": "Enter a valid email address",
+    "daemon_git_author_name_invalid": "Enter a name Git can use",
+    "daemon_git_no_commit_author": "Git has no name and email for your commits. Add them in Settings > Source control.",
+    "daemon_git_no_commit_author_member": "Git on this device has no name and email for commits. Ask the owner of the device to add them.",
+    "daemon_git_others_checkout": "{branch} is checked out in a worktree you can't use",
+    "daemon_tool_docker_desktop": "Docker Desktop has its own license terms and may require administrator rights",
+    "daemon_tool_admin": "Requires administrator rights",
+    "daemon_tool_admin_may": "May require administrator rights",
+    "daemon_tool_managed_by": "{name} is managed by {manager} ({path}). Install or select a version there instead.",
+    "daemon_tool_incomplete": "{name} is already installed at {path}, but {program} is missing"
 }

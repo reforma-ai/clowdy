@@ -6,6 +6,7 @@ import { RootStore, RootStoreProvider } from '../stores';
 import { AssistantMessage } from './AssistantMessage';
 import { Markdown } from './Markdown';
 import { AttachmentReferences } from './markdown/AttachmentReferences';
+import { WidgetStreamingContext } from './markdown/widgetContext';
 import { personMarkdown } from './personMarkdown';
 import { type StreamLinks, StreamLinksContext } from './StreamLinks';
 
@@ -62,11 +63,23 @@ describe('Markdown', () => {
             expect(out).not.toContain('data-streamdown="widget"');
         });
 
-        it('keeps widget fences in user messages as source', () => {
+        it('keeps widget fences in user messages as source even inside a widget-enabled parent', () => {
             const out = html(`\`\`\`clowdy-ui\n${widget}\n\`\`\``, {}, { fromPerson: true });
 
             expect(out).toContain('data-streamdown="code-block"');
             expect(out).not.toContain('data-streamdown="widget"');
+
+            const nested = renderToStaticMarkup(
+                <RootStoreProvider value={store}>
+                    <StreamLinksContext value={{}}>
+                        <WidgetStreamingContext value={false}>
+                            <Markdown text={`\`\`\`clowdy-ui\n${widget}\n\`\`\``} fromPerson />
+                        </WidgetStreamingContext>
+                    </StreamLinksContext>
+                </RootStoreProvider>
+            );
+            expect(nested).toContain('data-streamdown="code-block"');
+            expect(nested).not.toContain('data-streamdown="widget"');
         });
 
         it('opens a live HTML preview in a clowdy-preview fence for assistant answers only', () => {

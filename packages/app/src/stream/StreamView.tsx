@@ -47,6 +47,7 @@ import { scrollStreamToTurn, turnMarks } from './turnMarks';
 import { forkPointId, hasMessageActions, type StreamBlock, streamBlocks } from './turns';
 import { ViewedImages } from './ViewedImages';
 import { WorkingLine } from './WorkingLine';
+import { isWorkspaceSetup } from './workspaceSetup';
 
 import type { ApprovalDecision, StreamItem } from '@clowdy/protocol';
 import type { CSSProperties, ReactNode, Ref, UIEvent } from 'react';
@@ -149,6 +150,8 @@ export interface StreamViewProps {
     links?: StreamLinks;
     /** A button at the end of an error, for what fixes it: a chat whose context overflowed offers Compact on its failure. */
     errorAction?: (item: StreamItem) => ReactNode;
+    /** The buttons of a worktree setup that failed, in its card. */
+    setupActions?: (item: StreamItem) => ReactNode;
     /**
      * Draws a row of actions and the time under the person's own messages and under the answer of each turn that is over, shown on the pointer
      * or the focus and always under the last one. Off for a page that only reads a run. Copy comes with the row; the other actions are drawn
@@ -212,6 +215,7 @@ export const StreamView = observer(function StreamView({
     emptyState,
     links = NO_LINKS,
     errorAction,
+    setupActions,
     afterBlocks,
     messageActions,
     editing,
@@ -596,6 +600,8 @@ export const StreamView = observer(function StreamView({
     // A message with text or a thought that is still arriving carries its own marker, and so does a compaction that runs (Reforma hides its pending line the same way).
     const live =
         compacting ||
+        // The setup card has its own.
+        (last !== undefined && isWorkspaceSetup(last) && last.state === 'running') ||
         (last?.kind === 'reasoning' && !last.done) ||
         (last?.kind === 'assistant' && !last.done && last.text.trim() !== '');
     const showWorking = !liveToolGroup && (Boolean(command) || (showWorkingPlaceholder && Boolean(working) && !live));
@@ -630,10 +636,11 @@ export const StreamView = observer(function StreamView({
             onAnswerQuestions,
             onDecide,
             errorAction,
+            setupActions,
             active,
             childCalls,
         }),
-        [messageActions, editing, onAnswer, onAnswerQuestions, onDecide, errorAction, active, childCalls]
+        [messageActions, editing, onAnswer, onAnswerQuestions, onDecide, errorAction, setupActions, active, childCalls]
     );
 
     const divider = forkedFrom && <ForkDivider title={forkedFrom.title} onOpen={forkedFrom.onOpen} />;

@@ -14,6 +14,8 @@ import type {
     BackendMachineOp,
     BackendMachinePlatform,
     BackendPushEvent,
+    BackendPushRemoval,
+    BackendPushSync,
     BackendRequestEnvelope,
     BackendServerMessage,
     BackendWorkerMessage,
@@ -205,8 +207,18 @@ class BackendConnection {
         if (this.connected && this.pushActive) this.send({ type: 'push', id, event });
     }
 
+    sendPushRemoval(event: BackendPushRemoval): void {
+        if (this.connected && this.pushActive)
+            this.send({ type: 'push-remove', id: `rm_${crypto.randomUUID()}`, event });
+    }
+
+    sendPushSync(event: BackendPushSync): void {
+        if (this.connected && this.pushActive)
+            this.send({ type: 'push-sync', id: `syn_${crypto.randomUUID()}`, event });
+    }
+
     private setPushActive(active: boolean): void {
-        if (this.pushActive === active) return;
+        if (!active && !this.pushActive) return;
         this.pushActive = active;
         this.worker.pushStateChanged();
     }
@@ -412,9 +424,17 @@ export class BackendWorker {
         for (const connection of this.connections.values()) connection.sendPush(`psh_${crypto.randomUUID()}`, event);
     }
 
+    removePush(event: BackendPushRemoval): void {
+        for (const connection of this.connections.values()) connection.sendPushRemoval(event);
+    }
+
+    syncPush(event: BackendPushSync): void {
+        for (const connection of this.connections.values()) connection.sendPushSync(event);
+    }
+
     pushStateChanged(): void {
         const active = [...this.connections.values()].some(connection => connection.pushActive);
-        if (this.pushActive === active) return;
+        if (!active && !this.pushActive) return;
         this.pushActive = active;
         this.onPushState?.(active);
     }

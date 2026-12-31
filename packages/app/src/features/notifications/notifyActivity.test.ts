@@ -36,6 +36,7 @@ function root(thread = false): RootStore {
         activePlaceBinding: () => undefined,
         projectBindings: () => [],
         activity: {
+            readStateForDaemon: () => undefined,
             chatCompletions: true,
             chatCompletionsForDaemon() {
                 return this.chatCompletions;
@@ -516,6 +517,182 @@ describe('chat notifications', () => {
 });
 
 describe('notifications of a mobile shell', () => {
+    it('removes a completion newly covered by an increased read baseline', () => {
+        const state = root();
+        state.activity.chats.set('c1', { ...chat, completion: { id: 'current', at: 150, runId: 'r1' } });
+        Object.assign(state.activity, { readStateForDaemon: () => ({ since: 100, seen: {} }) });
+        const remove = vi.fn(async () => undefined);
+        const unregister = registerMobilePlatformHooks({
+            notifications: {
+                getPermission: async () => 'granted',
+                requestPermission: async () => 'granted',
+                show: async () => undefined,
+                remove,
+            },
+        });
+        try {
+            notifyActivity(event({ type: 'chatRead.upserted', readState: { since: 200, seen: {} } }), state);
+            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device' });
+        } finally {
+            unregister();
+        }
+    });
+    it('removes only newly read generations from a full historical read document', () => {
+        const state = root();
+        state.activity.chats.set('c1', { ...chat, completion: { id: 'current', at: 50, runId: 'r1' } });
+        Object.assign(state.activity, { readStateForDaemon: () => ({ seen: { c1: 'current' } }) });
+        const remove = vi.fn(async () => undefined);
+        const unregister = registerMobilePlatformHooks({
+            notifications: {
+                getPermission: async () => 'granted',
+                requestPermission: async () => 'granted',
+                show: async () => undefined,
+                remove,
+            },
+        });
+        try {
+            notifyActivity(
+                event({ type: 'chatRead.upserted', readState: { seen: { c1: 'current', unrelated: 'new' } } }),
+                state
+            );
+            expect(remove).not.toHaveBeenCalled();
+        } finally {
+            unregister();
+        }
+    });
+    it('skips a seen question replay and preserves attention transition behavior', () => {
+        Object.defineProperty(window, 'desktop', { value: undefined, configurable: true });
+        notificationPreferences.setScope('chats');
+        const state = root();
+        Object.assign(state, {
+            projectUi: () => ({ hasSeenSystemNotification: (_key: string, id: string) => id === 'r1:18' }),
+        });
+        const show = vi.fn(async () => undefined);
+        const unregister = registerMobilePlatformHooks({
+            notifications: { getPermission: async () => 'granted', requestPermission: async () => 'granted', show },
+        });
+        try {
+            notifyActivity(
+                event({ type: 'run.upserted', run: { ...oldRun, status: 'waiting_user', attentionSeq: 18 } }),
+                state
+            );
+            expect(show).not.toHaveBeenCalled();
+            state.activity.runs.set('r1', { ...oldRun, status: 'waiting_user', attentionSeq: 18 });
+            notifyActivity(
+                event({ type: 'run.upserted', run: { ...oldRun, status: 'waiting_user', attentionSeq: 19 } }),
+                state
+            );
+            expect(show).not.toHaveBeenCalled();
+            state.activity.runs.set('r1', oldRun);
+            notifyActivity(
+                event({ type: 'run.upserted', run: { ...oldRun, status: 'waiting_user', attentionSeq: 19 } }),
+                state
+            );
+            expect(show).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ chatId: 'c1', status: 'attention' }),
+                expect.any(Boolean)
+            );
+        } finally {
+            unregister();
+        }
+    });
+
+    it('clears a seen question while keeping a later question in the same run', () => {
+        const state = root();
+        state.activity.chats.set('c1', { ...chat, orchestratorRunId: 'r1' });
+        state.activity.runs.set('r1', { ...oldRun, status: 'waiting_user', attentionSeq: 18 });
+        const remove = vi.fn(async () => undefined);
+        const unregister = registerMobilePlatformHooks({
+            notifications: {
+                getPermission: async () => 'granted',
+                requestPermission: async () => 'granted',
+                show: async () => undefined,
+                remove,
+            },
+        });
+        try {
+            notifyActivity(
+                event({ type: 'chatRead.upserted', readState: { seen: { 'question:c1': 'r1:17' } } }),
+                state
+            );
+            expect(remove).not.toHaveBeenCalled();
+            notifyActivity(
+                event({ type: 'chatRead.upserted', readState: { seen: { 'question:c1': 'r1:18' } } }),
+                state
+            );
+            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device' });
+        } finally {
+            unregister();
+        }
+    });
+
+    it('removes only the completion generation that was read on another device', async () => {
+        const state = root();
+        state.activity.chats.set('c1', { ...chat, completion: { id: 'current', at: 50, runId: 'r1' } });
+        const remove = vi.fn(async () => undefined);
+        const unregister = registerMobilePlatformHooks({
+            notifications: {
+                getPermission: async () => 'granted',
+                requestPermission: async () => 'granted',
+                show: async () => undefined,
+                remove,
+            },
+        });
+        try {
+            notifyActivity(event({ type: 'chatRead.upserted', readState: { seen: { c1: 'previous' } } }), state);
+            expect(remove).not.toHaveBeenCalled();
+            notifyActivity(event({ type: 'chatRead.upserted', readState: { seen: { c1: 'current' } } }), state);
+            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device' });
+        } finally {
+            unregister();
+        }
+    });
+
+    it('keeps a current question when an earlier answer was read', () => {
+        const state = root();
+        state.activity.chats.set('c1', {
+            ...chat,
+            orchestratorRunId: 'r1',
+            completion: { id: 'answer', at: 50, runId: 'r1' },
+        });
+        state.activity.runs.set('r1', { ...oldRun, status: 'waiting_user' });
+        const remove = vi.fn(async () => undefined);
+        const unregister = registerMobilePlatformHooks({
+            notifications: {
+                getPermission: async () => 'granted',
+                requestPermission: async () => 'granted',
+                show: async () => undefined,
+                remove,
+            },
+        });
+        try {
+            notifyActivity(event({ type: 'chatRead.upserted', readState: { seen: { c1: 'answer' } } }), state);
+            expect(remove).not.toHaveBeenCalled();
+        } finally {
+            unregister();
+        }
+    });
+
+    it('removes a local question once its run works again', () => {
+        const state = root();
+        state.activity.runs.set('r1', { ...oldRun, status: 'waiting_user' });
+        const remove = vi.fn(async () => undefined);
+        const unregister = registerMobilePlatformHooks({
+            notifications: {
+                getPermission: async () => 'granted',
+                requestPermission: async () => 'granted',
+                show: async () => undefined,
+                remove,
+            },
+        });
+        try {
+            notifyActivity(event({ type: 'run.upserted', run: { ...oldRun, status: 'running' } }), state);
+            expect(remove).toHaveBeenCalledExactlyOnceWith({ chatId: 'c1', daemonId: 'test-device' });
+        } finally {
+            unregister();
+        }
+    });
+
     it.each([
         ['shown', async (): Promise<void> => undefined, 'notification-3', true],
         ['silent', async (): Promise<void> => undefined, 'none', false],

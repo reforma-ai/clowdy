@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { type ActorContext, getChatOwner, getRunOwner, LOCAL_OWNER_ACTOR, memberActor } from '../src/actor';
 import { executeCommand, executeCommandAsync } from '../src/commands';
 import { openDatabase } from '../src/db/connection';
+import { listItems } from '../src/db/items';
 import { MIGRATIONS } from '../src/db/migrations';
 import { createChat, deleteChat } from '../src/domain/chats';
 import { projectsInfo } from '../src/domain/projects';
@@ -25,6 +26,7 @@ import {
     cleanTempDirs,
     command,
     git,
+    latch,
     makeRepo,
     ScriptEngine,
     scriptEngines,
@@ -987,5 +989,86 @@ describe('daemon actor isolation (Stage B1)', () => {
             notes: Array<{ text: string }>;
         };
         expect(aliceBoardAfter.notes.some(n => n.text === 'Alice private note')).toBe(true);
+    });
+
+    test('isolates worktree broadcasts across actors with live steerable peers', async () => {
+        const hold = latch();
+        const engine = new ScriptEngine(async function* ({ options, number }) {
+            yield { type: 'session', sessionId: `s-${number}` };
+            await hold.wait(options.signal);
+            yield { type: 'done', result: 'ok' };
+        });
+        engine.steerAnswer = () => true;
+        const h = await startHarness({}, { engines: scriptEngines(engine) });
+        cleanup.push(() => {
+            hold.release();
+            return h.stop();
+        });
+
+        const repo = makeRepo(tempDir('iso-broadcast'), 'iso-broadcast-repo');
+        const { project } = h.ok('project.add', { name: 'Broadcast Space', folders: [repo] });
+        const bob = memberActor('bnd_1', 'usr_bob', new Set([project.id]));
+
+        // Alice has two live steerable chats in `repo`: sender and peer.
+        const aliceSender = executeCommand(
+            h.daemon.services,
+            command('chat.create', { projectId: project.id, title: 'Alice Sender' }),
+            LOCAL_OWNER_ACTOR
+        ) as { ok: true; data: { chat: { id: string } } };
+        const alicePeer = executeCommand(
+            h.daemon.services,
+            command('chat.create', { projectId: project.id, title: 'Alice Peer' }),
+            LOCAL_OWNER_ACTOR
+        ) as { ok: true; data: { chat: { id: string } } };
+        const bobPeer = executeCommand(
+            h.daemon.services,
+            command('chat.create', { projectId: project.id, title: 'Bob Live Peer' }),
+            bob
+        ) as { ok: true; data: { chat: { id: string } } };
+
+        const aliceSenderSent = executeCommand(
+            h.daemon.services,
+            command('chat.send', { chatId: aliceSender.data.chat.id, text: 'Alice sender work' }),
+            LOCAL_OWNER_ACTOR
+        ) as { ok: true; data: { runId: string } };
+        const alicePeerSent = executeCommand(
+            h.daemon.services,
+            command('chat.send', { chatId: alicePeer.data.chat.id, text: 'Alice peer work' }),
+            LOCAL_OWNER_ACTOR
+        ) as { ok: true; data: { runId: string } };
+        const bobPeerSent = executeCommand(
+            h.daemon.services,
+            command('chat.send', { chatId: bobPeer.data.chat.id, text: 'Bob peer work' }),
+            bob
+        ) as { ok: true; data: { runId: string } };
+
+        await waitFor(
+            () =>
+                h.daemon.services.runs.require(aliceSenderSent.data.runId).status === 'running' &&
+                h.daemon.services.runs.require(alicePeerSent.data.runId).status === 'running' &&
+                h.daemon.services.runs.require(bobPeerSent.data.runId).status === 'running',
+            'all three chats running'
+        );
+
+        const aliceTools = coordinationTools(
+            h.store,
+            h.daemon.services.runs.require(aliceSenderSent.data.runId),
+            h.daemon.services.threads
+        );
+        const result = (await aliceTools
+            .find(t => t.name === 'board_post')!
+            .execute(
+                { text: 'Alice-only schema change', cwd: repo, broadcast: true },
+                new AbortController().signal
+            )) as {
+            broadcast: { delivered: Array<{ chatId: string; title: string; delivery: string }> };
+        };
+
+        // Delivered only to Alice's live peer, never to Bob's live peer in the same worktree.
+        expect(result.broadcast.delivered).toEqual([
+            { chatId: alicePeer.data.chat.id, title: 'Alice Peer', delivery: 'steered' },
+        ]);
+        expect(engine.steered).toHaveLength(1);
+        expect(listItems(h.store.db, bobPeerSent.data.runId, 0)).toHaveLength(1);
     });
 });

@@ -57,6 +57,7 @@
 
     .tab:hover,
     .tab:has(.name:focus-visible),
+    .tab[data-menu-open],
     .tab[data-active] {
         color: var(--color-text);
         background-color: var(--color-secondary-muted-light);

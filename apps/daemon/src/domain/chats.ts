@@ -109,7 +109,7 @@ export function requireChat(store: Store, chatId: string, actor?: ActorContext):
  * Writes the chat and publishes it. A chat that works in a worktree is published with the worktree as it is now: the copy the caller holds may be older than
  * the turn that made the worktree ready. It is published with the latest turn's changes as the daemon holds them (`Chat.lastRun`, which no save writes), for the same reason.
  */
-export function saveChat(store: Store, chat: Chat, owner?: ChatOwner): Chat {
+export function saveChat(store: Store, chat: Chat, owner?: ChatOwner, creationRequestId?: string): Chat {
     const record = chat.workspace && getWorkspace(store.db, chat.workspace.id);
     const { lastRun: _held, ...rest } = chat;
     const lastRun = getChatLastRun(store.db, chat.id);
@@ -120,7 +120,7 @@ export function saveChat(store: Store, chat: Chat, owner?: ChatOwner): Chat {
 
     upsertChat(store.db, saved, owner);
     const current = getChat(store.db, saved.id)!;
-    store.emit(current.projectId, { type: 'chat.upserted', chat: current });
+    store.emit(current.projectId, { type: 'chat.upserted', chat: current, creationRequestId });
 
     return current;
 }
@@ -145,6 +145,8 @@ export function choiceOf(run: Run): ChatChoice {
 /** What a new chat may be given beyond its title, mode and agent. */
 export interface NewChat extends ChatChoice {
     projectId: string;
+    /** Correlates the creation event with the client command before its response arrives. */
+    creationRequestId?: string;
     sideChat?: boolean;
     /** The id the chat is to have, when its caller needs it before the chat exists (a branch named after the chat); made when absent. */
     id?: string;
@@ -292,7 +294,8 @@ export function createChat(store: Store, input: NewChat, workspaces?: Pick<Confi
                 createdAt: now,
                 updatedAt: now,
             },
-            owner
+            owner,
+            input.creationRequestId
         );
     });
 }

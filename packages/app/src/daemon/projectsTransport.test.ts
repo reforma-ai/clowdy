@@ -1879,6 +1879,8 @@ describe('HttpTransport git writes', () => {
         await read.transport.getSshKey('rsa');
         await read.transport.createSshKey();
         await read.transport.createSshKey('rsa');
+        await read.transport.getGitIdentity();
+        await read.transport.saveGitIdentity({ name: 'Dana', email: 'dana@example.com' });
 
         expect(read.sent.map(request => [request.url, request.method ?? 'GET', request.body])).toEqual([
             ['http://127.0.0.1:4310/v1/gitlab', 'GET', undefined],
@@ -1892,6 +1894,8 @@ describe('HttpTransport git writes', () => {
             ['http://127.0.0.1:4310/v1/ssh-key?type=rsa', 'GET', undefined],
             ['http://127.0.0.1:4310/v1/ssh-key', 'POST', {}],
             ['http://127.0.0.1:4310/v1/ssh-key', 'POST', { type: 'rsa' }],
+            ['http://127.0.0.1:4310/v1/git-identity', 'GET', undefined],
+            ['http://127.0.0.1:4310/v1/git-identity', 'POST', { name: 'Dana', email: 'dana@example.com' }],
         ]);
     });
 

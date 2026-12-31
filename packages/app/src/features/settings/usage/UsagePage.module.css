@@ -30,11 +30,12 @@
 
 .tiles {
     display: grid;
-    grid-template-columns: repeat(3, minmax(0, 1fr));
+    grid-template-columns: repeat(12, minmax(0, 1fr));
     gap: var(--spacing-md);
 }
 
 .tile {
+    grid-column: span 3;
     display: flex;
     flex-direction: column;
     gap: var(--spacing-xxs);
@@ -50,6 +51,10 @@
     transition:
         background-color var(--transition-duration-fast),
         border-color var(--transition-duration-fast);
+}
+
+.tile:nth-child(-n + 3) {
+    grid-column: span 4;
 }
 
 .tile[data-hovered] {
@@ -131,6 +136,15 @@
 @media (max-width: 767px) {
     .tiles {
         grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .tile,
+    .tile:nth-child(-n + 3) {
+        grid-column: auto;
+    }
+
+    .tile:first-child {
+        grid-column: 1 / -1;
     }
 
     .ranking {

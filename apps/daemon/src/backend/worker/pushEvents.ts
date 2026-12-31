@@ -2,7 +2,9 @@ import {
     failureReadId,
     isBusyRunStatus,
     isTerminalRunStatus,
+    MAX_PUSH_SYNC_CHUNK_IDS,
     MAX_PUSH_TITLE_LENGTH,
+    questionReadId,
     shownRunStatus,
 } from '@clowdy/protocol';
 
@@ -12,7 +14,16 @@ import { getProjectChatReadState } from '../../db/clientState';
 import { getProject } from '../../db/projects';
 import { getRun } from '../../db/runs';
 
-import type { BackendPushEvent, BackendPushKind, Chat, ClowdyEvent, Run, RunStatus } from '@clowdy/protocol';
+import type {
+    BackendPushEvent,
+    BackendPushKind,
+    BackendPushRemoval,
+    BackendPushSync,
+    Chat,
+    ClowdyEvent,
+    Run,
+    RunStatus,
+} from '@clowdy/protocol';
 import type { Store } from '../../store';
 
 /** How long a chat may stay unread before the phone hears of it. */
@@ -24,20 +35,38 @@ interface SeenChat {
     replyId?: string;
 }
 
+interface SentNotice {
+    projectId: string;
+    kind: BackendPushKind;
+    noticeId?: string;
+}
+
+interface PushCallbacks {
+    remove: (event: BackendPushRemoval) => void;
+    sync: (event: BackendPushSync) => void;
+}
+
 /**
  * Tells the phones of the machine's owner about chats that need them, whether a Space is linked or not. The transitions are the ones the app notifies about
  * (`notifyActivity.ts`). Nothing is watched until a backend says that such a phone exists.
  */
 export class WorkerPushEvents {
     private readonly chats = new Map<string, SeenChat>();
-    private readonly runs = new Map<string, { chatId: string; status: RunStatus }>();
-    private readonly pending = new Map<string, ReturnType<typeof setTimeout>>();
+    private readonly runs = new Map<string, { chatId: string; status: RunStatus; questionId?: string }>();
+    private readonly pending = new Map<
+        string,
+        { timer: ReturnType<typeof setTimeout>; kind: BackendPushKind; noticeId?: string }
+    >();
+    private readonly sent = new Map<string, SentNotice>();
+    private readonly removals = new Set<string>();
+    private removalScheduled = false;
     private unsubscribe: (() => void) | undefined;
 
     constructor(
         private readonly store: Store,
         private readonly send: (event: BackendPushEvent) => void,
-        private readonly delayMs = UNREAD_DELAY_MS
+        private readonly delayMs = UNREAD_DELAY_MS,
+        private readonly callbacks?: PushCallbacks
     ) {}
 
     setActive(active: boolean): void {
@@ -45,11 +74,20 @@ export class WorkerPushEvents {
             this.stop();
             return;
         }
-        if (this.unsubscribe) return;
+        if (this.unsubscribe) {
+            this.sync();
+            return;
+        }
         this.remember();
+        // Before this process restarted, any currently unread status may already have reached a phone.
+        for (const chatId of this.chats.keys()) {
+            const notice = this.currentNotice(chatId);
+            if (notice) this.sent.set(chatId, notice);
+        }
         this.unsubscribe = this.store.subscribe(events => {
             for (const event of events) this.receive(event);
         });
+        this.sync();
     }
 
     stop(): void {
@@ -58,6 +96,8 @@ export class WorkerPushEvents {
         for (const chatId of [...this.pending.keys()]) this.drop(chatId);
         this.chats.clear();
         this.runs.clear();
+        this.sent.clear();
+        this.removals.clear();
     }
 
     /** What is there already is not news. */
@@ -81,14 +121,25 @@ export class WorkerPushEvents {
                     FROM chats c JOIN runs r ON r.id = c.orchestrator_run_id`
             )
             .all() as { id: string; chatId: string; status: RunStatus; awaitingUser: number | null }[];
-        for (const { id, chatId, status, awaitingUser } of runs)
-            this.runs.set(id, { chatId, status: shownRunStatus({ status, awaitingUser: awaitingUser === 1 }) });
+        for (const { id, chatId, status, awaitingUser } of runs) {
+            const shown = shownRunStatus({ status, awaitingUser: awaitingUser === 1 });
+            const run = shown === 'waiting_user' ? getRun(db, id) : undefined;
+            this.runs.set(id, { chatId, status: shown, questionId: run && questionReadId(run) });
+        }
     }
 
     private receive({ data }: ClowdyEvent): void {
-        if (data.type === 'chat.upserted') this.receiveChat(data.chat);
-        else if (data.type === 'run.upserted') this.receiveRun(data.run);
-        else if (data.type === 'chat.deleted') {
+        if (data.type === 'chat.upserted') {
+            this.reconcile(data.chat.id);
+            this.receiveChat(data.chat);
+        } else if (data.type === 'run.upserted') {
+            if (data.run.chatId) this.reconcile(data.run.chatId);
+            this.receiveRun(data.run);
+        } else if (data.type === 'chatRead.upserted') {
+            for (const chatId of this.sent.keys()) this.reconcile(chatId);
+            for (const chatId of this.pending.keys()) this.reconcile(chatId);
+        } else if (data.type === 'chat.deleted') {
+            this.remove(data.chatId);
             this.drop(data.chatId);
             this.chats.delete(data.chatId);
             for (const runId of data.runIds) this.runs.delete(runId);
@@ -114,11 +165,16 @@ export class WorkerPushEvents {
     private receiveRun(run: Run): void {
         const { id, chatId } = run;
         if (!chatId || run.parentRunId) return;
-        const before = this.runs.get(id)?.status;
+        const before = this.runs.get(id);
         const status = shownRunStatus(run);
-        this.runs.set(id, { chatId, status });
-        if (status === before || this.chats.get(chatId)?.isArchived !== false) return;
-        if (status === 'waiting_user') this.schedule(chatId, 'attention');
+        const questionId = questionReadId(run);
+        this.runs.set(id, { chatId, status, questionId });
+        if (
+            (status === before?.status && questionId === before?.questionId) ||
+            this.chats.get(chatId)?.isArchived !== false
+        )
+            return;
+        if (status === 'waiting_user') this.schedule(chatId, 'attention', questionId);
         else if (status === 'failed' && before) this.schedule(chatId, 'failure');
     }
 
@@ -129,18 +185,81 @@ export class WorkerPushEvents {
             this.pending.delete(chatId);
             try {
                 const event = this.stillUnread(chatId, kind, noticeId);
-                if (event) this.send(event);
+                if (event) {
+                    this.sent.set(chatId, { projectId: event.projectId, kind, noticeId });
+                    this.send(event);
+                }
             } catch (error) {
                 console.warn('[clowdy] Could not check a chat for a push:', error);
             }
         }, this.delayMs);
         timer.unref?.();
-        this.pending.set(chatId, timer);
+        this.pending.set(chatId, { timer, kind, noticeId });
     }
 
     private drop(chatId: string): void {
-        clearTimeout(this.pending.get(chatId));
+        clearTimeout(this.pending.get(chatId)?.timer);
         this.pending.delete(chatId);
+    }
+
+    private reconcile(chatId: string): void {
+        const pending = this.pending.get(chatId);
+        if (pending && !this.stillUnread(chatId, pending.kind, pending.noticeId)) this.drop(chatId);
+        const sent = this.sent.get(chatId);
+        if (sent && !this.stillUnread(chatId, sent.kind, sent.noticeId)) this.remove(chatId);
+    }
+
+    private remove(chatId: string): void {
+        if (!this.sent.delete(chatId)) return;
+        this.removals.add(chatId);
+        if (this.removalScheduled) return;
+        this.removalScheduled = true;
+        queueMicrotask(() => {
+            this.removalScheduled = false;
+            if (!this.removals.size) return;
+            const chatIds = [...this.removals];
+            this.removals.clear();
+            for (let offset = 0; offset < chatIds.length; offset += MAX_PUSH_SYNC_CHUNK_IDS)
+                this.callbacks?.remove({ chatIds: chatIds.slice(offset, offset + MAX_PUSH_SYNC_CHUNK_IDS) });
+        });
+    }
+
+    /** A fresh snapshot is also requested after reconnect or Android's delivery-gap registration. */
+    private sync(): void {
+        if (!this.callbacks) return;
+        const keepChatIds = [...this.chats.keys()].filter(chatId => this.currentNotice(chatId));
+        const snapshotId = `snap_${crypto.randomUUID()}`;
+        for (
+            let offset = 0, part = 0;
+            offset < Math.max(keepChatIds.length, 1);
+            offset += MAX_PUSH_SYNC_CHUNK_IDS, part++
+        ) {
+            this.callbacks.sync({
+                snapshotId,
+                part,
+                complete: offset + MAX_PUSH_SYNC_CHUNK_IDS >= keepChatIds.length,
+                keepChatIds: keepChatIds.slice(offset, offset + MAX_PUSH_SYNC_CHUNK_IDS),
+            });
+        }
+    }
+
+    private currentNotice(chatId: string): SentNotice | undefined {
+        const chat = getChat(this.store.db, chatId);
+        if (!chat) return undefined;
+        const run = chat.orchestratorRunId ? getRun(this.store.db, chat.orchestratorRunId) : undefined;
+        if (!run) return undefined;
+        const status = shownRunStatus(run);
+        const notice: { kind: BackendPushKind; noticeId?: string } =
+            status === 'waiting_user'
+                ? { kind: 'attention', noticeId: questionReadId(run) }
+                : status === 'failed'
+                  ? { kind: 'failure' }
+                  : isTerminalRunStatus(run.status)
+                    ? { kind: 'completion', noticeId: chat.completion?.id }
+                    : { kind: 'reply', noticeId: chat.intermediateReply?.id };
+        return this.stillUnread(chatId, notice.kind, notice.noticeId)
+            ? { projectId: chat.projectId, ...notice }
+            : undefined;
     }
 
     /** The event as the chat is now, or nothing when there is no need to tell it any more. */
@@ -151,7 +270,13 @@ export class WorkerPushEvents {
         const run = chat.orchestratorRunId ? getRun(this.store.db, chat.orchestratorRunId) : undefined;
         if (!run) return undefined;
         const status = shownRunStatus(run);
-        if (kind === 'attention' && status !== 'waiting_user') return undefined;
+        if (kind === 'attention') {
+            if (status !== 'waiting_user') return undefined;
+            const questionId = questionReadId(run);
+            if (noticeId !== undefined && noticeId !== questionId) return undefined;
+            const read = getProjectChatReadState(this.store.db, chat.projectId);
+            if (questionId !== undefined && read?.seen[`question:${chat.id}`] === questionId) return undefined;
+        }
         if (kind === 'failure' && !this.isUnreadFailure(chat, run)) return undefined;
         if (kind === 'completion' && (!isTerminalRunStatus(run.status) || !this.isUnread(chat, 'completion', noticeId)))
             return undefined;

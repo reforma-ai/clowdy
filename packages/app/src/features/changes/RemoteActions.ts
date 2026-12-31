@@ -3,6 +3,7 @@ import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { type Transport, TransportError } from '../../daemon/transport';
+import { displayError } from '../../shared/i18nDaemon';
 import { refreshFolderGit } from '../openWith';
 import { type RemoteActionId, remoteNotice, syncBlock } from './changesActions';
 import { forgeWords } from './forgeWords';
@@ -307,7 +308,7 @@ export class RemoteActions {
         } catch (error) {
             const failure: RemoteFailure = {
                 action: id,
-                message: errorMessage(error),
+                message: error instanceof TransportError ? displayError(error) : errorMessage(error),
                 details: error instanceof TransportError ? error.details : undefined,
                 ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
             };

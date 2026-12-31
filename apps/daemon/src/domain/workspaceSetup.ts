@@ -7,14 +7,20 @@ import { DEFAULT_TIMINGS } from '../config';
 import { CommandError, errorMessage } from '../errors';
 import { isBelow, isGitName, locate } from '../fs/paths';
 import { inheritedEnv } from '../process/env';
+import { withToolPaths } from '../tools/paths';
 import { setupFileProblem } from './folderSettings';
 import { runLines } from './lines';
 
 import type { WorkspaceSetup } from '@clowdy/protocol';
+import type { SetupProgress } from './setupProgress';
 
 /** A refusal or a failure of the setup, in words the person reads; `prepareWorkspace` turns it into the reason the turn fails with. */
 export class SetupError extends Error {
-    constructor(message: string) {
+    constructor(
+        message: string,
+        /** The program the shell did not find, as typed. */
+        readonly missingProgram?: string
+    ) {
         super(message);
         this.name = 'SetupError';
     }
@@ -35,6 +41,8 @@ export interface SetupRun {
     signal?: AbortSignal;
     /** How long the command may run: a `bun install` of a large repository takes minutes, and this only ends one that has hung; `DEFAULT_TIMINGS.setupMs` when absent. */
     timeoutMs?: number;
+    /** Told as each step starts and ends; the one that fails is left running, for the caller to end with the reason. */
+    progress?: SetupProgress;
 }
 
 /* ------------------------------- Copying files ------------------------------- */
@@ -340,7 +348,7 @@ export function setupShell(
  */
 function setupEnvironment(run: Pick<SetupRun, 'root' | 'workspace' | 'branch'>): Record<string, string> {
     return {
-        ...inheritedEnv(),
+        ...withToolPaths(inheritedEnv()),
         CLOWDY_ROOT_PATH: run.root,
         CLOWDY_WORKSPACE_PATH: run.workspace,
         CLOWDY_BRANCH: run.branch ?? '',
@@ -527,12 +535,7 @@ function missingCommand(line: string): string | undefined {
     return match?.[1];
 }
 
-async function runCommand(
-    run: SetupRun,
-    command: string,
-    logHeading = 'Running the setup command',
-    subject = 'setup command'
-): Promise<void> {
+async function runCommand(run: SetupRun, command: string, logHeading: string, subject: string): Promise<void> {
     const shell = setupShell(command);
     const timeoutMs = run.timeoutMs ?? DEFAULT_TIMINGS.setupMs;
 
@@ -576,7 +579,8 @@ async function runCommand(
         throw new SetupError(
             missing.includes('/')
                 ? `The ${subject} failed: ${missing} was not found`
-                : `The ${subject} failed: ${missing} is not installed or not on the PATH`
+                : `The ${subject} failed: ${missing} is not installed or not on the PATH`,
+            missing
         );
     }
 
@@ -585,6 +589,37 @@ async function runCommand(
             result.code === null ? `The ${subject} was killed` : `The ${subject} failed with exit code ${result.code}`
         );
     }
+}
+
+/** A command of the setup, with what the log and a failure call it. */
+interface SetupCommand {
+    id: string;
+    command: string;
+    heading: string;
+    subject: string;
+}
+
+/** What the setup of a worktree does: the folder's own settings first, then `.clowdy/config.json`, the worktree's or, before its checkout, the folder's. */
+export async function readSetupPlan(
+    run: Pick<SetupRun, 'root' | 'workspace' | 'setup'>
+): Promise<{ files: string[]; commands: SetupCommand[] }> {
+    const repoConfig = await readWorktreeConfig(run.root, run.workspace);
+    const command = run.setup?.command?.trim();
+
+    return {
+        files: [...new Set([...(run.setup?.files ?? []), ...(repoConfig?.files ?? [])])],
+        commands: [
+            ...(command
+                ? [{ id: 'setup', command, heading: 'Running the setup command', subject: 'setup command' }]
+                : []),
+            ...(repoConfig?.initCommands ?? []).map((initCommand, index) => ({
+                id: `init-${index}`,
+                command: initCommand,
+                heading: 'Running .clowdy/config.json worktree init',
+                subject: 'worktree init command',
+            })),
+        ],
+    };
 }
 
 /**
@@ -596,29 +631,20 @@ async function runCommand(
  * commands themselves do.
  */
 export async function runSetup(run: SetupRun): Promise<void> {
-    const repoConfig = await readWorktreeConfig(run.root, run.workspace);
-    const files: string[] = [];
+    const { progress } = run;
+    const { files, commands } = await readSetupPlan(run);
 
-    for (const file of [...(run.setup?.files ?? []), ...(repoConfig?.files ?? [])]) {
-        if (!files.includes(file)) files.push(file);
-    }
-
-    const command = run.setup?.command?.trim();
-    const initCommands = repoConfig?.initCommands ?? [];
-
-    if (files.length === 0 && !command && initCommands.length === 0) {
-        return;
-    }
+    progress?.expect({ files, commands });
 
     if (files.length > 0) {
+        progress?.start('files');
         await copySetupFiles({ ...run, files });
+        progress?.done('files');
     }
 
-    if (command) {
-        await runCommand(run, command);
-    }
-
-    for (const initCommand of initCommands) {
-        await runCommand(run, initCommand, 'Running .clowdy/config.json worktree init', 'worktree init command');
+    for (const { id, command, heading, subject } of commands) {
+        progress?.start(id);
+        await runCommand(run, command, heading, subject);
+        progress?.done(id);
     }
 }

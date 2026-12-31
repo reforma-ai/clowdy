@@ -408,6 +408,19 @@ describe('the commit box', () => {
         expect(alert()?.textContent).toContain('pre-commit: 2 problems in src/limits.ts');
     });
 
+    it('offers to add a name and email when Git has none for the commit', async () => {
+        await start();
+        vi.spyOn(transport, 'commitGit').mockRejectedValue(
+            new TransportError('Nobody to commit as', 409, undefined, { reason: 'commit_author_missing' })
+        );
+        await type('feat: add');
+        await press(commitButton()!);
+        await settle();
+
+        expect(alert()?.textContent).toContain('Nobody to commit as');
+        expect(alert()?.textContent).toContain('Add name and email');
+    });
+
     it("commits nothing and writes nothing with no file ticked, and ticks every file again from the box's own tick", async () => {
         await start();
         await type('feat: add');

@@ -84,6 +84,9 @@ export class ProjectState implements TaskHost {
     /** The project's labels in the order they were made, `Blocked` first (`labelById` reads one). They follow `task.label.upserted` and `task.label.deleted`. */
     labels: TaskLabel[] = [];
     chats = new Map<ChatId, Chat>();
+    /** The create event can arrive before the draft receives the newly created chat ID. */
+    chatCreationRequests = new Map<string, ChatId>();
+    readonly #deletedChats = new Set<ChatId>();
     tasks = new Map<TaskId, Task>();
     runs = new Map<RunId, Run>();
     chatTaskLinks = new Map<string, ChatTaskLink>();
@@ -174,7 +177,7 @@ export class ProjectState implements TaskHost {
     constructor(
         readonly transport: Transport,
         project: Project,
-        private readonly onSnapshot?: (snapshot: ProjectSnapshot) => void
+        private readonly onSnapshot?: (snapshot: ProjectSnapshot, requestedAt: number | undefined) => void
     ) {
         this.id = project.id;
         this.project = project;
@@ -214,6 +217,8 @@ export class ProjectState implements TaskHost {
 
         if (this.status !== 'ready') this.status = 'loading';
 
+        const requestedAt = performance.now();
+
         try {
             const snapshot = await this.transport.getProjectSnapshot(this.id, {
                 omitResults: true,
@@ -221,7 +226,7 @@ export class ProjectState implements TaskHost {
             });
 
             // A newer load took over while this one was in flight.
-            if (loadId === this.#loadId) this.applySnapshot(snapshot);
+            if (loadId === this.#loadId) this.applySnapshot(snapshot, requestedAt);
 
             return true;
         } catch (error) {
@@ -256,12 +261,24 @@ export class ProjectState implements TaskHost {
         }
     }
 
-    applySnapshot(snapshot: ProjectSnapshot): void {
+    /** A first-send response can arrive before the chat and run events. */
+    rememberCreatedChat(chat: Chat, runId?: RunId): void {
+        if (chat.projectId !== this.id || this.#deletedChats.has(chat.id)) return;
+        const current = this.chats.get(chat.id);
+        const known = current ?? chat;
+        if (runId && !known.orchestratorRunId) this.chats.set(chat.id, { ...known, orchestratorRunId: runId });
+        else if (!current) this.chats.set(chat.id, chat);
+    }
+
+    applySnapshot(snapshot: ProjectSnapshot, requestedAt?: number): void {
         this.project = keepEqual(this.project, snapshot.project);
         this.chats = keepMap(
             this.chats,
             snapshot.chats.map(chat => [chat.id, chat] as const)
         );
+        for (const [requestId, chatId] of this.chatCreationRequests) {
+            if (!this.chats.has(chatId)) this.chatCreationRequests.delete(requestId);
+        }
 
         // A Space of a backend has its tasks, statuses and labels from the backend's board: the daemon's own are not shown.
         if (!this.source) {
@@ -301,7 +318,7 @@ export class ProjectState implements TaskHost {
         this.commentsReload++;
         this.eventsReload++;
         this.chatExtrasReload++;
-        this.onSnapshot?.(snapshot);
+        this.onSnapshot?.(snapshot, requestedAt);
 
         const queued = this.#queue.splice(0);
 
@@ -357,13 +374,24 @@ export class ProjectState implements TaskHost {
                 // The tasks that carried it came before in their own `task.upserted` events, without it.
                 this.labels = this.labels.filter(label => label.id !== data.labelId);
                 break;
-            case 'chat.upserted':
-                this.chats.set(data.chat.id, data.chat);
+            case 'chat.upserted': {
+                // An earlier create event must not clear a run ID already confirmed by Send.
+                const runId = data.creationRequestId && this.chats.get(data.chat.id)?.orchestratorRunId;
+                this.chats.set(
+                    data.chat.id,
+                    runId && !data.chat.orchestratorRunId ? { ...data.chat, orchestratorRunId: runId } : data.chat
+                );
+                if (data.creationRequestId) this.chatCreationRequests.set(data.creationRequestId, data.chat.id);
                 break;
+            }
             case 'chat.deleted': {
                 const gone = new Set(data.runIds);
 
                 this.chats.delete(data.chatId);
+                this.#deletedChats.add(data.chatId);
+                for (const [requestId, chatId] of this.chatCreationRequests) {
+                    if (chatId === data.chatId) this.chatCreationRequests.delete(requestId);
+                }
                 this.chatPullRequestsRevisions.delete(data.chatId);
                 this.chatOutputsRevisions.delete(data.chatId);
                 this.chatCiRevisions.delete(data.chatId);

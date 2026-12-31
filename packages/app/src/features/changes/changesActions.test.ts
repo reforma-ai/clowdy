@@ -301,15 +301,16 @@ describe('syncButton', () => {
             behind: 2,
             title: '2 commits to pull',
         });
-        expect(sync(status({ base, lastFetchedAt: FETCHED }, { ahead: 1, behind: 2 }))).toMatchObject({
+        const diverged = sync(status({ base, lastFetchedAt: FETCHED }, { ahead: 1, behind: 2 }));
+        expect(diverged).toMatchObject({
             kind: 'sync',
-            label: 'Pull & Push 1 commit',
+            label: 'Pull 2 & Push 1 commit',
             action: 'sync',
-            line: 'Pull 2, push 1',
             ahead: 1,
             behind: 2,
             title: '2 commits to pull and 1 commit to push',
         });
+        expect(diverged?.line).toBeUndefined();
     });
 
     it('offers to publish under the local branch name and only fetches for a foreign upstream', () => {

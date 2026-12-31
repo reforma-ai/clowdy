@@ -1,18 +1,19 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { failureReadId, MAX_PUSH_TITLE_LENGTH } from '@clowdy/protocol';
+import { failureReadId, MAX_PUSH_TITLE_LENGTH, questionReadId } from '@clowdy/protocol';
 
 import { WorkerPushEvents } from '../src/backend/worker/pushEvents';
 import { deleteChatAndRuns, getChat, upsertChat } from '../src/db/chats';
 import { upsertChatReadState } from '../src/db/clientState';
 import { openDatabase } from '../src/db/connection';
+import { insertItem } from '../src/db/items';
 import { upsertProject } from '../src/db/projects';
-import { upsertRun } from '../src/db/runs';
+import { getRun, upsertRun } from '../src/db/runs';
 import { setChatArchived } from '../src/domain/chats';
 import { Store } from '../src/store';
 import { cleanTempDirs, tempDir } from './helpers';
 
-import type { BackendPushEvent, Chat, Project, Run } from '@clowdy/protocol';
+import type { BackendPushEvent, BackendPushRemoval, BackendPushSync, Chat, Project, Run } from '@clowdy/protocol';
 import type { ChatOwner } from '../src/actor';
 
 afterAll(cleanTempDirs);
@@ -23,11 +24,21 @@ const wait = () => Bun.sleep(DELAY * 3);
 let store: Store;
 let events: WorkerPushEvents;
 let sent: BackendPushEvent[];
+let removed: BackendPushRemoval[];
+let snapshots: BackendPushSync[];
+
+const watchPushes = () =>
+    new WorkerPushEvents(store, event => sent.push(event), DELAY, {
+        remove: event => removed.push(event),
+        sync: event => snapshots.push(event),
+    });
 
 beforeEach(() => {
     store = new Store(openDatabase(join(tempDir('push-events'), 'db.sqlite')));
     sent = [];
-    events = new WorkerPushEvents(store, event => sent.push(event), DELAY);
+    removed = [];
+    snapshots = [];
+    events = watchPushes();
     store.tx(() =>
         upsertProject(store.db, {
             id: 'prj_1',
@@ -108,6 +119,19 @@ function finish(chatId: string, id = 'done_1'): void {
     notice(chatId, 'completion', id);
 }
 
+function question(chatId: string, seq: number): void {
+    store.tx(() => {
+        insertItem(store.db, {
+            id: `question_${chatId}_${seq}`,
+            runId: `run_${chatId}`,
+            seq,
+            at: Date.now(),
+            body: { kind: 'question', questionId: `q_${seq}`, title: 'Continue?', options: [] },
+        });
+        run(chatId, { status: 'waiting_user', attentionSeq: seq });
+    });
+}
+
 describe('with a phone', () => {
     beforeEach(() => {
         chat('cht_1');
@@ -147,6 +171,119 @@ describe('with a phone', () => {
             ['cht_2', 'failure', true],
             ['cht_3', 'attention', false],
         ]);
+    });
+
+    test('a read during the delay cancels the timer without sending a pointless removal', async () => {
+        finish('cht_1');
+        upsertChatReadState(store, 'prj_1', { seen: { cht_1: 'done_1' } });
+        await wait();
+        expect({ sent, removed }).toEqual({ sent: [], removed: [] });
+    });
+
+    test('an owner read after delivery removes the push using the same durable clock', async () => {
+        finish('cht_1');
+        await wait();
+        upsertChatReadState(
+            store,
+            'prj_1',
+            { seen: { cht_1: 'done_1' } },
+            {
+                owner: true,
+                backendId: 'backend',
+                userId: 'ada',
+            }
+        );
+        await Promise.resolve();
+        expect(removed).toEqual([{ chatIds: ['cht_1'] }]);
+    });
+
+    test('a question seen before its timer is suppressed without changing its waiting state', async () => {
+        notice('cht_1', 'intermediate_reply', 'older_reply');
+        question('cht_1', 1);
+        const id = questionReadId(getRun(store.db, 'run_cht_1')!)!;
+        upsertChatReadState(store, 'prj_1', { seen: { 'question:cht_1': id } });
+        await wait();
+        expect({ sent, removed, status: getRun(store.db, 'run_cht_1')!.status }).toEqual({
+            sent: [],
+            removed: [],
+            status: 'waiting_user',
+        });
+        events.setActive(true);
+        expect(snapshots.at(-1)).toMatchObject({ complete: true, keepChatIds: [] });
+    });
+
+    test('a delivered question read by the owner is removed and the next question in the same run is new', async () => {
+        question('cht_1', 1);
+        await wait();
+        const first = questionReadId(getRun(store.db, 'run_cht_1')!)!;
+        upsertChatReadState(store, 'prj_1', { seen: { 'question:cht_1': first } });
+        await Promise.resolve();
+        expect(removed).toEqual([{ chatIds: ['cht_1'] }]);
+        question('cht_1', 2);
+        const second = questionReadId(getRun(store.db, 'run_cht_1')!)!;
+        await wait();
+        expect(second).not.toBe(first);
+        expect(sent.map(({ kind }) => kind)).toEqual(['attention', 'attention']);
+        events.stop();
+        events = watchPushes();
+        events.setActive(true);
+        upsertChatReadState(store, 'prj_1', { seen: { 'question:cht_1': second } });
+        await Promise.resolve();
+        expect(removed.at(-1)).toEqual({ chatIds: ['cht_1'] });
+        expect(sent).toHaveLength(2);
+    });
+
+    test('a different member reading their own chat does not remove the owner push', async () => {
+        finish('cht_1');
+        await wait();
+        chat('cht_bob', {}, { backendId: 'backend', userId: 'bob' });
+        finish('cht_bob');
+        upsertChatReadState(
+            store,
+            'prj_1',
+            { seen: { cht_bob: 'done_1' } },
+            {
+                owner: false,
+                backendId: 'backend',
+                userId: 'bob',
+                visibleProjectIds: new Set(['prj_1']),
+            }
+        );
+        await wait();
+        expect(removed).toEqual([]);
+        expect(sent.map(({ chatId }) => chatId)).toEqual(['cht_1']);
+    });
+
+    test('answering a delivered question or starting work again removes the notification', async () => {
+        run('cht_1', { status: 'waiting_user' });
+        await wait();
+        run('cht_1', { status: 'running' });
+        await Promise.resolve();
+        expect(removed).toEqual([{ chatIds: ['cht_1'] }]);
+    });
+
+    test('after restart it reconciles unread state without showing an old question again', async () => {
+        run('cht_1', { status: 'waiting_user' });
+        await wait();
+        events.stop();
+        events = watchPushes();
+        events.setActive(true);
+        await wait();
+        expect(sent).toHaveLength(1);
+        expect(snapshots.at(-1)).toMatchObject({ complete: true, keepChatIds: ['cht_1'] });
+        run('cht_1', { status: 'running' });
+        await Promise.resolve();
+        expect(removed).toEqual([{ chatIds: ['cht_1'] }]);
+    });
+
+    test('an archived delivered chat is removed and a repeat active state requests fresh reconciliation', async () => {
+        finish('cht_1');
+        await wait();
+        setChatArchived(store, 'cht_1', true);
+        await Promise.resolve();
+        expect(removed).toEqual([{ chatIds: ['cht_1'] }]);
+        events.setActive(true);
+        expect(snapshots.at(-1)).toMatchObject({ complete: true, keepChatIds: [] });
     });
 
     test('says nothing of what was read within the wait', async () => {
@@ -274,4 +411,24 @@ test('watches nothing without a phone, and what is there when one comes is not n
     run('cht_2', { status: 'waiting_user' });
     await wait();
     expect(sent).toEqual([]);
+});
+
+test('startup sends an ordered complete snapshot in bounded chunks without re-showing unread chats', () => {
+    store.tx(() => {
+        for (let i = 0; i < 1001; i++) {
+            const id = `cht_${i}`;
+            chat(id);
+            finish(id);
+        }
+    });
+    events.setActive(true);
+    expect(snapshots.map(({ part, complete, keepChatIds }) => ({ part, complete, count: keepChatIds.length }))).toEqual(
+        [
+            { part: 0, complete: false, count: 1000 },
+            { part: 1, complete: true, count: 1 },
+        ]
+    );
+    expect(new Set(snapshots.flatMap(({ keepChatIds }) => keepChatIds)).size).toBe(1001);
+    expect(snapshots[0]!.snapshotId).toBe(snapshots[1]!.snapshotId);
+    expect({ sent, removed }).toEqual({ sent: [], removed: [] });
 });

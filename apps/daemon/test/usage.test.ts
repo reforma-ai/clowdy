@@ -5,6 +5,7 @@ import { executeCommandAsync } from '../src/commands';
 import { getChat } from '../src/db/chats';
 import { openDatabase } from '../src/db/connection';
 import { MIGRATIONS } from '../src/db/migrations';
+import { getProject } from '../src/db/projects';
 import { foldUsage, recordUsage, usageRows, usageStatistics } from '../src/db/usage';
 import { DAY_MS } from '../src/domain/archiveRetention';
 import { ArchiveRetentionService } from '../src/retention';
@@ -56,7 +57,16 @@ test('counts by day, model and Space, and keeps what was removed since', async (
     });
     recordUsage(db, { ...spent, at: noon, inputTokens: 200, outputTokens: 10, costUsd: 1 });
     recordUsage(db, { ...spent, at: noon, engine: 'codex', model: undefined, inputTokens: 7 });
-    recordUsage(db, { projectId: project.id, at: noon, chats: 1, messages: 1, worktrees: 1, runs: 1 });
+    recordUsage(db, {
+        projectId: project.id,
+        at: noon,
+        chats: 1,
+        messages: 1,
+        worktrees: 1,
+        runs: 1,
+        pullRequests: 2,
+        agentPullRequests: 1,
+    });
     recordUsage(db, { projectId: 'prj_gone', at: noon, chats: 1, threads: 1 });
 
     expect(usageStatistics(db)).toEqual({
@@ -73,7 +83,16 @@ test('counts by day, model and Space, and keeps what was removed since', async (
             },
             { ...spent, period: '2026-12-29', inputTokens: 200, outputTokens: 10, costUsd: 1 },
             { projectId: project.id, period: '2026-12-29', engine: 'codex', inputTokens: 7 },
-            { projectId: project.id, period: '2026-12-29', chats: 1, messages: 1, worktrees: 1, runs: 1 },
+            {
+                projectId: project.id,
+                period: '2026-12-29',
+                chats: 1,
+                messages: 1,
+                worktrees: 1,
+                runs: 1,
+                pullRequests: 2,
+                agentPullRequests: 1,
+            },
             { projectId: 'prj_gone', period: '2026-12-29', chats: 1, threads: 1 },
         ]),
         spaceNames: { [project.id]: 'repo' },
@@ -205,4 +224,80 @@ test('answers over HTTP', async () => {
         counts: [],
         spaceNames: {},
     });
+});
+
+test('counts pull requests created through the HTTP endpoint on success only', async () => {
+    const h = await start();
+    const project = h.openRepo();
+    const folderId = getProject(h.store.db, project.id)!.folders[0]!.id;
+    let shouldFail = false;
+    Object.assign(h.daemon.services.createPullRequests, {
+        create: async () => {
+            if (shouldFail) throw new Error('GitHub unavailable');
+            return { url: 'https://github.com/acme/app/pull/42' };
+        },
+    });
+    const post = () =>
+        h.fetch(`/v1/projects/${project.id}/git/pull-request/create`, {
+            method: 'POST',
+            body: JSON.stringify({
+                folderId,
+                branch: 'feature',
+                commit: 'a'.repeat(40),
+                base: { name: 'main', commit: 'b'.repeat(40) },
+            }),
+        });
+
+    expect((await post()).status).toBe(200);
+    shouldFail = true;
+    expect((await post()).status).toBe(500);
+
+    const rows = usageRows(h.store.db);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ projectId: project.id, pullRequests: 1, agentPullRequests: 0 });
+});
+
+test('upgrading from v87 keeps existing usage rows with zero pull requests', () => {
+    const path = join(tempDir('usage-v88'), 'clowdy.db');
+    const old = openDatabase(
+        path,
+        MIGRATIONS.filter(({ version }) => version < 88)
+    );
+    old.query(
+        `INSERT INTO usage_totals (
+            period, project_id, engine, model,
+            input_tokens, cache_input_tokens, cache_read_tokens, output_tokens, cost_usd,
+            chats, threads, messages, runs, worktrees
+        ) VALUES ('2026-12-29', 'prj', '', '', 0, 0, 0, 0, 0, 1, 0, 2, 1, 0)`
+    ).run();
+    old.close();
+
+    const db = openDatabase(path, MIGRATIONS);
+    try {
+        expect(usageRows(db)).toEqual([
+            expect.objectContaining({
+                period: '2026-12-29',
+                projectId: 'prj',
+                chats: 1,
+                messages: 2,
+                runs: 1,
+                pullRequests: 0,
+                agentPullRequests: 0,
+            }),
+        ]);
+        recordUsage(db, { projectId: 'prj', at: at('2026-12-29T12:00:00Z'), pullRequests: 1, agentPullRequests: 1 });
+        expect(usageStatistics(db).counts).toEqual([
+            {
+                period: '2026-12-29',
+                projectId: 'prj',
+                chats: 1,
+                messages: 2,
+                runs: 1,
+                pullRequests: 1,
+                agentPullRequests: 1,
+            },
+        ]);
+    } finally {
+        db.close();
+    }
 });

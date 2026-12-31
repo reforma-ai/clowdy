@@ -53,6 +53,7 @@ dependencies {
     implementation project(':capacitor-android')
     implementation 'com.squareup.okhttp3:okhttp:4.12.0'
     implementation "com.google.firebase:firebase-messaging:${rootProject.hasProperty('firebaseMessagingVersion') ? rootProject.ext.firebaseMessagingVersion : '25.0.1'}"
+    testImplementation "junit:junit:${rootProject.ext.junitVersion}"
 }
 
 apply from: 'capacitor.build.gradle'

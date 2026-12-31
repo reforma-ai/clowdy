@@ -23,6 +23,7 @@ import { confirmHostKey } from './trust';
 import { uninstallServer } from './uninstall';
 import { connectionKey, isRemoteId, parseFingerprint, parseRemoteId, RemoteInputError } from './validate';
 
+import type { DaemonErrorEnvelope } from '@clowdy/protocol';
 import type { RemoteEnvironment, RemoteState, RemoteStatus } from '../../shared/remote';
 import type { PackageSource } from './packages';
 
@@ -36,7 +37,7 @@ export interface RemoteActions {
     trust: (id: unknown, fingerprint: unknown) => Promise<void>;
     install: (id: unknown, operationId?: unknown) => Promise<void>;
     checkInstall: (id: unknown) => Promise<void>;
-    checkServerUpdate: (id: unknown) => Promise<ServerUpdateStatus>;
+    checkServerUpdate: (id: unknown, statusOnly?: unknown) => Promise<ServerUpdateStatus>;
     applyServerUpdate: (id: unknown, version: unknown) => Promise<ServerUpdateOperation>;
     checkUpdate: (id: unknown) => Promise<{ version: number; available: boolean }>;
     serverAutoUpdate: (id: unknown, enabled?: unknown) => Promise<ServerAutoUpdateSettings | null>;
@@ -451,8 +452,9 @@ export class RemoteService implements RemoteActions {
         });
     }
 
-    checkServerUpdate = async (id: unknown): Promise<ServerUpdateStatus> => {
-        const response = await this.#updateCaller(id)('GET', ROUTES.serverUpdate);
+    checkServerUpdate = async (id: unknown, statusOnly?: unknown): Promise<ServerUpdateStatus> => {
+        const path = statusOnly === true ? `${ROUTES.serverUpdate}?status=1` : ROUTES.serverUpdate;
+        const response = await this.#updateCaller(id)('GET', path);
         if (response.status === 404)
             return { supported: false, reason: 'This server does not support managed updates' };
         if (
@@ -474,8 +476,12 @@ export class RemoteService implements RemoteActions {
             !response.body ||
             typeof response.body !== 'object' ||
             !('status' in response.body)
-        )
-            throw new Error('Could not start server update');
+        ) {
+            const body = response.body as Partial<DaemonErrorEnvelope> | null;
+            throw new Error(
+                typeof body?.error?.message === 'string' ? body.error.message : 'Could not start server update'
+            );
+        }
         return response.body as ServerUpdateOperation;
     };
 

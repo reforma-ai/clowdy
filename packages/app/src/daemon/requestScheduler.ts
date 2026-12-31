@@ -18,7 +18,7 @@ export function classifyRequest(path: string, method = 'GET', accept: string | n
         return 'bulk';
     if (method !== 'GET') return 'foreground';
     if (
-        /^\/v1\/(projects\/info|skills(?:\/briefback(?:\/update)?)?|mcp|agents(?:\/[^/]+\/models)?|servers|github(?:\/app)?|gitlab|git\/(?:github|gitlab)\/account|git\/clone-target)$/.test(
+        /^\/v1\/(projects\/info|skills(?:\/briefback(?:\/update)?)?|mcp|agents(?:\/[^/]+\/models)?|servers|github(?:\/app)?|gitlab|tools|git\/(?:github|gitlab)\/account|git\/clone-target)$/.test(
             path
         ) ||
         /^\/v1\/projects\/[^/]+\/(?:docs|files|worktrees|chats\/[^/]+\/pull-requests|git(?:\/(?:status|head|changes|file|viewed|pull-request|pull-request-title|pull-request-ci|pull-requests|branches|github-access))?|fs\/(?:list|find))$/.test(

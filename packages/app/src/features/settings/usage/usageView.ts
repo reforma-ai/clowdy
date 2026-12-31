@@ -6,7 +6,7 @@ import { formatTokens } from '../../../shared/tokens';
 import type { UsageCount, UsageTotals } from '@clowdy/protocol';
 
 /** What a tile counts and the chart shows. */
-export const USAGE_METRICS = ['tokens', 'cost', 'chats', 'messages', 'runs', 'worktrees'] as const;
+export const USAGE_METRICS = ['tokens', 'cost', 'pullRequests', 'chats', 'messages', 'runs', 'worktrees'] as const;
 export type UsageMetric = (typeof USAGE_METRICS)[number];
 
 /** What the chart covers: so many calendar days, a calendar month, a month with the eleven before it, or everything collected. */
@@ -60,6 +60,8 @@ export function metricLabel(metric: UsageMetric): string {
             return m.desktop_usage_runs();
         case 'worktrees':
             return 'Worktrees';
+        case 'pullRequests':
+            return m.desktop_usage_pull_requests();
     }
 }
 
@@ -88,6 +90,8 @@ const TOTAL_KEYS = [
     'messages',
     'runs',
     'worktrees',
+    'pullRequests',
+    'agentPullRequests',
 ] as const satisfies readonly (keyof UsageTotals)[];
 
 export function sumUsage(parts: readonly Counts[]): UsageTotals {

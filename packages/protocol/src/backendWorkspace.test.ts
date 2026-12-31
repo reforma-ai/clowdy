@@ -173,6 +173,8 @@ describe('workspace route boundary', () => {
         for (const ownerTarget of [
             ['GET', '/v1/github', 'http'],
             ['GET', '/v1/gitlab', 'http'],
+            ['GET', '/v1/git-identity', 'http'],
+            ['POST', '/v1/git-identity', 'http'],
             ['GET', '/v1/ssh-key', 'http'],
             ['POST', '/v1/ssh-key', 'http'],
             ['POST', '/v1/agents/codex/sign-in-terminal', 'http'],
@@ -666,7 +668,8 @@ describe('ordinary workspace command admission', () => {
         const archive = { type: 'chat.setArchived', ...chat, archived: true };
         const remove = { type: 'chat.delete', ...chat };
 
-        expect(WORKSPACE_CONTRACT_REVISION).toBe(7);
+        expect(WORKSPACE_CONTRACT_REVISION).toBe(8);
+        expect(workspaceCommandRevision({ type: 'chat.retrySetup', ...chat })).toBe(8);
         expect(workspaceCommandRevision(remove)).toBe(0);
         expect(workspaceCommandRevision({ ...remove, removeWorkspace: true })).toBe(2);
         expect(workspaceCommandRevision({ ...remove, removeWorkspace: true, workspaceRemoval: {} })).toBe(7);
@@ -1213,6 +1216,14 @@ describe('client state sync routes and bodies', () => {
             parseBackendWorkspaceBody('project-ui-order-put', JSON.stringify({ ...orderBody, collapsedFolders: [] }))
         ).toBeNull();
     });
+});
+
+test('server update status reads stay owner-only and accept only the status flag', () => {
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/server-update?status=1', 'http')).toMatchObject({
+        operation: 'server-update-get',
+        ownerOnly: true,
+    });
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/server-update?status=0', 'http')).toBeNull();
 });
 
 test('server update apply accepts only a selected numeric version', () => {

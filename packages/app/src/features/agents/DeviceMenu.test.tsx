@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Z_INDEX } from '@clowdy/components/modals';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { ROUTES } from '@clowdy/protocol';
@@ -105,7 +106,7 @@ describe('DeviceMenu in sidebar device headers', () => {
         ownerUserId?: string;
         controllerRequired?: boolean;
         sshBridge?: RemoteBridge;
-        cloudUpdateStatus?: ServerUpdateStatus;
+        cloudUpdateStatus?: ServerUpdateStatus | (() => ServerUpdateStatus);
         onApplyCloudUpdate?: (version: number) => void;
         onRenameBackend?: (name: string) => void;
     } = {}) {
@@ -144,11 +145,14 @@ describe('DeviceMenu in sidebar device headers', () => {
                     remoteMachine.name = name;
                     return { ok: true, status: 200, body: remoteMachine };
                 }
-                if (method === 'GET' && path === `/v1/machines/machine_build/daemon${ROUTES.serverUpdate}`) {
+                if (
+                    method === 'GET' &&
+                    path.split('?')[0] === `/v1/machines/machine_build/daemon${ROUTES.serverUpdate}`
+                ) {
                     return {
                         ok: true,
                         status: 200,
-                        body: cloudUpdateStatus ?? {
+                        body: (typeof cloudUpdateStatus === 'function' ? cloudUpdateStatus() : cloudUpdateStatus) ?? {
                             supported: true,
                             channel: 'dev',
                             installedVersion: 100,
@@ -325,11 +329,25 @@ describe('DeviceMenu in sidebar device headers', () => {
         }
     });
 
-    it('renames an owned device and checks/applies Cloud server updates while keeping the menu open', async () => {
+    it('shows why a Cloud server update was blocked by active runs and can still rename the device', async () => {
         const appliedVersions: number[] = [];
         const renamed: string[] = [];
         await mountSidebar({
             onApplyCloudUpdate: version => appliedVersions.push(version),
+            cloudUpdateStatus: () => ({
+                supported: true,
+                installedVersion: 100,
+                availableVersion: 101,
+                operation: appliedVersions.length
+                    ? {
+                          id: 'op_1',
+                          version: 101,
+                          startedAt: Date.now(),
+                          status: 'busy',
+                          output: 'clowdy-server: upgrade refused: 2 run(s) are active',
+                      }
+                    : null,
+            }),
             onRenameBackend: name => renamed.push(name),
         });
 
@@ -340,13 +358,61 @@ describe('DeviceMenu in sidebar device headers', () => {
         await settle();
 
         await vi.waitFor(() =>
-            expect(menuItemByKey('server-update')?.textContent).toContain(m.desktop_connections_update_server())
+            expect(menuItemByKey('server-update')?.textContent).toContain(
+                m.desktop_connections_server_update_to({ version: 101 })
+            )
         );
+        expect(menuItemByKey('server-update')?.getAttribute('title')).toBeNull();
         await press(menuItemByKey('server-update')!);
         await settle();
         expect(appliedVersions).toEqual([101]);
-        expect(document.body.querySelectorAll('[role="menuitem"]').length).toBeGreaterThan(0);
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
+        expect(deviceHeader().hasAttribute('data-open')).toBe(false);
+        const updateDialog = Array.from(document.body.querySelectorAll('[role="dialog"]')).find(element =>
+            element
+                .querySelector('[role="status"]')
+                ?.textContent?.includes(m.desktop_connections_server_update_active_chats())
+        )!;
+        const updateOverlay = updateDialog.closest<HTMLElement>('[data-modal-overlay]');
+        expect(Number(updateOverlay?.style.zIndex)).toBe(Z_INDEX.confirm);
+        expect(updateDialog.textContent).toContain(m.desktop_connections_server_update_active_chats());
+        expect(updateDialog.textContent).not.toContain('2 run(s) are active');
 
+        await press(buttonNamed(updateDialog, m.desktop_workspace_details())!);
+        expect(updateDialog.textContent).toContain('2 run(s) are active');
+
+        await press(buttonNamed(updateDialog, m.common_close())!);
+        await settle();
+
+        // Opening via right-click context menu also closes when launching the update dialog.
+        await act(async () => {
+            deviceHeader().dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 40, clientY: 20 })
+            );
+        });
+        await settle();
+        await vi.waitFor(() =>
+            expect(menuItemByKey('server-update')?.textContent).toContain(
+                m.desktop_connections_server_update_to({ version: 101 })
+            )
+        );
+        expect(menuItemByKey('server-update')?.getAttribute('title')).toBe(
+            m.desktop_connections_server_operation({ status: 'busy', version: 101 })
+        );
+        await press(menuItemByKey('server-update')!);
+        await settle();
+        expect(document.body.querySelector('[role="menu"]')).toBeNull();
+        expect(deviceHeader().hasAttribute('data-open')).toBe(false);
+        const contextUpdateDialog = Array.from(document.body.querySelectorAll('[role="dialog"]')).find(element =>
+            element
+                .querySelector('[role="status"]')
+                ?.textContent?.includes(m.desktop_connections_server_update_active_chats())
+        )!;
+        await press(buttonNamed(contextUpdateDialog, m.common_close())!);
+        await settle();
+
+        await press(more);
+        await settle();
         await press(menuItemByKey('rename')!);
         await settle();
         const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input')!;
@@ -355,6 +421,68 @@ describe('DeviceMenu in sidebar device headers', () => {
         await press(buttonNamed(document.body, m.common_save())!);
         await settle();
         expect(renamed).toEqual(['Build box v2']);
+    });
+
+    it('shows up-to-date status with version on a second line without a redundant tooltip and shows feedback while re-checking', async () => {
+        let resolveRecheck: (() => void) | undefined;
+        let checks = 0;
+        const upToDateStatus: ServerUpdateStatus = {
+            supported: true,
+            installedVersion: 6506,
+            availableVersion: null,
+            operation: {
+                id: 'op_prev',
+                version: 6506,
+                startedAt: Date.now() - 10_000,
+                status: 'successful',
+            },
+        };
+        const { bridge } = await mountSidebar({ cloudUpdateStatus: upToDateStatus });
+        const origRequest = bridge.request;
+        bridge.request = (async request => {
+            if (
+                request.method === 'GET' &&
+                request.path.split('?')[0] === `/v1/machines/machine_build/daemon${ROUTES.serverUpdate}`
+            ) {
+                checks += 1;
+                if (checks >= 2) {
+                    await new Promise<void>(resolve => {
+                        resolveRecheck = resolve;
+                    });
+                }
+                return { ok: true, status: 200, body: upToDateStatus };
+            }
+            return origRequest(request);
+        }) as BackendsBridge['request'];
+
+        const more = deviceHeader().querySelector<HTMLButtonElement>(
+            `button[aria-label="Build box ${m.desktop_connections_device_actions()}"]`
+        )!;
+        await press(more);
+        await settle();
+
+        await vi.waitFor(() =>
+            expect(menuItemByKey('server-update')?.textContent).toContain(
+                m.desktop_connections_server_up_to_date({ version: 6506 })
+            )
+        );
+        const item = menuItemByKey('server-update')!;
+        expect(item.textContent).toContain(m.desktop_connections_check_for_server_updates());
+        expect(item.getAttribute('title')).toBeNull();
+        expect(item.querySelector('[role="status"]')).toBeNull();
+
+        await press(item);
+        await settle();
+        expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+        expect(menuItemByKey('server-update')?.querySelector('[role="status"]')).not.toBeNull();
+        expect(menuItemByKey('server-update')?.textContent).toContain(m.desktop_connections_server_checking_updates());
+
+        await act(async () => resolveRecheck?.());
+        await settle();
+        expect(menuItemByKey('server-update')?.querySelector('[role="status"]')).toBeNull();
+        expect(menuItemByKey('server-update')?.textContent).toContain(
+            m.desktop_connections_server_up_to_date({ version: 6506 })
+        );
     });
 
     it('offers Connect, Disconnect, and Reconnect across SSH and Cloud offline states', async () => {

@@ -1,5 +1,6 @@
 import { MenuItem, MenuSection } from '@clowdy/components/List';
 import { OverlayTriggerStateContext } from '@clowdy/components/Popover';
+import { Spinner } from '@clowdy/components/Spinner';
 import { SwitchIndicator } from '@clowdy/components/Switch';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -9,8 +10,10 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { reasonOf } from '../remote/remoteActions';
 import { BackendRequestError, backends } from './backendsStore';
+import { openServerUpdateDialog } from './ServerUpdateDialog';
 
 import type { ServerAutoUpdateSettings, ServerUpdateOperation, ServerUpdateStatus } from '@clowdy/protocol';
+import type { CSSProperties } from 'react';
 
 export type ServerAutoUpdateRequest = (enabled?: boolean) => Promise<ServerAutoUpdateSettings | null>;
 
@@ -161,123 +164,147 @@ export function ServerAutoUpdateMenuSection({
 }
 
 export interface ServerUpdateRequest {
-    check: () => Promise<ServerUpdateStatus>;
+    check: (statusOnly?: boolean) => Promise<ServerUpdateStatus>;
     apply: (version: number) => Promise<ServerUpdateOperation>;
 }
 
 export function cloudServerUpdate(connectionId: string, machineId: string): ServerUpdateRequest {
     const route = `/v1/machines/${encodeURIComponent(machineId)}/daemon${ROUTES.serverUpdate}`;
+    let supportsStatusOnly = true;
     return {
-        check: async () => (await backends.request(connectionId, 'GET', route)) as ServerUpdateStatus,
+        check: async statusOnly => {
+            if (statusOnly && supportsStatusOnly) {
+                try {
+                    return (await backends.request(connectionId, 'GET', `${route}?status=1`)) as ServerUpdateStatus;
+                } catch (error) {
+                    if (!(error instanceof BackendRequestError) || ![400, 403, 404].includes(error.status)) throw error;
+                    // An older backend may reject an unknown query before forwarding it to the daemon.
+                    supportsStatusOnly = false;
+                }
+            }
+            return (await backends.request(connectionId, 'GET', route)) as ServerUpdateStatus;
+        },
         apply: async version =>
             (await backends.request(connectionId, 'POST', route, { version })) as ServerUpdateOperation,
     };
 }
 
 /** Metadata is requested only while the menu is open, including reconciliation after reconnect. */
-export function ServerUpdateMenuSection({ targetKey, request }: { targetKey: string; request: ServerUpdateRequest }) {
+export function ServerUpdateMenuSection({
+    targetKey,
+    request,
+    onClose,
+}: {
+    targetKey: string;
+    request: ServerUpdateRequest;
+    onClose?: () => void;
+}) {
     const triggerState = useContext(OverlayTriggerStateContext);
     const isOpen = triggerState?.isOpen ?? true;
     const [status, setStatus] = useState<ServerUpdateStatus>();
     const [error, setError] = useState<string>();
-    const [pending, setPending] = useState(false);
+    const [checking, setChecking] = useState(false);
     const requestRef = useRef(request);
     requestRef.current = request;
     const generation = useRef(0);
-    const checkSequence = useRef(0);
     const inFlight = useRef<number | undefined>(undefined);
     const load = useCallback(async () => {
         if (inFlight.current === generation.current) return;
         const seq = generation.current;
         inFlight.current = seq;
-        const check = ++checkSequence.current;
+        setChecking(true);
         try {
             const result = await requestRef.current.check();
-            if (seq !== generation.current || check !== checkSequence.current) return;
+            if (seq !== generation.current) return;
             setStatus(result);
             setError(undefined);
         } catch (failure) {
-            if (seq === generation.current && check === checkSequence.current) setError(reasonOf(failure));
+            if (seq === generation.current) setError(reasonOf(failure));
         } finally {
-            if (inFlight.current === seq && check === checkSequence.current) inFlight.current = undefined;
+            if (inFlight.current === seq) inFlight.current = undefined;
+            if (seq === generation.current) setChecking(false);
         }
     }, []);
     useEffect(() => {
         generation.current++;
         setStatus(undefined);
         setError(undefined);
-        setPending(false);
+        setChecking(false);
         if (!isOpen) return;
         void load();
         return () => {
             generation.current++;
         };
     }, [isOpen, targetKey, load]);
-    const running = pending || (status?.supported && status.operation?.status === 'running');
-    useEffect(() => {
-        if (!isOpen || !running || pending) return;
-        const timer = setInterval(() => void load(), 5000);
-        return () => clearInterval(timer);
-    }, [isOpen, running, pending, load]);
+    const operation = status?.supported ? status.operation : null;
+    const running = operation?.status === 'running';
     const version = status?.supported ? status.availableVersion : null;
-    const apply = async () => {
-        if (!version || running) return;
-        const seq = generation.current;
-        checkSequence.current++;
-        inFlight.current = undefined;
-        setPending(true);
-        const progress = toast.progress({
-            title: m.desktop_connections_updating_server(),
-            icon: Refresh,
-            initialValue: null,
-        });
-        try {
-            const operation = await requestRef.current.apply(version);
-            if (seq === generation.current) {
-                setStatus(previous => (previous?.supported ? { ...previous, operation } : previous));
-                await load();
-            }
-        } catch (failure) {
-            if (seq === generation.current) setError(reasonOf(failure));
-        } finally {
-            progress.close();
-            if (seq === generation.current) setPending(false);
+    const installedVersion =
+        status?.supported && !running && !version && !error && !status.discoveryError ? status.installedVersion : null;
+    const open = () => {
+        const statusOnly = status?.supported ? status.canCheckOperation : undefined;
+        if (running) {
+            onClose?.();
+            triggerState?.close();
+            openServerUpdateDialog(targetKey, { request, version: operation.version, operation, statusOnly });
+        } else if (version && !error) {
+            onClose?.();
+            triggerState?.close();
+            openServerUpdateDialog(targetKey, { request, version, statusOnly });
+        } else {
+            void load();
         }
     };
-    const title =
+    const issueOperation =
+        operation && (operation.status === 'failed' || operation.status === 'busy') ? operation : null;
+    const detail =
         error ??
         (status?.supported
             ? [
-                  m.desktop_connections_server_versions({
-                      current: status.installedVersion,
-                      available: status.availableVersion ?? status.installedVersion,
-                  }),
                   status.discoveryError,
-                  status.operation &&
+                  issueOperation &&
                       m.desktop_connections_server_operation({
-                          status: status.operation.status,
-                          version: status.operation.version,
+                          status: issueOperation.status,
+                          version: issueOperation.version,
                       }),
-                  status.operation?.detail,
+                  (issueOperation ?? (running ? operation : null))?.detail,
               ]
                   .filter(Boolean)
-                  .join(' — ')
+                  .join('\n') || undefined
             : status?.reason);
+    const description =
+        installedVersion !== null
+            ? checking
+                ? m.desktop_connections_server_checking_updates()
+                : m.desktop_connections_server_up_to_date({ version: installedVersion })
+            : undefined;
     return (
         <MenuItem
             id="server-update"
             text={
                 running
-                    ? m.desktop_connections_updating_server()
+                    ? operation.phase === 'waiting-for-idle'
+                        ? m.desktop_connections_server_update_scheduled()
+                        : m.desktop_connections_updating_server()
                     : version
-                      ? m.desktop_connections_update_server()
+                      ? m.desktop_connections_server_update_to({ version })
                       : m.desktop_connections_check_for_server_updates()
             }
-            icon={<Refresh />}
-            title={title}
-            shouldCloseOnSelect={false}
-            isDisabled={Boolean(running) || status?.supported === false}
-            onAction={() => void (version && !error ? apply() : load())}
+            description={description}
+            stacked={Boolean(description)}
+            data-align={description ? 'center' : undefined}
+            icon={
+                checking ? (
+                    <Spinner style={{ '--spinner-size': 'var(--spacing-14)' } as CSSProperties} aria-hidden="true" />
+                ) : (
+                    <Refresh />
+                )
+            }
+            aria-busy={checking || undefined}
+            title={detail}
+            shouldCloseOnSelect={Boolean(running || (version && !error))}
+            isDisabled={status?.supported === false}
+            onAction={open}
         />
     );
 }

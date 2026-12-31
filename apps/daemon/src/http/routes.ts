@@ -9,6 +9,7 @@ import {
     browserSettingsUpdateSchema,
     chatReadUpdateSchema,
     commandSchema,
+    DEVICE_TOOL_IDS,
     deviceBrowserTabReplySchema,
     deviceBrowserTabRequestSchema,
     deviceBrowserTabsSchema,
@@ -90,7 +91,7 @@ import {
 import { getProject } from '../db/projects';
 import { childResults, getRun } from '../db/runs';
 import { getToolImage, getToolImageSource } from '../db/toolImages';
-import { usageStatistics } from '../db/usage';
+import { recordUsage, usageStatistics } from '../db/usage';
 import { clearViewed, listViewed, setViewed } from '../db/viewed';
 import { readWorkflowConcurrency } from '../db/workflowSettings';
 import { chatsOfWorkspace } from '../db/workspaces';
@@ -204,6 +205,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/git\//,
     /^\/v1\/gitlab(?:\/|$)/,
     /^\/v1\/github(?:\/|$)/,
+    /^\/v1\/tools(?:\/|$)/,
     /^\/v1\/skills\/briefback(?:\/|$)/,
     /^\/v1\/mcp\/provider-config$/,
     /^\/v1\/projects\/[^/]+\/git\/(?:github-access|publish)$/,
@@ -442,7 +444,7 @@ export function createRoutes(context: RouteContext): Route[] {
     // A merge or a commit can be followed by a second request to sync. Allow it to arrive before replacing the daemon.
     const gitBusy = () => gitOperations > 0 || Date.now() - gitFinishedAt < 1000;
     const gitOperation = async <T>(work: () => Promise<T>): Promise<T> => {
-        if (shuttingDown)
+        if (shuttingDown || services.runs.hasServerUpdateReservation())
             throw unavailable('Clowdy is restarting. Try again', undefined, { key: 'daemon_e94671e1d0b2' });
 
         gitOperations++;
@@ -777,7 +779,7 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/server-update$/,
-            handle: async () => json(await checkServerUpdate()),
+            handle: async (_request, url) => json(await checkServerUpdate(url.searchParams.get('status') === '1')),
         },
         {
             method: 'POST',
@@ -863,7 +865,7 @@ export function createRoutes(context: RouteContext): Route[] {
                 if (owner !== String(updaterPid)) {
                     throw unavailable('The server installer is not holding its installation lock');
                 }
-                if (!services.runs.reserveForServerUpdate(updaterPid)) {
+                if (gitBusy() || !services.runs.reserveForServerUpdate(updaterPid)) {
                     throw conflict('This device is busy. Automatic updates will try again later');
                 }
                 return new Response(null, { status: 204 });
@@ -1838,6 +1840,21 @@ export function createRoutes(context: RouteContext): Route[] {
         },
         {
             method: 'GET',
+            pattern: /^\/v1\/git-identity$/,
+            handle: async () => json(await services.commitIdentity.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/git-identity$/,
+            handle: async request =>
+                json(
+                    await services.commitIdentity.save(
+                        await readJson(request, z.object({ name: z.string().max(200), email: z.string().max(320) }))
+                    )
+                ),
+        },
+        {
+            method: 'GET',
             pattern: /^\/v1\/ssh-key$/,
             handle: async (_request, url) => {
                 const type = z.enum(SSH_KEY_TYPES).optional().catch(undefined);
@@ -1858,6 +1875,32 @@ export function createRoutes(context: RouteContext): Route[] {
             method: 'GET',
             pattern: /^\/v1\/github$/,
             handle: async () => json(await services.github.read()),
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/tools$/,
+            handle: async () => json(await services.tools.read()),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/tools\/install$/,
+            handle: async request => {
+                const { tool } = await readJson(request, z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS) }));
+                await services.tools.install(tool);
+                return json({ ok: true });
+            },
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/tools\/ignore$/,
+            handle: async request => {
+                const { tool, ignored } = await readJson(
+                    request,
+                    z.strictObject({ tool: z.enum(DEVICE_TOOL_IDS), ignored: z.boolean() })
+                );
+                services.tools.setIgnored(tool, ignored);
+                return json({ ok: true });
+            },
         },
         {
             method: 'POST',
@@ -2282,6 +2325,7 @@ export function createRoutes(context: RouteContext): Route[] {
                                 return { place: latest, options: await gitBaseOf(latest) };
                             }
                         );
+                        recordUsage(store.db, { projectId: id, at: Date.now(), pullRequests: 1 });
                         if (place.workspace?.id) {
                             const ownerChatId = chatsOfWorkspace(store.db, place.workspace.id)[0];
                             if (ownerChatId) {

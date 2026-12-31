@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setFiles } from '../features/chats/composerFiles';
 import { NewChatDrafts } from './NewChatDrafts';
 
+import type { SyncedNewChatDraft } from '@clowdy/protocol';
 import type { Transport } from '../daemon/transport';
 import type { KeyValueStorage } from './storage';
 
@@ -611,7 +612,9 @@ describe('NewChatDrafts', () => {
 
             // Removing a synced draft sends DELETE.
             drafts.remove('remote-d1');
-            expect(deletes).toContainEqual({ daemonId: 'local', projectId: 'local-p', draftId: 'remote-d1' });
+            await vi.waitFor(() =>
+                expect(deletes).toContainEqual({ daemonId: 'local', projectId: 'local-p', draftId: 'remote-d1' })
+            );
 
             // Syncing a draft with stale extra keys or empty base on workspace still satisfies strict protocol schema.
             const { syncedNewChatDraftInputSchema } = await import('@clowdy/protocol');
@@ -632,6 +635,69 @@ describe('NewChatDrafts', () => {
             drafts.dispose();
         } finally {
             vi.useRealTimers();
+        }
+    });
+
+    it.each(['mac', 'server'])('cleans up an in-flight draft save when moving to %s', async destination => {
+        const sourceSaved = Promise.withResolvers<void>();
+        const copies = new Map<string, SyncedNewChatDraft>();
+        const makeTransport = (project: string, revision: number, saved?: Promise<void>) => {
+            const upsertNewChatDraft = vi.fn<NonNullable<Transport['upsertNewChatDraft']>>(
+                async (projectId, id, body) => {
+                    await saved;
+                    const draft = { ...body, id, projectId, revision, updatedAt: 1 };
+                    copies.set(project, draft);
+                    return draft;
+                }
+            );
+            const deleteNewChatDraft = vi.fn(async () => {
+                copies.delete(project);
+            });
+            return { upsertNewChatDraft, deleteNewChatDraft };
+        };
+        const server = makeTransport('server-p', 3, sourceSaved.promise);
+        const mac = makeTransport('mac-p', 1);
+        const drafts = new NewChatDrafts('ui-p', memory(), {
+            resolveTarget: (_projectId, daemonId = 'server') => ({
+                daemonId,
+                projectId: `${daemonId}-p`,
+                transport: (daemonId === 'server' ? server : mac) as unknown as Transport,
+            }),
+        });
+
+        try {
+            const { id } = drafts.createOrOpen(null, null, 'server');
+            drafts.updateDoc(id, text('Keep these words'));
+            const attachment = { id: 'server-file', name: 'screenshot.png', mediaType: 'image/png', size: 12 };
+            const file = { ...attachment, key: 'screenshot', status: 'ready' as const, attachment };
+            drafts.updateFiles(id, [file]);
+            const [, , sourceBody] = server.upsertNewChatDraft.mock.calls[0]!;
+            expect(sourceBody.files[0]?.attachment.id).toBe('server-file');
+
+            drafts.updatePlace(id, null, null, 'mac');
+            if (destination === 'server') drafts.updatePlace(id, null, null, 'server');
+            const destinationFile = `new-${destination}-file`;
+            drafts.updateFiles(id, [{ ...file, attachment: { ...attachment, id: destinationFile } }]);
+            sourceSaved.resolve();
+
+            await vi.waitFor(() =>
+                expect(copies.get(`${destination}-p`)?.files[0]?.attachment.id).toBe(destinationFile)
+            );
+            expect(copies.size).toBe(1);
+            expect(server.deleteNewChatDraft).toHaveBeenCalledWith('server-p', id);
+
+            // A delayed source event must not move the open draft back or clear the destination copy.
+            if (destination === 'mac') {
+                const staleSource = { ...sourceBody, id, projectId: 'server-p', revision: 3, updatedAt: 1 };
+                expect(drafts.applyRemoteDraft(staleSource, 'server', 'server')).toBe(false);
+            }
+            expect(drafts.applyRemoteDelete(id, 'server', 'server-p')).toBe(false);
+            expect(drafts.get(id)).toMatchObject({ daemonId: destination, doc: text('Keep these words') });
+            expect(drafts.remove(id)).toBe(true);
+            await vi.waitFor(() => expect(copies.size).toBe(0));
+        } finally {
+            sourceSaved.resolve();
+            drafts.dispose();
         }
     });
 });

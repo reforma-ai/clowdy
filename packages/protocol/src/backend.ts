@@ -200,7 +200,7 @@ export interface BackendIdentity {
     backendId: BackendId;
     protocol: typeof BACKEND_PROTOCOL_VERSION;
     principal: BackendPrincipal;
-    /** Present for client credentials on current backends so the desktop shows name, email and avatar without a second query. */
+    /** The account behind the credential, so the desktop shows name, email and avatar without a second query. For a machine it is its owner, whose commits are made there. Absent on older backends. */
     user?: BackendUser;
 }
 
@@ -379,7 +379,10 @@ export type BackendWorkerMessage =
     /** Metadata-only chat activity summary for native chats running on this machine (no titles, prompts, or messages). */
     | { type: 'chat-activity'; id: string; entries: BackendChatActivityEntry[] }
     /** Only while `push-state` is active. Sent once and not kept: a push that is late is worth nothing. */
-    | { type: 'push'; id: string; event: BackendPushEvent };
+    | { type: 'push'; id: string; event: BackendPushEvent }
+    /** Transient routing metadata only. Older backends ignore these envelopes. */
+    | { type: 'push-remove'; id: string; event: BackendPushRemoval }
+    | { type: 'push-sync'; id: string; event: BackendPushSync };
 /** Backend → worker. */
 export type BackendServerMessage =
     | { type: 'welcome'; backendId: BackendId; machineId: BackendMachineId }
@@ -404,6 +407,21 @@ export interface BackendPushEvent {
     /** The Space's displayed name on the computer, when it has one. No chat message text. */
     spaceName?: string;
 }
+
+export interface BackendPushRemoval {
+    chatIds: string[];
+}
+
+/** Ordered chunks of one complete unread snapshot. Partial snapshots never remove anything. */
+export interface BackendPushSync {
+    snapshotId: string;
+    part: number;
+    complete: boolean;
+    keepChatIds: string[];
+}
+
+export const MAX_PUSH_SYNC_CHAT_IDS = 100_000;
+export const MAX_PUSH_SYNC_CHUNK_IDS = 1000;
 export const BACKEND_PUSH_APP_IDS = ['app.clowdy.mobile', 'app.clowdy.mobile.nightly'] as const;
 /** A phone's address and what it wants to hear, kept with the signed-in session that sent it and gone with it. */
 export interface BackendPushRegistration {

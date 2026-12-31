@@ -199,7 +199,7 @@ export const DeviceMenu = observer(function DeviceMenu({
             ? {
                   targetKey: `device:${sshEnvironment.id}:${sshState}`,
                   request: {
-                      check: () => sshBridge.checkServerUpdate!(sshEnvironment.id),
+                      check: (statusOnly?: boolean) => sshBridge.checkServerUpdate!(sshEnvironment.id, statusOnly),
                       apply: (version: number) => sshBridge.applyServerUpdate!(sshEnvironment.id, version),
                   },
               }
@@ -303,7 +303,7 @@ export const DeviceMenu = observer(function DeviceMenu({
                         isDisabled={connectionAction.isDisabled}
                     />
                 )}
-                {serverUpdate && <ServerUpdateMenuSection {...serverUpdate} />}
+                {serverUpdate && <ServerUpdateMenuSection {...serverUpdate} onClose={onClose} />}
                 {legacySshUpdate && (
                     <MenuItem
                         id="legacy-update"

@@ -72,6 +72,25 @@ describe('host packages', () => {
         });
     });
 
+    test.each([
+        ['root', 0, 'daemon', true],
+        ['a regular user', 1000, 'daemon', false],
+        ['root', 0, 'backend', false],
+    ])('a fresh install as %s (%i) of the %s: recommends a regular user: %p', (_, uid, role, warned) => {
+        const pkg = join(home, 'package');
+        mkdirSync(pkg);
+        writeFileSync(join(pkg, 'VERSION'), '2.0.0\n');
+        const result = sh(
+            `RELEASE_DIR='${pkg}'; check_release_dir() { :; }; flock() { :; };
+             id() { if [ "$1" = -u ]; then echo ${uid}; else echo fixture; fi; }
+             cmd_install --roles ${role} --no-service`,
+            { CLOWDY_SERVER_DIR: join(home, 'server') }
+        );
+
+        expect(result.code).toBe(0);
+        expect(result.err.includes('a regular user with sudo rights is recommended')).toBe(warned);
+    });
+
     test('missing package privileges leave a fresh install ready to retry', () => {
         const pkg = join(home, 'package');
         const serverDir = join(home, 'server');
@@ -1030,91 +1049,40 @@ describe_backend_failure() { echo 'backend not running'; }
     });
 });
 
-describe('automatic server updates', () => {
-    test.each([
-        ['dev', true],
-        ['stable', false],
-    ])('a release found on Nightly is installed when the channel after its download is %s: %s', (chosen, installed) => {
-        mkdirSync(join(home, 'server'));
-        const result = sh(
-            `
-            acquire_lock() { :; }
-            current_version() { echo 41; }
-            auto_update_idle() { :; }
-            auto_update_floor() { echo 0; }
-            host_arch() { echo x64; }
-            echo dev >"$HOME/channel"
-            ctl() {
-                case $1 in
-                auto-update-setting) echo on ;;
-                release-channel) cat "$HOME/channel" ;;
-                auto-update-download) echo ${chosen} >"$HOME/channel"; echo '42 1' ;;
-                *) exit 99 ;;
-                esac
-            }
-            unpack_upgrade() { UNPACKED="$HOME/unpacked"; mkdir "$UNPACKED"; echo 42 >"$UNPACKED/VERSION"; echo 1 >"$UNPACKED/PROTOCOL"; }
-            upgrade_from_dir() { echo 42 >"$HOME/installed"; }
-            cmd_auto_update check 123
-        `,
-            { CLOWDY_SERVER_DIR: join(home, 'server') }
-        );
-        expect({ code: result.code, installed: existsSync(join(home, 'installed')) }).toEqual({ code: 0, installed });
-    });
-});
-
-describe('explicit server updates', () => {
-    test('busy managed daemons produce a persisted busy result before downloading', () => {
-        const result = sh(`
-            acquire_lock() { :; }
-            current_version() { echo 41; }
-            auto_update_idle() { return 1; }
-            ctl() { printf '%s\\n' "$*" >>"$HOME/update.log"; }
-            cmd_server_update 42 selected 123
-        `);
-        expect({
-            code: result.code,
-            operations: readFileSync(join(home, 'update.log'), 'utf8')
-                .trim()
-                .split('\n')
-                .map(line => line.split(' ').slice(2)),
-        }).toEqual({
-            code: 3,
-            operations: [
-                ['selected', '42', 'running', expect.any(String)],
-                ['selected', '42', 'busy'],
-            ],
-        });
-    });
-    test('installs a selected verified release even when periodic installation is disabled', () => {
-        mkdirSync(join(home, 'server'));
-        const result = sh(
-            `
-            acquire_lock() { :; }
-            current_version() { cat "$HOME/version"; }
-            echo 41 >"$HOME/version"
-            auto_update_idle() { :; }
-            host_arch() { echo x64; }
-            ctl() {
-                case $1 in
-                auto-update-download) printf '%s\\n' "$*" >"$HOME/download.log"; echo '42 1' ;;
-                server-update-state) printf '%s\\n' "$*" >>"$HOME/update.log" ;;
-                *) exit 99 ;;
-                esac
-            }
-            unpack_upgrade() { UNPACKED="$HOME/unpacked"; mkdir "$UNPACKED"; echo 42 >"$UNPACKED/VERSION"; echo 1 >"$UNPACKED/PROTOCOL"; }
-            upgrade_from_dir() { [ "$AUTO_UPGRADE:$MANUAL_UPGRADE" = 1:1 ]; echo 42 >"$HOME/version"; }
-            cmd_server_update 42 selected 123
-        `,
-            { CLOWDY_SERVER_DIR: join(home, 'server') }
-        );
-        expect({
-            code: result.code,
-            final: readFileSync(join(home, 'update.log'), 'utf8').trim().split('\n').at(-1)?.split(' ').slice(2),
-            selected: readFileSync(join(home, 'download.log'), 'utf8').trim().split(' ').at(-1),
-        }).toEqual({
-            code: 0,
-            final: ['selected', '42', 'successful'],
-            selected: '42',
-        });
-    });
+test('a deferred upgrade refuses a replacement daemon that lost the idle reservation during backup', () => {
+    const server = join(home, 'server');
+    const data = join(home, 'data');
+    const pkg = join(home, 'package');
+    mkdirSync(join(server, 'releases', '1'), { recursive: true });
+    mkdirSync(data);
+    mkdirSync(pkg);
+    writeFileSync(join(data, 'clowdy.db'), 'fixture database');
+    writeFileSync(join(server, 'releases', '1', 'VERSION'), '1');
+    writeFileSync(join(pkg, 'VERSION'), '2');
+    writeFileSync(join(home, 'pid'), '100');
+    symlinkSync('releases/1', join(server, 'current'));
+    const result = sh(
+        `
+        check_release_dir() { :; }
+        service_active() { :; }
+        have_systemd() { :; }
+        sc() { cat "$HOME/pid"; }
+        read_health() { :; }
+        health_value() {
+            case $1 in version) echo 1 ;; activeRuns) echo 0 ;; pid) cat "$HOME/pid" ;; esac
+        }
+        ctl() { if [ "$1" = backup ]; then echo 101 > "$HOME/pid"; else echo stable; fi; }
+        AUTO_UPGRADE=1
+        MANUAL_UPGRADE=1
+        AUTO_CHANNEL=stable
+        RESERVED_DAEMON_PID=100
+        AUTO_BACKGROUND_PID=100
+        upgrade_from_dir '${pkg}' 0
+    `,
+        { CLOWDY_SERVER_DIR: server, CLOWDY_DATA_DIR: data }
+    );
+    expect(result.code).toBe(1);
+    expect(result.err).toContain('the reserved daemon changed or became busy');
+    expect(sh('current_version', { CLOWDY_SERVER_DIR: server }).out.trim()).toBe('1');
+    expect(existsSync(join(server, 'state'))).toBe(false);
 });

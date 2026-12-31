@@ -127,6 +127,34 @@ describe('Usage', () => {
         expect(container.textContent).toContain('Chats per day');
     });
 
+    it('shows pull requests total and agent breakdown when selected', async () => {
+        const today = localDate(Date.now());
+        vi.spyOn(mac, 'getUsage').mockResolvedValue({
+            sourceId: crypto.randomUUID(),
+            startedAt: Date.now(),
+            counts: [{ period: today, projectId: 'prj_gone', pullRequests: 3, agentPullRequests: 2 }],
+            spaceNames: {},
+        });
+        vi.spyOn(server, 'getUsage').mockResolvedValue({
+            sourceId: crypto.randomUUID(),
+            startedAt: Date.now(),
+            counts: [{ period: today, projectId: 'prj_gone', pullRequests: 2, agentPullRequests: 0 }],
+            spaceNames: {},
+        });
+        await open('usage');
+        await vi.waitFor(() => expect(tile('Pull requests')?.textContent).toBe('Pull requests5'));
+
+        await press(tile('Pull requests')!);
+        expect(container.textContent).toContain('Pull requests per day');
+        expect(container.textContent).toContain('Created in Clowdy, including by agents: 2');
+
+        const plot = container.querySelector<HTMLElement>('[role="group"][tabindex="0"]')!;
+        plot.getBoundingClientRect = () => ({ left: 0, width: 100 }) as DOMRect;
+        await act(async () => plot.dispatchEvent(new PointerEvent('pointermove', { bubbles: true, clientX: 50 })));
+        expect(container.textContent).toContain('By agents2');
+        expect(container.textContent).toContain('Manual3');
+    });
+
     it('counts one day alone: from the menu, with the arrows and with a click on its bar', async () => {
         const yesterday = Date.now() - DAY_MS;
         const usage = { ...counted(3), startedAt: Date.now() - 20 * DAY_MS };

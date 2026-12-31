@@ -1,10 +1,17 @@
 // @vitest-environment happy-dom
-import { isHtmlPreview } from '@clowdy/protocol';
+import { extractHtmlPreview, isHtmlPreview } from '@clowdy/protocol';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { asciiPreview, hasClasses, htmlPreviewPage, type PreviewPage } from './optionPreview';
+import {
+    asciiPreview,
+    hasClasses,
+    hasWidgetPreview,
+    htmlPreviewPage,
+    isInteractiveWidget,
+    type PreviewPage,
+} from './optionPreview';
 import { previewCss } from './previewTailwind';
 import { AnsweredQuestion, QuestionPanel } from './QuestionPanel';
 import { dropQuestionDraft } from './questionDrafts';
@@ -87,6 +94,66 @@ describe('the previews of a question', () => {
         expect(cards()).toHaveLength(2);
         await openLarge(0);
         expect(dialog()?.textContent).not.toContain('Choose this option');
+    });
+
+    it('reuses chat clowdy-ui and clowdy-preview fences in option previews and question descriptions while keeping user answers as source', async () => {
+        const fencedHtml = '```clowdy-preview\n<div>Fenced mockup</div>\n```';
+        const staticWidget = '```clowdy-ui\n<box gap={2}><title>7 tiles</title></box>\n```';
+        const interactiveWidget =
+            '```clowdy-ui\n{@body const [tab,setTab] = DIL.useState("a")}\n<button onClick={() => setTab("b")}>Switch</button>\n```';
+
+        await act(async () =>
+            root.render(
+                <QuestionPanel
+                    question={question({
+                        description: 'Compare layouts:\n\n```clowdy-ui\n<title>Current layout</title>\n```',
+                        options: [
+                            { id: 'html', label: 'Fenced HTML', preview: fencedHtml },
+                            { id: 'static-dil', label: 'Static DIL', preview: staticWidget },
+                            { id: 'live-dil', label: 'Interactive DIL', preview: interactiveWidget },
+                        ],
+                    })}
+                    onAnswer={vi.fn()}
+                />
+            )
+        );
+
+        // Question description renders clowdy-ui widgets just like chat answers.
+        expect(container.querySelector('[data-message] [data-streamdown="widget"]')).not.toBeNull();
+
+        // Fenced clowdy-preview unwraps to the single HTML preview iframe + Run button.
+        expect(row('html').querySelector('iframe[data-html-preview]')?.getAttribute('src')).toBe('/preview-frame');
+        expect(row('html').querySelector('[data-slot="option-preview"] button')?.textContent).toContain('Run');
+
+        // Static clowdy-ui renders in a widget stage with the subtle expand icon button.
+        expect(
+            row('static-dil').querySelector('[data-preview-kind="widget"] [data-streamdown="widget"]')
+        ).not.toBeNull();
+        expect(row('static-dil').querySelector('iframe[data-html-preview]')).toBeNull();
+        expect(row('static-dil').querySelector('[data-slot="option-preview"] button')?.getAttribute('aria-label')).toBe(
+            'Open the preview of Static DIL'
+        );
+
+        // Interactive clowdy-ui renders in a widget stage and offers the Run button.
+        expect(row('live-dil').querySelector('[data-preview-kind="widget"] [data-streamdown="widget"]')).not.toBeNull();
+        expect(row('live-dil').querySelector('[data-slot="option-preview"] button')?.textContent).toContain('Run');
+
+        // Expanding a clowdy-ui option renders the widget live inside the dialog.
+        await openLarge(1);
+        expect(dialog()?.querySelector('[data-streamdown="widget"]')).not.toBeNull();
+
+        // User-typed custom answers never render live widgets even inside question views.
+        await act(async () =>
+            root.render(
+                <AnsweredQuestion
+                    question={question({
+                        answer: '```clowdy-ui\n<title>From user</title>\n```',
+                    })}
+                />
+            )
+        );
+        expect(container.querySelector('[data-own-answer] [data-streamdown="code-block"]')).not.toBeNull();
+        expect(container.querySelector('[data-own-answer] [data-streamdown="widget"]')).toBeNull();
     });
 });
 
@@ -189,11 +256,41 @@ describe('the page of an HTML preview', () => {
 });
 
 describe('the kind of a preview', () => {
-    it('is HTML when it starts with a tag', () => {
+    it('is HTML when it starts with a tag or wraps a standalone clowdy-preview fence', () => {
         expect(isHtmlPreview(' <div style="a">x</div>')).toBe(true);
         expect(isHtmlPreview('<br/>')).toBe(true);
         expect(isHtmlPreview('<-- back')).toBe(false);
         expect(isHtmlPreview('```\n<div>\n```')).toBe(false);
+        expect(isHtmlPreview('```html\n<div>\n```')).toBe(false);
+        expect(isHtmlPreview('```clowdy-ui\n<box/>\n```')).toBe(false);
+        expect(extractHtmlPreview('```clowdy-preview\n<div>hi</div>\n```')).toBe('<div>hi</div>');
+        expect(extractHtmlPreview('``` clowdy-preview demo\r\n<div>hi</div>\r\n```')).toBe('<div>hi</div>');
+        expect(extractHtmlPreview('~~~clowdy-preview\n<div>tilde</div>\n~~~')).toBe('<div>tilde</div>');
+        expect(
+            extractHtmlPreview('```clowdy-preview\n<div>a</div>\n```\n\n```clowdy-preview\n<div>b</div>\n```')
+        ).toBeUndefined();
+    });
+
+    it('detects top-level clowdy-ui widgets and distinguishes interactive ones from static ones', () => {
+        const staticDil = '```clowdy-ui\n<grid columns={3}><box><title>A</title></box></grid>\n```';
+        const spacedDil = '``` clowdy-ui\r\n<box><title>Spaced</title></box>\r\n```';
+        const tildeDil = '~~~clowdy-ui\n<box><title>Tilde</title></box>\n~~~';
+        const interactiveDil =
+            '```clowdy-ui\n{@body const [v,setV] = DIL.useState(1)}\n<slider aria-label="N" value={v} onChange={setV}/>\n```';
+        const nestedExample = '````md\n```clowdy-ui\n<button onClick={() => {}}/>\n```\n````';
+        const proseWithButtonWord = 'Click `<button>` below:\n\n```clowdy-ui\n<title>Static</title>\n```';
+
+        expect(hasWidgetPreview(staticDil)).toBe(true);
+        expect(isInteractiveWidget(staticDil)).toBe(false);
+        expect(hasWidgetPreview(spacedDil)).toBe(true);
+        expect(hasWidgetPreview(tildeDil)).toBe(true);
+        expect(hasWidgetPreview(interactiveDil)).toBe(true);
+        expect(isInteractiveWidget(interactiveDil)).toBe(true);
+        expect(hasWidgetPreview(nestedExample)).toBe(false);
+        expect(isInteractiveWidget(nestedExample)).toBe(false);
+        expect(hasWidgetPreview(proseWithButtonWord)).toBe(true);
+        expect(isInteractiveWidget(proseWithButtonWord)).toBe(false);
+        expect(hasWidgetPreview('```dil\n<button onClick={() => {}}/>\n```')).toBe(false);
     });
 
     it('is a drawing when it is one plain block, or ASCII art without its fence', () => {
@@ -201,6 +298,7 @@ describe('the kind of a preview', () => {
         expect(asciiPreview('\n┌──┐\n└──┘\n')).toBe('┌──┐\n└──┘');
         expect(asciiPreview('[a]     [b]')).toBe('[a]     [b]');
         expect(asciiPreview('```ts\nconst a = 1;\n```')).toBeUndefined();
+        expect(asciiPreview('~~~clowdy-ui\n<text>a     b</text>\n~~~')).toBeUndefined();
         expect(asciiPreview('Plain **words**')).toBeUndefined();
     });
 });

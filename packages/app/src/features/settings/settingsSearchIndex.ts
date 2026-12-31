@@ -49,6 +49,15 @@ export interface SettingsSearchEntry {
 }
 
 const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
+    {
+        id: 'developer-tools.catalog',
+        pageId: 'developer-tools',
+        targetId: 'developer-tools.catalog',
+        label: m.desktop_tools_title,
+        description: m.desktop_tools_description,
+        keywords:
+            'node npm npx bun pnpm python uv ripgrep rg jq java go rust cargo rustup docker git gh glab install ignore version developer tools',
+    },
     // Appearance
     {
         id: 'appearance.language',
@@ -584,6 +593,14 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'bitbucket codeberg azure devops gitea public key id_ed25519 id_rsa openssh',
     },
     {
+        id: 'source-control.commit-author',
+        pageId: 'source-control',
+        targetId: 'source-control.commit-author',
+        label: m.desktop_commit_author,
+        description: m.desktop_commit_author_form_description,
+        keywords: 'git identity user.name user.email name email committer',
+    },
+    {
         id: 'source-control.git-text-provider',
         pageId: 'source-control',
         targetId: 'source-control.git-text-provider',
@@ -994,11 +1011,13 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         options: () => [
             m.desktop_usage_tokens(),
             m.desktop_usage_cost(),
+            m.desktop_usage_pull_requests(),
             m.desktop_workspace_chats(),
             m.desktop_usage_messages(),
             m.desktop_usage_runs(),
+            'Worktrees',
         ],
-        keywords: 'statistics stats chart graph analytics spend money price',
+        keywords: 'statistics stats chart graph analytics spend money price pr',
     },
     {
         id: 'usage.sync',

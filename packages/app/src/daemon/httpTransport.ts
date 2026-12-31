@@ -11,6 +11,7 @@ import {
     memberRequestRevision,
     ROUTES,
     remoteBrowserTurnOf,
+    workspaceCommandRevision,
 } from '@clowdy/protocol';
 
 import { type ChannelConfig, resolveChannelConfig } from './channelConfig';
@@ -58,6 +59,9 @@ import type {
     CiRun,
     ClowdyEvent,
     CommandResult,
+    DeviceToolId,
+    DeviceToolIgnoreRequest,
+    DeviceToolInstallRequest,
     DirectoryListing,
     DocsTree,
     ErrorCode,
@@ -87,6 +91,8 @@ import type {
     GitHubRepositoryAccess,
     GitHubRepositoryAccessModeRequest,
     GitHubToolId,
+    GitIdentity,
+    GitIdentitySetup,
     GitInitRequest,
     GitInitResult,
     GitLabAccountResult,
@@ -211,6 +217,24 @@ const COMMAND_RETRY_MS = 500;
 const DESKTOP_PROXY_TURN_ATTEMPT_HEADER = 'x-clowdy-turn-attempt';
 /** A slow response may still complete: this timer only informs, it never aborts or retries it. */
 export const COMMUNICATION_DELAY_MS = 10_000;
+
+/** What a relay of this contract revision takes; a direct connection has none and needs no such answer. */
+const withRevision = (channel: ChannelConfig, revision: number | undefined): ChannelConfig =>
+    revision === undefined
+        ? channel
+        : {
+              ...channel,
+              capabilities: {
+                  ...channel.capabilities,
+                  setupRetry: revision >= workspaceCommandRevision({ type: 'chat.retrySetup' }),
+              },
+          };
+
+/** A connection that lists its operations says whether the device has the tools. A direct one lists none and may ask: an older daemon answers that it has no such route. */
+const takesDeviceTools = (channel: ChannelConfig, operations: readonly string[] | undefined): boolean =>
+    operations
+        ? ['tools-get', 'tools-install', 'tools-ignore'].every(operation => operations.includes(operation))
+        : channel.kind !== 'cloud-web';
 
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -432,6 +456,7 @@ const ENDPOINTS = {
     disconnectGitHubApp: { method: 'POST', path: ROUTES.githubAppDisconnect },
     getGitHubSetup: { method: 'GET', path: ROUTES.github, shared: true },
     getGitLabSetup: { method: 'GET', path: ROUTES.gitlab, shared: true },
+    getDeviceTools: { method: 'GET', path: ROUTES.tools, shared: true },
     getBriefbackStatus: { method: 'GET', path: ROUTES.briefback, shared: true },
     getPowerSettings: { method: 'GET', path: ROUTES.power },
     getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
@@ -509,6 +534,13 @@ export class HttpTransport implements Transport {
         this.#workspaceTurnPinning = workspaceTurnPinning;
         this.#workspaceRevision = workspaceRevision;
         this.#channel = resolveChannelConfig({ channel, isLocal, backendTunnel });
+        this.#channel = {
+            ...this.#channel,
+            capabilities: {
+                ...this.#channel.capabilities,
+                deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
+            },
+        };
         if (workspaceOperations)
             this.#channel = {
                 ...this.#channel,
@@ -525,6 +557,7 @@ export class HttpTransport implements Transport {
                         workspaceOperations.includes('hosted-browser-stream'),
                 },
             };
+        this.#channel = withRevision(this.#channel, workspaceRevision);
         this.#headers = headersFor(token, this.#channel);
         this.#refreshToken = refreshToken;
         this.#socketFetch = fetchImpl;
@@ -923,6 +956,7 @@ export class HttpTransport implements Transport {
                 ...this.#channel.capabilities,
                 spaceCloneTarget: workspaceOperations?.includes('git-space-clone-target'),
                 spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
+                deviceTools: takesDeviceTools(this.#channel, workspaceOperations),
                 deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                     operation => workspaceOperations?.includes(operation)
                 ),
@@ -932,6 +966,7 @@ export class HttpTransport implements Transport {
                     !!workspaceOperations?.includes('hosted-browser-stream'),
             },
         };
+        this.#channel = withRevision(this.#channel, workspaceRevision);
         // A refresh must never share a read that belonged to the previous daemon address.
         this.#underWay.clear();
         this.#snapshotQuerySupported = true;
@@ -1203,6 +1238,24 @@ export class HttpTransport implements Transport {
     async removeGitLabHost(host: string): Promise<GitLabSetup> {
         const route = `${ROUTES.gitlabHosts}?${new URLSearchParams({ host })}`;
         return this.#rpc('DELETE', route);
+    }
+
+    getDeviceTools: Transport['getDeviceTools'] = this.#endpoint('getDeviceTools');
+
+    async installDeviceTool(tool: DeviceToolId): Promise<void> {
+        await this.#write(ROUTES.toolsInstall, { tool } satisfies DeviceToolInstallRequest);
+    }
+
+    async ignoreDeviceTool(tool: DeviceToolId, ignored: boolean): Promise<void> {
+        await this.#write(ROUTES.toolsIgnore, { tool, ignored } satisfies DeviceToolIgnoreRequest);
+    }
+
+    getGitIdentity(): Promise<GitIdentitySetup> {
+        return this.#read(ROUTES.gitIdentity);
+    }
+
+    saveGitIdentity(identity: GitIdentity): Promise<GitIdentitySetup> {
+        return this.#write(ROUTES.gitIdentity, identity);
     }
 
     getSshKey(type?: SshKeyType): Promise<SshKeySetup> {

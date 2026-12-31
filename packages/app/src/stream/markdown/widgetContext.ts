@@ -6,5 +6,5 @@ export const WIDGET_FENCE = new RegExp(
     `(?:^|[^\`~])(?:\`{3,}|~{3,})[ \\t]*(?:${WIDGET_LANGUAGE}|${PREVIEW_LANGUAGE})(?:\\s|$)`
 );
 
-/** Only assistant answers supply a value. Other Markdown surfaces show widget and preview fences as source. */
+/** Only agent-authored surfaces (assistant answers and ask_user prompts/previews) supply a value. User-authored Markdown shows widget and preview fences as source. */
 export const WidgetStreamingContext = createContext<boolean | null>(null);

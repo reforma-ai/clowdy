@@ -38,6 +38,7 @@ import {
     prepareWorkspace,
     samePlace,
 } from '../domain/workspaces';
+import { GIT_ATTRIBUTION_SETTING } from '../engine/acp/catalog';
 import { COMPACT_TOOL } from '../engine/acp/mapper-core';
 import { hasOpenWorkPlanSteps } from '../engine/acp/work-plan';
 import { conflict, EngineFailure, errorMessage } from '../errors';
@@ -60,6 +61,8 @@ import {
     lostBackgroundMessage,
     memoryPrompt,
     openWorkPlanMessage,
+    PROVIDER_ATTRIBUTION_OFF,
+    PROVIDER_ATTRIBUTION_ON,
     PULL_REQUEST_ATTRIBUTION_TURN,
     skillAvailable,
     skillPrompt,
@@ -1430,6 +1433,7 @@ export class RunDriver {
                 runId,
                 signal: stopped,
                 setupTimeoutMs: config.timings.setupMs,
+                offerContinue: true,
                 ...(this.deps.gitNetwork && { network: this.deps.gitNetwork }),
             });
             // A Stop that came while nothing was running git (the wait for another chat, the reads) must not start a session.
@@ -1538,10 +1542,11 @@ export class RunDriver {
         settingsChanged?: string
     ) {
         // A retry stores the prompt already sent. Strip trailing runtime suffixes so they are not added again.
-        const suffix = `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`;
-        const withoutAttribution = work.nextPrompt?.endsWith(suffix)
-            ? work.nextPrompt.slice(0, -suffix.length)
-            : work.nextPrompt;
+        const clowdyAttribution = `\n\n${PULL_REQUEST_ATTRIBUTION_TURN}`;
+        const storedSuffix = [PROVIDER_ATTRIBUTION_OFF, PROVIDER_ATTRIBUTION_ON, '']
+            .map(instruction => (instruction ? `\n\n${instruction}${clowdyAttribution}` : clowdyAttribution))
+            .find(suffix => work.nextPrompt?.endsWith(suffix));
+        const withoutAttribution = storedSuffix ? work.nextPrompt?.slice(0, -storedSuffix.length) : work.nextPrompt;
         const source = withoutAttribution !== undefined ? stripOpenWorkPlanMessage(withoutAttribution) : undefined;
         // A compact turn is the command alone: work its session lost is told in the turn after it.
         const compact = this.isCompactCommand(engine, source);
@@ -1557,9 +1562,12 @@ export class RunDriver {
         const delivered = skillAvailable(this.deps.config.systemSkillsDir, 'orchestrate')
             ? prompt
             : withoutEntryLine(prompt);
+        const providerAttribution = this.deps.agents.setting(engine, GIT_ATTRIBUTION_SETTING.id)
+            ? PROVIDER_ATTRIBUTION_ON
+            : PROVIDER_ATTRIBUTION_OFF;
 
         return {
-            prompt: compact ? delivered : `${delivered}${suffix}`,
+            prompt: compact ? delivered : `${delivered}\n\n${providerAttribution}${clowdyAttribution}`,
             lost: lostItems !== undefined,
             compact,
         };

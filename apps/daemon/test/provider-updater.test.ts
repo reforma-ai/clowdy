@@ -343,6 +343,9 @@ describe('what the updater printed', () => {
             '100% Installing Done: 2.2.0'
         );
         expect(outputTail('\n\n  \n')).toBe('');
+        expect(outputTail('#### 5.6%\r############## 45.3%')).toBe('45.3%');
+        expect(outputTail('######## 100.0%\nbun was installed\n')).toBe('100.0% bun was installed');
+        expect(outputTail('# Read this first\n')).toBe('# Read this first');
         const long = outputTail(`${'x'.repeat(1000)}\n`);
         expect(long.length).toBeLessThanOrEqual(401);
         expect(long.startsWith('…')).toBe(true);

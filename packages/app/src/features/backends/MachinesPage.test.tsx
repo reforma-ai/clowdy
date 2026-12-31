@@ -1929,7 +1929,7 @@ describe('Machines page', () => {
             await press(items[0]);
             await settle();
             if (route === 'connected-ssh') {
-                expect(check).toHaveBeenCalledWith(BUILD.id);
+                expect(check).toHaveBeenCalledWith(BUILD.id, undefined);
                 expect(apply).toHaveBeenCalledExactlyOnceWith(BUILD.id, 42);
                 expect(bridge.request).not.toHaveBeenCalledWith(expect.objectContaining({ path }));
             } else {

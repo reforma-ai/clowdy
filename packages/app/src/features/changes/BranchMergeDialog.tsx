@@ -10,23 +10,24 @@ import { SplitButton } from '@clowdy/components/SplitButton';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { AiStar, AttentionCircle, Check, ChevronDown, MergeBase, MergeInto } from '@clowdy/icons/14';
+import { AiStar, ArrowUpRight, AttentionCircle, Check, ChevronDown, MergeBase, MergeInto } from '@clowdy/icons/14';
 import { errorMessage } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Transport, TransportError } from '../../daemon/transport';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
+import { displayError } from '../../shared/i18nDaemon';
 import { type PickerOption, PickerPopover } from '../../shared/PickerPopover';
 import { CommitList } from '../chats/CommitList';
 import { SummaryGroup } from '../chats/SummaryRow';
-import { refreshFolderGit } from '../openWith';
+import { openEffects, refreshFolderGit } from '../openWith';
 import styles from './BranchMergeDialog.module.css';
 import { cachedBranchListing, readBranchListing } from './branchListings';
 import { usePullRequestCreation } from './CreatePullRequest';
 import { RUNNING_WORDS, SYNC_WORDS } from './changesActions';
 import { confirmAbortMerge } from './confirmAbortMerge';
-import { forgeWords } from './forgeWords';
+import { forgeWords, pullRequestNumber } from './forgeWords';
 import { showGitFailure } from './GitFailureDialog';
 import { gitAutoSyncOf } from './gitAutoSync';
 import { type GitPlaceKey, gitFactsOf, type PlaceFacts, placeRef } from './gitFacts';
@@ -160,7 +161,7 @@ function failureOf(error: unknown): Failure {
         }
     }
 
-    return { message: error.message, hint: error.hint, details };
+    return { message: displayError(error), hint: error.hint, details };
 }
 
 const STRATEGIES: Record<DialogStrategy, { label: string; description: string }> = {
@@ -379,7 +380,6 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
             : undefined;
     const { generation } = usePullRequestCreation({ facts: remote.facts, selected: requestSelection });
     const requestWords = forgeWords(requestInfo?.provider);
-    const existing = requestInfo?.pullRequest?.state;
     const canGenerate = requestSelection && generation && !generation.disabled && !generation.generating;
     const generate = () => {
         if (!canGenerate) return;
@@ -816,7 +816,9 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                                         strategy === 'rebase'
                                             ? m.desktop_workspace_rebase_failed()
                                             : m.desktop_workspace_merge_failed(),
-                                        cause
+                                        cause,
+                                        undefined,
+                                        transport
                                     );
                             },
                         },
@@ -902,31 +904,48 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
             )}
         </Menu>
     );
+    // A protected branch takes the work through a pull request alone, so one that is open already is where to go on.
+    const branchRequest = requestInfo?.pullRequest;
+    const openRequest =
+        protectedDestination &&
+        !result &&
+        !actionStatus &&
+        (branchRequest?.state === 'open' || branchRequest?.state === 'draft')
+            ? branchRequest
+            : undefined;
+    const requestLabel = openRequest ? (
+        <>
+            <ArrowUpRight aria-hidden="true" />
+            {m.desktop_git_request_open({ request: pullRequestNumber(openRequest.number, requestInfo?.provider) })}
+        </>
+    ) : (
+        m.desktop_git_request_generate({ request: requestWords.short })
+    );
+    const doneLabel = pending === 'sync' ? syncLabel : `Sync ${result?.target}`;
+    const primaryLabel = result ? doneLabel : (actionStatus ?? (protectedDestination ? requestLabel : actionLabel));
     // The merge, or Sync once a merge is done; it is not shown for a merge that stopped on conflicts.
     const primary = {
         size: 'md',
         color: 'contrast',
         fullWidth: true,
-        isDisabled: !result && (protectedDestination ? !canGenerate : !canMerge),
+        isDisabled: !result && !openRequest && (protectedDestination ? !canGenerate : !canMerge),
         disabledReason:
-            protectedDestination && !upToDate && !canGenerate
-                ? existing === 'open' || existing === 'draft'
-                    ? m.desktop_git_request_existing({ request: requestWords.request })
-                    : (generation?.detail ?? m.desktop_git_request_target_changed())
+            protectedDestination && !upToDate && !canGenerate && !openRequest
+                ? (generation?.detail ?? m.desktop_git_request_target_changed())
                 : undefined,
         isPending: pending === 'sync',
         onPress:
             result?.state === 'done'
                 ? () => void run({ action: 'sync', target: result.target, commit: result.commit })
-                : protectedDestination
-                  ? generate
-                  : merge,
-        children: result
-            ? pending === 'sync'
-                ? syncLabel
-                : `Sync ${result.target}`
-            : (actionStatus ??
-              (protectedDestination ? m.desktop_git_request_generate({ request: requestWords.short }) : actionLabel)),
+                : openRequest
+                  ? () => {
+                        openEffects.openUrl(openRequest.url);
+                        modal.cancel();
+                    }
+                  : protectedDestination
+                    ? generate
+                    : merge,
+        children: primaryLabel,
     } as const;
 
     return (

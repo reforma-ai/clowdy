@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { open, rm } from 'node:fs/promises';
+import { open, readFile, rm, writeFile } from 'node:fs/promises';
 
 import { MANIFEST_FILE, openManifest } from '../../desktop/src/main/bundleManifest';
 import {
@@ -88,11 +88,12 @@ export async function discoverAutoUpdate({
         assets = `download/v${release.minShell}`;
         response = await get(`${assets}/${manifestName}`);
     }
-    const manifest = openServerManifest(await manifestText(response), publicKey, version, protocol);
+    const signedManifest = await manifestText(response);
+    const manifest = openServerManifest(signedManifest, publicKey, version, protocol);
     const archive = manifest.archives[arch];
     if (archive.size > ARCHIVE_LIMIT) throw new Error('The server package is too large');
 
-    return { version, protocol, manifest, assets };
+    return { version, protocol, manifest, signedManifest, assets };
 }
 
 /** Recheck the announcement and verify the exact architecture archive before installation. */
@@ -108,7 +109,7 @@ export async function downloadAutoUpdate({
     if (expectedVersion !== undefined && candidate?.version !== expectedVersion)
         throw new Error('The selected server release is no longer available');
     if (!candidate) return undefined;
-    const { version, protocol, manifest, assets } = candidate;
+    const { version, protocol, manifest, signedManifest, assets } = candidate;
     const {
         arch,
         request = fetch,
@@ -126,10 +127,35 @@ export async function downloadAutoUpdate({
         });
         verifyServerArchiveDigest(manifest, arch, actualSize, hash.digest('hex'));
         await output.close();
+        await writeFile(`${destination}.manifest`, signedManifest, { mode: 0o600 });
     } catch (error) {
         await output.close().catch(() => undefined);
         await rm(destination, { force: true });
         throw error;
     }
     return { version, protocol };
+}
+
+/** Reopen the retained signed metadata and hash the archive again before any resumed activation. */
+export async function verifyPreparedUpdate(
+    destination: string,
+    source: ReleaseSource,
+    arch: ServerArchitecture,
+    version: number,
+    protocol: number
+): Promise<void> {
+    const manifest = openServerManifest(
+        await readFile(`${destination}.manifest`, 'utf8'),
+        source.publicKey,
+        version,
+        protocol
+    );
+    const hash = createHash('sha256');
+    let size = 0;
+    for await (const chunk of Bun.file(destination).stream()) {
+        size += chunk.length;
+        if (size > ARCHIVE_LIMIT) throw new Error('The server package is too large');
+        hash.update(chunk);
+    }
+    verifyServerArchiveDigest(manifest, arch, size, hash.digest('hex'));
 }

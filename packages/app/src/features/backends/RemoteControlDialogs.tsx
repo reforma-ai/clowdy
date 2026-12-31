@@ -660,6 +660,9 @@ const ConnectMachineFlow = observer(function ConnectMachineFlow({
                                                 value={`curl -fsSL https://reforma-ai.github.io/clowdy/install.sh | bash${releaseChannel === 'dev' ? ' -s -- --channel dev' : ''}`}
                                             />
                                         )}
+                                        <Text variant="sm" color="secondary">
+                                            {m.desktop_connections_regular_user_recommended()}
+                                        </Text>
                                     </div>
 
                                     {useCodeOnLinux ? (

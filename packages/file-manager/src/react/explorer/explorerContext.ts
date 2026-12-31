@@ -6,7 +6,7 @@ import { isMac } from '../platform';
 import type { NodeApi } from 'react-arborist';
 import type { FileManager } from '../../FileManager';
 import type { FileEntry, FileKind } from '../../provider';
-import type { FileMenuItem } from './ExplorerMenu';
+import type { FileMenuItem } from '../HostMenuItem';
 
 /** An explorer row: a listed path, the inline row for a new one (`DRAFT_ID`), or the gray label that heads a scope's root (`heading`). */
 export interface ExplorerItem {

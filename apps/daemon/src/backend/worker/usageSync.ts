@@ -15,6 +15,22 @@ const START_DELAY_MS = 60_000;
 const INTERVAL_MS = 60 * 60_000;
 /** What one request may weigh: the backend takes 256 KB. */
 const MAX_BODY_BYTES = 200_000;
+/** Counts added after the initial usage sync schema: older backends refuse unknown fields with `invalid`. */
+const LEGACY_UNSUPPORTED_COUNTS = ['pullRequests', 'agentPullRequests'] as const;
+
+function stripLegacyUnsupported(period: UsagePeriodRecords): UsagePeriodRecords | undefined {
+    const records = period.records.flatMap(record => {
+        const next = { ...record };
+        for (const key of LEGACY_UNSUPPORTED_COUNTS) delete next[key];
+        return USAGE_COUNTS.some(key => next[key]) ? [next] : [];
+    });
+    if (records.length === 0) return undefined;
+    return {
+        period: period.period,
+        digest: createHash('sha256').update(JSON.stringify(records)).digest('hex'),
+        records,
+    };
+}
 
 /**
  * What leaves the device: a date, an agent, a model, counts, and the ID of a Space the backend has itself. Spaces of this device alone become one record
@@ -143,6 +159,32 @@ export class UsageSync {
             } catch (error) {
                 // Periods that are refused must not hold back the later ones.
                 if (!(error instanceof CommandError) || error.code !== 'invalid') throw error;
+                const hasNewCounts = periods.some(({ records }) =>
+                    records.some(record => LEGACY_UNSUPPORTED_COUNTS.some(key => record[key]))
+                );
+                if (hasNewCounts) {
+                    const legacy = periods.flatMap(period => {
+                        const stripped = stripLegacyUnsupported(period);
+                        return stripped && known.periods[stripped.period] !== stripped.digest ? [stripped] : [];
+                    });
+                    if (legacy.length > 0) {
+                        try {
+                            const { enabled } = await this.#request<{ enabled: boolean }>(membership, 'PUT', path, {
+                                startedAt,
+                                periods: legacy,
+                            });
+                            if (!enabled) return;
+                            continue;
+                        } catch (fallbackError) {
+                            if (!(fallbackError instanceof CommandError) || fallbackError.code !== 'invalid')
+                                throw fallbackError;
+                            console.warn('[clowdy] A backend refused usage totals:', fallbackError.message);
+                            continue;
+                        }
+                    } else {
+                        continue;
+                    }
+                }
                 console.warn('[clowdy] A backend refused usage totals:', error.message);
             }
         }

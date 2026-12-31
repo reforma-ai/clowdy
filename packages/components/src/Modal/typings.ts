@@ -87,7 +87,7 @@ export interface ModalOptions<Props extends ModalComponentProps = any> {
     scrollable?: boolean | 'hidden' | 'overlay' | 'window';
 
     overlay: boolean; // Backdrop layer (covers content behind and makes it clickable to close)
-    shadow: boolean; // Dim the overlay (semi-transparent dark background). If true, enables overlay. Overlay can be transparent (no shadow) or dimmed (with shadow)
+    shadow: boolean; // Dim the overlay (semi-transparent dark background). Defaults to true for unanchored top-level modals; enables overlay unless false.
     /** Optional content layered on the overlay, before the window (inside ModalProvider). */
     overlayBackdrop?: ModalComponent;
     clickOut: boolean; // Click outside (on overlay or elements outside the window) closes the modal

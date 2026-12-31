@@ -1,14 +1,18 @@
 import { Database } from 'bun:sqlite';
 import { afterAll, afterEach, describe, expect, test } from 'bun:test';
+import { mkdirSync, realpathSync } from 'node:fs';
 import { join } from 'node:path';
 import { defaultAutopilotPolicy, preferencesFromAutopilotPolicy } from '@clowdy/protocol';
 
 import { workerStoreFor } from '../src/backend/client';
 import { BrowserBroker } from '../src/browser/broker';
 import { writeAutopilotProfiles } from '../src/db/appSettings';
+import { getChat } from '../src/db/chats';
+import { listItems } from '../src/db/items';
 import { getProject } from '../src/db/projects';
 import { upsertRun } from '../src/db/runs';
 import { setChatAutopilot } from '../src/domain/chats';
+import { git as runGit } from '../src/domain/git';
 import { appendItem } from '../src/domain/items';
 import { projectSnapshot } from '../src/domain/snapshots';
 import { ToolBridge } from '../src/engine/acp/bridge';
@@ -157,6 +161,270 @@ describe('the tool vocabulary', () => {
         expect(notes.map((note: { text: string; state: string }) => [note.text, note.state])).toEqual([
             ['Editing the config', 'idle'],
             ['Reading the config', 'idle'],
+        ]);
+    });
+
+    test('board_post with broadcast live-steers only currently running steerable peers in the same canonical worktree', async () => {
+        const { script, hold } = holding();
+        const { h, engine, project, chat, orchestrator, toolsOf, exec } = await setup(script);
+        engine.steerAnswer = () => true;
+        h.store.db.query('UPDATE chats SET orchestrator_run_id = ? WHERE id = ?').run(orchestrator.id, chat.id);
+        upsertRun(h.store.db, { ...h.run(orchestrator.id), status: 'running' });
+
+        // Running peer in a nested folder of the same worktree (should be live-steered).
+        const nested = join(project.path, 'packages', 'sub');
+        mkdirSync(nested, { recursive: true });
+        const peerSame = h.ok('chat.create', { projectId: project.id, title: 'Peer same' }).chat;
+        const peerSameSent = h.ok('chat.send', { chatId: peerSame.id, text: 'Work in main checkout' });
+        await waitFor(() => h.run(peerSameSent.runId).status === 'running', 'same-worktree peer running');
+        h.store.db.query('UPDATE runs SET cwd = ? WHERE id = ?').run(nested, peerSameSent.runId);
+
+        // Running peer with a paused queue in the same worktree (must NOT be steered).
+        const peerPaused = h.ok('chat.create', { projectId: project.id, title: 'Peer paused' }).chat;
+        const peerPausedSent = h.ok('chat.send', { chatId: peerPaused.id, text: 'Work paused' });
+        await waitFor(() => h.run(peerPausedSent.runId).status === 'running', 'paused peer running');
+        h.store.db.query("UPDATE chats SET queue_paused = 'stopped' WHERE id = ?").run(peerPaused.id);
+
+        // Running peer in a separate git worktree of the same repo (must NOT be steered).
+        const otherWorktree = join(project.path, '..', 'other-wt');
+        await runGit(project.path, ['worktree', 'add', '-b', 'peer-other-branch', otherWorktree]);
+        const peerOther = h.ok('chat.create', { projectId: project.id, title: 'Peer other worktree' }).chat;
+        const peerOtherSent = h.ok('chat.send', { chatId: peerOther.id, text: 'Work in other worktree' });
+        await waitFor(() => h.run(peerOtherSent.runId).status === 'running', 'other-worktree peer running');
+        h.store.db.query('UPDATE runs SET cwd = ? WHERE id = ?').run(otherWorktree, peerOtherSent.runId);
+
+        // Idle (succeeded) peer in the same worktree (must NOT be woken).
+        const peerIdle = h.ok('chat.create', { projectId: project.id, title: 'Peer idle' }).chat;
+        const idleRun = h.daemon.services.runs.createRun({
+            project: getProject(h.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: peerIdle.id,
+            summary: 'Idle',
+        });
+        h.store.db.query('UPDATE chats SET orchestrator_run_id = ? WHERE id = ?').run(idleRun.id, peerIdle.id);
+        upsertRun(h.store.db, { ...h.run(idleRun.id), status: 'succeeded' });
+
+        // Waiting-for-user peer in the same worktree (must NOT be steered).
+        const peerAsking = h.ok('chat.create', { projectId: project.id, title: 'Peer asking' }).chat;
+        const askingRun = h.daemon.services.runs.createRun({
+            project: getProject(h.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: peerAsking.id,
+            summary: 'Asking',
+        });
+        h.store.db.query('UPDATE chats SET orchestrator_run_id = ? WHERE id = ?').run(askingRun.id, peerAsking.id);
+        upsertRun(h.store.db, { ...h.run(askingRun.id), status: 'running', awaitingUser: true });
+
+        // Waiting-background peer in the same worktree (must NOT be woken).
+        const peerBg = h.ok('chat.create', { projectId: project.id, title: 'Peer bg' }).chat;
+        const bgRun = h.daemon.services.runs.createRun({
+            project: getProject(h.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: peerBg.id,
+            summary: 'Bg',
+        });
+        h.store.db.query('UPDATE chats SET orchestrator_run_id = ? WHERE id = ?').run(bgRun.id, peerBg.id);
+        upsertRun(h.store.db, { ...h.run(bgRun.id), status: 'waiting_background' });
+
+        // Archived running peer in the same worktree (must NOT be steered).
+        const peerArchived = h.ok('chat.create', { projectId: project.id, title: 'Peer archived' }).chat;
+        const archivedRun = h.daemon.services.runs.createRun({
+            project: getProject(h.store.db, project.id)!,
+            role: 'orchestrator',
+            chatId: peerArchived.id,
+            summary: 'Archived',
+        });
+        h.store.db
+            .query('UPDATE chats SET orchestrator_run_id = ?, archived_at = ? WHERE id = ?')
+            .run(archivedRun.id, Date.now(), peerArchived.id);
+        upsertRun(h.store.db, { ...h.run(archivedRun.id), status: 'running' });
+
+        // Broadcast from a nested directory of the main worktree.
+        const result = await exec(orchestrator, 'board_post', {
+            text: 'Regenerated protocol types',
+            cwd: nested,
+            broadcast: true,
+        });
+
+        expect(result.broadcast).toEqual({
+            worktree: realpathSync(project.path),
+            delivered: [{ chatId: peerSame.id, title: 'Peer same', delivery: 'steered' }],
+        });
+
+        // Delivered live into the active turn with informational framing, leaving the queue untouched.
+        expect(engine.steered).toHaveLength(1);
+        expect(engine.steered[0]).toContain('Worktree broadcast');
+        expect(engine.steered[0]).toContain('Regenerated protocol types');
+        expect(engine.steered[0]).toContain('do not reply or broadcast an acknowledgement');
+        expect(getChat(h.store.db, peerSame.id)?.queue ?? []).toHaveLength(0);
+        const peerItems = listItems(h.store.db, peerSameSent.runId, 0);
+        expect(peerItems.at(-1)?.body).toMatchObject({
+            kind: 'user',
+            text: 'Regenerated protocol types',
+            from: { kind: 'chat', chatId: chat.id, title: chat.title },
+        });
+
+        // Sender and every excluded peer remain untouched.
+        expect(getChat(h.store.db, chat.id)?.queue ?? []).toHaveLength(0);
+        expect(listItems(h.store.db, peerPausedSent.runId, 0)).toHaveLength(1);
+        expect(listItems(h.store.db, peerOtherSent.runId, 0)).toHaveLength(1);
+        expect(h.run(idleRun.id).status).toBe('succeeded');
+        expect(getChat(h.store.db, peerIdle.id)?.queue ?? []).toHaveLength(0);
+        expect(getChat(h.store.db, peerAsking.id)?.queue ?? []).toHaveLength(0);
+        expect(h.run(bgRun.id).status).toBe('waiting_background');
+        expect(getChat(h.store.db, peerBg.id)?.queue ?? []).toHaveLength(0);
+        expect(getChat(h.store.db, peerArchived.id)?.queue ?? []).toHaveLength(0);
+
+        // The note is still published on the 30-minute space board.
+        const { notes } = await exec(orchestrator, 'board_list');
+        expect(notes).toMatchObject([{ text: 'Regenerated protocol types', chatId: chat.id }]);
+
+        // A native sub-agent broadcasting still excludes its own root chat and delivers to peers.
+        const subagent: Run = {
+            ...orchestrator,
+            id: 'run_sub_broadcast',
+            parentRunId: orchestrator.id,
+            rootRunId: orchestrator.id,
+            chatId: undefined,
+            role: 'executor',
+            origin: 'native',
+            name: 'Sub-agent',
+            status: 'running',
+        };
+        upsertRun(h.store.db, subagent);
+        const subResult = (await toolsOf(subagent)
+            .find(tool => tool.name === 'board_post')!
+            .execute(
+                { text: 'Schema updated by sub-agent', cwd: project.path, broadcast: true },
+                new AbortController().signal
+            )) as {
+            broadcast: { delivered: { chatId: string; title: string; delivery: string }[] };
+        };
+        expect(subResult.broadcast.delivered).toEqual([
+            { chatId: peerSame.id, title: 'Peer same', delivery: 'steered' },
+        ]);
+        expect(getChat(h.store.db, chat.id)?.queue ?? []).toHaveLength(0);
+
+        hold.release();
+    });
+
+    test('board_post with broadcast never queues or wakes peers when steering is unsupported or refused', async () => {
+        // 1. Engine without steering support (`cannotSteer === true`).
+        const holdUnsupported = latch();
+        const unsupported = await setup(holding(holdUnsupported).script);
+        unsupported.h.store.db
+            .query('UPDATE chats SET orchestrator_run_id = ? WHERE id = ?')
+            .run(unsupported.orchestrator.id, unsupported.chat.id);
+        upsertRun(unsupported.h.store.db, { ...unsupported.h.run(unsupported.orchestrator.id), status: 'running' });
+
+        const nonSteerPeer = unsupported.h.ok('chat.create', {
+            projectId: unsupported.project.id,
+            title: 'Non-steerable peer',
+        }).chat;
+        const nonSteerSent = unsupported.h.ok('chat.send', { chatId: nonSteerPeer.id, text: 'First turn' });
+        await waitFor(() => unsupported.h.run(nonSteerSent.runId).status === 'running', 'non-steerable peer running');
+
+        const skipped = await unsupported.exec(unsupported.orchestrator, 'board_post', {
+            text: 'Schema changed',
+            cwd: unsupported.project.path,
+            broadcast: true,
+        });
+        expect(skipped.broadcast.delivered).toEqual([]);
+        expect(unsupported.engine.steered).toEqual([]);
+        expect(getChat(unsupported.h.store.db, nonSteerPeer.id)?.queue ?? []).toEqual([]);
+
+        const turnsBeforeFinish = unsupported.engine.turns.length;
+        holdUnsupported.release();
+        await waitFor(
+            () => unsupported.h.run(nonSteerSent.runId).status === 'succeeded',
+            'non-steerable peer finished'
+        );
+        await Bun.sleep(30);
+        expect(unsupported.engine.turns.length).toBe(turnsBeforeFinish);
+
+        // 2. Steerable engine that refuses the steer (`steerAnswer` returns false).
+        const holdRefused = latch();
+        const refused = await setup(holding(holdRefused).script);
+        refused.engine.steerAnswer = () => false;
+        refused.h.store.db
+            .query('UPDATE chats SET orchestrator_run_id = ? WHERE id = ?')
+            .run(refused.orchestrator.id, refused.chat.id);
+        upsertRun(refused.h.store.db, { ...refused.h.run(refused.orchestrator.id), status: 'running' });
+
+        const refusedPeer = refused.h.ok('chat.create', {
+            projectId: refused.project.id,
+            title: 'Refusing peer',
+        }).chat;
+        const refusedSent = refused.h.ok('chat.send', { chatId: refusedPeer.id, text: 'First turn' });
+        await waitFor(() => refused.h.run(refusedSent.runId).status === 'running', 'refusing peer running');
+
+        const refusedResult = await refused.exec(refused.orchestrator, 'board_post', {
+            text: 'Build broken',
+            cwd: refused.project.path,
+            broadcast: true,
+        });
+        expect(refusedResult.broadcast.delivered).toEqual([]);
+        expect(refused.engine.steered).toHaveLength(1);
+        expect(getChat(refused.h.store.db, refusedPeer.id)?.queue ?? []).toEqual([]);
+        expect(listItems(refused.h.store.db, refusedSent.runId, 0)).toHaveLength(1);
+
+        const refusedTurnsBeforeFinish = refused.engine.turns.length;
+        holdRefused.release();
+        await waitFor(() => refused.h.run(refusedSent.runId).status === 'succeeded', 'refusing peer finished');
+        await Bun.sleep(30);
+        expect(refused.engine.turns.length).toBe(refusedTurnsBeforeFinish);
+    });
+
+    test('board_post rate-limits broadcasts to 3 per minute per chat, resets after 60s, and never blocks plain posts', async () => {
+        const { h, project, chat, orchestrator, exec } = await setup();
+        h.store.db.query('UPDATE chats SET orchestrator_run_id = ? WHERE id = ?').run(orchestrator.id, chat.id);
+        upsertRun(h.store.db, { ...h.run(orchestrator.id), status: 'running' });
+
+        for (let index = 1; index <= 3; index++) {
+            const posted = await exec(orchestrator, 'board_post', {
+                text: `Broadcast ${index}`,
+                cwd: project.path,
+                broadcast: true,
+            });
+            expect(posted.broadcast).toEqual({ worktree: realpathSync(project.path), delivered: [] });
+        }
+
+        await expect(
+            exec(orchestrator, 'board_post', {
+                text: 'Broadcast 4',
+                cwd: project.path,
+                broadcast: true,
+            })
+        ).rejects.toMatchObject({ code: 'conflict' });
+
+        // Refused broadcast is not posted, while a plain board_post still succeeds.
+        const plain = await exec(orchestrator, 'board_post', {
+            text: 'Plain note after limit',
+            cwd: project.path,
+        });
+        expect(plain.broadcast).toBeUndefined();
+
+        // Advancing past the 60-second window allows broadcasting again.
+        const realNow = Date.now;
+        try {
+            Date.now = () => realNow() + 60_001;
+            const afterWindow = await exec(orchestrator, 'board_post', {
+                text: 'Broadcast after cooldown',
+                cwd: project.path,
+                broadcast: true,
+            });
+            expect(afterWindow.broadcast).toEqual({ worktree: realpathSync(project.path), delivered: [] });
+        } finally {
+            Date.now = realNow;
+        }
+
+        const { notes } = await exec(orchestrator, 'board_list');
+        expect(notes.map((note: { text: string }) => note.text)).toEqual([
+            'Broadcast 1',
+            'Broadcast 2',
+            'Broadcast 3',
+            'Plain note after limit',
+            'Broadcast after cooldown',
         ]);
     });
     test('an orchestrator has the task, thread, workflow and chat tools, and ask_user only when Grill is enabled', async () => {
