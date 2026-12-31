@@ -246,15 +246,19 @@ describe('AppearancePage', () => {
         expect(lightSelect.textContent).toContain('Reforma');
         expect(darkSelect.textContent).toContain('Reforma');
 
-        // Clicking Edit on the Dark row opens the 3-knob editor directly beneath Dark and previews Dark mode.
-        const editButtons = [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit"]')];
-        expect(editButtons).toHaveLength(2);
-        act(() => editButtons[1].click());
+        // Clicking Refine as custom on the Dark row opens the 3-knob editor directly beneath Dark and previews Dark mode.
+        const refineButtons = [
+            ...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Refine as custom"]'),
+        ];
+        expect(refineButtons).toHaveLength(2);
+        expect(refineButtons[0].getAttribute('data-variant')).toBe('filling');
+        expect(refineButtons[1].getAttribute('data-variant')).toBe('filling');
+        act(() => refineButtons[1].click());
 
         expect(document.documentElement.classList.contains('dark')).toBe(true);
         expect(container.querySelector('input[aria-label="Theme name"]')).toBeNull();
 
-        // Adjusting contrast saves directly into the single Custom dark slot.
+        // Adjusting contrast saves directly into the single Custom dark slot and updates the tooltip/label to Refine.
         const slider = container.querySelector<HTMLInputElement>('input[type="range"][aria-label="Contrast"]')!;
         expect(darkSelect.compareDocumentPosition(slider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         act(() => {
@@ -268,14 +272,16 @@ describe('AppearancePage', () => {
             dark: { base: '#242526', accent: '#d97348', contrast: 72 },
         });
         expect(darkSelect.textContent).toContain('Custom');
+        expect(refineButtons[1].getAttribute('aria-label')).toBe('Refine');
+        expect(refineButtons[0].getAttribute('aria-label')).toBe('Refine as custom');
 
         // Closing the editor restores the active OS mode while keeping the saved Dark theme intact.
-        act(() => editButtons[1].click());
+        act(() => refineButtons[1].click());
         expect(document.documentElement.classList.contains('dark')).toBe(false);
         expect(JSON.parse(localStorage.getItem('clowdy:custom-themes') ?? '{}').dark?.contrast).toBe(72);
 
-        // Opening Edit on Light row renders the editor directly below Light (before Dark) and opens Accent picker.
-        act(() => editButtons[0].click());
+        // Opening Refine as custom on Light row renders the editor directly below Light (before Dark) and opens Accent picker.
+        act(() => refineButtons[0].click());
         const lightSlider = container.querySelector<HTMLInputElement>('input[type="range"][aria-label="Contrast"]')!;
         expect(lightSelect.compareDocumentPosition(lightSlider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         expect(lightSlider.compareDocumentPosition(darkSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();

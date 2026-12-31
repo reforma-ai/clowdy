@@ -30,6 +30,7 @@ Decisions already made: <paths of the settled records, with the reason in a few 
 Owns: <paths>. Do not edit anything else; put changes needed elsewhere in your report.
 Contract with other agents: <endpoint, types, format>.
 Done when: <checkable result>. Run: <needed focused checks or none until integration; any required stage gate>. Review: <self | assigned reviewer | grouped later>. Reuse: <valid existing evidence>. The parent owns the final integrated gate unless delegated.
+Policy: <applicable testing, review and delivery limits from the coordinating chat>.
 Where: work in <cwd>. Documents: <relevant paths>; coordinate shared files. Commit: <no | yes, your own paths>.
 Report: <the form this work calls for>, then what you ran and what it showed, then what is left.
 ```

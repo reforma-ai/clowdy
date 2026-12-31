@@ -7,6 +7,7 @@ import { observer } from 'mobx-react-lite';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
+import { confirmToolLicense } from '../../shared/confirmToolLicense';
 import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
 import { LinkButton } from '../../shared/LinkButton';
 import { useRootStore } from '../../stores';
@@ -82,7 +83,7 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
         }
     };
 
-    const install = async () => {
+    const install = async (licenseAccepted?: boolean) => {
         if (!tool || busy.current) return;
         setInstallError('');
         const failure = failureOf();
@@ -91,7 +92,7 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
             busy.current = true;
             setPending('install');
             try {
-                await tools.install(tool.id);
+                await tools.install(tool.id, licenseAccepted);
                 accepted = true;
                 return true;
             } catch (error) {
@@ -152,7 +153,7 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
                     color="contrast"
                     isPending={installing}
                     isDisabled={!!pending}
-                    onPress={() => void install()}
+                    onPress={() => confirmToolLicense(tool, accepted => void install(accepted))}
                 >
                     {m.desktop_install_name({ name: tool.name })}
                 </Button>
@@ -195,7 +196,7 @@ export const WorkspaceSetupActions = observer(function WorkspaceSetupActions({
                             isOpen={operation.showUpdate}
                             onOpenChange={operation.changeOpen}
                             maintenance={operation.maintenance}
-                            onRetry={() => void install()}
+                            onRetry={() => tool && confirmToolLicense(tool, accepted => void install(accepted))}
                         />
                     </Suspense>
                 </PlaceTransportProvider>

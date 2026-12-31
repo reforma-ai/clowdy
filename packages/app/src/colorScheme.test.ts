@@ -5,10 +5,13 @@ import {
     buildColorSchemeCss,
     type ColorSchemeState,
     colorSchemeSignature,
+    DARK_PRESETS,
     defaultSelection,
     formatThemeString,
     generateModeTokens,
+    LIGHT_PRESETS,
     parseThemeString,
+    resolveCodeHighlighterTheme,
     sanitizeCustomThemes,
     sanitizeSelection,
 } from './colorScheme';
@@ -196,5 +199,50 @@ describe('colorScheme', () => {
         expect(legacy.migratedCustoms).toEqual({
             dark: { base: '#14151a', accent: '#6c79f2', contrast: 55 },
         });
+    });
+
+    it('provides curated light and dark VS Code presets with accessible UI contrast and matching code themes', () => {
+        for (const preset of LIGHT_PRESETS) {
+            const tokens = generateModeTokens(preset.config, 'light');
+            expect(
+                contrastRatio(hexToRgb(tokens['--color-text']), hexToRgb(tokens['--color-surface'])),
+                `light text contrast for ${preset.id}`
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(
+                contrastRatio(hexToRgb(tokens['--color-primary-text']), hexToRgb(tokens['--color-surface'])),
+                `light primary text contrast for ${preset.id}`
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(preset.shikiTheme).toBeDefined();
+        }
+
+        for (const preset of DARK_PRESETS) {
+            const tokens = generateModeTokens(preset.config, 'dark');
+            expect(
+                contrastRatio(hexToRgb(tokens['--color-text']), hexToRgb(tokens['--color-surface'])),
+                `dark text contrast for ${preset.id}`
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(
+                contrastRatio(hexToRgb(tokens['--color-primary-text']), hexToRgb(tokens['--color-surface'])),
+                `dark primary text contrast for ${preset.id}`
+            ).toBeGreaterThanOrEqual(4.5);
+            expect(preset.shikiTheme).toBeDefined();
+        }
+
+        const state = defaultState();
+        state.selection.dark = 'monokai';
+        state.selection.light = 'tokyo-night';
+        expect(resolveCodeHighlighterTheme(state, 'dark')).toBe('monokai');
+        expect(resolveCodeHighlighterTheme(state, 'light')).toEqual(
+            expect.objectContaining({ name: 'tokyo-night-light', type: 'light' })
+        );
+
+        const css = buildColorSchemeCss(state);
+        expect(css).toContain('--color-code-keyword: #f92672;');
+        expect(css).toContain('--color-code-keyword: #5a4a78;');
+
+        state.selection.dark = 'cobalt2';
+        expect(resolveCodeHighlighterTheme(state, 'dark')).toEqual(
+            expect.objectContaining({ name: 'cobalt2', type: 'dark' })
+        );
     });
 });

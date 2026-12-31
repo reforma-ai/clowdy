@@ -2,6 +2,7 @@ import { existsSync } from 'node:fs';
 import { delimiter, dirname, isAbsolute } from 'node:path';
 
 import { inheritedEnv } from '../../process/env';
+import { sdkVariables } from '../../tools/paths';
 
 import type { Shim } from '../../cli/shim';
 import type { CliAccess } from './bridge';
@@ -28,7 +29,8 @@ export interface AgentEnvInput {
 
 /**
  * The environment of an agent process: the user's own (home folder, keychain access, proxies, the agent's own config
- * variables all pass, because the point is to use what the user has installed and logged in), minus the daemon's secrets.
+ * variables all pass, because the point is to use what the user has installed and logged in), minus the daemon's secrets. It names the SDKs in their
+ * default folders (`ANDROID_HOME`), as a terminal's does, so a build an agent starts finds them.
  */
 export function buildAgentEnv({ daemonEnv, path, scrub = [], set = {} }: AgentEnvInput): Record<string, string> {
     const env = Object.fromEntries(
@@ -37,7 +39,10 @@ export function buildAgentEnv({ daemonEnv, path, scrub = [], set = {} }: AgentEn
         )
     );
 
-    return { ...env, PATH: path, ...set };
+    const home = process.platform === 'win32' ? env.USERPROFILE : env.HOME;
+    const sdks = home ? sdkVariables({ ...env, PATH: path }, home) : {};
+
+    return { ...env, ...sdks, PATH: path, ...set };
 }
 
 /**

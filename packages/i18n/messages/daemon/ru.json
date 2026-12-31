@@ -199,6 +199,9 @@
     "daemon_tool_docker_desktop": "У Docker Desktop свои условия лицензии, могут потребоваться права администратора",
     "daemon_tool_admin": "Нужны права администратора",
     "daemon_tool_admin_may": "Могут потребоваться права администратора",
+    "daemon_tool_xcode": "Установите из App Store с вашим Apple ID",
+    "daemon_tool_xcode_not_selected": "Xcode установлен, но командная строка использует другие инструменты. Выполните в терминале sudo xcode-select -s {path}.",
+    "daemon_tool_license": "Обновите Clowdy, чтобы принять лицензию {name} перед установкой",
     "daemon_tool_managed_by": "{name} управляется через {manager} ({path}). Установите или выберите версию там.",
     "daemon_tool_incomplete": "{name} уже есть в {path}, но не хватает {program}"
 }

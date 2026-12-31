@@ -19,6 +19,9 @@ export interface InstallActionsProps {
     installCommand?: string;
     /** The tool's own installation instructions: a menu item of Install, and the whole action where there is no installer. */
     installGuide?: string;
+    /** What the guide's button says and shows when the address is not a guide, such as a store's page. */
+    guideLabel?: string;
+    guideIcon?: ReactNode;
     /** An install runs: the button is gone, and the card says so. */
     isRunning?: boolean;
     /** The command is on its way. */
@@ -45,6 +48,8 @@ export function InstallActions({
     canInstallGlobally,
     installCommand,
     installGuide,
+    guideLabel = m.desktop_provider_guide_open(),
+    guideIcon,
     isRunning,
     isPending,
     isChecking,
@@ -76,12 +81,7 @@ export function InstallActions({
                             <MenuItem text={m.desktop_provider_install_global()} onAction={onInstallGlobally} />
                         )}
                         {installGuide && (
-                            <MenuItem
-                                href={installGuide}
-                                target="_blank"
-                                rel="noreferrer"
-                                text={m.desktop_provider_guide_open()}
-                            />
+                            <MenuItem href={installGuide} target="_blank" rel="noreferrer" text={guideLabel} />
                         )}
                         <MenuItem
                             text={m.desktop_connections_check_again()}
@@ -100,7 +100,9 @@ export function InstallActions({
 
     return (
         <>
-            <LinkButton href={installGuide}>{m.desktop_provider_guide_open()}</LinkButton>
+            <LinkButton href={installGuide} icon={guideIcon}>
+                {guideLabel}
+            </LinkButton>
             <Button variant="bordered" size="sm" isPending={isChecking} spinnerPlacement="start" onPress={onCheckAgain}>
                 {m.desktop_connections_check_again()}
             </Button>

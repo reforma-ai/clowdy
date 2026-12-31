@@ -2,6 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
+import { DARK_PRESETS, LIGHT_PRESETS } from '../../colorScheme';
 import { groupHelpEntries } from '../../hotkeys/helpEntries';
 import { shortcutEntries } from '../../shell/keymap';
 import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
@@ -55,7 +56,16 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         targetId: 'developer-tools.languages',
         label: m.desktop_tools_languages,
         description: m.desktop_tools_description,
-        keywords: 'node npm npx python java go rust cargo rustup runtime install ignore version',
+        keywords:
+            'node npm npx python java go rust cargo rustup dotnet .net csharp php ruby gem bundle runtime install ignore version',
+    },
+    {
+        id: 'developer-tools.mobile',
+        pageId: 'developer-tools',
+        targetId: 'developer-tools.mobile',
+        label: m.desktop_tools_mobile,
+        description: m.desktop_tools_description,
+        keywords: 'xcode ios iphone ipad cocoapods pod android sdk adb sdkmanager flutter dart install ignore version',
     },
     {
         id: 'developer-tools.package-managers',
@@ -107,14 +117,17 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_color_scheme,
         description: m.desktop_color_scheme_description,
         options: () => [
-            m.desktop_color_scheme_preset_default(),
-            m.desktop_color_scheme_preset_high_contrast(),
-            m.desktop_color_scheme_background(),
-            m.desktop_color_scheme_accent(),
-            m.desktop_color_scheme_contrast(),
-            m.desktop_color_scheme_separate_sidebar(),
+            ...new Set([
+                m.desktop_color_scheme_preset_default(),
+                ...LIGHT_PRESETS.map(preset => preset.label),
+                ...DARK_PRESETS.map(preset => preset.label),
+                m.desktop_color_scheme_background(),
+                m.desktop_color_scheme_accent(),
+                m.desktop_color_scheme_contrast(),
+            ]),
         ],
-        keywords: 'custom palette reforma base background accent contrast sidebar linear colors presets',
+        keywords:
+            'custom palette reforma github atom one ayu catppuccin nord cobalt2 monokai synthwave everforest dracula solarized tokyo night gruvbox rose pine base background accent contrast colors presets',
     },
     {
         id: 'appearance.diagram-style',

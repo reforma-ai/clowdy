@@ -10,6 +10,7 @@ import { AgentRegistry, AgentRegistryError } from '../src/engine/acp/registry';
 import { windowsScriptCommand } from '../src/process/windows-command';
 import { PROVIDERS } from '../src/providers/builtin';
 import { fullAccessEffect } from '../src/providers/claude';
+import { androidSdkDir } from '../src/tools/paths';
 
 import type { AgentPermissions } from '@clowdy/protocol';
 
@@ -252,6 +253,23 @@ describe('buildAgentEnv', () => {
     test('a path variable spelled another way does not survive next to the real one', () => {
         expect(buildAgentEnv({ daemonEnv: { Path: 'C:\\bare' }, path: 'C:\\found' })).toEqual({ PATH: 'C:\\found' });
     });
+
+    test.skipIf(process.platform === 'win32')(
+        'names the Android SDK in its default folder, unless the person has set one',
+        () => {
+            const home = mkdtempSync(join(tmpdir(), 'clowdy-agent-sdk-'));
+            try {
+                const sdk = androidSdkDir(home);
+                mkdirSync(join(sdk, 'platform-tools'), { recursive: true });
+                expect(buildAgentEnv({ daemonEnv: { HOME: home }, path: '/bin' }).ANDROID_HOME).toBe(sdk);
+                expect(
+                    buildAgentEnv({ daemonEnv: { HOME: home, ANDROID_HOME: '/opt/sdk' }, path: '/bin' }).ANDROID_HOME
+                ).toBe('/opt/sdk');
+            } finally {
+                rmSync(home, { recursive: true, force: true });
+            }
+        }
+    );
 
     test('makes the bundled RTK available without changing the path when it is missing', () => {
         const env = { PATH: '/user/bin' };

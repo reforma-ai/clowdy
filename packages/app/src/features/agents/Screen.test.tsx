@@ -3586,6 +3586,10 @@ describe('worktree cards', () => {
         container.querySelector<HTMLElement>(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)!;
     const overviewActions = () => [...overview().querySelectorAll<HTMLButtonElement>('[role="group"] > button')];
     const overviewAction = (label: string) => overviewActions().find(button => button.textContent === label)!;
+    const overviewNewChat = () =>
+        [...overview().querySelectorAll<HTMLButtonElement>('header button')].find(
+            button => button.textContent === m.desktop_conversation_new_chat()
+        )!;
     const overviewPathButton = () => overview().querySelector('code')!.closest('button')!;
     const openGroupArchive = async (key: string) => {
         await openWorktreeMenu(key);
@@ -4079,6 +4083,44 @@ describe('worktree cards', () => {
         );
         await draw(() => store.history.forward());
         expect(isSelected(key)).toBe(true);
+    });
+
+    it('starts a new chat from the overview in the selected worktree', async () => {
+        await restart();
+        await draw(() => ui().setGroupByWorktree(true));
+        await press(rowOf(workspaceKey()));
+        await draw();
+        const workspace = currentPlace(project(), ui()).workspace!;
+        await press(overviewNewChat());
+        await draw();
+        expect(ui().draft).toBe(true);
+        expect(currentPlace(project(), ui()).workspace?.path).toBe(workspace.path);
+    });
+
+    it('shows only the selected worktree’s busy terminal and opens that session from its overview', async () => {
+        await restart();
+        await draw(() => ui().setGroupByWorktree(true));
+        const workspace = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!.workspace!;
+        const terminals = terminalsStoreOf(store.transport);
+        let busyId: string | undefined;
+        let otherId: string | undefined;
+        await act(async () => {
+            const busy = (await terminals.start(FIXTURE_PROJECT_ID, workspace.folderId, undefined, workspace.id))!;
+            busy.update({ busy: true });
+            busyId = busy.id;
+            const other = (await terminals.start(FIXTURE_PROJECT_ID, workspace.folderId))!;
+            other.update({ busy: true });
+            otherId = other.id;
+        });
+        await press(rowOf(workspaceKey()));
+        await draw();
+        expect(overview().querySelector(`[data-key="terminal:${otherId}"]`)).toBeNull();
+        const row = overview().querySelector<HTMLElement>(`[data-key="terminal:${busyId}"]`);
+        expect(row).not.toBeNull();
+        await press(row!);
+        expect(ui().sidePanelTab).toBe('terminal');
+        expect(ui().sidePanelPlace?.workspace?.id).toBe(workspace.id);
+        expect(terminals.activeOf(FIXTURE_PROJECT_ID, workspace.folderId, workspace.id)?.id).toBe(busyId);
     });
 
     it.each(['files', 'terminal'] as const)(
@@ -4673,12 +4715,11 @@ describe('worktree cards', () => {
         else {
             await press(rowOf(workspaceKey()));
             await draw();
-            const actions = overviewActions();
-            expect([actions[0]?.textContent, actions[1]?.textContent]).toEqual([
-                m.desktop_conversation_new_chat(),
-                m.desktop_workspace_archive(),
-            ]);
-            await press(overviewAction(m.desktop_workspace_archive()));
+            const newChat = overviewNewChat();
+            expect(newChat.getAttribute('data-color')).toBe('contrast');
+            const archive = newChat.previousElementSibling;
+            expect(archive?.getAttribute('aria-label')).toBe(m.desktop_workspace_archive());
+            await press(archive!);
         }
         const list = document.body.querySelector<HTMLElement>('[role="grid"][aria-label="Archived chats"]')!;
         await press(list.querySelector<HTMLElement>('[data-key="c-10"] button[aria-label^="Actions of"]')!);
@@ -5117,10 +5158,11 @@ describe('worktree cards', () => {
                 const actions = overview().querySelector(
                     `[role="group"][aria-label="${m.desktop_conversation_worktree_actions()}"]`
                 )!;
-                const remove = [...actions.querySelectorAll('button')].at(-1)!;
-                expect(remove.textContent).toBe(m.desktop_workspace_remove_worktree());
-                expect(remove.getAttribute('data-variant')).toBe('bordered');
-                await press(remove);
+                expect(actions.textContent).not.toContain(m.desktop_workspace_remove_worktree());
+                await press(
+                    actions.querySelector<HTMLButtonElement>(`button[aria-label="${m.desktop_conversation_more()}"]`)!
+                );
+                await press(menuItem(m.desktop_workspace_remove_worktree()));
             } else {
                 if (entry === 'card') await openWorktreeMenu(workspaceKey());
                 else await press(container.querySelector<HTMLElement>('button[aria-label^="Current place:"]')!);

@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { followedPreferences, onPreferenceChosen, takePreference } from './stores/followedPreferences';
 import {
     applyThemeString,
+    getActiveCodeHighlighterTheme,
     getColorSchemeState,
     getSystemBarTheme,
     getTheme,
@@ -243,5 +244,25 @@ describe('custom color schemes and account sync', () => {
             contrast: 30,
         });
         expect(getColorSchemeState().selection.light).toBe('custom');
+    });
+
+    it('syncs the active Shiki code theme with the selected preset and mode', () => {
+        setTheme('dark');
+        expect(getActiveCodeHighlighterTheme()).toBe('github-dark');
+
+        setModeThemeSelection('dark', 'catppuccin');
+        expect(getActiveCodeHighlighterTheme()).toBe('catppuccin-mocha');
+        expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-code-keyword: #cba6f7;');
+
+        setTheme('light');
+        expect(getActiveCodeHighlighterTheme()).toBe('github-light');
+
+        setModeThemeSelection('light', 'gruvbox');
+        expect(getActiveCodeHighlighterTheme()).toBe('gruvbox-light-medium');
+        expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-code-keyword: #9d0006;');
+
+        // Custom themes fall back to the polarity matching their base color.
+        saveCustomTheme('light', { base: '#121824', accent: '#4f8cf5', contrast: 50 });
+        expect(getActiveCodeHighlighterTheme()).toBe('github-dark');
     });
 });

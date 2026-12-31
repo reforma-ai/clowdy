@@ -76,6 +76,10 @@ function fakeGitLab(installs: string[]): { read(): Promise<GitLabSetup>; install
     };
 }
 
+/** Xcode and CocoaPods exist only on macOS. */
+const toolIdsOn = (platform: NodeJS.Platform) =>
+    DEVICE_TOOL_IDS.filter(id => platform === 'darwin' || (id !== 'xcode' && id !== 'cocoapods'));
+
 const waitUntil = async (predicate: () => Promise<boolean> | boolean, timeoutMs = 5000) => {
     const end = Date.now() + timeoutMs;
     while (Date.now() < end) {
@@ -135,7 +139,7 @@ describe('ToolsService', () => {
 
         try {
             const first = await service.read();
-            expect(first.tools.map(t => t.id)).toEqual([...DEVICE_TOOL_IDS]);
+            expect(first.tools.map(t => t.id)).toEqual(toolIdsOn('linux'));
 
             const byId = new Map(first.tools.map(t => [t.id, t]));
             expect(byId.get('node')).toMatchObject({ installed: true, version: '26.15.1', required: true });
@@ -642,6 +646,113 @@ describe('ToolsService', () => {
         }
     });
 
+    test('reads Flutter and the Android SDK from their files, never by starting them, and asks for the license of an SDK it can install', async () => {
+        const root = makeTemp('clowdy-tools-sdks-');
+        const home = join(root, 'home');
+        const bin = join(root, 'bin');
+        const started = join(root, 'started');
+        const flutter = join(root, 'flutter');
+        for (const name of ['curl', 'bash', 'sh']) makeFakeExecutable(bin, name, name);
+        mkdirSync(home, { recursive: true });
+        mkdirSync(join(flutter, 'packages', 'flutter'), { recursive: true });
+        mkdirSync(join(flutter, 'bin', 'cache'), { recursive: true });
+        writeFileSync(join(flutter, 'bin', 'flutter'), `#!/bin/sh\ntouch ${JSON.stringify(started)}\n`, {
+            mode: 0o755,
+        });
+        writeFileSync(join(flutter, 'bin', 'cache', 'flutter.version.json'), '{"frameworkVersion":"3.50.4"}');
+        // An adb on its own, as Homebrew unpacks it, is no SDK.
+        makeFakeExecutable(join(root, 'cask', 'platform-tools'), 'adb', 'Android Debug Bridge version 1.0.41');
+
+        const db = openDatabase(join(root, 'clowdy.db'));
+        const service = new ToolsService({
+            db,
+            github: fakeGitHub([]),
+            gitlab: fakeGitLab([]),
+            operationRunner: async () => 0,
+            announce: () => {},
+            env: () => ({
+                PATH: [bin, join(flutter, 'bin'), join(root, 'cask', 'platform-tools')].join(':'),
+                HOME: home,
+            }),
+            platform: 'linux',
+            arch: 'x64',
+            home,
+            libcInfo: { libc: 'glibc', glibcVersion: { major: 2, minor: 41 }, isAlpine: false },
+            now: (() => {
+                let time = 0;
+                return () => (time += 60_000);
+            })(),
+        });
+        const read = async (id: string) => (await service.read()).tools.find(tool => tool.id === id);
+
+        try {
+            expect(await read('flutter')).toMatchObject({ installed: true, version: '3.50.4' });
+            expect(existsSync(started)).toBe(false);
+            expect(await read('android')).toMatchObject({
+                installed: false,
+                canInstall: true,
+                licenseUrl: 'https://developer.android.com/studio/terms',
+            });
+            // What an app from before the license question sends.
+            await expect(service.install('android')).rejects.toThrow('accept the license of Android SDK');
+            expect((await read('android'))?.maintenance).toBeUndefined();
+
+            const sdk = join(home, 'Android', 'Sdk');
+            makeFakeExecutable(join(sdk, 'platform-tools'), 'adb', '');
+            mkdirSync(join(sdk, 'licenses'));
+            writeFileSync(join(sdk, 'platform-tools', 'source.properties'), 'Pkg.UserSrc=false\nPkg.Revision=37.0.3\n');
+            const android = await read('android');
+            expect(android).toMatchObject({ installed: true, version: '37.0.3' });
+            expect(android?.licenseUrl).toBeUndefined();
+            await expect(service.install('xcode')).rejects.toThrow('Unknown tool');
+        } finally {
+            service.stop();
+            db.close();
+        }
+    });
+
+    test('an installed program that does not start says why, not its stack trace', async () => {
+        const root = makeTemp('clowdy-tools-icu-');
+        const home = join(root, 'home');
+        const bin = join(root, 'bin');
+        for (const name of ['curl', 'bash', 'sh']) makeFakeExecutable(bin, name, name);
+        mkdirSync(home, { recursive: true });
+
+        const db = openDatabase(join(root, 'clowdy.db'));
+        const service = new ToolsService({
+            db,
+            github: fakeGitHub([]),
+            gitlab: fakeGitLab([]),
+            operationRunner: async () => {
+                mkdirSync(join(home, '.dotnet'));
+                writeFileSync(
+                    join(home, '.dotnet', 'dotnet'),
+                    '#!/bin/sh\necho "Process terminated." >&2\necho "Please install libicu" >&2\necho "   at System.Environment.FailFast()" >&2\nexit 134\n',
+                    { mode: 0o755 }
+                );
+                return 0;
+            },
+            announce: () => {},
+            env: () => ({ PATH: bin, HOME: home, SHELL: '/bin/sh' }),
+            platform: 'linux',
+            arch: 'x64',
+            home,
+            libcInfo: { libc: 'glibc', glibcVersion: { major: 2, minor: 41 }, isAlpine: false },
+        });
+        const dotnet = async () => (await service.read()).tools.find(tool => tool.id === 'dotnet');
+
+        try {
+            await service.install('dotnet');
+            await waitUntil(async () => (await dotnet())?.maintenance?.state === 'failed');
+            expect((await dotnet())?.maintenance?.message).toBe(
+                '.NET SDK was installed, but it does not run: Process terminated. Please install libicu'
+            );
+        } finally {
+            service.stop();
+            db.close();
+        }
+    });
+
     test('HTTP routes serve GET /v1/tools, POST /v1/tools/ignore and validate bodies', async () => {
         const root = makeTemp('clowdy-tools-http-');
         const home = join(root, 'home');
@@ -655,7 +766,7 @@ describe('ToolsService', () => {
             const getRes = await h.fetch(ROUTES.tools);
             expect(getRes.status).toBe(200);
             const body = (await getRes.json()) as DeviceTools;
-            expect(body.tools.map(t => t.id)).toEqual([...DEVICE_TOOL_IDS]);
+            expect(body.tools.map(t => t.id)).toEqual(toolIdsOn(process.platform));
 
             const ignoreRes = await h.fetch(ROUTES.toolsIgnore, {
                 method: 'POST',
