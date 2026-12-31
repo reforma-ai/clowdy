@@ -300,6 +300,34 @@ describe('its tooltip', () => {
         expect(sent).toHaveLength(1);
     });
 
+    it('opens with a tap that gives it no focus, as in Safari, stays, and closes with the next one', async () => {
+        await mount({ chat: chatOn(), run: runOf() });
+        const tap = () =>
+            act(async () => {
+                const touch = { ...pointer, pointerType: 'touch' };
+                ring()!.dispatchEvent(new PointerEvent('pointerdown', touch));
+                ring()!.dispatchEvent(new PointerEvent('pointerup', touch));
+                ring()!.dispatchEvent(new PointerEvent('pointerout', touch));
+                ring()!.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+                await new Promise(resolve => setTimeout(resolve, 300));
+            });
+
+        await tap();
+        expect(document.activeElement).not.toBe(ring());
+        expect(tooltip()).not.toBeNull();
+        expect(sent).toEqual([]);
+
+        await tap();
+        expect(tooltip()).toBeNull();
+
+        await tap();
+        expect(tooltip()).not.toBeNull();
+        await act(async () => {
+            document.body.dispatchEvent(new PointerEvent('pointerdown', { ...pointer, pointerType: 'touch' }));
+        });
+        expect(tooltip()).toBeNull();
+    });
+
     it('opens on keyboard focus and does not compact on ring press', async () => {
         await mount({ chat: chatOn(), run: runOf() });
         await focusRing();

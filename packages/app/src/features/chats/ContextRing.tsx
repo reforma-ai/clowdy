@@ -11,7 +11,7 @@ import { type ContextFill, cacheReadout, contextFill, MIN_SUMMARIZE_TOKENS } fro
 import { useCompact } from './useCompact';
 
 import type { AgentInfo, Chat, Run } from '@clowdy/protocol';
-import type { ReactNode } from 'react';
+import type { PointerEvent, ReactNode } from 'react';
 
 export interface ContextRingProps {
     /** The chat the composer writes to. The new-chat page has none, and no context to show. */
@@ -20,7 +20,7 @@ export interface ContextRingProps {
     run: Run | undefined;
 }
 
-/** The reading appears on hover or focus. Only its explicit action requests compaction. */
+/** The reading appears on hover, focus or a press. Only its explicit action requests compaction. */
 export function ContextRing({ chat, run }: ContextRingProps) {
     const { agents } = useAgents();
 
@@ -44,9 +44,12 @@ function ContextRingReadout({
     const { available, queued, disabledReason } = compactState(chat, run, agents);
     const { compact, isPending } = useCompact(chat.id);
     const trigger = useRef<HTMLButtonElement>(null);
+    const popover = useRef<HTMLDivElement>(null);
     const panel = useRef<HTMLDivElement>(null);
     const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
     const [open, setOpen] = useState(false);
+    /** A finger came down on the capsule while its reading was open, so this tap closes it. */
+    const closes = useRef(false);
 
     const cancel = () => clearTimeout(timer.current);
     const close = () => {
@@ -63,7 +66,23 @@ function ContextRingReadout({
             if (!panel.current?.contains(document.activeElement)) close();
         }, 250);
     };
+    // A finger leaves with every tap: the reading it opened stays until a tap elsewhere.
+    const pointerLeave = (event: PointerEvent) => {
+        if (event.pointerType !== 'touch') leave();
+    };
     useEffect(() => () => clearTimeout(timer.current), []);
+    // A popover that is not modal does not close by a press outside, and without the focus no blur closes it either.
+    useEffect(() => {
+        if (!open) return;
+        const pressOutside = ({ target }: Event) => {
+            if (!(target instanceof Node) || trigger.current?.contains(target) || popover.current?.contains(target))
+                return;
+            clearTimeout(timer.current);
+            setOpen(false);
+        };
+        document.addEventListener('pointerdown', pressOutside, true);
+        return () => document.removeEventListener('pointerdown', pressOutside, true);
+    }, [open]);
 
     return (
         <>
@@ -80,7 +99,16 @@ function ContextRingReadout({
                     cancel();
                     timer.current = setTimeout(show, 500);
                 }}
-                onPointerLeave={leave}
+                onPointerLeave={pointerLeave}
+                onPointerDown={event => {
+                    closes.current = event.pointerType === 'touch' && open;
+                }}
+                // Safari gives a pressed button no focus, so a press opens the reading by itself.
+                onClick={() => {
+                    if (closes.current) close();
+                    else show();
+                    closes.current = false;
+                }}
                 onFocus={show}
                 onBlur={event => {
                     if (!panel.current?.contains(event.relatedTarget)) leave();
@@ -101,6 +129,7 @@ function ContextRingReadout({
                 <Ring fill={fill} />
             </button>
             <Popover
+                ref={popover}
                 triggerRef={trigger}
                 isOpen={open}
                 isNonModal
@@ -118,7 +147,7 @@ function ContextRingReadout({
                     role="dialog"
                     aria-label={m.desktop_conversation_context_usage()}
                     onPointerEnter={cancel}
-                    onPointerLeave={leave}
+                    onPointerLeave={pointerLeave}
                     onFocus={cancel}
                     onBlur={event => {
                         if (
