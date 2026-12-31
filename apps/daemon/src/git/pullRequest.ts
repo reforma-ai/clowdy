@@ -21,7 +21,13 @@ import {
     githubHistoryQuery,
     readRecentBranchPullRequests,
 } from './branchPullRequestHistory';
-import { ForgeBranchReads, forgeBranchOf, PROTECTION_TIMEOUT_MS, withBranchInfo } from './comparisonBranch';
+import {
+    branchRulesPath,
+    ForgeBranchReads,
+    gitHubBranchOf,
+    PROTECTION_TIMEOUT_MS,
+    withBranchInfo,
+} from './comparisonBranch';
 import { isGitHubComRemote, parseRemote, remoteAccess } from './githubRemote';
 import { readHeadFast } from './privateIndex';
 import { asObject, asString, assemblePullRequest, choosePullRequest, readPullRequest } from './pullRequestRollup';
@@ -601,10 +607,16 @@ export class PullRequests implements CiForges {
                                           etag ? { 'If-None-Match': etag } : undefined
                                       );
                                       if (result.status === 304) return { value: undefined, notModified: true };
-                                      return {
-                                          value: forgeBranchOf(branchName, result.status, result.body),
-                                          ...(result.etag && { etag: result.etag }),
-                                      };
+                                      const { value, byRules } = await gitHubBranchOf(
+                                          branchName,
+                                          result.status,
+                                          result.body,
+                                          async () => {
+                                              const rules = await call('GET', `/${branchRulesPath(repo, branchName)}`);
+                                              return rules.status === 200 ? rules.body : undefined;
+                                          }
+                                      );
+                                      return { value, ...(!byRules && result.etag && { etag: result.etag }) };
                                   },
                                   signal ? AbortSignal.any([signal, timeout]) : timeout
                               );
