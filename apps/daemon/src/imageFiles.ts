@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { MAX_TOOL_IMAGE_BYTES } from '@clowdy/protocol';
 
 import { isBelow } from './fs/paths';
-import { safeImageDimensions } from './imageDimensions';
+import { readImageDimensions } from './imageDimensions';
 
 import type { ToolImageData, ToolImageMime } from '@clowdy/protocol';
 import type { ToolImageSource } from './db/toolImages';
@@ -121,10 +121,12 @@ async function readImageBytes(path: string, root: string, options?: { allowSvg?:
         const mimeType = imageMimeOf(data);
 
         if (mimeType) {
-            if (!safeImageDimensions(data, mimeType)) return undefined;
+            const dimensions = readImageDimensions(data, mimeType);
+            if (!dimensions) return undefined;
             return {
-                mimeType: mimeType as SafeImageMime,
+                mimeType,
                 data,
+                dimensions,
                 identity: `${stat.dev}:${stat.ino}:${stat.birthtimeNs}`,
             };
         }
@@ -172,7 +174,7 @@ export async function readImageSource({
     if (!image || image.mimeType === 'image/svg+xml' || (identity !== undefined && image.identity !== identity))
         return undefined;
     if (createHash('sha256').update(image.data).digest('hex') !== digest) return undefined;
-    return image as { mimeType: ToolImageMime; data: Buffer; identity: string };
+    return image;
 }
 
 /** The image files directly in `folder`, oldest first. Links are not files here. A folder that is not there has none. */

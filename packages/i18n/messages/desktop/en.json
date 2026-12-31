@@ -1284,6 +1284,7 @@
     "desktop_connections_identity_file": "Identity file",
     "desktop_connections_optional_uses_your_default_ssh_key": "Optional, uses your default SSH key",
     "desktop_connections_linux_setup_guide": "Linux setup guide",
+    "desktop_connections_regular_user_recommended": "Use a regular user with sudo rights instead of root",
     "desktop_connections_looking_for_this_file": "Looking for this file",
     "desktop_connections_not_available_in_this_view": "Not available in this view",
     "desktop_connections_copy_relative_path": "Copy relative path",

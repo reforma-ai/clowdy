@@ -1133,15 +1133,17 @@ export function AnsweredQuestion({ question, itemId }: { question: QuestionBody;
                 }}
             </For>
             {question.note && (
-                <div className={styles.roundNote}>
-                    <Text variant="sm" color="secondary">
+                <div className={styles.roundNote} data-answered="" data-slot="question-note">
+                    <Text variant="sm" color="secondary" className={styles.roundNoteLabel}>
                         {m.desktop_conversation_additional_note()}
                     </Text>
-                    {question.note.text && (
-                        <Markdown
-                            text={personMarkdown(question.note.text, { taskOfKey, skillOfName, chatOfId })}
-                            fromPerson
-                        />
+                    {question.note.text.trim() !== '' && (
+                        <div className={styles.roundNoteText} data-slot="question-note-text">
+                            <Markdown
+                                text={personMarkdown(question.note.text, { taskOfKey, skillOfName, chatOfId })}
+                                fromPerson
+                            />
+                        </div>
                     )}
                     <AnsweredFiles attachments={question.note.attachments ?? []} />
                 </div>

@@ -59,6 +59,7 @@ export default observer(function SignInTerminal({
                     onClose?.();
                 }
             }}
+            shadow
             closeOnEscape
         >
             <DialogLayout

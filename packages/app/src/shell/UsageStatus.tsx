@@ -315,7 +315,7 @@ function ProviderUsage({ agent, now, onSignIn, isRefreshing, onRefresh }: Provid
                     <Text variant="sm" color="secondary">
                         {m.desktop_settings_provider_usage_sign_in()}
                     </Text>
-                    <Button variant="bordered" size="xs" onPress={onSignIn}>
+                    <Button variant="filled" color="contrast" size="xs" className={styles.signIn} onPress={onSignIn}>
                         {m.desktop_settings_account_sign_in()}
                     </Button>
                 </div>

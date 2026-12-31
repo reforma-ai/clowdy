@@ -10,6 +10,7 @@ import { addChatOutput, chatImageOutputs, chatOutputs, removeChatOutput } from '
 import { createChat, deleteChat } from '../src/domain/chats';
 import { cutStream, updateItem } from '../src/domain/items';
 import { ToolBridge } from '../src/engine/acp/bridge';
+import { readImageDimensions } from '../src/imageDimensions';
 import { ImageGenerationError } from '../src/providers/images';
 import { toolsFor } from '../src/runs/tools';
 import { TurnWriter } from '../src/runs/writer';
@@ -75,6 +76,14 @@ async function setup(generate: Generate = made(png)) {
 }
 
 describe('chat share-image', () => {
+    test('uses the display dimensions of an EXIF-rotated JPEG', () => {
+        const jpeg = Buffer.from(
+            'ffd8ffe1002245786966000049492a0008000000010012010300010000000600000000000000ffc0000708025804b0',
+            'hex'
+        );
+        expect(readImageDimensions(jpeg, 'image/jpeg')).toEqual({ width: 600, height: 1200 });
+    });
+
     test.each([
         { change: 'deleted', changeSource: (path: string) => unlinkSync(path) },
         { change: 'overwritten', changeSource: (path: string) => writeFileSync(path, Buffer.from(GIF, 'base64')) },
@@ -109,7 +118,10 @@ describe('chat share-image', () => {
         const response = await h.fetch(`/v1/projects/${repo.id}/chats/${chat.id}/outputs`);
         const { images } = (await response.json()) as { images: ChatImageOutput[] };
         const [output] = images;
-        expect(item?.body).toMatchObject({ state: 'done', images: [{ id: output?.image.imageId, original: true }] });
+        expect(item?.body).toMatchObject({
+            state: 'done',
+            images: [{ id: output?.image.imageId, original: true, dimensions: { width: 1, height: 1 } }],
+        });
         expect(output?.image).toMatchObject({
             runId,
             itemId: item?.id,

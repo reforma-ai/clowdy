@@ -43,6 +43,8 @@ export type LightboxImage = {
     description?: string;
     /** Error message shown on the stage when lazy loading failed. */
     error?: string;
+    /** Checks whether a cached image can still be opened when it becomes the active slide. */
+    verify?: { check: (signal: AbortSignal) => Promise<void>; error: string };
 };
 
 export type LightboxOpenPayload = LightboxImage & {
@@ -93,6 +95,7 @@ export const Lightbox = observer(function Lightbox({
     label,
     description,
     error,
+    verify,
     gallery,
     isOpen: isOpenProp,
     onOpenChange,
@@ -124,15 +127,15 @@ export const Lightbox = observer(function Lightbox({
     );
     const open = useCallback(() => {
         if (isHosted) {
-            hostOpen({ id, src, thumbSrc, alt, label, description, error, gallery });
+            hostOpen({ id, src, thumbSrc, alt, label, description, error, verify, gallery });
             return;
         }
 
         setOpen(true);
-    }, [isHosted, hostOpen, id, src, thumbSrc, alt, label, description, error, gallery, setOpen]);
+    }, [isHosted, hostOpen, id, src, thumbSrc, alt, label, description, error, verify, gallery, setOpen]);
 
     const openKey = imageKey({ id, src });
-    const fallbackImage: LightboxImage = { id, src, thumbSrc, alt, label, description, error };
+    const fallbackImage: LightboxImage = { id, src, thumbSrc, alt, label, description, error, verify };
     const images = gallery?.some(image => imageKey(image) === openKey) ? gallery : [fallbackImage];
     const selected =
         stepped?.from === openKey && images.some(image => imageKey(image) === stepped.key) ? stepped.key : openKey;
@@ -262,7 +265,16 @@ export const Lightbox = observer(function Lightbox({
                     </Show>
                     <div className={styles.picture} data-described={current.description ? '' : undefined}>
                         <div className={styles.scroller} data-slot="lightbox-scroller">
-                            <LightboxStage key={currentKey} src={current.src} alt={current.alt} error={current.error} />
+                            {current.verify ? (
+                                <VerifiedLightboxStage key={currentKey} image={current} active={isOpen} />
+                            ) : (
+                                <LightboxStage
+                                    key={currentKey}
+                                    src={current.src}
+                                    alt={current.alt}
+                                    error={current.error}
+                                />
+                            )}
                         </div>
                         <Box className={styles.caption} gap="xxs">
                             <Text variant="md" weight="500" truncate className={styles.title}>
@@ -284,6 +296,35 @@ export const Lightbox = observer(function Lightbox({
 });
 
 Lightbox.displayName = 'Lightbox';
+
+function VerifiedLightboxStage({ image, active }: { image: LightboxImage; active: boolean }) {
+    const verify = image.verify;
+    const [result, setResult] = useState<{ verify: typeof verify; valid: boolean }>();
+
+    useEffect(() => {
+        setResult(undefined);
+        if (!active || !verify) return;
+
+        const controller = new AbortController();
+        const settle = (valid: boolean) => {
+            if (!controller.signal.aborted) setResult({ verify, valid });
+        };
+        void verify.check(controller.signal).then(
+            () => settle(true),
+            () => settle(false)
+        );
+        return () => controller.abort();
+    }, [active, verify]);
+
+    const valid = result?.verify === verify ? result?.valid : undefined;
+    return (
+        <LightboxStage
+            alt={image.alt}
+            src={valid ? image.src : undefined}
+            error={valid === false ? verify?.error : image.error}
+        />
+    );
+}
 
 /** What the modal holds: it is inside it, so it can close it. */
 function LightboxViewer({ ref, children }: { ref: RefObject<HTMLDivElement | null>; children: ReactNode }) {
@@ -350,6 +391,7 @@ export function LightboxHost({
                 label={active?.label}
                 description={active?.description}
                 error={active?.error}
+                verify={active?.verify}
                 gallery={active?.gallery}
                 isOpen={active !== null}
                 onOpenChange={next => {
