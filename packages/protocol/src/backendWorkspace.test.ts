@@ -1215,6 +1215,14 @@ describe('client state sync routes and bodies', () => {
     });
 });
 
+test('server update status reads stay owner-only and accept only the status flag', () => {
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/server-update?status=1', 'http')).toMatchObject({
+        operation: 'server-update-get',
+        ownerOnly: true,
+    });
+    expect(classifyBackendWorkspaceRoute('GET', '/v1/server-update?status=0', 'http')).toBeNull();
+});
+
 test('server update apply accepts only a selected numeric version', () => {
     expect(parseBackendWorkspaceBody('server-update-apply', '{"version":42}')).toBe('{"version":42}');
     expect(
