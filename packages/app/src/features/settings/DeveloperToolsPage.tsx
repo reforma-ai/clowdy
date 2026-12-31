@@ -1,5 +1,6 @@
 import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
+import { FileIcon } from '@clowdy/components/FileIcon';
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
 import { PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
@@ -7,8 +8,8 @@ import { Slot } from '@clowdy/components/Slot';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Check, ChevronDown, ChevronRight, CodeSlash, Version } from '@clowdy/icons/14';
-import { Github, Gitlab, Npm } from '@clowdy/icons/logo';
+import { Check, ChevronDown, ChevronRight, CodeBraces, CodeSlash, Search } from '@clowdy/icons/14';
+import { Github, Gitlab } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
@@ -23,13 +24,29 @@ import { OperationDialog } from './providers/OperationDialog';
 import { useOperation } from './providers/useOperation';
 import { ReadFailed } from './ReadFailed';
 
-import type { DeviceTool } from '@clowdy/protocol';
+import type { DeviceTool, DeviceToolId } from '@clowdy/protocol';
+
+/** A file whose icon in the file tree is the logo of the tool. */
+const LOGO_FILE: Partial<Record<DeviceToolId, string>> = {
+    node: '.nvmrc',
+    bun: 'bun.lock',
+    pnpm: 'pnpm-lock.yaml',
+    python: 'main.py',
+    uv: 'uv.lock',
+    java: 'Main.java',
+    go: 'main.go',
+    rust: 'main.rs',
+    docker: 'Dockerfile',
+    git: '.gitignore',
+};
 
 function ToolMark({ tool }: { tool: DeviceTool }) {
-    if (tool.id === 'node') return <Npm size={20} />;
+    const file = LOGO_FILE[tool.id];
+    if (file) return <FileIcon path={file} kind="file" className={styles.logo} />;
     if (tool.id === 'gh') return <Github size={20} />;
     if (tool.id === 'glab') return <Gitlab size={20} />;
-    if (tool.id === 'git') return <Version size={20} />;
+    if (tool.id === 'ripgrep') return <Search size={20} />;
+    if (tool.id === 'jq') return <CodeBraces size={20} />;
     return <CodeSlash size={20} />;
 }
 
@@ -77,7 +94,11 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
                     <Text variant="sm" weight="medium">
                         {tool.name}
                     </Text>
-                    {tool.required && <Chip size="xs">{m.desktop_tools_required()}</Chip>}
+                    {tool.required && (
+                        <Chip size="xs" className={styles.required}>
+                            {m.desktop_tools_required()}
+                        </Chip>
+                    )}
                     {tool.installed && <Check size={14} className={styles.installed} aria-hidden="true" />}
                 </div>
                 <Text variant="xs" color={failed ? 'danger' : 'secondary'} wrap="anywhere" whitespace="normal">
@@ -132,7 +153,7 @@ const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
                     </>
                 ) : sourceControl ? (
                     <Button size="sm" onPress={() => root.ui.showSettingsPage('source-control')}>
-                        {m.desktop_tools_sign_in_source_control()}
+                        {m.desktop_tools_source_control_settings()}
                     </Button>
                 ) : null}
             </RowControls>
@@ -156,6 +177,12 @@ export const DeveloperToolsPage = observer(function DeveloperToolsPage() {
     const store = root.toolsFor(transport);
     const supported = transport.capabilities?.deviceTools === true;
     const [showIgnored, setShowIgnored] = useState(false);
+    const [checking, setChecking] = useState(false);
+    const checkAgain = async () => {
+        setChecking(true);
+        await store.refresh();
+        setChecking(false);
+    };
 
     useEffect(() => {
         if (!supported) return;
@@ -190,7 +217,11 @@ export const DeveloperToolsPage = observer(function DeveloperToolsPage() {
                 description={m.desktop_tools_description()}
                 searchId="developer-tools.catalog"
                 action={
-                    <Button size="sm" isPending={store.status === 'loading'} onPress={() => void store.refresh()}>
+                    <Button
+                        size="sm"
+                        isPending={checking || store.status === 'loading'}
+                        onPress={() => void checkAgain()}
+                    >
                         {m.desktop_connections_check_again()}
                     </Button>
                 }

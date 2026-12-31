@@ -4814,7 +4814,7 @@
     "desktop_tools_unsupported": "Actualiza Clowdy en este dispositivo para ver e instalar herramientas de desarrollo",
     "desktop_tools_install_for_user": "Instalar para tu cuenta en este dispositivo",
     "desktop_tools_installing_output": "Instalando, ver salida",
-    "desktop_tools_sign_in_source_control": "Iniciar sesión en Control de código fuente",
+    "desktop_tools_source_control_settings": "Ajustes de control de código fuente",
     "desktop_tools_note_docker": "Docker Desktop tiene sus propios términos de licencia y puede requerir permisos de administrador",
     "desktop_tools_note_admin": "Requiere permisos de administrador",
     "desktop_tools_note_admin_may": "Puede requerir permisos de administrador"

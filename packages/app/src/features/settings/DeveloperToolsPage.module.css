@@ -25,6 +25,11 @@
     width: 24px;
 }
 
+.logo {
+    width: 20px;
+    height: 20px;
+}
+
 .body {
     display: flex;
     flex-direction: column;
@@ -42,6 +47,11 @@
 
 .actions {
     justify-content: flex-end;
+}
+
+/* The chip is taller than the line it stands on, and must not make its row taller than the others. */
+.required {
+    margin-block: calc(-1 * var(--spacing-xs));
 }
 
 .installed {

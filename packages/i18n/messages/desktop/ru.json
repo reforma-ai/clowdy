@@ -4979,7 +4979,7 @@
     "desktop_tools_unsupported": "Обнови Clowdy на этом устройстве, чтобы видеть и устанавливать инструменты разработчика",
     "desktop_tools_install_for_user": "Установить для твоей учётной записи на этом устройстве",
     "desktop_tools_installing_output": "Установка, показать вывод",
-    "desktop_tools_sign_in_source_control": "Войти через Контроль версий",
+    "desktop_tools_source_control_settings": "Настройки контроля версий",
     "desktop_tools_note_docker": "У Docker Desktop свои условия лицензии, могут потребоваться права администратора",
     "desktop_tools_note_admin": "Нужны права администратора",
     "desktop_tools_note_admin_may": "Могут потребоваться права администратора"
