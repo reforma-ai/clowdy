@@ -1,0 +1,16 @@
+.status {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+}
+
+.output {
+    max-height: min(18rem, 45vh);
+    overflow: auto;
+    padding: var(--spacing-md);
+    border-radius: var(--radius-lg);
+    background: var(--color-surface);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
+}

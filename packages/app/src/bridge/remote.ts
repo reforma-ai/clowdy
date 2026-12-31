@@ -89,7 +89,7 @@ export interface RemoteBridge {
     /** Install only on a trusted, saved environment after checking for an existing server. */
     install: (id: string, operationId?: string) => Promise<void>;
     checkInstall: (id: string) => Promise<void>;
-    checkServerUpdate?: (id: string) => Promise<ServerUpdateStatus>;
+    checkServerUpdate?: (id: string, statusOnly?: boolean) => Promise<ServerUpdateStatus>;
     applyServerUpdate?: (id: string, version: number) => Promise<ServerUpdateOperation>;
     checkUpdate: (id: string) => Promise<{ version: number; available: boolean }>;
     serverAutoUpdate: (id: string, enabled?: boolean) => Promise<ServerAutoUpdateSettings | null>;

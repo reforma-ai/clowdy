@@ -779,7 +779,7 @@ export function createRoutes(context: RouteContext): Route[] {
         {
             method: 'GET',
             pattern: /^\/v1\/server-update$/,
-            handle: async () => json(await checkServerUpdate()),
+            handle: async (_request, url) => json(await checkServerUpdate(url.searchParams.get('status') === '1')),
         },
         {
             method: 'POST',

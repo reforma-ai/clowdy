@@ -3,7 +3,6 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Switch } from '@clowdy/components/Switch';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { FingerprintScan } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
@@ -85,7 +84,6 @@ export const SshKeysSettings = observer(function SshKeysSettings() {
                     </SettingsLayout.Row>
                     {state.enabled && state.touchIdAvailable && (
                         <SettingsLayout.Row
-                            icon={<FingerprintScan size={16} />}
                             title={m.desktop_ssh_share_touch_id()}
                             description={m.desktop_ssh_share_touch_id_description()}
                         >

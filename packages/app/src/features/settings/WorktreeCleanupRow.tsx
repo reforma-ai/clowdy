@@ -3,7 +3,6 @@ import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Trash } from '@clowdy/icons/14';
 import { observer } from 'mobx-react-lite';
 import { useEffect } from 'react';
 
@@ -81,7 +80,6 @@ export const WorktreeCleanupRow = observer(function WorktreeCleanupRow() {
     return (
         <SettingsLayout.Row
             searchId="worktrees.auto-cleanup"
-            icon={<Trash size={16} />}
             title={m.desktop_settings_worktree_cleanup()}
             description={
                 cleanup.unsupported

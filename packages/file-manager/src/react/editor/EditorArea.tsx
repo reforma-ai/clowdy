@@ -4,6 +4,7 @@ import { Button } from '@clowdy/components/Button';
 import { FileIcon } from '@clowdy/components/FileIcon';
 import { For } from '@clowdy/components/For';
 import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
+import { useContextMenu } from '@clowdy/components/Popover';
 import { Show } from '@clowdy/components/Show';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
@@ -18,35 +19,53 @@ import { CodeEditor } from './CodeEditor';
 import { closeTab } from './closeTab';
 import styles from './EditorArea.module.css';
 import { MarkdownPane } from './MarkdownPane';
+import { TabMenu } from './TabMenu';
 
 import type { Extension } from '@codemirror/state';
 import type { ReactNode } from 'react';
 import type { TextDocument } from '../../documents/TextDocument';
 import type { FileManager } from '../../FileManager';
+import type { TabMenuActions } from './TabMenu';
 
 const DocumentTab = observer(function DocumentTab({
     manager,
     document,
     displayPath,
+    menuItems,
+    onShowInTree,
 }: {
     manager: FileManager;
     document: TextDocument;
     displayPath?: (path: string) => string;
-}) {
+} & TabMenuActions) {
     const name = basename(document.path);
+    const contextMenu = useContextMenu();
 
     return (
-        <Tab
-            label={name}
-            tooltip={displayPath?.(document.path) ?? document.path}
-            icon={<FileIcon path={document.path} kind="file" />}
-            active={manager.tabs.active === document}
-            dirty={document.dirty}
-            deleted={document.deleted}
-            closeLabel={m.common_close_name({ name })}
-            onSelect={() => manager.tabs.activate(document.path)}
-            onClose={() => void closeTab(manager, document)}
-        />
+        <>
+            <Tab
+                label={name}
+                tooltip={displayPath?.(document.path) ?? document.path}
+                icon={<FileIcon path={document.path} kind="file" />}
+                active={manager.tabs.active === document}
+                dirty={document.dirty}
+                deleted={document.deleted}
+                closeLabel={m.common_close_name({ name })}
+                onSelect={() => manager.tabs.activate(document.path)}
+                onClose={() => void closeTab(manager, document)}
+                onContextMenu={contextMenu.areaProps.onContextMenu}
+                menuOpen={contextMenu.isOpen}
+            />
+            <Show when={contextMenu.isOpen}>
+                <TabMenu
+                    manager={manager}
+                    document={document}
+                    contextMenu={contextMenu}
+                    menuItems={menuItems}
+                    onShowInTree={onShowInTree}
+                />
+            </Show>
+        </>
     );
 });
 
@@ -82,11 +101,13 @@ const EditorTabs = observer(function EditorTabs({
     manager,
     toolbar,
     displayPath,
+    menuItems,
+    onShowInTree,
 }: {
     manager: FileManager;
     toolbar?: ReactNode;
     displayPath?: (path: string) => string;
-}) {
+} & TabMenuActions) {
     // Copy so this component tracks the tab list itself.
     const documents = manager.tabs.documents.slice();
     const active = manager.tabs.active;
@@ -104,7 +125,14 @@ const EditorTabs = observer(function EditorTabs({
         >
             <For each={documents}>
                 {document => (
-                    <DocumentTab key={document.path} manager={manager} document={document} displayPath={displayPath} />
+                    <DocumentTab
+                        key={document.path}
+                        manager={manager}
+                        document={document}
+                        displayPath={displayPath}
+                        menuItems={menuItems}
+                        onShowInTree={onShowInTree}
+                    />
                 )}
             </For>
         </TabStrip>
@@ -231,7 +259,7 @@ const DocumentPane = observer(function DocumentPane({ document }: { document: Te
     );
 });
 
-interface EditorAreaProps {
+interface EditorAreaProps extends TabMenuActions {
     manager: FileManager;
     displayPath?: (path: string) => string;
     editorExtensions?: Extension;
@@ -245,13 +273,21 @@ export const EditorArea = observer(function EditorArea({
     editorExtensions,
     toolbar,
     displayPath,
+    menuItems,
+    onShowInTree,
 }: EditorAreaProps) {
     const active = manager.tabs.active;
     const text = active?.status === 'text' ? active : null;
 
     return (
         <Box className={styles.area}>
-            <EditorTabs manager={manager} toolbar={toolbar} displayPath={displayPath} />
+            <EditorTabs
+                manager={manager}
+                toolbar={toolbar}
+                displayPath={displayPath}
+                menuItems={menuItems}
+                onShowInTree={onShowInTree}
+            />
             <Show
                 when={manager.tabs.documents.length > 0}
                 fallback={
