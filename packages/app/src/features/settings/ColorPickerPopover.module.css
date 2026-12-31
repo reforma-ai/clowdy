@@ -1,53 +1,61 @@
 @reference '@clowdy/styles/rulesets';
 
-.swatchField {
+.colorBar {
+    @ruleset typography-text-sm;
+    position: relative;
     display: flex;
     align-items: center;
-    gap: var(--spacing-xs);
-    min-width: 0;
-}
-
-.swatchButton {
-    position: relative;
-    flex: none;
-    width: var(--spacing-30);
+    justify-content: space-between;
+    gap: var(--spacing-sm);
+    width: 100%;
     height: var(--spacing-30);
-    padding: 3px;
-    border: 1px solid var(--color-secondary-muted-border);
+    padding: 0 var(--spacing-md);
+    border: 0;
     border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
     corner-shape: superellipse(var(--squircle-value));
-    background: var(--color-surface);
+    box-shadow: inset 0 0 0 1px rgba(128, 128, 128, 0.24);
     cursor: pointer;
-    transition:
-        border-color var(--transition-duration) var(--ease-out),
-        transform 150ms ease-out;
+    transition: filter 150ms ease-out;
 }
 
-.swatchButton:hover {
-    border-color: var(--color-secondary-border-hover);
+.colorBar:hover {
+    filter: brightness(0.97);
 }
 
-.swatchButton:active {
-    transform: scale(0.94);
-}
-
-.swatchButton:focus-visible {
+.colorBar:focus-visible {
     @ruleset focus-ring;
     outline: none;
 }
 
-.swatchFill {
-    display: block;
-    width: 100%;
-    height: 100%;
-    border-radius: calc(var(--radius-xs) * var(--squircle-radius-factor));
-    corner-shape: superellipse(var(--squircle-value));
-    box-shadow: inset 0 0 0 1px var(--color-secondary-muted-border);
+.barLeading {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--spacing-sm);
+    min-width: 0;
 }
 
-.hexInput {
-    flex: 1;
-    min-width: 0;
+.barLeading svg {
+    flex: none;
+    opacity: 0.85;
+}
+
+.barHex {
+    font-weight: 500;
+    letter-spacing: 0.01em;
+}
+
+.barChevrons {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 1px;
+    opacity: 0.72;
+}
+
+.barChevrons svg {
+    width: 8px;
+    height: 8px;
 }
 
 .popoverBody {

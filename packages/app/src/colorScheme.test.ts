@@ -3,37 +3,43 @@ import { describe, expect, it } from 'vitest';
 import { compositeOver, contrastRatio, hexToRgb } from './colorMath';
 import {
     buildColorSchemeCss,
-    CUSTOM_PRESET_ID,
+    type ColorSchemeState,
     colorSchemeSignature,
-    defaultColorSchemeState,
+    defaultSelection,
     formatThemeString,
     generateModeTokens,
     parseThemeString,
-    sanitizeColorSchemeState,
+    sanitizeCustomThemes,
+    sanitizeSelection,
 } from './colorScheme';
 
+function defaultState(): ColorSchemeState {
+    return { selection: defaultSelection(), customThemes: [] };
+}
+
 describe('colorScheme', () => {
-    it('emits no CSS or signature when both modes use the default preset', () => {
-        const state = defaultColorSchemeState();
+    it('emits no CSS or signature when both modes use the Reforma default preset', () => {
+        const state = defaultState();
         expect(buildColorSchemeCss(state)).toBe('');
         expect(colorSchemeSignature(state)).toBeNull();
     });
 
-    it('emits only the customized mode block inside @layer tokens', () => {
-        const state = defaultColorSchemeState();
-        state.dark = { preset: 'linear', custom: { base: '#14151a', accent: '#6c79f2', contrast: 45 } };
+    it('emits only the customized mode block inside @layer tokens and restores Reforma primitives on nested default previews', () => {
+        const state = defaultState();
+        state.selection.dark = 'linear';
 
         const css = buildColorSchemeCss(state);
         expect(css).toContain('@layer tokens');
         expect(css).toContain(".dark[data-color-scheme], [data-color-scheme] [data-theme='dark']");
-        expect(css).not.toContain(":root[data-color-scheme]:not(.dark), [data-color-scheme] [data-theme='light']");
+        expect(css).not.toContain(':root[data-color-scheme]:not(.dark)');
+        expect(css).toContain("[data-color-scheme] [data-theme='light']");
         expect(css).toContain('--color-primary: #6c79f2;');
         expect(colorSchemeSignature(state)).toBe('l:default|d:#14151A,#6C79F2,45');
     });
 
-    it('scopes custom light overrides with :not(.dark) and restores Warm Workshop primitives on nested default dark previews', () => {
-        const state = defaultColorSchemeState();
-        state.light = { preset: 'nordic', custom: { base: '#f4f6f9', accent: '#4f83f3', contrast: 45 } };
+    it('scopes custom light overrides with :not(.dark) and restores Reforma primitives on nested default dark previews', () => {
+        const state = defaultState();
+        state.selection.light = 'nordic';
 
         const css = buildColorSchemeCss(state);
         expect(css).toContain(":root[data-color-scheme]:not(.dark), [data-color-scheme] [data-theme='light']");
@@ -41,6 +47,31 @@ describe('colorScheme', () => {
         expect(css).toContain("[data-color-scheme] [data-theme='dark']");
         expect(css).toContain('--color-secondary-900: #242526;');
         expect(css).toContain('--color-primary-500: #d97348;');
+    });
+
+    it('emits scoped sidebar tokens and chrome background when separate sidebar colors are configured', () => {
+        const state: ColorSchemeState = {
+            selection: { light: 'custom-reforma', dark: 'default' },
+            customThemes: [
+                {
+                    id: 'custom-reforma',
+                    name: 'Reforma warm',
+                    mode: 'light',
+                    config: {
+                        base: '#f7f7f4',
+                        accent: '#d87347',
+                        contrast: 25,
+                        sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
+                    },
+                },
+            ],
+        };
+
+        const css = buildColorSchemeCss(state);
+        expect(css).toContain('--color-background: #efece7;');
+        expect(css).toContain(':root[data-color-scheme]:not(.dark) [data-sidebar-drawer]');
+        expect(css).toContain(':root[data-color-scheme]:not(.dark) [data-settings-sidebar]');
+        expect(colorSchemeSignature(state)).toBe('l:#F7F7F4,#D87347,25,#EFECE7,#D87347,30|d:default');
     });
 
     it('generates accessible primary text, button foreground, and muted content even for extreme accents', () => {
@@ -100,13 +131,29 @@ describe('colorScheme', () => {
         expect(highBorderRatio).toBeGreaterThan(lowBorderRatio);
     });
 
-    it('formats and parses Clowdy, 2-part, legacy Linear, and JSON theme strings', () => {
+    it('formats and parses 3-part, 6-part sidebar, 2-part, legacy Linear, and JSON theme strings', () => {
         const formatted = formatThemeString({ base: '#14151a', accent: '#6c79f2', contrast: 45 });
         expect(formatted).toBe('#14151A,#6C79F2,45');
-
         expect(parseThemeString(formatted)).toEqual({
             config: { base: '#14151a', accent: '#6c79f2', contrast: 45 },
             inferredMode: 'dark',
+        });
+
+        const withSidebar = formatThemeString({
+            base: '#f7f7f4',
+            accent: '#d87347',
+            contrast: 25,
+            sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
+        });
+        expect(withSidebar).toBe('#F7F7F4,#D87347,25,#EFECE7,#D87347,30');
+        expect(parseThemeString(withSidebar)).toEqual({
+            config: {
+                base: '#f7f7f4',
+                accent: '#d87347',
+                contrast: 25,
+                sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
+            },
+            inferredMode: 'light',
         });
 
         expect(parseThemeString('#f8f7f5, #5e6ad2')).toEqual({
@@ -114,13 +161,19 @@ describe('colorScheme', () => {
             inferredMode: 'light',
         });
 
-        // Legacy Linear 6-hex string (linear.style Ash theme)
+        // Legacy Linear 6-hex string (linear.style Ash theme) extracts distinct sidebar color at index 2.
         expect(parseThemeString('#FFFFFF,#44494D,#EDEEF3,#44494D,#475BA1,#FFFFFF')).toEqual({
-            config: { base: '#ffffff', accent: '#475ba1', contrast: 45 },
+            config: {
+                base: '#ffffff',
+                accent: '#475ba1',
+                contrast: 45,
+                sidebar: { base: '#edeef3', accent: '#475ba1', contrast: 45 },
+            },
             inferredMode: 'light',
         });
 
-        expect(parseThemeString('{"base":"#1c1622","accent":"#a975f7","contrast":72}')).toEqual({
+        expect(parseThemeString('{"name":"Velvet","base":"#1c1622","accent":"#a975f7","contrast":72}')).toEqual({
+            name: 'Velvet',
             config: { base: '#1c1622', accent: '#a975f7', contrast: 72 },
             inferredMode: 'dark',
         });
@@ -130,15 +183,51 @@ describe('colorScheme', () => {
         expect(parseThemeString('#ffffff,#000000,notanumber')).toBeNull();
     });
 
-    it('sanitizes corrupt stored states safely', () => {
-        const sanitized = sanitizeColorSchemeState({
-            light: { preset: 'unknown-preset', custom: { base: 'invalid', accent: '#123', contrast: 999 } },
-            dark: { preset: CUSTOM_PRESET_ID, custom: { base: '#111214', accent: '#6c79f2', contrast: -5 } },
-        });
+    it('sanitizes custom themes and migrates legacy v1 stored selection safely', () => {
+        const customs = sanitizeCustomThemes([
+            {
+                id: 'default',
+                name: 'Ignored',
+                mode: 'light',
+                config: { base: '#ffffff', accent: '#000', contrast: 50 },
+            },
+            {
+                id: 'my-theme',
+                name: '  Reforma Soft  ',
+                mode: 'light',
+                config: { base: 'invalid', accent: '#123', contrast: 999 },
+            },
+            {
+                id: 'my-theme',
+                name: 'Duplicate',
+                mode: 'light',
+                config: { base: '#fff', accent: '#000', contrast: 50 },
+            },
+        ]);
+        expect(customs).toEqual([
+            {
+                id: 'my-theme',
+                name: 'Reforma Soft',
+                mode: 'light',
+                config: { base: '#f8f7f5', accent: '#112233', contrast: 100 },
+            },
+        ]);
 
-        expect(sanitized.light.preset).toBe('default');
-        expect(sanitized.light.custom).toEqual({ base: '#f8f7f5', accent: '#112233', contrast: 100 });
-        expect(sanitized.dark.preset).toBe('custom');
-        expect(sanitized.dark.custom).toEqual({ base: '#111214', accent: '#6c79f2', contrast: 0 });
+        const legacy = sanitizeSelection(
+            {
+                light: { preset: 'nordic', custom: { base: '#f8f7f5', accent: '#d97348', contrast: 40 } },
+                dark: { preset: 'custom', custom: { base: '#14151a', accent: '#6c79f2', contrast: 55 } },
+            },
+            customs
+        );
+        expect(legacy.selection).toEqual({ light: 'nordic', dark: 'custom-migrated-dark' });
+        expect(legacy.migratedCustoms).toEqual([
+            {
+                id: 'custom-migrated-dark',
+                name: 'Custom theme',
+                mode: 'dark',
+                config: { base: '#14151a', accent: '#6c79f2', contrast: 55 },
+            },
+        ]);
     });
 });
