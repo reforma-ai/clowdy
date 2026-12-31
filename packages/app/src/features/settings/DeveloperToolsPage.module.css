@@ -1,0 +1,67 @@
+.card {
+    overflow: hidden;
+    padding: var(--spacing-xs);
+}
+
+.list {
+    --clowdy-listbox-item-padding: 0;
+    --clowdy-listbox-gap: 0;
+    --clowdy-listbox-item-radius: var(--radius-sm);
+}
+
+.row {
+    display: grid;
+    grid-template-columns: 24px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-md);
+}
+
+.mark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--color-secondary-muted-text);
+    width: 24px;
+}
+
+.body {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    gap: var(--spacing-xs);
+}
+
+.title,
+.actions {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: var(--spacing-md);
+}
+
+.actions {
+    justify-content: flex-end;
+}
+
+.installed {
+    color: var(--color-success);
+}
+
+.fold {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-lg);
+    padding: var(--spacing-md);
+}
+
+@media (max-width: 639px) {
+    .row {
+        grid-template-columns: 24px minmax(0, 1fr);
+    }
+
+    .actions {
+        grid-column: 2;
+        justify-content: flex-start;
+    }
+}

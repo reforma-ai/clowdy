@@ -2668,6 +2668,10 @@ export class RootStore {
         return (this.sessionForTransport(transport) ?? this.#unavailableSession).github;
     }
 
+    toolsFor(transport?: Transport) {
+        return (this.sessionForTransport(transport) ?? this.#unavailableSession).tools;
+    }
+
     gitlabFor(transport?: Transport): GitLabStore {
         return (this.sessionForTransport(transport) ?? this.#unavailableSession).gitlab;
     }

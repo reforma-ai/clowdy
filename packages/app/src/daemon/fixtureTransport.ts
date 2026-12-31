@@ -275,6 +275,7 @@ export interface FixtureTransportOptions {
     branches?: readonly FixtureBranchScript[];
     /** How a clone of a repository ends (`fixtureGitClone.ts`): it goes through unless a script says otherwise. */
     clone?: FixtureCloneScript;
+    tools?: 'missing' | 'running' | 'failed' | 'done' | 'ignored' | 'no_installer' | 'unsupported';
     /** How the install of `git` and `gh` and the sign-in to GitHub end (`fixtureGitHubSetup.ts`): they go through unless a script says otherwise. */
     gitHub?: Pick<FixtureGitHubSetupOptions, 'install' | 'signin'>;
     /** What the GitLab machine starts as (`fixtureGitLabSetup.ts`): `glab` installed and signed in on GitLab.com and the fixture's self-managed host unless a script says otherwise. Its install and sign-in end as `gitHub` says. */
@@ -441,6 +442,15 @@ function restartedFixtureCi<T extends CiRun>({ finishedAt: _, canRerun: __, ...r
 
 export class FixtureTransport implements Transport {
     isLocal = true;
+    readonly capabilities = {
+        deviceTools: true,
+        setupRetry: true,
+        localFilesystem: true,
+        localClientTrust: true,
+        healthRequiresAuth: false,
+        protocolHeader: 'x-clowdy-protocol',
+        protocolVersion: PROTOCOL_VERSION,
+    };
     readonly hasLocalTasks = true;
     readonly #data: FixtureData;
     readonly #folderRemovalTokens = new Map<string, { key: string; token: string }>();
@@ -493,6 +503,9 @@ export class FixtureTransport implements Transport {
     readonly #gitHub: FixtureGitHubSetup;
     /** The GitLab CLI, its hosts and logins, and what publishing a project to GitLab does (`fixtureGitLabSetup.ts`). */
     readonly #gitLab: FixtureGitLab;
+    readonly #toolMaintenance = new Map<DeviceToolId, NonNullable<DeviceTool['maintenance']>>();
+    readonly #toolsScript: FixtureTransportOptions['tools'];
+    readonly #toolInstallScript: FixtureGitHubSetupOptions['install'];
     readonly #ignoredTools = new Set<DeviceToolId>();
     readonly #installedFixtureTools = new Set<DeviceToolId>(['node', 'ripgrep', 'jq', 'git', 'gh', 'glab']);
     readonly #sshKey: FixtureSshKey;
@@ -525,6 +538,7 @@ export class FixtureTransport implements Transport {
         branches,
         clone,
         gitHub,
+        tools,
         gitLab,
         sshKey,
         servers,
@@ -536,6 +550,25 @@ export class FixtureTransport implements Transport {
         uiOrders,
     }: FixtureTransportOptions = {}) {
         this.#data = data;
+        this.#toolsScript = tools;
+        this.#toolInstallScript = gitHub?.install;
+        if (tools === 'unsupported') this.capabilities.deviceTools = false;
+        if (tools === 'missing') this.#installedFixtureTools.delete('node');
+        if (tools === 'done') this.#installedFixtureTools.add('bun');
+        if (tools === 'ignored') this.#ignoredTools.add('bun');
+        if (tools === 'running' || tools === 'failed' || tools === 'done') {
+            this.#toolMaintenance.set('bun', {
+                state: tools === 'running' ? 'running' : tools,
+                action: 'install',
+                message:
+                    tools === 'failed'
+                        ? 'Could not download Bun: connection interrupted'
+                        : tools === 'done'
+                          ? 'Installed Bun 1.5.0'
+                          : 'Downloading Bun',
+                log: 'Downloading the official Bun archive\nVerifying SHA-256 checksum',
+            });
+        }
         this.#providerSignInScript = gitHub?.signin;
         this.#timeline = timeline;
         this.#chatCompletions = chatCompletions;
@@ -1886,6 +1919,8 @@ export class FixtureTransport implements Transport {
                 installGuide,
                 ...(extra.required && { required: true }),
                 ...(extra.note && { note: extra.note }),
+                ...(this.#toolMaintenance.has(id) && { maintenance: this.#toolMaintenance.get(id) }),
+                ...(this.#toolsScript === 'no_installer' && { canInstall: false, installCommand: undefined }),
             };
         };
         const fromSourceControl = (
@@ -1980,8 +2015,34 @@ export class FixtureTransport implements Transport {
             this.#gitLab.install();
             return;
         }
-        this.#installedFixtureTools.add(tool);
-        this.#data.projects.forEach(project => this.#emit(project.id, { type: 'tools.changed' }));
+        this.#toolMaintenance.set(tool, {
+            state: 'running',
+            action: 'install',
+            message: `Downloading ${tool}`,
+            log: 'Downloading the official archive\nVerifying SHA-256 checksum',
+        });
+        const changed = () => this.#data.projects.forEach(project => this.#emit(project.id, { type: 'tools.changed' }));
+        changed();
+        if (this.#toolInstallScript === 'running') return;
+        setTimeout(() => {
+            if (this.#toolInstallScript === 'failed') {
+                this.#toolMaintenance.set(tool, {
+                    state: 'failed',
+                    action: 'install',
+                    message: `Could not download ${tool}: connection interrupted`,
+                    log: 'Downloading the official archive\nConnection interrupted',
+                });
+            } else {
+                this.#installedFixtureTools.add(tool);
+                this.#toolMaintenance.set(tool, {
+                    state: 'done',
+                    action: 'install',
+                    message: `Installed ${tool}`,
+                    log: 'SHA-256 checksum verified\nInstallation complete',
+                });
+            }
+            changed();
+        }, 1200);
     }
 
     async ignoreDeviceTool(tool: DeviceToolId, ignored: boolean): Promise<void> {

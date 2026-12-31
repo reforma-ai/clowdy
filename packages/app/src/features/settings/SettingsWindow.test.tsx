@@ -228,6 +228,7 @@ describe('Settings', () => {
             'Browser',
             'Computer Use',
             'Source Control',
+            m.desktop_tools_title(),
             'Shortcuts',
             'Spaces',
             'Worktrees',

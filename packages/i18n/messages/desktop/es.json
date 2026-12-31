@@ -4796,5 +4796,21 @@
     "desktop_sign_in_already_open": "Si ya se abrió una página de inicio de sesión, continúa allí",
     "desktop_sign_in_code": "Código",
     "desktop_sign_in_enter_code_on": "Abre {name} e introduce el código",
-    "desktop_sign_in_open_site": "Abre {name} e inicia sesión"
+    "desktop_sign_in_open_site": "Abre {name} e inicia sesión",
+    "desktop_tools_title": "Herramientas de desarrollo",
+    "desktop_tools_description": "Herramientas instaladas para tu cuenta en este dispositivo, disponibles para proyectos, agentes y terminales",
+    "desktop_tools_required": "Necesario",
+    "desktop_tools_ignored": "Ignoradas",
+    "desktop_tools_installed": "Instalado",
+    "desktop_tools_ignore": "Ignorar",
+    "desktop_tools_stop_ignoring": "Dejar de ignorar",
+    "desktop_tools_ignored_count": "Ignoradas ({count})",
+    "desktop_tools_checking": "Comprobando las herramientas de desarrollo",
+    "desktop_tools_unsupported": "Actualiza Clowdy en este dispositivo para ver e instalar herramientas de desarrollo",
+    "desktop_tools_install_for_user": "Instalar para tu cuenta en este dispositivo",
+    "desktop_tools_installing_output": "Instalando, ver salida",
+    "desktop_tools_sign_in_source_control": "Iniciar sesión en Control de código fuente",
+    "desktop_tools_note_docker": "Docker Desktop tiene sus propios términos de licencia y puede requerir permisos de administrador",
+    "desktop_tools_note_admin": "Requiere permisos de administrador",
+    "desktop_tools_note_admin_may": "Puede requerir permisos de administrador"
 }

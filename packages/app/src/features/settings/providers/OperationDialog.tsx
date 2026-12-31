@@ -90,9 +90,16 @@ export function OperationDialog({
                         {terminal ? (
                             <TerminalHost session={terminal} onGone={() => terminals.forget(terminal)} />
                         ) : (
-                            <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
-                                {maintenance?.log || maintenance?.message || m.desktop_agent_starting()}
-                            </Text>
+                            <>
+                                {maintenance?.state === 'running' && maintenance.log && maintenance.message && (
+                                    <Text variant="sm" color="secondary" role="status">
+                                        {maintenance.message}
+                                    </Text>
+                                )}
+                                <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
+                                    {maintenance?.log || maintenance?.message || m.desktop_agent_starting()}
+                                </Text>
+                            </>
                         )}
                         {maintenance?.state === 'failed' && maintenance.message && (terminal || maintenance.log) && (
                             <Text variant="sm" color="danger">

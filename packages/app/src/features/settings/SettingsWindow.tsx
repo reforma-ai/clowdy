@@ -16,6 +16,7 @@ import {
     Page,
     PaintBucket,
     RobotMessage,
+    Tool,
     User,
     Version,
     WorktreeFolder,
@@ -38,6 +39,7 @@ import { AccountPage } from './account/AccountPage';
 import { ChatPage } from './ChatPage';
 import { ComputerUsePage } from './ComputerUsePage';
 import { DelegationPage } from './DelegationPage';
+import { DeveloperToolsPage } from './DeveloperToolsPage';
 import { DictationPage } from './DictationPage';
 import { FilesPage } from './FilesPage';
 import { McpSection } from './mcp';
@@ -178,6 +180,17 @@ const PAGES: readonly PageView[] = [
         },
         icon: <Version />,
         render: () => <SourceControlPage />,
+    },
+    {
+        id: 'developer-tools',
+        get label() {
+            return m.desktop_tools_title();
+        },
+        get group() {
+            return m.desktop_general();
+        },
+        icon: <Tool />,
+        render: () => <DeveloperToolsPage />,
     },
     {
         id: 'shortcuts',

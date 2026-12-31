@@ -1,0 +1,123 @@
+// @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
+import { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+import { FixtureTransport } from '../../daemon/fixtureTransport';
+import { overrideTransport } from '../../daemon/testing';
+import { RootStore, RootStoreProvider } from '../../stores';
+import { DeveloperToolsPage } from './DeveloperToolsPage';
+
+import type { DeviceTool } from '@clowdy/protocol';
+import type { Transport } from '../../daemon/transport';
+
+(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+
+vi.mock('../terminal/TerminalView', () => ({ TerminalView: class {} }));
+
+let container: HTMLDivElement;
+let reactRoot: Root;
+let store: RootStore;
+const storage = { getItem: () => null, setItem: () => undefined };
+const tool = (id: DeviceTool['id'], state: Partial<DeviceTool> = {}): DeviceTool => ({
+    id,
+    name: id,
+    programs: [id],
+    installed: false,
+    canInstall: true,
+    installGuide: 'https://example.com/install',
+    ...state,
+});
+const button = (within: ParentNode, label: string) =>
+    [...within.querySelectorAll<HTMLButtonElement>('button')].find(item => item.textContent?.trim() === label)!;
+const draw = () =>
+    act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={store}>
+                <DeveloperToolsPage />
+            </RootStoreProvider>
+        )
+    );
+async function start(tools: DeviceTool[], supported = true) {
+    const base = new FixtureTransport();
+    const transport: Transport = overrideTransport(base, {
+        capabilities: { ...base.capabilities, deviceTools: supported },
+        getDeviceTools: async () => ({ tools: structuredClone(tools) }),
+        ignoreDeviceTool: async (id, ignored) => {
+            const entry = tools.find(item => item.id === id)!;
+            if (ignored) entry.ignored = true;
+            else delete entry.ignored;
+        },
+    });
+    store = new RootStore(transport, { storage });
+    await store.load();
+    await draw();
+    if (supported) {
+        await vi.waitFor(() => expect(store.toolsFor(transport).status).toBe('ready'));
+        await draw();
+    }
+    return transport;
+}
+
+beforeEach(() => {
+    container = document.createElement('div');
+    document.body.append(container);
+    reactRoot = createRoot(container);
+});
+afterEach(async () => {
+    for (const modal of Modal.opened) await modal.close(false);
+    act(() => reactRoot.unmount());
+    container.remove();
+    store.dispose();
+});
+
+it('keeps missing required tools first and ignored reminders folded until opened', async () => {
+    await start([
+        tool('git', { installed: true, version: '2.50' }),
+        tool('bun'),
+        tool('docker', { ignored: true }),
+        tool('node', { required: true }),
+    ]);
+    expect([...container.querySelectorAll('[data-tool]')].map(row => row.getAttribute('data-tool'))).toEqual([
+        'node',
+        'bun',
+        'git',
+    ]);
+    await act(async () => container.querySelector<HTMLElement>('[role="row"][aria-expanded="false"]')!.click());
+    expect([...container.querySelectorAll('[data-tool]')].map(row => row.getAttribute('data-tool'))).toEqual([
+        'node',
+        'bun',
+        'git',
+        'docker',
+    ]);
+});
+
+it('ignores a missing tool on the selected device and restores it from the folded group', async () => {
+    const transport = await start([tool('bun')]);
+    await act(async () => button(container.querySelector('[data-tool="bun"]')!, m.desktop_tools_ignore()).click());
+    await vi.waitFor(() => expect(store.toolsFor(transport).tools?.[0]?.ignored).toBe(true));
+    await draw();
+    expect(container.querySelector('[data-tool="bun"]')).toBeNull();
+    await act(async () => container.querySelector<HTMLElement>('[role="row"][aria-expanded="false"]')!.click());
+    await act(async () =>
+        button(container.querySelector('[data-tool="bun"]')!, m.desktop_tools_stop_ignoring()).click()
+    );
+    await vi.waitFor(() => expect(store.toolsFor(transport).tools?.[0]?.ignored).toBeUndefined());
+    await draw();
+    expect(container.querySelector('[data-tool="bun"]')).not.toBeNull();
+});
+
+it('offers the guide without an install action where the device has no installer', async () => {
+    await start([tool('docker', { canInstall: false })]);
+    const row = container.querySelector('[data-tool="docker"]')!;
+    expect(row.querySelector('a')?.getAttribute('href')).toBe('https://example.com/install');
+    expect(button(row, m.desktop_provider_install())).toBeUndefined();
+});
+
+it('does not read tools on a device without the capability', async () => {
+    const transport = await start([tool('bun')], false);
+    expect(store.toolsFor(transport).status).toBe('idle');
+    expect(container.querySelector('[role="grid"]')).toBeNull();
+});

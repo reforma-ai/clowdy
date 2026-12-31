@@ -4793,5 +4793,21 @@
     "desktop_sign_in_already_open": "If a sign-in page has already opened, continue there",
     "desktop_sign_in_code": "Code",
     "desktop_sign_in_enter_code_on": "Open {name} and enter the code",
-    "desktop_sign_in_open_site": "Open {name} and sign in"
+    "desktop_sign_in_open_site": "Open {name} and sign in",
+    "desktop_tools_title": "Developer tools",
+    "desktop_tools_description": "Tools installed for your account on this device, available to projects, agents and terminals",
+    "desktop_tools_required": "Required",
+    "desktop_tools_ignored": "Ignored",
+    "desktop_tools_installed": "Installed",
+    "desktop_tools_ignore": "Ignore",
+    "desktop_tools_stop_ignoring": "Stop ignoring",
+    "desktop_tools_ignored_count": "Ignored ({count})",
+    "desktop_tools_checking": "Checking developer tools",
+    "desktop_tools_unsupported": "Update Clowdy on this device to see and install developer tools",
+    "desktop_tools_install_for_user": "Install for your account on this device",
+    "desktop_tools_installing_output": "Installing, show output",
+    "desktop_tools_sign_in_source_control": "Sign in in Source control",
+    "desktop_tools_note_docker": "Docker Desktop has its own license terms and may require administrator rights",
+    "desktop_tools_note_admin": "Requires administrator rights",
+    "desktop_tools_note_admin_may": "May require administrator rights"
 }
