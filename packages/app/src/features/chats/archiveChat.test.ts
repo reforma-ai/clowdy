@@ -71,7 +71,7 @@ describe('archiveChat', () => {
         expect(shown).toMatchObject({
             title: 'Archived chat',
             icon: Archive,
-            action: { label: 'Undo', placement: 'title' },
+            action: { label: 'Undo' },
         });
         expect(shown?.message).toBeUndefined();
         shown!.action!.onPress();
