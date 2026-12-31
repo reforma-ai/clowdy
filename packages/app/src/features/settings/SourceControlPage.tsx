@@ -23,6 +23,7 @@ import {
     savePullRequestAttribution,
     sourceControlPreferences,
 } from '../changes/sourceControlPreferences';
+import { CommitAuthorRow } from './commitAuthor/CommitAuthorRow';
 import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
 import { isUsableProvider } from './providers/providerView';
@@ -218,6 +219,7 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                 title={m.desktop_settings_extra_commit_messages_and_pull_requests()}
             >
                 <SettingsLayout.Card>
+                    <CommitAuthorRow />
                     <SettingsLayout.Row
                         searchId="source-control.git-text-provider"
                         title={m.desktop_settings_extra_git_text_provider()}

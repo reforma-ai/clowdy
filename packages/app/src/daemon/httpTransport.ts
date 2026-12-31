@@ -88,6 +88,8 @@ import type {
     GitHubRepositoryAccess,
     GitHubRepositoryAccessModeRequest,
     GitHubToolId,
+    GitIdentity,
+    GitIdentitySetup,
     GitInitRequest,
     GitInitResult,
     GitLabAccountResult,
@@ -1218,6 +1220,14 @@ export class HttpTransport implements Transport {
     async removeGitLabHost(host: string): Promise<GitLabSetup> {
         const route = `${ROUTES.gitlabHosts}?${new URLSearchParams({ host })}`;
         return this.#rpc('DELETE', route);
+    }
+
+    getGitIdentity(): Promise<GitIdentitySetup> {
+        return this.#read(ROUTES.gitIdentity);
+    }
+
+    saveGitIdentity(identity: GitIdentity): Promise<GitIdentitySetup> {
+        return this.#write(ROUTES.gitIdentity, identity);
     }
 
     getSshKey(type?: SshKeyType): Promise<SshKeySetup> {

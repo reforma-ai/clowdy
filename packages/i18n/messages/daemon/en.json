@@ -188,5 +188,9 @@
     "daemon_text_storage_full": "This organization has no space left for tasks and comments. Delete old ones to add more.",
     "daemon_too_many_requests": "Too many requests. Try again in a minute.",
     "daemon_device_limit": "This account has reached its limit of {limit} devices. Remove one you no longer use to add another.",
+    "daemon_git_author_email_invalid": "Enter a valid email address",
+    "daemon_git_author_name_invalid": "Enter a name Git can use",
+    "daemon_git_no_commit_author": "Git has no name and email for your commits. Add them in Settings > Source control.",
+    "daemon_git_no_commit_author_member": "Git on this device has no name and email for commits. Ask the owner of the device to add them.",
     "daemon_git_others_checkout": "{branch} is checked out in a worktree you can't use"
 }

@@ -17,6 +17,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 import { type Transport, TransportError } from '../../daemon/transport';
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
+import { displayError } from '../../shared/i18nDaemon';
 import { type PickerOption, PickerPopover } from '../../shared/PickerPopover';
 import { CommitList } from '../chats/CommitList';
 import { SummaryGroup } from '../chats/SummaryRow';
@@ -160,7 +161,7 @@ function failureOf(error: unknown): Failure {
         }
     }
 
-    return { message: error.message, hint: error.hint, details };
+    return { message: displayError(error), hint: error.hint, details };
 }
 
 const STRATEGIES: Record<DialogStrategy, { label: string; description: string }> = {
@@ -816,7 +817,9 @@ const BranchMergeDialog = observer(function BranchMergeDialog({
                                         strategy === 'rebase'
                                             ? m.desktop_workspace_rebase_failed()
                                             : m.desktop_workspace_merge_failed(),
-                                        cause
+                                        cause,
+                                        undefined,
+                                        transport
                                     );
                             },
                         },

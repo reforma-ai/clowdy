@@ -23,6 +23,7 @@ export * from './events';
 export * from './fs';
 export * from './git';
 export * from './github';
+export * from './gitIdentity';
 export * from './gitlab';
 export * from './gitSites';
 export * from './hostedBrowser';

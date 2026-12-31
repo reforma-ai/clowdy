@@ -1378,6 +1378,7 @@ export function AgentList({
             <WorktreeCardHeader
                 key={key}
                 id={key}
+                visibleChatId={selection.chat?.id}
                 folderBoundary={folderBoundaries.has(key)}
                 isChatMoveTarget={order.placeDrop === key}
                 card={{
@@ -1681,6 +1682,7 @@ export function AgentList({
                         <WorktreeCardHeader
                             id={entry.domKey}
                             card={entry.card}
+                            visibleChatId={selection.chat?.id}
                             folderBoundary={folderBoundaries.has(entry.domKey)}
                             isChatMoveTarget={order.placeDrop === entry.domKey}
                             archivedChats={archived}

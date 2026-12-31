@@ -3,6 +3,7 @@ import { errorMessage } from '@clowdy/lib';
 import { makeAutoObservable, observable, runInAction } from 'mobx';
 
 import { type Transport, TransportError } from '../../daemon/transport';
+import { displayError } from '../../shared/i18nDaemon';
 import { branchOf, commitBlock, syncBlock } from './changesActions';
 import { type AutoSyncTransport, gitAutoSyncOf } from './gitAutoSync';
 import { placeRef } from './gitFacts';
@@ -358,10 +359,13 @@ export class CommitDraft {
 }
 
 function failureOf(what: CommitFailure['what'], error: unknown): CommitFailure {
+    if (!(error instanceof TransportError)) return { what, message: errorMessage(error) };
+
     return {
         what,
-        message: errorMessage(error),
-        ...(error instanceof TransportError && error.hint !== undefined && { hint: error.hint }),
+        message: displayError(error),
+        details: error.details,
+        ...(error.hint !== undefined && { hint: error.hint }),
     };
 }
 
