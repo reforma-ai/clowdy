@@ -442,7 +442,10 @@ describe('AgentRegistry', () => {
             version: '2.8.1',
             launch: 'kimi acp',
             login: 'kimi login',
-            settings: [expect.objectContaining({ id: 'promptSuggestions', value: true })],
+            settings: [
+                expect.objectContaining({ id: 'promptSuggestions', value: true }),
+                expect.objectContaining({ id: 'gitAttribution', value: false }),
+            ],
             permissions: expect.objectContaining({ global: 'full', effective: 'full' }),
             updateGuide: expect.any(String),
         });
@@ -481,7 +484,10 @@ describe('AgentRegistry', () => {
                 version: '1.0.0',
                 launch: 'plain-agent --acp',
                 login: 'plain-agent login',
-                settings: [expect.objectContaining({ id: 'promptSuggestions', value: true })],
+                settings: [
+                    expect.objectContaining({ id: 'promptSuggestions', value: true }),
+                    expect.objectContaining({ id: 'gitAttribution', value: false }),
+                ],
                 permissions: GENERIC_PERMISSIONS,
             },
         ]);
@@ -697,6 +703,7 @@ describe('AgentRegistry', () => {
                 options: {
                     disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
                     allowedTools: ['Bash(clowdy:*)'],
+                    settings: { attribution: { commit: '', pr: '' } },
                 },
             },
         });
@@ -768,6 +775,7 @@ describe('AgentRegistry', () => {
                 nativeWorkflows: false,
                 subagents: true,
                 artifacts: false,
+                gitAttribution: false,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -791,7 +799,12 @@ describe('AgentRegistry', () => {
             expect(agent.env).not.toHaveProperty('CODEX_CONFIG');
             // Full access is what a run gets until the person chooses another, and it needs no rule for Clowdy's own command.
             expect(agent.sessionMeta).toEqual({
-                claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } },
+                claudeCode: {
+                    options: {
+                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
+                        settings: { attribution: { commit: '', pr: '' } },
+                    },
+                },
             });
         });
 
@@ -844,6 +857,7 @@ describe('AgentRegistry', () => {
                 nativeWorkflows: false,
                 subagents: false,
                 artifacts: true,
+                gitAttribution: false,
                 commitMessage: false,
                 promptSuggestions: true,
             });
@@ -860,6 +874,7 @@ describe('AgentRegistry', () => {
                 claudeCode: {
                     options: {
                         extraArgs: { 'no-chrome': null },
+                        settings: { attribution: { commit: '', pr: '' } },
                         disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow', 'Agent', 'Task', 'ListAgents'],
                     },
                 },
@@ -875,10 +890,11 @@ describe('AgentRegistry', () => {
                 nativeWorkflows: false,
                 subagents: false,
                 artifacts: true,
+                gitAttribution: false,
                 commitMessage: false,
                 promptSuggestions: true,
             });
-            reg.update('claude', { settings: { chrome: true } });
+            reg.update('claude', { settings: { chrome: true, gitAttribution: true } });
             expect((await start(reg)).sessionMeta).toEqual({
                 claudeCode: {
                     options: {
@@ -966,6 +982,7 @@ describe('AgentRegistry', () => {
                 claudeCode: {
                     options: {
                         extraArgs: { 'no-chrome': null },
+                        settings: { attribution: { commit: '', pr: '' } },
                         disallowedTools: [
                             'AskUserQuestion',
                             'ExitPlanMode',
@@ -1005,6 +1022,7 @@ describe('AgentRegistry', () => {
                 nativeComputerUse: false,
                 commitMessage: false,
                 promptSuggestions: true,
+                gitAttribution: false,
             });
 
             // Memory is stated both ways, so a feature the person turned on in their own Codex does not reach a run that has it off.
@@ -1023,6 +1041,7 @@ describe('AgentRegistry', () => {
                 nativeComputerUse: true,
                 commitMessage: false,
                 promptSuggestions: true,
+                gitAttribution: false,
             });
             expect(JSON.parse((await start(reg, 'codex')).env.CODEX_CONFIG ?? 'null')).toEqual({
                 'features.memories': true,
@@ -1257,6 +1276,7 @@ describe('AgentRegistry', () => {
             expect((await byId(reg, 'copilot'))?.settings).toEqual([
                 expect.objectContaining({ id: 'commitMessage', value: false }),
                 expect.objectContaining({ id: 'promptSuggestions', value: true }),
+                expect.objectContaining({ id: 'gitAttribution', value: false }),
             ]);
         });
     });
@@ -1312,7 +1332,12 @@ describe('AgentRegistry', () => {
 
             expect(claude.permission).toEqual({ preset: 'full', mode: 'bypassPermissions', answer: 'allow' });
             expect(claude.sessionMeta).toEqual({
-                claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } },
+                claudeCode: {
+                    options: {
+                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
+                        settings: { attribution: { commit: '', pr: '' } },
+                    },
+                },
             });
             expect((await start(reg, 'codex')).permission).toEqual({
                 preset: 'full',
@@ -1332,6 +1357,7 @@ describe('AgentRegistry', () => {
                     options: {
                         disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
                         allowedTools: ['Bash(clowdy:*)'],
+                        settings: { attribution: { commit: '', pr: '' } },
                     },
                 },
             });
@@ -1409,6 +1435,7 @@ describe('AgentRegistry', () => {
                     options: {
                         disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
                         allowedTools: ['Bash(clowdy:*)'],
+                        settings: { attribution: { commit: '', pr: '' } },
                     },
                 },
             });
@@ -1425,7 +1452,12 @@ describe('AgentRegistry', () => {
 
             expect(full.permission).toEqual({ preset: 'full', mode: 'bypassPermissions', answer: 'allow' });
             expect(full.sessionMeta).toEqual({
-                claudeCode: { options: { disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'] } },
+                claudeCode: {
+                    options: {
+                        disallowedTools: ['AskUserQuestion', 'ExitPlanMode', 'Workflow'],
+                        settings: { attribution: { commit: '', pr: '' } },
+                    },
+                },
             });
         });
 

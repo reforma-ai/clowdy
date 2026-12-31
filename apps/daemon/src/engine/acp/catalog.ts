@@ -33,6 +33,16 @@ export interface AgentSettingSpec {
     effect?: (on: boolean) => SettingEffect;
 }
 
+/** Whether a chat may append its provider's own signatures to Git messages. */
+export const GIT_ATTRIBUTION_SETTING: AgentSettingSpec = {
+    id: 'gitAttribution',
+    label: 'Provider attribution',
+    labelMessage: { key: 'daemon_provider_git_attribution' },
+    description: 'Allow this provider to add its signature to commits and pull requests',
+    descriptionMessage: { key: 'daemon_provider_git_attribution_desc' },
+    default: false,
+};
+
 /**
  * The switch of an agent that may write the commit message the Changes tab's Generate button asks for (`src/providers/generate.ts` runs it, with no tools). Off by default: nothing
  * of the person's changes goes to a model unless they turned it on for an agent. Only the daemon reads it (it does nothing to the agent's own runs).
