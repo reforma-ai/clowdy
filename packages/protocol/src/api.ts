@@ -24,6 +24,7 @@ export interface ServerUpdateOperation {
     version: number;
     status: 'running' | 'successful' | 'failed' | 'busy';
     startedAt: number;
+    phase?: 'preparing' | 'waiting-for-idle' | 'activating';
     updaterPid?: number;
     finishedAt?: number;
     detail?: string;

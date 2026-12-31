@@ -1,9 +1,18 @@
 import { join } from 'node:path';
 
+import { installedReleaseSource } from './auto-update-setting';
+import { readUpdateOperation, updaterIsAlive } from './server-update-pending';
+
 /** Hosts without systemd check while the packaged background daemon is running. The upgrade can outlive its restart. */
 export function startBackgroundUpdates(): void {
     const serverDir = process.env.CLOWDY_SERVER_DIR;
-    if (process.platform !== 'linux' || process.env.CLOWDY_SERVER_BACKGROUND !== '1' || !serverDir) return;
+    if (process.platform !== 'linux' || !serverDir) return;
+    // Recovery is independent of the opt-in policy. A manual request must survive daemon restarts too.
+    const recover = () =>
+        void recoverServerUpdate(serverDir).catch(error => console.error('Could not resume server update', error));
+    recover();
+    setInterval(recover, 15_000).unref();
+    if (process.env.CLOWDY_SERVER_BACKGROUND !== '1') return;
 
     const check = async () => {
         try {
@@ -62,4 +71,21 @@ export function launchServerUpdate(serverDir: string, version: number, id: strin
     });
     task.unref();
     return task;
+}
+
+/** Claim recovery under the worker lock and persist its budget before launching, including failed launchers. */
+export async function recoverServerUpdate(serverDir: string): Promise<void> {
+    if (!(await installedReleaseSource(serverDir))) return;
+    const operation = readUpdateOperation(serverDir);
+    if (!operation || operation.status !== 'running' || updaterIsAlive(operation)) return;
+    if (Date.now() - operation.startedAt < 15_000) return;
+    const claim = Bun.spawn([join(serverDir, 'current/bin/clowdy-server'), 'server-update-recover', operation.id], {
+        stdin: 'ignore',
+        stdout: 'ignore',
+        stderr: 'ignore',
+        env: process.env,
+    });
+    if ((await claim.exited) !== 0) return;
+    const task = launchServerUpdate(serverDir, operation.version, operation.id);
+    void task.exited.catch(error => console.error('Could not resume server update', error));
 }

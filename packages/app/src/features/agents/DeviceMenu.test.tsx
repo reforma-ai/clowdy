@@ -363,9 +363,14 @@ describe('DeviceMenu in sidebar device headers', () => {
         await settle();
         expect(appliedVersions).toEqual([101]);
         const updateDialog = Array.from(document.body.querySelectorAll('[role="dialog"]')).find(element =>
-            element.querySelector('[role="alert"]')
+            element
+                .querySelector('[role="status"]')
+                ?.textContent?.includes(m.desktop_connections_server_update_active_chats())
         )!;
-        expect(updateDialog.textContent).toContain(m.desktop_connections_server_update_busy());
+        expect(updateDialog.textContent).toContain(m.desktop_connections_server_update_active_chats());
+        expect(updateDialog.textContent).not.toContain('2 run(s) are active');
+
+        await press(buttonNamed(updateDialog, m.desktop_workspace_details())!);
         expect(updateDialog.textContent).toContain('2 run(s) are active');
 
         await press(buttonNamed(updateDialog, m.common_close())!);

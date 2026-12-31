@@ -781,6 +781,12 @@ export const PULL_REQUEST_ATTRIBUTION = 'Made with [Clowdy](https://github.com/r
 /** The trailer added to a commit when attribution is on. The daemon's commits and the turn instruction share it. */
 export const COMMIT_ATTRIBUTION = 'Co-Authored-By: Clowdy <noreply@clowdy.app>';
 
+export const PROVIDER_ATTRIBUTION_OFF =
+    'The user requests no provider or model signatures in commit messages or pull request descriptions, including built-in footers and co-author trailers. Follow the Clowdy attribution preference below.';
+
+export const PROVIDER_ATTRIBUTION_ON =
+    'The user currently allows your usual provider attribution in commits and pull requests. Follow the Clowdy attribution preference below.';
+
 /**
  * On every non-compact turn, including one that resumes a session: the preference can change between turns, and a
  * resumed session does not see an instruction that lived only in an earlier message. One setting covers commits and
