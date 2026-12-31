@@ -1064,13 +1064,20 @@ describe('automatic server updates', () => {
 
 describe('explicit server updates', () => {
     test('busy managed daemons produce a persisted busy result before downloading', () => {
-        const result = sh(`
+        const serverDir = join(home, 'server');
+        mkdirSync(serverDir);
+        const result = sh(
+            `
             acquire_lock() { :; }
             current_version() { echo 41; }
-            auto_update_idle() { return 1; }
+            read_health() { :; }
+            health_value() { [ "$1" = activeRuns ]; echo 2; }
             ctl() { printf '%s\\n' "$*" >>"$HOME/update.log"; }
             cmd_server_update 42 selected 123
-        `);
+        `,
+            { CLOWDY_SERVER_DIR: serverDir }
+        );
+        expect(readFileSync(join(serverDir, 'server-update-selected.log'), 'utf8')).toContain('2 run(s) are active');
         expect({
             code: result.code,
             operations: readFileSync(join(home, 'update.log'), 'utf8')

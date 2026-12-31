@@ -381,6 +381,189 @@ describe('the menu of a row', () => {
     });
 });
 
+describe('the menu of a file tab', () => {
+    const click = (target: HTMLElement) => act(async () => target.click());
+    const tab = (name: string) =>
+        [...container.querySelectorAll<HTMLElement>('[role="tab"]')].find(item => item.textContent === name)!;
+    const rightClick = (name: string) =>
+        act(async () => {
+            tab(name).dispatchEvent(
+                new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 20 })
+            );
+        });
+    const menuItems = () => [...document.body.querySelectorAll<HTMLElement>('[role="menuitem"]')];
+    const menuItem = (text: string) => menuItems().find(item => item.textContent === text)!;
+    const paths = () => manager.tabs.documents.map(document => document.path);
+
+    beforeEach(async () => {
+        await act(async () => {
+            await manager.open('a.ts');
+            await manager.open('b.ts');
+        });
+        await settle();
+    });
+
+    it("has the host's items for the file and the tab's own, with nothing that changes the file", async () => {
+        const add = vi.fn();
+        const items = vi.fn((_targets: readonly { path: string; kind: string }[]) => [
+            { id: 'copy-path', label: 'Copy path', onAction: vi.fn() },
+            { id: 'add', label: 'Add to chat', placement: 'first' as const, onAction: add },
+        ]);
+
+        draw({ menuItems: items });
+        await settle();
+        items.mockClear();
+        await rightClick('a.ts');
+
+        expect(menuItems().map(item => item.textContent)).toEqual([
+            'Add to chat',
+            'Copy path',
+            'Show in file tree',
+            'Close',
+            'Close others',
+            'Close all',
+        ]);
+        expect(items).toHaveBeenCalledWith([{ path: 'a.ts', kind: 'file' }]);
+        // Opening the menu of a tab does not choose the tab.
+        expect(manager.tabs.activePath).toBe('b.ts');
+
+        await click(menuItem('Add to chat'));
+        expect(add).toHaveBeenCalledOnce();
+        expect(menuItems()).toHaveLength(0);
+    });
+
+    it('closes the tab, the others, or all of them', async () => {
+        await act(async () => void (await manager.open('b.ts')));
+        await rightClick('a.ts');
+        await click(menuItem('Close others'));
+        expect(paths()).toEqual(['a.ts']);
+        expect(manager.tabs.activePath).toBe('a.ts');
+
+        await rightClick('a.ts');
+        expect(menuItem('Close others').getAttribute('aria-disabled')).toBe('true');
+        await click(menuItem('Close'));
+        expect(paths()).toEqual([]);
+
+        await act(async () => {
+            await manager.open('a.ts');
+            await manager.open('b.ts');
+        });
+        await settle();
+        await rightClick('b.ts');
+        await click(menuItem('Close all'));
+        expect(paths()).toEqual([]);
+    });
+
+    it('asks about unsaved edits, and a cancelled question leaves that tab and the ones after it open', async () => {
+        const first = manager.tabs.get('a.ts')!;
+
+        act(() => first.setState(first.state!.update({ changes: { from: 0, insert: 'edit' } }).state));
+        expect(first.dirty).toBe(true);
+
+        await rightClick('b.ts');
+        await click(menuItem('Close all'));
+        await settle();
+
+        const cancel = [...document.body.querySelectorAll<HTMLElement>('button')].find(
+            button => button.textContent === 'Cancel'
+        )!;
+
+        expect(cancel).toBeDefined();
+        await click(cancel);
+        await act(async () => new Promise(resolve => setTimeout(resolve, 400)));
+        expect(paths()).toEqual(['a.ts', 'b.ts']);
+    });
+
+    it('shows the file in a hidden tree: the host is asked for the tree, the filter goes and the row is selected', async () => {
+        const onSidebarToggle = vi.fn();
+
+        await act(async () => void (await manager.filter('b.')));
+        draw({ sidebarOpen: false, onSidebarToggle });
+        await settle();
+        await rightClick('a.ts');
+        await click(menuItem('Show in file tree'));
+        expect(onSidebarToggle).toHaveBeenCalledOnce();
+
+        draw({ sidebarOpen: true, onSidebarToggle });
+        await settle();
+        expect(manager.filterQuery).toBe('');
+        expect(manager.front).toBe('tree');
+        expect(container.querySelector('[role="treeitem"][aria-selected="true"]')?.textContent).toBe('a.ts');
+    });
+
+    it('gives a hidden file a row when it is asked for', async () => {
+        manager.dispose();
+        manager = new FileManager({
+            provider: new MemoryFileSystem({ '.config/deep/x.json': '{}', 'a.ts': '' }),
+            hidden: ['**/.*'],
+        });
+        await manager.start();
+        await manager.open('.config/deep/x.json');
+        draw();
+        await settle();
+        expect(container.querySelector('[role="tree"]')!.textContent).not.toContain('x.json');
+
+        await rightClick('x.json');
+        await click(menuItem('Show in file tree'));
+        await settle();
+        expect(container.querySelector('[role="treeitem"][aria-selected="true"]')?.textContent).toBe('x.json');
+    });
+
+    it('keeps the neighbors of a file inside a hidden folder that is shown', async () => {
+        manager.dispose();
+        manager = new FileManager({
+            provider: new MemoryFileSystem({ '.github/a.yml': '', '.github/b.yml': '' }),
+            hidden: ['**/.*'],
+        });
+        await manager.start();
+        manager.tree.revealPath('.github');
+        await manager.open('.github/a.yml');
+        await manager.showInTree('.github/a.yml');
+
+        expect(manager.tree.revealedPath).toBe('.github');
+        expect(manager.tree.isVisible('.github/b.yml')).toBe(true);
+    });
+
+    it('brings the tree to the front in one column, and leaves the choice for two columns alone', async () => {
+        const onSidebarToggle = vi.fn();
+
+        box.width = 300;
+        draw({ sidebarOpen: false, onSidebarToggle });
+        await settle();
+        await rightClick('a.ts');
+        await click(menuItem('Show in file tree'));
+        await settle();
+
+        expect(manager.front).toBe('tree');
+        expect(onSidebarToggle).not.toHaveBeenCalled();
+    });
+
+    it('closes no tab for a key pressed in the menu, and still does for one pressed in the view', async () => {
+        const press = (target: Element) =>
+            act(async () => {
+                target.dispatchEvent(
+                    new KeyboardEvent('keydown', { code: 'KeyW', altKey: true, bubbles: true, cancelable: true })
+                );
+            });
+
+        await rightClick('a.ts');
+        await press(menuItem('Close'));
+        expect(paths()).toEqual(['a.ts', 'b.ts']);
+
+        await press(tab('b.ts'));
+        expect(paths()).toEqual(['a.ts']);
+    });
+
+    it('can only close a tab whose file is gone', async () => {
+        act(() => runInAction(() => (manager.tabs.get('a.ts')!.deleted = true)));
+        draw({ menuItems: () => [{ id: 'copy-path', label: 'Copy path', onAction: vi.fn() }] });
+        await settle();
+        await rightClick('a.ts');
+
+        expect(menuItems().map(item => item.textContent)).toEqual(['Close', 'Close others', 'Close all']);
+    });
+});
+
 describe('the filter in the header of the file tree', () => {
     const field = () => container.querySelector<HTMLInputElement>('input[aria-label="Filter files"]')!;
 

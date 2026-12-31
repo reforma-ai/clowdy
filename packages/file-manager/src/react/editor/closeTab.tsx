@@ -31,15 +31,27 @@ function askToSave(name: string, canSave: boolean): Promise<SaveAnswer | null> {
     });
 }
 
-/** Closes a tab, asking first about unsaved edits. */
-export async function closeTab(manager: FileManager, document: TextDocument): Promise<void> {
+/** Closes a tab, asking first about unsaved edits. Resolves `false` when it stays open: the question was cancelled, or the save failed. */
+export async function closeTab(manager: FileManager, document: TextDocument): Promise<boolean> {
     if (document.dirty) {
         const answer = await askToSave(basename(document.path), !manager.readonly);
 
         if (!answer || (answer === 'save' && !(await document.save()))) {
-            return;
+            return false;
         }
     }
 
     manager.close(document.path);
+
+    return true;
+}
+
+/** Closes tabs one after another, asking about each with unsaved edits; the first one that stays open leaves the rest open too. */
+export async function closeTabs(manager: FileManager, documents: readonly TextDocument[]): Promise<void> {
+    for (const document of documents) {
+        // A question about an earlier tab leaves time for this one to close by itself.
+        if (manager.tabs.documents.includes(document) && !(await closeTab(manager, document))) {
+            return;
+        }
+    }
 }

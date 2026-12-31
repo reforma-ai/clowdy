@@ -1360,6 +1360,7 @@ const OPERATION_SPECS = [
         operation: 'server-update-get',
         method: 'GET',
         path: '/v1/server-update',
+        query: { status: boolFlag },
         ownerOnly: true,
         deadlineMs: SLOW_DEADLINE_MS,
     }),
