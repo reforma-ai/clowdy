@@ -1,4 +1,6 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -18,9 +20,10 @@ beforeEach(() => {
     document.body.append(container);
     root = createRoot(container);
 });
-afterEach(() => {
+afterEach(async () => {
     vi.restoreAllMocks();
     act(() => root.unmount());
+    for (const modal of Modal.opened) await modal.close(false);
     container.remove();
 });
 
@@ -29,43 +32,43 @@ async function render(transport: Transport, settings = false) {
 }
 async function press(label: string) {
     await act(async () => {
-        const button = [...container.querySelectorAll('button')].find(
+        const button = [...document.body.querySelectorAll('button')].find(
             item => (item.getAttribute('aria-label') ?? item.textContent) === label
         );
         expect(button, label).toBeDefined();
         button!.click();
     });
+    await act(async () => new Promise(resolve => setTimeout(resolve, 50)));
 }
 
 it('authorizes without gh, shows the device code and cancels without completing later', async () => {
     const base = new FixtureTransport({ gitWrites: { github: 'not_signed_in' }, gitHub: { signin: 'running' } });
     await render(base);
     await press('Connect GitHub App');
-    expect(container.textContent).toContain('ABCD-1234');
-    expect(container.querySelector('a')?.getAttribute('href')).toBe('https://github.com/login/device');
-    await press('Cancel authorization');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('ABCD-1234');
+    expect(document.querySelector('[role="dialog"] a')?.getAttribute('href')).toBe('https://github.com/login/device');
+    await act(async () => Modal.opened[0]!.cancel());
     expect(container.textContent).not.toContain('ABCD-1234');
     expect((await base.getGitHubAppStatus()).connected).toBe(false);
 });
 
-it('shows the authorization as the sign-in step of its settings row and copies the code with the page', async () => {
+it('opens authorization in a window and copies the code separately from opening the page', async () => {
     const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue();
     const base = new FixtureTransport({ gitWrites: { github: 'not_signed_in' }, gitHub: { signin: 'running' } });
     await render(base, true);
     await press('Connect GitHub App');
-    expect(container.children).toHaveLength(1);
-    expect(container.textContent).toContain('Waiting for sign-in');
-    expect(container.textContent).toContain('Enter this code on GitHub');
-    expect(container.textContent).not.toContain('Not connected');
-
-    const open = container.querySelector('a')!;
-    expect(open.textContent).toBe('Open GitHub');
+    expect(container.textContent).not.toContain('ABCD-1234');
+    const dialog = document.querySelector('[role="dialog"]')!;
+    expect(dialog.querySelectorAll('li')).toHaveLength(3);
+    const open = dialog.querySelector('a')!;
     open.addEventListener('click', event => event.preventDefault());
     await act(async () => open.click());
+    expect(writeText).not.toHaveBeenCalled();
+    const copy = [...dialog.querySelectorAll('button')].find(item => item.textContent?.includes('ABCD-1234'))!;
+    await act(async () => copy.click());
     expect(writeText).toHaveBeenCalledWith('ABCD-1234');
-
-    await press('Cancel authorization');
-    expect(container.textContent).toContain('Not connected');
+    await act(async () => Modal.opened[0]!.cancel());
+    expect((await base.getGitHubAppStatus()).authorization).toBeUndefined();
 });
 
 it('keeps the settings row while checking rather than adding a loading block', async () => {
@@ -178,14 +181,16 @@ it('follows the current cursor and keeps Connect pending until the code arrives'
     );
     expect(subscribe.mock.calls[0]?.[0]).toBe(42);
     await press('Connect GitHub App');
-    expect(container.querySelector('button[data-pending="true"]')).not.toBeNull();
+    expect(document.querySelector('[role="dialog"] [role="status"]')?.textContent).toBe(
+        m.desktop_settings_account_starting()
+    );
     status = {
         ...status,
         authorizing: false,
         authorization: { userCode: 'CODE-1234', verificationUri: 'https://github.com/login/device', expiresAt: 1234 },
     };
     await act(async () => event?.({ cursor: 43, at: 0, projectId: 'test', data: { type: 'github.changed' } }));
-    expect(container.textContent).toContain('CODE-1234');
+    expect(document.querySelector('[role="dialog"]')?.textContent).toContain('CODE-1234');
 });
 
 it('loads the Clowdy commit avatar in settings mode with a built-in fallback', async () => {

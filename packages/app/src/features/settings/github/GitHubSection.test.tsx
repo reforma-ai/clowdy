@@ -1,4 +1,5 @@
 // @vitest-environment happy-dom
+import { Modal } from '@clowdy/components/Modal';
 import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -123,8 +124,9 @@ beforeEach(() => {
     reactRoot = createRoot(container);
 });
 
-afterEach(() => {
+afterEach(async () => {
     act(() => reactRoot.unmount());
+    for (const modal of Modal.opened) await modal.close(false);
     container.remove();
     store.dispose();
 });
@@ -224,7 +226,7 @@ describe('gh that is not installed', () => {
         expect(button(gitHub(), 'Install')).toBeUndefined();
         expect(gitHub().textContent).toContain('Fetching gh');
         // Closed, the window is a progress toast, as a provider's is.
-        expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ title: 'GitHub CLI' }));
+        expect(toasts.queue.add).toHaveBeenCalledWith(expect.objectContaining({ title: 'Installing GitHub CLI' }));
 
         await press(button(gitHub(), 'Installing'));
         await until(() => expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Fetching gh'));
@@ -293,12 +295,15 @@ describe('gh that is installed and not signed in', () => {
         await start(machine('not_signed_in'));
 
         await press(button(gitHub(), 'Sign in'));
-        await until(() => expect(gitHub().textContent).toContain(FIXTURE_GITHUB_CODE));
+        await until(() =>
+            expect(document.querySelector('[role="dialog"]')?.textContent).toContain(FIXTURE_GITHUB_CODE)
+        );
 
-        expect(gitHub().textContent).toContain('Enter this code on GitHub');
-        expect(gitHub().textContent).toContain('Waiting for sign-in');
+        expect(document.querySelector('[role="dialog"]')?.querySelectorAll('li')).toHaveLength(3);
         expect(gitHub().textContent).not.toContain('Not signed in');
-        expect(button(gitHub(), 'Open GitHub')?.getAttribute('href')).toBe(FIXTURE_GITHUB_SIGN_IN_URL);
+        expect(button(document.querySelector('[role="dialog"]')!, 'Open GitHub')?.getAttribute('href')).toBe(
+            FIXTURE_GITHUB_SIGN_IN_URL
+        );
         expect(button(gitHub(), 'Cancel')).toBeUndefined();
         expect(button(gitHub(), 'Sign in')).toBeUndefined();
 
@@ -313,17 +318,21 @@ describe('gh that is installed and not signed in', () => {
         expect(signInAgain?.closest('[class*="rowActions"]')).toBeNull();
     });
 
-    it('says why a sign-in failed and offers Sign in again', async () => {
+    it('keeps a failed sign-in in its window with retry', async () => {
         await start(machine('not_signed_in', { signin: 'failed' }));
 
         await press(button(gitHub(), 'Sign in'));
-        await until(() => expect(gitHub().textContent).toContain(FIXTURE_GITHUB_SIGN_IN_FAILED_LINE));
+        await until(() =>
+            expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+                FIXTURE_GITHUB_SIGN_IN_FAILED_LINE
+            )
+        );
 
         expect(gitHub().textContent).toContain('Not signed in');
         expect(button(gitHub(), 'Sign in')).toBeDefined();
     });
 
-    it('is refused as a toast when the daemon refuses the sign-in', async () => {
+    it('keeps the daemon refusal in the sign-in window', async () => {
         await start(
             overrideTransport(machine('not_signed_in'), {
                 startGitHubSignIn: () => Promise.reject(new Error('A sign-in to GitHub CLI is already running')),
@@ -333,7 +342,9 @@ describe('gh that is installed and not signed in', () => {
         await press(button(gitHub(), 'Sign in'));
 
         await until(() =>
-            expect(toasts.error).toHaveBeenCalledWith({ message: 'A sign-in to GitHub CLI is already running' })
+            expect(document.querySelector('[role="dialog"] [role="alert"]')?.textContent).toContain(
+                'A sign-in to GitHub CLI is already running'
+            )
         );
     });
 

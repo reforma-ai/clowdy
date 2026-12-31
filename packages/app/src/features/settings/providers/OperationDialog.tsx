@@ -1,3 +1,4 @@
+import { Button } from '@clowdy/components/Button';
 import { Dialog } from '@clowdy/components/Modal';
 import { DialogLayout } from '@clowdy/components/modals';
 import { Spinner } from '@clowdy/components/Spinner';
@@ -23,13 +24,24 @@ export interface OperationDialogProps {
     onOpenChange: (isOpen: boolean) => void;
     /** The operation as the daemon says it: its terminal, or else what it printed. Nothing until the daemon has taken the command. */
     maintenance: AgentMaintenance | undefined;
+    instruction?: string;
+    onRetry?: () => void;
 }
 
 /**
  * The window of an install or an update: the terminal the daemon runs it in, which the person watches, and the installer's own words when it failed. Without a terminal
  * (the daemon has none for it) the text it printed. A provider's card and the GitHub card draw the same one.
  */
-export function OperationDialog({ name, title, running, isOpen, onOpenChange, maintenance }: OperationDialogProps) {
+export function OperationDialog({
+    name,
+    title,
+    running,
+    isOpen,
+    onOpenChange,
+    maintenance,
+    instruction,
+    onRetry,
+}: OperationDialogProps) {
     const terminals = useTerminalsStore();
     const terminalInfo = maintenance?.terminal;
     const terminal = useMemo(() => (terminalInfo ? new TerminalSession(terminalInfo) : undefined), [terminalInfo?.id]);
@@ -56,10 +68,23 @@ export function OperationDialog({ name, title, running, isOpen, onOpenChange, ma
                 title={
                     <span className={styles.operationStatus}>
                         {title}
-                        {running && <Spinner size="xs" aria-hidden="true" />}
+                        {running && !instruction && <Spinner size="xs" aria-hidden="true" />}
                     </span>
                 }
+                actions={
+                    maintenance?.state === 'failed' &&
+                    onRetry && (
+                        <Button size="sm" variant="filled" onPress={onRetry}>
+                            {m.desktop_try_again()}
+                        </Button>
+                    )
+                }
             >
+                {instruction && (
+                    <Text variant="sm" color="secondary">
+                        {instruction}
+                    </Text>
+                )}
                 <div className={styles.operationTerminal}>
                     <div className={styles.operationOutput}>
                         {terminal ? (

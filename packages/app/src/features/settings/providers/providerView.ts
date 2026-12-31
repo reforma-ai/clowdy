@@ -279,7 +279,7 @@ const SIGN_IN_SITES: Readonly<Record<string, string>> = {
     codex: 'OpenAI',
     copilot: 'GitHub',
     cursor: 'Cursor',
-    grok: 'xAI',
+    grok: 'Grok',
     hermes: 'Nous Portal',
     kimi: 'Kimi',
 };
