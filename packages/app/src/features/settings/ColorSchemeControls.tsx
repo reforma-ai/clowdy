@@ -20,6 +20,7 @@ import {
     defaultSidebarConfig,
     findCustomTheme,
     formatThemeString,
+    nextUniqueThemeName,
     parseThemeString,
     presetsForMode,
     resolveActiveId,
@@ -69,6 +70,12 @@ function presetLabel(id: string): string {
         default:
             return id;
     }
+}
+
+function defaultCustomName(mode: ThemeMode): string {
+    return mode === 'dark'
+        ? m.desktop_color_scheme_default_custom_dark()
+        : m.desktop_color_scheme_default_custom_light();
 }
 
 function ThemeBadge({ config }: { config: ColorSchemeConfig }) {
@@ -151,7 +158,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
         const baseConfig = resolveModeConfig(schemeState, mode);
         setDraft({
             mode,
-            name: m.desktop_color_scheme_default_custom_name(),
+            name: nextUniqueThemeName(defaultCustomName(mode), schemeState.customThemes, mode),
             config: {
                 ...baseConfig,
                 ...(baseConfig.sidebar && { sidebar: { ...baseConfig.sidebar } }),
@@ -163,7 +170,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
         const baseConfig = resolveModeConfig(schemeState, mode);
         setDraft({
             mode,
-            name: m.desktop_color_scheme_default_custom_name(),
+            name: nextUniqueThemeName(defaultCustomName(mode), schemeState.customThemes, mode),
             config: {
                 ...baseConfig,
                 ...(baseConfig.sidebar && { sidebar: { ...baseConfig.sidebar } }),
@@ -190,7 +197,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
     };
 
     const applyPastedIntoRow = (raw: string): boolean => {
-        const applied = applyThemeString(raw, { name: m.desktop_color_scheme_default_custom_name() });
+        const applied = applyThemeString(raw, { defaultName: defaultCustomName });
         if (!applied) {
             toast.error({ message: m.desktop_color_scheme_paste_invalid() });
             return false;
@@ -215,7 +222,15 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
             ...draft,
             id: modeChanged ? undefined : draft.id,
             mode: parsed.inferredMode,
-            name: parsed.name ?? (modeChanged ? m.desktop_color_scheme_default_custom_name() : draft.name),
+            name:
+                parsed.name ??
+                (modeChanged
+                    ? nextUniqueThemeName(
+                          defaultCustomName(parsed.inferredMode),
+                          schemeState.customThemes,
+                          parsed.inferredMode
+                      )
+                    : draft.name),
             config: parsed.config,
         });
         toast.success({
@@ -265,6 +280,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                         size="sm"
                         variant="bordered"
                         className={styles.select}
+                        triggerClassName={styles.selectTrigger}
                         selectedKey={activeId}
                         onSelectionChange={(key: unknown) => {
                             if (typeof key === 'string') {
@@ -283,10 +299,10 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                         }
                     >
                         {item => (
-                            <ListBoxItem id={item.id} textValue={item.label}>
+                            <ListBoxItem id={item.id} textValue={item.label} className={styles.selectOption}>
                                 <span className={styles.optionItem}>
                                     <ThemeBadge config={item.config} />
-                                    <span>{item.label}</span>
+                                    <span className={styles.optionLabel}>{item.label}</span>
                                 </span>
                             </ListBoxItem>
                         )}
@@ -324,7 +340,11 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                                     } else if (key === 'duplicate' && activeCustom) {
                                         saveCustomTheme(
                                             {
-                                                name: `${activeCustom.name} copy`,
+                                                name: nextUniqueThemeName(
+                                                    `${activeCustom.name} copy`,
+                                                    schemeState.customThemes,
+                                                    mode
+                                                ),
                                                 mode,
                                                 config: activeCustom.config,
                                             },
@@ -391,7 +411,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                         <div className={styles.editorHeader}>
                             <Text variant="sm" weight="medium">
                                 {m.desktop_color_scheme_edit_title({
-                                    name: draft.name.trim() || m.desktop_color_scheme_default_custom_name(),
+                                    name: draft.name.trim() || defaultCustomName(draft.mode),
                                 })}
                             </Text>
                             <Text variant="sm" color="secondary">

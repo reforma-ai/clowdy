@@ -11,11 +11,13 @@ import {
     type CustomTheme,
     colorSchemeSignature,
     DEFAULT_PRESET_ID,
+    defaultCustomThemeName,
     defaultModeConfig,
     defaultSelection,
     findCustomTheme,
     findPreset,
     MAX_CUSTOM_THEMES,
+    nextUniqueThemeName,
     parseThemeString,
     sanitizeConfig,
     sanitizeCustomThemes,
@@ -260,7 +262,7 @@ export function saveCustomTheme(
     input: { id?: string; name: string; mode: ThemeMode; config: ColorSchemeConfig },
     options?: { select?: boolean }
 ): CustomTheme | null {
-    const cleanName = input.name.trim().slice(0, 48) || 'Custom theme';
+    const cleanName = input.name.trim().slice(0, 48) || defaultCustomThemeName(input.mode);
     const cleanConfig = sanitizeConfig(input.config, defaultModeConfig(input.mode));
     const existing = input.id ? findCustomTheme(customThemes, input.id) : undefined;
     if (!existing && customThemes.length >= MAX_CUSTOM_THEMES) {
@@ -331,7 +333,7 @@ export function resetModeColorScheme(mode: ThemeMode): void {
 /** Parses a pasted theme string, saves it as a custom theme synced to the account, and selects it for its mode. */
 export function applyThemeString(
     raw: string,
-    options?: { targetId?: string; name?: string }
+    options?: { targetId?: string; name?: string; defaultName?: (mode: ThemeMode) => string }
 ): { mode: ThemeMode; theme: CustomTheme } | null {
     const parsed = parseThemeString(raw);
     if (!parsed) return null;
@@ -339,10 +341,17 @@ export function applyThemeString(
     const existing = options?.targetId
         ? findCustomTheme(customThemes, options.targetId, parsed.inferredMode)
         : undefined;
+    const baseName =
+        options?.name ??
+        existing?.name ??
+        parsed.name ??
+        options?.defaultName?.(parsed.inferredMode) ??
+        defaultCustomThemeName(parsed.inferredMode);
+    const resolvedName = existing ? baseName : nextUniqueThemeName(baseName, customThemes, parsed.inferredMode);
     const saved = saveCustomTheme(
         {
             id: existing?.id,
-            name: options?.name ?? existing?.name ?? parsed.name ?? 'Custom theme',
+            name: resolvedName,
             mode: parsed.inferredMode,
             config: parsed.config,
         },

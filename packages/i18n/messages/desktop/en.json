@@ -53,6 +53,8 @@
     "desktop_color_scheme_mode": "Edited theme mode",
     "desktop_color_scheme_name": "Theme name",
     "desktop_color_scheme_default_custom_name": "Custom theme",
+    "desktop_color_scheme_default_custom_light": "Custom light",
+    "desktop_color_scheme_default_custom_dark": "Custom dark",
     "desktop_color_scheme_base": "Base",
     "desktop_color_scheme_background": "Background",
     "desktop_color_scheme_accent": "Accent",

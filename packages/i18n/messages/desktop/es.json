@@ -53,6 +53,8 @@
     "desktop_color_scheme_mode": "Modo editado",
     "desktop_color_scheme_name": "Nombre del tema",
     "desktop_color_scheme_default_custom_name": "Tema personalizado",
+    "desktop_color_scheme_default_custom_light": "Claro personalizado",
+    "desktop_color_scheme_default_custom_dark": "Oscuro personalizado",
     "desktop_color_scheme_base": "Base",
     "desktop_color_scheme_background": "Fondo",
     "desktop_color_scheme_accent": "Acento",

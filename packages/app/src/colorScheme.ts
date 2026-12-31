@@ -160,6 +160,35 @@ export function sanitizeConfig(raw: unknown, fallback: ColorSchemeConfig): Color
     return sidebar ? { base, accent, contrast, sidebar } : { base, accent, contrast };
 }
 
+export function defaultCustomThemeName(mode: ThemeMode): string {
+    return mode === 'dark' ? 'Custom dark' : 'Custom light';
+}
+
+export function nextUniqueThemeName(
+    baseName: string,
+    existing: readonly CustomTheme[],
+    mode: ThemeMode,
+    excludeId?: string
+): string {
+    const trimmed = baseName.trim().slice(0, 48) || defaultCustomThemeName(mode);
+    const taken = new Set(
+        existing
+            .filter(entry => entry.mode === mode && entry.id !== excludeId)
+            .map(entry => entry.name.trim().toLowerCase())
+    );
+    if (!taken.has(trimmed.toLowerCase())) return trimmed;
+
+    let index = 2;
+    while (index < 1000) {
+        const suffix = ` ${index}`;
+        const candidate = `${trimmed.slice(0, 48 - suffix.length).trimEnd()}${suffix}`;
+        if (!taken.has(candidate.toLowerCase())) return candidate;
+        index++;
+    }
+
+    return trimmed;
+}
+
 export function sanitizeCustomThemes(raw: unknown): CustomTheme[] {
     if (!Array.isArray(raw)) return [];
 
@@ -175,7 +204,9 @@ export function sanitizeCustomThemes(raw: unknown): CustomTheme[] {
         const mode: ThemeMode = entry.mode === 'dark' ? 'dark' : entry.mode === 'light' ? 'light' : 'light';
         if (findPreset(mode, id)) continue;
         const name =
-            typeof entry.name === 'string' && entry.name.trim() ? entry.name.trim().slice(0, 48) : 'Custom theme';
+            typeof entry.name === 'string' && entry.name.trim()
+                ? entry.name.trim().slice(0, 48)
+                : defaultCustomThemeName(mode);
         const config = sanitizeConfig(entry.config, defaultModeConfig(mode));
         seen.add(id);
         result.push({ id, name, mode, config });
@@ -211,7 +242,7 @@ export function sanitizeSelection(
                 const config = sanitizeConfig(legacy.custom, defaultModeConfig(mode));
                 const id = `custom-migrated-${mode}`;
                 if (!customThemes.some(theme => theme.id === id)) {
-                    migratedCustoms.push({ id, name: 'Custom theme', mode, config });
+                    migratedCustoms.push({ id, name: defaultCustomThemeName(mode), mode, config });
                 }
 
                 return id;
