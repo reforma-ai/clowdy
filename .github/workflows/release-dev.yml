@@ -61,6 +61,7 @@ jobs:
                   CLOWDY_STABLE_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
             - name: Publish verified archives
+              id: publish
               if: steps.revision.outputs.build == 'true'
               run: bun apps/desktop/scripts/publish-ota.ts --publish-prepared "$RUNNER_TEMP/ota"
               env:
@@ -68,3 +69,11 @@ jobs:
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
                   CLOWDY_STABLE_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
+            - name: Prune superseded Nightly versions
+              if: steps.publish.outcome == 'success'
+              # A published Nightly stays eligible for Stable promotion if cleanup fails.
+              continue-on-error: true
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_DEV_OTA_PUBLIC_KEY }}
+              run: bun apps/desktop/scripts/release-retention.ts nightly --apply
