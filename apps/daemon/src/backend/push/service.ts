@@ -10,8 +10,15 @@ import { z } from 'zod';
 
 import { queryAll, queryOne } from '../database';
 import { headerLocale } from '../locale';
+import { validateWebSubscription } from './web';
 
-import type { BackendMachineId, BackendPushEvent, BackendPushRegistration } from '@clowdy/protocol';
+import type {
+    BackendMachineId,
+    BackendPushConfigResponse,
+    BackendPushEvent,
+    BackendPushRegistration,
+    BackendWebPushRegistration,
+} from '@clowdy/protocol';
 import type { BackendTransaction } from '../database';
 import type { MailLocale } from '../locale';
 import type { BackendStore } from '../store';
@@ -26,14 +33,25 @@ const WINDOW_MS = 60_000;
 /** How long a removal is sent again with a snapshot, for a phone that missed it. */
 const REMOVED_KEPT_MS = 7 * 24 * 60 * 60_000;
 
-const registration = {
-    appId: z.enum(BACKEND_PUSH_APP_IDS),
+const preferences = {
     locale: z.string().regex(/^[a-z0-9_-]{2,35}$/i),
     scope: z.enum(['chats', 'chats-and-threads', 'attention', 'none']),
     replies: z.boolean(),
     completionSound: z.boolean(),
     attentionSound: z.boolean(),
 };
+
+const registration = { ...preferences, appId: z.enum(BACKEND_PUSH_APP_IDS) };
+
+export const webPushRegistrationSchema = z
+    .strictObject({
+        ...preferences,
+        platform: z.literal('web'),
+        endpoint: z.string().max(2048),
+        p256dh: z.string().max(100),
+        auth: z.string().max(30),
+    })
+    .refine(validateWebSubscription, 'Invalid Web Push subscription');
 
 export const pushRegistrationSchema = z.discriminatedUnion('platform', [
     // Google promises no length: the bound is what an index of PostgreSQL holds with room to spare.
@@ -55,6 +73,7 @@ export const pushRegistrationSchema = z.discriminatedUnion('platform', [
 ]);
 
 const idSchema = z.string().regex(/^[\w-]{1,200}$/);
+const eventIdSchema = z.string().regex(/^[\w:-]{1,200}$/);
 const removalSchema = z.object({
     chatIds: z.array(idSchema).max(MAX_PUSH_SYNC_CHUNK_IDS),
 });
@@ -80,6 +99,7 @@ const eventSchema = z.object({
         .max(MAX_PUSH_TITLE_LENGTH)
         .transform(name => name.replace(/\p{Cc}+/gu, ' ').trim() || undefined)
         .optional(),
+    eventId: eventIdSchema.optional(),
 });
 
 interface PushRow {
@@ -93,6 +113,19 @@ interface PushRow {
     completionSound: number;
     attentionSound: number;
     drawsStatus: number;
+    updatedAt: number;
+}
+
+interface WebPushRow {
+    sessionId: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    locale: MailLocale;
+    scope: BackendWebPushRegistration['scope'];
+    replies: number;
+    completionSound: number;
+    attentionSound: number;
     updatedAt: number;
 }
 
@@ -113,10 +146,16 @@ const LIVE = `FROM push_registrations r
     JOIN machines m ON m."ownerUserId"=l."userId" AND m."revokedAt" IS NULL
     WHERE (l."expiresAt" IS NULL OR l."expiresAt">$1)`;
 
+const WEB_LIVE = `FROM web_push_registrations r
+    JOIN browser_sessions s ON s.id=r."sessionId"
+    JOIN users u ON u.id=s."userId" AND u."disabledAt" IS NULL
+    JOIN machines m ON m."ownerUserId"=s."userId" AND m."revokedAt" IS NULL
+    WHERE s."expiresAt">$1`;
+
 const asksForAttention = ({ kind }: BackendPushEvent) => kind === 'attention' || kind === 'failure';
 
 /** The choice the app makes for its own notifications (`notifyActivity.ts`). */
-function wants({ scope, replies }: PushRow, event: BackendPushEvent): boolean {
+function wants({ scope, replies }: Pick<PushRow, 'scope' | 'replies'>, event: BackendPushEvent): boolean {
     if (scope === 'none' || (scope === 'chats' && event.thread)) return false;
     if (event.kind === 'reply' && !replies) return false;
     return scope !== 'attention' || asksForAttention(event);
@@ -221,24 +260,91 @@ export class BackendPush {
         await tx.execute('DELETE FROM push_registrations WHERE "credentialId"=$1', [credentialId]);
     }
 
+    webConfig(): BackendPushConfigResponse['web'] {
+        const provider = this.providers.web;
+        return provider ? { active: true, vapidPublicKey: provider.vapidPublicKey } : { active: false };
+    }
+
+    async registerWeb(tx: BackendTransaction, sessionId: string, input: BackendWebPushRegistration): Promise<boolean> {
+        if (!this.providers.web) {
+            await this.unregisterWeb(tx, sessionId);
+            return false;
+        }
+        await tx.execute('DELETE FROM web_push_registrations WHERE endpoint=$1 AND "sessionId"<>$2', [
+            input.endpoint,
+            sessionId,
+        ]);
+        await tx.execute(
+            `INSERT INTO web_push_registrations
+                ("sessionId",endpoint,p256dh,auth,locale,scope,replies,"completionSound","attentionSound","updatedAt")
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)
+             ON CONFLICT("sessionId") DO UPDATE SET endpoint=excluded.endpoint,p256dh=excluded.p256dh,
+                auth=excluded.auth,locale=excluded.locale,scope=excluded.scope,replies=excluded.replies,
+                "completionSound"=excluded."completionSound","attentionSound"=excluded."attentionSound",
+                "updatedAt"=CASE WHEN web_push_registrations."updatedAt">=excluded."updatedAt"
+                    THEN web_push_registrations."updatedAt"+1 ELSE excluded."updatedAt" END`,
+            [
+                sessionId,
+                input.endpoint,
+                input.p256dh,
+                input.auth,
+                headerLocale(input.locale.replaceAll('_', '-')) ?? 'en',
+                input.scope,
+                Number(input.replies),
+                Number(input.completionSound),
+                Number(input.attentionSound),
+                Date.now(),
+            ]
+        );
+        const registered = await queryAll<{ sessionId: string }>(
+            tx,
+            `SELECT r."sessionId" FROM web_push_registrations r JOIN browser_sessions s ON s.id=r."sessionId"
+             WHERE s."userId"=(SELECT "userId" FROM browser_sessions WHERE id=$1) AND r."sessionId"<>$1
+             ORDER BY r."updatedAt" DESC,r."sessionId"`,
+            [sessionId]
+        );
+        for (const { sessionId: oldest } of registered.slice(MAX_REGISTRATIONS - 1))
+            await this.unregisterWeb(tx, oldest);
+        return true;
+    }
+
+    async unregisterWeb(tx: BackendTransaction, sessionId: string): Promise<void> {
+        await tx.execute('DELETE FROM web_push_registrations WHERE "sessionId"=$1', [sessionId]);
+    }
+
     /** The machines whose owner has a phone that wants pushes. */
     async activeMachines(userId?: string): Promise<Set<string>> {
         const { platforms } = this;
-        if (!platforms.length) return new Set();
-        const rows = await this.store.db.read(tx =>
-            queryAll<{ id: string; platform: PushPlatform }>(
-                tx,
-                `SELECT DISTINCT m.id, r.platform ${LIVE} AND r.scope<>'none' ${userId ? 'AND l."userId"=$2' : ''}`,
-                userId ? [Date.now(), userId] : [Date.now()]
-            )
-        );
-        return new Set(rows.filter(({ platform }) => platforms.includes(platform)).map(({ id }) => id));
+        if (!platforms.length && !this.providers.web) return new Set();
+        return this.store.db.read(async tx => {
+            const rows = platforms.length
+                ? await queryAll<{ id: string; platform: PushPlatform }>(
+                      tx,
+                      `SELECT DISTINCT m.id, r.platform ${LIVE} AND r.scope<>'none' ${userId ? 'AND l."userId"=$2' : ''}`,
+                      userId ? [Date.now(), userId] : [Date.now()]
+                  )
+                : [];
+            const webRows = this.providers.web
+                ? await queryAll<{ id: string }>(
+                      tx,
+                      `SELECT DISTINCT m.id ${WEB_LIVE} AND r.scope<>'none' ${userId ? 'AND s."userId"=$2' : ''}`,
+                      userId ? [Date.now(), userId] : [Date.now()]
+                  )
+                : [];
+            return new Set(
+                [...rows.filter(({ platform }) => platforms.includes(platform)), ...webRows].map(({ id }) => id)
+            );
+        });
     }
 
     /** Sessions that ran out are not deleted themselves, so their phones are forgotten here, and so are removals that every snapshot would send again. */
     async forgetExpired(now = Date.now()): Promise<void> {
-        if (!this.platforms.length) return;
+        if (!this.platforms.length && !this.providers.web) return;
         await this.store.db.write(async tx => {
+            await tx.execute(
+                'DELETE FROM web_push_registrations WHERE "sessionId" IN (SELECT id FROM browser_sessions WHERE "expiresAt"<=$1)',
+                [now]
+            );
             await tx.execute(
                 'DELETE FROM push_registrations WHERE "credentialId" IN (SELECT id FROM credential_lifecycle WHERE "expiresAt"<=$1)',
                 [now]
@@ -401,10 +507,10 @@ export class BackendPush {
     }
 
     private async send(machineId: BackendMachineId, event: BackendPushEvent): Promise<void> {
-        if (!this.platforms.length) return;
-        const { projectId, chatId, kind, title, spaceName } = event;
+        if (!this.platforms.length && !this.providers.web) return;
+        const { projectId, chatId, kind, title, spaceName, eventId } = event;
         // Preparation is the first database operation, keeping socket order even while providers wait.
-        const { rows, revision } = await this.prepare(machineId, () =>
+        const { rows, webRows, revision } = await this.prepare(machineId, () =>
             this.store.db.write(async tx => {
                 const revision = await this.nextRevision(tx, machineId);
                 const candidates = await queryAll<PushRow>(tx, `SELECT r.* ${LIVE} AND m.id=$2`, [
@@ -427,7 +533,10 @@ export class BackendPush {
                     }
                     prepared.push(row);
                 }
-                return { rows: prepared, revision };
+                const webRows = this.providers.web
+                    ? await queryAll<WebPushRow>(tx, `SELECT r.* ${WEB_LIVE} AND m.id=$2`, [Date.now(), machineId])
+                    : [];
+                return { rows: prepared, webRows: webRows.filter(row => wants(row, event)), revision };
             })
         );
         const gone: PushRow[] = [];
@@ -441,12 +550,33 @@ export class BackendPush {
                     kind,
                     ...(spaceName && { spaceName }),
                     ...(row.platform === 'android' && row.drawsStatus === 1 && { revision }),
+                    ...(eventId && { eventId }),
                 });
                 if (result === 'gone') gone.push(row);
             })
         );
-        if (!gone.length) return;
+        const webGone: WebPushRow[] = [];
+        await Promise.all(
+            webRows.map(async row => {
+                const result = await this.providers.web?.send(row, {
+                    title,
+                    body: BODIES[kind]({}, { locale: row.locale }),
+                    data: { projectId, chatId, machineId },
+                    sound: (asksForAttention(event) ? row.attentionSound : row.completionSound) === 1,
+                    kind,
+                    ...(spaceName && { spaceName }),
+                    ...(eventId && { eventId }),
+                });
+                if (result === 'gone') webGone.push(row);
+            })
+        );
+        if (!gone.length && !webGone.length) return;
         await this.store.db.write(async tx => {
+            for (const { sessionId, endpoint, updatedAt } of webGone)
+                await tx.execute(
+                    'DELETE FROM web_push_registrations WHERE "sessionId"=$1 AND endpoint=$2 AND "updatedAt"=$3',
+                    [sessionId, endpoint, updatedAt]
+                );
             // A phone that registered again while the push was on its way keeps its new row.
             for (const { credentialId, token, updatedAt } of gone)
                 await tx.execute(

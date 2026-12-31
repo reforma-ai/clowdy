@@ -150,6 +150,7 @@ describe('with a phone', () => {
                 thread: false,
                 title: 'Title of cht_1',
                 spaceName: 'Site',
+                eventId: 'done_1',
             },
         ]);
         // An ordinary save carries the same completion again.

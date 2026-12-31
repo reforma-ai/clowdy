@@ -81,20 +81,42 @@ public final class StatusNotifications {
 
     public static synchronized void show(Context context, String title, String body, String kind, String space,
                             boolean sound, String chatId, Intent tap, Bundle extras, String machineId,
-                            Long revision, long sentAt, boolean display) {
+                            Long revision, String eventId, long sentAt, boolean display) {
+        NotificationManager manager = context.getSystemService(NotificationManager.class);
+        boolean silentUpgrade = false;
         if (revision != null && machineId != null) {
             // A visible notification can outlive retained history. Its own revision still protects it.
-            for (android.service.notification.StatusBarNotification active :
-                context.getSystemService(NotificationManager.class).getActiveNotifications()) {
+            for (android.service.notification.StatusBarNotification active : manager.getActiveNotifications()) {
+                if (!chatId.equals(active.getTag())) continue;
                 Bundle current = active.getNotification().extras;
-                if (chatId.equals(active.getTag()) && machineId.equals(current.getString("machineId")) &&
-                    current.getLong("clowdy.revision", 0) >= revision) return;
+                long shownRevision = current.getLong("clowdy.revision", 0);
+                if (machineId.equals(current.getString("machineId")) && shownRevision >= revision) return;
+                if (StatusNotificationDedup.isSilentPushUpgrade(
+                    current.getString("machineId"),
+                    shownRevision,
+                    current.getString("clowdy.kind"),
+                    current.getString("clowdy.eventId"),
+                    machineId, kind, eventId
+                )) silentUpgrade = true;
             }
             NotificationLedger ledger = ledger(context);
             boolean accepted = ledger.acceptShow(machineId, chatId, revision, sentAt, System.currentTimeMillis(), display);
             if (display) save(context, ledger);
             if (!accepted) return;
             extras.putLong("clowdy.revision", revision);
+        } else if (display && machineId != null && eventId != null && !eventId.isEmpty()) {
+            // Keep an already-visible versioned push intact when a foreground catch-up replays the same event.
+            for (android.service.notification.StatusBarNotification active : manager.getActiveNotifications()) {
+                if (!chatId.equals(active.getTag())) continue;
+                Bundle current = active.getNotification().extras;
+                if (StatusNotificationDedup.isDuplicateLocalShow(
+                    current.getString("machineId"),
+                    current.getLong("clowdy.revision", 0),
+                    current.getString("clowdy.kind"),
+                    current.getString("clowdy.eventId"),
+                    machineId, kind, eventId
+                )) return;
+            }
         }
         // Old computers send no revision. Keep their repeated notifications working without ordering guarantees.
         if (!display) return;
@@ -103,7 +125,6 @@ public final class StatusNotifications {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
 
-        NotificationManager manager = context.getSystemService(NotificationManager.class);
         NotificationChannel audible = new NotificationChannel("chat-activity",
             context.getString(R.string.chat_activity), NotificationManager.IMPORTANCE_HIGH);
         audible.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
@@ -116,6 +137,8 @@ public final class StatusNotifications {
         if (manager.getNotificationChannel(audible.getId()) == null) manager.createNotificationChannel(audible);
         if (manager.getNotificationChannel(silent.getId()) == null) manager.createNotificationChannel(silent);
 
+        extras.putString("clowdy.kind", kind);
+        if (eventId != null && !eventId.isEmpty()) extras.putString("clowdy.eventId", eventId);
         PendingIntent content = PendingIntent.getActivity(context, 0, tap,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context,
@@ -127,6 +150,7 @@ public final class StatusNotifications {
             .setSubText(space == null || space.isEmpty() ? null : space)
             .setContentIntent(content)
             .setAutoCancel(true)
+            .setOnlyAlertOnce(silentUpgrade)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .addExtras(extras);
         try {

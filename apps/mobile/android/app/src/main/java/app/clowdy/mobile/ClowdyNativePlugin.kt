@@ -68,9 +68,10 @@ class ClowdyNativePlugin : Plugin() {
                 putString("chatId", chatId)
                 call.getString("machineId")?.let { putString("machineId", it) }
             }
+            val eventId = call.getString("eventId")?.takeIf { it.isNotEmpty() && it.length <= 200 }
             StatusNotifications.show(context, title, body, kind, call.getString("space"),
                 call.getBoolean("sound") == true, chatId, tap, extras, call.getString("machineId"),
-                null, 0, true)
+                null, eventId, 0, true)
             call.resolve()
         } catch (error: Exception) {
             call.reject(error.message ?: "Invalid notification")

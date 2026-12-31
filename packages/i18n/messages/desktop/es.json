@@ -250,6 +250,9 @@
     "desktop_settings_mobile_notification_permission": "Muestra la actividad de los chats en el centro de notificaciones de tu dispositivo",
     "desktop_settings_mobile_notification_denied": "Permite las notificaciones de Clowdy en los ajustes de tu dispositivo",
     "desktop_settings_mobile_notification_sounds": "Las notificaciones del sistema usan el sonido de tu dispositivo. Elige Ninguno para silenciarlas.",
+    "desktop_settings_mobile_pwa_install_hint": "Añade Clowdy a tu pantalla de inicio para recibir notificaciones push. En iPhone, toca Compartir en Safari y elige Añadir a la pantalla de inicio. En Android, abre el menú del navegador y elige Instalar app o Añadir a la pantalla de inicio. También puedes instalar la app móvil de Clowdy.",
+    "desktop_settings_mobile_pwa_install_hint_android": "Añade Clowdy a tu pantalla de inicio para recibir notificaciones push. En Android, abre el menú del navegador y elige Instalar app o Añadir a la pantalla de inicio. En iPhone, toca Compartir en Safari y elige Añadir a la pantalla de inicio. También puedes instalar la app móvil de Clowdy.",
+    "desktop_settings_mobile_pwa_get_app": "Descargar app móvil",
     "desktop_settings_copy_in_app_toast": "Aviso en la app",
     "desktop_settings_copy_chats": "Chats",
     "desktop_settings_copy_chats_and_threads": "Chats e hilos",
@@ -4098,6 +4101,16 @@
     "desktop_workspace_scope_commit": "Commit {sha}",
     "desktop_settings_worktrees": "Worktrees",
     "desktop_workspace_comparison_base_ahead": "Rama de comparación: {current} está {ahead} delante de {base}",
+    "desktop_workspace_unpushed_commits": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} commit sin subir a origin",
+                "category=*": "{count} commits sin subir a origin"
+            }
+        }
+    ],
     "desktop_workspace_comparison_count_ahead": "{count} delante",
     "desktop_workspace_comparison_count_behind": "{count} detrás",
     "desktop_workspace_comparison_relation_ahead": "está {relation} de",

@@ -10,6 +10,7 @@ import { spaceSwitcher } from '../../features/agents/spaceSwitcherPreference';
 import { editDraftKey } from '../../features/chats/composerDrafts';
 import { filesOf, setFiles } from '../../features/chats/composerFiles';
 import { panelOrder } from '../../features/sidePanel/panelOrder';
+import { railLabels } from '../../features/sidePanel/railLabelsPreference';
 import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { RootStore, RootStoreProvider } from '../../stores';
 import { AppShell } from '../AppShell';
@@ -134,6 +135,95 @@ describe('MobileShell', () => {
         expect(chat?.inert).toBe(false);
     });
 
+    it('opens the list with a swipe over the chat beside the wide touch rail, and keeps Info', async () => {
+        wideTouch = true;
+        await resize(false);
+        Object.defineProperty(track(), 'offsetWidth', { value: 906 });
+        Object.defineProperty(track().querySelector('aside')!, 'offsetWidth', { value: 352 });
+        const rail = container.querySelector<HTMLElement>('[data-side-navigation] > nav')!;
+
+        await swipe(60, 300, { count: 1 });
+        expect(view()).toBe('list');
+        await swipe(700, 460, { count: 1 });
+        expect(view()).toBe('chat');
+        await swipe(700, 460, { count: 1 });
+        expect(view()).toBe('chat');
+
+        await press('Info', rail);
+        await swipe(60, 300, { count: 1 });
+        expect(view()).toBe('list');
+        expect(track().hasAttribute('data-info-beside-chat')).toBe(true);
+        expect(track().querySelector('main')?.inert).toBe(true);
+        expect(tools().inert).toBe(true);
+        await swipe(700, 460, { count: 1 });
+        expect(view()).toBe('tools');
+        expect(track().hasAttribute('data-info-beside-chat')).toBe(true);
+
+        await press('Changes', rail);
+        await swipe(60, 300, { count: 1 });
+        expect(view()).toBe('tools');
+    });
+
+    it('goes back to the chat from the list when the screen was turned and Info no longer fits beside it', async () => {
+        wideTouch = true;
+        await resize(false);
+        await press('Info', container.querySelector<HTMLElement>('[data-side-navigation] > nav')!);
+        await press(m.desktop_settings_copy_chats());
+        expect(view()).toBe('list');
+        expect(track().querySelector<HTMLElement>('[role="separator"]')?.inert).toBe(true);
+
+        wideTouch = false;
+        await resize(true);
+        await press(m.desktop_conversation_chat());
+        expect(view()).toBe('chat');
+    });
+
+    it('resizes Info beside the chat by its edge, and the drag is not a swipe', async () => {
+        wideTouch = true;
+        await resize(false);
+        await press('Info', container.querySelector<HTMLElement>('[data-side-navigation] > nav')!);
+
+        const box = (left: number, width: number) => () => ({ left, width, right: left + width }) as DOMRect;
+        track().getBoundingClientRect = box(0, 906);
+        const edge = track().querySelector<HTMLElement>('[role="separator"]')!;
+        edge.getBoundingClientRect = box(906 - 380 - 12, 24);
+        edge.setPointerCapture = () => {};
+        const pointer = (type: string, clientX: number) =>
+            act(async () => {
+                edge.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerId: 1, button: 0, clientX }));
+            });
+        const width = () => track().style.getPropertyValue('--info-chosen-width');
+
+        await pointer('pointerdown', 526);
+        await pointer('pointerup', 526);
+        expect(width()).toBe('');
+
+        await pointer('pointerdown', 526);
+        await pointer('pointermove', 466);
+        expect(width()).toBe('440px');
+        await pointer('pointermove', 100);
+        expect(width()).toBe('500px');
+        await pointer('pointermove', 800);
+        await pointer('pointerup', 800);
+        expect(width()).toBe('280px');
+
+        await swipe(60, 300, { count: 1, target: edge });
+        expect(view()).toBe('tools');
+    });
+
+    it('has the words under the icons of the wide touch rail, unless Settings turn them off', async () => {
+        wideTouch = true;
+        await resize(false);
+        const rail = container.querySelector<HTMLElement>('[data-side-navigation] > nav')!;
+
+        expect(rail.textContent).toContain('Changes');
+        expect(rail.lastElementChild?.textContent).toBe('Settings');
+
+        await act(async () => railLabels.setShown(false));
+        expect(rail.textContent).toBe('');
+        await act(async () => railLabels.setShown(true));
+    });
+
     it('opens Settings from the foot of the wide touch rail', async () => {
         wideTouch = true;
         await resize(false);
@@ -173,7 +263,7 @@ describe('MobileShell', () => {
         expect(view()).toBe('chat');
     });
 
-    it('links to About alongside Settings while a mobile app update is available', async () => {
+    it('links to About from the start of the footer while a mobile app update is available', async () => {
         const availableVersion = observable.box<string | undefined>(undefined);
         const unregister = registerMobilePlatformHooks({
             appUpdates: {
@@ -200,7 +290,7 @@ describe('MobileShell', () => {
             expect(buttonLabels()).not.toContain(label);
 
             await act(async () => runInAction(() => availableVersion.set('0.1.18')));
-            expect(buttonLabels().slice(-2)).toEqual([label, m.desktop_settings_command_open_settings()]);
+            expect(buttonLabels().slice(0, 2)).toEqual([label, m.desktop_space_open_archived_chats()]);
             await press(label, footer());
             expect([store.ui.settingsOpen, store.ui.settingsPage]).toEqual([true, 'about']);
 
@@ -667,7 +757,9 @@ it('keeps the phone shell above the visual viewport keyboard and releases its fr
     );
     const shell = container.querySelector<HTMLElement>('[data-mobile-shell]')!;
     expect([shell.style.top, shell.style.height]).toEqual(['24px', `${window.innerHeight - 300}px`]);
+    expect(shell.style.getPropertyValue('--keyboard-height')).toBe('300px');
     Object.assign(viewport, { height: window.innerHeight, offsetTop: 0 });
     await act(async () => viewport.dispatchEvent(new Event('resize')));
     expect([shell.style.top, shell.style.height, shell.style.bottom]).toEqual(['', '', '']);
+    expect(shell.style.getPropertyValue('--keyboard-height')).toBe('');
 });

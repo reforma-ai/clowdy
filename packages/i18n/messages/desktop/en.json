@@ -255,6 +255,9 @@
     "desktop_settings_mobile_notification_permission": "Show chat activity in your device’s notification center",
     "desktop_settings_mobile_notification_denied": "Allow Clowdy notifications in your device settings",
     "desktop_settings_mobile_notification_sounds": "System notifications use your device’s sound. Choose None to mute them.",
+    "desktop_settings_mobile_pwa_install_hint": "Add Clowdy to your Home Screen to get push notifications. On iPhone, tap Share in Safari and choose Add to Home Screen. On Android, open the browser menu and choose Install app or Add to Home screen. You can also install the Clowdy mobile app.",
+    "desktop_settings_mobile_pwa_install_hint_android": "Add Clowdy to your Home screen to get push notifications. On Android, open the browser menu and choose Install app or Add to Home screen. On iPhone, tap Share in Safari and choose Add to Home Screen. You can also install the Clowdy mobile app.",
+    "desktop_settings_mobile_pwa_get_app": "Get mobile app",
     "desktop_settings_copy_in_app_toast": "In-app toast",
     "desktop_settings_copy_island_notification": "Island notification",
     "desktop_settings_copy_chats": "Chats",
@@ -4096,6 +4099,16 @@
     "desktop_workspace_scope_commit": "Commit {sha}",
     "desktop_settings_worktrees": "Worktrees",
     "desktop_workspace_comparison_base_ahead": "Comparison branch: {current} is {ahead} ahead of {base}",
+    "desktop_workspace_unpushed_commits": [
+        {
+            "declarations": ["input count", "local category = count: plural"],
+            "selectors": ["category"],
+            "match": {
+                "category=one": "{count} commit not pushed to origin",
+                "category=*": "{count} commits not pushed to origin"
+            }
+        }
+    ],
     "desktop_workspace_comparison_count_ahead": "{count} ahead",
     "desktop_workspace_comparison_count_behind": "{count} behind",
     "desktop_workspace_comparison_relation_ahead": "is {relation} of",

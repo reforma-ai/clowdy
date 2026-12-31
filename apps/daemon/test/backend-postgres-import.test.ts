@@ -81,6 +81,9 @@ postgres('PostgreSQL snapshot import', () => {
             INSERT INTO push_deliveries VALUES ('phone','push-machine','cht_shown',5,1,123);
             INSERT INTO push_deliveries VALUES ('phone','push-machine','cht_removed',8,0,124);
             INSERT INTO push_sync_state VALUES ('push-machine',8);
+            INSERT INTO web_push_keys VALUES (1,'vapid-public','vapid-private','mailto:push@example.com',123);
+            INSERT INTO browser_sessions VALUES ('web-session','web-hash','web-proof','web-csrf','user','https://clowdy.app',9999999999999);
+            INSERT INTO web_push_registrations VALUES ('web-session','https://push.example.com/token','p256dh','auth','en','chats',0,1,1,456);
             INSERT INTO teams VALUES ('team','Cloud');
             INSERT INTO organization_icons VALUES ('team','data:image/png;base64,AP+AQQ==',789);
             INSERT INTO memberships VALUES ('team','user','admin','all');
@@ -120,6 +123,18 @@ postgres('PostgreSQL snapshot import', () => {
             await importSqliteSnapshot(sql, snapshot);
             await migratePostgres(sql);
             expect(Array.from(await sql`SELECT * FROM identity`)).toEqual([{ id: 'backend-preserved' }]);
+            expect(Array.from(await sql`SELECT * FROM web_push_keys`)).toEqual([
+                {
+                    id: 1n,
+                    publicKey: 'vapid-public',
+                    privateKey: 'vapid-private',
+                    subject: 'mailto:push@example.com',
+                    createdAt: 123n,
+                },
+            ]);
+            expect(Array.from(await sql`SELECT endpoint, "updatedAt" FROM web_push_registrations`)).toEqual([
+                { endpoint: 'https://push.example.com/token', updatedAt: 456n },
+            ]);
             expect(Array.from(await sql`SELECT token,"drawsStatus" FROM push_registrations`)).toEqual([
                 { token: 'fcm-test-token', drawsStatus: 1n },
             ]);
@@ -207,8 +222,57 @@ postgres('PostgreSQL snapshot import', () => {
         ]);
     });
 
+    test('upgrades PostgreSQL v50 with singleton Web Push keys and session subscriptions', async () => {
+        await migratePostgres(sql);
+        await sql.unsafe('DROP TABLE web_push_registrations; DROP TABLE web_push_keys');
+        await sql`UPDATE clowdy_postgres_schema SET version=50`;
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 51n }]);
+        await sql`INSERT INTO users (id,name) VALUES ('ada','Ada')`;
+        await sql`INSERT INTO browser_sessions VALUES ('session','hash','proof','csrf','ada','https://clowdy.app',100)`;
+        await sql`INSERT INTO web_push_keys VALUES (1,'public','private','mailto:test@example.com',1)`;
+        await expect(
+            sql`INSERT INTO web_push_keys VALUES (2,'public','private','mailto:test@example.com',1)`
+        ).rejects.toThrow();
+        await sql`INSERT INTO web_push_registrations VALUES ('session','https://push.example.com/token','p256dh','auth','en','chats',0,1,1,1)`;
+        await sql`DELETE FROM browser_sessions WHERE id='session'`;
+        expect(Array.from(await sql`SELECT * FROM web_push_registrations`)).toEqual([]);
+        expect(Array.from(await sql`SELECT id FROM web_push_keys`)).toEqual([{ id: 1n }]);
+        await migratePostgres(sql);
+    });
+
+    test('upgrades PostgreSQL v49 without push delivery tables to the current schema', async () => {
+        await migratePostgres(sql);
+        await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_sync_state');
+        await sql`UPDATE clowdy_postgres_schema SET version=49`;
+        await sql`INSERT INTO users (id, name) VALUES ('ada', 'Ada')`;
+        await sql`INSERT INTO credentials VALUES ('hash', '{}')`;
+        await sql`INSERT INTO credential_lifecycle VALUES ('hash', 'credential', 'ada', NULL)`;
+        await sql`INSERT INTO push_registrations VALUES ('credential', 'android', 'app', 'token', 'en', 'chats', 0, 1, 1, 5, 1)`;
+        await sql`INSERT INTO machines (id,"machineKey",name,"ownerUserId",platform,arch,"createdAt") VALUES ('machine','key','Computer','ada','linux','x64',1)`;
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
+        expect(Array.from(await sql`SELECT token, "drawsStatus" FROM push_registrations`)).toEqual([
+            { token: 'token', drawsStatus: 1n },
+        ]);
+        await sql`INSERT INTO push_deliveries VALUES ('credential','machine','cht_1',1,1,100)`;
+        await sql`INSERT INTO push_sync_state VALUES ('machine',1)`;
+        await migratePostgres(sql);
+        expect(Array.from(await sql`SELECT "chatId",revision,active FROM push_deliveries`)).toEqual([
+            { chatId: 'cht_1', revision: 1n, active: 1n },
+        ]);
+        expect(Array.from(await sql`SELECT * FROM push_sync_state`)).toEqual([{ machineId: 'machine', revision: 1n }]);
+    });
+
     test('upgrades PostgreSQL v48 and keeps old phones on plain notifications', async () => {
         await migratePostgres(sql);
+        await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_sync_state');
         await sql.unsafe('ALTER TABLE push_registrations DROP COLUMN "drawsStatus"');
         await sql`UPDATE clowdy_postgres_schema SET version=48`;
         await sql`INSERT INTO users (id, name) VALUES ('ada', 'Ada')`;
@@ -218,7 +282,9 @@ postgres('PostgreSQL snapshot import', () => {
 
         await migratePostgres(sql);
 
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 49n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
         expect(Array.from(await sql`SELECT token, "drawsStatus" FROM push_registrations`)).toEqual([
             { token: 'token', drawsStatus: 0n },
         ]);
@@ -229,12 +295,14 @@ postgres('PostgreSQL snapshot import', () => {
 
     test('upgrades PostgreSQL v47 with room for phones that go with their session', async () => {
         await migratePostgres(sql);
-        await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_registrations');
+        await sql.unsafe('DROP TABLE push_deliveries; DROP TABLE push_sync_state; DROP TABLE push_registrations');
         await sql`UPDATE clowdy_postgres_schema SET version=47`;
 
         await migratePostgres(sql);
 
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 49n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
         await sql`INSERT INTO users (id, name) VALUES ('ada', 'Ada')`;
         await sql`INSERT INTO credentials VALUES ('hash', '{}')`;
         await sql`INSERT INTO credential_lifecycle VALUES ('hash', 'credential', 'ada', NULL)`;
@@ -250,7 +318,9 @@ postgres('PostgreSQL snapshot import', () => {
 
         await migratePostgres(sql);
 
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 49n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([
+            { version: BigInt(SCHEMA_VERSION) },
+        ]);
         expect(Array.from(await sql`SELECT * FROM usage_periods`)).toEqual([]);
         expect(Array.from(await sql`SELECT * FROM usage_sources`)).toEqual([]);
     });

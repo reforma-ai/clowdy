@@ -48,18 +48,27 @@ export function nextGitReadSeq(transport: object): number {
 export interface GitStatusComparison {
     branch: string;
     comparisonAhead?: { base: string; count: number };
+    upstreamAhead?: number;
 }
 
 /** Derives a sidebar branch/ahead comparison from a settled `GitStatus` read, or `null` when not on a branch. */
 export function gitStatusComparison(status: GitStatus | undefined): GitStatusComparison | null | undefined {
     if (status === undefined) return undefined;
     if (!status.isRepository || status.head.kind !== 'branch') return null;
+    const upstreamAhead =
+        status.upstream &&
+        !status.upstream.gone &&
+        status.upstream.name === `origin/${status.head.name}` &&
+        status.upstream.ahead > 0
+            ? status.upstream.ahead
+            : undefined;
     return {
         branch: status.head.name,
         ...(status.base.state === 'ready' &&
             status.base.ahead > 0 && {
                 comparisonAhead: { base: status.base.name, count: status.base.ahead },
             }),
+        ...(upstreamAhead !== undefined && { upstreamAhead }),
     };
 }
 

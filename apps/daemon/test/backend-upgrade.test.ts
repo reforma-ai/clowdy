@@ -361,6 +361,16 @@ test('a populated v9 database upgrades with a backup and keeps identities, data 
             actor: { kind: 'system' },
             detail: { from: 48, to: 49, backup: expect.stringMatching(/^backend\.v48-/) },
         }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 49, to: 50, backup: expect.stringMatching(/^backend\.v49-/) },
+        }),
+        expect.objectContaining({
+            action: 'backend.upgraded',
+            actor: { kind: 'system' },
+            detail: { from: 50, to: 51, backup: expect.stringMatching(/^backend\.v50-/) },
+        }),
     ]);
 
     // A second start opens cleanly: no second backup.
@@ -841,6 +851,8 @@ test('v36 upgrades cleanly through v37 with persistent idempotency_keys table an
         { detail: expect.stringContaining('"from":46,"to":47') },
         { detail: expect.stringContaining('"from":47,"to":48') },
         { detail: expect.stringContaining('"from":48,"to":49') },
+        { detail: expect.stringContaining('"from":49,"to":50') },
+        { detail: expect.stringContaining('"from":50,"to":51') },
     ]);
 
     const actual = withSqlite(
@@ -973,8 +985,8 @@ test('v43 upgrades to v45 with preserved sessions, desktop metadata, icons and e
     legacy.close();
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(SCHEMA_VERSION).toBe(49);
-    expect(versionOf(path)).toBe(49);
+    expect(SCHEMA_VERSION).toBe(51);
+    expect(versionOf(path)).toBe(51);
     expect(versionOf(store.upgradeBackup!)).toBe(43);
     expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
     expect(withSqlite(store, db => db.query('SELECT * FROM session_metadata').all())).toEqual([
@@ -1133,7 +1145,7 @@ test('v44 upgrades to v45 preserving existing machine resource access rows and e
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(dbPath)).toBe(49);
+    expect(versionOf(dbPath)).toBe(51);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(44);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 
@@ -1211,7 +1223,7 @@ test('v45 upgrades to v46 by backfilling Backlog first on existing Spaces withou
 
     const upgraded = await BackendStore.openSqlite(directory);
     cleanup.push(() => upgraded.close());
-    expect(versionOf(path)).toBe(49);
+    expect(versionOf(path)).toBe(51);
     expect(versionOf(upgraded.upgradeBackup!)).toBe(45);
     expect(statSync(upgraded.upgradeBackup!).mode & 0o777).toBe(0o600);
 
@@ -1286,7 +1298,7 @@ test('v48 phones retain plain pushes until they register status drawing', async 
 
     const store = await BackendStore.openSqlite(directory);
     cleanup.push(() => store.close());
-    expect(versionOf(path)).toBe(49);
+    expect(versionOf(path)).toBe(51);
     expect(
         withSqlite(store, db =>
             db
@@ -1310,4 +1322,82 @@ test('v48 phones retain plain pushes until they register status drawing', async 
     expect(withSqlite(again, db => db.query('SELECT drawsStatus FROM push_registrations').all())).toEqual([
         { drawsStatus: 1 },
     ]);
+});
+
+test('v49 without push delivery tables upgrades cleanly to the current schema', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-upgrade-v49-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const initial = await BackendStore.openSqlite(directory);
+    await initial.close();
+    const path = join(directory, 'backend.sqlite');
+    const old = new Database(path);
+    old.exec(`
+        DROP TABLE IF EXISTS push_deliveries;
+        DROP TABLE IF EXISTS push_sync_state;
+        INSERT INTO users (id,name) VALUES ('ada','Ada');
+        INSERT INTO credentials VALUES ('hash','{}');
+        INSERT INTO credential_lifecycle VALUES ('hash','phone','ada',NULL);
+        INSERT INTO push_registrations VALUES ('phone','android','app','token','en','chats',0,1,1,5,1);
+        PRAGMA user_version=49;
+    `);
+    old.close();
+
+    const store = await BackendStore.openSqlite(directory);
+    cleanup.push(() => store.close());
+    expect(versionOf(path)).toBe(51);
+    expect(versionOf(store.upgradeBackup!)).toBe(49);
+    expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
+    expect(
+        withSqlite(store, db =>
+            db
+                .query(
+                    "SELECT name FROM sqlite_master WHERE name IN ('push_deliveries','push_sync_state') ORDER BY name"
+                )
+                .all()
+        )
+    ).toEqual([{ name: 'push_deliveries' }, { name: 'push_sync_state' }]);
+    expect(withSqlite(store, db => db.query('SELECT token,drawsStatus FROM push_registrations').all())).toEqual([
+        { token: 'token', drawsStatus: 1 },
+    ]);
+    await store.close();
+    cleanup.pop();
+    const again = await BackendStore.openSqlite(directory);
+    cleanup.push(() => again.close());
+    expect(again.upgradeBackup).toBeUndefined();
+});
+
+test('v50 upgrades Web Push tables and ties subscriptions to browser sessions', async () => {
+    const directory = mkdtempSync(join(tmpdir(), 'clowdy-upgrade-v50-'));
+    cleanup.push(() => rmSync(directory, { recursive: true, force: true }));
+    const initial = await BackendStore.openSqlite(directory);
+    await initial.close();
+    const path = join(directory, 'backend.sqlite');
+    const old = new Database(path);
+    old.exec(`DROP TABLE web_push_registrations; DROP TABLE web_push_keys; PRAGMA user_version=50;`);
+    old.close();
+
+    const store = await BackendStore.openSqlite(directory);
+    cleanup.push(() => store.close());
+    expect(versionOf(path)).toBe(51);
+    expect(versionOf(store.upgradeBackup!)).toBe(50);
+    expect(statSync(store.upgradeBackup!).mode & 0o777).toBe(0o600);
+    await store.db.write(async tx => {
+        await tx.execute("INSERT INTO users (id,name) VALUES ('ada','Ada')");
+        await tx.execute(
+            "INSERT INTO browser_sessions VALUES ('session','hash','proof','csrf','ada','https://clowdy.app',100)"
+        );
+        await tx.execute("INSERT INTO web_push_keys VALUES (1,'public','private','mailto:test@example.com',1)");
+        await tx.execute(
+            "INSERT INTO web_push_registrations VALUES ('session','https://push.example.com/token','p256dh','auth','en','chats',0,1,1,1)"
+        );
+        await tx.execute("DELETE FROM browser_sessions WHERE id='session'");
+        expect(await tx.all('SELECT * FROM web_push_registrations')).toEqual([]);
+        expect(await tx.all('SELECT id FROM web_push_keys')).toEqual([{ id: 1n }]);
+    });
+    await expect(
+        store.db.write(async tx => {
+            await tx.execute("INSERT INTO web_push_keys VALUES (2,'public','private','mailto:test@example.com',1)");
+        })
+    ).rejects.toThrow();
+    expect(withSqlite(store, db => db.query('PRAGMA foreign_key_check').all())).toEqual([]);
 });

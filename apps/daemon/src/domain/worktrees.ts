@@ -70,6 +70,8 @@ export interface WorktreeContext {
     commitOfBase: (name: string) => Promise<string | undefined | null>;
     /** The commit a local branch names (`refs/heads/<name>`): `null` when the repository has no such branch, nothing when git did not say. */
     commitOfBranch: (name: string) => Promise<string | undefined | null>;
+    /** The commit of `origin/<branch>` when the local branch tracks `refs/remotes/origin/<branch>` and that remote-tracking ref exists. */
+    upstreamCommitOfBranch: (name: string) => string | undefined;
 }
 
 /** Read the same comparison as Source Control, using the HEAD pinned by the worktree listing. */
@@ -101,6 +103,21 @@ async function comparisonAhead(
 
         const count = await keptRevListCount(context.folder.path, base.commit, head);
         if (count !== undefined && Number.isSafeInteger(count) && count > 0) return { base: base.name, count };
+    } catch (error) {
+        if (!(error instanceof CommandError && error.code === 'unavailable')) throw error;
+    }
+}
+
+/** Count local commits ahead of the branch's `origin/<branch>` upstream, matching Source Control's Push count. */
+async function upstreamAhead(context: WorktreeContext, head: string, branch: string): Promise<number | undefined> {
+    if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(head) || /^0+$/.test(head)) return undefined;
+
+    const upstreamOid = context.upstreamCommitOfBranch(branch);
+    if (!upstreamOid || upstreamOid === head) return undefined;
+
+    try {
+        const count = await keptRevListCount(context.folder.path, upstreamOid, head);
+        if (count !== undefined && Number.isSafeInteger(count) && count > 0) return count;
     } catch (error) {
         if (!(error instanceof CommandError && error.code === 'unavailable')) throw error;
     }
@@ -247,10 +264,13 @@ export async function inspectWorktree(
                       : keptCheckedOutSubmodules(present),
               ]);
     const merged = base?.merged;
-    const ahead =
+    const [ahead, unpushed] =
         present !== undefined && entry.branch !== undefined
-            ? await comparisonAhead(context, entry.head, entry.branch, owner)
-            : undefined;
+            ? await Promise.all([
+                  comparisonAhead(context, entry.head, entry.branch, owner),
+                  upstreamAhead(context, entry.head, entry.branch),
+              ])
+            : [undefined, undefined];
     const chats = owner.chats ?? [];
     const blocked = blockOf(owner, entry.locked !== undefined, chats);
 
@@ -268,6 +288,7 @@ export async function inspectWorktree(
         submodules: counts[1] === true,
         ...(merged !== undefined && base !== undefined && { merged, base: base.name }),
         ...(ahead && { comparisonAhead: ahead }),
+        ...(unpushed !== undefined && { upstreamAhead: unpushed }),
         ...(owner.record && { workspaceId: owner.record.id }),
         managed: owner.record?.managed ?? false,
         ...(owner.active && { active: true }),
@@ -419,6 +440,8 @@ async function folderWorktrees(
         },
         commitOfBase: baseCommits(folder.path, refs),
         commitOfBranch: branchCommits(refs),
+        upstreamCommitOfBranch: name =>
+            refs.upstreams.get(name) === `refs/remotes/origin/${name}` ? refs.remotes.get(`origin/${name}`) : undefined,
     };
     const recordKeys = await Promise.all(
         records

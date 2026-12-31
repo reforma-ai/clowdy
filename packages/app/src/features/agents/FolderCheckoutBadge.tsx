@@ -31,7 +31,7 @@ export const FolderCheckoutBadge = observer(function FolderCheckoutBadge({
     aheadMenu?: ComparisonAheadMenuTarget;
 }) {
     const [anchor, setAnchor] = useState<HTMLElement | null>(null);
-    const listedComparison = worktree?.comparisonAhead ? worktree : undefined;
+    const listedComparison = worktree?.comparisonAhead || worktree?.upstreamAhead ? worktree : undefined;
     const hasListedComparison = listedComparison !== undefined;
     const { near } = useNearViewport(anchor, '0px');
     const { id, path } = folder;

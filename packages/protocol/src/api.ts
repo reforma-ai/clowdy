@@ -589,6 +589,8 @@ export interface WorktreeInfo {
     base?: string;
     /** Commits ahead of the comparison base for a present, named worktree branch, when there are any. */
     comparisonAhead?: { base: string; count: number };
+    /** Commits on the checked-out branch that its `origin/<branch>` upstream lacks, when there are any. */
+    upstreamAhead?: number;
     /** The record Clowdy keeps of it (`Chat.workspace.id`), when a chat has worked in it or the new-chat page opened it. */
     workspaceId?: WorkspaceId;
     /** A nonterminal run has its working directory in this worktree, including an explicit thread directory. */

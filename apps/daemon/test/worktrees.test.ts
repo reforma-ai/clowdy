@@ -994,6 +994,42 @@ describe('GET /v1/projects/:id/worktrees', () => {
         }
     });
 
+    test('reports upstreamAhead only for local commits ahead of origin/<branch>', async () => {
+        const { root, repo, folder, at, found } = await setup();
+        const origin = join(root, 'origin.git');
+        git(root, 'init', '--bare', '-q', origin);
+        git(repo, 'remote', 'add', 'origin', origin);
+
+        // Main checkout tracks origin/main and is up to date: no upstreamAhead.
+        git(repo, 'push', '-q', '-u', 'origin', 'main');
+        expect((await at(folder)).upstreamAhead).toBeUndefined();
+
+        // Committing locally puts main ahead of origin/main.
+        commit(repo, 'unpushed-1.txt', 'Unpushed 1');
+        commit(repo, 'unpushed-2.txt', 'Unpushed 2');
+        expect((await at(folder)).upstreamAhead).toBe(2);
+
+        // Pushing clears upstreamAhead.
+        git(repo, 'push', '-q', 'origin', 'main');
+        expect((await at(folder)).upstreamAhead).toBeUndefined();
+
+        // A worktree tracking origin/<its-own-branch> reports its own unpushed count.
+        const published = found('feat-published');
+        git(published, 'push', '-q', '-u', 'origin', 'feat-published');
+        commit(published, 'feat.txt', 'Feature commit');
+        expect((await at(published)).upstreamAhead).toBe(1);
+
+        // A worktree tracking origin/main (another branch name) or with no upstream omits upstreamAhead.
+        const renamed = found('feat-renamed');
+        git(renamed, 'branch', '--set-upstream-to=origin/main', 'feat-renamed');
+        commit(renamed, 'renamed.txt', 'Renamed upstream commit');
+        expect((await at(renamed)).upstreamAhead).toBeUndefined();
+
+        const localOnly = found('feat-local');
+        commit(localOnly, 'local.txt', 'Local only commit');
+        expect((await at(localOnly)).upstreamAhead).toBeUndefined();
+    });
+
     test('answers not_found for a project that does not exist', async () => {
         const { h } = await setup();
         const response = await h.fetch('/v1/projects/prj_none/worktrees');

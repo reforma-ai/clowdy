@@ -1,4 +1,4 @@
-/** Schema 49 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 51 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -761,6 +761,18 @@ export const SQLITE_SCHEMA = [
         name: 'push_sync_state',
         tbl_name: 'push_sync_state',
         sql: 'CREATE TABLE push_sync_state (\n        machineId TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,\n        revision INTEGER NOT NULL\n    )',
+    },
+    {
+        type: 'table',
+        name: 'web_push_keys',
+        tbl_name: 'web_push_keys',
+        sql: 'CREATE TABLE web_push_keys (id INTEGER PRIMARY KEY CHECK(id=1), "publicKey" TEXT NOT NULL, "privateKey" TEXT NOT NULL, subject TEXT NOT NULL, "createdAt" INTEGER NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'web_push_registrations',
+        tbl_name: 'web_push_registrations',
+        sql: 'CREATE TABLE web_push_registrations ("sessionId" TEXT PRIMARY KEY REFERENCES browser_sessions(id) ON DELETE CASCADE, endpoint TEXT NOT NULL UNIQUE, p256dh TEXT NOT NULL, auth TEXT NOT NULL, locale TEXT NOT NULL, scope TEXT NOT NULL, replies INTEGER NOT NULL, "completionSound" INTEGER NOT NULL, "attentionSound" INTEGER NOT NULL, "updatedAt" INTEGER NOT NULL)',
     },
 ];
 
@@ -3099,6 +3111,31 @@ export const TABLES: {
         columns: [
             { name: 'machineId', type: 'TEXT', pk: 1 },
             { name: 'revision', type: 'INTEGER', pk: 0 },
+        ],
+    },
+    {
+        name: 'web_push_keys',
+        columns: [
+            { name: 'id', type: 'INTEGER', pk: 1 },
+            { name: 'publicKey', type: 'TEXT', pk: 0 },
+            { name: 'privateKey', type: 'TEXT', pk: 0 },
+            { name: 'subject', type: 'TEXT', pk: 0 },
+            { name: 'createdAt', type: 'INTEGER', pk: 0 },
+        ],
+    },
+    {
+        name: 'web_push_registrations',
+        columns: [
+            { name: 'sessionId', type: 'TEXT', pk: 1 },
+            { name: 'endpoint', type: 'TEXT', pk: 0 },
+            { name: 'p256dh', type: 'TEXT', pk: 0 },
+            { name: 'auth', type: 'TEXT', pk: 0 },
+            { name: 'locale', type: 'TEXT', pk: 0 },
+            { name: 'scope', type: 'TEXT', pk: 0 },
+            { name: 'replies', type: 'INTEGER', pk: 0 },
+            { name: 'completionSound', type: 'INTEGER', pk: 0 },
+            { name: 'attentionSound', type: 'INTEGER', pk: 0 },
+            { name: 'updatedAt', type: 'INTEGER', pk: 0 },
         ],
     },
 ];

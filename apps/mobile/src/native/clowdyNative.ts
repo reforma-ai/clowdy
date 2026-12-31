@@ -59,6 +59,7 @@ export interface ClowdyNativePlugin {
         space?: string;
         sound: boolean;
         machineId?: string;
+        eventId?: string;
         extra: { projectId: string; chatId: string; daemonId?: string };
     }): Promise<void>;
     removeStatusNotification(options: { chatId: string; machineId?: string }): Promise<void>;

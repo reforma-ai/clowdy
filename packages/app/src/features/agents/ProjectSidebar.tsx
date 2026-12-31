@@ -7,7 +7,7 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 
 import { attachHorizontalSwipe } from '../../gestures/horizontalSwipe';
 import { swipeDecision } from '../../gestures/swipeTracker';
-import { MobileListActions } from '../../shell/mobile/MobileListActions';
+import { MobileListActions, MobileUpdateButton } from '../../shell/mobile/MobileListActions';
 import { Unreachable } from '../../shell/Unreachable';
 import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import { AgentList } from './AgentList';
@@ -319,6 +319,7 @@ export function ProjectSidebar({ children, covered }: { children: ReactNode; cov
             </div>
             <div className={styles.footer} data-sidebar-footer>
                 <div className={styles.footerStart}>
+                    {compact && <MobileUpdateButton />}
                     <ArchivedChatsButton size={compact ? 'md' : 'sm'} />
                     {compact && <HiddenFoldersButton size="md" />}
                 </div>

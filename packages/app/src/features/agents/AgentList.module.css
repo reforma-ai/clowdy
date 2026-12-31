@@ -118,7 +118,8 @@
 }
 
 .archiveStatus:has([data-work-progress]),
-.pullRequests[data-comparison-ahead] {
+.pullRequests[data-comparison-ahead],
+.pullRequests[data-upstream-ahead] {
     width: auto;
     min-width: var(--spacing-24);
 }

@@ -4,6 +4,7 @@ import { useAppLocale } from '@clowdy/i18n/react';
 import { Message } from '@clowdy/icons/14';
 import { LeftSidebar, RightSidebar, Settings } from '@clowdy/icons/16';
 import { useBackLayer } from '@clowdy/lib/backLayers';
+import { useCompactScreen } from '@clowdy/lib/compactScreen';
 import { useVisualViewportFrame } from '@clowdy/lib/visualViewport';
 import { observer } from 'mobx-react-lite';
 import { createContext, use, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
@@ -15,15 +16,19 @@ import { newChatDraftKey } from '../../features/chats/composerDrafts';
 import { composerEngine } from '../../features/chats/composerEngine';
 import { ActivePlaceProvider, PanelTabItems, SidePanelContent, useSidePanel } from '../../features/sidePanel';
 import { visiblePanelTabs } from '../../features/sidePanel/panelOrder';
+import { storedSidePanelWidth, writeSidePanelWidth } from '../../features/sidePanel/panelWidth';
+import { railLabels } from '../../features/sidePanel/railLabelsPreference';
 import { ScreenLayoutContext } from '../../shared';
 import { ActivityIndicator } from '../../shared/ActivityIndicator';
 import { RailItem } from '../../shared/RailItem';
 import { useRootStore } from '../../stores';
+import { browserStorage } from '../../stores/storage';
 import { Outlet } from '../Outlet';
 import { ShellOverlays } from '../ShellOverlays';
 import { ChatUsageStatus } from '../UsageStatus';
 import { useShellServices } from '../useShellServices';
-import { MobileListActions } from './MobileListActions';
+import { InfoEdge } from './InfoEdge';
+import { MobileListActions, MobileUpdateButton } from './MobileListActions';
 import styles from './MobileShell.module.css';
 import { type MobileView, useViewSwipe } from './useViewSwipe';
 
@@ -89,7 +94,7 @@ function useLinger(active: boolean): boolean {
 
 /**
  * The shell of a phone: the list of chats, the chat and the tools share a track. Narrow screens switch views with buttons or swipes. In a wider window the right rail opens tools
- * directly, and Info can sit beside the chat. The views draw the same screens the desktop shell does.
+ * directly, Info can sit beside the chat, and a swipe over the chat still brings the list. The views draw the same screens the desktop shell does.
  */
 export const MobileShell = observer(function MobileShell({ wideTouch = false }: { wideTouch?: boolean } = {}) {
     useAppLocale();
@@ -116,7 +121,12 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
     const usableWidth = safeWidth || window.innerWidth;
     const sideNavigation = wideTouch && usableWidth >= RAIL_MIN_WIDTH && ready && available;
     const infoFitsBesideChat = sideNavigation && usableWidth >= INFO_BESIDE_CHAT_MIN_WIDTH;
-    const besideChat = infoFitsBesideChat && view === 'tools' && tab === 'info';
+    // Info keeps its place while the list is over both of them.
+    const besideChat = infoFitsBesideChat && open && tab === 'info';
+    // A phone's larger type and a short screen have no room for the words under the icons.
+    const compactScreen = useCompactScreen();
+    const labelledRail = railLabels.shown && !compactScreen;
+    const [infoWidth, setInfoWidth] = useState(() => storedSidePanelWidth(browserStorage(), 'info'));
 
     useLayoutEffect(() => {
         const element = safeContent.current;
@@ -136,28 +146,31 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
     const show = (next: MobileView) => {
         const projectUi = root.selectedProjectUi;
 
-        if (next !== 'tools') projectUi?.closeSidePanel();
+        if (next === 'chat' || (next === 'list' && !besideChat)) projectUi?.closeSidePanel();
         ui.setChatListOpen(next === 'list');
         if (next === 'tools') projectUi?.openSidePanelTab(tab);
     };
+    // What is left under the list is the chat, with Info if it still fits beside it: a screen that was turned under the list may have no room for it now.
+    const closeList = () => (besideChat ? ui.setChatListOpen(false) : show('chat'));
     // The tools are places of the history; the list is over whichever place is on show.
-    useBackLayer(view === 'list', () => ui.setChatListOpen(false));
+    useBackLayer(view === 'list', closeList);
     const swipe = useViewSwipe(track, {
-        enabled: !sideNavigation,
+        // A tool that fills a wide view keeps the sideways gestures for its content.
+        enabled: !sideNavigation || view !== 'tools' || besideChat,
         viewport: safeContent,
-        view,
+        view: besideChat && view === 'tools' ? 'chat' : view,
         shade,
         toolTrack,
         slideDuration: SLIDE,
-        has: next => ready && (next !== 'tools' || available),
+        has: next => ready && (next !== 'tools' || (available && !sideNavigation)),
         offsetOf: of =>
             of === 'list' ? (list.current?.offsetWidth ?? 0) : of === 'tools' ? -(track.current?.offsetWidth ?? 0) : 0,
-        onShow: show,
+        onShow: next => (view === 'list' ? closeList() : show(next)),
         tab,
         tabs,
         onShowTab: showTab,
     });
-    const drawsTools = useLinger(view === 'tools' || swipe.view === 'tools') && available;
+    const drawsTools = useLinger(view === 'tools' || besideChat || swipe.view === 'tools') && available;
     const mountedTabs = tabs.includes(tab)
         ? tabs.filter(candidate => candidate === tab || candidate === swipe.tab || candidate === swipe.leavingTab)
         : [tab];
@@ -192,6 +205,7 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                     data-view={view}
                     data-dragging={swipe.view !== undefined || undefined}
                     data-info-beside-chat={besideChat || undefined}
+                    style={infoWidth ? ({ '--info-chosen-width': `${infoWidth}px` } as CSSProperties) : undefined}
                 >
                     <aside
                         ref={list}
@@ -203,12 +217,13 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                         <div ref={setSlot} className={styles.slot} />
                         {drawsFallback && (
                             <div className={styles.fallbackActions}>
+                                <MobileUpdateButton />
                                 <MobileListActions />
                             </div>
                         )}
                     </aside>
 
-                    <main className={styles.chat} inert={view !== 'chat' && !besideChat}>
+                    <main className={styles.chat} inert={view === 'list' || (view === 'tools' && !besideChat)}>
                         {ready && <ClientTrustNotice />}
                         <div className={styles.page} data-has-bar={ready || undefined}>
                             {ready && <ChatBar hasTools={available && !sideNavigation} onShow={show} />}
@@ -219,13 +234,23 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                             </ColumnSlotContext>
                         </div>
                     </main>
+                    {besideChat && (
+                        <InfoEdge
+                            inert={view === 'list'}
+                            onResize={setInfoWidth}
+                            onResizeEnd={width => {
+                                setInfoWidth(width);
+                                writeSidePanelWidth(browserStorage(), width, 'info');
+                            }}
+                        />
+                    )}
                     <button
                         ref={shade}
                         type="button"
                         className={styles.scrim}
                         aria-label={m.desktop_conversation_chat()}
                         inert={view !== 'list'}
-                        onClick={() => show('chat')}
+                        onClick={closeList}
                     />
 
                     <section
@@ -267,14 +292,19 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                     </section>
                 </div>
                 {sideNavigation && (
-                    <nav className={styles.toolRail} aria-label={m.desktop_conversation_tools()}>
-                        <div className={styles.toolRailItems}>{navigationItems(false)}</div>
+                    <nav
+                        className={styles.toolRail}
+                        aria-label={m.desktop_conversation_tools()}
+                        data-labelled={labelledRail || undefined}
+                    >
+                        <div className={styles.toolRailItems}>{navigationItems(labelledRail)}</div>
                         <RailItem
                             className={styles.railSettings}
-                            label={m.desktop_settings_command_open_settings()}
+                            label="Settings"
+                            ariaLabel={m.desktop_settings_command_open_settings()}
                             icon={Settings}
                             size={16}
-                            showLabel={false}
+                            showLabel={labelledRail}
                             current={ui.settingsOpen}
                             accent
                             tooltipPlacement="left"

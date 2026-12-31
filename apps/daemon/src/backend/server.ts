@@ -425,7 +425,7 @@ export function startBackend(store: BackendStore, options: BackendServeOptions |
                         tunnel.sweep();
                         hub.syncPush(
                             answer.ok &&
-                                request.method === 'PUT' &&
+                                (request.method === 'PUT' || request.method === 'DELETE') &&
                                 url.pathname === '/v1/session/push' &&
                                 actor.kind === 'client'
                                 ? actor.userId
