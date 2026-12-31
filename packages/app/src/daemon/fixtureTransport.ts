@@ -5127,27 +5127,33 @@ export class FixtureTransport implements Transport {
             case 'chat.promote': {
                 const chat = data.chats.find(candidate => candidate.id === command.chatId);
                 if (!chat) return fail('not_found', 'No such chat');
-                if (!chat.parentChatId) return ok({ chat: structuredClone(chat) });
-                if (chat.queue?.some(item => item.command === 'compact'))
-                    return fail('conflict', 'Remove the queued compact request before moving this chat');
-                if (this.#isChatBusy(chat) || this.#threadsBelow(chat).some(thread => this.#isChatBusy(thread)))
-                    return fail('conflict', 'Stop the chat and its threads first');
-                const parent = data.chats.find(candidate => candidate.id === chat.parentChatId);
-                const parentRun = parent && data.runs.find(candidate => candidate.id === parent.orchestratorRunId);
-                delete chat.parentChatId;
-                this.#emit(chat.projectId, { type: 'chat.upserted', chat });
-                if (parent && parentRun) {
-                    const old = parent.queue
-                        ?.flatMap(item => (item.from?.kind === 'threadNotice' ? item.from.threads : []))
-                        .find(item => item.chatId === chat.id);
-                    if (parent.archivedAt !== undefined && !parent.queuePaused) parent.queuePaused = 'stopped';
-                    this.#deliverNotice(parent, parentRun, {
-                        chatId: chat.id,
-                        title: chat.title,
-                        outcome: 'moved',
-                        ...(old?.text && { text: old.text }),
-                    });
+                if (!chat.parentChatId && !chat.sideChat) return ok({ chat: structuredClone(chat) });
+                if (chat.parentChatId) {
+                    if (chat.queue?.some(item => item.command === 'compact'))
+                        return fail('conflict', 'Remove the queued compact request before moving this chat');
+                    if (this.#isChatBusy(chat) || this.#threadsBelow(chat).some(thread => this.#isChatBusy(thread)))
+                        return fail('conflict', 'Stop the chat and its threads first');
+                    const parent = data.chats.find(candidate => candidate.id === chat.parentChatId);
+                    const parentRun = parent && data.runs.find(candidate => candidate.id === parent.orchestratorRunId);
+                    delete chat.parentChatId;
+                    if (chat.sideChat) delete chat.sideChat;
+                    this.#emit(chat.projectId, { type: 'chat.upserted', chat: structuredClone(chat) });
+                    if (parent && parentRun) {
+                        const old = parent.queue
+                            ?.flatMap(item => (item.from?.kind === 'threadNotice' ? item.from.threads : []))
+                            .find(item => item.chatId === chat.id);
+                        if (parent.archivedAt !== undefined && !parent.queuePaused) parent.queuePaused = 'stopped';
+                        this.#deliverNotice(parent, parentRun, {
+                            chatId: chat.id,
+                            title: chat.title,
+                            outcome: 'moved',
+                            ...(old?.text && { text: old.text }),
+                        });
+                    }
+                    return ok({ chat: structuredClone(chat) });
                 }
+                delete chat.sideChat;
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat: structuredClone(chat) });
                 return ok({ chat: structuredClone(chat) });
             }
             case 'chat.rename':

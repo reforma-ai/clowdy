@@ -1,24 +1,30 @@
 import { Button } from '@clowdy/components/Button';
-import { Menu, MenuItem, MenuTrigger } from '@clowdy/components/List';
+import { Menu, MenuItem, MenuSeparator, MenuTrigger } from '@clowdy/components/List';
 import { PanelEmptyState, PanelLoadingState } from '@clowdy/components/Panel';
-import { Popover, PopoverScroll } from '@clowdy/components/Popover';
+import { Popover, PopoverScroll, useContextMenu } from '@clowdy/components/Popover';
 import { Spinner } from '@clowdy/components/Spinner';
 import { Tab, TabStrip } from '@clowdy/components/TabStrip';
 import * as m from '@clowdy/i18n/messages';
-import { Close, Message } from '@clowdy/icons/14';
+import { Archive, ArrowLeft, Close, Message, Trash } from '@clowdy/icons/14';
 import { Dock, Plus, Undock } from '@clowdy/icons/16';
-import { useEffect, useRef } from 'react';
+import { observer } from 'mobx-react-lite';
+import { useEffect, useRef, useState } from 'react';
 
 import { PlaceTransportProvider } from '../../daemon/usePlaceTransport';
 import { ProjectProvider, type ProjectState, useProjectState, useRootStore } from '../../stores';
 import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/WorkspaceBinding';
+import { isActiveThread, orchestratorOf } from '../agents/agentTree';
+import { archiveChatDirect } from '../chats/archiveChat';
 import { ChatView } from '../chats/ChatView';
+import { isRunActive } from '../chats/chatRun';
+import { deleteChat } from '../chats/deleteChat';
 import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
 import { closeSideChat } from './closeSideChat';
 import { EmptyAsk } from './EmptyAsk';
+import { promoteSideChat } from './promoteSideChat';
 import styles from './SideChatsView.module.css';
-import { isSideChat, sideChatsOf } from './sideChatsStore';
+import { isSideChat, type SideChatsStore, sideChatsOf } from './sideChatsStore';
 import { startBlankSideChat } from './startSideChat';
 
 import type { Chat } from '@clowdy/protocol';
@@ -28,6 +34,139 @@ interface TabTarget {
     project: ProjectState;
     binding?: DaemonProjectBinding;
 }
+
+const SideChatTab = observer(function SideChatTab({
+    id,
+    target,
+    store,
+    uiProjectId,
+    active,
+    docked,
+    onCloseTab,
+    onCloseAsk,
+}: {
+    id: string;
+    target?: TabTarget;
+    store: SideChatsStore;
+    uiProjectId: string;
+    active: boolean;
+    docked: boolean;
+    onCloseTab: () => void;
+    onCloseAsk: () => void;
+}) {
+    const root = useRootStore();
+    const contextMenu = useContextMenu();
+    const [archiving, setArchiving] = useState(false);
+    const chat = target?.project.chats.get(id);
+    const label = chat?.title ?? 'Chat';
+    const busy =
+        archiving ||
+        (chat && target
+            ? isRunActive(orchestratorOf(chat, target.project.runs)) ||
+              target.project.threadsBelow(chat.id).some(thread => isActiveThread(thread, target.project.runs))
+            : false);
+
+    const handleAction = (key: string) => {
+        contextMenu.close();
+        if (!chat || !target) {
+            if (key === 'close') onCloseTab();
+            return;
+        }
+        if (key === 'move-to-main') {
+            const daemonId =
+                target.binding?.daemonId ?? root.resolveDaemonId({ projectId: chat.projectId, chatId: chat.id });
+            void promoteSideChat(root, store, target.project, chat, {
+                daemonId,
+                docked,
+                onClose: onCloseAsk,
+            });
+            return;
+        }
+        if (key === 'archive') {
+            if (archiving) return;
+            setArchiving(true);
+            const ui = root.projectUi(uiProjectId);
+            void archiveChatDirect(root, ui, chat, false, ui.navigationVersion, { project: target.project })
+                .then(archived => {
+                    if (!archived) return;
+                    store.close(chat.id);
+                    if (store.tabs.length === 0 && closeWithLastTab.enabled) onCloseAsk();
+                })
+                .finally(() => setArchiving(false));
+            return;
+        }
+        if (key === 'delete') {
+            deleteChat(
+                root,
+                chat,
+                orchestratorOf(chat, target.project.runs) !== undefined,
+                target.project.threadsBelow(chat.id).length,
+                target.project
+            );
+        }
+    };
+
+    return (
+        <>
+            <Tab
+                label={label}
+                icon={<Message />}
+                active={active}
+                closeLabel={`Close ${label}`}
+                onSelect={() => store.select(id)}
+                onClose={onCloseTab}
+                onContextMenu={contextMenu.areaProps.onContextMenu}
+                menuOpen={contextMenu.isOpen}
+            />
+            {contextMenu.isOpen && (
+                <Popover {...contextMenu.popoverProps} placement="bottom start" spacing="xs">
+                    <PopoverScroll>
+                        <Menu
+                            aria-label={m.desktop_conversation_chat_actions()}
+                            size="sm"
+                            onAction={key => handleAction(String(key))}
+                        >
+                            {chat ? (
+                                <>
+                                    <MenuItem
+                                        id="move-to-main"
+                                        icon={<ArrowLeft />}
+                                        textValue={m.desktop_conversation_move_to_main_list()}
+                                    >
+                                        {m.desktop_conversation_move_to_main_list()}
+                                    </MenuItem>
+                                    <MenuSeparator />
+                                    <MenuItem
+                                        id="archive"
+                                        icon={<Archive />}
+                                        textValue={m.desktop_conversation_archive()}
+                                        isDisabled={busy}
+                                    >
+                                        {m.desktop_conversation_archive()}
+                                    </MenuItem>
+                                    <MenuSeparator />
+                                    <MenuItem
+                                        id="delete"
+                                        icon={<Trash />}
+                                        textValue={m.common_delete()}
+                                        isDanger
+                                        isDisabled={busy}
+                                    >
+                                        {m.common_delete()}
+                                    </MenuItem>
+                                </>
+                            ) : (
+                                <MenuItem id="close" icon={<Close />} textValue={m.common_close()}>
+                                    {m.common_close()}
+                                </MenuItem>
+                            )}
+                        </Menu>
+                    </PopoverScroll>
+                </Popover>
+            )}
+        </>
+    );
+});
 
 export function SideChatsView({
     docked,
@@ -216,21 +355,19 @@ export function SideChatsView({
                     </div>
                 }
             >
-                {store.tabs.map(id => {
-                    const tab = ownerOf(id)?.project.chats.get(id);
-                    const label = tab?.title ?? 'Chat';
-                    return (
-                        <Tab
-                            key={id}
-                            label={label}
-                            icon={<Message />}
-                            active={store.selected === id}
-                            closeLabel={`Close ${label}`}
-                            onSelect={() => store.select(id)}
-                            onClose={() => closeTab(id)}
-                        />
-                    );
-                })}
+                {store.tabs.map(id => (
+                    <SideChatTab
+                        key={id}
+                        id={id}
+                        target={ownerOf(id)}
+                        store={store}
+                        uiProjectId={uiProjectId}
+                        active={store.selected === id}
+                        docked={docked}
+                        onCloseTab={() => closeTab(id)}
+                        onCloseAsk={onClose}
+                    />
+                ))}
             </TabStrip>
             {chat ? (
                 selectedTarget?.binding ? (
