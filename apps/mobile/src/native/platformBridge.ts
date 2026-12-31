@@ -15,12 +15,15 @@ import {
     registerMobilePlatformHooks,
 } from '@clowdy/app/platform/mobileHooks';
 import { onSystemBarThemeChange } from '@clowdy/app/theme';
+import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
+import { observable, reaction, runInAction } from 'mobx';
 
 import { androidUpdates } from './androidUpdates';
 import { bytesToBase64 } from './base64';
 import { ClowdyNative, isNativeMobile } from './clowdyNative';
 import { mobileBackends } from './mobileBackends';
+import { MobilePushController } from './mobilePush';
 
 import type { NotificationTarget } from '@clowdy/app/bridge/bridge';
 import type { RootStore } from '@clowdy/app/stores';
@@ -28,8 +31,24 @@ import type { RootStore } from '@clowdy/app/stores';
 const notificationListeners = new Set<(target: NotificationTarget) => void>();
 let pendingNotification: NotificationTarget | undefined;
 let activeRoot: RootStore | undefined;
+let pushController: MobilePushController | undefined;
+const appActiveState = observable.box(true);
 let notificationId = Math.floor(Date.now() % 2_000_000_000);
 let nextAndroidUpdateCheck = 0;
+
+function dispatchNotificationTarget(target: NotificationTarget): void {
+    if (!notificationListeners.size) pendingNotification = target;
+    for (const listener of notificationListeners) listener(target);
+}
+
+function findConnectionForMachine(machineId: string): string | undefined {
+    const directories = activeRoot?.backends?.directories;
+    if (!directories) return undefined;
+    for (const [connectionId, directory] of directories.entries()) {
+        if (directory.machines.some(machine => machine.id === machineId)) return connectionId;
+    }
+    return undefined;
+}
 
 export function onNotificationClick(listener: (target: NotificationTarget) => void): () => void {
     notificationListeners.add(listener);
@@ -44,7 +63,22 @@ export function onNotificationClick(listener: (target: NotificationTarget) => vo
 export function attachMobileRoot(root: RootStore): () => void {
     activeRoot = root;
     checkAndroidUpdate();
+    const stopChatWatch = pushController
+        ? reaction(
+              () => {
+                  if (!appActiveState.get() || !root.showsProjectScreen) return undefined;
+                  const ui = root.selectedProjectUi;
+                  if (!ui || ui.draft) return undefined;
+                  return ui.chatId ?? undefined;
+              },
+              chatId => {
+                  if (chatId) void pushController?.clearDeliveredForChat(chatId);
+              },
+              { fireImmediately: true }
+          )
+        : undefined;
     return () => {
+        stopChatWatch?.();
         if (activeRoot === root) activeRoot = undefined;
     };
 }
@@ -75,11 +109,58 @@ export function installPlatformBridge(): () => void {
     };
     const native = isNativeMobile();
     const android = native && Capacitor.getPlatform() === 'android';
+    runInAction(() => appActiveState.set(true));
     let androidNotificationChannels: Promise<void> | undefined;
+    const ensureAndroidNotificationChannels = (): Promise<void> => {
+        if (!android) return Promise.resolve();
+        androidNotificationChannels ??= Promise.all([
+            LocalNotifications.createChannel({
+                id: 'chat-activity',
+                name: m.desktop_settings_mobile_chat_activity(),
+                importance: 4,
+                visibility: 0,
+            }),
+            LocalNotifications.createChannel({
+                id: 'chat-activity-silent',
+                name: m.desktop_settings_mobile_silent_chat_activity(),
+                importance: 2,
+                visibility: 0,
+            }),
+        ]).then(
+            () => undefined,
+            error => {
+                androidNotificationChannels = undefined;
+                throw error;
+            }
+        );
+        return androidNotificationChannels;
+    };
+    const push = native
+        ? new MobilePushController({
+              platform: android ? 'android' : 'ios',
+              onTap: dispatchNotificationTarget,
+              resolveMachineConnection: findConnectionForMachine,
+          })
+        : undefined;
+    pushController = push;
     const shareCleanup = native
         ? Filesystem.rmdir({ path: 'share', directory: Directory.Cache, recursive: true }).catch(() => undefined)
         : Promise.resolve();
     if (native) void ClowdyNative.wsCloseAll().catch(() => undefined);
+    if (android) {
+        // Remote pushes reference these channels while the app is closed, so create them at launch.
+        void ensureAndroidNotificationChannels().catch(() => undefined);
+        stops.push(
+            reaction(
+                () => getLocale(),
+                () => {
+                    androidNotificationChannels = undefined;
+                    void ensureAndroidNotificationChannels().catch(() => undefined);
+                }
+            )
+        );
+    }
+    if (push) stops.push(push.start());
     stops.push(
         registerMobilePlatformHooks({
             previewFramePath: '/preview-frame.html',
@@ -122,32 +203,16 @@ export function installPlatformBridge(): () => void {
                 },
                 notifications: {
                     getPermission: async () => (await LocalNotifications.checkPermissions()).display,
-                    requestPermission: async () => (await LocalNotifications.requestPermissions()).display,
+                    requestPermission: async () => {
+                        const display = (await LocalNotifications.requestPermissions()).display;
+                        if (display === 'granted') void push?.onPermissionGranted();
+                        return display;
+                    },
                     show: async (notification, playSound) => {
-                        if (disposed || (await LocalNotifications.checkPermissions()).display !== 'granted') return;
-                        if (android) {
-                            androidNotificationChannels ??= Promise.all([
-                                LocalNotifications.createChannel({
-                                    id: 'chat-activity',
-                                    name: m.desktop_settings_mobile_chat_activity(),
-                                    importance: 4,
-                                    visibility: 0,
-                                }),
-                                LocalNotifications.createChannel({
-                                    id: 'chat-activity-silent',
-                                    name: m.desktop_settings_mobile_silent_chat_activity(),
-                                    importance: 2,
-                                    visibility: 0,
-                                }),
-                            ]).then(
-                                () => undefined,
-                                error => {
-                                    androidNotificationChannels = undefined;
-                                    throw error;
-                                }
-                            );
-                            await androidNotificationChannels;
-                        }
+                        if (disposed) return;
+                        if (!appActiveState.get() && push?.isActiveForDaemon(notification.daemonId)) return;
+                        if ((await LocalNotifications.checkPermissions()).display !== 'granted') return;
+                        if (android) await ensureAndroidNotificationChannels();
                         if (disposed) return;
                         await LocalNotifications.schedule({
                             notifications: [
@@ -179,10 +244,12 @@ export function installPlatformBridge(): () => void {
     if (native) {
         listen(
             App.addListener('appStateChange', ({ isActive }) => {
+                runInAction(() => appActiveState.set(isActive));
                 if (isActive) {
                     activeRoot?.wake('resume');
                     mobileBackends.wakeSignInPoll();
                     checkAndroidUpdate();
+                    void push?.onResume();
                 }
             })
         );
@@ -192,6 +259,7 @@ export function installPlatformBridge(): () => void {
                 if (connected) {
                     activeRoot?.wake('online');
                     mobileBackends.wakeSignInPoll();
+                    void push?.onResume();
                 }
             })
         );
@@ -216,8 +284,7 @@ export function installPlatformBridge(): () => void {
                     chatId: target.chatId,
                     ...(typeof target.daemonId === 'string' && { daemonId: target.daemonId }),
                 };
-                if (!notificationListeners.size) pendingNotification = valid;
-                for (const listener of notificationListeners) listener(valid);
+                dispatchNotificationTarget(valid);
             })
         );
         let bars = Promise.resolve();
@@ -239,6 +306,7 @@ export function installPlatformBridge(): () => void {
     }
     return () => {
         disposed = true;
+        if (pushController === push) pushController = undefined;
         for (const stop of stops) stop();
         for (const handle of handles) void handle.remove();
     };
