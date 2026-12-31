@@ -71,7 +71,7 @@ describe("an agent's own question tool", () => {
     });
 
     test('Grok: the session is told', () => {
-        expect(grok.spec.sessionMeta).toEqual({ askUserQuestion: false });
+        expect(grok.spec.env).toEqual({ GROK_ASK_USER_QUESTION: '0' });
     });
 
     test('Cursor, Kimi and Hermes: a question that comes as a permission request is dismissed, a real one is not', () => {

@@ -175,12 +175,14 @@ describe('the sign-in of each provider on a server (run in a container with no a
                 'Opening browser for Kimi device login: https://www.kimi.com/code/authorize_device?user_code=ABCD-EFGH\nIf the browser did not open, paste the URL above and enter code: ABCD-EFGH\nCode expires in 1800s.\nWaiting for authorization to complete…\n'
             )
         ).toEqual({ url: 'https://www.kimi.com/code/authorize_device?user_code=ABCD-EFGH', code: 'ABCD-EFGH' });
-        // `grok login --device-auth` 1.0.100
+        // `grok login --device-auth` 2.0.31: one link and no code, and the program ends by itself.
         expect(
             parseSignInOutput(
-                'To sign in, open this URL in your browser:\n\n  https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH\n\n  (Could not open browser automatically — open the URL above manually.)\n\nConfirm this code in your browser:\n\n  ABCD-EFGH\n'
+                'Open this URL in a browser to sign in:\n\n  https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3Dabc%26uuid%3Ddef%26surface%3Dgrok-build&force_authkit=1\n\nWaiting for the sign-in to finish...\n'
             )
-        ).toEqual({ url: 'https://accounts.x.ai/oauth2/device?user_code=ABCD-EFGH', code: 'ABCD-EFGH' });
+        ).toEqual({
+            url: 'https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3Dabc%26uuid%3Ddef%26surface%3Dgrok-build&force_authkit=1',
+        });
         // `cursor-agent login` 2026.12.02: a link with its own challenge, and the program polls for the answer, so there is no code.
         expect(
             parseSignInOutput(

@@ -78,9 +78,9 @@ const GROK_ANSWER = JSON.stringify({
 
 /**
  * A stand-in `grok`: for a run it records how it was called, what its folders and environment were and what it was given, writes a session into its `GROK_HOME` as the real one does
- * (`sessions/<folder>/<id>/tool_definitions.json`, which holds the tools it sent), and prints `answer`; for `sessions delete` it records the id and removes that session.
+ * (`sessions/<folder>/<id>`), and prints `answer`; for `sessions delete` it records the id and removes that session.
  */
-function standInGrok(answer = GROK_ANSWER, { code = 0, tools = '[]' }: { code?: number; tools?: string } = {}) {
+function standInGrok(answer = GROK_ANSWER, { code = 0 }: { code?: number } = {}) {
     const stand = standIn('grok', () => [
         'if [ "$1" = "sessions" ]; then',
         '  echo "$@" >> "$dir/sessions-calls"',
@@ -102,13 +102,11 @@ function standInGrok(answer = GROK_ANSWER, { code = 0, tools = '[]' }: { code?: 
         'printenv GROK_DISABLE_AUTOUPDATER > "$dir/autoupdater"',
         'env | cut -d= -f1 > "$dir/env-names"',
         'mkdir -p "$GROK_HOME/sessions/%2Fwork/01a23a33-2f43-7011-96fb-044c3c4322a3"',
-        'cat "$dir/tools" > "$GROK_HOME/sessions/%2Fwork/01a23a33-2f43-7011-96fb-044c3c4322a3/tool_definitions.json"',
         'cat "$dir/answer"',
         `exit ${code}`,
     ]);
 
     writeFileSync(join(stand.dir, 'answer'), answer);
-    writeFileSync(join(stand.dir, 'tools'), tools);
 
     return stand;
 }
@@ -164,7 +162,7 @@ withStandIn('Grok writes text', () => {
             '--max-turns',
             '1',
         ]);
-        expect(GROK_TOOLS).toHaveLength(24);
+        expect(new Set(GROK_TOOLS).size).toBe(GROK_TOOLS.length);
         expect(grok.read('stdin')).toBe('Files changed: a.ts');
 
         // Two folders of its own in place of the person's home and `~/.grok`; the login by its path, never as a copy; no file of theirs in reach.
@@ -280,66 +278,22 @@ withStandIn('Grok writes text', () => {
         );
         const refused = await failure(generation(grok.program, grokPerson().env).run('grok', 'x'));
 
-        expect(refused.hint).toBe(
-            'Grok is not signed in: sign in from Providers, or run grok login --device-auth in a terminal'
-        );
-    });
+        const hint = 'Grok is not signed in: sign in from Providers, or run grok login --device-auth in a terminal';
 
-    test('refuses before it starts anything when there is no login to use, and when the one it has ran out', async () => {
-        const grok = standInGrok();
-        const none = await failure(generation(grok.program, grokPerson(null, 'nobody').env).run('grok', 'x'));
+        expect(refused.hint).toBe(hint);
 
-        expect(none.hint).toBe(
-            'Grok is not signed in: sign in from Providers, or run grok login --device-auth in a terminal'
-        );
-
-        const expired = await failure(
-            generation(
-                grok.program,
-                grokPerson(
-                    JSON.stringify({
-                        'https://auth.x.ai::client': {
-                            key: 'k',
-                            auth_mode: 'oidc',
-                            expires_at: '2020-01-01T00:00:00Z',
-                            oidc_issuer: 'https://auth.x.ai',
-                        },
-                    })
-                ).env
-            ).run('grok', 'x')
-        );
-
-        expect(expired.hint).toBe(
-            "Grok's sign-in has run out: sign in again from Providers, or run grok login --device-auth"
-        );
-        expect(existsSync(join(grok.dir, 'count'))).toBe(false);
-
-        const description = describePullRequest('grok', 'Diff', {
-            program: grok.program,
-            env: grokPerson(null, 'nobody').env,
-        });
+        const description = describePullRequest('grok', 'Diff', { program: grok.program, env: grokPerson().env });
 
         await expect(description).rejects.toBeInstanceOf(PullRequestDescriptionError);
-        await expect(description).rejects.toMatchObject({ hint: none.hint });
+        await expect(description).rejects.toMatchObject({ hint });
     });
 
-    test('still answers when the session cannot be deleted, and says in the log when Grok sent a tool the list does not deny', async () => {
-        const grok = standInGrok(GROK_ANSWER, {
-            tools: JSON.stringify([{ type: 'function', function: { name: 'brand_new_tool' } }]),
-        });
-        const warn = spyOn(console, 'warn').mockImplementation(() => undefined);
+    test('still answers when the session cannot be deleted', async () => {
+        const grok = standInGrok();
 
         writeFileSync(join(grok.dir, 'delete-fails'), '');
 
-        try {
-            expect(await generation(grok.program, grokPerson().env).run('grok', 'x')).toBe(
-                'Fix Settings Login Redirect'
-            );
-            expect(warn).toHaveBeenCalledTimes(1);
-            expect(String(warn.mock.calls[0]?.[0])).toContain('brand_new_tool');
-        } finally {
-            warn.mockRestore();
-        }
+        expect(await generation(grok.program, grokPerson().env).run('grok', 'x')).toBe('Fix Settings Login Redirect');
     });
 
     test('is removed whole when the run does not end in time, with no session id to delete', async () => {

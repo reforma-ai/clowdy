@@ -198,7 +198,8 @@ The browser is on the Mac, never on the host, so a login that sends the browser 
 | Agent | On a server |
 | --- | --- |
 | Codex | `codex login --device-auth`: a link and a code. The ChatGPT account or workspace must allow device-code sign-in |
-| Kimi Code, Copilot, Grok, Hermes | their own device-code login (`kimi login`, `copilot login --device-code`, `grok login --device-auth`, `hermes auth add nous --type oauth --no-browser`): a link and a code |
+| Kimi Code, Copilot, Hermes | their own device-code login (`kimi login`, `copilot login --device-code`, `hermes auth add nous --type oauth --no-browser`): a link and a code |
+| Grok | `grok login --device-auth`: a link with no code, and it finishes by itself |
 | Cursor | `cursor-agent login`: a link; the program waits for the answer, and nothing is entered |
 | Claude Code, Antigravity | the login (`claude auth login --claudeai`, `agy acp --login`) prints a link and waits on its standard input for the code the page shows: the card shows the link and a box, and what you paste goes to the program on the host and nowhere else (it is never logged or shown again) |
 | Pi, OpenCode | a login only a terminal runs (Pi's `/login` menu; `opencode auth login` picks an integration and a method, and OpenAI has a method named `chatgpt-headless`): the card has **Sign in in terminal**, which opens a terminal on this host, in the personal space, with the command already typed and run, so you never need an ssh connection of your own. The terminal ends when the login does and the card reads the sign-in again |

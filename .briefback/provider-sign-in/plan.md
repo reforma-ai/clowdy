@@ -1,6 +1,6 @@
 # Providers: guided sign-in, no Cursor, Grok 2.0
 
-Task: CLO-1230. Stages: CLO-1231 (window), CLO-1232 (Grok), the Cursor removal beside them.
+Task: CLO-1230. Stages: CLO-1231 (window), CLO-1232 (Grok), CLO-1233 (Cursor).
 
 Asked by the user on 2026-12-31. They are the only user of Clowdy, so nothing here needs a migration or support for older clients.
 
@@ -24,6 +24,6 @@ Asked by the user on 2026-12-31. They are the only user of Clowdy, so nothing he
 ## Stages
 
 - [ ] Sign-in window (thread, own worktree): app, `apps/daemon/src/providers/login.ts`
-- [ ] Grok 2.0 (coordinating chat): `apps/daemon/src/providers/grok/`
+- [x] Grok 2.0 (coordinating chat): `apps/daemon/src/providers/grok/`. Signed-in behavior still to check
 - [ ] Remove Cursor, after the footprint research: everything else
 - [ ] Integrate, visual check, review
