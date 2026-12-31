@@ -855,6 +855,27 @@ describe('what counts as merged', () => {
         expect(existsSync(picked.workspace!.path)).toBe(false);
     });
 
+    test("the comparison branch chosen in Source control, but not the worktree's own branch on origin", async () => {
+        const { h, repo, project, start, removal, remove } = await setup({ origin: true });
+        const chat = await start();
+        const { id, path, branch } = chat.workspace!;
+        const compare = (baseBranch: string) =>
+            h.ok('workspace.setComparisonBase', { projectId: project.id, workspaceId: id, baseBranch });
+
+        git(repo, 'branch', 'next');
+        commitWork(path, 'work.txt');
+        git(path, 'push', '-q', 'origin', branch!);
+        compare(`origin/${branch}`);
+        expect(await removal(chat)).toMatchObject({ safe: false, base: 'origin/main', branchIntegrated: false });
+
+        compare('next');
+        expect(await removal(chat)).toMatchObject({ safe: false, base: 'next', branchIntegrated: false });
+
+        git(repo, 'branch', '-f', 'next', branch!);
+        expect(await removal(chat)).toMatchObject({ safe: true, base: 'next', branchIntegrated: true });
+        expect((await remove(chat)).ok).toBe(true);
+    });
+
     test('a merged pull request at the commit of the branch, and not one the branch has gone past', async () => {
         const { h, start, removal, remove } = await setup();
         const chat = await start();

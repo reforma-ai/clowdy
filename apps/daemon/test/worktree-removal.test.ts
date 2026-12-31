@@ -1590,6 +1590,52 @@ describe('tidy removal', () => {
         expect([existsSync(path), hasBranch('tidy'), chatOf(chat.id)]).toEqual([false, false, before]);
     });
 
+    test('takes a branch that is merged into the comparison branch chosen for it', async () => {
+        const { h, repo, project, found, make, remove, hasBranch } = await setup();
+        const path = found('tidy-next');
+        const chat = await make({ mode: 'existing', path });
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        writeFileSync(join(path, 'work.txt'), 'Work');
+        git(path, 'add', 'work.txt');
+        git(path, 'commit', '-q', '-m', 'Work');
+        git(repo, 'branch', 'next', 'tidy-next');
+        expect((await remove(path, { tidy: true, deleteBranch: true })).ok).toBe(false);
+
+        h.ok('workspace.setComparisonBase', {
+            projectId: project.id,
+            workspaceId: chat.workspace!.id,
+            baseBranch: 'next',
+        });
+        expect((await remove(path, { tidy: true, deleteBranch: true })).ok).toBe(true);
+        expect([existsSync(path), hasBranch('tidy-next')]).toEqual([false, false]);
+    });
+
+    test("keeps the folder's own base branch when it is compared with another one that has its work", async () => {
+        const { h, repo, project, found, make, remove, hasBranch } = await setup();
+        const path = found('develop');
+        const chat = await make({ mode: 'existing', path });
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        h.ok('project.updateFolder', {
+            projectId: project.id,
+            folderId: project.folders[0]!.id,
+            settings: { baseBranch: 'develop' },
+        });
+        h.ok('workspace.setComparisonBase', {
+            projectId: project.id,
+            workspaceId: chat.workspace!.id,
+            baseBranch: git(repo, 'branch', '--show-current'),
+        });
+
+        expect(await remove(path, { tidy: true, deleteBranch: true })).toMatchObject({
+            ok: false,
+            error: { message: 'The base branch cannot be deleted by Tidy up' },
+        });
+        expect([existsSync(path), hasBranch('develop')]).toEqual([true, true]);
+        const response = await h.fetch(`/v1/projects/${project.id}/worktrees`);
+        const [group] = (await response.json()) as { worktrees: { path: string; base?: string }[] }[];
+        expect(group!.worktrees.find(row => row.path === path)?.base).toBe('develop');
+    });
+
     test('archives idle linked chats and their descendants after guarded tidy removal', async () => {
         const { h, store, project, found, make, remove, chatOf } = await setup();
         const path = found('tidy-idle');

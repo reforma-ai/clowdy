@@ -27,7 +27,8 @@ export type OpenConfirmModalOptions = {
     cancelVariant?: 'bordered' | 'filled';
     /** Omit Cancel. The confirm button is the only action. */
     showCancel?: boolean;
-    destructive?: boolean;
+    /** Red Confirm. A function is read as the dialog draws, so it follows what the person picks in the message (observable state). */
+    destructive?: boolean | (() => boolean);
     /**
      * Which button takes the focus when the dialog opens: Confirm, as most dialogs want, or Cancel, for an action that cannot be taken back. With Cancel, Enter on the dialog's own
      * body (not on a button) does not confirm either: Enter does what the focused button does and nothing else.
@@ -138,6 +139,8 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
     const [isPending, setIsPending] = useState(false);
     const [failure, setFailure] = useState<string | undefined>();
 
+    const isDestructive = typeof destructive === 'function' ? destructive() : destructive;
+
     const handleConfirm = async () => {
         if (modal.isClosing || isPending || isConfirmDisabled) {
             return;
@@ -181,7 +184,7 @@ export const ConfirmModalContent = observer(function ConfirmModalContent({
 
             <Button
                 autoFocus={initialFocus === 'confirm' || !showCancel}
-                color={destructive ? 'danger' : confirmColor}
+                color={isDestructive ? 'danger' : confirmColor}
                 isPending={isPending}
                 isDisabled={isPending || isConfirmDisabled}
                 disabledReason={isConfirmDisabled && !isPending ? confirmDisabledReason : undefined}
