@@ -8,7 +8,7 @@ import { restingItems } from './LastRunBanner';
 import { SummaryLastRun, useLastRunPlate } from './LastRunPlate';
 import { chatProgress } from './progress';
 import { RunningAgents } from './RunningAgents';
-import { SummaryBranchLists } from './SummaryBranchLists';
+import { SummaryChangedFiles, SummaryCommits } from './SummaryBranchLists';
 import { SummaryChanges } from './SummaryChanges';
 import { SummaryOutputs } from './SummaryOutputs';
 import { SummaryServers } from './SummaryServers';
@@ -64,7 +64,8 @@ export function SummaryContent({
         lastRun: chat && lastRun && (
             <SummaryLastRun key={JSON.stringify([chat.id, lastRun.scope])} chat={chat} lastRun={lastRun} />
         ),
-        changedFiles: <SummaryBranchLists key={`branch:${checkout}`} git={git} changes={changes} />,
+        commits: <SummaryCommits key={checkout} git={git} />,
+        changedFiles: <SummaryChangedFiles key={checkout} git={git} changes={changes} />,
         commands: <SummaryServers place={git.place} />,
     };
 
