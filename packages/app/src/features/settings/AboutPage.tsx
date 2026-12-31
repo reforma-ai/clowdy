@@ -83,14 +83,24 @@ const UpdatesSection = observer(function UpdatesSection() {
     const mobile = useMobileAppUpdates();
     const mobileVersion = useMobileAppVersion();
     const installedVersion = update ? appText(update) : (mobileVersion ?? mobile?.installedVersion);
+    const hasDesktopChannel = Boolean(update?.channel && window.desktop?.setReleaseChannel);
+    const hasManagedSession = root.ownSessions.some(session => !(window.desktop && session === root.primarySession));
+    const showReleaseChannel = hasDesktopChannel || devicePreferences.isShared || hasManagedSession;
+    const selectedChannel: ReleaseChannel =
+        (hasDesktopChannel ? update?.channel : undefined) ?? devicePreferences.values.releaseChannel ?? 'stable';
 
     /** The account hears of it first: the app answers once it has also looked for an update, which may take long or fail offline. */
     function chooseChannel(channel: ReleaseChannel) {
-        devicePreferences.choose('releaseChannel', channel, root.sessionForTransport(transport));
-        if (!window.desktop) return;
-        void switchAppChannel(window.desktop, channel).catch(() =>
-            toast.error({ message: m.main_couldn_t_update_clowdy() })
-        );
+        if (hasDesktopChannel && window.desktop) {
+            devicePreferences.choose('releaseChannel', channel, root.sessionForTransport(transport));
+            void switchAppChannel(window.desktop, channel).catch(() =>
+                toast.error({ message: m.main_couldn_t_update_clowdy() })
+            );
+            return;
+        }
+        void devicePreferences
+            .chooseForAll(root, 'releaseChannel', channel)
+            .catch(() => toast.error({ message: m.main_couldn_t_update_clowdy() }));
     }
 
     async function check() {
@@ -108,12 +118,12 @@ const UpdatesSection = observer(function UpdatesSection() {
     return (
         <SettingsLayout.Section searchId="about.updates" title={m.desktop_settings_copy_updates()}>
             <SettingsLayout.Card divided>
-                {update?.channel && window.desktop?.setReleaseChannel && (
+                {showReleaseChannel && (
                     <SettingsLayout.Row
                         searchId="about.release-channel"
                         title={m.desktop_settings_release_channel()}
                         description={
-                            devicePreferences.isShared
+                            devicePreferences.isShared || !hasDesktopChannel
                                 ? m.desktop_settings_release_channel_shared_description()
                                 : m.desktop_settings_release_channel_description()
                         }
@@ -121,7 +131,7 @@ const UpdatesSection = observer(function UpdatesSection() {
                         <Select
                             aria-label={m.desktop_settings_release_channel()}
                             size="sm"
-                            selectedKey={update.channel}
+                            selectedKey={selectedChannel}
                             onSelectionChange={(key: unknown) => {
                                 if (key === 'stable' || key === 'dev') chooseChannel(key);
                             }}

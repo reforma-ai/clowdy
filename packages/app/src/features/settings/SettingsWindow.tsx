@@ -29,6 +29,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { getMobilePlatformHooks } from '../../platform/mobileHooks';
 import { type SettingsPage, useRootStore } from '../../stores';
+import { devicePreferences } from '../../stores/devicePreferences';
 import { MachinesPage } from '../backends';
 import { backends } from '../backends/backendsStore';
 import { BrowserSettings } from '../browser/BrowserSettings';
@@ -386,17 +387,20 @@ export const SettingsWindow = observer(function SettingsWindow() {
     const webAuth = root.webAuth;
     const hasWebAuth = Boolean(webAuth);
     const hasAppVersion = Boolean(getMobilePlatformHooks().getAppVersion);
+    const hasManagedSession = root.ownSessions.some(session => !(window.desktop && session === root.primarySession));
+    const hasReleaseChannel =
+        Boolean(window.desktop?.setReleaseChannel) || devicePreferences.isShared || hasManagedSession;
     const visiblePages = useMemo(
         () =>
             PAGES.filter(candidate => {
                 if (root.isWebPage && WEB_EXCLUDED_SETTINGS_PAGES.has(candidate.id)) {
-                    return candidate.id === 'about' && hasAppVersion;
+                    return candidate.id === 'about' && (hasAppVersion || hasReleaseChannel);
                 }
                 if (!hasShortcuts && candidate.id === 'shortcuts') return false;
                 if (!hasWebAuth && WEB_AUTH_SETTINGS_PAGES.has(candidate.id)) return false;
                 return true;
             }),
-        [root.isWebPage, hasWebAuth, hasShortcuts, hasAppVersion]
+        [root.isWebPage, hasWebAuth, hasShortcuts, hasAppVersion, hasReleaseChannel]
     );
     const spaces = root.inSpaceOrder([...localProjects, ...sharedSpaces.map(choice => root.sharedProject(choice))]);
     const scopedTransport = selectedSettingsTransport(root);
@@ -417,7 +421,7 @@ export const SettingsWindow = observer(function SettingsWindow() {
                   hasRemoteAccess: Boolean(backends.bridge && cloud),
                   hasWorkPlace: Boolean(backends.bridge?.setRemoteDevicesPaused),
                   hasSshKeys: Boolean(!root.isWebPage && window.desktop?.sshKeys),
-                  hasReleaseChannel: Boolean(window.desktop?.setReleaseChannel),
+                  hasReleaseChannel,
                   canClearBrowsingData: canClearBrowsingData(),
                   hasComputerUse: Boolean(window.desktop?.platform === 'darwin' && window.desktop.computerAccess),
                   showsIdleActivity: indicator === 'notch' || indicator === 'dynamic-island',
