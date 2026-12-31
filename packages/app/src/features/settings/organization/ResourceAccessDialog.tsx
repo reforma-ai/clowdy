@@ -200,6 +200,7 @@ export function ResourceAccessFields({
 }
 
 export interface ResourceAccessDialogProps {
+    title?: string;
     teamId: string;
     organizationName: string;
     resourceTitle: string;
@@ -241,7 +242,7 @@ export function ResourceAccessDialog(props: ResourceAccessDialogProps) {
     };
     return (
         <DialogLayout
-            title={m.resource_access_title()}
+            title={props.title ?? m.resource_access_title()}
             description={m.resource_access_description({
                 resource: props.resourceTitle,
                 organization: props.organizationName,

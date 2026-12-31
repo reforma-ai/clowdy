@@ -24,6 +24,7 @@ export interface ServerUpdateOperation {
     version: number;
     status: 'running' | 'successful' | 'failed' | 'busy';
     startedAt: number;
+    phase?: 'preparing' | 'waiting-for-idle' | 'activating';
     updaterPid?: number;
     finishedAt?: number;
     detail?: string;
@@ -479,7 +480,7 @@ export interface ChatWorkspaceRemoval {
     submodules?: boolean;
     /** The folder is gone from the disk and git still lists the worktree: only `workspaceRemoval` removes what is left of it. */
     missing?: boolean;
-    /** The ref the work was compared with (`origin/main`). */
+    /** The ref the work was compared with (`origin/main`): the comparison base chosen for the worktree, else the one it was made from. */
     base?: string;
     /** The commit the worktree is on and the branch are both in the base: merged, squashed, rebased, or through a merged pull request. */
     branchIntegrated?: boolean;
@@ -578,7 +579,7 @@ export interface WorktreeInfo {
     submodules: boolean;
     /** The commit it is on and its branch are both in `base`, as last fetched; absent for the folder's own checkout and when no base resolves. A squash merge reads as not merged. */
     merged?: boolean;
-    /** The ref `merged` was checked against (`origin/main`): the base the worktree was made from, else the folder's own. Absent with `merged`. */
+    /** The ref `merged` was checked against (`origin/main`): the comparison base chosen for the worktree or the one it was made from, whichever has the work, else the folder's own. Absent with `merged`. */
     base?: string;
     /** Commits ahead of the comparison base for a present, named worktree branch, when there are any. */
     comparisonAhead?: { base: string; count: number };

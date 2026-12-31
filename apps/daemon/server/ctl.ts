@@ -20,13 +20,22 @@ import { dirname, join } from 'node:path';
 import { BACKEND_PROTOCOL_VERSION, PROTOCOL_HEADER, PROTOCOL_VERSION } from '@clowdy/protocol';
 
 import { holdsServerInstallLock } from '../src/runs/processes';
-import { discoverAutoUpdate, downloadAutoUpdate } from './auto-update-download';
+import { discoverAutoUpdate, downloadAutoUpdate, verifyPreparedUpdate } from './auto-update-download';
 import {
     installedReleaseSource,
     readAutoUpdateSetting,
     readServerReleaseChannel,
     writeAutoUpdateSetting,
 } from './auto-update-setting';
+import {
+    finishPendingUpdate,
+    MAX_UPDATE_ATTEMPTS,
+    readPendingUpdate,
+    readUpdateOperation,
+    updaterIsAlive,
+    writePendingUpdate,
+    writeUpdateJson,
+} from './server-update-pending';
 import { renderAutoUpdateService, renderAutoUpdateTimer, renderBackendUnit, renderUnit } from './unit';
 
 import type { ServerUpdateOperation } from '@clowdy/protocol';
@@ -406,7 +415,7 @@ export async function main(argv: string[]): Promise<number> {
             return 0;
         }
         case 'server-update-discover': {
-            const [serverDir, arch, current] = args;
+            const [serverDir, arch, current, floor, plain] = args;
             if (!serverDir || (arch !== 'arm64' && arch !== 'x64')) break;
             const installedVersion = Number(current);
             if (!Number.isSafeInteger(installedVersion) || installedVersion <= 0) break;
@@ -415,14 +424,23 @@ export async function main(argv: string[]): Promise<number> {
                 process.stdout.write('null\n');
                 return 0;
             }
-            const update = await discoverAutoUpdate({ source, arch, installedVersion, skipThroughVersion: 0 });
+            const update = await discoverAutoUpdate({
+                source,
+                arch,
+                installedVersion,
+                skipThroughVersion: Number(floor) || 0,
+            });
+            if (plain === '--plain') {
+                if (update) process.stdout.write(`${update.version} ${update.protocol}\n`);
+                return 0;
+            }
             process.stdout.write(
                 `${JSON.stringify(update ? { version: update.version, protocol: update.protocol } : null)}\n`
             );
             return 0;
         }
         case 'server-update-state': {
-            const [serverDir, id, selected, status, updater] = args;
+            const [serverDir, id, selected, status, updater, phase] = args;
             const version = Number(selected);
             if (
                 !serverDir ||
@@ -430,7 +448,8 @@ export async function main(argv: string[]): Promise<number> {
                 !Number.isSafeInteger(version) ||
                 version <= 0 ||
                 !['running', 'successful', 'failed', 'busy'].includes(status) ||
-                (updater !== undefined && (!Number.isSafeInteger(Number(updater)) || Number(updater) <= 0))
+                (updater !== undefined && (!Number.isSafeInteger(Number(updater)) || Number(updater) <= 0)) ||
+                (phase !== undefined && !['preparing', 'waiting-for-idle', 'activating'].includes(phase))
             )
                 break;
             const file = join(serverDir, 'server-update.json');
@@ -440,6 +459,7 @@ export async function main(argv: string[]): Promise<number> {
                 ...operation,
                 status: status as ServerUpdateOperation['status'],
                 ...(updater ? { updaterPid: Number(updater) } : {}),
+                phase: status === 'running' ? (phase as ServerUpdateOperation['phase']) : undefined,
                 ...(status === 'running' ? {} : { finishedAt: Date.now() }),
             };
             const temporary = `${file}.${randomUUID()}`;
@@ -449,6 +469,181 @@ export async function main(argv: string[]): Promise<number> {
             } finally {
                 rmSync(temporary, { force: true });
             }
+            return 0;
+        }
+        case 'server-update-recovery': {
+            const [serverDir, id] = args;
+            const operation = readUpdateOperation(serverDir);
+            if (!operation || operation.id !== id || operation.status !== 'running' || updaterIsAlive(operation))
+                return 3;
+            const pending = readPendingUpdate(serverDir);
+            if (pending && pending.id !== id) return 3;
+            const now = Date.now();
+            if (now - (pending?.lastRecoveryAt ?? operation.startedAt) < 15_000) return 3;
+            if (
+                operation.phase === 'activating' ||
+                (pending?.attempts ?? 0) >= MAX_UPDATE_ATTEMPTS ||
+                (pending?.recoveryAttempts ?? 0) >= MAX_UPDATE_ATTEMPTS
+            ) {
+                writeUpdateJson(join(serverDir, 'server-update.json'), {
+                    ...operation,
+                    phase: undefined,
+                    status: 'failed',
+                    finishedAt: now,
+                    detail:
+                        operation.phase === 'activating'
+                            ? 'The updater stopped during activation. Inspect the server before retrying'
+                            : 'The server updater exhausted its recovery attempts',
+                });
+                finishPendingUpdate(serverDir);
+                return 3;
+            }
+            if (!pending) return 3;
+            pending.recoveryAttempts = (pending.recoveryAttempts ?? 0) + 1;
+            pending.lastRecoveryAt = now;
+            writePendingUpdate(serverDir, pending);
+            return 0;
+        }
+        case 'server-update-request': {
+            const [serverDir, selected, id, current, channel] = args;
+            if (
+                !serverDir ||
+                !/^[a-zA-Z0-9-]+$/.test(id) ||
+                !/^[1-9][0-9]*$/.test(selected) ||
+                !/^[1-9][0-9]*$/.test(current) ||
+                Number(selected) <= Number(current)
+            )
+                return 1;
+            const source = await installedReleaseSource(serverDir);
+            if (
+                !source ||
+                (source.channel ?? 'stable') !== channel ||
+                readFileSync(join(serverDir, 'current/VERSION'), 'utf8').trim() !== current
+            )
+                return 1;
+            const previous = readUpdateOperation(serverDir);
+            const pending = readPendingUpdate(serverDir);
+            if (previous?.status === 'running' || (pending && pending.id !== previous?.id)) return 3;
+            if (pending) finishPendingUpdate(serverDir);
+            const operation: ServerUpdateOperation = {
+                id,
+                version: Number(selected),
+                status: 'running',
+                phase: 'preparing',
+                startedAt: Date.now(),
+            };
+            writePendingUpdate(serverDir, {
+                id,
+                version: operation.version,
+                automatic: false,
+                installedVersion: Number(current),
+                channel: channel as 'stable' | 'dev',
+                attempts: 0,
+                startedAt: operation.startedAt,
+            });
+            writeUpdateJson(join(serverDir, 'server-update.json'), operation);
+            process.stdout.write(JSON.stringify(operation));
+            return 0;
+        }
+        case 'server-update-pending': {
+            const [serverDir, action, ...values] = args;
+            if (!serverDir) break;
+            let pending = readPendingUpdate(serverDir);
+            if (action === 'begin') {
+                const [id, version, automatic, installedVersion, channel] = values;
+                const previous = readUpdateOperation(serverDir);
+                if (pending?.id === id && previous?.id === id && previous.status !== 'running') {
+                    finishPendingUpdate(serverDir);
+                    return 1;
+                }
+                if (pending?.id === id && previous?.id === id && previous.phase === 'activating') {
+                    writeUpdateJson(join(serverDir, 'server-update.json'), {
+                        ...previous,
+                        phase: undefined,
+                        status: 'failed',
+                        finishedAt: Date.now(),
+                        detail: 'The updater stopped during activation. Inspect the server before retrying',
+                    });
+                    finishPendingUpdate(serverDir);
+                    return 1;
+                }
+                if (!pending) {
+                    if (
+                        !/^[a-zA-Z0-9-]+$/.test(id) ||
+                        !/^[1-9][0-9]*$/.test(version) ||
+                        !/^[1-9][0-9]*$/.test(installedVersion) ||
+                        !['stable', 'dev'].includes(channel) ||
+                        !['0', '1'].includes(automatic)
+                    )
+                        return 1;
+                    if (previous?.status === 'running' && previous.id !== id) return 1;
+                    pending = {
+                        id,
+                        version: Number(version),
+                        automatic: automatic === '1',
+                        installedVersion: Number(installedVersion),
+                        channel: channel as 'stable' | 'dev',
+                        attempts: 0,
+                        startedAt: Date.now(),
+                    };
+                    writePendingUpdate(serverDir, pending);
+                    if (previous?.id !== id)
+                        writeUpdateJson(join(serverDir, 'server-update.json'), {
+                            id,
+                            version: pending.version,
+                            status: 'running',
+                            phase: 'preparing',
+                            startedAt: pending.startedAt,
+                        });
+                }
+                return pending.id === id && pending.version === Number(version) ? 0 : 1;
+            }
+            if (action === 'clear') {
+                finishPendingUpdate(serverDir);
+                return 0;
+            }
+            if (!pending) return 1;
+            if (action === 'get') {
+                const field = values[0] as keyof typeof pending;
+                if (!['id', 'version', 'automatic', 'installedVersion', 'channel', 'protocol'].includes(field))
+                    return 1;
+                process.stdout.write(String(pending[field] ?? ''));
+                return 0;
+            }
+            if (action === 'attempt') {
+                if (pending.attempts >= MAX_UPDATE_ATTEMPTS) return 1;
+                pending.attempts++;
+            } else if (action === 'ready') {
+                const protocol = Number(values[0]);
+                if (!Number.isSafeInteger(protocol) || protocol <= 0) return 1;
+                pending.protocol = protocol;
+            } else return 1;
+            writePendingUpdate(serverDir, pending);
+            return 0;
+        }
+        case 'server-background-pid': {
+            const [serverDir, dataDir] = args;
+            const health = await checkHealth(dataDir);
+            if ('problem' in health) return 1;
+            try {
+                const environment = readFileSync(`/proc/${health.pid}/environ`, 'utf8').split('\0');
+                if (
+                    !environment.includes('CLOWDY_SERVER_BACKGROUND=1') ||
+                    !environment.includes(`CLOWDY_SERVER_DIR=${serverDir}`)
+                )
+                    return 1;
+                process.stdout.write(String(health.pid));
+                return 0;
+            } catch {
+                return 1;
+            }
+        }
+        case 'server-update-verify': {
+            const [serverDir, arch, destination, version, protocol] = args;
+            if (arch !== 'x64' && arch !== 'arm64') break;
+            const source = await installedReleaseSource(serverDir);
+            if (!source) return 1;
+            await verifyPreparedUpdate(destination, source, arch, Number(version), Number(protocol));
             return 0;
         }
         case 'auto-update-download': {

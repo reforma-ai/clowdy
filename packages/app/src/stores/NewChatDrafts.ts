@@ -58,7 +58,9 @@ type DeferredNewDraftRemote =
 interface NewDraftSyncState {
     lastRevision: number;
     dirty: boolean;
-    inFlight: boolean;
+    inFlight?: { target: NewChatDraftSyncTarget; kind: 'upsert' | 'delete' };
+    pendingDelete?: NewChatDraftSyncTarget;
+    movedFrom?: Set<string>;
     pendingImmediate: boolean;
     localVersion: number;
     timer?: ReturnType<typeof setTimeout>;
@@ -440,7 +442,7 @@ export class NewChatDrafts {
     #syncStateOf(id: string): NewDraftSyncState {
         let state = this.#syncState.get(id);
         if (!state) {
-            state = { lastRevision: 0, dirty: false, inFlight: false, pendingImmediate: false, localVersion: 0 };
+            state = { lastRevision: 0, dirty: false, pendingImmediate: false, localVersion: 0 };
             this.#syncState.set(id, state);
         }
         return state;
@@ -509,7 +511,23 @@ export class NewChatDrafts {
     async flushSync(id: string): Promise<void> {
         if (this.#disposed || !this.#sync) return;
         const state = this.#syncState.get(id);
-        if (!state || !state.dirty || state.inFlight) return;
+        if (!state || state.inFlight) return;
+
+        const deletedTarget = state.pendingDelete;
+        if (deletedTarget) {
+            state.pendingDelete = undefined;
+            state.inFlight = { target: deletedTarget, kind: 'delete' };
+            try {
+                await deletedTarget.transport.deleteNewChatDraft?.(deletedTarget.projectId, id);
+            } catch {
+                // This is background cleanup and may fail when the previous device goes offline.
+            } finally {
+                state.inFlight = undefined;
+            }
+            return this.flushSync(id);
+        }
+
+        if (!state.dirty) return;
 
         clearTimeout(state.timer);
         state.timer = undefined;
@@ -537,7 +555,7 @@ export class NewChatDrafts {
         const sendVersion = state.localVersion;
         state.dirty = false;
         state.pendingImmediate = false;
-        state.inFlight = true;
+        state.inFlight = { target, kind: hasContent ? 'upsert' : 'delete' };
 
         try {
             if (!hasContent) {
@@ -552,13 +570,15 @@ export class NewChatDrafts {
                 const upsertFn = target.transport.upsertNewChatDraft;
                 if (typeof upsertFn !== 'function') return;
                 const saved = await upsertFn.call(target.transport, target.projectId, id, body);
-                state.lastRevision = Math.max(state.lastRevision, saved.revision);
-                state.knownRemote = true;
-                state.knownRemoteDaemonId = target.daemonId;
-                state.knownRemoteProjectId = target.projectId;
-                state.deletedLocally = false;
-                this.#trackRemoteId(target.daemonId, target.projectId, id);
-                this.#sync.onSynced?.(target.daemonId, saved);
+                if (!state.pendingDelete) {
+                    state.lastRevision = Math.max(state.lastRevision, saved.revision);
+                    state.knownRemote = true;
+                    state.knownRemoteDaemonId = target.daemonId;
+                    state.knownRemoteProjectId = target.projectId;
+                    state.deletedLocally = false;
+                    this.#trackRemoteId(target.daemonId, target.projectId, id);
+                    this.#sync.onSynced?.(target.daemonId, saved);
+                }
             }
         } catch (error) {
             if (error instanceof TransportError && error.status === 404 && !error.message.includes('Project')) {
@@ -574,10 +594,11 @@ export class NewChatDrafts {
                 if (state.localVersion === sendVersion) state.dirty = true;
             }
         } finally {
-            state.inFlight = false;
+            state.inFlight = undefined;
         }
 
         if (this.#disposed) return;
+        if (state.pendingDelete) return this.flushSync(id);
 
         if (state.localVersion > sendVersion) {
             state.dirty = true;
@@ -618,18 +639,28 @@ export class NewChatDrafts {
         state.deferredRemote = undefined;
         state.deletedLocally = true;
 
-        const targetDaemonId = state.knownRemoteDaemonId ?? daemonId;
-        const target = this.#resolveTarget(targetDaemonId);
-        const remoteProjectId = state.knownRemoteProjectId ?? knownProjectId ?? target?.projectId;
-        const shouldSend = state.knownRemote || state.lastRevision > 0;
+        const writing = state.inFlight?.kind === 'upsert' ? state.inFlight.target : undefined;
+        const targetDaemonId = state.knownRemote ? state.knownRemoteDaemonId : daemonId;
+        const target = writing ?? this.#resolveTarget(targetDaemonId);
+        const remoteProjectId = writing?.projectId ?? state.knownRemoteProjectId ?? knownProjectId ?? target?.projectId;
+        const shouldSend = Boolean(writing || state.knownRemote || state.lastRevision > 0);
         state.lastRevision = 0;
         state.knownRemote = false;
+        state.knownRemoteDaemonId = undefined;
+        state.knownRemoteProjectId = undefined;
 
         if (target && remoteProjectId) {
+            const draft = this.get(id);
+            if (shouldSend && draft && this.#isOtherDevice(draft, target.daemonId)) {
+                state.movedFrom ??= new Set();
+                state.movedFrom.add(target.daemonId);
+            }
             this.#remoteIdsByProject.get(`${target.daemonId}\0${remoteProjectId}`)?.delete(id);
             this.#sync.onDeleted?.(target.daemonId, remoteProjectId, id);
             if (shouldSend && typeof target.transport.deleteNewChatDraft === 'function') {
-                void target.transport.deleteNewChatDraft(remoteProjectId, id).catch(() => undefined);
+                // The daemon may still be saving this draft. Delete after the write settles.
+                state.pendingDelete = { ...target, projectId: remoteProjectId };
+                void this.flushSync(id);
             }
         }
     }
@@ -659,8 +690,15 @@ export class NewChatDrafts {
 
     /** Hydrates a remote `SyncedNewChatDraft` from a snapshot or `newChatDraft.upserted` event safely. */
     applyRemoteDraft(remote: SyncedNewChatDraft, stampedDaemonId: string | undefined, daemonId: string): boolean {
+        const existing = this.get(remote.id);
         const state = this.#syncStateOf(remote.id);
-        if (remote.revision <= state.lastRevision) return false;
+        if (
+            state.deletedLocally ||
+            (existing && state.movedFrom?.has(daemonId) && this.#isOtherDevice(existing, daemonId)) ||
+            remote.revision <= state.lastRevision
+        ) {
+            return false;
+        }
 
         this.#trackRemoteId(daemonId, remote.projectId, remote.id);
         state.knownRemote = true;
@@ -668,7 +706,6 @@ export class NewChatDrafts {
         state.knownRemoteProjectId = remote.projectId;
         state.deletedLocally = false;
 
-        const existing = this.get(remote.id);
         if (existing && (existing.operation || existing.createdChat || existing.firstMessage || existing.deleting)) {
             return false;
         }
@@ -737,13 +774,16 @@ export class NewChatDrafts {
 
     /** Applies a remote `newChatDraft.deleted` event without disturbing local recovery or active edits. */
     applyRemoteDelete(draftId: string, daemonId?: string, daemonProjectId?: ProjectId): boolean {
+        const state = this.#syncStateOf(draftId);
+        // A move's DELETE can arrive after a new copy has already been saved back on this device.
+        if (daemonId && state.movedFrom?.delete(daemonId)) return false;
         if (daemonId && daemonProjectId) {
             this.#remoteIdsByProject.get(`${daemonId}\0${daemonProjectId}`)?.delete(draftId);
         }
-        const state = this.#syncStateOf(draftId);
+        const existing = this.get(draftId);
+        if (existing && daemonId && this.#isOtherDevice(existing, daemonId)) return false;
         state.knownRemote = false;
 
-        const existing = this.get(draftId);
         if (
             state.inFlight ||
             state.dirty ||
@@ -773,6 +813,11 @@ export class NewChatDrafts {
     /** A draft that names no device, as an older version kept one with only words, is of this computer. */
     #deviceOf(draft: NewChatDraft): string | undefined {
         return draft.daemonId ?? this.#sync?.localDaemonId;
+    }
+
+    #isOtherDevice(draft: NewChatDraft, daemonId: string): boolean {
+        const current = this.#resolveTarget(draft.daemonId)?.daemonId ?? this.#deviceOf(draft);
+        return current !== undefined && (this.#renamedDevices.get(current) ?? current) !== daemonId;
     }
 
     /**
