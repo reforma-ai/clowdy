@@ -16,7 +16,7 @@ import { PROVIDERS } from '../../providers/builtin';
 import { managedProgram } from '../../providers/maintenance';
 import { chooseNode, privateNode, privateNodeDirs, withNodeFirst } from '../../providers/node-runtime';
 import { clientPermissions } from '../../providers/permissions';
-import { AGENT_ID, commitMessageSetting } from './catalog';
+import { AGENT_ID, commitMessageSetting, GIT_ATTRIBUTION_SETTING } from './catalog';
 import { Discovery } from './discovery';
 import { buildAgentEnv } from './env';
 import { SecretBox } from './secretBox';
@@ -1151,9 +1151,8 @@ const PROMPT_SUGGESTIONS_SETTING: AgentSettingSpec = {
 
 function settingsFor(spec?: AgentSpec): AgentSettingSpec[] {
     const settings = spec?.settings ?? [];
-    return settings.some(setting => setting.id === PROMPT_SUGGESTIONS_SETTING.id)
-        ? settings
-        : [...settings, PROMPT_SUGGESTIONS_SETTING];
+    const defaults = [PROMPT_SUGGESTIONS_SETTING, GIT_ATTRIBUTION_SETTING];
+    return [...settings, ...defaults.filter(setting => !settings.some(candidate => candidate.id === setting.id))];
 }
 
 function settingsOf(spec: AgentSpec | undefined, override: AgentOverride): AgentSetting[] {
