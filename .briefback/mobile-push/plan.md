@@ -46,7 +46,9 @@ Both stages passed an independent review after fixes.
 
 The integrated gate on the branch merged with `next` failed: 32 of 34 tasks passed, and no push test failed. The daemon failures passed when run alone or without the agent session's own environment. Four app failures were phone layout tests from `fd24eb92f` that did not follow the measured width, fixed in `6bd9cd6e0`. The GitHub settings failure was fixed in `039cc23ba`. The full gate was not run again.
 
-`next` has the feature (#138), and `cloud.clowdy.app` runs it without keys. The Android build comes from `main`, so it waits for #140. Real delivery is not checked yet.
+#140 brought the feature to `main` as `e13e02976`. The combined code passed the build, lint, types and all tests outside the daemon. Five daemon tests failed: three browser tests fail the same way on the old `main`, one is as flaky there, and one passed when run alone.
+
+Clowdy Cloud has the Firebase key since 2026-12-31 and restarted healthy with it. Android 0.1.337 is the first build with push. Not checked yet: a real push with the app closed, which also shows whether the `clowdy-push` account may send. The iPhone waits for signing and the APNs key (`CLO-1194`), and its release follows `apps/mobile/RELEASING.md`.
 
 Another chat edits `packages/app` in the same checkout. Commit by path and leave its files alone.
 
