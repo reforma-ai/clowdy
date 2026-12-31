@@ -4760,7 +4760,7 @@ export class FixtureTransport implements Transport {
                 };
 
                 data.chats.push(chat);
-                this.#emit(chat.projectId, { type: 'chat.upserted', chat });
+                this.#emit(chat.projectId, { type: 'chat.upserted', chat, creationRequestId: command.requestId });
 
                 if (task) {
                     const link = { chatId: id, taskId: task.id };

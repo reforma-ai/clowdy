@@ -68,7 +68,7 @@ import { filesOf, useDraftFilesRevision } from '../chats/composerFiles';
 import { replyQuoteOf, useReplyQuotesRevision } from '../chats/composerQuotes';
 import { DictationRowStatus, isDictatingChat } from '../chats/dictation/DictationRowStatus';
 import { discardAnnotationDraft } from '../chats/discardAnnotationDraft';
-import { isDraftSending } from '../chats/draftSending';
+import { useSendingDrafts } from '../chats/draftSending';
 import { hasQuestionDraftForChat } from '../chats/questionDraftStatus';
 import { type ChatActions, useChatActions } from '../chats/useChatActions';
 import { workspaceHead } from '../openWith/workspaceHead';
@@ -241,6 +241,7 @@ export function AgentList({
     useDraftRevision();
     useDraftFilesRevision();
     useReplyQuotesRevision();
+    const sendingDrafts = useSendingDrafts();
     const project = useProjectState();
     const ui = useProjectUi();
 
@@ -347,6 +348,29 @@ export function AgentList({
         draft.daemonId
             ? loadedBindings.find(b => b.daemonId === draft.daemonId)
             : root.defaultPlaceBinding(ui.projectId);
+    // The creation feed and the response can arrive in either order. Keep the draft as
+    // the row for this chat until its first send hands it over to the conversation.
+    const chatsRepresentedByDrafts = new Map<string, Set<ChatId>>();
+    for (const draft of draftItems) {
+        const binding = bindingOfDraft(draft);
+        const id =
+            draft.createdChat?.id ??
+            (draft.operation?.type === 'chat.create' &&
+                binding?.state?.chatCreationRequests.get(draft.operation.requestId));
+        if (!binding || !id || id === openChatId) continue;
+        // If the send response was lost, a chat which already has a run must stay reachable.
+        if (!sendingDrafts.has(draftKeyOf(draft)) && binding.state?.chats.get(id)?.orchestratorRunId) continue;
+        const ids = chatsRepresentedByDrafts.get(binding.daemonId) ?? new Set<ChatId>();
+        ids.add(id);
+        chatsRepresentedByDrafts.set(binding.daemonId, ids);
+    }
+    const hasDraftRow = (chat: Chat, daemonId?: string) =>
+        daemonId !== undefined && chatsRepresentedByDrafts.get(daemonId)?.has(chat.id);
+    const listChats = (binding: DaemonProjectBinding & { state: ProjectState }) =>
+        visibleChats(
+            [...binding.state.chats.values()].filter(chat => !hasDraftRow(chat, binding.daemonId)),
+            ui.chatOrder
+        );
     const draftFolder = (draft: NewChatDraft) => {
         const targetFolders = bindingOfDraft(draft)?.project.folders ?? project.project.folders;
         return (targetFolders.find(folder => folder.id === draft.folderId) ?? mainFolder({ folders: targetFolders }))
@@ -394,7 +418,7 @@ export function AgentList({
             }
         }
         hiddenByDaemon.set(binding.daemonId, hiddenIds);
-        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
+        const bChats = listChats(binding);
         const {
             worktrees: bWorktrees,
             unsettledWorkspaces: bUnsettled,
@@ -534,7 +558,10 @@ export function AgentList({
             ? `${card.key}@${encodeURIComponent(card.daemonId)}`
             : card.key;
     const scopeDaemon = (daemonId: string) => (loadedBindings.length > 1 ? daemonId : undefined);
-    const orderedChats = visibleChats([...allChats.values()], ui.chatOrder);
+    const orderedChats = visibleChats(
+        [...allChats.values()].filter(chat => !hasDraftRow(chat, chatBinding.get(chat.id)?.daemonId)),
+        ui.chatOrder
+    );
     const pendingMoves = useRef(new Set<ChatId>());
     const moveTargets = new Map<
         string,
@@ -679,9 +706,7 @@ export function AgentList({
         );
         if (!isElsewhere || project.project.personal) return new Set();
         const used = new Set([
-            ...visibleChats([...binding.state.chats.values()], ui.chatOrder).map(chat =>
-                groupFolderOf(binding.state.chats, folders, chat.id)
-            ),
+            ...listChats(binding).map(chat => groupFolderOf(binding.state.chats, folders, chat.id)),
             ...draftItems.filter(draft => bindingOfDraft(draft) === binding).map(draftFolder),
         ]);
         return new Set(
@@ -703,7 +728,7 @@ export function AgentList({
         const hiddenIds = hiddenByDaemon.get(binding.daemonId) ?? new Set<FolderId>();
         const awayIds = awayFolders(binding);
         const awayCount = [...awayIds].filter(id => !hiddenIds.has(id)).length;
-        const bChats = visibleChats([...bState.chats.values()], ui.chatOrder);
+        const bChats = listChats(binding);
         const visibleBChats =
             hiddenIds.size > 0
                 ? bChats.filter(chat => {
@@ -1411,7 +1436,7 @@ export function AgentList({
                 data-depth={0}
                 endAffix={
                     <span className={styles.draftActions}>
-                        {!isDraftSending(draftKey) &&
+                        {!sendingDrafts.has(draftKey) &&
                         !discardingDrafts.has(draft.id) &&
                         canDiscardNewChatDraft(draft) &&
                         isUntouched(draft) &&
@@ -1451,7 +1476,7 @@ export function AgentList({
                             </RowControls>
                         ) : null}
                         {address &&
-                        !isDraftSending(draftKey) &&
+                        !sendingDrafts.has(draftKey) &&
                         !discardingDrafts.has(draft.id) &&
                         !draft.deleting &&
                         draft.annotationCaptures?.length ? (

@@ -229,6 +229,7 @@ function makeChat(
         {
             ...rest,
             owner,
+            creationRequestId: command.requestId,
             ...(task && !command.title?.trim() && { title: titleFrom(task.title) }),
             ...(worktree && { workspace: worktree }),
             ...(repository && { repository }),

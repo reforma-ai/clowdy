@@ -475,7 +475,7 @@ export const DraftChat = observer(function DraftChat({
                                         : !placeReady
                                           ? m.desktop_connecting_to_devices()
                                           : undefined),
-                                onStarted: (chatId, key) => {
+                                onStarted: (chatId, key, accepted) => {
                                     const id = key?.slice(keyFor('').length) ?? draftId;
                                     const selected = ui.draft && ui.draftId === id;
                                     const draft = id ? ui.newChatDrafts.get(id) : undefined;
@@ -489,6 +489,7 @@ export const DraftChat = observer(function DraftChat({
                                             : (draft?.folderId ?? folderId ?? null);
                                     const chosenDaemonId = draft?.daemonId ?? daemonId;
                                     if (id && !ui.newChatDrafts.remove(id)) return false;
+                                    if (accepted?.chat) project.rememberCreatedChat(accepted.chat, accepted.runId);
                                     if (id) ui.promoteDraftSidePanel(id, chatId);
                                     root.rememberSpaceDevice(draftScopeId, chosenDaemonId);
                                     root.rememberSpaceChatPlace(
