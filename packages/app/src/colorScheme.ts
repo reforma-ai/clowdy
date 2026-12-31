@@ -29,15 +29,13 @@ export interface ColorSchemePreset {
     config: ColorSchemeConfig;
 }
 
-/** A user-defined custom theme synced across the user's account. */
-export interface CustomTheme {
-    id: string;
-    name: string;
-    mode: ThemeMode;
-    config: ColorSchemeConfig;
+/** Account-synced custom theme per mode (at most one custom light and one custom dark theme). */
+export interface SavedCustomThemes {
+    light?: ColorSchemeConfig;
+    dark?: ColorSchemeConfig;
 }
 
-/** Per-device active theme ID for each mode (a built-in preset ID or a CustomTheme ID). */
+/** Per-device active theme ID for each mode (a built-in preset ID or `'custom'`). */
 export interface ActiveColorSchemeSelection {
     light: string;
     dark: string;
@@ -46,29 +44,19 @@ export interface ActiveColorSchemeSelection {
 /** Combined runtime view of per-device active selection and account-synced custom themes. */
 export interface ColorSchemeState {
     selection: ActiveColorSchemeSelection;
-    customThemes: CustomTheme[];
+    customThemes: SavedCustomThemes;
 }
 
 export const DEFAULT_CONTRAST = 40;
 export const DEFAULT_PRESET_ID = 'default';
-export const MAX_CUSTOM_THEMES = 24;
+export const CUSTOM_THEME_ID = 'custom';
 
 export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
     { id: 'default', config: { base: '#f8f7f5', accent: '#d97348', contrast: 40 } },
-    { id: 'high-contrast', config: { base: '#ffffff', accent: '#c95428', contrast: 85 } },
-    { id: 'pure', config: { base: '#ffffff', accent: '#5e6ad2', contrast: 45 } },
-    { id: 'nordic', config: { base: '#f4f6f9', accent: '#4f83f3', contrast: 45 } },
-    { id: 'botanical', config: { base: '#f4f7f4', accent: '#3f8a5c', contrast: 42 } },
-    { id: 'blossom', config: { base: '#faf5f6', accent: '#d44d7a', contrast: 42 } },
 ];
 
 export const DARK_PRESETS: readonly ColorSchemePreset[] = [
     { id: 'default', config: { base: '#242526', accent: '#d97348', contrast: 40 } },
-    { id: 'high-contrast', config: { base: '#111214', accent: '#f08b65', contrast: 85 } },
-    { id: 'linear', config: { base: '#14151a', accent: '#6c79f2', contrast: 45 } },
-    { id: 'midnight', config: { base: '#121824', accent: '#4f8cf5', contrast: 48 } },
-    { id: 'evergreen', config: { base: '#141d18', accent: '#52b074', contrast: 45 } },
-    { id: 'velvet', config: { base: '#1c1622', accent: '#a975f7', contrast: 46 } },
 ];
 
 export function presetsForMode(mode: ThemeMode): readonly ColorSchemePreset[] {
@@ -105,56 +93,32 @@ export function sanitizeConfig(raw: unknown, fallback: ColorSchemeConfig): Color
     return { base, accent, contrast };
 }
 
-export function defaultCustomThemeName(mode: ThemeMode): string {
-    return mode === 'dark' ? 'Custom dark' : 'Custom light';
+export function hasSavedCustomThemes(customThemes: SavedCustomThemes): boolean {
+    return Boolean(customThemes.light || customThemes.dark);
 }
 
-export function nextUniqueThemeName(
-    baseName: string,
-    existing: readonly CustomTheme[],
-    mode: ThemeMode,
-    excludeId?: string
-): string {
-    const trimmed = baseName.trim().slice(0, 48) || defaultCustomThemeName(mode);
-    const taken = new Set(
-        existing
-            .filter(entry => entry.mode === mode && entry.id !== excludeId)
-            .map(entry => entry.name.trim().toLowerCase())
-    );
-    if (!taken.has(trimmed.toLowerCase())) return trimmed;
+export function sanitizeCustomThemes(raw: unknown): SavedCustomThemes {
+    const result: SavedCustomThemes = {};
 
-    let index = 2;
-    while (index < 1000) {
-        const suffix = ` ${index}`;
-        const candidate = `${trimmed.slice(0, 48 - suffix.length).trimEnd()}${suffix}`;
-        if (!taken.has(candidate.toLowerCase())) return candidate;
-        index++;
+    // Migrate legacy array format (`CustomTheme[]`) by keeping the most recent theme per mode.
+    if (Array.isArray(raw)) {
+        for (const item of raw) {
+            if (!item || typeof item !== 'object') continue;
+            const entry = item as Record<string, unknown>;
+            const mode: ThemeMode = entry.mode === 'dark' ? 'dark' : 'light';
+            result[mode] = sanitizeConfig(entry.config, defaultModeConfig(mode));
+        }
+
+        return result;
     }
 
-    return trimmed;
-}
-
-export function sanitizeCustomThemes(raw: unknown): CustomTheme[] {
-    if (!Array.isArray(raw)) return [];
-
-    const seen = new Set<string>();
-    const result: CustomTheme[] = [];
-
-    for (const item of raw) {
-        if (result.length >= MAX_CUSTOM_THEMES) break;
-        if (!item || typeof item !== 'object') continue;
-        const entry = item as Record<string, unknown>;
-        const id = typeof entry.id === 'string' ? entry.id.trim() : '';
-        if (!id || id === DEFAULT_PRESET_ID || seen.has(id)) continue;
-        const mode: ThemeMode = entry.mode === 'dark' ? 'dark' : entry.mode === 'light' ? 'light' : 'light';
-        if (findPreset(mode, id)) continue;
-        const name =
-            typeof entry.name === 'string' && entry.name.trim()
-                ? entry.name.trim().slice(0, 48)
-                : defaultCustomThemeName(mode);
-        const config = sanitizeConfig(entry.config, defaultModeConfig(mode));
-        seen.add(id);
-        result.push({ id, name, mode, config });
+    if (!raw || typeof raw !== 'object') return result;
+    const candidate = raw as Record<string, unknown>;
+    if (candidate.light && typeof candidate.light === 'object') {
+        result.light = sanitizeConfig(candidate.light, defaultModeConfig('light'));
+    }
+    if (candidate.dark && typeof candidate.dark === 'object') {
+        result.dark = sanitizeConfig(candidate.dark, defaultModeConfig('dark'));
     }
 
     return result;
@@ -162,17 +126,19 @@ export function sanitizeCustomThemes(raw: unknown): CustomTheme[] {
 
 export function sanitizeSelection(
     raw: unknown,
-    customThemes: readonly CustomTheme[]
-): { selection: ActiveColorSchemeSelection; migratedCustoms: CustomTheme[] } {
+    customThemes: SavedCustomThemes
+): { selection: ActiveColorSchemeSelection; migratedCustoms: SavedCustomThemes } {
     const defaults = defaultSelection();
-    if (!raw || typeof raw !== 'object') return { selection: defaults, migratedCustoms: [] };
+    if (!raw || typeof raw !== 'object') return { selection: defaults, migratedCustoms: {} };
     const candidate = raw as Record<string, unknown>;
-    const migratedCustoms: CustomTheme[] = [];
+    const migratedCustoms: SavedCustomThemes = {};
 
     const parseSlot = (mode: ThemeMode, value: unknown): string => {
         if (typeof value === 'string') {
             if (findPreset(mode, value)) return value;
-            if (customThemes.some(theme => theme.id === value && theme.mode === mode)) return value;
+            if ((value === CUSTOM_THEME_ID || value.startsWith('custom-')) && customThemes[mode]) {
+                return CUSTOM_THEME_ID;
+            }
 
             return DEFAULT_PRESET_ID;
         }
@@ -180,17 +146,15 @@ export function sanitizeSelection(
         if (value && typeof value === 'object') {
             const legacy = value as Record<string, unknown>;
             const preset = typeof legacy.preset === 'string' ? legacy.preset : DEFAULT_PRESET_ID;
-            if (preset !== 'custom' && findPreset(mode, preset)) {
+            if (preset !== CUSTOM_THEME_ID && findPreset(mode, preset)) {
                 return preset;
             }
-            if (preset === 'custom') {
-                const config = sanitizeConfig(legacy.custom, defaultModeConfig(mode));
-                const id = `custom-migrated-${mode}`;
-                if (!customThemes.some(theme => theme.id === id)) {
-                    migratedCustoms.push({ id, name: defaultCustomThemeName(mode), mode, config });
+            if (preset === CUSTOM_THEME_ID) {
+                if (!customThemes[mode]) {
+                    migratedCustoms[mode] = sanitizeConfig(legacy.custom, defaultModeConfig(mode));
                 }
 
-                return id;
+                return CUSTOM_THEME_ID;
             }
         }
 
@@ -206,32 +170,21 @@ export function sanitizeSelection(
     };
 }
 
-export function findCustomTheme(
-    customThemes: readonly CustomTheme[],
-    id: string,
-    mode?: ThemeMode
-): CustomTheme | undefined {
-    return customThemes.find(theme => theme.id === id && (mode === undefined || theme.mode === mode));
-}
-
-export function customThemesForMode(customThemes: readonly CustomTheme[], mode: ThemeMode): CustomTheme[] {
-    return customThemes.filter(theme => theme.mode === mode);
-}
-
-/** Returns the active theme ID for a mode, falling back to `default` if a synced custom theme was deleted. */
+/** Returns the active theme ID for a mode, falling back to `default` if custom was selected without saved colors. */
 export function resolveActiveId(state: ColorSchemeState, mode: ThemeMode): string {
     const chosen = state.selection[mode];
     if (findPreset(mode, chosen)) return chosen;
-    if (findCustomTheme(state.customThemes, chosen, mode)) return chosen;
+    if (chosen === CUSTOM_THEME_ID && state.customThemes[mode]) return CUSTOM_THEME_ID;
 
     return DEFAULT_PRESET_ID;
 }
 
-/** Returns the active Base/Accent/Contrast/Sidebar values for a mode. */
+/** Returns the active Base/Accent/Contrast values for a mode. */
 export function resolveModeConfig(state: ColorSchemeState, mode: ThemeMode): ColorSchemeConfig {
     const activeId = resolveActiveId(state, mode);
-    const custom = findCustomTheme(state.customThemes, activeId, mode);
-    if (custom) return custom.config;
+    if (activeId === CUSTOM_THEME_ID && state.customThemes[mode]) {
+        return state.customThemes[mode];
+    }
 
     return findPreset(mode, activeId)?.config ?? defaultModeConfig(mode);
 }

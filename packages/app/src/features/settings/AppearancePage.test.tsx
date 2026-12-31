@@ -239,25 +239,24 @@ describe('AppearancePage', () => {
         );
     });
 
-    it('shows Light and Dark Reforma selectors in System mode and saves edits immediately', () => {
+    it('shows Light and Dark Reforma selectors in System mode and saves one custom theme per mode immediately', () => {
         // System mode renders both Light and Dark scheme rows with Reforma selected by default.
         const lightSelect = container.querySelector<HTMLButtonElement>('button[aria-label="Light"]')!;
         const darkSelect = container.querySelector<HTMLButtonElement>('button[aria-label="Dark"]')!;
         expect(lightSelect.textContent).toContain('Reforma');
         expect(darkSelect.textContent).toContain('Reforma');
 
-        // Clicking Edit on the Dark row opens the editor and previews Dark mode while open.
+        // Clicking Edit on the Dark row opens the 3-knob editor directly beneath Dark and previews Dark mode.
         const editButtons = [...container.querySelectorAll<HTMLButtonElement>('button[aria-label="Edit"]')];
         expect(editButtons).toHaveLength(2);
         act(() => editButtons[1].click());
 
-        expect(container.textContent).toContain('Edit "Custom dark"');
         expect(document.documentElement.classList.contains('dark')).toBe(true);
-        expect([...container.querySelectorAll('button')].find(b => b.textContent === 'Save changes')).toBeUndefined();
-        expect([...container.querySelectorAll('button')].find(b => b.textContent === 'Cancel')).toBeUndefined();
+        expect(container.querySelector('input[aria-label="Theme name"]')).toBeNull();
 
-        // Adjusting contrast creates and persists Custom dark immediately (no Save button needed).
+        // Adjusting contrast saves directly into the single Custom dark slot.
         const slider = container.querySelector<HTMLInputElement>('input[type="range"][aria-label="Contrast"]')!;
+        expect(darkSelect.compareDocumentPosition(slider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         act(() => {
             const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
             setter.call(slider, '72');
@@ -265,16 +264,21 @@ describe('AppearancePage', () => {
             slider.dispatchEvent(new Event('change', { bubbles: true }));
         });
         expect(document.documentElement.getAttribute('data-color-scheme')).toContain(',72');
-        expect(localStorage.getItem('clowdy:custom-themes')).toContain('Custom dark');
-        expect(darkSelect.textContent).toContain('Custom dark');
+        expect(JSON.parse(localStorage.getItem('clowdy:custom-themes') ?? '{}')).toEqual({
+            dark: { base: '#242526', accent: '#d97348', contrast: 72 },
+        });
+        expect(darkSelect.textContent).toContain('Custom');
 
         // Closing the editor restores the active OS mode while keeping the saved Dark theme intact.
         act(() => editButtons[1].click());
         expect(document.documentElement.classList.contains('dark')).toBe(false);
-        expect(localStorage.getItem('clowdy:custom-themes')).toContain('Custom dark');
+        expect(JSON.parse(localStorage.getItem('clowdy:custom-themes') ?? '{}').dark?.contrast).toBe(72);
 
-        // Opening Edit on Light row lets you open the Reforma Accent ColorArea + ColorSlider popover.
+        // Opening Edit on Light row renders the editor directly below Light (before Dark) and opens Accent picker.
         act(() => editButtons[0].click());
+        const lightSlider = container.querySelector<HTMLInputElement>('input[type="range"][aria-label="Contrast"]')!;
+        expect(lightSelect.compareDocumentPosition(lightSlider) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+        expect(lightSlider.compareDocumentPosition(darkSelect) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
         const accentSwatch = container.querySelector<HTMLButtonElement>('button[aria-label*="Accent"]')!;
         act(() => accentSwatch.click());
         expect(document.querySelector('[aria-label*="Accent saturation"]')).not.toBeNull();
@@ -302,14 +306,9 @@ describe('AppearancePage', () => {
         expect(document.documentElement.getAttribute('data-color-scheme')).toContain('d:#121824,#4F8CF5,55');
         expect(document.querySelector('input[placeholder*="BASE"]')).toBeNull();
 
-        const savedList = JSON.parse(localStorage.getItem('clowdy:custom-themes') ?? '[]') as Array<{
-            id: string;
-            mode: string;
-            name: string;
-        }>;
-        expect(savedList).toHaveLength(1);
-        expect(savedList[0].mode).toBe('dark');
-        expect(savedList[0].name).toBe('Custom dark');
+        expect(JSON.parse(localStorage.getItem('clowdy:custom-themes') ?? '{}')).toEqual({
+            dark: { base: '#121824', accent: '#4f8cf5', contrast: 55 },
+        });
 
         // Denied clipboard read opens the manual paste popover fallback.
         readText.mockRejectedValueOnce(new Error('denied'));
