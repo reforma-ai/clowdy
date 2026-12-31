@@ -262,7 +262,7 @@ describe('AppearancePage', () => {
             'input[role="switch"][aria-label="Use separate sidebar colors"]'
         )!;
         act(() => sidebarSwitch.click());
-        expect(container.querySelector('button[aria-label="Sidebar background"]')).not.toBeNull();
+        expect(container.querySelector('button[aria-label*="Sidebar background"]')).not.toBeNull();
 
         const slider = container.querySelector<HTMLInputElement>('input[type="range"][aria-label="Contrast"]')!;
         act(() => {
@@ -279,14 +279,13 @@ describe('AppearancePage', () => {
         expect(document.getElementById('clowdy-color-scheme')).toBeNull();
         expect(localStorage.getItem('clowdy:custom-themes')).toBeNull();
 
-        // Re-open Edit on Light row, open Accent color bar popover, and Save changes.
+        // Re-open Edit on Light row, open Accent ColorSwatch popover (Reforma ColorArea + ColorSlider), and Save changes.
         const freshEdits = [...container.querySelectorAll('button')].filter(button => button.textContent === 'Edit');
         act(() => freshEdits[0].click());
-        const accentBar = container.querySelector<HTMLButtonElement>('button[aria-label="Accent"]')!;
-        act(() => accentBar.click());
-        expect(document.querySelector('input[type="range"][aria-label="Accent saturation"]')).not.toBeNull();
-        expect(document.querySelector('input[type="range"][aria-label="Accent brightness"]')).not.toBeNull();
-        expect(document.querySelector('input[type="range"][aria-label="Accent hue"]')).not.toBeNull();
+        const accentSwatch = container.querySelector<HTMLButtonElement>('button[aria-label*="Accent"]')!;
+        act(() => accentSwatch.click());
+        expect(document.querySelector('[aria-label*="Accent saturation"]')).not.toBeNull();
+        expect(document.querySelector('[aria-label*="Accent hue"]')).not.toBeNull();
 
         const saveBtn = [...container.querySelectorAll('button')].find(
             button => button.textContent === 'Save changes'

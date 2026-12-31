@@ -76,10 +76,13 @@ describe('colorScheme', () => {
 
     it('generates accessible primary text, button foreground, and muted content even for extreme accents', () => {
         const lightTokens = generateModeTokens({ base: '#ffffff', accent: '#f5dc42', contrast: 45 }, 'light');
-        expect(lightTokens['--color-primary-content']).toBe('#000000');
+        expect(lightTokens['--color-primary-content']).toBe('#141414');
         expect(
             contrastRatio(hexToRgb(lightTokens['--color-primary-text']), hexToRgb(lightTokens['--color-surface']))
         ).toBeGreaterThanOrEqual(4.5);
+
+        const blossomTokens = generateModeTokens({ base: '#faf5f6', accent: '#d44d7a', contrast: 42 }, 'light');
+        expect(blossomTokens['--color-primary-content']).toBe('#ffffff');
 
         const darkTokens = generateModeTokens({ base: '#14151a', accent: '#2d29f5', contrast: 45 }, 'dark');
         expect(darkTokens['--color-primary-content']).toBe('#ffffff');
@@ -89,7 +92,7 @@ describe('colorScheme', () => {
 
         // Extreme case: white accent on dark surface at contrast 0 (both 20% and stronger muted fills must hit >= 4.5:1).
         const whiteOnDark = generateModeTokens({ base: '#242526', accent: '#ffffff', contrast: 0 }, 'dark');
-        expect(whiteOnDark['--color-primary-content']).toBe('#000000');
+        expect(whiteOnDark['--color-primary-content']).toBe('#141414');
         expect(whiteOnDark['--color-primary-muted-content']).toBe('#ffffff');
         const surfaceRgb = hexToRgb(whiteOnDark['--color-surface']);
         const mutedAlphaMatch = /rgba\(\d+,\s*\d+,\s*\d+,\s*([\d.]+)\)/.exec(whiteOnDark['--color-primary-muted']);

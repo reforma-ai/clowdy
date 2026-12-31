@@ -129,6 +129,50 @@ test('unattended discovery includes ordinary Clowdy clones but skips managed roo
     expect(await copiesOf(f.folders)).toEqual([existing, f.repo].sort());
 });
 
+test('discovery skips media, system, bundle, and other agent or software folders, and stops inside git repositories', async () => {
+    const f = await fixture();
+    const addClone = (parent: string, name: string) => {
+        mkdirSync(parent, { recursive: true });
+        const clone = makeRepo(parent, name);
+        git(clone, 'remote', 'add', 'origin', source.url);
+        return clone;
+    };
+
+    // Skipped at home root: OS media/system, other agents, cloud drives, VMs, and runtime caches.
+    for (const dir of [
+        'Music',
+        'Pictures',
+        'Movies',
+        'Public',
+        'Orca',
+        'orca-workspaces',
+        'conductor/workspaces/repo',
+        'superset',
+        'Dropbox',
+        'OrbStack',
+        'go/src',
+    ]) {
+        addClone(join(f.home, dir), 'ignored');
+    }
+
+    // Skipped anywhere: macOS package bundles (even inside Documents) and repos nested inside another git repo.
+    addClone(join(f.home, 'Documents', 'Photos Library.photoslibrary'), 'ignored');
+    addClone(join(f.home, 'Documents', 'MyApp.app', 'Contents'), 'ignored');
+    const outer = makeRepo(f.home, 'outer');
+    addClone(outer, 'nested');
+
+    // Kept: Desktop, Documents, and folders with skipped names nested below a dev root.
+    const inDocuments = addClone(join(f.home, 'Documents', 'GitHub'), 'doc-repo');
+    const inDesktop = addClone(join(f.home, 'Desktop'), 'desk-repo');
+    const inWorkMusic = addClone(join(f.home, 'WORK', 'music'), 'music-repo');
+    const inWorkOrca = addClone(join(f.home, 'WORK', 'orca'), 'orca-repo');
+
+    // A dotfile repository at the home root itself must not stop traversal into subdirectories.
+    git(f.home, 'init', '-q');
+
+    expect(await copiesOf(f.folders)).toEqual([f.repo, inDocuments, inDesktop, inWorkMusic, inWorkOrca].sort());
+});
+
 test('discovery reuses project and worker roots outside home and accepts cancellation', async () => {
     const f = await fixture();
     const external = realpathSync(makeRepo(tempDir('known-outside-home'), 'known'));
@@ -771,6 +815,60 @@ test('a checkout that was gone before it was linked gets no other folder beside 
 
     expect((await f.place([f.cloud])).folders).toEqual([{ folderId: 'cloud' }]);
     expect(f.paths()).toEqual([f.repo]);
+});
+
+test('placing a Space whose folders are already in its local project never walks home', async () => {
+    const f = await placeFixture();
+    const { project } = f.h.ok('project.add', { name: 'Mine', folders: [f.repo] }) as { project: { id: string } };
+    f.worker.link(project.id, 'backend', 'space');
+    const sameNameCloud = { ...f.cloud, name: basename(f.repo) };
+
+    // First place establishes the empty placed folder for `other` and walks once for it; `sameNameCloud` stays unlinked.
+    const empty = { folderId: 'other', path: join(f.spaceDirectory, 'other'), origin: 'placed' as const };
+    expect((await f.place([sameNameCloud, f.other])).folders).toEqual([{ folderId: 'cloud', path: f.repo }, empty]);
+    expect(f.worker.folderLinks('backend', 'space').some(link => link.folderId === 'cloud')).toBe(false);
+
+    // If `sameNameCloud` triggered another walk, `late` would be discovered and replace `other`.
+    const late = makeRepo(f.home, 'late');
+    git(late, 'remote', 'add', 'origin', f.other.git.url);
+    expect((await f.place([sameNameCloud, f.other])).folders).toEqual([{ folderId: 'cloud', path: f.repo }, empty]);
+});
+
+test('a gone unlinked checkout walks home at most once', async () => {
+    const f = await placeFixture();
+    const { project } = f.h.ok('project.add', { name: 'Mine', folders: [f.repo] }) as { project: { id: string } };
+    f.worker.link(project.id, 'backend', 'space');
+    const empty = { folderId: 'other', path: join(f.spaceDirectory, 'other'), origin: 'placed' as const };
+    await f.place([f.other]);
+    rmSync(f.repo, { recursive: true });
+
+    // First call with the gone unlinked folder walks once; subsequent calls reuse the cached walk.
+    expect((await f.place([f.cloud, f.other])).folders).toEqual([{ folderId: 'cloud' }, empty]);
+    const late = makeRepo(f.home, 'late');
+    git(late, 'remote', 'add', 'origin', f.other.git.url);
+    expect((await f.place([f.cloud, f.other])).folders).toEqual([{ folderId: 'cloud' }, empty]);
+});
+
+test('concurrent placements for the same Space walk home only once', async () => {
+    const f = await placeFixture();
+    let walks = 0;
+    const target = f.folders as unknown as {
+        search: (
+            folders: unknown,
+            signal: AbortSignal | undefined,
+            options?: { walksHome?: boolean; paths?: readonly string[] }
+        ) => Promise<Map<string, string[]>>;
+    };
+    const original = target.search.bind(f.folders);
+    target.search = (folders, signal, options) => {
+        if (options?.walksHome) walks++;
+        return original(folders, signal, options);
+    };
+
+    const [first, second] = await Promise.all([f.place([f.other]), f.place([f.other])]);
+    expect(walks).toBe(1);
+    expect(first).toEqual(second);
+    expect(first.folders).toEqual([{ folderId: 'other', path: join(f.spaceDirectory, 'other'), origin: 'placed' }]);
 });
 
 test('a folder without files moves to any place: a missing one, an empty one, or beside other files', async () => {

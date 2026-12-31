@@ -37,7 +37,7 @@ public class ClowdyMessagingService extends MessagingService {
         String kind = data.get("kind");
         if (chatId == null || chatId.isEmpty() || chatId.length() > 200 ||
             projectId == null || projectId.isEmpty() || projectId.length() > 200 ||
-            title == null || body == null || kind == null || StatusNotifications.icon(kind) == 0) return;
+            title == null || body == null || kind == null || StatusNotifications.dot(kind) == 0) return;
 
         Intent tap = new Intent(this, MainActivity.class)
             .setAction(Intent.ACTION_MAIN)

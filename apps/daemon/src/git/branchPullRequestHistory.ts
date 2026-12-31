@@ -126,7 +126,7 @@ export function githubHistoryQuery(state: HistoryState, view: GitBranchPullReque
     return [
         'query($owner: String!, $name: String!, $head: String!, $cursor: String) { repository(owner: $owner, name: $name) {',
         `pullRequests(headRefName: $head, ${filter}first: ${view === 'badge' ? 1 : 100}, after: $cursor, orderBy: { field: CREATED_AT, direction: DESC }) {`,
-        'nodes { number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } }',
+        'nodes { number title state url isDraft baseRefName headRefName headRefOid updatedAt isCrossRepository headRepositoryOwner { login } commits(first: 1) { totalCount } }',
         'pageInfo { hasNextPage endCursor } } } }',
     ].join(' ');
 }
@@ -140,7 +140,7 @@ export function summarizeHistory(nodes: readonly unknown[], repo: GitHubRepo, br
         const link = URL.parse(raw.url);
         if (!link || link.username || link.password) throw unavailable(UNREADABLE);
 
-        const { number, title, url, state, base, head, updatedAt } = assemblePullRequest(raw);
+        const { number, title, url, state, base, head, updatedAt, commitCount } = assemblePullRequest(raw);
         return [
             {
                 number,
@@ -150,6 +150,7 @@ export function summarizeHistory(nodes: readonly unknown[], repo: GitHubRepo, br
                 base,
                 head,
                 updatedAt,
+                ...(commitCount !== undefined && { commitCount }),
                 ...(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/i.test(raw.headCommit) && { headCommit: raw.headCommit }),
             },
         ];

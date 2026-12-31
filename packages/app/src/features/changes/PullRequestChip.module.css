@@ -32,6 +32,11 @@
     overflow: hidden;
 }
 
+.number {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
 .source,
 .triagePausedText {
     min-width: 0;

@@ -310,8 +310,10 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                         >
                             <More />
                         </Button>
-                        <Popover placement="bottom end">
+                        <Popover placement="bottom end" width={180}>
                             <Menu
+                                aria-label={`${title} ${m.desktop_color_scheme_more()}`}
+                                size="sm"
                                 onAction={key => {
                                     if (key === 'copy') {
                                         copyWithFeedback(formatThemeString(activeConfig), () =>
@@ -334,28 +336,23 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                                     }
                                 }}
                             >
-                                <MenuItem id="copy" textValue={m.desktop_color_scheme_copy()}>
-                                    <Copy />
-                                    {m.desktop_color_scheme_copy()}
-                                </MenuItem>
-                                <MenuItem id="paste" textValue={m.desktop_color_scheme_paste()}>
-                                    <Paste />
-                                    {m.desktop_color_scheme_paste()}
-                                </MenuItem>
+                                <MenuItem id="copy" text={m.desktop_color_scheme_copy()} icon={<Copy />} />
+                                <MenuItem id="paste" text={m.desktop_color_scheme_paste()} icon={<Paste />} />
+                                {activeCustom && <MenuSeparator />}
+                                {activeCustom && allowCreate && (
+                                    <MenuItem
+                                        id="duplicate"
+                                        text={m.desktop_color_scheme_duplicate()}
+                                        icon={<Plus />}
+                                    />
+                                )}
                                 {activeCustom && (
-                                    <>
-                                        <MenuSeparator />
-                                        {allowCreate && (
-                                            <MenuItem id="duplicate" textValue={m.desktop_color_scheme_duplicate()}>
-                                                <Plus />
-                                                {m.desktop_color_scheme_duplicate()}
-                                            </MenuItem>
-                                        )}
-                                        <MenuItem id="delete" isDanger textValue={m.desktop_color_scheme_delete()}>
-                                            <Trash />
-                                            {m.desktop_color_scheme_delete()}
-                                        </MenuItem>
-                                    </>
+                                    <MenuItem
+                                        id="delete"
+                                        text={m.desktop_color_scheme_delete()}
+                                        icon={<Trash />}
+                                        isDanger
+                                    />
                                 )}
                             </Menu>
                         </Popover>

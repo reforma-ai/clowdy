@@ -2327,6 +2327,7 @@ export class FixtureTransport implements Transport {
                               base,
                               head,
                               updatedAt,
+                              commitCount,
                               archived,
                               movedPast,
                           }: GitPullRequestSummary) => ({
@@ -2337,6 +2338,7 @@ export class FixtureTransport implements Transport {
                               base,
                               head,
                               updatedAt,
+                              ...(commitCount !== undefined && { commitCount }),
                               ...(state === 'merged' && movedPast && { movedPast: true as const }),
                               ...((state === 'merged' || state === 'closed') &&
                                   (this.#archivedPullRequests.get(this.#pullRequestKey(repo, number)) ?? archived) && {

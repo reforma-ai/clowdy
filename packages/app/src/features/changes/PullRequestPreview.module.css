@@ -38,6 +38,11 @@
     min-width: 0;
 }
 
+.number {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
 .summary {
     margin-inline-start: auto;
 }

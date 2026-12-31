@@ -9,9 +9,9 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
-import android.graphics.BitmapFactory;
 import android.os.Build;
 import android.os.Bundle;
+import android.widget.RemoteViews;
 import androidx.core.app.NotificationCompat;
 import androidx.core.app.NotificationManagerCompat;
 import androidx.core.content.ContextCompat;
@@ -69,14 +69,38 @@ public final class StatusNotifications {
         save(context, ledger);
     }
 
-    public static int icon(String kind) {
+    public static String dotTone(String kind) {
+        if (kind == null) return null;
         switch (kind) {
-            case "completion": return R.drawable.ic_status_finished;
-            case "attention": return R.drawable.ic_status_attention;
-            case "failure": return R.drawable.ic_status_failed;
-            case "reply": return R.drawable.ic_status_replied;
+            case "completion":
+            case "reply":
+                return "warning";
+            case "attention":
+                return "accent";
+            case "failure":
+                return "danger";
+            default:
+                return null;
+        }
+    }
+
+    public static int dot(String kind) {
+        String tone = dotTone(kind);
+        if (tone == null) return 0;
+        switch (tone) {
+            case "warning": return R.drawable.ic_status_dot_warning;
+            case "accent": return R.drawable.ic_status_dot_accent;
+            case "danger": return R.drawable.ic_status_dot_danger;
             default: return 0;
         }
+    }
+
+    private static RemoteViews statusView(Context context, int layout, String title, String body, int dot) {
+        RemoteViews views = new RemoteViews(context.getPackageName(), layout);
+        views.setTextViewText(R.id.notification_title, title);
+        views.setTextViewText(R.id.notification_body, body);
+        views.setImageViewResource(R.id.notification_status_dot, dot);
+        return views;
     }
 
     public static synchronized void show(Context context, String title, String body, String kind, String space,
@@ -120,8 +144,8 @@ public final class StatusNotifications {
         }
         // Old computers send no revision. Keep their repeated notifications working without ordering guarantees.
         if (!display) return;
-        int icon = icon(kind);
-        if (icon == 0 || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return;
+        int dot = dot(kind);
+        if (dot == 0 || !NotificationManagerCompat.from(context).areNotificationsEnabled()) return;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
 
@@ -141,13 +165,18 @@ public final class StatusNotifications {
         if (eventId != null && !eventId.isEmpty()) extras.putString("clowdy.eventId", eventId);
         PendingIntent content = PendingIntent.getActivity(context, 0, tap,
             PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+        RemoteViews collapsed = statusView(context, R.layout.notification_status_collapsed, title, body, dot);
+        RemoteViews expanded = statusView(context, R.layout.notification_status_expanded, title, body, dot);
         NotificationCompat.Builder builder = new NotificationCompat.Builder(context,
             sound ? "chat-activity" : "chat-activity-silent")
             .setSmallIcon(R.drawable.ic_stat_clowdy)
-            .setLargeIcon(BitmapFactory.decodeResource(context.getResources(), icon))
             .setContentTitle(title)
             .setContentText(body)
             .setSubText(space == null || space.isEmpty() ? null : space)
+            .setStyle(new NotificationCompat.DecoratedCustomViewStyle())
+            .setCustomContentView(collapsed)
+            .setCustomBigContentView(expanded)
+            .setCustomHeadsUpContentView(collapsed)
             .setContentIntent(content)
             .setAutoCancel(true)
             .setOnlyAlertOnce(silentUpgrade)

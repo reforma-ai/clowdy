@@ -92,6 +92,7 @@
     "desktop_color_picker_saturation": "saturation",
     "desktop_color_picker_brightness": "brightness",
     "desktop_color_picker_hue": "hue",
+    "desktop_color_picker_eyedropper": "Pick color from screen",
     "desktop_diagram_style": "Diagram style",
     "desktop_diagram_style_description": "Choose how Mermaid diagrams look in chat",
     "desktop_diagram_style_classic": "Classic",

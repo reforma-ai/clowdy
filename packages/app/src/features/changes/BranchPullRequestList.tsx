@@ -32,9 +32,11 @@ export function pullRequestRows(
     const rows: PullRequestRow[] = history.map(pr => {
         const matches = current?.number === pr.number && current.url === pr.url;
         const latest = matches && current.updatedAt > pr.updatedAt ? current : pr;
+        const commitCount = latest.commitCount ?? (matches ? current.commitCount : undefined);
 
         return {
             ...latest,
+            ...(commitCount !== undefined && { commitCount }),
             ...(matches && { checks: current.checks }),
             stale: matches && !currentStale ? false : stale,
         };
