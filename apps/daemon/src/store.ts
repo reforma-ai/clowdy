@@ -392,21 +392,41 @@ export class Store {
         const pageSize = Math.max(limit, 1);
 
         while (rows.length < pageSize) {
+            const remaining = pageSize - rows.length;
+            const skipPhase = nextCursor < skipItemsUpTo;
             const batch = (
-                projectId === undefined
-                    ? this.db
-                          .query(
-                              "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? AND NOT (type = 'stream.item' AND cursor <= ?) ORDER BY cursor LIMIT ?"
-                          )
-                          .all(nextCursor, skipItemsUpTo, pageSize)
-                    : this.db
-                          .query(
-                              "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? AND project_id = ? AND NOT (type = 'stream.item' AND cursor <= ?) ORDER BY cursor LIMIT ?"
-                          )
-                          .all(nextCursor, projectId, skipItemsUpTo, pageSize)
+                skipPhase
+                    ? projectId === undefined
+                        ? this.db
+                              .query(
+                                  "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?"
+                              )
+                              .all(nextCursor, skipItemsUpTo, remaining)
+                        : this.db
+                              .query(
+                                  "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE project_id = ? AND cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?"
+                              )
+                              .all(projectId, nextCursor, skipItemsUpTo, remaining)
+                    : projectId === undefined
+                      ? this.db
+                            .query(
+                                'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? ORDER BY cursor LIMIT ?'
+                            )
+                            .all(nextCursor, remaining)
+                      : this.db
+                            .query(
+                                'SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE project_id = ? AND cursor > ? ORDER BY cursor LIMIT ?'
+                            )
+                            .all(projectId, nextCursor, remaining)
             ) as RawEventRow[];
 
-            if (batch.length === 0) break;
+            if (batch.length === 0) {
+                if (skipPhase) {
+                    nextCursor = Math.max(nextCursor, skipItemsUpTo);
+                    continue;
+                }
+                break;
+            }
 
             for (const row of batch) {
                 nextCursor = row.cursor;
@@ -422,7 +442,13 @@ export class Store {
                 if (rows.length >= pageSize) break;
             }
 
-            if (batch.length < pageSize) break;
+            if (batch.length < remaining) {
+                if (skipPhase) {
+                    nextCursor = Math.max(nextCursor, skipItemsUpTo);
+                    continue;
+                }
+                break;
+            }
         }
 
         // Nothing is left before `skipItemsUpTo` when the log ended: a tail of skipped items must not hold the cursor back.
@@ -438,6 +464,24 @@ export class Store {
                 "SELECT COUNT(*) AS found FROM (SELECT 1 FROM events WHERE cursor > ? AND type = 'stream.item' LIMIT ?)"
             )
             .get(cursor, count + 1) as { found: number };
+        return found > count;
+    }
+
+    /** Whether more than `count` non-`stream.item` events follow `cursor`. */
+    hasMoreNonItemEventsAfter(cursor: number, count: number, projectId?: string): boolean {
+        const { found } = (
+            projectId === undefined
+                ? this.db
+                      .query(
+                          "SELECT COUNT(*) AS found FROM (SELECT 1 FROM events WHERE cursor > ? AND type <> 'stream.item' LIMIT ?)"
+                      )
+                      .get(cursor, count + 1)
+                : this.db
+                      .query(
+                          "SELECT COUNT(*) AS found FROM (SELECT 1 FROM events WHERE project_id = ? AND cursor > ? AND type <> 'stream.item' LIMIT ?)"
+                      )
+                      .get(projectId, cursor, count + 1)
+        ) as { found: number };
         return found > count;
     }
 

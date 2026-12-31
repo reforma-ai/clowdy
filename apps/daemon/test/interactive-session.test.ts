@@ -6,6 +6,7 @@ import {
     admitInteractive,
     daemonInteractiveHost,
     describeInteractiveRoute,
+    MAX_REPLAYED_EVENTS,
     storeFeed,
 } from '../src/http/interactive-socket';
 import { cleanTempDirs, startHarness, waitFor } from './helpers';
@@ -852,17 +853,22 @@ describe('subscriptions', () => {
                 client.session.open();
                 client.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 's', cursor, skipItems }));
                 await settle();
-                const [ready, subscribed, ...events] = client.frames;
-                return { ready, subscribed, types: events.map(frame => frame.event.data.type), client };
+                const [ready, subscribed, ...rest] = client.frames;
+                const events = rest.filter(frame => frame.type === 'event');
+                const caughtUp = rest.find(frame => frame.type === 'caught-up');
+                return { ready, subscribed, caughtUp, types: events.map(frame => frame.event.data.type), client };
             };
 
             const long = h.store.headCursor();
             items(101);
             h.ok('chat.rename', { chatId: chat.id, title: 'Renamed' });
             items(1);
+            const headBeforeLive = h.store.headCursor();
             const skipped = await follow(long, true);
             expect(skipped.ready.canSkipItems).toBe(true);
             expect(skipped.subscribed.itemsSkipped).toBe(true);
+            expect(skipped.subscribed.head).toBe(headBeforeLive);
+            expect(skipped.caughtUp).toEqual({ v: 1, type: 'caught-up', id: 's', cursor: headBeforeLive });
             expect(skipped.types).toEqual(['chat.upserted']);
             // What is said from now on arrives.
             items(1);
@@ -879,6 +885,160 @@ describe('subscriptions', () => {
             expect(replayed.subscribed.itemsSkipped).toBeUndefined();
             expect(replayed.types).toHaveLength(100);
             for (const { client } of [skipped, all, replayed]) client.session.closedBySocket();
+        } finally {
+            await h.stop();
+        }
+    });
+
+    test('answers with resync (behind) when more than MAX_REPLAYED_EVENTS non-message events were missed', async () => {
+        const h = await startHarness();
+        try {
+            const project = h.openRepo();
+            const { chat } = h.ok('chat.create', { projectId: project.id });
+            const emitNonItems = (count: number) =>
+                h.store.tx(() => {
+                    for (let i = 0; i < count; i++) {
+                        h.store.emit(project.id, { type: 'chat.upserted', chat: { ...chat, title: `T${i}` } });
+                    }
+                });
+
+            const start = h.store.headCursor();
+            emitNonItems(MAX_REPLAYED_EVENTS);
+            const atLimit = harness({ feed: storeFeed(h.store) });
+            atLimit.session.message(
+                JSON.stringify({ v: 1, type: 'subscribe', id: 'ok', cursor: start, skipItems: true })
+            );
+            await settle();
+            expect(atLimit.frames[0]).toMatchObject({ type: 'subscribed', id: 'ok', cursor: start });
+            expect(atLimit.frames.filter(frame => frame.type === 'event')).toHaveLength(MAX_REPLAYED_EVENTS);
+            expect(atLimit.frames.at(-1)).toEqual({
+                v: 1,
+                type: 'caught-up',
+                id: 'ok',
+                cursor: h.store.headCursor(),
+            });
+            atLimit.session.closedBySocket();
+
+            emitNonItems(1);
+            const head = h.store.headCursor();
+            for (const skipItems of [true, undefined] as const) {
+                const overLimit = harness({ feed: storeFeed(h.store) });
+                overLimit.session.message(
+                    JSON.stringify({ v: 1, type: 'subscribe', id: 's', cursor: start, skipItems })
+                );
+                expect(overLimit.frames).toEqual([
+                    { v: 1, type: 'resync', id: 's', details: { reason: 'behind', cursor: start, head } },
+                ]);
+                overLimit.session.closedBySocket();
+            }
+        } finally {
+            await h.stop();
+        }
+    });
+
+    test('emits caught-up even when every missed event was skipped by skipItems', async () => {
+        const h = await startHarness();
+        try {
+            const project = h.openRepo();
+            const { chat } = h.ok('chat.create', { projectId: project.id });
+            const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Hello' });
+            await waitFor(() => h.run(runId).status !== 'running' && h.run(runId).status !== 'queued', 'the run');
+            const before = h.store.headCursor();
+            h.store.tx(() => {
+                for (let i = 0; i < 105; i++) {
+                    const body = { kind: 'assistant' as const, text: 'Text', done: true };
+                    const item = { id: crypto.randomUUID(), runId, seq: 2000 + i, at: 1, body };
+                    h.store.emit(project.id, { type: 'stream.item', item });
+                }
+            });
+            const head = h.store.headCursor();
+            const client = harness({ feed: storeFeed(h.store) });
+            client.session.message(
+                JSON.stringify({ v: 1, type: 'subscribe', id: 's', cursor: before, skipItems: true })
+            );
+            await settle();
+            expect(client.frames).toEqual([
+                { v: 1, type: 'subscribed', id: 's', cursor: before, head, itemsSkipped: true },
+                { v: 1, type: 'caught-up', id: 's', cursor: head },
+            ]);
+            client.session.closedBySocket();
+        } finally {
+            await h.stop();
+        }
+    });
+
+    test('uses partial non-item indexes for replay-cap and skipItems queries over a message-heavy log', async () => {
+        const h = await startHarness();
+        try {
+            const project = h.openRepo();
+            const { chat } = h.ok('chat.create', { projectId: project.id });
+            const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Hello' });
+            await waitFor(() => h.run(runId).status !== 'running' && h.run(runId).status !== 'queued', 'the run');
+            const before = h.store.headCursor();
+            h.store.tx(() => {
+                for (let i = 0; i < 300; i++) {
+                    const body = { kind: 'assistant' as const, text: 'Text', done: true };
+                    const item = { id: crypto.randomUUID(), runId, seq: 3000 + i, at: 1, body };
+                    h.store.emit(project.id, { type: 'stream.item', item });
+                }
+                h.store.emit(project.id, { type: 'chat.upserted', chat: { ...chat, title: 'Middle' } });
+                for (let i = 0; i < 300; i++) {
+                    const body = { kind: 'assistant' as const, text: 'Text', done: true };
+                    const item = { id: crypto.randomUUID(), runId, seq: 4000 + i, at: 1, body };
+                    h.store.emit(project.id, { type: 'stream.item', item });
+                }
+            });
+            const skipUpTo = h.store.headCursor();
+            h.store.tx(() => {
+                const body = { kind: 'assistant' as const, text: 'Live', done: true };
+                const item = { id: crypto.randomUUID(), runId, seq: 5000, at: 1, body };
+                h.store.emit(project.id, { type: 'stream.item', item });
+            });
+            const liveHead = h.store.headCursor();
+
+            const plan = (sql: string, ...params: (string | number)[]) =>
+                (h.store.db.query(`EXPLAIN QUERY PLAN ${sql}`).all(...params) as Array<{ detail: string }>)
+                    .map(row => row.detail)
+                    .join(' | ');
+
+            expect(
+                plan(
+                    "SELECT COUNT(*) AS found FROM (SELECT 1 FROM events WHERE cursor > ? AND type <> 'stream.item' LIMIT ?)",
+                    before,
+                    MAX_REPLAYED_EVENTS + 1
+                )
+            ).toContain('events_non_item');
+            expect(
+                plan(
+                    "SELECT COUNT(*) AS found FROM (SELECT 1 FROM events WHERE project_id = ? AND cursor > ? AND type <> 'stream.item' LIMIT ?)",
+                    project.id,
+                    before,
+                    MAX_REPLAYED_EVENTS + 1
+                )
+            ).toContain('events_project_non_item');
+            expect(
+                plan(
+                    "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?",
+                    before,
+                    skipUpTo,
+                    200
+                )
+            ).toContain('events_non_item');
+            expect(
+                plan(
+                    "SELECT cursor, at, project_id, data, owner_scoped, owner_backend_id, owner_user_id FROM events WHERE project_id = ? AND cursor > ? AND cursor <= ? AND type <> 'stream.item' ORDER BY cursor LIMIT ?",
+                    project.id,
+                    before,
+                    skipUpTo,
+                    200
+                )
+            ).toContain('events_project_non_item');
+
+            expect(h.store.hasMoreNonItemEventsAfter(before, MAX_REPLAYED_EVENTS)).toBe(false);
+            expect(h.store.hasMoreNonItemEventsAfter(before, MAX_REPLAYED_EVENTS, project.id)).toBe(false);
+            const batch = h.store.eventBatchAfter(before, project.id, 200, undefined, skipUpTo);
+            expect(batch.rows.map(row => JSON.parse(row.data).type)).toEqual(['chat.upserted', 'stream.item']);
+            expect(batch.nextCursor).toBe(liveHead);
         } finally {
             await h.stop();
         }
@@ -911,7 +1071,7 @@ describe('subscriptions', () => {
         h.session.closedBySocket();
     });
 
-    test('follows the feed from the cursor in order, then live events', async () => {
+    test('follows the feed from the cursor in order, signals caught-up, then delivers live events', async () => {
         const source = arrayFeed();
         source.add(1);
         source.add(2);
@@ -921,10 +1081,27 @@ describe('subscriptions', () => {
         source.add(3);
         await settle();
         expect(h.frames).toEqual([
-            { v: 1, type: 'subscribed', id: 's', cursor: 1 },
+            { v: 1, type: 'subscribed', id: 's', cursor: 1, head: 2 },
             { v: 1, type: 'event', id: 's', event: { cursor: 2 } },
+            { v: 1, type: 'caught-up', id: 's', cursor: 2 },
             { v: 1, type: 'event', id: 's', event: { cursor: 3 } },
         ]);
+        h.session.closedBySocket();
+    });
+
+    test('does not emit caught-up when subscribing already at head or live-only', async () => {
+        const source = arrayFeed();
+        source.add(1);
+        source.add(2);
+        const h = harness({ feed: source.feed });
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 'at-head', cursor: 2 }));
+        h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 'live' }));
+        await settle();
+        expect(h.frames).toEqual([
+            { v: 1, type: 'subscribed', id: 'at-head', cursor: 2, head: 2 },
+            { v: 1, type: 'subscribed', id: 'live', cursor: 2, head: 2 },
+        ]);
+        h.session.closedBySocket();
     });
 
     test('a cursor ahead of the feed is a resync, never a subscription', () => {
@@ -948,7 +1125,7 @@ describe('subscriptions', () => {
         h.session.drain();
         await settle();
         expect(h.frames).toEqual([
-            { v: 1, type: 'subscribed', id: 's', cursor: 0 },
+            { v: 1, type: 'subscribed', id: 's', cursor: 0, head: 1 },
             { v: 1, type: 'resync', id: 's', details: { reason: 'pruned', cursor: 0, head: 3, oldest: 3 } },
         ]);
     });
@@ -966,10 +1143,20 @@ describe('subscriptions', () => {
         h.session.message(JSON.stringify({ v: 1, type: 'subscribe', id: 's', cursor: 0 }));
         await settle();
         expect(h.frames.filter(frame => frame.type === 'event').map(frame => frame.event.cursor)).toEqual([1]);
+        expect(h.frames.some(frame => frame.type === 'caught-up')).toBe(false);
         h.setBuffered(0);
         h.session.drain();
         await settle();
         expect(h.frames.filter(frame => frame.type === 'event').map(frame => frame.event.cursor)).toEqual([1, 2]);
+        expect(h.frames.some(frame => frame.type === 'caught-up')).toBe(false);
+        h.setBuffered(0);
+        h.session.drain();
+        await settle();
+        expect(h.frames.filter(frame => frame.type === 'event').map(frame => frame.event.cursor)).toEqual([1, 2, 3]);
+        expect(h.frames.filter(frame => frame.type === 'caught-up')).toEqual([
+            { v: 1, type: 'caught-up', id: 's', cursor: 3 },
+        ]);
+        h.session.closedBySocket();
     });
 
     test('unsubscribing stops the events and frees the id', async () => {

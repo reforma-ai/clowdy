@@ -693,7 +693,53 @@ describe('InteractiveSocket after a long gap', () => {
         const { id, skipItems } = at(0).sent[0]!;
         expect(skipItems).toBe(canSkipItems);
         at(0).reply({ type: 'subscribed', id, cursor: 7, itemsSkipped: canSkipItems });
-        expect(statuses).toEqual([['connected', canSkipItems]]);
+        expect(statuses).toEqual([['connected', canSkipItems, { catchingUp: false, legacy: true }]]);
+    });
+
+    it('signals catchingUp when head is ahead of cursor, then caughtUp and advances cursor past skipped events', async () => {
+        const statuses: unknown[] = [];
+        const events: number[] = [];
+        const { socket, at } = session({ lanes: ['background'], name: 'bg' });
+        socket.subscribe(
+            7,
+            event => events.push(event.cursor),
+            (...status) => statuses.push(status)
+        );
+        at(0).ready();
+        const { id } = at(0).sent[0]!;
+        at(0).reply({ type: 'subscribed', id, cursor: 7, head: 15, itemsSkipped: true });
+        at(0).reply({
+            type: 'event',
+            id,
+            event: { cursor: 10, at: 1, projectId: 'p', data: { type: 'agents.changed' } },
+        });
+        at(0).reply({ type: 'caught-up', id, cursor: 15 });
+        expect(events).toEqual([10]);
+        expect(statuses).toEqual([
+            ['connected', true, { head: 15, catchingUp: true }],
+            ['connected', undefined, { head: 15, catchingUp: false, caughtUp: true }],
+        ]);
+
+        // Reconnect resumes from 15 (the caught-up cursor), not 10.
+        at(0).drop(1006);
+        await vi.advanceTimersByTimeAsync(SOCKET_RECONNECT_MIN_MS);
+        at(1).ready();
+        expect(at(1).sent[0]).toMatchObject({ type: 'subscribe', cursor: 15 });
+    });
+
+    it('signals catchingUp false when subscribed head matches cursor and forwards behind resync', () => {
+        const statuses: unknown[] = [];
+        const { socket, at } = session({ lanes: ['background'], name: 'bg' });
+        socket.subscribe(
+            7,
+            () => undefined,
+            (...status) => statuses.push(status)
+        );
+        at(0).ready();
+        const { id } = at(0).sent[0]!;
+        at(0).reply({ type: 'subscribed', id, cursor: 7, head: 7 });
+        at(0).reply({ type: 'resync', id, details: { reason: 'behind', cursor: 7, head: 500 } });
+        expect(statuses).toEqual([['connected', undefined, { head: 7, catchingUp: false }], ['resync']]);
     });
 });
 
