@@ -1,3 +1,5 @@
+@reference '@clowdy/styles/rulesets';
+
 .root {
     min-width: 0;
 }
@@ -19,4 +21,28 @@
 .root .command {
     width: auto;
     flex: 0 1 auto;
+}
+
+.chevron {
+    flex-shrink: 0;
+    color: currentcolor;
+}
+
+.content {
+    padding-top: var(--spacing-md);
+}
+
+.pre {
+    @ruleset typography-text-code-sm;
+
+    max-height: var(--spacing-256);
+    margin: 0;
+    padding: var(--spacing-md) var(--spacing-lg);
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--code-background, var(--color-secondary-muted-light));
+    overflow: auto;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    user-select: text;
 }

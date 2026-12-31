@@ -49,6 +49,15 @@ export interface SettingsSearchEntry {
 }
 
 const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
+    {
+        id: 'developer-tools.catalog',
+        pageId: 'developer-tools',
+        targetId: 'developer-tools.catalog',
+        label: m.desktop_tools_title,
+        description: m.desktop_tools_description,
+        keywords:
+            'node npm npx bun pnpm python uv ripgrep rg jq java go rust cargo rustup docker git gh glab install ignore version developer tools',
+    },
     // Appearance
     {
         id: 'appearance.language',

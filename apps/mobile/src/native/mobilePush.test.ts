@@ -30,11 +30,13 @@ function harness(
         connections?: BackendConnection[];
         locale?: string;
         respond?: (req: BackendRequest) => Promise<BackendResponse> | BackendResponse;
+        syncNeeded?: boolean;
     } = {}
 ) {
     let permission: MobileNotificationPermission = options.permission ?? 'granted';
     let connections: BackendConnection[] = options.connections ?? [connection({ id: 'cloud' })];
     const locale = observable.box(options.locale ?? 'en');
+    let syncNeeded = options.syncNeeded ?? false;
     const preferences = new NotificationPreferences();
     const listeners = new Map<string, (event: any) => void>();
     const changeListeners = new Set<(next: BackendConnection[]) => void>();
@@ -89,6 +91,11 @@ function harness(
         getLocale: () => locale.get(),
         preferences,
         onTap,
+        takeSyncNeeded: async () => {
+            const needed = syncNeeded;
+            syncNeeded = false;
+            return needed;
+        },
     };
     const controller = new MobilePushController(controllerOptions);
     return {
@@ -99,6 +106,9 @@ function harness(
         requests,
         listeners,
         onTap,
+        setSyncNeeded: () => {
+            syncNeeded = true;
+        },
         setPermission: (next: MobileNotificationPermission) => {
             permission = next;
         },
@@ -119,6 +129,21 @@ function harness(
 }
 
 describe('mobile push registration and lifecycle', () => {
+    it('forces one unchanged Android registration after a native delivery gap', async () => {
+        const env = harness();
+        const stop = env.controller.start();
+        await vi.waitFor(() => expect(env.push.register).toHaveBeenCalledTimes(1));
+        env.listeners.get('registration')!({ value: 'token-1' });
+        await vi.waitFor(() => expect(env.requests).toHaveLength(1));
+        env.setSyncNeeded();
+        await env.controller.onResume();
+        expect(env.requests).toHaveLength(2);
+        expect(env.requests[1]).toEqual(env.requests[0]);
+        await env.controller.onResume();
+        expect(env.requests).toHaveLength(2);
+        stop();
+    });
+
     it('keeps push active on an older server and upgrades the registration after resume', async () => {
         let upgraded = false;
         const env = harness({
@@ -456,6 +481,7 @@ describe('mobile push registration and lifecycle', () => {
 
     it('opens the tapped chat immediately without backend lookups, clears delivered notifications and tolerates plugin rejection', async () => {
         const env = harness({
+            platform: 'ios',
             connections: [connection({ id: 'cloud' }), connection({ id: 'work' })],
         });
         env.push.getDeliveredNotifications.mockResolvedValueOnce({

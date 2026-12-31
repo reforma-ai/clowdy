@@ -20,3 +20,21 @@ export const PUSH_SCHEMA = `
 export const PUSH_STATUS_SCHEMA = `
     ALTER TABLE push_registrations ADD COLUMN drawsStatus INTEGER NOT NULL DEFAULT 0 CHECK(drawsStatus IN (0,1));
 `;
+
+/** Routing and ordering only, never notification text. Prepared before sending so late provider responses cannot overwrite a removal. */
+export const PUSH_DELIVERIES_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS push_deliveries (
+        credentialId TEXT NOT NULL REFERENCES push_registrations(credentialId) ON DELETE CASCADE,
+        machineId TEXT NOT NULL REFERENCES machines(id) ON DELETE CASCADE,
+        chatId TEXT NOT NULL,
+        revision INTEGER NOT NULL,
+        active INTEGER NOT NULL CHECK(active IN (0,1)),
+        updatedAt INTEGER NOT NULL,
+        PRIMARY KEY(credentialId,machineId,chatId)
+    );
+    CREATE INDEX IF NOT EXISTS push_deliveries_machine ON push_deliveries(machineId);
+    CREATE TABLE IF NOT EXISTS push_sync_state (
+        machineId TEXT PRIMARY KEY REFERENCES machines(id) ON DELETE CASCADE,
+        revision INTEGER NOT NULL
+    );
+`;

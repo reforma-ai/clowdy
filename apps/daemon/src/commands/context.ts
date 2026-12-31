@@ -51,6 +51,7 @@ import type { ServerService } from '../servers/service';
 import type { SkillsService } from '../skills/service';
 import type { Store } from '../store';
 import type { TerminalService } from '../terminals/service';
+import type { ToolsService } from '../tools/service';
 import type { WorkflowService } from '../workflows/service';
 
 /** What a command handler may use. */
@@ -140,6 +141,8 @@ export interface Services {
     github: GitHubSetupService;
     /** The install of `glab`, the GitLab hosts and the sign-ins to them, for Settings > Source control. */
     gitlab: GitLabSetupService;
+    /** Developer tools discovery and installation for the user's account (`GET /v1/tools`). */
+    tools: ToolsService;
     commitIdentity: CommitIdentity;
     sshKey: SshKeyService;
     /** The user's own `glab`, the one door to GitLab. */

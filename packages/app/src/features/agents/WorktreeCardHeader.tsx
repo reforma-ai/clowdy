@@ -14,6 +14,7 @@ import { ProjectProvider, ProjectUiProvider, useProjectState, useProjectUi, useR
 import { gitFactsOf, gitStatusComparison } from '../changes/gitFacts';
 import { openInFiles } from '../files/openInFiles';
 import { OpenWithMenu, useFolderGit, useFolderRepair } from '../openWith';
+import { currentPlace, isSamePlace } from '../sidePanel/currentPlace';
 import { spaceClones } from '../spaceFolders/spaceClones';
 import { useFolderSetupState, useIsFolderGone } from '../spaceFolders/useFolderSetupState';
 import { openInTerminal } from '../terminal/openInTerminal';
@@ -31,7 +32,7 @@ import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { openRenameWorktree } from './RenameWorktreeDialog';
 import { samePath, worktreeLabel } from './workspaceChoice';
 
-import type { Chat, ChatWorkspace } from '@clowdy/protocol';
+import type { Chat, ChatId, ChatWorkspace } from '@clowdy/protocol';
 import type { DragEvent, MouseEvent } from 'react';
 import type { Transport } from '../../daemon/transport';
 import type { ProjectState, ProjectUi, RootStore } from '../../stores';
@@ -62,7 +63,7 @@ async function resolveCardPlace(
         }
         if (!isCurrent()) return undefined;
         if (selected?.id) {
-            root.rememberWorkspaceDaemon(selected.id, root.resolveDaemonId({ projectId: project.id }));
+            root.rememberWorkspaceDaemon(selected.id, card.daemonId ?? root.resolveDaemonId({ projectId: project.id }));
         }
     }
     if (
@@ -83,6 +84,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     onToggle,
     onDragStart,
     id,
+    visibleChatId,
     onNewChat,
     archivedChats,
     folderBoundary,
@@ -95,6 +97,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
     onToggle: () => void;
     onDragStart?: (event: DragEvent<HTMLElement>) => void;
     id?: string;
+    visibleChatId?: ChatId;
     onNewChat?: () => void;
     archivedChats: (Chat & { archivedAt: number })[];
     folderBoundary?: boolean;
@@ -167,6 +170,7 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         card.daemonStatus !== 'offline' &&
         card.daemonStatus !== 'revoked';
     const daemonConnected = card.daemonStatus === undefined || card.daemonStatus === 'connected';
+    const daemonId = card.daemonId ?? root.resolveDaemonId({ projectId: project.id });
     const busyTerminalCount = useBusyTerminalCount(
         cardTransport,
         project.id,
@@ -178,13 +182,22 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         if (!cardAvailable || !daemonConnected) return;
         const isCurrent = beginCheckoutPanelNavigation(root, ui, project.id);
         const place = await resolveCardPlace(root, ui, project, card, cardTransport, isCurrent);
-        if (!place) return;
+        if (!place || !isCurrent()) return;
         const terminals = terminalsStoreOf(cardTransport);
         const busy = terminals
             .sessionsOf(project.id, card.folder.id, place.workspace?.id)
             .find(session => session.isBusy);
         if (busy) terminals.select(busy);
-        ui.setSidePanelPlace(place);
+        // A sub-agent or a fallback chat may be visible while the panel still follows the remembered chat.
+        if (
+            root.activePlaceBinding(ui.projectId)?.daemonId !== daemonId ||
+            (visibleChatId !== undefined && visibleChatId !== ui.chatId) ||
+            !isSamePlace(currentPlace(project, ui), place)
+        ) {
+            ui.openCheckout({ ...place, daemonId, title: card.main ? card.folderName : worktreeLabel(card) });
+        } else {
+            ui.setSidePanelPlace(null);
+        }
         ui.openSidePanelTab('terminal');
     };
     const openArchive = () => {
@@ -206,7 +219,6 @@ export const WorktreeCardHeader = observer(function WorktreeCardHeader({
         : (card.pending || card.missing) && !liveCardBranch && !liveCardHead
           ? m.desktop_conversation_worktree()
           : worktreeLabel({ branch: liveCardBranch, head: liveCardHead });
-    const daemonId = card.daemonId ?? root.resolveDaemonId({ projectId: project.id });
     const nameScope = root.worktreeNamesScope(project.id, daemonId);
     const nameKeys = [card.key, ...(card.orderAliases ?? [])];
     const names = root.ui.worktreeNames;

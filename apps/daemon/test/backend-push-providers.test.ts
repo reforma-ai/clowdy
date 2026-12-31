@@ -81,7 +81,10 @@ describe('FCM', () => {
         async sound => {
             const { provider, sent } = fcm([]);
             expect(
-                await provider.send({ ...android, drawsStatus: true }, message({ sound, spaceName: 'Clowdy' }))
+                await provider.send(
+                    { ...android, drawsStatus: true },
+                    message({ sound, spaceName: 'Clowdy', revision: 12 })
+                )
             ).toBe('sent');
             expect(sent[0]!.body).toEqual({
                 message: {
@@ -95,10 +98,79 @@ describe('FCM', () => {
                         kind: 'completion',
                         space: 'Clowdy',
                         sound: String(sound),
+                        operation: 'show',
+                        revision: '12',
                     },
                     android: { priority: 'HIGH', ttl: '3600s' },
                 },
             });
+        }
+    );
+
+    test('keeps repeated old-worker shows unversioned and sends no removals to an old app', async () => {
+        const { provider, sent } = fcm([]);
+        await provider.send({ ...android, drawsStatus: true }, message());
+        await provider.send({ ...android, drawsStatus: true }, message());
+        await provider.remove(android, { chatIds: ['cht_1'], revision: 12, machineId: 'machine_1' });
+        expect(sent).toHaveLength(2);
+        expect(sent.map(({ body }) => body.message.data)).toEqual([
+            {
+                projectId: 'prj_1',
+                chatId: 'cht_1',
+                machineId: 'machine_1',
+                title: TITLE,
+                body: 'Finished',
+                kind: 'completion',
+                space: '',
+                sound: 'true',
+            },
+            {
+                projectId: 'prj_1',
+                chatId: 'cht_1',
+                machineId: 'machine_1',
+                title: TITLE,
+                body: 'Finished',
+                kind: 'completion',
+                space: '',
+                sound: 'true',
+            },
+        ]);
+    });
+
+    test.each([28, 200])(
+        'batches normal-priority removals by their UTF-8 payload size (ID length %s)',
+        async length => {
+            const { provider, sent } = fcm([]);
+            const chatIds = Array.from(
+                { length: 1000 },
+                (_, i) => `cht_${String(i).padStart(4, '0')}${'a'.repeat(length - 8)}`
+            );
+            expect(
+                await provider.remove(
+                    { ...android, drawsStatus: true },
+                    { chatIds, revision: 42, machineId: 'machine_1' }
+                )
+            ).toBe('sent');
+            expect(sent.flatMap(({ body }) => JSON.parse(body.message.data.chatIds))).toEqual(chatIds);
+            expect(
+                sent.every(
+                    ({ body }) =>
+                        Buffer.byteLength(JSON.stringify(body.message.data)) <= 3500 &&
+                        JSON.parse(body.message.data.chatIds).length <= 100 &&
+                        Object.values(body.message.data).every(value => typeof value === 'string')
+                )
+            ).toBe(true);
+            expect(
+                sent.every(
+                    ({ body }) =>
+                        body.message.data.operation === 'remove' &&
+                        body.message.data.revision === '42' &&
+                        body.message.android.priority === 'NORMAL' &&
+                        body.message.android.ttl === '2419200s' &&
+                        body.message.notification === undefined
+                )
+            ).toBe(true);
+            if (length === 28) expect(sent).toHaveLength(10);
         }
     );
 

@@ -12,7 +12,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { createUnavailableTransport } from '../../daemon/config';
-import { createFixtureData, FIXTURE_PROJECT_ID } from '../../daemon/fixtureData';
+import {
+    createFixtureData,
+    FIXTURE_PROJECT_ID,
+    FIXTURE_WORKSPACE_CHAT_ID,
+    withFixtureWorkspace,
+} from '../../daemon/fixtureData';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { TransportError } from '../../daemon/transport';
@@ -33,6 +38,7 @@ import { named } from '../settings/accessibleName';
 import { addFolders } from '../settings/projects/projectActions';
 import { useProjectsInfo } from '../settings/projects/useProjectsInfo';
 import { SettingsWindow } from '../settings/SettingsWindow';
+import { terminalsStoreOf } from '../terminal/useTerminalsStore';
 import { AgentList } from './AgentList';
 import { DraftChat } from './DraftChat';
 import { DraftFolderSelect } from './DraftFolderSelect';
@@ -44,6 +50,7 @@ import { worktreeKey } from './worktreeCards';
 
 import type { BackendMachineView, Project, RootSnapshot, WorkerSpaceFolderAttachRequest } from '@clowdy/protocol';
 import type { BackendConnection, BackendsBridge, BackendWorkspaceBinding } from '../../bridge/backends';
+import type { FixtureData } from '../../daemon/fixtureData';
 import type { KeyValueStorage } from '../../stores/storage';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -62,6 +69,7 @@ describe('Enrolled machines in one Space', () => {
     let reactRoot: Root;
     let localTransport: FixtureTransport;
     let remoteTransport: FixtureTransport;
+    let remoteData: FixtureData;
     let ensureCalls: string[];
 
     beforeEach(() => {
@@ -71,7 +79,7 @@ describe('Enrolled machines in one Space', () => {
         reactRoot = createRoot(container);
         ensureCalls = [];
         localTransport = new FixtureTransport({ data: createFixtureData() });
-        const remoteData = createFixtureData();
+        remoteData = createFixtureData();
         remoteData.projects = [
             {
                 id: 'prj_remote',
@@ -732,6 +740,88 @@ describe('Enrolled machines in one Space', () => {
             root.dispose();
         }
     );
+
+    it('opens the other device’s worktree overview with its running terminal', async () => {
+        localTransport = new FixtureTransport({ data: withFixtureWorkspace(createFixtureData()) });
+        const remoteChat = remoteData.chats[0]!;
+        const workspace = {
+            id: 'ws_remote',
+            folderId: 'fld_remote',
+            path: '/home/build/site-preview',
+            branch: 'preview',
+            managed: true,
+            ready: true,
+        };
+        remoteChat.workspace = workspace;
+        remoteData.git['/home/build/site'] = { branch: 'main' };
+        remoteData.worktrees = {
+            '/home/build/site': [{ path: workspace.path, branch: 'preview', head: 'abcdef1' }],
+        };
+        remoteTransport = new FixtureTransport({ data: remoteData });
+        const { root, backends, bridge, remoteWrapped } = createMultiMachineSetup();
+        const daemonId = 'enrolled:team:machine_build';
+        const started = backends.start(bridge);
+        const ObservedScreen = observer(Screen);
+        try {
+            await started.loaded;
+            await backends.refreshDirectory(backends.connectionOf('team')!);
+            runInAction(() => {
+                backends.worker = {
+                    memberships: [],
+                    links: [{ projectId: FIXTURE_PROJECT_ID, backendId: 'backend_team', spaceId: 'space_site' }],
+                };
+            });
+            await root.load();
+            root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+            await vi.waitFor(() => expect(root.projectState(remoteChat.projectId)?.status).toBe('ready'));
+            const ui = root.projectUi(FIXTURE_PROJECT_ID);
+            await act(async () => {
+                ui.setGroupByWorktree(true);
+                ui.openChat(FIXTURE_WORKSPACE_CHAT_ID);
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ObservedScreen />
+                    </RootStoreProvider>
+                );
+            });
+            expect(root.activePlaceBinding()?.transport).toBe(localTransport);
+
+            const terminals = terminalsStoreOf(remoteWrapped);
+            const startTerminal = () =>
+                terminals.start(remoteChat.projectId, workspace.folderId, undefined, workspace.id);
+            let busyTerminalId: string | undefined;
+            await act(async () => {
+                const session = (await startTerminal())!;
+                session.update({ busy: true });
+                busyTerminalId = session.info.id;
+                await startTerminal();
+            });
+            const button = await vi.waitFor(() => {
+                const target = container.querySelector<HTMLButtonElement>(
+                    `[data-device-section="${daemonId}"] button[aria-label^="${m.desktop_terminal_running_commands({ count: 1 })}"]`
+                );
+                expect(target).not.toBeNull();
+                return target!;
+            });
+            await press(button);
+
+            expect(ui.chatId).toBeNull();
+            expect(ui.checkout).toMatchObject({ daemonId, workspace });
+            expect(ui.sidePanelPlace).toBeNull();
+            expect(ui.sidePanelOpen).toBe(true);
+            expect(ui.sidePanelTab).toBe('terminal');
+            expect(root.panelPlaceBinding()?.transport).toBe(remoteWrapped);
+            expect(terminals.activeOf(remoteChat.projectId, workspace.folderId, workspace.id)?.info.id).toBe(
+                busyTerminalId
+            );
+            expect(
+                container.querySelector(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)?.textContent
+            ).toContain('preview');
+        } finally {
+            root.dispose();
+            started.stop();
+        }
+    });
 
     it('opens folder placement when this computer has no copy of the Space', async () => {
         const { root, backends, bridge } = createMultiMachineSetup();

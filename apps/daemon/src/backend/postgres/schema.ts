@@ -211,6 +211,20 @@ CREATE TABLE IF NOT EXISTS "push_registrations" (
 
 const POSTGRES_PUSH_STATUS_SCHEMA = `
 ALTER TABLE "push_registrations" ADD COLUMN IF NOT EXISTS "drawsStatus" BIGINT NOT NULL DEFAULT 0 CHECK("drawsStatus" IN (0,1));
+CREATE TABLE IF NOT EXISTS "push_deliveries" (
+    "credentialId" TEXT COLLATE "C" NOT NULL REFERENCES "push_registrations"("credentialId") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,
+    "machineId" TEXT COLLATE "C" NOT NULL REFERENCES "machines"("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,
+    "chatId" TEXT COLLATE "C" NOT NULL,
+    "revision" BIGINT NOT NULL,
+    "active" BIGINT NOT NULL CHECK("active" IN (0,1)),
+    "updatedAt" BIGINT NOT NULL,
+    PRIMARY KEY("credentialId","machineId","chatId")
+);
+CREATE INDEX IF NOT EXISTS "push_deliveries_machine" ON "push_deliveries"("machineId");
+CREATE TABLE IF NOT EXISTS "push_sync_state" (
+    "machineId" TEXT COLLATE "C" PRIMARY KEY REFERENCES "machines"("id") ON DELETE CASCADE DEFERRABLE INITIALLY IMMEDIATE,
+    "revision" BIGINT NOT NULL
+);
 `;
 
 const TASK_INDEX_SCHEMA = `

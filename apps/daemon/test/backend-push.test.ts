@@ -9,6 +9,7 @@ import { BackendAuth } from '../src/backend/auth';
 import { PostgresBackendDatabase, queryAll } from '../src/backend/database';
 import { BackendMachines } from '../src/backend/machines';
 import { migratePostgres } from '../src/backend/postgres/schema';
+import { BackendPush } from '../src/backend/push/service';
 import { startBackend } from '../src/backend/server';
 import { BackendStore } from '../src/backend/store';
 import { WorkerPushEvents } from '../src/backend/worker/pushEvents';
@@ -20,7 +21,7 @@ import { interactiveClient } from './backend-interactive-helper';
 import { cleanTempDirs, ScriptEngine, scriptEngines, startHarness, waitFor } from './helpers';
 
 import type { BackendPushEvent, BackendPushRegistration } from '@clowdy/protocol';
-import type { PushMessage, PushProvider, PushResult, PushTarget } from '../src/backend/push/provider';
+import type { PushMessage, PushProvider, PushRemoval, PushResult, PushTarget } from '../src/backend/push/provider';
 
 const cleanup: (() => unknown)[] = [];
 afterEach(async () => {
@@ -32,10 +33,18 @@ class FakeProvider implements PushProvider {
     readonly sent: (PushTarget & PushMessage)[] = [];
     result: PushResult = 'sent';
     gate: Promise<void> | undefined;
+    readonly removed: (PushTarget & PushRemoval)[] = [];
+    removalGate: Promise<void> | undefined;
 
     async send({ appId, token, drawsStatus }: PushTarget, message: PushMessage): Promise<PushResult> {
         this.sent.push({ appId, token, drawsStatus, ...message });
         await this.gate;
+        return this.result;
+    }
+
+    async remove(target: PushTarget, event: PushRemoval): Promise<PushResult> {
+        this.removed.push({ ...target, ...event });
+        await this.removalGate;
         return this.result;
     }
 }
@@ -52,7 +61,7 @@ const phone = (fields: Partial<BackendPushRegistration> = {}): BackendPushRegist
     attentionSound: true,
     ...fields,
 });
-const news = (fields: Partial<BackendPushEvent> = {}): BackendPushEvent => ({
+const news = (fields: Partial<BackendPushEvent> & { revision?: number } = {}): BackendPushEvent => ({
     projectId: 'prj_1',
     chatId: 'cht_1',
     kind: 'completion',
@@ -190,6 +199,237 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             };
         }
 
+        async function statusPhone() {
+            const rig = await backend();
+            const token = await rig.signIn();
+            await rig.register(token, { drawsStatus: true });
+            const { machine } = await rig.pair();
+            const service = new BackendPush(rig.store, { android: rig.android, ios: rig.ios });
+            cleanup.push(() => service.close());
+            return { ...rig, token, service, machineId: machine.id };
+        }
+
+        test('removes only versioned notifications sent to capable Android phones', async () => {
+            const { service, machineId, signIn, register, android, ios } = await statusPhone();
+            await register(await signIn(), { token: 'older-android-token' });
+            await register(await signIn(), { platform: 'ios', token: 'ab'.repeat(32) });
+            await service.deliver(machineId, news({ revision: 10 }));
+            await service.remove(machineId, { chatIds: ['cht_1', 'cht_never_pushed'], revision: 11 });
+            expect(android.sent).toHaveLength(2);
+            expect(ios.sent).toHaveLength(1);
+            expect(android.removed.map(({ token, chatIds, revision }) => ({ token, chatIds, revision }))).toEqual([
+                { token: TOKEN, chatIds: ['cht_1'], revision: expect.any(Number) },
+            ]);
+            expect(ios.removed).toEqual([]);
+        });
+
+        test('registration refresh never forces another account active machine', async () => {
+            const { store, admin, user, pair, connect, signIn, register } = await backend();
+            const bob = await store.db.write(tx => store.createUser(tx, admin.principal, 'Bob'));
+            await register(bob.credential.token, { token: 'bob-phone-token-123' });
+            const other = await connect(await pair(bob.user.id));
+            await waitFor(() => other.states.length === 1, 'Bob active state');
+            await register(await signIn(user.id));
+            await Bun.sleep(1200);
+            expect(other.states).toEqual([true]);
+        });
+
+        test('restored computer cursors cannot make server revisions go backwards', async () => {
+            const { service, machineId, android } = await statusPhone();
+            await service.deliver(machineId, news({ revision: 5000 }));
+            await service.sync(machineId, {
+                snapshotId: 'before',
+                part: 0,
+                complete: true,
+                keepChatIds: ['cht_1'],
+                revision: 5001,
+            });
+            await service.deliver(machineId, news({ revision: 10 }));
+            await service.remove(machineId, { chatIds: ['cht_1'], revision: 11 });
+            expect(android.sent).toHaveLength(2);
+            expect(android.removed).toHaveLength(1);
+            expect(android.sent[1]!.revision).toBeGreaterThan(android.sent[0]!.revision!);
+            expect(android.removed[0]!.revision).toBeGreaterThan(android.sent[1]!.revision!);
+        });
+
+        test('prepares shows in source order even when the first database connection is delayed', async () => {
+            const { store, machineId, android } = await statusPhone();
+            const gate = Promise.withResolvers<void>();
+            let first = true;
+            const db: BackendStore['db'] = {
+                read: work => store.db.read(work),
+                async write(work) {
+                    if (first) {
+                        first = false;
+                        await gate.promise;
+                    }
+                    return store.db.write(work);
+                },
+                close: async () => undefined,
+            };
+            const service = new BackendPush({ db } as BackendStore, { android });
+            const show = service.deliver(machineId, news({ revision: 10 }));
+            const remove = service.remove(machineId, { chatIds: ['cht_1'], revision: 11 });
+            gate.resolve();
+            await Promise.all([show, remove]);
+            expect(android.removed.map(({ chatIds, revision }) => ({ chatIds, revision }))).toEqual([
+                { chatIds: ['cht_1'], revision: expect.any(Number) },
+            ]);
+        });
+
+        test('a late removal result cannot mark a newer show removed', async () => {
+            const { service, machineId, android } = await statusPhone();
+            await service.deliver(machineId, news({ revision: 10 }));
+            const gate = Promise.withResolvers<void>();
+            android.removalGate = gate.promise;
+            const removal = service.remove(machineId, { chatIds: ['cht_1'], revision: 11 });
+            await waitFor(() => android.removed.length === 1, 'the pending removal');
+            await service.deliver(machineId, news({ revision: 12 }));
+            gate.resolve();
+            await removal;
+            await service.remove(machineId, { chatIds: ['cht_1'], revision: 13 });
+            await service.deliver(machineId, news({ revision: 10 }));
+            expect(android.sent).toHaveLength(3);
+            expect(android.sent[1]!.revision).toBeGreaterThan(android.sent[0]!.revision!);
+            expect(android.removed).toHaveLength(2);
+            expect(android.removed[1]!.revision).toBeGreaterThan(android.sent[1]!.revision!);
+        });
+
+        test('a slow show cannot delay a read removal', async () => {
+            const { service, machineId, android } = await statusPhone();
+            const gate = Promise.withResolvers<void>();
+            android.gate = gate.promise;
+            const show = service.deliver(machineId, news({ revision: 10 }));
+            await waitFor(() => android.sent.length === 1, 'the pending show');
+            await service.remove(machineId, { chatIds: ['cht_1'], revision: 11 });
+            expect(android.removed[0]!.revision).toBeGreaterThan(android.sent[0]!.revision!);
+            gate.resolve();
+            await show;
+            await service.deliver(machineId, news({ revision: 10 }));
+            expect(android.sent).toHaveLength(2);
+        });
+
+        test('token refresh keeps known recipients and targets their new token', async () => {
+            const { service, machineId, android, token, register } = await statusPhone();
+            await service.deliver(machineId, news({ revision: 10 }));
+            await register(token, { drawsStatus: true });
+            await register(token, { drawsStatus: true, token: 'rotated-android-token' });
+            await service.remove(machineId, { chatIds: ['cht_1'], revision: 11 });
+            expect(android.removed.map(({ token, chatIds }) => ({ token, chatIds }))).toEqual([
+                { token: 'rotated-android-token', chatIds: ['cht_1'] },
+            ]);
+        });
+
+        test('server restart keeps monotonic ordering after a computer database reset', async () => {
+            const { service, store, machineId, android } = await statusPhone();
+            await service.deliver(machineId, news({ revision: 5000 }));
+            const restarted = new BackendPush(store, { android });
+            await restarted.sync(machineId, {
+                snapshotId: 'new',
+                part: 0,
+                complete: true,
+                keepChatIds: [],
+                revision: 1,
+            });
+            expect(android.removed).toHaveLength(1);
+            expect(android.removed[0]!.revision).toBeGreaterThan(android.sent[0]!.revision!);
+            await restarted.deliver(machineId, news({ revision: 2 }));
+            expect(android.sent[1]!.revision).toBeGreaterThan(android.removed[0]!.revision);
+        });
+
+        test('partial and disconnected snapshots never remove chats from unseen later chunks', async () => {
+            const { service, machineId, android } = await statusPhone();
+            await service.deliver(machineId, news({ revision: 5 }));
+            await service.deliver(machineId, news({ chatId: 'cht_2', revision: 6 }));
+            await service.sync(machineId, {
+                snapshotId: 'batch',
+                part: 0,
+                complete: false,
+                keepChatIds: ['cht_1'],
+                revision: 20,
+            });
+            expect(android.removed).toEqual([]);
+            await service.sync(machineId, {
+                snapshotId: 'batch',
+                part: 1,
+                complete: true,
+                keepChatIds: ['cht_2'],
+                revision: 20,
+            });
+            expect(android.removed).toEqual([]);
+            await service.sync(machineId, {
+                snapshotId: 'lost',
+                part: 0,
+                complete: false,
+                keepChatIds: [],
+                revision: 21,
+            });
+            service.disconnected(machineId);
+            await service.sync(machineId, {
+                snapshotId: 'lost',
+                part: 1,
+                complete: true,
+                keepChatIds: [],
+                revision: 21,
+            });
+            expect(android.removed).toEqual([]);
+            await service.sync(machineId, {
+                snapshotId: 'full',
+                part: 0,
+                complete: true,
+                keepChatIds: ['cht_2'],
+                revision: 22,
+            });
+            expect(android.removed.map(({ chatIds }) => chatIds)).toEqual([['cht_1']]);
+        });
+
+        test('a delivery-gap resync retries removals that FCM accepted but the phone missed', async () => {
+            const { service, machineId, android, token, register } = await statusPhone();
+            await service.deliver(machineId, news({ revision: 10 }));
+            await service.remove(machineId, { chatIds: ['cht_1'], revision: 11 });
+            await register(token, { drawsStatus: true });
+            await service.sync(machineId, {
+                snapshotId: 'gap',
+                part: 0,
+                complete: true,
+                keepChatIds: [],
+                revision: 11,
+            });
+            expect(android.removed.map(({ chatIds, revision }) => ({ chatIds, revision }))).toEqual([
+                { chatIds: ['cht_1'], revision: expect.any(Number) },
+                { chatIds: ['cht_1'], revision: expect.any(Number) },
+            ]);
+        });
+
+        test('forgets old removals, which snapshots do not keep alive, and no notification that may still show', async () => {
+            const { service, machineId, android, store } = await statusPhone();
+            const day = 24 * 60 * 60_000;
+            const snapshot = (snapshotId: string) => ({ snapshotId, part: 0, complete: true, keepChatIds: ['cht_2'] });
+            const age = (ms: number) =>
+                store.db.write(tx => tx.execute('UPDATE push_deliveries SET "updatedAt"=$1', [Date.now() - ms]));
+            await service.deliver(machineId, news({ chatId: 'cht_1' }));
+            await service.deliver(machineId, news({ chatId: 'cht_2' }));
+            await service.remove(machineId, { chatIds: ['cht_1'] });
+            await age(6 * day);
+            await service.forgetExpired();
+            await service.sync(machineId, snapshot('six-days'));
+            expect(android.removed.map(({ chatIds }) => chatIds)).toEqual([['cht_1'], ['cht_1']]);
+            await service.forgetExpired(Date.now() + 2 * day);
+            await service.sync(machineId, snapshot('eight-days'));
+            expect(android.removed).toHaveLength(2);
+            await service.remove(machineId, { chatIds: ['cht_2'] });
+            expect(android.removed.at(-1)?.chatIds).toEqual(['cht_2']);
+        });
+
+        test('removals bypass the real-push budget and never target a chat that was not sent', async () => {
+            const { service, machineId, android } = await statusPhone();
+            const chatIds = Array.from({ length: 31 }, (_, i) => `cht_${i}`);
+            for (const chatId of chatIds) await service.deliver(machineId, news({ chatId, revision: 10 }));
+            await service.remove(machineId, { chatIds, revision: 11 });
+            expect(android.sent).toHaveLength(30);
+            expect(android.removed[0]?.chatIds.sort()).toEqual(chatIds.slice(0, 30).sort());
+        });
+
         test('tells the machine when the first phone comes and the last one signs out', async () => {
             const { pair, connect, signIn, register, call, android, rows } = await backend();
             const machine = await connect(await pair());
@@ -197,14 +437,16 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             const token = await signIn();
             expect(await register(token)).toEqual({ status: 200, body: { active: true } });
             await waitFor(() => machine.states.length === 2, 'the phone');
+            expect(await register(token)).toEqual({ status: 200, body: { active: true } });
+            await waitFor(() => machine.states.length === 3, 'the unchanged registration to request reconciliation');
 
             machine.push();
             await waitFor(() => android.sent.length === 1, 'the push');
             expect((await call(token, 'POST', '/v1/session/revoke')).status).toBe(200);
             expect(await rows()).toEqual([]);
             machine.push();
-            await waitFor(() => machine.states.length === 3, 'the sign-out');
-            expect(machine.states).toEqual([false, true, false]);
+            await waitFor(() => machine.states.length === 4, 'the sign-out');
+            expect(machine.states).toEqual([false, true, true, false]);
             expect(android.sent).toHaveLength(1);
         });
 
@@ -219,9 +461,17 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 body: { active: true },
             });
             await waitFor(() => machine.states.length === 2, 'the phone');
+            expect(await client.request('PUT', '/v1/session/push', phone())).toMatchObject({
+                status: 200,
+                body: { active: true },
+            });
+            await waitFor(
+                () => machine.states.length === 3,
+                'the unchanged socket registration to request reconciliation'
+            );
             expect(await client.request('DELETE', '/v1/session/push')).toMatchObject({ status: 200 });
-            await waitFor(() => machine.states.length === 3, 'the phone to leave');
-            expect(machine.states).toEqual([false, true, false]);
+            await waitFor(() => machine.states.length === 4, 'the phone to leave');
+            expect(machine.states).toEqual([false, true, true, false]);
             expect(await rows()).toEqual([]);
         });
 
@@ -539,7 +789,8 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                     left.push(event);
                     worker.push(event);
                 },
-                200
+                200,
+                { remove: event => worker.removePush(event), sync: event => worker.syncPush(event) }
             );
             const worker = new BackendWorker(workerStore, {
                 ops: {},
@@ -571,7 +822,8 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
             await Bun.sleep(400);
             expect(left).toEqual([]);
 
-            await register(await signIn());
+            const pushSession = await signIn();
+            await register(pushSession, { drawsStatus: true });
             await waitFor(() => changes.length === 1, 'the phone');
             const chatId = chatIn('Fix the login');
             await waitFor(() => android.sent.length === 1, 'the push');
@@ -581,16 +833,28 @@ for (const dialect of ['sqlite', 'postgres'] as const) {
                 data: { projectId: h.personal.id, chatId, machineId: paired.machine.id },
             });
 
+            const firstCompletion = getChat(h.store.db, chatId)!.completion!;
+            upsertChatReadState(h.store, h.personal.id, { seen: { [chatId]: firstCompletion.id } });
+            await waitFor(() => android.removed.length === 1, 'the read removal through the worker socket');
+            expect(android.removed[0]).toMatchObject({
+                chatIds: [chatId],
+                machineId: paired.machine.id,
+            });
+            // Android reports a delivery gap by repeating the unchanged registration on resume.
+            await register(pushSession, { drawsStatus: true });
+            await waitFor(() => android.removed.length === 2, 'the unchanged registration to retry the removal');
+
             const read = chatIn('Read at once');
             await waitFor(() => completionOf(read), 'the second completion');
             const { completion } = getChat(h.store.db, read)!;
             upsertChatReadState(h.store, h.personal.id, { seen: { [read]: completion!.id } });
             await Bun.sleep(400);
             expect(left).toHaveLength(1);
+            expect(android.removed).toHaveLength(2);
 
             server.workers.disconnect(paired.machine.id);
-            await waitFor(() => changes.length === 2, 'the end of the connection');
-            expect(changes).toEqual([true, false]);
+            await waitFor(() => changes.length === 3, 'the end of the connection');
+            expect(changes).toEqual([true, true, false]);
         });
     });
 }

@@ -9,6 +9,7 @@ import { Network } from '@capacitor/network';
 import { Share } from '@capacitor/share';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
+import { parseEnrolledDaemonId } from '@clowdy/app/bridge/daemons';
 import {
     dispatchNativeBack,
     getMobilePlatformHooks,
@@ -60,10 +61,18 @@ export function attachMobileRoot(root: RootStore): () => void {
                   if (!appActiveState.get() || !root.showsProjectScreen) return undefined;
                   const ui = root.selectedProjectUi;
                   if (!ui || ui.draft) return undefined;
-                  return ui.chatId ?? undefined;
+                  if (!ui.chatId) return undefined;
+                  return { chatId: ui.chatId, daemonId: root.resolveDaemonId({ chatId: ui.chatId }) };
               },
-              chatId => {
-                  if (chatId) void pushController?.clearDeliveredForChat(chatId);
+              target => {
+                  if (!target) return;
+                  if (Capacitor.getPlatform() === 'android') {
+                      const machineId = parseEnrolledDaemonId(target.daemonId)?.machineId;
+                      void ClowdyNative.removeStatusNotification({
+                          chatId: target.chatId,
+                          ...(machineId && { machineId }),
+                      }).catch(() => undefined);
+                  } else void pushController?.clearDeliveredForChat(target.chatId);
               },
               { fireImmediately: true }
           )
@@ -205,6 +214,9 @@ export function installPlatformBridge(): () => void {
                         if (android) await ensureAndroidNotificationChannels();
                         if (disposed) return;
                         if (android) {
+                            const machineId = notification.daemonId
+                                ? parseEnrolledDaemonId(notification.daemonId)?.machineId
+                                : undefined;
                             await ClowdyNative.showStatusNotification({
                                 id: notificationId++ % 2_147_483_647,
                                 title: notification.title,
@@ -212,6 +224,7 @@ export function installPlatformBridge(): () => void {
                                 kind: notification.status ?? notification.kind ?? 'completion',
                                 ...(notification.spaceName && { space: notification.spaceName }),
                                 sound: playSound,
+                                ...(machineId && { machineId }),
                                 extra: {
                                     projectId: notification.projectId,
                                     chatId: notification.chatId,
@@ -238,6 +251,15 @@ export function installPlatformBridge(): () => void {
                             ],
                         });
                     },
+                    ...(android && {
+                        remove: async ({ chatId, daemonId }) => {
+                            const machineId = daemonId ? parseEnrolledDaemonId(daemonId)?.machineId : undefined;
+                            await ClowdyNative.removeStatusNotification({
+                                chatId,
+                                ...(machineId && { machineId }),
+                            });
+                        },
+                    }),
                 },
             }),
         })

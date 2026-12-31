@@ -574,7 +574,10 @@ describe('a worktree setup that failed', () => {
 
         expect(container.querySelector('[role="alert"]')).toBeNull();
         await act(async () => button('Try again')!.click());
-        expect(command).toHaveBeenCalledWith({ type: 'chat.retrySetup', chatId: FIXTURE_WORKSPACE_CHAT_ID });
+        expect(command).toHaveBeenCalledWith(
+            { type: 'chat.retrySetup', chatId: FIXTURE_WORKSPACE_CHAT_ID },
+            store.daemonIdForTransport(transport)
+        );
 
         await draw(FIXTURE_WORKSPACE_CHAT_ID);
         expect(button('Try again')).toBeUndefined();
@@ -589,11 +592,14 @@ describe('a worktree setup that failed', () => {
         const command = vi.spyOn(store, 'command');
 
         await act(async () => button('Continue anyway')!.click());
-        expect(command).toHaveBeenCalledWith({
-            type: 'chat.retrySetup',
-            chatId: FIXTURE_WORKSPACE_CHAT_ID,
-            skipFailed: true,
-        });
+        expect(command).toHaveBeenCalledWith(
+            {
+                type: 'chat.retrySetup',
+                chatId: FIXTURE_WORKSPACE_CHAT_ID,
+                skipFailed: true,
+            },
+            store.daemonIdForTransport(transport)
+        );
         await draw(FIXTURE_WORKSPACE_CHAT_ID);
         expect(container.textContent).toContain('Prepared without setup');
     });

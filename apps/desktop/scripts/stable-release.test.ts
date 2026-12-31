@@ -42,7 +42,7 @@ describe('Stable release approval', () => {
 
     function commit(message: string): string {
         git('add', '.');
-        git('commit', '-m', message);
+        git('-c', 'commit.gpgsign=false', 'commit', '-m', message);
         return git('rev-parse', 'HEAD');
     }
 

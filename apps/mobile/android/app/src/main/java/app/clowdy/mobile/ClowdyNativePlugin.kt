@@ -29,6 +29,7 @@ import java.io.IOException
 import java.security.KeyStore
 import java.security.UnrecoverableKeyException
 import java.util.Locale
+import java.util.Collections
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -65,13 +66,31 @@ class ClowdyNativePlugin : Plugin() {
             val extras = Bundle().apply {
                 putString("projectId", projectId)
                 putString("chatId", chatId)
+                call.getString("machineId")?.let { putString("machineId", it) }
             }
             StatusNotifications.show(context, title, body, kind, call.getString("space"),
-                call.getBoolean("sound") == true, null, id, tap, extras)
+                call.getBoolean("sound") == true, chatId, tap, extras, call.getString("machineId"),
+                null, 0, true)
             call.resolve()
         } catch (error: Exception) {
             call.reject(error.message ?: "Invalid notification")
         }
+    }
+
+    @PluginMethod
+    fun removeStatusNotification(call: PluginCall) {
+        try {
+            StatusNotifications.remove(context, call.getString("machineId"),
+                Collections.singletonList(required(call, "chatId")), null)
+            call.resolve()
+        } catch (error: Exception) {
+            call.reject(error.message ?: "Invalid notification target")
+        }
+    }
+
+    @PluginMethod
+    fun takePushSyncNeeded(call: PluginCall) {
+        call.resolve(payload("needed" to StatusNotifications.takeSyncNeeded(context)))
     }
 
     private val client = OkHttpClient.Builder()

@@ -195,5 +195,10 @@
     "daemon_git_author_name_invalid": "Введите имя, которое подойдёт для Git",
     "daemon_git_no_commit_author": "В Git не указаны имя и почта для ваших коммитов. Добавьте их в разделе «Настройки > Контроль версий».",
     "daemon_git_no_commit_author_member": "В Git на этом устройстве не указаны имя и почта для коммитов. Попросите владельца устройства добавить их.",
-    "daemon_git_others_checkout": "Ветка {branch} открыта в рабочем дереве, которое вам недоступно"
+    "daemon_git_others_checkout": "Ветка {branch} открыта в рабочем дереве, которое вам недоступно",
+    "daemon_tool_docker_desktop": "У Docker Desktop свои условия лицензии, могут потребоваться права администратора",
+    "daemon_tool_admin": "Нужны права администратора",
+    "daemon_tool_admin_may": "Могут потребоваться права администратора",
+    "daemon_tool_managed_by": "{name} управляется через {manager} ({path}). Установите или выберите версию там.",
+    "daemon_tool_incomplete": "{name} уже есть в {path}, но не хватает {program}"
 }

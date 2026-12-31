@@ -4,10 +4,13 @@ Major product additions by date, newest first. Dates describe implementation mil
 
 ## 2026-12-31
 
+- See developer tools for each device in Settings, install missing tools or ignore them, and install a missing tool from a failed worktree setup card before it retries the same message automatically (awaiting integration).
+- Android chat notifications show a colored status icon, a short status and the Space name, including notifications shown while the app is running. They disappear when their chat is read or no longer needs attention (awaiting integration, needs a new Android build and server update).
 - Managed Linux servers prepare manual and automatic updates while chats are active. The server switches to the verified release when it can restart safely, and **Update server** shows when a release is waiting (awaiting integration).
 - A device with no name and email in Git can commit, merge and pull right away: the commits carry the name of your connected GitHub account, or of your Clowdy account. **Commit author** in Settings → Source control shows who that is and lets you change it (awaiting integration).
 - See how a chat's worktree is prepared, step by step, in a card with the time each step took. When the setup fails, the card says why, **Try again** runs it for the same message, and **Continue anyway** starts the agent without the setup command that failed (awaiting integration).
 - Maintainers can promote a tested revision to Stable through one release PR. The PR lists the mobile builds and whether Desktop needs OTA or new installers. Cloud Preview and Nightly build from main (awaiting integration).
+- **Background updates** pull from origin and merge the base into clean, idle checkouts whenever Git can do so without conflicts. With Sync enabled, they also send commits to existing non-default branches on origin. If only the base merge conflicts, a safe push can still go ahead (awaiting integration).
 
 - Signing in to a provider, GitHub or GitLab opens a window with numbered steps: open the page, copy or paste the code, done. The message box and the usage popover open it in place, without a trip to Settings.
 - Grok Build runs on version 2, with its own account and usage readings.
