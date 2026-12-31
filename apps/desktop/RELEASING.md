@@ -54,9 +54,9 @@ In **Actions → Prepare Stable release → Run workflow**, select `main`. Leave
 
 For the preparation workflow to open a PR, allow GitHub Actions to create PRs in the repository's Actions settings. Alternatively supply a repository secret named `CLOWDY_RELEASE_PR_TOKEN` with access to create a branch and open a PR. Existing release environments continue to supply artifact signing credentials.
 
-The planner compares shell inputs with the latest published shell. For a change to Electron, preload, native code or another shell input, the PR proposes the next patch in `apps/desktop/package.json`. Compatible changes keep that version and publish OTA. The PR also lists any Android or iOS releases. Use **Re-run failed jobs** on **Release Stable** to retry the same approval.
+The planner compares shell inputs with the latest published shell. For a change to Electron, preload, native code or another shell input, the PR proposes the next patch in `apps/desktop/package.json`. Compatible changes keep that version and publish OTA. The PR also lists any Android or iOS releases. Use **Re-run failed jobs** on **Release Stable** to retry the same approval while the three-day build artifacts are available. GitHub reuses successful jobs. For a source or test fix, prepare a new Stable release from the fixed revision.
 
-The run takes about half an hour: `decide`, then `macos`, `windows`, `macos-test` and `windows-test` side by side, then `publish`. The `macos-test` and `windows-test` jobs run the shell and release-script tests beside packaging; the release does not run renderer tests. `publish` runs only when both builds and both test jobs succeed. It signs and verifies a compatible bootstrap bundle and adds it to the draft release before making the installers public. A failed run leaves the version unreleased, so fix it and run it again. Each published `v<version>` release must keep its `manifest.json` and named bundle archive: that pair is the fallback for fresh installations of that shell.
+The shell run starts unsigned bootstrap preparation alongside native packaging and tests. The publication job uses all three artifacts and runs after both platform tests pass. It signs and verifies the bootstrap before making the installers public. Keep each `v<version>` release's `manifest.json` and bundle archive so that shell has its own fallback. A separate job then publishes the same signed bundle to Stable OTA. If the OTA publication fails, retry that job from the same approval.
 
 The installer contains the native shell, Bun and ripgrep. On first launch it downloads the newest signed compatible bundle available from the OTA feed or the bundle attached to its shell release. It needs a network connection for that first download; a verified installed bundle can start offline on later launches. Without a usable bundle, Clowdy offers Retry or Quit.
 
@@ -66,7 +66,7 @@ Without working Apple secrets the `macos` job warns "Unsigned macOS build" and s
 
 When a Stable release approves a compatible desktop or Linux change, **Release OTA bundle** builds the pinned bundle and publishes `bundle-<number>.tar.gz` and `manifest.json` to the prerelease tagged `ota`. Leave that release and its archives alone: clients may still be downloading an archive named by an earlier manifest. Do not mark it Latest.
 
-Each published bundle also has Linux x64 and arm64 server archives and a signed `server-manifest-<number>.json`. OTA server packages live in the prerelease `server-<number>`; bootstrap packages live in their shell release. Keep these assets available for clients using older bundles. The existing OTA signing key signs the server manifest, and the build runs before the private key is supplied.
+Each published bundle also has Linux x64 and arm64 server archives and a signed `server-manifest-<number>.json`. The shell release holds the bootstrap copies. Stable OTA also publishes those exact assets to `server-<number>`, which is the location used by saved Linux installers and version-pinned installs. The publisher uploads the Linux assets before it announces the OTA bundle. Keep these assets available for clients using older bundles. The existing OTA signing key signs the server manifest, and the build runs before the private key is supplied.
 
 A run that publishes nothing says why in a notice at the top of its summary:
 
@@ -74,7 +74,7 @@ A run that publishes nothing says why in a notice at the top of its summary:
 | --- | --- |
 | `CLOWDY_OTA_SIGNING_KEY is not set`, `CLOWDY_OTA_PUBLIC_KEY is not set` | Step 1 |
 | `No shell is released yet` | Step 3 |
-| `Shell <version> is not released yet` | Nothing: the version was just raised, and that shell release carries the bundle |
+| `Shell <version> is not released yet` | The shell has to publish before Stable OTA can announce its bundle |
 | `The shell changed since v<version>` | Prepare a Stable release that includes the proposed shell version; the installer release carries the bundle |
 | `There is no tag v<version>` | The version in `apps/desktop/package.json` was never released: raise it above the newest release |
 | `Bundle <number> is out already` | Nothing |

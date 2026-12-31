@@ -3,6 +3,8 @@
  *
  *   bun scripts/publish-ota.ts                  builds, signs, and publishes the bundle of this commit when it should go out
  *   bun scripts/publish-ota.ts --dry-run <dir>  builds and signs it into <dir> and publishes nothing
+ *   bun scripts/publish-ota.ts --publish-shell-ota <dir> <commit>
+ *     publishes the signed bundle from the installer release at the approved commit
  *
  * Bundles live in one permanent prerelease tagged `ota` (a prerelease never becomes Latest, which the shell updater
  * follows): `bundle-<version>.tar.gz` files and one signed `manifest.json` naming the newest. Publishing uploads the
@@ -111,7 +113,7 @@ export const desktopReleaseInputs = [
     'scripts/opendil-runtime.ts',
 ];
 
-export type OtaDecision = { decision: 'publish' | 'skip'; reason: string };
+export type OtaDecision = { decision: 'publish' | 'mirror' | 'skip'; reason: string };
 
 export interface OtaDecisionInput {
     bundle: BundleInfo;
@@ -120,9 +122,17 @@ export interface OtaDecisionInput {
     shellChanged: boolean | undefined;
     /** The version in the published manifest, or null when none is published. */
     published: number | null;
+    /** Keep this released shell's Linux packages available even when the OTA feed has advanced. */
+    mirrorShellPackages?: boolean;
 }
 
-export function decideOta({ bundle, releases, shellChanged, published }: OtaDecisionInput): OtaDecision {
+export function decideOta({
+    bundle,
+    releases,
+    shellChanged,
+    published,
+    mirrorShellPackages,
+}: OtaDecisionInput): OtaDecision {
     const skip = (reason: string): OtaDecision => ({ decision: 'skip', reason });
     const shell = newestShell(releases);
     const tag = shellTag(bundle.minShell);
@@ -139,7 +149,15 @@ export function decideOta({ bundle, releases, shellChanged, published }: OtaDeci
             `The shell changed since ${tag}: raise its version in apps/desktop/package.json, and its release carries bundle ${bundle.version}`
         );
 
-    if (published !== null && published >= bundle.version) return skip(`Bundle ${published} is out already`);
+    if (published !== null && published >= bundle.version) {
+        if (mirrorShellPackages) {
+            return {
+                decision: 'mirror',
+                reason: `Keeping OTA ${published} and making Linux bundle ${bundle.version} available`,
+            };
+        }
+        return skip(`Bundle ${published} is out already`);
+    }
 
     return { decision: 'publish', reason: `Publishing bundle ${bundle.version} for shells from ${bundle.minShell}` };
 }
@@ -150,6 +168,13 @@ async function git(args: string[], cwd = repoRoot): Promise<{ code: number; stdo
     } catch (error) {
         return { code: (error as { code?: number }).code ?? 1, stdout: '' };
     }
+}
+
+async function protocolAt(ref: string, root = repoRoot): Promise<number> {
+    const source = await git(['show', `${ref}:${PROTOCOL_SOURCE}`], root);
+    const declared = /^export const PROTOCOL_VERSION\b[^=]*=\s*(\d+)/m.exec(source.stdout)?.[1];
+    if (declared === undefined) throw new Error(`No PROTOCOL_VERSION in ${PROTOCOL_SOURCE} at ${ref}`);
+    return Number(declared);
 }
 
 /**
@@ -163,17 +188,6 @@ export async function shellChangedSince(tag: string, root = repoRoot, revision =
     // Other lockfile entries affect the OTA bundle, not the shell. Only the headers used to compile the addon matter here.
     const nativeHeadersAt = async (ref: string) =>
         /^ {4}"node-api-headers": .+$/m.exec(await fileAt(ref, 'bun.lock'))?.[0];
-    const protocolAt = async (ref: string) => {
-        const declared = /^export const PROTOCOL_VERSION\b[^=]*=\s*(\d+)/m.exec(
-            await fileAt(ref, PROTOCOL_SOURCE)
-        )?.[1];
-
-        // A moved constant must not read as an unchanged one.
-        if (declared === undefined)
-            throw new Error(`No PROTOCOL_VERSION in ${PROTOCOL_SOURCE} at ${ref}: update publish-ota.ts`);
-
-        return Number(declared);
-    };
 
     if ((await git(['rev-parse', '--verify', '--quiet', `refs/tags/${tag}`], root)).code !== 0) return undefined;
 
@@ -181,7 +195,7 @@ export async function shellChangedSince(tag: string, root = repoRoot, revision =
 
     return (
         (await bunAt(tag)) !== (await bunAt(revision)) ||
-        (await protocolAt(tag)) !== (await protocolAt(revision)) ||
+        (await protocolAt(tag, root)) !== (await protocolAt(revision, root)) ||
         (await nativeHeadersAt(tag)) !== (await nativeHeadersAt(revision))
     );
 }
@@ -256,12 +270,17 @@ function signingKeys(): { privateKey: string; publicKey: string } | undefined {
 }
 
 /** Validate the complete artifact as the shell will consume it before publishing any installer. */
-export async function verifyBootstrap(dir: string, publicKey: string, shellVersion: string): Promise<string> {
+export async function verifyBootstrap(
+    dir: string,
+    publicKey: string,
+    shellVersion: string,
+    protocol = PROTOCOL_VERSION
+): Promise<string> {
     const manifest = openManifest(await readFile(path.join(dir, MANIFEST_FILE), 'utf8'), publicKey);
 
     if (
         manifest.minShell !== shellVersion ||
-        manifest.protocol !== PROTOCOL_VERSION ||
+        manifest.protocol !== protocol ||
         manifest.archive.name !== `bundle-${manifest.version}.tar.gz`
     )
         throw new Error('Incompatible bootstrap bundle');
@@ -335,18 +354,36 @@ async function signBootstrap(outdir: string, testKeys?: { privateKey: string; pu
     console.log(`Verified bootstrap ${manifest.version}`);
 }
 
-async function publish(outdir: string): Promise<void> {
+async function releasedShellBundle(revision: string): Promise<BundleInfo> {
+    if (!/^[a-f0-9]{40}$/.test(revision)) throw new Error('The released shell requires a full commit SHA');
+    const { bundleVersion } = await import('./bundle');
+    const [pkg, version, protocol] = await Promise.all([
+        git(['show', `${revision}:apps/desktop/package.json`]),
+        bundleVersion(revision),
+        protocolAt(revision),
+    ]);
+    const { version: minShell } = JSON.parse(pkg.stdout) as { version: string };
+    const tag = await git(['rev-parse', '--verify', `refs/tags/${shellTag(minShell)}^{commit}`]);
+    if (tag.stdout.trim() !== revision)
+        throw new Error('The published shell tag does not identify the approved commit');
+    return { minShell, version, protocol };
+}
+
+async function publish(outdir: string, shellRevision?: string): Promise<void> {
     const source = releaseSource();
     const { publicKey } = source;
     if (process.env.CLOWDY_OTA_SIGNING_KEY) throw new Error('Publishing must run without the signing key');
 
-    const { bundleInfo } = await import('./bundle');
-    const bundle = await bundleInfo();
+    if (shellRevision && devChannel()) throw new Error('A released shell belongs to Stable OTA');
+    const bundle = shellRevision
+        ? await releasedShellBundle(shellRevision)
+        : await (await import('./bundle')).bundleInfo();
     const result = decideOta({
         bundle,
         releases: await listReleases(),
-        shellChanged: await shellChangedSince(shellTag(bundle.minShell)),
+        shellChanged: await shellChangedSince(shellTag(bundle.minShell), repoRoot, shellRevision),
         published: await publishedVersion(),
+        mirrorShellPackages: shellRevision !== undefined,
     });
 
     if (result.decision === 'skip' && !devChannel()) {
@@ -357,7 +394,7 @@ async function publish(outdir: string): Promise<void> {
 
     console.log(result.reason);
 
-    const archiveName = await verifyBootstrap(outdir, publicKey, bundle.minShell);
+    const archiveName = await verifyBootstrap(outdir, publicKey, bundle.minShell, bundle.protocol);
     const manifest = openManifest(await readFile(path.join(outdir, MANIFEST_FILE), 'utf8'), publicKey);
     if (manifest.version !== bundle.version || manifest.protocol !== bundle.protocol)
         throw new Error('Prepared bundle does not match this commit');
@@ -365,7 +402,7 @@ async function publish(outdir: string): Promise<void> {
     const manifestFile = path.join(outdir, MANIFEST_FILE);
     const { openServers } = await import('./publish-ota-server');
     const serverFiles = await openServers(outdir, publicKey, manifest.version, manifest.protocol, source);
-    const target = (await git(['rev-parse', 'HEAD'])).stdout.trim();
+    const target = shellRevision ?? (await git(['rev-parse', 'HEAD'])).stdout.trim();
     const OTA_TAG = otaTag();
 
     if (result.decision === 'publish' && (await releaseAssets(OTA_TAG)) === undefined) {
@@ -427,7 +464,7 @@ async function dryRun(outdir: string): Promise<void> {
 }
 
 if (import.meta.main) {
-    const [flag, dir] = process.argv.slice(2);
+    const [flag, dir, revision] = process.argv.slice(2);
 
     if (flag === '--check-dev') {
         if (!devChannel()) throw new Error('Dev channel required');
@@ -480,9 +517,10 @@ if (import.meta.main) {
     else if (flag === '--sign-bootstrap' && dir) await signBootstrap(path.resolve(dir));
     else if (flag === '--dry-run' && dir) await dryRun(path.resolve(dir));
     else if (flag === '--publish-prepared' && dir) await publish(path.resolve(dir));
+    else if (flag === '--publish-shell-ota' && dir && revision) await publish(path.resolve(dir), revision);
     else {
         console.error(
-            'Usage: bun scripts/publish-ota.ts [--dry-run <dir> | --prepare-bootstrap <dir> | --sign-bootstrap <dir> | --publish-prepared <dir>]'
+            'Usage: bun scripts/publish-ota.ts [--dry-run <dir> | --prepare-bootstrap <dir> | --sign-bootstrap <dir> | --publish-prepared <dir> | --publish-shell-ota <dir> <commit>]'
         );
         process.exit(1);
     }
