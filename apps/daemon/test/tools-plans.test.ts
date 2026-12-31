@@ -74,11 +74,17 @@ describe('toolInstallPlan', () => {
             expect(plan?.kind).toBe('script');
             if (plan?.kind === 'script') {
                 expect(plan.args[0]).toBe('-c');
-                expect(plan.args[1]).toBe(plan.command);
-                expect(plan.command).toContain("--proto '=https'");
-                expect(plan.command).toContain('mktemp ./install.XXXXXX');
-                expect(plan.command).not.toContain('TMPDIR');
-                expect(plan.command).not.toContain('/tmp');
+                // The person reads the vendor's own line; what runs is the same download with the same flags, from a file.
+                const [download, run] = plan.command.split(' | ');
+
+                expect(plan.args[1]).toContain(` && ${download} -o "$tmp" && `);
+                expect(plan.args[1]).toEndWith(
+                    ` && ${run!.replace(' -s --', '').replace(/\b(?:ba)?sh(?= -|$)/, '$& "$$tmp"')}`
+                );
+                expect(plan.args[1]).toContain('mktemp ./install.XXXXXX');
+                expect(plan.args[1]).not.toMatch(/TMPDIR|\/tmp/);
+                expect(download).toContain("--proto '=https'");
+                expect(plan.command).not.toContain('mktemp');
             }
         }
 

@@ -109,12 +109,22 @@ function fallbackPackagePlan(tool: ManagedToolId, machine: ToolMachine, note?: s
 const isSupportedUnixArch = (arch: string): arch is 'x64' | 'arm64' => arch === 'x64' || arch === 'arm64';
 
 /**
- * Downloads an official installer script into the private 0700 working directory (`./install.XXXXXX`, never `/tmp`)
- * before executing it, so a `curl` failure keeps curl's own exit code and stderr message instead of being masked
- * by `| sh` exiting 0. Returned verbatim as both `args[1]` and `command` so shown and executed commands always agree.
+ * An official installer script: `command` is the line the vendor documents, for the person to read, and `args` run the same address with the same flags from a file in
+ * the private 0700 working directory (`./install.XXXXXX`, never `/tmp`), so a failed download keeps curl's own exit code and words instead of `| sh` ending with 0.
  */
-function checkedScriptShell(curlCommand: string, runWithTmp: string): string {
-    return `tmp=$(mktemp ./install.XXXXXX) && trap 'status=$?; rm -f "$tmp"; exit "$status"' EXIT && ${curlCommand} -o "$tmp" && ${runWithTmp}`;
+function officialScript(sh: string, curl: string, runner: string, flags = '') {
+    const download = `curl --proto '=https' --tlsv1.2 ${curl}`;
+    const run = `${runner} "$tmp"${flags && ` ${flags}`}`;
+
+    return {
+        kind: 'script' as const,
+        program: sh,
+        args: [
+            '-c',
+            `tmp=$(mktemp ./install.XXXXXX) && trap 'status=$?; rm -f "$tmp"; exit "$status"' EXIT && ${download} -o "$tmp" && ${run}`,
+        ],
+        command: `${download} | ${runner}${flags && ` -s -- ${flags}`}`,
+    };
 }
 
 /**
@@ -240,15 +250,8 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 Boolean(curl && bash && hasUnzip) &&
                 (machine.platform === 'darwin' || machine.libc === 'glibc' || machine.isAlpine);
             if (scriptFits) {
-                const command = checkedScriptShell(
-                    `curl --proto '=https' --tlsv1.2 -fsSL ${OFFICIAL_URLS.bunInstallScript}`,
-                    'env SHELL=/bin/sh bash "$tmp"'
-                );
                 return {
-                    kind: 'script',
-                    program: sh,
-                    args: ['-c', command],
-                    command,
+                    ...officialScript(sh, `-fsSL ${OFFICIAL_URLS.bunInstallScript}`, 'env SHELL=/bin/sh bash'),
                     profileDirs: [bunBinDir(machine.home, machine.platform, env)],
                 };
             }
@@ -257,15 +260,8 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
 
         case 'pnpm': {
             if (supportedArch && curl) {
-                const command = checkedScriptShell(
-                    `curl --proto '=https' --tlsv1.2 -fsSL ${OFFICIAL_URLS.pnpmInstallScript}`,
-                    'env PNPM_NO_MODIFY_PATH=1 sh "$tmp"'
-                );
                 return {
-                    kind: 'script',
-                    program: sh,
-                    args: ['-c', command],
-                    command,
+                    ...officialScript(sh, `-fsSL ${OFFICIAL_URLS.pnpmInstallScript}`, 'env PNPM_NO_MODIFY_PATH=1 sh'),
                     profileDirs: [pnpmBinDirs(machine.home, machine.platform, env)[0]!],
                 };
             }
@@ -274,15 +270,8 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
 
         case 'uv': {
             if (supportedArch && curl) {
-                const command = checkedScriptShell(
-                    `curl --proto '=https' --tlsv1.2 -LsSf ${OFFICIAL_URLS.uvInstallScript}`,
-                    'env UV_NO_MODIFY_PATH=1 sh "$tmp"'
-                );
                 return {
-                    kind: 'script',
-                    program: sh,
-                    args: ['-c', command],
-                    command,
+                    ...officialScript(sh, `-LsSf ${OFFICIAL_URLS.uvInstallScript}`, 'env UV_NO_MODIFY_PATH=1 sh'),
                     profileDirs: [localBinDir(machine.home)],
                 };
             }
@@ -313,15 +302,13 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
         case 'rust': {
             // Official rustup script installs the minimal toolchain directly; Unix package fallbacks leave no toolchain configured.
             if (supportedArch && curl) {
-                const command = checkedScriptShell(
-                    `curl --proto '=https' --tlsv1.2 -sSf ${OFFICIAL_URLS.rustupInstallScript}`,
-                    'sh "$tmp" -y --no-modify-path --profile minimal'
-                );
                 return {
-                    kind: 'script',
-                    program: sh,
-                    args: ['-c', command],
-                    command,
+                    ...officialScript(
+                        sh,
+                        `-sSf ${OFFICIAL_URLS.rustupInstallScript}`,
+                        'sh',
+                        '-y --no-modify-path --profile minimal'
+                    ),
                     profileDirs: [cargoBinDir(machine.home, machine.platform, env)],
                 };
             }
