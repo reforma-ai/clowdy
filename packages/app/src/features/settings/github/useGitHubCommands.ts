@@ -23,6 +23,7 @@ export function useGitHubCommands() {
     const github = daemonGitHub(root, transport);
     const [pending, setPending] = useState<ReadonlySet<string>>(new Set());
     const isMounted = useRef(true);
+    const [signInError, setSignInError] = useState<string>();
 
     useEffect(() => {
         isMounted.current = true;
@@ -35,6 +36,7 @@ export function useGitHubCommands() {
     const send = useCallback(
         async (key: string, command?: () => Promise<void>): Promise<boolean> => {
             setPending(keys => new Set(keys).add(key));
+            if (key.startsWith('signIn')) setSignInError(undefined);
 
             let ok = true;
 
@@ -42,6 +44,7 @@ export function useGitHubCommands() {
                 await command?.();
             } catch (error) {
                 ok = false;
+                if (key.startsWith('signIn')) setSignInError(error instanceof Error ? error.message : String(error));
                 toast.error({ message: error instanceof Error ? error.message : String(error) });
             }
 
@@ -65,6 +68,7 @@ export function useGitHubCommands() {
 
     return {
         pending,
+        signInError,
         install: (tool: GitHubToolId) => send(`install:${tool}`, () => github.install(tool)),
         async installGitOnly() {
             const git = github.setup?.git;
@@ -89,6 +93,7 @@ export function useGitHubCommands() {
             }
         },
         signIn: () => send('signIn', () => github.signIn()),
+        cancelSignIn: () => send('cancelSignIn', () => github.cancelSignIn()),
         /** Reads the programs and the login again. */
         check: () => send('check'),
     };

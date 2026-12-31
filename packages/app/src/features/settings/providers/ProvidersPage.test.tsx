@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { runInAction } from 'mobx';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
@@ -913,6 +914,8 @@ describe('provider advanced settings', () => {
     });
 });
 
+const signInDialog = (id: string) => document.querySelector<HTMLElement>(`[data-modal="provider-sign-in-${id}"]`)!;
+
 describe('signing in', () => {
     const signedOut = () =>
         withAgent('codex', agent => {
@@ -942,76 +945,78 @@ describe('signing in', () => {
         expect(button(card('Claude Code'), 'Sign in')).toBeUndefined();
     });
 
-    it("follows the daemon's sign-in with a button that opens its page, then shows the account", async () => {
+    it('opens the window from the card before the link arrives and shows the account after success', async () => {
         await start(signedOut());
-        await press(button(card('Codex'), 'Sign in'));
+        await press(button(card('Codex'), m.desktop_settings_account_sign_in()));
+        expect(signInDialog('codex')).not.toBeNull();
+        expect(signInDialog('codex').querySelector('a')).toBeNull();
         await act(async () => {
             await vi.advanceTimersByTimeAsync(500);
         });
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.signInSession?.step).toBe('waiting')
-        );
         await draw();
 
-        const codex = card('Codex');
-        const open = button(codex, 'Open OpenAI') as HTMLAnchorElement;
-
-        expect(codex.textContent).toContain('Continue in your browser');
-        expect(codex.textContent).toContain('Waiting for sign-in');
-        expect(codex.textContent).not.toContain('Not signed in');
-        expect(button(codex, 'Copy link')).toBeUndefined();
-        expect(open.getAttribute('href')).toContain('https://auth.openai.com/oauth/authorize');
-        expect(open.getAttribute('target')).toBe('_blank');
-        expect(button(codex, 'Cancel')).toBeUndefined();
-        expect(button(codex, 'Sign in')).toBeUndefined();
-        expect(button(codex, 'Refresh usage')).toBeUndefined();
+        const open = signInDialog('codex').querySelector<HTMLAnchorElement>('a')!;
+        expect(open.href).toContain('https://auth.openai.com/oauth/authorize');
+        expect(open.target).toBe('_blank');
+        expect(card('Codex').querySelector('a')).toBeNull();
+        expect(button(card('Codex'), m.desktop_settings_account_waiting())).toBeDefined();
+        expect(button(card('Codex'), m.desktop_settings_account_sign_in())).toBeUndefined();
 
         await act(async () => {
             await vi.advanceTimersByTimeAsync(5000);
         });
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'codex')?.signIn?.status).toBe('signed-in')
-        );
         await draw();
 
+        expect(signInDialog('codex')).toBeNull();
         expect(card('Codex').textContent).toContain('dev@example.com');
-        expect(button(card('Codex'), 'Sign in again')).toBeDefined();
+        expect(button(card('Codex'), m.desktop_settings_account_sign_in_again())).toBeDefined();
     });
 
-    it('shows why a sign-in failed, and offers it again', async () => {
+    it('starts a fresh sign-in from the card after a previous failure', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
                 agent.signInSession = {
                     step: 'failed',
                     startedAt: 1,
-                    message: 'codex login ended without signing in.',
+                    message: 'codex login ended without signing in',
                 };
             })
         );
 
-        expect(card('Codex').textContent).toContain('codex login ended without signing in.');
-        expect(button(card('Codex'), 'Sign in')).toBeDefined();
+        expect(card('Codex').querySelector('[role="alert"]')).toBeNull();
+        await press(button(card('Codex'), m.desktop_settings_account_sign_in()));
+        await act(async () => {
+            await vi.advanceTimersByTimeAsync(500);
+        });
+        await draw();
+
+        expect(signInDialog('codex').querySelector('a')).not.toBeNull();
+        expect(signInDialog('codex').querySelector('[role="alert"]')).toBeNull();
+        expect(store.agents.find(agent => agent.id === 'codex')?.signInSession?.step).toBe('waiting');
     });
 
-    it('shows a one-time code to enter on the page when the sign-in has one', async () => {
-        await start(
-            withAgent('codex', agent => {
-                agent.signIn = { status: 'signed-out', checkedAt: 1 };
-                agent.signInSession = {
-                    step: 'waiting',
-                    startedAt: Date.now(),
-                    url: 'https://auth.openai.com/codex/device',
-                    code: 'ABCD-1234',
-                };
-            })
-        );
+    it('reopens a running device-code sign-in from the card without starting another', async () => {
+        const base = withAgent('codex', agent => {
+            agent.signIn = { status: 'signed-out', checkedAt: 1 };
+            agent.signInSession = {
+                step: 'waiting',
+                startedAt: Date.now(),
+                url: 'https://auth.openai.com/codex/device',
+                code: 'ABCD-1234',
+            };
+        });
+        const send = vi.spyOn(base, 'command');
+        await start(base);
+        expect(card('Codex').querySelector('code')).toBeNull();
+        await press(button(card('Codex'), m.desktop_settings_account_waiting()));
 
-        expect(card('Codex').textContent).toContain('Enter this code on OpenAI');
-        expect(card('Codex').textContent).toContain('ABCD-1234');
+        expect(signInDialog('codex').querySelector('code')?.textContent).toBe('ABCD-1234');
+        expect(signInDialog('codex').querySelector('a')?.href).toBe('https://auth.openai.com/codex/device');
+        expect(send.mock.calls.filter(([command]) => command.type === 'agent.signIn')).toEqual([]);
     });
 
-    it('can only copy a link that is not https, because the app opens nothing else', async () => {
+    it('copies a non-https link from the window without offering to open it', async () => {
         await start(
             withAgent('codex', agent => {
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
@@ -1022,9 +1027,10 @@ describe('signing in', () => {
                 };
             })
         );
+        await press(button(card('Codex'), m.desktop_settings_account_waiting()));
 
-        expect(button(card('Codex'), 'Copy link')).toBeDefined();
-        expect(button(card('Codex'), 'Open OpenAI')).toBeUndefined();
+        expect(button(signInDialog('codex'), m.desktop_settings_account_copy_link())).toBeDefined();
+        expect(signInDialog('codex').querySelector('a')).toBeNull();
     });
 
     it("shows the vendor's command when the daemon cannot run the sign-in", async () => {
@@ -1053,40 +1059,26 @@ describe('signing in with a code pasted back', () => {
                 pasteCode: { hint: 'the code the page shows' },
             };
         });
-    const field = () =>
-        card('Claude Code').querySelector<HTMLInputElement>('input[aria-label="Paste the code the page shows"]')!;
+    const field = () => signInDialog('claude').querySelector<HTMLInputElement>('input')!;
     const type = (input: HTMLInputElement, value: string) =>
         act(async () => {
             Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
             input.dispatchEvent(new Event('input', { bubbles: true }));
         });
 
-    it('shows a box for the code beside the link, and no box for a sign-in that waits for none', async () => {
+    it('reopens the pasted-code steps from a compact card without inline input or browser controls', async () => {
         await start(waitingForCode());
+        expect(card('Claude Code').querySelector('input[type="text"]')).toBeNull();
+        expect(card('Claude Code').querySelector('a')).toBeNull();
+        await press(button(card('Claude Code'), m.desktop_settings_account_waiting()));
 
         expect(field()).not.toBeNull();
-        expect(card('Claude Code').textContent).toContain('Sign in on the page, then paste what it shows');
-        expect(button(card('Claude Code'), 'Open Claude')).toBeDefined();
-        expect(button(card('Claude Code'), 'Cancel')).toBeUndefined();
-        // Nothing to submit until something is pasted.
-        expect(button(card('Claude Code'), 'Submit code')).toBeUndefined();
-
-        await start(
-            withAgent('codex', agent => {
-                agent.signInSession = {
-                    step: 'waiting',
-                    startedAt: Date.now(),
-                    url: 'https://auth.openai.com/x',
-                    code: 'ABCD-1234',
-                };
-            })
-        );
-
-        expect(card('Codex').querySelector('input[aria-label^="Paste"]')).toBeNull();
-        expect(button(card('Codex'), 'Submit code')).toBeUndefined();
+        expect(signInDialog('claude').querySelector('a')?.href).toBe('https://claude.ai/oauth/authorize?id=abc');
+        expect(signInDialog('claude').querySelectorAll('ol > li')).toHaveLength(3);
+        expect(button(signInDialog('claude'), m.desktop_conversation_done())?.hasAttribute('disabled')).toBe(true);
     });
 
-    it('keeps the spinner, and no Sign in button, while the account of a finished sign-in is read', async () => {
+    it('reopens the finishing step while the account is being read', async () => {
         await start(
             withAgent('claude', agent => {
                 agent.signIn = { status: 'signed-out', checkedAt: 1 };
@@ -1095,94 +1087,39 @@ describe('signing in with a code pasted back', () => {
                     finishing: true,
                     startedAt: Date.now(),
                     url: 'https://claude.ai/oauth/authorize?id=abc',
+                    pasteCode: { hint: 'the code the page shows', sent: true },
                 };
             })
         );
+        await press(button(card('Claude Code'), m.desktop_settings_account_waiting()));
 
-        const claude = card('Claude Code');
-
-        expect(claude.textContent).toContain('Finishing sign-in…');
-        expect(claude.textContent).not.toContain('Not signed in');
-        expect(button(claude, 'Sign in')).toBeUndefined();
-        expect(button(claude, 'Open Claude')).toBeUndefined();
+        expect(field().disabled).toBe(true);
+        expect(button(signInDialog('claude'), m.desktop_conversation_done())?.hasAttribute('disabled')).toBe(true);
+        expect(signInDialog('claude').querySelector('[role="status"]')).not.toBeNull();
+        expect(button(card('Claude Code'), m.desktop_settings_account_sign_in())).toBeUndefined();
     });
 
-    it('sends what was pasted to the daemon as one command, and empties the box at once', async () => {
+    it('submits with Enter and shows a refusal beside the cleared input without repeating the code', async () => {
         const base = waitingForCode();
-        const send = vi.spyOn(base, 'command');
-
-        await start(base);
-        await type(field(), `  ${SECRET}  `);
-
-        expect(field().value).toBe(`  ${SECRET}  `);
-        // What was pasted is the next step: Submit takes the place of the button that opens the page.
-        expect(button(card('Claude Code'), 'Submit code')).toBeDefined();
-        expect(button(card('Claude Code'), 'Open Claude')).toBeUndefined();
-
-        await press(button(card('Claude Code'), 'Submit code'));
-
-        const sent = send.mock.calls.filter(([command]) => command.type === 'agent.submitSignInCode');
-
-        expect(sent).toHaveLength(1);
-        expect(sent[0]![0]).toMatchObject({ type: 'agent.submitSignInCode', id: 'claude', code: SECRET });
-        expect(field().value).toBe('');
-        expect(card('Claude Code').textContent).not.toContain(SECRET);
-        await vi.waitFor(() => expect(button(card('Claude Code'), 'Open Claude')).toBeDefined());
-    });
-
-    it('says the code was sent while the program goes on, and leaves the box for another one', async () => {
-        await start(waitingForCode());
-        await type(field(), SECRET);
-        await press(button(card('Claude Code'), 'Submit code'));
-        await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'claude')?.signInSession?.pasteCode?.sent).toBe(true)
-        );
-        await draw();
-
-        expect(card('Claude Code').textContent).toContain('Code sent, waiting for Claude Code to finish');
-        expect(field()).not.toBeNull();
-        expect(card('Claude Code').textContent).not.toContain(SECRET);
-    });
-
-    it('shows what the program said about a code it did not take, under the box', async () => {
-        await start(
-            withAgent('claude', agent => {
-                agent.signIn = { status: 'signed-out', checkedAt: 1 };
-                agent.signInSession = {
-                    step: 'waiting',
-                    startedAt: Date.now(),
-                    url: 'https://claude.ai/oauth/authorize?id=abc',
-                    pasteCode: {
-                        hint: 'the code the page shows',
-                        sent: true,
-                        reply: "That doesn't look like the full code. Copy all of it, including the # in the middle.",
-                    },
-                };
-            })
-        );
-
-        expect(card('Claude Code').textContent).toContain('Code sent, waiting for Claude Code to finish');
-        expect(card('Claude Code').textContent).toContain("That doesn't look like the full code.");
-        expect(field()).not.toBeNull();
-    });
-
-    it('submits with Enter, and a refusal is a toast that does not repeat the code', async () => {
-        const base = waitingForCode();
-
-        vi.spyOn(base, 'command').mockImplementation(async command => ({
+        const send = vi.spyOn(base, 'command').mockImplementation(async command => ({
             ok: false,
             requestId: 'r1',
             error: { code: 'invalid', message: `Claude Code is not waiting for a code (${command.type})` },
         }));
         await start(base);
-        await type(field(), SECRET);
+        await press(button(card('Claude Code'), m.desktop_settings_account_waiting()));
+        await type(field(), `  ${SECRET}  `);
         await act(async () => {
             field().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
             await new Promise(resolve => requestAnimationFrame(() => resolve(undefined)));
         });
 
-        expect(toasts.error).toHaveBeenCalledTimes(1);
-        expect(JSON.stringify(toasts.error.mock.calls)).not.toContain(SECRET);
+        const submitted = send.mock.calls.filter(([command]) => command.type === 'agent.submitSignInCode');
+        expect(submitted).toHaveLength(1);
+        expect(submitted[0]?.[0]).toMatchObject({ type: 'agent.submitSignInCode', id: 'claude', code: SECRET });
+        expect(signInDialog('claude').querySelector('[role="alert"]')).not.toBeNull();
+        expect(signInDialog('claude').textContent).not.toContain(SECRET);
+        expect(toasts.error).not.toHaveBeenCalled();
         expect(field().value).toBe('');
     });
 });

@@ -41,6 +41,7 @@ import { useWorkspaceBinding } from '../../stores/WorkspaceBinding';
 import { isQuestionPending } from '../../stream/questionDrafts';
 import { folderById } from '../agents/agentTree';
 import { openDeviceSettings } from '../settings/openDeviceSettings';
+import { ProviderSignInDialog } from '../settings/providers/ProviderSignInDialog';
 import { chatPlace } from '../sidePanel/currentPlace';
 import { AutopilotToggle } from './AutopilotToggle';
 import { reconcileAnnotationCaptures } from './annotationCapture';
@@ -603,16 +604,21 @@ export function Composer({
     const replyTo = useReplyQuote(key);
     const { agents } = useAgents();
     const selectedAgent = agents.find(agent => agent.id === model.choice?.engine);
+    const [signIn, setSignIn] = useState<{ agentId: string; transport: Transport }>();
     const providerSetupLabel =
         unresolved || !deviceReady
             ? undefined
             : model.noProvider
               ? m.desktop_conversation_set_up_a_provider()
-              : !target && selectedAgent?.signIn?.status === 'signed-out'
+              : selectedAgent?.signIn?.status === 'signed-out'
                 ? m.desktop_sign_in_to_name({ name: selectedAgent.name })
                 : undefined;
     const setupOnSend = !editMode && !discarding && !unresolved && providerSetupLabel !== undefined;
     const openProviderSettings = () => {
+        if (!model.noProvider && selectedAgent?.signIn?.status === 'signed-out') {
+            setSignIn({ agentId: selectedAgent.id, transport });
+            return;
+        }
         if (
             daemonId &&
             !root
@@ -1846,6 +1852,13 @@ export function Composer({
     return (
         // `contents` keeps the box where it stands in the page; hidden, it takes no room.
         <div hidden={hidden} style={hidden ? undefined : { display: 'contents' }}>
+            {signIn && (
+                <ProviderSignInDialog
+                    agentId={signIn.agentId}
+                    transport={signIn.transport}
+                    onClose={() => setSignIn(undefined)}
+                />
+            )}
             <div
                 ref={box}
                 className={styles.surface}
