@@ -166,6 +166,8 @@ import type {
     WorkerSpaceFolderResetRequest,
     WorkerSpaceFolderResetResult,
     WorkspaceId,
+    WorktreeCleanupDelay,
+    WorktreeCleanupSettings,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
 } from '@clowdy/protocol';
@@ -434,6 +436,7 @@ const ENDPOINTS = {
     getPowerSettings: { method: 'GET', path: ROUTES.power },
     getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
     getGitSmartMode: { method: 'GET', path: ROUTES.gitSmartMode },
+    getWorktreeCleanup: { method: 'GET', path: ROUTES.worktreeCleanup },
     getPullRequestAttribution: { method: 'GET', path: ROUTES.pullRequestAttribution },
     getServerReleaseChannel: { method: 'GET', path: ROUTES.serverReleaseChannel },
     getArchiveRetention: { method: 'GET', path: ROUTES.archiveRetention },
@@ -1989,6 +1992,12 @@ export class HttpTransport implements Transport {
 
     setGitSmartMode(update: GitSmartModeUpdate): Promise<GitSmartModeSettings> {
         return this.#write(ROUTES.gitSmartMode, update);
+    }
+
+    getWorktreeCleanup: Transport['getWorktreeCleanup'] = this.#endpoint('getWorktreeCleanup');
+
+    setWorktreeCleanup(delay: WorktreeCleanupDelay): Promise<WorktreeCleanupSettings> {
+        return this.#write(ROUTES.worktreeCleanup, { delay });
     }
 
     getPullRequestAttribution: Transport['getPullRequestAttribution'] = this.#endpoint('getPullRequestAttribution');

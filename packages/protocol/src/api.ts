@@ -291,6 +291,7 @@ export const ROUTES = {
     deviceBrowserTabs: (projectId: string) => `/v1/projects/${encodeURIComponent(projectId)}/browser-tabs`,
     gitAutoSync: '/v1/git-auto-sync',
     gitSmartMode: '/v1/git-smart-mode',
+    worktreeCleanup: '/v1/worktree-cleanup',
     pullRequestAttribution: '/v1/pull-request-attribution',
     archiveRetention: '/v1/archive-retention',
     archiveRetentionPreview: (value: ArchiveRetention) => `/v1/archive-retention/preview?value=${value}`,

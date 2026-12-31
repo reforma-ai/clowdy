@@ -1,9 +1,8 @@
-import { createHash, randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { isTerminalRunStatus } from '@clowdy/protocol';
 
 import { actorChatOwner, LOCAL_OWNER_ACTOR } from '../actor';
-import { backendLinkOf, workerStoreFor } from '../backend/client';
+import { workerStoreFor } from '../backend/client';
 import { assertTaskCanStart, readTaskForChat, sameTaskSource, taskCacheScope } from '../backend/taskStart';
 import { cachedSpaceBranchPrefix, spaceBranchPrefix } from '../backend/worker/settings';
 import { readBranchPrefix } from '../db/appSettings';
@@ -25,28 +24,24 @@ import {
     setChatModel,
     titleFrom,
 } from '../domain/chats';
-import { gitRead } from '../domain/git';
 import { resolvePlace } from '../domain/places';
 import { requireProject } from '../domain/projects';
 import { removeChatWorkspace } from '../domain/workspaceRemoval';
 import { assertChatAvailable, assertManagedWorkspacePath, placeOf, readRepository } from '../domain/workspaces';
-import { conflict, errorMessage, invalid, notFound, unauthorized, unavailable } from '../errors';
+import { conflict, invalid, notFound, unavailable } from '../errors';
 import { prepareEdit } from '../runs/edit';
 import { prepareFork } from '../runs/fork';
 import { requireEnabled, sendMessage } from '../runs/messages';
 import { boundNote } from '../runs/prompts';
 import { isAtRest } from '../runs/queue';
 import { PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
+import { deleteOriginBranch } from './originBranch';
 
 import type { Chat, ChatWorkspaceChoice, ChatWorktreeChoice } from '@clowdy/protocol';
 import type { CachedTask, WorkerStore } from '../backend/worker/store';
-import type { RemovedChatWorkspace } from '../domain/workspaceRemoval';
 import type { RepositoryFacts } from '../domain/workspaces';
 import type { Store } from '../store';
 import type { AsyncHandlers, CommandOf, Handlers, Services } from './context';
-
-/** `origin` is asked over the network. */
-const LS_REMOTE_TIMEOUT_MS = 20_000;
 
 type ChatCommand =
     | 'chat.create'
@@ -590,89 +585,4 @@ async function removeWithChat(
     const warning = await deleteOriginBranch(services, chat.projectId, origin);
 
     return () => ({ ...settled, ...(warning !== undefined && { warning }) });
-}
-
-/**
- * Deletes the branch of a removed worktree on `origin`, with the permission `workspace.remove` asks for: Team GitHub in a linked space when it is granted, else the machine
- * owner's own access. Never throws: what went wrong is the warning. A branch that `origin` no longer has (the forge deleted it with the merge) is what was asked for.
- */
-async function deleteOriginBranch(
-    services: Services,
-    projectId: string,
-    { folder, branch, pin }: NonNullable<RemovedChatWorkspace['origin']>
-): Promise<string | undefined> {
-    const { store, config, gitSwitch, deleteLinkedOrigin, actor = LOCAL_OWNER_ACTOR } = services;
-    const cwd = folder.path;
-    const forget = () =>
-        gitRead(cwd, ['update-ref', '-d', `refs/remotes/origin/${branch}`, ...(pin ? [pin.commit] : [])]);
-
-    try {
-        if (!pin) throw conflict('Its address or its last fetched commit could not be confirmed');
-
-        const project = requireProject(store, projectId);
-        const linked = backendLinkOf(config.dataDir, projectId) !== undefined;
-        const beforeEffect = () => undefined;
-
-        if (linked && deleteLinkedOrigin) {
-            const status = await deleteLinkedOrigin({
-                actor,
-                project,
-                folderId: folder.id,
-                record: {
-                    operationId: `chat-worktree:${randomUUID()}`,
-                    journalId: randomUUID(),
-                    fingerprint: createHash('sha256')
-                        .update(JSON.stringify([projectId, folder.id, pin]))
-                        .digest('hex'),
-                    path: cwd,
-                },
-                origin: pin,
-                beforeEffect,
-            });
-
-            if (status === 'deleted') {
-                await forget();
-
-                return undefined;
-            }
-        }
-
-        if (!actor.owner) {
-            throw unauthorized(
-                linked
-                    ? 'Team GitHub permission is required to delete remote branches on a shared machine'
-                    : 'Only the machine owner can delete remote branches'
-            );
-        }
-
-        await gitSwitch.deleteConfirmedOriginBranch(project, { folder, path: cwd }, pin, beforeEffect);
-
-        return undefined;
-    } catch (error) {
-        if (await isGoneOnOrigin(services, cwd, branch)) {
-            await forget();
-
-            return undefined;
-        }
-
-        // One sentence: advice such as "Preview the removal again" has nothing left to act on.
-        const [reason = ''] = errorMessage(error).split(/\.(?:\s|$)/);
-
-        return `Couldn't delete ${branch} on origin: ${reason}`;
-    }
-}
-
-/** Whether `origin` answers that it has no such branch. One that does not answer is a no. */
-async function isGoneOnOrigin({ gitSwitch }: Services, cwd: string, branch: string): Promise<boolean> {
-    try {
-        const env = await gitSwitch.environment.of(cwd);
-        const listed = await gitRead(cwd, ['ls-remote', '--heads', 'origin', `refs/heads/${branch}`], {
-            env,
-            timeoutMs: LS_REMOTE_TIMEOUT_MS,
-        });
-
-        return listed.ok && listed.stdout.trim() === '';
-    } catch {
-        return false;
-    }
 }

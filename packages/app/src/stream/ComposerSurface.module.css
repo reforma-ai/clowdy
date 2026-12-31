@@ -21,7 +21,9 @@
     @ruleset typography-text-md;
     position: relative;
     display: flex;
+    flex: 0 1 auto;
     flex-direction: column;
+    min-height: 0;
     width: 100%;
     padding: var(--spacing-6);
     border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));

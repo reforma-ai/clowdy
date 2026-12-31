@@ -39,3 +39,11 @@ Dependencies: none
 - [x] Use the theme foreground for Mermaid node outlines on CLO-1202. Verify both modes against the light and dark backgrounds.
 
 Electron rendered a real Markdown list above the timeline at 520 and 720 px. The heading gap is 12 px above and 8 px below. Time labels start at 20 px next to the native list at 20.55 px, with timeline marker centers at 10 px. The classic light diagram uses the near-black foreground stroke and the hand-drawn dark diagram uses the near-white foreground stroke.
+
+## Stronger hand-drawn look
+
+- [x] Strengthen the irregularity across shapes and connections, leaving the labels readable and Classic unchanged. Compare both looks and themes in Electron. Tracked in CLO-1202.
+
+The first revision displaced SVG pixels, which made thin strokes look torn. The follow-up bends the vector outlines and connections by small amounts, using solid fills and preserving labels and arrow markers. Coincident strokes follow the same curve so they read as one line.
+
+Electron comparisons covered flowcharts and sequence diagrams in both themes. A 400 px fixture checked fitting, source view, colored shapes and the window shape's dividers.

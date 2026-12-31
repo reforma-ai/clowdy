@@ -928,6 +928,16 @@ test('the remote Git operations of a place are open to members since revision 6,
     for (const bad of [{}, { migrate: true }, { autoUpdateInterval: '5m' }, { enabled: true, extra: 1 }]) {
         expect(parseBackendWorkspaceBody('git-smart-mode-set', JSON.stringify(bad))).toBeNull();
     }
+    expect(classifyBackendWorkspaceHttpRoute('GET', '/v1/worktree-cleanup')?.ownerOnly).toBe(true);
+    expect(classifyBackendWorkspaceHttpRoute('POST', '/v1/worktree-cleanup')?.ownerOnly).toBe(true);
+    for (const delay of ['off', '1h', '12h', '1d', '3d', '7d']) {
+        expect(
+            JSON.parse(parseBackendWorkspaceBody('worktree-cleanup-set', JSON.stringify({ delay })) ?? 'null')
+        ).toEqual({ delay });
+    }
+    for (const bad of [{}, { delay: '2h' }, { delay: '12h', extra: 1 }]) {
+        expect(parseBackendWorkspaceBody('worktree-cleanup-set', JSON.stringify(bad))).toBeNull();
+    }
     for (const [method, target] of [
         ['GET', `${P}/git/github-access?folderId=f1`],
         ['POST', `${P}/git/github-access`],

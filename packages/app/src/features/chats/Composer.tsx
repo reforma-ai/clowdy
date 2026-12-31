@@ -1946,6 +1946,7 @@ export function Composer({
                             ref={fieldBox}
                             className={styles.fieldBox}
                             data-collapsed={collapsed || undefined}
+                            data-default-height={!minLines || undefined}
                             onFocus={() => {
                                 if (!editMode) setComposerDraftFocused(key, true);
                             }}

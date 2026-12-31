@@ -16,6 +16,7 @@ import {
     DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
     DEFAULT_GLOBAL_PERMISSION,
     DEFAULT_SLEEP_MODE,
+    DEFAULT_WORKTREE_CLEANUP_DELAY,
     folderNames,
     followedPreset,
     isBusyRunStatus,
@@ -249,6 +250,8 @@ import type {
     WorkerSpaceFolderResetRequest,
     WorkerSpaceFolderResetResult,
     WorkspaceId,
+    WorktreeCleanupDelay,
+    WorktreeCleanupSettings,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
 } from '@clowdy/protocol';
@@ -3436,6 +3439,7 @@ export class FixtureTransport implements Transport {
     #gitAutoSync: boolean | undefined;
     #gitSmartMode: boolean | undefined;
     #gitAutoUpdateInterval: GitAutoUpdateInterval | undefined;
+    #worktreeCleanupDelay: WorktreeCleanupDelay | undefined;
     #pullRequestAttribution: boolean | undefined;
     #pullRequestAttributionConflict = false;
 
@@ -3453,6 +3457,15 @@ export class FixtureTransport implements Transport {
             enabled: this.#gitSmartMode ?? true,
             autoUpdateInterval: this.#gitAutoUpdateInterval ?? DEFAULT_GIT_AUTO_UPDATE_INTERVAL,
         };
+    }
+
+    async getWorktreeCleanup(): Promise<WorktreeCleanupSettings> {
+        return { delay: this.#worktreeCleanupDelay ?? DEFAULT_WORKTREE_CLEANUP_DELAY };
+    }
+
+    async setWorktreeCleanup(delay: WorktreeCleanupDelay): Promise<WorktreeCleanupSettings> {
+        this.#worktreeCleanupDelay = delay;
+        return this.getWorktreeCleanup();
     }
 
     async setGitSmartMode(update: GitSmartModeUpdate): Promise<GitSmartModeSettings> {

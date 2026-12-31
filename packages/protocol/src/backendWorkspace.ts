@@ -28,6 +28,7 @@ import {
     MAX_GIT_DISCARD_PATHS,
     MAX_GIT_MESSAGE_CHARS,
     parseGitScope,
+    worktreeCleanupUpdateSchema,
 } from './git';
 import { GITHUB_TOOL_IDS } from './github';
 import {
@@ -1343,6 +1344,14 @@ const OPERATION_SPECS = [
         path: '/v1/git-smart-mode',
         ownerOnly: true,
         bodySchema: gitSmartModeUpdateSchema,
+    }),
+    defineOp({ operation: 'worktree-cleanup-get', method: 'GET', path: '/v1/worktree-cleanup', ownerOnly: true }),
+    defineOp({
+        operation: 'worktree-cleanup-set',
+        method: 'POST',
+        path: '/v1/worktree-cleanup',
+        ownerOnly: true,
+        bodySchema: worktreeCleanupUpdateSchema,
     }),
     defineOp({
         operation: 'server-update-get',

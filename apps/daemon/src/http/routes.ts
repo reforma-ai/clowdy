@@ -34,6 +34,7 @@ import {
     SSH_KEY_TYPES,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
+    worktreeCleanupUpdateSchema,
     worktreeNamesUpdateSchema,
 } from '@clowdy/protocol';
 import { z } from 'zod';
@@ -69,11 +70,13 @@ import {
     readGitSmartModeSettings,
     readPullRequestAttribution,
     readThreadLimits,
+    readWorktreeCleanupDelay,
     writeBrowserSettings,
     writeGitAutoSync,
     writeGitAutoUpdateInterval,
     writeGitSmartMode,
     writePullRequestAttribution,
+    writeWorktreeCleanupDelay,
 } from '../db/appSettings';
 import {
     deleteComposerDraft,
@@ -192,6 +195,7 @@ const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
     /^\/v1\/projects\/[^/]+\/browser-tabs$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
+    /^\/v1\/worktree-cleanup$/,
     /^\/v1\/server-update$/,
     /^\/v1\/server-auto-update$/,
     /^\/v1\/server-release-channel$/,
@@ -899,6 +903,21 @@ export function createRoutes(context: RouteContext): Route[] {
                 })();
                 services.onGitSmartModeChanged?.();
                 return json(settings);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/worktree-cleanup$/,
+            handle: () => json({ delay: readWorktreeCleanupDelay(store.db) }),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/worktree-cleanup$/,
+            handle: async request => {
+                const { delay } = await readJson(request, worktreeCleanupUpdateSchema);
+                const saved = writeWorktreeCleanupDelay(store.db, delay);
+                services.onWorktreeCleanupChanged?.();
+                return json({ delay: saved });
             },
         },
         {

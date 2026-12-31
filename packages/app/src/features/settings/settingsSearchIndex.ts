@@ -675,6 +675,22 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         keywords: 'base branch default checkout main worktree',
     },
     {
+        id: 'worktrees.auto-cleanup',
+        pageId: 'worktrees',
+        targetId: 'worktrees.auto-cleanup',
+        label: m.desktop_settings_worktree_cleanup,
+        description: m.desktop_settings_worktree_cleanup_description,
+        options: () => [
+            m.desktop_settings_worktree_cleanup_off(),
+            m.desktop_settings_worktree_cleanup_1h(),
+            m.desktop_settings_worktree_cleanup_12h(),
+            m.desktop_settings_worktree_cleanup_1d(),
+            m.desktop_settings_worktree_cleanup_3d(),
+            m.desktop_settings_worktree_cleanup_7d(),
+        ],
+        keywords: 'clean cleanup auto remove prune idle archived worktree branch',
+    },
+    {
         id: 'worktrees.branch-prefix',
         pageId: 'worktrees',
         targetId: 'worktrees.branch-prefix',

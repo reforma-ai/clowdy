@@ -1,25 +1,87 @@
 .draft {
+    container: draft-page / size;
     display: flex;
     flex: 1;
     flex-direction: column;
     min-width: 0;
     min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
 }
 
 /* The heading and the message box go together in the middle of the page, a little above its centre, as on a start page. */
 .center {
     display: flex;
-    flex: 1;
+    flex: 1 0 auto;
     flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: calc(var(--spacing-xxl) * 1.5);
+    min-height: 100%;
     padding: var(--spacing-xxl) 0 12vh;
+}
+
+.greetingSlot {
+    display: contents;
 }
 
 /* The chat's own composer column, with the same side padding, so the message box keeps its width when the chat starts. */
 .composerSlot {
     padding-inline: var(--page-inline-inset, var(--spacing-xxl));
+}
+
+/*
+ * When vertical room shrinks (for example when a phone's on-screen keyboard opens), pin the composer inside the visible viewport
+ * so its text field scrolls internally instead of pushing the caret and Send button behind the keyboard.
+ */
+@container draft-page (max-height: 520px) {
+    .center {
+        flex: 1 1 0;
+        height: 100%;
+        min-height: 0;
+        justify-content: flex-end;
+        gap: 0;
+        padding: var(--spacing-sm) 0 var(--page-bottom-inset, var(--spacing-md));
+    }
+
+    .greetingSlot {
+        container: draft-greeting / size;
+        display: flex;
+        flex: 1 1 0;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-height: 0;
+        overflow: hidden;
+    }
+
+    .composerSlot {
+        --composer-field-min-height: calc(2 * var(--spacing-20));
+
+        display: flex;
+        flex: 0 1 auto;
+        flex-direction: column;
+        min-height: 0;
+        max-height: 100%;
+    }
+
+    /* RichInput sets a 3-line inline min-height for draft composers; keep two lines on portrait keyboards so touch caret handles clear the attach button, then drop to one line on ultra-short viewports. */
+    .composerSlot :global([contenteditable='true']) {
+        min-height: var(--composer-field-min-height) !important;
+    }
+}
+
+@container draft-page (max-height: 300px) {
+    .composerSlot {
+        --composer-field-min-height: var(--spacing-20);
+    }
+}
+
+/* Drop the greeting cleanly once the composer needs the room, instead of clipping lines half-way. */
+@container draft-greeting (max-height: 7rem) {
+    .greeting {
+        display: none;
+    }
 }
 
 .machineError {
