@@ -237,7 +237,7 @@ function ProfileSection({ webAuth, onRefreshBackends }: { webAuth: WebAuthBridge
                     {error}
                 </Text>
             )}
-            {!profile && !error && <Text role="status">{m.web_loading_profile()}</Text>}
+            {!profile && !error && <SettingsLayout.Loading label={m.web_loading_profile()} />}
             <SettingsLayout.Card>
                 <SettingsLayout.Row
                     title={m.web_name()}
@@ -545,9 +545,7 @@ function SecuritySection({ webAuth, onOpenSessions }: { webAuth: WebAuthBridge; 
                     description={m.web_choose_how_you_sign_in_to_clowdy()}
                 >
                     {!signInMethods ? (
-                        <Text role="status" color="secondary">
-                            {m.web_loading_sign_in_methods()}
-                        </Text>
+                        <SettingsLayout.Loading label={m.web_loading_sign_in_methods()} />
                     ) : signInMethods.identities.length > 0 ? (
                         <SettingsLayout.Card divided={false} className={styles.sessionCard}>
                             <GridList
@@ -993,7 +991,7 @@ function SessionsPane({ webAuth }: { webAuth: WebAuthBridge }) {
                     )
                 }
             >
-                {!items && !feedback && <Text role="status">{m.web_loading_sessions()}</Text>}
+                {!items && !feedback && <SettingsLayout.Loading label={m.web_loading_sessions()} />}
                 {items?.length === 0 && <SettingsLayout.EmptyCard label={m.web_no_active_sessions()} />}
                 {!!items?.length && (
                     <SettingsLayout.Page>

@@ -2,7 +2,6 @@ import { Button } from '@clowdy/components/Button';
 import { Chip } from '@clowdy/components/Chip';
 import { FileIcon } from '@clowdy/components/FileIcon';
 import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
-import { PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Slot } from '@clowdy/components/Slot';
 import { Text } from '@clowdy/components/Text';
@@ -223,7 +222,7 @@ export const DeveloperToolsPage = observer(function DeveloperToolsPage({
                     headerTarget
                 )}
             {store.status === 'failed' && <ReadFailed message={store.error} onRetry={() => void store.refresh()} />}
-            {!store.tools && store.status !== 'failed' && <PanelLoadingState label={m.desktop_tools_checking()} />}
+            {!store.tools && store.status !== 'failed' && <SettingsLayout.Loading label={m.desktop_tools_checking()} />}
             {groups.map(group => (
                 <SettingsLayout.Section key={group.id} title={group.title()} searchId={`developer-tools.${group.id}`}>
                     <SettingsLayout.Card divided={false} className={styles.card}>

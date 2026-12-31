@@ -224,11 +224,7 @@ export const OrganizationMcpServers = observer(function OrganizationMcpServers({
             ) : visible ? (
                 <SettingsLayout.EmptyCard label={isAdmin ? m.org_mcp_empty() : m.org_mcp_member_empty()} />
             ) : (
-                !error && (
-                    <Text role="status" color="secondary">
-                        {m.common_loading()}
-                    </Text>
-                )
+                !error && <SettingsLayout.Loading />
             )}
             {add && <SettingsLayout.ListActions>{add}</SettingsLayout.ListActions>}
         </SettingsLayout.Section>
