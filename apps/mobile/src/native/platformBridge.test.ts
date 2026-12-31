@@ -332,26 +332,16 @@ describe('native platform integration', () => {
         boundary.getDeliveredNotifications.mockResolvedValue({
             notifications: [{ id: '42', tag: 'chat-open', data: { chatId: 'chat-open' } }],
         });
-        boundary.backendRequest.mockImplementation(async req => {
-            if (req.path === '/v1/machines') {
-                return { ok: true, status: 200, body: req.connectionId === 'cloud' ? [{ id: 'm1' }] : [] };
-            }
-            return { ok: true, status: 200, body: { active: true } };
-        });
 
         boundary.listeners.get('pushNotificationActionPerformed')!({
             actionId: 'tap',
             notification: { id: 'p1', data: { projectId: 'proj-cold', chatId: 'chat-cold', machineId: 'm1' } },
         });
-        await vi.waitFor(() =>
-            expect(boundary.backendRequest).toHaveBeenCalledWith(expect.objectContaining({ path: '/v1/machines' }))
-        );
         const clicked = vi.fn();
         const unsubscribe = onNotificationClick(clicked);
         expect(clicked).toHaveBeenCalledWith({
             projectId: 'proj-cold',
             chatId: 'chat-cold',
-            daemonId: 'enrolled:cloud:m1',
         });
         unsubscribe();
 

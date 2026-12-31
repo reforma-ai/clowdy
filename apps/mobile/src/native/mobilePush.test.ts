@@ -29,7 +29,6 @@ function harness(
         permission?: MobileNotificationPermission;
         connections?: BackendConnection[];
         locale?: string;
-        resolveMachineConnection?: (machineId: string) => string | undefined;
         respond?: (req: BackendRequest) => Promise<BackendResponse> | BackendResponse;
     } = {}
 ) {
@@ -44,7 +43,10 @@ function harness(
     let respond =
         options.respond ??
         ((req: BackendRequest): BackendResponse => {
-            if (req.path === '/v1/session/push') return { ok: true, status: 200, body: { active: true } };
+            if (req.path === '/v1/session/push' && req.method === 'PUT')
+                return { ok: true, status: 200, body: { active: true } };
+            if (req.path === '/v1/session/push' && req.method === 'DELETE')
+                return { ok: true, status: 200, body: { ok: true } };
             return { ok: true, status: 200, body: [] };
         });
 
@@ -87,7 +89,6 @@ function harness(
         getLocale: () => locale.get(),
         preferences,
         onTap,
-        resolveMachineConnection: options.resolveMachineConnection,
     };
     const controller = new MobilePushController(controllerOptions);
     return {
@@ -151,8 +152,8 @@ describe('mobile push registration and lifecycle', () => {
         expect(env.push.register).toHaveBeenCalledTimes(1);
 
         env.listeners.get('registration')!({ value: 'AABBCCDD' });
-        await vi.waitFor(() => expect(env.requests).toHaveLength(1));
-        expect(env.requests[0]).toEqual({
+        await vi.waitFor(() => expect(env.requests.some(req => req.method === 'PUT')).toBe(true));
+        expect(env.requests.find(req => req.method === 'PUT')).toEqual({
             connectionId: 'cloud',
             method: 'PUT',
             path: '/v1/session/push',
@@ -279,21 +280,160 @@ describe('mobile push registration and lifecycle', () => {
         stop();
     });
 
-    it('maps push tap machineId to the matching backend across multiple connections and clears delivered notifications', async () => {
+    it('deletes registrations when permission is withdrawn while running and re-registers when granted again without a restart', async () => {
         const env = harness({
-            connections: [connection({ id: 'cloud' }), connection({ id: 'work' })],
+            connections: [connection({ id: 'cloud' }), connection({ id: 'self' })],
             respond: req => {
-                if (req.path === '/v1/machines') {
-                    return {
-                        ok: true,
-                        status: 200,
-                        body: req.connectionId === 'work' ? [{ id: 'machine-work' }] : [{ id: 'machine-cloud' }],
-                    };
+                if (req.method === 'DELETE' && req.connectionId === 'self') {
+                    return { ok: false, status: 404, error: 'not_found' };
                 }
+                if (req.method === 'DELETE') return { ok: true, status: 200, body: { ok: true } };
                 return { ok: true, status: 200, body: { active: req.connectionId === 'cloud' } };
             },
         });
-        env.push.getDeliveredNotifications.mockResolvedValue({
+        const stop = env.controller.start();
+        await vi.waitFor(() => expect(env.push.register).toHaveBeenCalledTimes(1));
+        env.listeners.get('registration')!({ value: 'token-1' });
+        await vi.waitFor(() => expect(env.requests).toHaveLength(2));
+        expect(env.controller.isActiveForDaemon('enrolled:cloud:m1')).toBe(true);
+
+        // Permission withdrawn in OS settings while running -> DELETE sent once to every connected backend.
+        env.setPermission('denied');
+        await env.controller.onResume();
+        expect(env.controller.isActiveForDaemon('enrolled:cloud:m1')).toBe(false);
+        expect(env.requests.slice(2).map(req => [req.connectionId, req.method, req.path])).toEqual([
+            ['cloud', 'DELETE', '/v1/session/push'],
+            ['self', 'DELETE', '/v1/session/push'],
+        ]);
+
+        // Another resume while still denied does not repeat DELETE (both 200 and 404 counted as done).
+        await env.controller.onResume();
+        expect(env.requests).toHaveLength(4);
+
+        // Permission turned back on without restarting -> PUT sent again even with the same token and preferences.
+        env.setPermission('granted');
+        await env.controller.onResume();
+        expect(env.requests.slice(4).map(req => [req.connectionId, req.method, req.path])).toEqual([
+            ['cloud', 'PUT', '/v1/session/push'],
+            ['self', 'PUT', '/v1/session/push'],
+        ]);
+        expect(env.controller.isActiveForDaemon('enrolled:cloud:m1')).toBe(true);
+        stop();
+    });
+
+    it('sends DELETE on a fresh start when permission is already withdrawn, and for a connection that connects later', async () => {
+        const env = harness({
+            permission: 'denied',
+            connections: [
+                connection({ id: 'cloud' }),
+                connection({ id: 'old', status: 'connected' }),
+                connection({ id: 'later', status: 'unreachable' }),
+            ],
+            respond: req => {
+                if (req.connectionId === 'old') return { ok: false, status: 401, error: 'unauthorized' };
+                return { ok: true, status: 200, body: { ok: true } };
+            },
+        });
+        const stop = env.controller.start();
+        await vi.waitFor(() => expect(env.requests).toHaveLength(2));
+        expect(env.push.register).not.toHaveBeenCalled();
+        expect(env.requests.map(req => [req.connectionId, req.method, req.path])).toEqual([
+            ['cloud', 'DELETE', '/v1/session/push'],
+            ['old', 'DELETE', '/v1/session/push'],
+        ]);
+
+        // Repeated resume skips cloud (200) and old (401).
+        await env.controller.onResume();
+        expect(env.requests).toHaveLength(2);
+
+        // Connection that finishes connecting later while still denied also gets DELETE once.
+        env.setConnections([
+            connection({ id: 'cloud' }),
+            connection({ id: 'old', status: 'connected' }),
+            connection({ id: 'later', status: 'connected' }),
+        ]);
+        await vi.waitFor(() => expect(env.requests).toHaveLength(3));
+        expect(env.requests[2]).toEqual({
+            connectionId: 'later',
+            method: 'DELETE',
+            path: '/v1/session/push',
+        });
+
+        await env.controller.onResume();
+        expect(env.requests).toHaveLength(3);
+        stop();
+    });
+
+    it('orders DELETE after an in-flight PUT when permission is withdrawn so the late PUT cannot re-register', async () => {
+        let releasePut!: (res: BackendResponse) => void;
+        const order: string[] = [];
+        const env = harness({
+            respond: req => {
+                order.push(`start:${req.method}`);
+                if (req.method === 'PUT') {
+                    return new Promise(resolve => {
+                        releasePut = res => {
+                            order.push('end:PUT');
+                            resolve(res);
+                        };
+                    });
+                }
+                order.push('end:DELETE');
+                return { ok: true, status: 200, body: { ok: true } };
+            },
+        });
+        const stop = env.controller.start();
+        await vi.waitFor(() => expect(env.push.register).toHaveBeenCalledTimes(1));
+        env.listeners.get('registration')!({ value: 'token-1' });
+        await vi.waitFor(() => expect(releasePut).toBeTypeOf('function'));
+
+        env.setPermission('denied');
+        const resumeDone = env.controller.onResume();
+        await Promise.resolve();
+
+        // DELETE has not started yet while PUT is still in flight.
+        expect(order).toEqual(['start:PUT']);
+
+        // Finish the in-flight PUT -> stale response is ignored, and DELETE runs strictly after it.
+        releasePut({ ok: true, status: 200, body: { active: true } });
+        await resumeDone;
+        expect(order).toEqual(['start:PUT', 'end:PUT', 'start:DELETE', 'end:DELETE']);
+        expect(env.controller.isActiveForDaemon('enrolled:cloud:m1')).toBe(false);
+        stop();
+    });
+
+    it('retries DELETE on resume after a network error until it succeeds', async () => {
+        let mode: 'throw' | 'unreachable' | 'ok' = 'throw';
+        const env = harness({
+            permission: 'denied',
+            respond: () => {
+                if (mode === 'throw') return Promise.reject(new TypeError('Offline'));
+                if (mode === 'unreachable') return { ok: false, status: 0, error: 'unreachable' };
+                return { ok: true, status: 200, body: { ok: true } };
+            },
+        });
+        const stop = env.controller.start();
+        await vi.waitFor(() => expect(env.requests).toHaveLength(1));
+
+        mode = 'unreachable';
+        await env.controller.onResume();
+        expect(env.requests).toHaveLength(2);
+
+        mode = 'ok';
+        await env.controller.onResume();
+        expect(env.requests).toHaveLength(3);
+
+        // Once succeeded, further resumes do not repeat DELETE.
+        await env.controller.onResume();
+        expect(env.requests).toHaveLength(3);
+        stop();
+    });
+
+    it('opens the tapped chat immediately without backend lookups, clears delivered notifications and tolerates plugin rejection', async () => {
+        const env = harness({
+            connections: [connection({ id: 'cloud' }), connection({ id: 'work' })],
+        });
+        env.push.getDeliveredNotifications.mockResolvedValueOnce({
             notifications: [
                 { id: '1', tag: 'chat-7', data: {} },
                 { id: '2', data: { chatId: 'chat-7' } },
@@ -310,13 +450,11 @@ describe('mobile push registration and lifecycle', () => {
                 data: { projectId: 'proj-9', chatId: 'chat-7', machineId: 'machine-work' },
             },
         });
-        await vi.waitFor(() =>
-            expect(env.onTap).toHaveBeenCalledWith({
-                projectId: 'proj-9',
-                chatId: 'chat-7',
-                daemonId: 'enrolled:work:machine-work',
-            })
-        );
+        expect(env.onTap).toHaveBeenCalledExactlyOnceWith({
+            projectId: 'proj-9',
+            chatId: 'chat-7',
+        });
+        expect(env.requests.filter(req => req.path === '/v1/machines')).toHaveLength(0);
         await vi.waitFor(() =>
             expect(env.push.removeDeliveredNotifications).toHaveBeenCalledWith({
                 notifications: [
@@ -325,34 +463,9 @@ describe('mobile push registration and lifecycle', () => {
                 ],
             })
         );
-        stop();
-    });
 
-    it('uses the cached machine directory immediately when available and tolerates delivered-notification rejection', async () => {
-        const env = harness({
-            connections: [connection({ id: 'cloud' }), connection({ id: 'work' })],
-            resolveMachineConnection: machineId => (machineId === 'machine-cached' ? 'cloud' : undefined),
-        });
-        env.push.getDeliveredNotifications.mockRejectedValue(new Error('not registered'));
-        const stop = env.controller.start();
-        await vi.waitFor(() => expect(env.listeners.has('pushNotificationActionPerformed')).toBe(true));
-
-        env.listeners.get('pushNotificationActionPerformed')!({
-            actionId: 'tap',
-            notification: {
-                id: 'msg-2',
-                data: { projectId: 'proj-1', chatId: 'chat-2', machineId: 'machine-cached' },
-            },
-        });
-        await vi.waitFor(() =>
-            expect(env.onTap).toHaveBeenCalledWith({
-                projectId: 'proj-1',
-                chatId: 'chat-2',
-                daemonId: 'enrolled:cloud:machine-cached',
-            })
-        );
-        expect(env.requests.filter(req => req.path === '/v1/machines')).toHaveLength(0);
-        await expect(env.controller.clearDeliveredForChat('chat-2')).resolves.toBeUndefined();
+        env.push.getDeliveredNotifications.mockRejectedValueOnce(new Error('not registered'));
+        await expect(env.controller.clearDeliveredForChat('chat-7')).resolves.toBeUndefined();
         stop();
     });
 });

@@ -2,7 +2,7 @@ import { App } from '@capacitor/app';
 import { Capacitor, type PluginListenerHandle } from '@capacitor/core';
 import { LocalNotifications } from '@capacitor/local-notifications';
 import { PushNotifications, type PushNotificationsPlugin } from '@capacitor/push-notifications';
-import { enrolledDaemonId, parseEnrolledDaemonId } from '@clowdy/app/bridge/daemons';
+import { parseEnrolledDaemonId } from '@clowdy/app/bridge/daemons';
 import { type NotificationPreferences, notificationPreferences } from '@clowdy/app/platform/mobileHooks';
 import { getLocale } from '@clowdy/i18n';
 import { BACKEND_PUSH_APP_IDS, type BackendPushRegistration } from '@clowdy/protocol';
@@ -26,14 +26,6 @@ function parsePushAppId(value: unknown): PushAppId | null {
         : null;
 }
 
-function tryEnrolledDaemonId(connectionId: string, machineId: string): string | undefined {
-    try {
-        return enrolledDaemonId(connectionId, machineId);
-    } catch {
-        return undefined;
-    }
-}
-
 export interface MobilePushBackends {
     list(): Promise<BackendConnection[]>;
     request<T = unknown>(req: BackendRequest): Promise<BackendResponse<T>>;
@@ -54,7 +46,6 @@ export interface MobilePushOptions {
     getLocale?: () => string;
     preferences?: Pick<NotificationPreferences, 'scope' | 'intermediateReply' | 'completionSound' | 'attentionSound'>;
     onTap?: (target: NotificationTarget) => void;
-    resolveMachineConnection?: (machineId: string) => string | undefined;
 }
 
 /** Coordinates native push registration, backend preference sync, deduplication state, tap routing and cleanup. */
@@ -68,7 +59,6 @@ export class MobilePushController {
     readonly #getLocale: () => string;
     readonly #preferences: NonNullable<MobilePushOptions['preferences']>;
     readonly #onTap: (target: NotificationTarget) => void;
-    readonly #resolveMachineConnection?: (machineId: string) => string | undefined;
 
     readonly #handles: PluginListenerHandle[] = [];
     readonly #stops: (() => void)[] = [];
@@ -77,16 +67,17 @@ export class MobilePushController {
     readonly #lastSent = new Map<string, string>();
     readonly #needsRetry = new Set<string>();
     readonly #everRegistered = new Set<string>();
+    readonly #deleted = new Map<string, string>();
     readonly #sequence = new Map<string, number>();
+    readonly #connectionQueue = new Map<string, Promise<void>>();
 
     #disposed = false;
     #started = false;
-    #permissionGranted = false;
+    #permission: 'unknown' | 'granted' | 'not-granted' = 'unknown';
     #token: string | null = null;
     #configured?: Promise<boolean>;
     #appId?: Promise<PushAppId | null>;
     #permissionSeq = 0;
-    #tapSeq = 0;
 
     constructor(options: MobilePushOptions = {}) {
         this.#platform = options.platform ?? (Capacitor.getPlatform() === 'ios' ? 'ios' : 'android');
@@ -104,7 +95,6 @@ export class MobilePushController {
         this.#getLocale = options.getLocale ?? getLocale;
         this.#preferences = options.preferences ?? notificationPreferences;
         this.#onTap = options.onTap ?? (() => undefined);
-        this.#resolveMachineConnection = options.resolveMachineConnection;
     }
 
     start(): () => void {
@@ -135,9 +125,9 @@ export class MobilePushController {
                 const data = record(notification?.data);
                 const projectId = typeof data.projectId === 'string' ? data.projectId.trim() : '';
                 const chatId = typeof data.chatId === 'string' ? data.chatId.trim() : '';
-                const machineId = typeof data.machineId === 'string' ? data.machineId.trim() : '';
                 if (!projectId || !chatId) return;
-                void this.#handleTap({ projectId, chatId, ...(machineId && { machineId }) });
+                this.#onTap({ projectId, chatId });
+                void this.clearDeliveredForChat(chatId);
             })
         );
 
@@ -198,7 +188,7 @@ export class MobilePushController {
     async onPermissionGranted(): Promise<void> {
         if (this.#disposed) return;
         this.#permissionSeq++;
-        this.#permissionGranted = true;
+        this.#markPermissionGranted();
         await this.#ensureRegistered();
     }
 
@@ -208,11 +198,10 @@ export class MobilePushController {
         const permission = await this.#checkPermission().catch(() => 'denied' as const);
         if (this.#disposed || seq !== this.#permissionSeq) return;
         if (permission !== 'granted') {
-            this.#permissionGranted = false;
-            this.#active.clear();
+            await this.#handlePermissionNotGranted();
             return;
         }
-        this.#permissionGranted = true;
+        this.#markPermissionGranted();
         await this.#ensureRegistered();
     }
 
@@ -222,16 +211,16 @@ export class MobilePushController {
         const permission = await this.#checkPermission().catch(() => 'denied' as const);
         if (this.#disposed || seq !== this.#permissionSeq) return;
         if (permission !== 'granted') {
-            this.#permissionGranted = false;
-            this.#active.clear();
+            await this.#handlePermissionNotGranted();
             return;
         }
-        this.#permissionGranted = true;
+        const wasNotGranted = this.#permission !== 'granted';
+        this.#markPermissionGranted();
         if (!this.#token) {
             await this.#ensureRegistered();
             return;
         }
-        await this.#syncAll({ retryInactive: true });
+        await this.#syncAll({ retryInactive: !wasNotGranted });
     }
 
     async clearDeliveredForChat(chatId: string): Promise<void> {
@@ -251,6 +240,43 @@ export class MobilePushController {
         } catch {
             // The plugin may reject before native registration completes (for example on iOS before APNs callback).
         }
+    }
+
+    #markPermissionGranted(): void {
+        if (this.#permission !== 'granted') {
+            this.#deleted.clear();
+            this.#bumpAllSequences();
+        }
+        this.#permission = 'granted';
+    }
+
+    async #handlePermissionNotGranted(): Promise<void> {
+        this.#permission = 'not-granted';
+        this.#active.clear();
+        this.#lastSent.clear();
+        this.#needsRetry.clear();
+        this.#everRegistered.clear();
+        this.#bumpAllSequences();
+        const connected = [...this.#connections.values()].filter(connection => connection.status === 'connected');
+        await Promise.all(connected.map(connection => this.#deleteConnection(connection)));
+    }
+
+    #bumpAllSequences(): void {
+        for (const id of new Set([...this.#connections.keys(), ...this.#sequence.keys()])) {
+            this.#sequence.set(id, (this.#sequence.get(id) ?? 0) + 1);
+        }
+    }
+
+    #enqueue(connectionId: string, task: () => Promise<void>): Promise<void> {
+        const previous = this.#connectionQueue.get(connectionId) ?? Promise.resolve();
+        const next = previous.catch(() => undefined).then(task);
+        this.#connectionQueue.set(connectionId, next);
+        void next.finally(() => {
+            if (this.#connectionQueue.get(connectionId) === next) {
+                this.#connectionQueue.delete(connectionId);
+            }
+        });
+        return next;
     }
 
     #listen(promise: Promise<PluginListenerHandle>): void {
@@ -277,7 +303,7 @@ export class MobilePushController {
     }
 
     async #ensureRegistered(): Promise<void> {
-        if (this.#disposed || !this.#permissionGranted) return;
+        if (this.#disposed || this.#permission !== 'granted') return;
         if (!(await this.#isConfigured()) || this.#disposed) return;
         const appId = await this.#resolveAppId();
         if (!appId || this.#disposed) return;
@@ -297,6 +323,7 @@ export class MobilePushController {
         this.#lastSent.delete(connectionId);
         this.#needsRetry.delete(connectionId);
         this.#everRegistered.delete(connectionId);
+        this.#deleted.delete(connectionId);
         this.#sequence.set(connectionId, (this.#sequence.get(connectionId) ?? 0) + 1);
     }
 
@@ -319,13 +346,18 @@ export class MobilePushController {
             }
             if (previous?.user?.id !== connection.user?.id || previous?.status !== 'connected') {
                 this.#lastSent.delete(connection.id);
+                if (previous?.user?.id !== connection.user?.id) this.#deleted.delete(connection.id);
             }
-            void this.#syncConnection(connection);
+            if (this.#permission === 'granted') {
+                void this.#syncConnection(connection);
+            } else if (this.#permission === 'not-granted') {
+                void this.#deleteConnection(connection);
+            }
         }
     }
 
     async #syncAll({ retryInactive = false }: { retryInactive?: boolean } = {}): Promise<void> {
-        if (this.#disposed || !this.#permissionGranted || !this.#token) return;
+        if (this.#disposed || this.#permission !== 'granted' || !this.#token) return;
         const targets = [...this.#connections.values()].filter(connection => {
             if (connection.status !== 'connected') return false;
             if (!retryInactive) return true;
@@ -335,123 +367,115 @@ export class MobilePushController {
     }
 
     async #syncConnection(connection: BackendConnection): Promise<void> {
-        if (this.#disposed || !this.#permissionGranted || !this.#token || connection.status !== 'connected') return;
-        const appId = await this.#resolveAppId();
-        if (!appId || this.#disposed || !this.#permissionGranted || !this.#token) return;
+        if (this.#disposed || this.#permission !== 'granted' || !this.#token || connection.status !== 'connected')
+            return;
+        const seq = (this.#sequence.get(connection.id) ?? 0) + 1;
+        this.#sequence.set(connection.id, seq);
 
-        const current = this.#connections.get(connection.id);
-        if (!current || current.status !== 'connected') return;
+        await this.#enqueue(connection.id, async () => {
+            if (
+                this.#disposed ||
+                this.#permission !== 'granted' ||
+                !this.#token ||
+                this.#sequence.get(connection.id) !== seq
+            )
+                return;
+            const appId = await this.#resolveAppId();
+            if (
+                !appId ||
+                this.#disposed ||
+                this.#permission !== 'granted' ||
+                !this.#token ||
+                this.#sequence.get(connection.id) !== seq
+            )
+                return;
 
-        const body: BackendPushRegistration = {
-            platform: this.#platform,
-            appId,
-            token: this.#token,
-            locale: this.#getLocale(),
-            scope: this.#preferences.scope,
-            replies: this.#preferences.intermediateReply,
-            completionSound: this.#preferences.completionSound !== 'none',
-            attentionSound: this.#preferences.attentionSound !== 'none',
-        };
-        const userId = current.user?.id ?? '';
-        const key = JSON.stringify({ userId, body });
-        if (this.#lastSent.get(connection.id) === key && !this.#needsRetry.has(connection.id)) return;
+            const current = this.#connections.get(connection.id);
+            if (!current || current.status !== 'connected') return;
+
+            const body: BackendPushRegistration = {
+                platform: this.#platform,
+                appId,
+                token: this.#token,
+                locale: this.#getLocale(),
+                scope: this.#preferences.scope,
+                replies: this.#preferences.intermediateReply,
+                completionSound: this.#preferences.completionSound !== 'none',
+                attentionSound: this.#preferences.attentionSound !== 'none',
+            };
+            const userId = current.user?.id ?? '';
+            const key = JSON.stringify({ userId, body });
+            if (this.#lastSent.get(connection.id) === key && !this.#needsRetry.has(connection.id)) return;
+
+            let response: BackendResponse<{ active?: boolean }>;
+            try {
+                response = await this.#backends.request<{ active?: boolean }>({
+                    connectionId: connection.id,
+                    method: 'PUT',
+                    path: '/v1/session/push',
+                    body,
+                });
+            } catch {
+                if (this.#disposed || this.#sequence.get(connection.id) !== seq || this.#permission !== 'granted')
+                    return;
+                this.#active.set(connection.id, false);
+                this.#lastSent.delete(connection.id);
+                this.#needsRetry.add(connection.id);
+                return;
+            }
+
+            if (this.#disposed || this.#sequence.get(connection.id) !== seq || this.#permission !== 'granted') return;
+            const latest = this.#connections.get(connection.id);
+            if (!latest || latest.status !== 'connected' || (latest.user?.id ?? '') !== userId) return;
+
+            if (response.ok) {
+                this.#active.set(connection.id, response.body?.active === true);
+                this.#lastSent.set(connection.id, key);
+                this.#needsRetry.delete(connection.id);
+                this.#everRegistered.add(connection.id);
+            } else {
+                this.#active.set(connection.id, false);
+                this.#lastSent.delete(connection.id);
+                this.#needsRetry.add(connection.id);
+            }
+        });
+    }
+
+    async #deleteConnection(connection: BackendConnection): Promise<void> {
+        if (this.#disposed || this.#permission !== 'not-granted' || connection.status !== 'connected') return;
+        const userId = connection.user?.id ?? '';
+        if (this.#deleted.get(connection.id) === userId) return;
 
         const seq = (this.#sequence.get(connection.id) ?? 0) + 1;
         this.#sequence.set(connection.id, seq);
 
-        let response: BackendResponse<{ active?: boolean }>;
-        try {
-            response = await this.#backends.request<{ active?: boolean }>({
-                connectionId: connection.id,
-                method: 'PUT',
-                path: '/v1/session/push',
-                body,
-            });
-        } catch {
-            if (this.#disposed || this.#sequence.get(connection.id) !== seq) return;
-            this.#active.set(connection.id, false);
-            this.#lastSent.delete(connection.id);
-            this.#needsRetry.add(connection.id);
-            return;
-        }
+        await this.#enqueue(connection.id, async () => {
+            if (this.#disposed || this.#permission !== 'not-granted' || this.#sequence.get(connection.id) !== seq)
+                return;
+            const current = this.#connections.get(connection.id);
+            if (!current || current.status !== 'connected') return;
+            const currentUserId = current.user?.id ?? '';
+            if (this.#deleted.get(connection.id) === currentUserId) return;
 
-        if (this.#disposed || this.#sequence.get(connection.id) !== seq) return;
-        const latest = this.#connections.get(connection.id);
-        if (!latest || latest.status !== 'connected' || (latest.user?.id ?? '') !== userId) return;
-
-        if (response.ok) {
-            this.#active.set(connection.id, response.body?.active === true);
-            this.#lastSent.set(connection.id, key);
-            this.#needsRetry.delete(connection.id);
-            this.#everRegistered.add(connection.id);
-        } else {
-            this.#active.set(connection.id, false);
-            this.#lastSent.delete(connection.id);
-            this.#needsRetry.add(connection.id);
-        }
-    }
-
-    async #handleTap(target: { projectId: string; chatId: string; machineId?: string }): Promise<void> {
-        const seq = ++this.#tapSeq;
-        const daemonId = target.machineId ? await this.#resolveDaemonId(target.machineId) : undefined;
-        if (this.#disposed || seq !== this.#tapSeq) return;
-        this.#onTap({
-            projectId: target.projectId,
-            chatId: target.chatId,
-            ...(daemonId && { daemonId }),
-        });
-        void this.clearDeliveredForChat(target.chatId);
-    }
-
-    async #resolveDaemonId(machineId: string): Promise<string | undefined> {
-        const directConnectionId = this.#resolveMachineConnection?.(machineId);
-        if (directConnectionId) return tryEnrolledDaemonId(directConnectionId, machineId);
-
-        const connections = await this.#backends.list().catch(() => [...this.#connections.values()]);
-        if (this.#disposed) return undefined;
-        const connected = connections.filter(connection => connection.status === 'connected');
-
-        if (connected.length === 1) {
-            return tryEnrolledDaemonId(connected[0]!.id, machineId);
-        }
-
-        if (connected.length > 1) {
-            const ordered = [
-                ...connected.filter(connection => this.#active.get(connection.id) === true),
-                ...connected.filter(connection => this.#active.get(connection.id) !== true),
-            ];
-            const matches = await Promise.all(
-                ordered.map(async connection => {
-                    const response = await this.#backends
-                        .request<unknown[]>({
-                            connectionId: connection.id,
-                            method: 'GET',
-                            path: '/v1/machines',
-                        })
-                        .catch(() => null);
-                    const found =
-                        response?.ok &&
-                        Array.isArray(response.body) &&
-                        response.body.some(item => record(item).id === machineId);
-                    return found ? connection.id : null;
-                })
-            );
-            const matched = matches.find((id): id is string => id !== null);
-            if (matched) return tryEnrolledDaemonId(matched, machineId);
-
-            const activeConnections = ordered.filter(connection => this.#active.get(connection.id) === true);
-            if (activeConnections.length === 1) {
-                return tryEnrolledDaemonId(activeConnections[0]!.id, machineId);
+            let response: BackendResponse;
+            try {
+                response = await this.#backends.request({
+                    connectionId: connection.id,
+                    method: 'DELETE',
+                    path: '/v1/session/push',
+                });
+            } catch {
+                return;
             }
-            return undefined;
-        }
 
-        const activeConnections = connections.filter(connection => this.#active.get(connection.id) === true);
-        if (activeConnections.length === 1) return tryEnrolledDaemonId(activeConnections[0]!.id, machineId);
+            if (this.#disposed || this.#permission !== 'not-granted' || this.#sequence.get(connection.id) !== seq)
+                return;
+            const latest = this.#connections.get(connection.id);
+            if (!latest || latest.status !== 'connected' || (latest.user?.id ?? '') !== currentUserId) return;
 
-        const signedIn = connections.filter(connection => connection.status !== 'signedOut');
-        if (signedIn.length === 1) return tryEnrolledDaemonId(signedIn[0]!.id, machineId);
-
-        return undefined;
+            if (response.ok || response.status === 404 || response.status === 401) {
+                this.#deleted.set(connection.id, currentUserId);
+            }
+        });
     }
 }

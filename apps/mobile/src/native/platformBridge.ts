@@ -41,15 +41,6 @@ function dispatchNotificationTarget(target: NotificationTarget): void {
     for (const listener of notificationListeners) listener(target);
 }
 
-function findConnectionForMachine(machineId: string): string | undefined {
-    const directories = activeRoot?.backends?.directories;
-    if (!directories) return undefined;
-    for (const [connectionId, directory] of directories.entries()) {
-        if (directory.machines.some(machine => machine.id === machineId)) return connectionId;
-    }
-    return undefined;
-}
-
 export function onNotificationClick(listener: (target: NotificationTarget) => void): () => void {
     notificationListeners.add(listener);
     if (pendingNotification) {
@@ -139,7 +130,6 @@ export function installPlatformBridge(): () => void {
         ? new MobilePushController({
               platform: android ? 'android' : 'ios',
               onTap: dispatchNotificationTarget,
-              resolveMachineConnection: findConnectionForMachine,
           })
         : undefined;
     pushController = push;
