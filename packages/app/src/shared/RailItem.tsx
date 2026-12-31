@@ -2,8 +2,16 @@ import { Tooltip } from '@clowdy/components/Tooltip';
 import { cn } from '@clowdy/lib';
 
 import styles from './RailItem.module.css';
+import { StatusDot } from './StatusDot';
 
 import type { ComponentProps, ComponentType, ReactNode, SVGProps } from 'react';
+import type { StatusDotProps } from './StatusDot';
+
+export interface RailDot {
+    label: string;
+    tone?: StatusDotProps['tone'];
+    live?: boolean;
+}
 
 interface RailItemCommonProps {
     label: string;
@@ -13,8 +21,8 @@ interface RailItemCommonProps {
     /** The current item is drawn in the primary colour instead of the neutral one, as Reforma's rail does for the chat that is open. */
     accent?: boolean;
     disabled?: boolean;
-    /** A status dot on the glyph, described after the item's label for screen readers. */
-    dot?: { label: string; tone?: 'primary' | 'neutral' | 'success' };
+    /** A status dot on the glyph, described after the item's label for screen readers. A `live` one pulses, as the dot of a working chat does. */
+    dot?: RailDot;
     /** The label is drawn under the glyph. Off, the item is the glyph alone: its name stays on the button for screen readers, and the tooltip says it when it says nothing else. */
     showLabel?: boolean;
     /** What a tooltip says (the label is on the button already, so it is for the key that does the same); none, no tooltip. */
@@ -77,7 +85,14 @@ export function RailItem({
             >
                 <span className={styles.glyph}>
                     {Icon ? <Icon width={size} height={size} aria-hidden /> : glyph}
-                    {dot && <span className={styles.dot} data-tone={dot.tone} />}
+                    {dot && (
+                        <StatusDot
+                            size="xs"
+                            tone={dot.tone ?? 'primary'}
+                            status={dot.live ? 'running' : undefined}
+                            className={styles.dot}
+                        />
+                    )}
                 </span>
                 {showLabel && <span className={styles.label}>{label}</span>}
             </button>
