@@ -1,5 +1,5 @@
 import { toast } from '@clowdy/components/Toast';
-import { reaction } from 'mobx';
+import { reaction, when } from 'mobx';
 
 import { type BackendsBridge, CLOUD_BACKEND_CONNECTION_ID } from './bridge/backends';
 import { TEST_NOTIFICATION_ID } from './bridge/bridge';
@@ -268,9 +268,16 @@ export function createWebRoot({
         webAuth,
     });
     const stopWorkspaceStatus = backendsBridge.onWorkspaceStatus?.(status => root.applyWorkspaceStatus(status));
-    const stopNotificationClicks = onNotificationClick?.(({ projectId, chatId }) =>
-        root.activity.open(projectId, chatId)
-    );
+    let stopPendingNotification: (() => void) | undefined;
+    const stopNotificationClicks = onNotificationClick?.(({ projectId, chatId }) => {
+        stopPendingNotification?.();
+        // A native tap can launch the app before its connected device has loaded the project.
+        stopPendingNotification = when(
+            () => !!root.projectById(projectId) && !!root.projectById(root.uiProjectIdFor(projectId)),
+            () => root.activity.open(projectId, chatId),
+            { timeout: 30_000, onError: () => undefined }
+        );
+    });
     const stopTokenWatch = onTokenChange?.(token => root.daemons.applyEnrolledToken(connectionId, token));
     const stopWatchingLinks = root.watchLinks();
     const stopSharedRefresh = root.startSharedRefresh();
@@ -302,6 +309,7 @@ export function createWebRoot({
         stopBrowserWake();
         stopWorkspaceStatus?.();
         stopNotificationClicks?.();
+        stopPendingNotification?.();
         stopTokenWatch?.();
         backendsStarted.stop();
         stopWatchingLinks();

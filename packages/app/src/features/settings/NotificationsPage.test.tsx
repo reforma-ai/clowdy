@@ -5,9 +5,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { TEST_NOTIFICATION_ID } from '../../bridge/bridge';
+import { registerMobilePlatformHooks } from '../../platform/mobileHooks';
 import { notificationPreferences } from '../notifications/notificationPreferences';
 import { SoundPreview } from '../notifications/soundPreview';
 import { NotificationsPage } from './NotificationsPage';
+
+import type { MobileNotificationPermission } from '../../platform/mobileHooks';
 
 (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -62,6 +65,35 @@ function draw() {
 }
 
 describe('notification settings', () => {
+    it('asks for mobile permission only when Allow is pressed', async () => {
+        let permission: MobileNotificationPermission = 'prompt';
+        const requestPermission = vi.fn(async () => (permission = 'granted' as const));
+        const unregister = registerMobilePlatformHooks({
+            notifications: {
+                getPermission: async () => permission,
+                requestPermission,
+                show: async () => undefined,
+            },
+        });
+        try {
+            await draw();
+            expect(element.textContent).toContain('Not requested');
+            expect(trigger('In-app toast')).toBeUndefined();
+            expect(requestPermission).not.toHaveBeenCalled();
+            await press(trigger('Allow'));
+            expect(requestPermission).toHaveBeenCalledTimes(1);
+            expect(element.textContent).toContain('Allowed');
+            expect(trigger('Allow')).toBeUndefined();
+
+            permission = 'denied';
+            await act(async () => window.dispatchEvent(new Event('focus')));
+            expect(element.textContent).toContain('Allow Clowdy notifications in your device settings');
+            expect(trigger('Allow')).toBeUndefined();
+        } finally {
+            unregister();
+        }
+    });
+
     it.each([
         ['darwin', true, true, 'In menu bar'],
         ['darwin', false, false, 'In menu bar'],

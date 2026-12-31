@@ -22,10 +22,12 @@ const boundary = vi.hoisted(() => {
     return {
         listeners,
         listen,
+        getPlatform: vi.fn(() => 'android'),
         closeAll: vi.fn(async () => undefined),
         rmdir: vi.fn(async (_options: unknown) => undefined),
         checkPermissions: vi.fn(async () => ({ display: 'granted' })),
-        requestPermissions: vi.fn(),
+        requestPermissions: vi.fn(async () => ({ display: 'granted' })),
+        createChannel: vi.fn(async (_channel: unknown) => undefined),
         schedule: vi.fn(async (_options: unknown) => undefined),
         share: vi.fn(async (_options: unknown) => ({ activityType: '' })),
         writeFile: vi.fn(async (_options: unknown) => ({ uri: 'file:///cache/shared.bin' })),
@@ -36,13 +38,12 @@ const boundary = vi.hoisted(() => {
 vi.mock('@capacitor/app', () => ({
     App: {
         addListener: boundary.listen,
-        getState: async () => ({ isActive: true }),
         minimizeApp: boundary.minimize,
     },
 }));
 vi.mock('@capacitor/browser', () => ({ Browser: { addListener: boundary.listen, open: vi.fn() } }));
 vi.mock('@capacitor/core', () => ({
-    Capacitor: { getPlatform: () => 'android' },
+    Capacitor: { getPlatform: boundary.getPlatform },
     SystemBars: { setStyle: vi.fn(async () => undefined) },
     SystemBarsStyle: { Dark: 'DARK', Light: 'LIGHT' },
 }));
@@ -70,6 +71,7 @@ vi.mock('@capacitor/local-notifications', () => ({
         addListener: boundary.listen,
         checkPermissions: boundary.checkPermissions,
         requestPermissions: boundary.requestPermissions,
+        createChannel: boundary.createChannel,
         schedule: boundary.schedule,
     },
 }));
@@ -81,6 +83,7 @@ vi.mock('./mobileBackends', () => ({ mobileBackends: { wakeSignInPoll: boundary.
 let stop: () => void;
 beforeEach(async () => {
     vi.clearAllMocks();
+    boundary.getPlatform.mockReturnValue('android');
     boundary.listeners.clear();
     stop = installPlatformBridge();
     await Promise.resolve();
@@ -96,12 +99,23 @@ describe('native platform integration', () => {
         daemonId: 'device-1',
     };
 
-    it('leaves foreground notifications in the app and routes background taps to the original chat', async () => {
-        const hooks = getMobilePlatformHooks();
-        expect(await hooks.notifyLocal!(notification)).toBe(false);
-        expect(boundary.schedule).not.toHaveBeenCalled();
+    it('posts Android notifications in the foreground and background and opens the chat on tap', async () => {
+        const notifications = getMobilePlatformHooks().notifications!;
+        await notifications.show(notification, true);
         boundary.listeners.get('appStateChange')!({ isActive: false });
-        expect(await hooks.notifyLocal!(notification)).toBe(true);
+        await notifications.show(notification, false);
+        expect(boundary.createChannel).toHaveBeenCalledTimes(2);
+        expect(boundary.createChannel).toHaveBeenCalledWith(
+            expect.objectContaining({ id: 'chat-activity', importance: 4 })
+        );
+        expect(boundary.schedule).toHaveBeenNthCalledWith(1, {
+            notifications: [
+                expect.objectContaining({ foreground: true, channelId: 'chat-activity', isExactNotification: false }),
+            ],
+        });
+        expect(boundary.schedule).toHaveBeenNthCalledWith(2, {
+            notifications: [expect.objectContaining({ foreground: true, channelId: 'chat-activity-silent' })],
+        });
         const scheduled = boundary.schedule.mock.calls[0]![0] as { notifications: { extra: unknown }[] };
         expect(scheduled.notifications[0]!.extra).toEqual({
             projectId: 'project-1',
@@ -110,9 +124,28 @@ describe('native platform integration', () => {
         });
         const clicked = vi.fn();
         const unsubscribe = onNotificationClick(clicked);
-        boundary.listeners.get('localNotificationActionPerformed')!({ notification: scheduled.notifications[0] });
+        const onAction = boundary.listeners.get('localNotificationActionPerformed')!;
+        onAction({ actionId: 'dismiss', notification: scheduled.notifications[0] });
+        expect(clicked).not.toHaveBeenCalled();
+        onAction({ actionId: 'tap', notification: scheduled.notifications[0] });
         expect(clicked).toHaveBeenCalledWith({ projectId: 'project-1', chatId: 'chat-1', daemonId: 'device-1' });
         unsubscribe();
+    });
+
+    it('presents iPhone notifications in the foreground and adds sound only when requested', async () => {
+        stop();
+        boundary.getPlatform.mockReturnValue('ios');
+        stop = installPlatformBridge();
+        const notifications = getMobilePlatformHooks().notifications!;
+        await notifications.show(notification, true);
+        await notifications.show(notification, false);
+        expect(boundary.createChannel).not.toHaveBeenCalled();
+        expect(boundary.schedule).toHaveBeenNthCalledWith(1, {
+            notifications: [expect.objectContaining({ foreground: true, sound: 'default' })],
+        });
+        expect(boundary.schedule).toHaveBeenNthCalledWith(2, {
+            notifications: [expect.not.objectContaining({ sound: expect.anything() })],
+        });
     });
 
     it('shares exact file bytes and treats a dismissed native sheet as cancellation', async () => {
@@ -140,12 +173,18 @@ describe('native platform integration', () => {
         );
     });
 
-    it('does not request notification permissions while backgrounded', async () => {
-        boundary.listeners.get('appStateChange')!({ isActive: false });
+    it('requests notification permission only through its explicit action', async () => {
+        const notifications = getMobilePlatformHooks().notifications!;
         boundary.checkPermissions.mockResolvedValueOnce({ display: 'prompt' });
-        expect(await getMobilePlatformHooks().notifyLocal!(notification)).toBe(false);
+        await notifications.show(notification, true);
+        boundary.listeners.get('appStateChange')!({ isActive: false });
+        boundary.checkPermissions.mockResolvedValueOnce({ display: 'denied' });
+        await notifications.show(notification, true);
         expect(boundary.requestPermissions).not.toHaveBeenCalled();
         expect(boundary.schedule).not.toHaveBeenCalled();
+        boundary.listeners.get('appStateChange')!({ isActive: true });
+        await expect(notifications.requestPermission()).resolves.toBe('granted');
+        expect(boundary.requestPermissions).toHaveBeenCalledTimes(1);
     });
 
     it('wakes the root and sign-in polling after resume and reconnection', () => {

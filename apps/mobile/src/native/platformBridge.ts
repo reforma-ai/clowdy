@@ -78,7 +78,6 @@ function offerAndroidUpdate() {
 
 /** Native listeners and platform overrides are installed once, before React boots. */
 export function installPlatformBridge(): () => void {
-    let active = true;
     let disposed = false;
     const handles: PluginListenerHandle[] = [];
     const stops: (() => void)[] = [];
@@ -92,6 +91,7 @@ export function installPlatformBridge(): () => void {
     };
     const native = isNativeMobile();
     const android = native && Capacitor.getPlatform() === 'android';
+    let androidNotificationChannels: Promise<void> | undefined;
     const shareCleanup = native
         ? Filesystem.rmdir({ path: 'share', directory: Directory.Cache, recursive: true }).catch(() => undefined)
         : Promise.resolve();
@@ -135,21 +135,49 @@ export function installPlatformBridge(): () => void {
                         throw error;
                     }
                 },
-                notifyLocal: async (
-                    notification: Parameters<
-                        NonNullable<import('@clowdy/app/platform/mobileHooks').MobilePlatformHooks['notifyLocal']>
-                    >[0]
-                ) => {
-                    if (active) return false;
-                    try {
-                        const permission = await LocalNotifications.checkPermissions();
-                        if (active || permission.display !== 'granted') return false;
+                notifications: {
+                    getPermission: async () => (await LocalNotifications.checkPermissions()).display,
+                    requestPermission: async () => (await LocalNotifications.requestPermissions()).display,
+                    show: async (notification, playSound) => {
+                        if (disposed || (await LocalNotifications.checkPermissions()).display !== 'granted') return;
+                        if (android) {
+                            androidNotificationChannels ??= Promise.all([
+                                LocalNotifications.createChannel({
+                                    id: 'chat-activity',
+                                    name: m.desktop_settings_mobile_chat_activity(),
+                                    importance: 4,
+                                    visibility: 0,
+                                }),
+                                LocalNotifications.createChannel({
+                                    id: 'chat-activity-silent',
+                                    name: m.desktop_settings_mobile_silent_chat_activity(),
+                                    importance: 2,
+                                    visibility: 0,
+                                }),
+                            ]).then(
+                                () => undefined,
+                                error => {
+                                    androidNotificationChannels = undefined;
+                                    throw error;
+                                }
+                            );
+                            await androidNotificationChannels;
+                        }
+                        if (disposed) return;
                         await LocalNotifications.schedule({
                             notifications: [
                                 {
                                     id: notificationId++ % 2_147_483_647,
                                     title: notification.title,
                                     body: notification.body,
+                                    foreground: true,
+                                    autoCancel: true,
+                                    ...(android
+                                        ? {
+                                              channelId: playSound ? 'chat-activity' : 'chat-activity-silent',
+                                              isExactNotification: false,
+                                          }
+                                        : playSound && { sound: 'default' }),
                                     extra: {
                                         projectId: notification.projectId,
                                         chatId: notification.chatId,
@@ -158,20 +186,14 @@ export function installPlatformBridge(): () => void {
                                 },
                             ],
                         });
-                        return true;
-                    } catch {
-                        return false;
-                    }
+                    },
                 },
             }),
         })
     );
     if (native) {
-        let stateReceived = false;
         listen(
             App.addListener('appStateChange', ({ isActive }) => {
-                stateReceived = true;
-                active = isActive;
                 if (isActive) {
                     activeRoot?.wake('resume');
                     mobileBackends.wakeSignInPoll();
@@ -179,11 +201,6 @@ export function installPlatformBridge(): () => void {
                 }
             })
         );
-        void App.getState()
-            .then(state => {
-                if (!stateReceived && !disposed) active = state.isActive;
-            })
-            .catch(() => undefined);
         listen(Browser.addListener('browserFinished', () => mobileBackends.wakeSignInPoll()));
         listen(
             Network.addListener('networkStatusChange', ({ connected }) => {
@@ -194,6 +211,8 @@ export function installPlatformBridge(): () => void {
             })
         );
         if (android) {
+            // The Android plugin retains every delivery event until a listener consumes it.
+            listen(LocalNotifications.addListener('localNotificationReceived', () => undefined));
             listen(
                 App.addListener('backButton', () => {
                     if (!dispatchNativeBack()) void App.minimizeApp().catch(() => undefined);
@@ -201,7 +220,8 @@ export function installPlatformBridge(): () => void {
             );
         }
         listen(
-            LocalNotifications.addListener('localNotificationActionPerformed', ({ notification }) => {
+            LocalNotifications.addListener('localNotificationActionPerformed', ({ actionId, notification }) => {
+                if (actionId !== 'tap') return;
                 const extra: unknown = notification.extra;
                 if (!extra || typeof extra !== 'object') return;
                 const target = extra as Partial<NotificationTarget>;
