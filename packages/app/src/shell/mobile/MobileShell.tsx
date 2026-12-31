@@ -27,6 +27,7 @@ import { MobileListActions } from './MobileListActions';
 import styles from './MobileShell.module.css';
 import { type MobileView, useViewSwipe } from './useViewSwipe';
 
+import type { CSSProperties } from 'react';
 import type { SidebarLayoutProps } from '../../shared';
 import type { SidePanelTab } from '../../stores';
 
@@ -88,12 +89,14 @@ export const MobileShell = observer(function MobileShell() {
     const [hasColumn, setHasColumn] = useState(false);
     const column = useMemo(() => ({ slot, onColumn: setHasColumn }), [slot]);
     const track = useRef<HTMLDivElement>(null);
+    const toolTrack = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLElement>(null);
     const shade = useRef<HTMLButtonElement>(null);
     const ready = root.phase === 'ready' && !root.isWebInitialLoading;
     // A space with nothing to list, or one that is out of reach, has no column. The way to the others is still there.
     const drawsFallback = ready && !hasColumn;
     const view: MobileView = ready && ui.chatListOpen ? 'list' : ready && open ? 'tools' : 'chat';
+    const tabs = visiblePanelTabs(ui);
 
     useShellServices();
 
@@ -107,18 +110,24 @@ export const MobileShell = observer(function MobileShell() {
     };
     // The tools are places of the history; the list is over whichever place is on show.
     useBackLayer(view === 'list', () => ui.setChatListOpen(false));
-    const swipeDestination = useViewSwipe(track, {
+    const swipe = useViewSwipe(track, {
         view,
         shade,
+        toolTrack,
+        slideDuration: SLIDE,
         has: next => ready && (next !== 'tools' || available),
         offsetOf: of =>
             of === 'list' ? (list.current?.offsetWidth ?? 0) : of === 'tools' ? -(track.current?.offsetWidth ?? 0) : 0,
         onShow: show,
         tab,
-        tabs: visiblePanelTabs(ui),
+        tabs,
         onShowTab: showTab,
     });
-    const drawsTools = useLinger(view === 'tools' || swipeDestination === 'tools') && available;
+    const drawsTools = useLinger(view === 'tools' || swipe.view === 'tools') && available;
+    const mountedTabs = tabs.includes(tab)
+        ? tabs.filter(candidate => candidate === tab || candidate === swipe.tab || candidate === swipe.leavingTab)
+        : [tab];
+    const activeTabIndex = Math.max(0, tabs.indexOf(tab));
 
     return (
         <div ref={frame} className={styles.shell} data-mobile-shell="">
@@ -126,7 +135,7 @@ export const MobileShell = observer(function MobileShell() {
                 ref={track}
                 className={styles.track}
                 data-view={view}
-                data-dragging={swipeDestination !== undefined || undefined}
+                data-dragging={swipe.view !== undefined || undefined}
             >
                 <aside
                     ref={list}
@@ -167,7 +176,26 @@ export const MobileShell = observer(function MobileShell() {
                     {drawsTools && (
                         <>
                             <div className={styles.tool}>
-                                <SidePanelContent tab={tab} />
+                                <div
+                                    ref={toolTrack}
+                                    className={styles.toolTrack}
+                                    style={{ '--tab-index': activeTabIndex } as CSSProperties}
+                                    data-tool-track=""
+                                    data-dragging={swipe.tab !== undefined || undefined}
+                                    data-sliding={swipe.tabSliding || undefined}
+                                >
+                                    {mountedTabs.map(panelTab => (
+                                        <div
+                                            key={panelTab}
+                                            className={styles.toolPane}
+                                            style={{ left: `${Math.max(0, tabs.indexOf(panelTab)) * 100}%` }}
+                                            data-tool-pane={panelTab}
+                                            inert={panelTab !== tab}
+                                        >
+                                            <SidePanelContent tab={panelTab} />
+                                        </div>
+                                    ))}
+                                </div>
                             </div>
                             <nav className={styles.toolBar} aria-label={m.desktop_conversation_tools()}>
                                 <RailItem
