@@ -87,6 +87,14 @@ export class WorktreeCache {
         return this.projectSeqs.get(projectId) ?? 0;
     }
 
+    /** Resets a folder's cached git read to `loading` and supersedes any in-flight read (for example after cloning into it). */
+    invalidateRepository(projectId: ProjectId, folderId: FolderId): void {
+        const key = JSON.stringify([projectId, folderId]);
+        const entry = this.repositories.entry(key);
+        entry.version++;
+        this.repositories.set(entry, { status: 'loading' });
+    }
+
     async repository(projectId: ProjectId, folderId: FolderId) {
         const key = JSON.stringify([projectId, folderId]);
         const entry = this.repositories.entry(key);

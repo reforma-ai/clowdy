@@ -142,6 +142,17 @@ describe('the last chat place remembered per Space', () => {
         expect(root.lastSpaceChatPlace(PROJECT)).toMatchObject({
             daemonId: SERVER,
             folderId: null,
+            workspace: { mode: 'new' },
+        });
+
+        // A non-git folder cannot create worktrees, so a missing remembered worktree degrades to folder checkout.
+        cache.repositories.set(repoEntry, {
+            status: 'ready',
+            git: { isRepository: false },
+        });
+        expect(root.lastSpaceChatPlace(PROJECT)).toMatchObject({
+            daemonId: SERVER,
+            folderId: null,
             workspace: null,
         });
 
@@ -176,10 +187,10 @@ describe('the last chat place remembered per Space', () => {
         expect(root.lastSpaceChatPlace(PROJECT)).toMatchObject({
             daemonId: SERVER,
             folderId: null,
-            workspace: null,
+            workspace: { mode: 'new' },
         });
 
-        root.rememberSpaceChatPlace(PROJECT, SERVER, null, { mode: 'new' });
+        root.rememberSpaceChatPlace(PROJECT, SERVER, null, null);
         root.applyWorkspaceStatus({ daemonId: SERVER, status: 'offline' });
         expect(root.lastSpaceChatPlace(PROJECT)).toEqual({
             binding: undefined,

@@ -31,6 +31,16 @@ const draw = () =>
         );
     });
 
+/** The fixture's agents, with Antigravity beside them: with Codex, the agents that generate images for the others. */
+function createImageData() {
+    const data = createFixtureData();
+    const codex = data.agents.find(agent => agent.id === 'codex')!;
+
+    data.agents.push({ ...structuredClone(codex), id: 'antigravity', name: 'Antigravity' });
+
+    return data;
+}
+
 async function start(base: Transport = transport) {
     store = new RootStore(base, { storage: undefined });
     await store.load();
@@ -39,7 +49,7 @@ async function start(base: Transport = transport) {
 }
 
 function withAgents(change: (agents: AgentInfo[]) => void) {
-    const data = createFixtureData();
+    const data = createImageData();
     change(data.agents);
     return new FixtureTransport({ data });
 }
@@ -55,7 +65,7 @@ beforeEach(() => {
     container = document.createElement('div');
     document.body.append(container);
     reactRoot = createRoot(container);
-    transport = new FixtureTransport();
+    transport = new FixtureTransport({ data: createImageData() });
 });
 
 afterEach(() => {
@@ -93,14 +103,14 @@ describe('image generation rows in Settings > Chat', () => {
         expect(optionsOf(selectOf(providerRow()))).toEqual([
             ['$automatic', 'Automatic'],
             ['codex', 'Codex'],
-            ['cursor', 'Cursor'],
+            ['antigravity', 'Antigravity'],
             ['$off', 'Off'],
         ]);
         expect(selectOf(fallbackRow())?.value).toBe('$none');
         expect(optionsOf(selectOf(fallbackRow()))).toEqual([
             ['$none', 'None'],
             ['codex', 'Codex'],
-            ['cursor', 'Cursor'],
+            ['antigravity', 'Antigravity'],
         ]);
     });
 
@@ -130,25 +140,25 @@ describe('image generation rows in Settings > Chat', () => {
 
         expect(optionsOf(selectOf(fallbackRow()))).toEqual([
             ['$none', 'None'],
-            ['cursor', 'Cursor'],
+            ['antigravity', 'Antigravity'],
         ]);
 
-        await choose(selectOf(fallbackRow())!, 'cursor');
+        await choose(selectOf(fallbackRow())!, 'antigravity');
         await vi.waitFor(() =>
             expect(store.agents.find(agent => agent.id === 'codex')?.imageGeneration?.choice).toEqual({
                 mode: 'provider',
                 provider: 'codex',
-                fallback: 'cursor',
+                fallback: 'antigravity',
             })
         );
         await draw();
 
         // Choosing the current fallback as the primary clears the fallback so the daemon never gets provider === fallback.
-        await choose(selectOf(providerRow())!, 'cursor');
+        await choose(selectOf(providerRow())!, 'antigravity');
         await vi.waitFor(() =>
-            expect(store.agents.find(agent => agent.id === 'cursor')?.imageGeneration?.choice).toEqual({
+            expect(store.agents.find(agent => agent.id === 'antigravity')?.imageGeneration?.choice).toEqual({
                 mode: 'provider',
-                provider: 'cursor',
+                provider: 'antigravity',
                 fallback: null,
             })
         );
@@ -167,10 +177,10 @@ describe('image generation rows in Settings > Chat', () => {
         await start(
             withAgents(agents => {
                 const codex = agents.find(agent => agent.id === 'codex')!;
-                const cursor = agents.find(agent => agent.id === 'cursor')!;
+                const antigravity = agents.find(agent => agent.id === 'antigravity')!;
                 codex.enabled = false;
-                cursor.signIn = { status: 'signed-out', checkedAt: 1 };
-                setChoice(agents, { mode: 'provider', provider: 'codex', fallback: 'cursor' });
+                antigravity.signIn = { status: 'signed-out', checkedAt: 1 };
+                setChoice(agents, { mode: 'provider', provider: 'codex', fallback: 'antigravity' });
             })
         );
 
@@ -178,7 +188,9 @@ describe('image generation rows in Settings > Chat', () => {
         expect(providerRow()?.textContent).toContain(
             'Codex is switched off, so agents without an image tool cannot generate images'
         );
-        expect(fallbackRow()?.textContent).toContain('Cursor is not signed in, so it cannot be used as a fallback');
+        expect(fallbackRow()?.textContent).toContain(
+            'Antigravity is not signed in, so it cannot be used as a fallback'
+        );
 
         act(() => reactRoot.unmount());
         reactRoot = createRoot(container);
@@ -188,12 +200,12 @@ describe('image generation rows in Settings > Chat', () => {
             withAgents(agents => {
                 const codex = agents.find(agent => agent.id === 'codex')!;
                 codex.status = 'missing';
-                setChoice(agents, { mode: 'provider', provider: 'codex', fallback: 'cursor' });
+                setChoice(agents, { mode: 'provider', provider: 'codex', fallback: 'antigravity' });
             })
         );
 
         expect(providerRow()?.textContent).toContain('Codex (unavailable)');
-        expect(providerRow()?.textContent).toContain('Codex is not installed, so Cursor is used instead');
+        expect(providerRow()?.textContent).toContain('Codex is not installed, so Antigravity is used instead');
     });
 
     it('reports daemon refusal in a toast and keeps the previous selection', async () => {
@@ -208,7 +220,7 @@ describe('image generation rows in Settings > Chat', () => {
     });
 
     it('indexes Image provider and Fallback in settings search', () => {
-        const data = createFixtureData();
+        const data = createImageData();
         const dynamic = buildDynamicSettingsEntries({ agents: data.agents });
         const pages = [{ id: 'chat' as const, label: 'Chat' }];
 

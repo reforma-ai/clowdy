@@ -459,7 +459,7 @@ describe('the tool vocabulary', () => {
         }
     });
 
-    test('plan_update updates rich run workPlan and uses MCP by default with CLI fallback for Pi and Cursor', async () => {
+    test('plan_update updates rich run workPlan and uses MCP by default with CLI fallback for Pi', async () => {
         const { h, exec, orchestrator } = await setup();
         const registry = h.daemon.services.agents;
         expect(registry.planChannel('claude')).toBe('mcp');
@@ -467,7 +467,6 @@ describe('the tool vocabulary', () => {
         expect(registry.planChannel('antigravity')).toBe('mcp');
         expect(registry.planChannel('omp')).toBe('mcp');
         expect(registry.planChannel('pi')).toBe('cli');
-        expect(registry.planChannel('cursor')).toBe('cli');
 
         await exec(orchestrator, 'plan_update', {
             explanation: 'Investigating ACP checklist parity',
@@ -649,73 +648,17 @@ describe('ask_user', () => {
         expect(h.run(runId).result).toBeUndefined();
     });
 
-    test("Cursor's unnamed question call is not left in the stream as a failed tool", async () => {
+    test("the agent's own call of the question tool is a card, not a tool item in the stream", async () => {
         const engine = new ScriptEngine(async function* ({ options }) {
             yield { type: 'session', sessionId: 's-1' };
-            yield { type: 'tool', toolCallId: 'read', name: 'Read', input: { path: 'a.ts' }, state: 'done' };
-            yield { type: 'tool', toolCallId: 'q', name: 'MCP: tool', input: {}, state: 'running' };
-            await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
-        });
-        const h = await startHarness(
-            {},
-            {
-                engines: new Map([
-                    ['fake', engine],
-                    ['cursor', engine],
-                ]),
-            }
-        );
-        harnesses.push(h);
-        const project = h.openRepo();
-        const backend = await h.useTaskBackend(project.id);
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default', engine: 'cursor' });
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
-        await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
-        const bodies = h.store.db
-            .query<{ body: string }, [string]>('SELECT body FROM stream_items WHERE run_id = ?')
-            .all(runId)
-            .map(row => JSON.parse(row.body) as { kind: string; name?: string });
-
-        expect(bodies.some(body => body.kind === 'question')).toBe(true);
-        expect(bodies.some(body => body.kind === 'tool' && body.name === 'Read')).toBe(true);
-        expect(bodies.some(body => body.kind === 'tool' && body.name === 'MCP: tool')).toBe(false);
-    });
-
-    test('an injected provider identifies its own question title in the stream', async () => {
-        const engine = new ScriptEngine(async function* ({ options }) {
-            yield { type: 'session', sessionId: 's-1' };
-            yield { type: 'tool', toolCallId: 'q', name: 'Vendor question', input: {}, state: 'running' };
+            yield { type: 'tool', toolCallId: 'q', name: 'ask_user', input: {}, state: 'running' };
             yield { type: 'tool', toolCallId: 'other', name: 'MCP: tool', input: {}, state: 'done' };
             await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
         });
-        const agents = new AgentRegistry({
-            providers: [
-                {
-                    spec: {
-                        id: 'extra',
-                        name: 'Extra',
-                        programs: ['extra'],
-                        launch: { kind: 'binary', args: [] },
-                        elicitation: true,
-                        questionToolTitles: ['Vendor question'],
-                    },
-                },
-            ],
-        });
-        const h = await startHarness(
-            {},
-            {
-                engines: new Map([
-                    ['fake', engine],
-                    ['extra', engine],
-                ]),
-                agents,
-            }
-        );
+        const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const backend = await h.useTaskBackend(project.id);
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default', engine: 'extra' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const bodies = h.store.db
@@ -723,8 +666,7 @@ describe('ask_user', () => {
             .all(runId)
             .map(row => JSON.parse(row.body) as { kind: string; name?: string });
         expect(bodies.some(body => body.kind === 'question')).toBe(true);
-        expect(bodies.some(body => body.kind === 'tool' && body.name === 'Vendor question')).toBe(false);
-        expect(bodies.some(body => body.kind === 'tool' && body.name === 'MCP: tool')).toBe(true);
+        expect(bodies.filter(body => body.kind === 'tool').map(body => body.name)).toEqual(['MCP: tool']);
     });
 
     test('an agent without elicitation stops before the question opens and continues after the answer', async () => {

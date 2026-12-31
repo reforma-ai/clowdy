@@ -67,6 +67,7 @@ case "$1" in
                 echo octo > "$state/login-gitlab.com"; exit 0 ;;
             *)
                 echo "Signing into $host"
+                while [ -f "$state/terminal-wait" ]; do ${SLEEP} 0.05; done
                 if [ -f "$state/terminal-refuse" ]; then echo 'Invalid token' >&2; exit 1; fi
                 echo maria > "$state/login-$host"; exit 0 ;;
         esac ;;
@@ -393,6 +394,26 @@ withStandIns('GitLabSetupService', () => {
             'failed',
             'signed-out',
         ]);
+    });
+
+    test('a terminal sign-in the user cancels says so, not that it took too long', async () => {
+        const { machine, setup, hosts } = start();
+        const maintenance = async () => (await setup.read()).terminalSignIn?.maintenance;
+
+        machine.installGlab();
+        machine.set('terminal-wait');
+        hosts.add('gitlab.example.com');
+        await setup.signIn('gitlab.example.com');
+        await until(async () => ((await maintenance())?.terminal ? true : undefined), 'the terminal');
+        setup.cancelSignIn();
+
+        const ended = await until(async () => {
+            const read = await maintenance();
+
+            return read?.state === 'failed' ? read : undefined;
+        }, 'the end');
+
+        expect(ended.message).toBe('The sign-in was cancelled');
     });
 
     test('refuses to sign in to a host the user did not add, and without glab', async () => {

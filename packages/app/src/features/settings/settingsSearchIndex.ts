@@ -789,7 +789,7 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         pageId: 'providers',
         targetId: 'providers.clis',
         label: m.desktop_settings_copy_provider_clis,
-        keywords: 'agent claude codex cursor gemini custom',
+        keywords: 'agent claude codex gemini custom',
     },
 
     // Delegation

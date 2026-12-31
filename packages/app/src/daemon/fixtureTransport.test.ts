@@ -1443,14 +1443,14 @@ describe('FixtureTransport agents', () => {
     const agentsOf = async (transport: FixtureTransport) =>
         Object.fromEntries((await transport.getAgents()).map(agent => [agent.id, agent]));
 
-    it('lists Claude, Codex and Cursor as installed and signed in, with the usage rows each shows', async () => {
+    it('lists Claude, Codex and Grok Build as installed and signed in, with the usage rows each shows', async () => {
         const agents = await agentsOf(new FixtureTransport());
 
-        expect(Object.keys(agents)).toEqual(['claude', 'codex', 'cursor']);
+        expect(Object.keys(agents)).toEqual(['claude', 'codex', 'grok']);
         expect(agents.claude?.signIn?.account).toMatchObject({ plan: 'Max' });
         expect(agents.claude?.usage?.windows.map(window => window.label)).toEqual(['Session', 'Week', 'Fable']);
         expect(agents.codex?.usage?.windows.map(window => window.label)).toEqual(['Session', 'Week']);
-        expect(agents.cursor?.usage?.windows.map(window => window.label)).toEqual(['Plan usage']);
+        expect(agents.grok?.usage?.windows.map(window => window.label)).toEqual(['Plan usage']);
     });
 
     it('switches an agent off and on, and announces it once per project', async () => {
@@ -1477,7 +1477,7 @@ describe('FixtureTransport agents', () => {
         expect(await limit('claude', 450_000)).toBe(true);
         expect((await agentsOf(transport)).claude?.contextLimit?.value).toBe(450_000);
         expect(await limit('claude', 123)).toBe(false);
-        expect(await limit('cursor', 450_000)).toBe(false);
+        expect(await limit('grok', 450_000)).toBe(false);
         expect(await limit('claude', 'auto')).toBe(true);
         expect((await agentsOf(transport)).claude?.contextLimit).toMatchObject({ value: 'auto', default: 500_000 });
     });
@@ -1512,20 +1512,20 @@ describe('FixtureTransport agents', () => {
             'Smart approval',
             'Full access',
         ]);
-        expect(agents.cursor?.permissions?.presets.map(preset => preset.id)).toEqual(['ask', 'full']);
-        expect([agents.claude, agents.codex, agents.cursor].map(agent => agent?.permissions?.global)).toEqual([
+        expect(agents.grok?.permissions?.presets.map(preset => preset.id)).toEqual(['ask', 'full']);
+        expect([agents.claude, agents.codex, agents.grok].map(agent => agent?.permissions?.global)).toEqual([
             'full',
             'full',
             'full',
         ]);
-        expect([agents.claude, agents.codex, agents.cursor].map(agent => agent?.permissions?.effective)).toEqual([
+        expect([agents.claude, agents.codex, agents.grok].map(agent => agent?.permissions?.effective)).toEqual([
             'full',
             'full',
             'full',
         ]);
-        expect(
-            [agents.claude, agents.codex, agents.cursor].every(agent => agent?.permissions?.value === undefined)
-        ).toBe(true);
+        expect([agents.claude, agents.codex, agents.grok].every(agent => agent?.permissions?.value === undefined)).toBe(
+            true
+        );
     });
 
     it('takes one global choice for every agent, which each agent follows unless it has a preset of its own, and runs on Full access where it has none', async () => {
@@ -1539,12 +1539,12 @@ describe('FixtureTransport agents', () => {
 
         expect(agents.claude?.permissions).toMatchObject({ global: 'auto', effective: 'auto' });
         expect(agents.codex?.permissions).toMatchObject({ global: 'auto', effective: 'accept-edits' });
-        // Cursor has the pair only: no Smart approval, so Full access.
-        expect(agents.cursor?.permissions).toMatchObject({ global: 'auto', effective: 'full' });
+        // Grok Build has the pair only: no Smart approval, so Full access.
+        expect(agents.grok?.permissions).toMatchObject({ global: 'auto', effective: 'full' });
 
         await transport.command({ type: 'agents.setPermission', preset: 'ask' });
 
-        expect((await agentsOf(transport)).cursor?.permissions).toMatchObject({ global: 'ask', effective: 'ask' });
+        expect((await agentsOf(transport)).grok?.permissions).toMatchObject({ global: 'ask', effective: 'ask' });
     });
 
     it('takes the permission preset an agent offers, takes it back with null, and refuses one it does not offer', async () => {
@@ -1566,31 +1566,31 @@ describe('FixtureTransport agents', () => {
         expect((await agentsOf(transport)).claude?.permissions).not.toHaveProperty('value');
         expect((await agentsOf(transport)).claude?.permissions).toMatchObject({ effective: 'full' });
 
-        // Cursor has the pair only; nothing else about the agent changes when a preset is refused.
+        // Grok Build has the pair only; nothing else about the agent changes when a preset is refused.
         const refused = await transport.command({
             type: 'agent.update',
-            id: 'cursor',
+            id: 'grok',
             enabled: false,
             permission: 'auto',
         });
 
         expect(refused).toMatchObject({
             ok: false,
-            error: { code: 'invalid', message: 'Cursor has no preset called "auto"' },
+            error: { code: 'invalid', message: 'Grok Build has no preset called "auto"' },
         });
-        expect(await agentsOf(transport)).toMatchObject({ cursor: { enabled: true } });
+        expect(await agentsOf(transport)).toMatchObject({ grok: { enabled: true } });
     });
 
     it('takes a program path, and goes back to the one it found with null', async () => {
         const transport = new FixtureTransport();
 
-        await transport.command({ type: 'agent.update', id: 'cursor', path: '/opt/cursor/agent' });
+        await transport.command({ type: 'agent.update', id: 'grok', path: '/opt/grok/agent' });
 
-        expect((await agentsOf(transport)).cursor?.path).toBe('/opt/cursor/agent');
+        expect((await agentsOf(transport)).grok?.path).toBe('/opt/grok/agent');
 
-        await transport.command({ type: 'agent.update', id: 'cursor', path: null });
+        await transport.command({ type: 'agent.update', id: 'grok', path: null });
 
-        expect((await agentsOf(transport)).cursor?.path).toBe('/Users/dev/.local/bin/cursor-agent');
+        expect((await agentsOf(transport)).grok?.path).toBe('/Users/dev/.local/bin/grok');
     });
 
     it('lists what the person changed as overrides: the path they chose, and the environment, which replaces the saved set', async () => {
@@ -1611,13 +1611,13 @@ describe('FixtureTransport agents', () => {
     it('does not make a program that is not installed ready by switching it on', async () => {
         const data = createFixtureData();
 
-        data.agents.find(agent => agent.id === 'cursor')!.status = 'missing';
+        data.agents.find(agent => agent.id === 'grok')!.status = 'missing';
 
         const transport = new FixtureTransport({ data });
 
-        await transport.command({ type: 'agent.update', id: 'cursor', enabled: true });
+        await transport.command({ type: 'agent.update', id: 'grok', enabled: true });
 
-        expect((await agentsOf(transport)).cursor?.status).toBe('missing');
+        expect((await agentsOf(transport)).grok?.status).toBe('missing');
     });
 
     it('runs a sign-in: starting, then waiting with the link, then done with the agent signed in', async () => {

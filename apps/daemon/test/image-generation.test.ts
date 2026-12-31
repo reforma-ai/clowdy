@@ -14,7 +14,6 @@ import { join } from 'node:path';
 
 import { antigravityImages } from '../src/providers/antigravity-image';
 import { codexImages } from '../src/providers/codex/image';
-import { cursorImages } from '../src/providers/cursor/image';
 import { ImageFailure } from '../src/providers/image-run';
 import { ImageGeneration } from '../src/providers/images';
 
@@ -117,24 +116,6 @@ describe.skipIf(process.platform === 'win32')('the image runs of the providers',
         stop.abort();
         expect(await run).toBe('stopped');
         expect(() => process.kill(Number(readFileSync(join(dir, 'pid'), 'utf8')), 0)).toThrow();
-    });
-
-    test('cursor takes the file it names only from the data folder of the run', async () => {
-        const script = (at: string, path: string) =>
-            `#!/bin/sh\nprintf '%s\\n' "$@" > '${at}/args'\ncat "$CURSOR_CONFIG_DIR/cli-config.json" > '${at}/config'\ncat > /dev/null\nmkdir -p "$CURSOR_DATA_DIR/projects/p/assets"\ncp '${at}/image.png' "$CURSOR_DATA_DIR/projects/p/assets/leaf.png"\necho "{\\"type\\":\\"tool_call\\",\\"tool_call\\":{\\"generateImageToolCall\\":{\\"result\\":{\\"success\\":{\\"filePath\\":\\"${path}\\"}}}}}"\n`;
-        const good = program(at => script(at, '$CURSOR_DATA_DIR/projects/p/assets/leaf.png'));
-
-        expect(await cursorImages.run(request(), good.target, never(), 10_000)).toEqual(image);
-
-        const args = readFileSync(join(good.dir, 'args'), 'utf8');
-        expect(args).toContain('--sandbox\nenabled\n');
-        expect(args).not.toMatch(/--force|--yolo/);
-        expect(JSON.parse(readFileSync(join(good.dir, 'config'), 'utf8')).permissions.deny).toContain('Shell(*)');
-
-        const bad = program(at => script(at, `${at}/image.png`));
-        await expect(cursorImages.run(request(), bad.target, never(), 10_000)).rejects.toMatchObject({
-            reason: 'failed',
-        });
     });
 
     test('antigravity finds the image in the folder of its session and removes only that', async () => {

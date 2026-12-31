@@ -120,9 +120,9 @@ describe('parseSignInOutput', () => {
         ).toEqual({ url: 'https://auth.openai.com/oauth/authorize?x=1', code: 'ABCD-1234' });
         expect(
             parseSignInOutput(
-                '\u001B]8;;https://cursor.com/loginDeepControl?x=1\u001B\\open this\u001B]8;;\u001B\\ and https://cursor.com/docs'
+                '\u001B]8;;https://example.com/login?x=1\u001B\\open this\u001B]8;;\u001B\\ and https://example.com/docs'
             )
-        ).toEqual({ url: 'https://cursor.com/loginDeepControl?x=1' });
+        ).toEqual({ url: 'https://example.com/login?x=1' });
         expect(
             parseSignInOutput(
                 'First copy your one-time code: QKBIQDWP\nThen open this URL on any device to authorize: https://gitlab.com/oauth/device\n'
@@ -183,13 +183,13 @@ describe('the sign-in of each provider on a server (run in a container with no a
         ).toEqual({
             url: 'https://cursor.com/api/auth/login?redirect_uri=%2FloginDeepControl%3Fchallenge%3Dabc%26uuid%3Ddef%26surface%3Dgrok-build&force_authkit=1',
         });
-        // `cursor-agent login` 2026.12.02: a link with its own challenge, and the program polls for the answer, so there is no code.
+        // A link with its own challenge, where the program polls for the answer, so there is no code.
         expect(
             parseSignInOutput(
-                'Starting login process...\nAuthenticating with Cursor...\nWaiting for browser authentication...\nOpen a browser and navigate to this link: https://cursor.com/loginDeepControl?challenge=abc&uuid=def&mode=login&redirectTarget=cli&supportsSelectedTeamLogin=true\n'
+                'Starting login process...\nWaiting for browser authentication...\nOpen a browser and navigate to this link: https://example.com/login?challenge=abc&uuid=def&mode=login\n'
             )
         ).toEqual({
-            url: 'https://cursor.com/loginDeepControl?challenge=abc&uuid=def&mode=login&redirectTarget=cli&supportsSelectedTeamLogin=true',
+            url: 'https://example.com/login?challenge=abc&uuid=def&mode=login',
         });
     });
 
@@ -203,7 +203,7 @@ describe('the sign-in of each provider on a server (run in a container with no a
         expect(signInArgs(provider('claude'), true)).toEqual(['auth', 'login', '--claudeai']);
         expect(signInArgs(provider('antigravity'), true)).toEqual(['acp', '--login']);
         // Logins that print a code or poll are the same everywhere.
-        for (const id of ['cursor', 'kimi', 'copilot', 'grok', 'hermes', 'claude', 'antigravity']) {
+        for (const id of ['kimi', 'copilot', 'grok', 'hermes', 'claude', 'antigravity']) {
             expect(signInArgs(provider(id), true)).toEqual(signInArgs(provider(id), false));
             expect(signInArgs(provider(id), true)).toBeDefined();
         }

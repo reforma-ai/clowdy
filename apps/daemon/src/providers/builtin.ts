@@ -2,7 +2,6 @@ import { antigravity } from './antigravity';
 import { claude } from './claude';
 import { codex } from './codex';
 import { copilot } from './copilot';
-import { cursor } from './cursor';
 import { grok } from './grok';
 import { hermes } from './hermes';
 import { kimi } from './kimi';
@@ -25,7 +24,6 @@ export const PROVIDERS: readonly Provider[] = [
     codex,
     antigravity,
     grok,
-    cursor,
     kimi,
     opencode,
     copilot,

@@ -7,7 +7,7 @@
   <p>Pronounced “cloudy” /ˈklaʊdi/</p>
   <p><strong>Build with a whole team of AI agents. Stay in control of everything.</strong></p>
   <p>Clowdy is a free, open-source Agentic Development Environment (ADE). Run agents across providers and worktrees in one workspace using the models and subscriptions you already have.</p>
-  <p>Works with Claude Code, Codex, Antigravity, Grok Build, Cursor, Kimi Code, OpenCode, GitHub Copilot CLI, Hermes Agent, Pi and Oh My Pi (omp).</p>
+  <p>Works with Claude Code, Codex, Antigravity, Grok Build, Kimi Code, OpenCode, GitHub Copilot CLI, Hermes Agent, Pi and Oh My Pi (omp).</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
   <p>
     <a href="https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-arm64.dmg"><strong>Download for Mac (Apple silicon)</strong></a> |
@@ -126,7 +126,7 @@ Set when the agent asks you to make a decision, which reviews to run and how to 
 
 **Outputs in one place** (awaiting integration): The Info panel lists the files, folders, links and generated images a chat, its threads and its tasks produced, so a plan, report, image preview or link is one click away.
 
-**Image generation from any agent** (awaiting integration): Agents without an image tool of their own can generate and edit images through Codex, Antigravity or Cursor. Choose the image provider and an optional fallback in Settings → Chat. Generated images appear as native cards in the conversation and open in the gallery preview from Outputs.
+**Image generation from any agent** (awaiting integration): Agents without an image tool of their own can generate and edit images through Codex or Antigravity. Choose the image provider and an optional fallback in Settings → Chat. Generated images appear as native cards in the conversation and open in the gallery preview from Outputs.
 
 **Screenshots in chat** (awaiting integration): Open an image an agent shares from the conversation or its Outputs while the original file is available.
 
@@ -240,7 +240,7 @@ Network access serves functionality such as updates, Git hosting integrations an
 
 ## Supported agents
 
-**Claude Code, Codex, Antigravity, Grok Build, Cursor, Kimi Code, OpenCode, GitHub Copilot CLI, Hermes Agent, Pi and Oh My Pi (omp).** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
+**Claude Code, Codex, Antigravity, Grok Build, Kimi Code, OpenCode, GitHub Copilot CLI, Hermes Agent, Pi and Oh My Pi (omp).** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
 
 Windows installation of built-in provider CLIs through WinGet and vendor PowerShell installers is awaiting integration. Clowdy offers official setup instructions when the selected computer cannot run the installer.
 

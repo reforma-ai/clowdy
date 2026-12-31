@@ -173,7 +173,7 @@ describe('config', () => {
     });
 
     test('any engine id is accepted: the daemon checks it against its agents at start', () => {
-        expect(loadConfig({ CLOWDY_ENGINE: ' cursor ' }).engine).toBe('cursor');
+        expect(loadConfig({ CLOWDY_ENGINE: ' kimi ' }).engine).toBe('kimi');
     });
 
     test('CORS origins: none by default, a comma-separated list on request', () => {

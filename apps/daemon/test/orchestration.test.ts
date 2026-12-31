@@ -369,7 +369,7 @@ describe('the prompts of a run', () => {
                     ['fake', engine],
                     ['antigravity', engine],
                     ['claude', engine],
-                    ['cursor', engine],
+                    ['codex', engine],
                 ]),
             }
         );
@@ -422,9 +422,9 @@ describe('the prompts of a run', () => {
         expect(framed(engine.turns[2].systemPrompt)).toContain('Native sub-agents are disabled.');
         expect(framed(engine.turns[2].systemPrompt)).toContain('clowdy thread spawn');
 
-        const cursorOffChat = h.ok('chat.create', { projectId: project.id, engine: 'cursor' }).chat as Chat;
-        h.ok('chat.send', { chatId: cursorOffChat.id, text: 'Hello' });
-        await waitFor(() => engine.turns.length === 4, 'cursor disabled turn');
+        const codexOffChat = h.ok('chat.create', { projectId: project.id, engine: 'codex' }).chat as Chat;
+        h.ok('chat.send', { chatId: codexOffChat.id, text: 'Hello' });
+        await waitFor(() => engine.turns.length === 4, 'codex disabled turn');
         expect(framed(engine.turns[3].systemPrompt)).not.toContain('Prefer native sub-agents');
         expect(framed(engine.turns[3].systemPrompt)).toContain('Native sub-agents are disabled.');
         expect(framed(engine.turns[3].systemPrompt)).not.toContain('does not report child sessions');

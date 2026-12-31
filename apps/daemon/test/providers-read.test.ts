@@ -7,13 +7,6 @@ import { runProgram } from '../src/process/run';
 import { withAppServer } from '../src/providers/appserver';
 import { claudeAccount, claudeWindows, parseClaudeStatus, parseClaudeUsage } from '../src/providers/claude/account';
 import { codexAccount, codexPlan, codexWindows, parseCodexAccount, windowLabel } from '../src/providers/codex/account';
-import {
-    cursorAccount,
-    cursorConfigDirs,
-    cursorWindows,
-    readCursorIdentity,
-    readCursorToken,
-} from '../src/providers/cursor/account';
 import { planLabel } from '../src/providers/parse';
 
 import type { ProbeContext } from '../src/providers/types';
@@ -684,6 +677,27 @@ describe('Codex', () => {
         expect(Date.now() - started).toBeLessThan(5000);
     });
 
+    test('a request of the program, even one that reuses the id of a call, is refused and does not stand for the answer', async () => {
+        const asking = program(
+            'asking',
+            `
+            let call;
+            const send = message => process.stdout.write(JSON.stringify(message) + '\\n');
+            require('node:readline').createInterface({ input: process.stdin }).on('line', line => {
+                const message = JSON.parse(line);
+                if (message.method) send({ id: (call = message.id), method: 'session/request_permission', params: {} });
+                // It goes on only once its request was answered (it would wait for a permission for ever).
+                else if (message.error) send({ id: call, result: { refused: message.error.code } });
+            });
+        `,
+            `#!${process.execPath}`
+        );
+
+        expect(await withAppServer(context({ program: asking }), rpc => rpc.call('models/list'), 20_000)).toEqual({
+            refused: -32601,
+        });
+    });
+
     test('stops the program and gives up when the daemon stops during a read', async () => {
         const silent = program('codex-silent', 'sleep 30', '#!/bin/sh');
         const controller = new AbortController();
@@ -723,167 +737,5 @@ describe('Codex', () => {
         const missing = await codexAccount.read(context({ program: join(root, 'not-here') }));
 
         expect(missing.signIn.status).toBe('unknown');
-    });
-});
-
-describe('Cursor', () => {
-    const home = () => join(root, 'home');
-
-    function files(config: object | undefined, auth: object | undefined) {
-        mkdirSync(join(home(), '.cursor'), { recursive: true });
-
-        if (config) writeFileSync(join(home(), '.cursor', 'cli-config.json'), JSON.stringify(config));
-        if (auth) writeFileSync(join(home(), '.cursor', 'auth.json'), JSON.stringify(auth));
-    }
-
-    test('turns the dashboard answer into the plan window and, when a limit is set, the on-demand one', () => {
-        expect(cursorWindows({ billingCycleEnd: '1796000000000', planUsage: { totalPercentUsed: 9 } })).toEqual([
-            { id: 'plan', label: 'Plan usage', kind: 'quota', usedPercent: 9, resetsAt: 1_796_000_000_000 },
-        ]);
-        expect(
-            cursorWindows({
-                billingCycleEnd: 1_796_000_000,
-                planUsage: { totalPercentUsed: 9.5 },
-                spendLimitUsage: { individualLimit: 2000, individualUsed: 500 },
-            })
-        ).toEqual([
-            { id: 'plan', label: 'Plan usage', kind: 'quota', usedPercent: 9.5, resetsAt: 1_796_000_000_000 },
-            { id: 'on-demand', label: 'On-demand', kind: 'spend', usedPercent: 25, resetsAt: 1_796_000_000_000 },
-        ]);
-        expect(cursorWindows({})).toEqual([]);
-    });
-
-    test('reads the identity and the token from the files of the command line', async () => {
-        files({ authInfo: { email: 'ada@example.com', displayName: 'Ada' } }, { accessToken: 'secret-token' });
-
-        const found = context();
-
-        expect(readCursorIdentity(found)).toEqual({ email: 'ada@example.com', name: 'Ada' });
-        expect(await readCursorToken(found)).toBe('secret-token');
-        expect(await readCursorToken(context({ home: join(root, 'nobody') }))).toBeUndefined();
-    });
-
-    test("looks first in the folder the person's own CURSOR_CONFIG_DIR names, then in the usual ones", async () => {
-        files({ authInfo: { email: 'usual@example.com' } }, { accessToken: 'usual-token' });
-
-        const mine = join(root, 'mine');
-        const own = (dir = mine) => context({ env: { PATH: process.env.PATH ?? '', CURSOR_CONFIG_DIR: dir } });
-
-        mkdirSync(mine);
-        writeFileSync(join(mine, 'cli-config.json'), JSON.stringify({ authInfo: { email: 'mine@example.com' } }));
-        writeFileSync(join(mine, 'auth.json'), JSON.stringify({ accessToken: 'my-token' }));
-
-        expect(readCursorIdentity(own())).toEqual({ email: 'mine@example.com' });
-        expect(await readCursorToken(own())).toBe('my-token');
-        // Without it, or with it empty, the person's own default folder is read as before.
-        expect(readCursorIdentity(context())).toEqual({ email: 'usual@example.com' });
-        expect(readCursorIdentity(own(''))).toEqual({ email: 'usual@example.com' });
-        // A folder with nothing in it leaves the usual ones to answer.
-        expect(readCursorIdentity(own(join(root, 'empty')))).toEqual({ email: 'usual@example.com' });
-        expect(await readCursorToken(own(join(root, 'empty')))).toBe('usual-token');
-        expect(
-            cursorConfigDirs({
-                platform: 'win32',
-                home: home(),
-                env: { CURSOR_CONFIG_DIR: 'C:\\mine', APPDATA: 'C:\\app' },
-            })[0]
-        ).toBe('C:\\mine');
-    });
-
-    test('signs nobody in without a token or an identity, and asks the dashboard with the token otherwise', async () => {
-        expect(await cursorAccount.read(context())).toEqual({
-            signIn: { status: 'signed-out' },
-            usage: { state: 'unavailable', windows: [] },
-        });
-
-        files({ authInfo: { email: 'ada@example.com' } }, { accessToken: 'secret-token' });
-
-        const calls: Array<{ url: string; auth: string | null; client: string | null }> = [];
-        const fetcher = (async (url: string | URL | Request, init?: RequestInit) => {
-            const headers = new Headers(init?.headers);
-
-            calls.push({
-                url: String(url),
-                auth: headers.get('authorization'),
-                client: headers.get('x-cursor-client-type'),
-            });
-
-            return String(url).endsWith('GetPlanInfo')
-                ? Response.json({ planInfo: { planName: 'Pro+' } })
-                : Response.json({ billingCycleEnd: '1796000000000', planUsage: { totalPercentUsed: 5 } });
-        }) as typeof fetch;
-        const read = await cursorAccount.read(context({ fetch: fetcher }));
-
-        expect(read.signIn).toEqual({
-            status: 'signed-in',
-            account: { method: 'subscription', email: 'ada@example.com', plan: 'Pro+' },
-        });
-        expect(read.usage).toEqual({
-            state: 'ok',
-            fetchedAt: 1_000,
-            windows: [{ id: 'plan', label: 'Plan usage', kind: 'quota', usedPercent: 5, resetsAt: 1_796_000_000_000 }],
-        });
-        expect(calls.map(call => call.url).sort()).toEqual([
-            'https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage',
-            'https://api2.cursor.sh/aiserver.v1.DashboardService/GetPlanInfo',
-        ]);
-        expect(calls.every(call => call.auth === 'Bearer secret-token' && call.client === 'cli')).toBe(true);
-    });
-
-    test('asks the dashboard without following a redirect, ignores a token that is not one, and never repeats the token in what it says', async () => {
-        files({ authInfo: { email: 'ada@example.com' } }, { accessToken: 'bad token\nsecond line' });
-
-        expect(await readCursorToken(context())).toBeUndefined();
-
-        files({ authInfo: { email: 'ada@example.com' } }, { accessToken: 'secret-token' });
-
-        const inits: Array<RequestInit | undefined> = [];
-        const leaky = await cursorAccount.read(
-            context({
-                fetch: (async (_url: string | URL | Request, init?: RequestInit) => {
-                    inits.push(init);
-
-                    throw new Error('could not reach Bearer secret-token');
-                }) as unknown as typeof fetch,
-            })
-        );
-
-        expect(inits.length).toBeGreaterThan(0);
-        expect(inits.every(init => init?.redirect === 'error')).toBe(true);
-        expect(leaky.usage).toMatchObject({ state: 'error', detail: 'could not reach Bearer …' });
-        expect(JSON.stringify(leaky)).not.toContain('secret-token');
-    });
-
-    test('keeps the account and says why when the dashboard refuses or fails', async () => {
-        files({ authInfo: { email: 'ada@example.com' } }, { accessToken: 'stale' });
-
-        const refused = await cursorAccount.read(
-            context({ fetch: (async () => new Response('no', { status: 401 })) as unknown as typeof fetch })
-        );
-
-        expect(refused.signIn.status).toBe('signed-in');
-        expect(refused.usage).toMatchObject({ state: 'error', detail: expect.stringContaining('sign in again') });
-
-        const down = await cursorAccount.read(
-            context({
-                fetch: (async () => {
-                    throw new Error('offline');
-                }) as unknown as typeof fetch,
-            })
-        );
-
-        expect(down.usage).toMatchObject({ state: 'error', detail: 'offline' });
-
-        mkdirSync(join(root, 'other', '.cursor'), { recursive: true });
-        writeFileSync(join(root, 'other', '.cursor', 'auth.json'), JSON.stringify({ accessToken: 'stale' }));
-
-        const noIdentity = await cursorAccount.read(
-            context({
-                home: join(root, 'other'),
-                fetch: (async () => new Response('no', { status: 403 })) as unknown as typeof fetch,
-            })
-        );
-
-        expect(noIdentity.signIn).toMatchObject({ status: 'signed-out', detail: 'The Cursor login has expired' });
     });
 });

@@ -1,6 +1,7 @@
 import { plainTextToDoc } from '@clowdy/components/RichInput';
 import { describe, expect, it, vi } from 'vitest';
 
+import { newChatDefaults } from '../features/chats/newChatDefaults';
 import {
     COLLAPSED_TASKS_LIMIT,
     COMMENT_DRAFTS_LIMIT,
@@ -407,7 +408,12 @@ describe('UiStore', () => {
         ui.openChat('c2');
         ui.show(place);
 
-        expect([ui.draft, ui.draftId, ui.draftFolderId, ui.draftWorkspace]).toEqual([true, draftId, 'f-2', null]);
+        expect([ui.draft, ui.draftId, ui.draftFolderId, ui.draftWorkspace]).toEqual([
+            true,
+            draftId,
+            'f-2',
+            { mode: 'new' },
+        ]);
         expect(ui.newChatDrafts.get(draftId)).toMatchObject({ taskId: 't-1', folderId: 'f-2' });
         expect(ui.newChatDrafts.drafts).toHaveLength(1);
     });
@@ -1598,21 +1604,95 @@ describe('UiStore', () => {
             expect(ui.draftWorkspace).toBeNull();
         });
 
-        it('goes back to Folder checkout when the folder changes, and stays when the same folder is picked again', () => {
+        it('resets to the default fallback when the folder changes, and stays when the same folder is picked again', () => {
             const ui = new UiStore().forProject('p1');
+            const previous = newChatDefaults.worktree;
+            try {
+                newChatDefaults.setWorktree('last');
+                ui.openDraft([], 'fld-api');
+                ui.setDraftWorkspace({ mode: 'new', base: 'main' });
+                ui.setDraftFolder('fld-api');
+                expect(ui.draftWorkspace).toEqual({ mode: 'new', base: 'main' });
 
-            ui.openDraft([], 'fld-api');
-            ui.setDraftWorkspace({ mode: 'new' });
-            ui.setDraftFolder('fld-api');
-            expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+                // A worktree or a base belongs to the repository it was chosen for, so another folder falls back to New worktree.
+                ui.setDraftFolder('fld-notes');
+                expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+                expect(ui.draftWorkspaceAutomatic).toBe(true);
 
-            // A worktree or a base belongs to the repository it was chosen for.
-            ui.setDraftFolder('fld-notes');
-            expect(ui.draftWorkspace).toBeNull();
+                ui.setDraftWorkspace({ mode: 'existing', path: '/work/notes-wt' });
+                ui.setDraftFolder(null);
+                expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+                expect(ui.draftWorkspaceAutomatic).toBe(true);
 
-            ui.setDraftWorkspace({ mode: 'new', base: 'main' });
-            ui.setDraftFolder(null);
-            expect(ui.draftWorkspace).toBeNull();
+                // Folder checkout preference keeps null on folder switch.
+                newChatDefaults.setWorktree('main');
+                ui.setDraftWorkspace({ mode: 'new', base: 'main' });
+                ui.setDraftFolder('fld-api');
+                expect(ui.draftWorkspace).toBeNull();
+                expect(ui.draftWorkspaceAutomatic).toBe(false);
+            } finally {
+                newChatDefaults.setWorktree(previous);
+            }
+        });
+
+        it('applies the default fallback workspace when switching the draft device', () => {
+            const ui = new UiStore().forProject('p1');
+            const previous = newChatDefaults.worktree;
+            try {
+                newChatDefaults.setWorktree('new');
+                ui.openDraft([], 'fld-api', null, null, 'local');
+                ui.setDraftDaemon('enrolled:team:remote');
+                expect(ui.draftDaemonId).toBe('enrolled:team:remote');
+                expect(ui.draftFolderId).toBeNull();
+                expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+                expect(ui.draftWorkspaceAutomatic).toBe(true);
+
+                newChatDefaults.setWorktree('last');
+                ui.setDraftWorkspace({ mode: 'existing', path: '/remote/wt' });
+                ui.setDraftDaemon('enrolled:team:other');
+                expect(ui.draftWorkspace).toEqual({ mode: 'new' });
+                expect(ui.draftWorkspaceAutomatic).toBe(true);
+
+                newChatDefaults.setWorktree('main');
+                ui.setDraftDaemon('local');
+                expect(ui.draftWorkspace).toBeNull();
+                expect(ui.draftWorkspaceAutomatic).toBe(false);
+            } finally {
+                newChatDefaults.setWorktree(previous);
+            }
+        });
+
+        it('preserves and clears automaticWorkspace across draft reopen, history navigation, and storage reload', () => {
+            const storage = memoryStorage();
+            const ui = new UiStore(storage).forProject('p1');
+
+            ui.openDraft([], null, { mode: 'new' }, null, 'local', { automaticWorkspace: true });
+            const draftId = ui.draftId!;
+            const view = ui.view;
+            ui.newChatDrafts.updateDoc(draftId, plainTextToDoc('Hello'));
+            expect(ui.draftWorkspaceAutomatic).toBe(true);
+
+            // Reopening via openDraftId and history show() keeps automaticWorkspace until confirmed.
+            ui.openChat('c1');
+            expect(ui.draftWorkspaceAutomatic).toBe(false);
+            ui.openDraftId(draftId);
+            expect(ui.draftWorkspaceAutomatic).toBe(true);
+
+            ui.openChat('c1');
+            ui.show(view);
+            expect(ui.draftWorkspaceAutomatic).toBe(true);
+
+            // Persisted automaticWorkspace survives reload.
+            const reloaded = new UiStore(storage).forProject('p1');
+            reloaded.openDraftId(draftId);
+            expect(reloaded.draftWorkspaceAutomatic).toBe(true);
+
+            // Confirming clears the persisted flag.
+            reloaded.confirmAutomaticDraftWorkspace();
+            expect(reloaded.draftWorkspaceAutomatic).toBe(false);
+            const reloadedAfterConfirm = new UiStore(storage).forProject('p1');
+            reloadedAfterConfirm.openDraftId(draftId);
+            expect(reloadedAfterConfirm.draftWorkspaceAutomatic).toBe(false);
         });
 
         it('is kept only with the new-chat page open', () => {
@@ -1749,9 +1829,9 @@ describe('UiStore', () => {
         it('stays when the folder of the page changes: the agent is no choice about a folder', () => {
             const ui = new UiStore().forProject('p1');
 
-            ui.openDraft([], 'fld-api', null, 'cursor');
+            ui.openDraft([], 'fld-api', null, 'grok');
             ui.setDraftFolder('fld-notes');
-            expect(ui.draftEngine).toBe('cursor');
+            expect(ui.draftEngine).toBe('grok');
         });
     });
 

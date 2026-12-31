@@ -55,7 +55,6 @@ describe('GET /v1/agents', () => {
             'codex',
             'antigravity',
             'grok',
-            'cursor',
             'kimi',
             'opencode',
             'copilot',
@@ -241,7 +240,7 @@ describe('agent commands', () => {
         const { h, add } = await setup();
 
         add();
-        h.ok('agent.update', { id: 'cursor', enabled: false });
+        h.ok('agent.update', { id: 'kimi', enabled: false });
 
         await h.stop();
 
@@ -252,7 +251,7 @@ describe('agent commands', () => {
         const agents = (await (await again.fetch('/v1/agents')).json()) as AgentInfo[];
 
         expect(agents.find(agent => agent.id === 'mine')).toMatchObject({ custom: true });
-        expect(agents.find(agent => agent.id === 'cursor')).toMatchObject({ status: 'disabled' });
+        expect(agents.find(agent => agent.id === 'kimi')).toMatchObject({ status: 'disabled' });
     });
 });
 

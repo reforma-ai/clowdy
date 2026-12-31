@@ -1,5 +1,6 @@
 // @vitest-environment happy-dom
 import { Modal } from '@clowdy/components/Modal';
+import * as m from '@clowdy/i18n/messages';
 import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -154,9 +155,13 @@ describe('signing in', () => {
         expect(row('GitLab.com')!.textContent).toContain('Not signed in');
 
         await press(button(row('GitLab.com')!, 'Sign in'));
-        await until(() => expect(row('GitLab.com')!.textContent).toContain(FIXTURE_GITHUB_CODE));
+        await until(() =>
+            expect(document.querySelector('[role="dialog"]')?.textContent).toContain(FIXTURE_GITHUB_CODE)
+        );
 
-        expect(button(row('GitLab.com')!, 'Cancel')).toBeDefined();
+        expect(document.querySelector('[role="dialog"]')?.querySelectorAll('li')).toHaveLength(3);
+        await act(async () => Modal.opened[0]!.cancel());
+        await until(() => expect(store.gitlab.setup?.signInSession?.step).toBe('cancelled'));
         // The other host's row is not the one signing in.
         expect(row(FIXTURE_GITLAB_SELF_HOST)!.textContent).not.toContain(FIXTURE_GITHUB_CODE);
     });
@@ -170,8 +175,15 @@ describe('signing in', () => {
         );
 
         expect(button(row(FIXTURE_GITLAB_SELF_HOST)!, 'Open terminal')).toBeDefined();
+        await until(() =>
+            expect(document.querySelector('[role="dialog"]')?.textContent).toContain(
+                m.desktop_gitlab_answer_in_terminal()
+            )
+        );
 
         await until(() => expect(row(FIXTURE_GITLAB_SELF_HOST)!.textContent).toContain('Signed in as @dana'));
+        await until(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+        expect(toasts.success).toHaveBeenCalledWith({ message: m.desktop_sign_in_success({ name: 'dana' }) });
     });
 
     it('shows a terminal sign-in that failed with its words', async () => {
@@ -183,6 +195,10 @@ describe('signing in', () => {
         );
 
         expect(button(row(FIXTURE_GITLAB_SELF_HOST)!, 'Show output')).toBeDefined();
+        const retry = () => button(document.querySelector('[role="dialog"]')!, m.desktop_try_again());
+        await until(() => expect(retry()).toBeDefined());
+        await press(retry());
+        await until(() => expect(store.gitlab.setup?.terminalSignIn?.maintenance.state).toBe('running'));
     });
 });
 

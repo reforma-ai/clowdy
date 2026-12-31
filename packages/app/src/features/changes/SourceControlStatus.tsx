@@ -10,7 +10,7 @@ import { observer } from 'mobx-react-lite';
 import { useCallback, useId, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
-import { useGitHubRepositoryAccess } from '../../shared/GitHubRepositoryAccess';
+import { useGitHubRepositoryAccess } from '../../shared/useGitHubRepositoryAccess';
 import { useRootStore } from '../../stores';
 import { openEffects } from '../openWith';
 import { BranchPicker } from './BranchPicker';

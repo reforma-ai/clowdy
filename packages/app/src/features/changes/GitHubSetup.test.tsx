@@ -101,7 +101,6 @@ describe('GitHub setup in the Changes sidebar', () => {
 
     it('offers recheck for a setup made some other way, and keeps the place', async () => {
         await render({ ...facts, access: 'not_signed_in' } as PlaceFacts);
-        expect(button('Recheck GitHub').textContent).toContain('Recheck');
         await press('Recheck GitHub');
 
         expect(mocks.refresh).toHaveBeenCalledWith(facts.key);

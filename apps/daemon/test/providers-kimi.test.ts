@@ -17,13 +17,12 @@ afterEach(cleanUpRigs);
 const setup = (version = '2.8.1') => fakeCliRig('kimi', kimi, version);
 
 describe('Kimi Code as a provider', () => {
-    test('is registered after Cursor, starts `kimi acp` and names `kimi login` as the sign-in', async () => {
-        expect(PROVIDERS.map(provider => provider.spec.id).slice(0, 6)).toEqual([
+    test('is registered after Grok Build, starts `kimi acp` and names `kimi login` as the sign-in', async () => {
+        expect(PROVIDERS.map(provider => provider.spec.id).slice(0, 5)).toEqual([
             'claude',
             'codex',
             'antigravity',
             'grok',
-            'cursor',
             'kimi',
         ]);
         expect(kimi.spec).toMatchObject({

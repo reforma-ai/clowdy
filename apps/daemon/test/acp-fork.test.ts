@@ -451,7 +451,7 @@ describe('the fork flag of an agent', () => {
         expect(registry.canFork('claude')).toBe(true);
         expect(registry.canFork('codex')).toBe(true);
         expect(registry.canFork('antigravity')).toBe(true);
-        expect(registry.canFork('cursor')).toBe(false);
+        expect(registry.canFork('kimi')).toBe(false);
         expect(registry.canFork('mine')).toBe(false);
         expect(registry.canFork('nobody')).toBe(false);
     });
@@ -463,7 +463,7 @@ describe('the fork flag of an agent', () => {
         try {
             expect(new AcpEngine('claude', { registry, bridge }).canFork).toBe(true);
             expect(new AcpEngine('antigravity', { registry, bridge }).canFork).toBe(true);
-            expect(new AcpEngine('cursor', { registry, bridge }).canFork).toBe(false);
+            expect(new AcpEngine('kimi', { registry, bridge }).canFork).toBe(false);
         } finally {
             bridge.stop();
         }

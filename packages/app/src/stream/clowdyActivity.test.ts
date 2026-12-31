@@ -628,7 +628,7 @@ describe('Clowdy command activity', () => {
         expect(clowdyActivity('exec_command', { command }, '{"tasks":[]}', 'done')?.before).toBe('Listed 0 tasks');
     });
 
-    it('keeps a nonzero Cursor exit as a failure even if output resembles a result', () => {
+    it('keeps a nonzero exit code as a failure even if output resembles a result', () => {
         expect(
             clowdyActivity(
                 'Bash',
