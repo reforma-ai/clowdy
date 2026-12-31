@@ -140,8 +140,6 @@
     align-items: center;
     flex-wrap: wrap;
     gap: var(--spacing-xs);
-    border-block-start: 1px solid var(--color-surface-border);
-    padding-block-start: var(--spacing-sm);
 }
 
 .actions:empty {
