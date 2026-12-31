@@ -37,6 +37,7 @@
 		C10D00000000000000000000 /* ClowdyNativePlugin.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClowdyNativePlugin.swift; sourceTree = "<group>"; };
 		C10D00000000000000000001 /* CustomBridgeViewController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CustomBridgeViewController.swift; sourceTree = "<group>"; };
 		C10D00000000000000000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		C10D00000000000000000003 /* App.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = App.entitlements; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -80,6 +81,7 @@
 				504EC30E1FED79650016851F /* Assets.xcassets */,
 				504EC3101FED79650016851F /* LaunchScreen.storyboard */,
 				504EC3131FED79650016851F /* Info.plist */,
+				C10D00000000000000000003 /* App.entitlements */,
 				C10D00000000000000000002 /* PrivacyInfo.xcprivacy */,
 				2FAD9762203C412B000D30F8 /* config.xml */,
 				50B271D01FEDC1A000F3C39B /* public */,
@@ -306,6 +308,7 @@
 				CLOWDY_IOS_BUNDLE_ID = app.clowdy.mobile;
 				CLOWDY_IOS_DISPLAY_NAME = Clowdy;
 				CLOWDY_IOS_URL_SCHEME = clowdy;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				CURRENT_PROJECT_VERSION = 1;
 				INFOPLIST_FILE = App/Info.plist;
@@ -334,6 +337,7 @@
 				CLOWDY_IOS_SIGNING_IDENTITY = "Apple Development";
 				CLOWDY_IOS_SIGNING_STYLE = Automatic;
 				CLOWDY_IOS_URL_SCHEME = clowdy;
+				CODE_SIGN_ENTITLEMENTS = App/App.entitlements;
 				"CODE_SIGN_IDENTITY[sdk=iphoneos*]" = "$(CLOWDY_IOS_SIGNING_IDENTITY)";
 				CODE_SIGN_STYLE = "$(CLOWDY_IOS_SIGNING_STYLE)";
 				CURRENT_PROJECT_VERSION = 1;

@@ -100,8 +100,13 @@ security cms -D -i "$profile" > "$signing_dir/profile.plist"
 profile_uuid="$(plutil -extract UUID raw "$signing_dir/profile.plist")"
 profile_app="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:application-identifier' "$signing_dir/profile.plist")"
 profile_team="$(plutil -extract TeamIdentifier.0 raw "$signing_dir/profile.plist")"
+profile_aps="$(/usr/libexec/PlistBuddy -c 'Print :Entitlements:aps-environment' "$signing_dir/profile.plist" 2>/dev/null || true)"
 if [[ "$profile_team" != "$APPLE_TEAM_ID" || "${profile_app#*.}" != "$bundle_id" ]]; then
     echo "::error::The iOS provisioning profile must match $bundle_id and APPLE_TEAM_ID"
+    exit 1
+fi
+if [[ -z "$profile_aps" ]]; then
+    echo "::error::The iOS provisioning profile for $bundle_id must include the Push Notifications capability (aps-environment)"
     exit 1
 fi
 
@@ -123,6 +128,13 @@ if [[ "$channel" == stable ]]; then
     archive="$signing_dir/Clowdy.xcarchive"
     build_archive "$archive" DEVELOPMENT_TEAM="$APPLE_TEAM_ID" CLOWDY_IOS_SIGNING_STYLE=Manual \
         CLOWDY_IOS_SIGNING_IDENTITY='Apple Distribution' CLOWDY_IOS_PROVISIONING_PROFILE="$profile_uuid"
+else
+    # Unsigned Nightly archives skip ProcessProductPackaging, so stamp the push entitlement before exportArchive re-signs.
+    nightly_entitlements="$signing_dir/nightly.entitlements"
+    cp apps/mobile/ios/App/App/App.entitlements "$nightly_entitlements"
+    plutil -replace aps-environment -string "$profile_aps" "$nightly_entitlements"
+    codesign --force --sign 'Apple Distribution' --keychain "$keychain" \
+        --entitlements "$nightly_entitlements" "$archive/Products/Applications/App.app"
 fi
 
 export_options="$signing_dir/ExportOptions.plist"
