@@ -414,6 +414,7 @@ describe('the sync button in the sidebar', () => {
         expect(popup.getAttribute('role')).toBe('dialog');
         expect([...popup.querySelectorAll('[role="menuitem"]')].map(row => row.textContent)).toEqual([
             m.desktop_connections_open_in_github(),
+            'Open PR #128',
         ]);
         expect(document.activeElement).toBe(popup);
         const choice = (label: string) =>
@@ -445,6 +446,17 @@ describe('the sync button in the sidebar', () => {
         expect(container.textContent).toContain('Connect GitHub App');
         await press(item(m.desktop_connections_open_in_github()));
         expect(opened).toEqual(['https://github.com/acme/car-rental']);
+    });
+
+    it('opens the existing PR from the GitHub submenu of Sync', async () => {
+        await start({ gitWrites: { remote: 'ahead' } });
+        await openRequestMenu();
+        const github = item('GitHub');
+        const popup = document.getElementById(github.getAttribute('aria-controls')!)!;
+        const rows = [...popup.querySelectorAll('[role="menuitem"]')];
+        expect(rows.map(row => row.textContent)).toEqual([m.desktop_connections_open_in_github(), 'Open PR #128']);
+        await press(item('Open PR #128'));
+        expect(opened).toEqual(['https://github.com/acme/car-rental/pull/128']);
     });
 
     it('holds PR actions during a GitHub access change and shows a failure in the menu', async () => {

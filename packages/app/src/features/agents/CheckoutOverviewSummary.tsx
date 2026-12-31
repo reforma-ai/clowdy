@@ -55,17 +55,17 @@ function isCheckoutChat(project: ProjectState, chat: Chat, { folder, workspace }
     );
 }
 
-function runDetail(run: Run | undefined): Pick<CheckoutOverviewRow, 'detail' | 'tone'> | undefined {
+function runDetail(run: Run | undefined, delegated: boolean): Pick<CheckoutOverviewRow, 'detail' | 'tone'> | undefined {
     if (!run) return undefined;
     switch (shownRunStatus(run)) {
         case 'waiting_user':
             return { detail: m.desktop_conversation_waiting_for_you(), tone: 'accent' };
         case 'blocked':
-            return { detail: m.desktop_conversation_blocked(), tone: 'warning' };
+            return delegated ? undefined : { detail: m.desktop_conversation_blocked(), tone: 'warning' };
         case 'failed':
-            return { detail: m.desktop_status_failed(), tone: 'danger' };
+            return delegated ? undefined : { detail: m.desktop_status_failed(), tone: 'danger' };
         case 'interrupted':
-            return { detail: m.desktop_status_interrupted(), tone: 'warning' };
+            return delegated ? undefined : { detail: m.desktop_status_interrupted(), tone: 'warning' };
         case 'running':
             return { detail: m.desktop_connections_agent_working(), tone: 'success' };
         case 'waiting_background':
@@ -98,9 +98,11 @@ function checkoutChatRows(
             icon: <Message aria-hidden="true" />,
             onAction: () => ui.openChat(chat.id),
         };
-        const detail = runDetail(run);
+        // A thread's outcome goes to its parent. Only requests for input need the user's attention.
+        const thread = chat.parentChatId !== undefined;
+        const detail = runDetail(run, thread);
         if (detail && detail.tone !== 'success' && detail.tone !== undefined) attention.push({ ...row, ...detail });
-        else if (ui.hasUnreadChatCompletion(chat, run, completions)) {
+        else if (!thread && ui.hasUnreadChatCompletion(chat, run, completions)) {
             attention.push({ ...row, detail: m.desktop_settings_activity_unread_reply(), tone: 'warning' });
         } else if (detail) active.push({ ...row, ...detail });
         else if (chat.workPending) {
@@ -111,7 +113,7 @@ function checkoutChatRows(
         if (!run) continue;
         for (const child of native.get(run.id) ?? []) {
             if (child.archivedAt !== undefined) continue;
-            const childDetail = runDetail(child);
+            const childDetail = runDetail(child, true);
             if (!childDetail) continue;
             const rows = childDetail.tone === undefined || childDetail.tone === 'success' ? active : attention;
             rows.push({

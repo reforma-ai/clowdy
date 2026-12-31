@@ -257,9 +257,9 @@ describe('custom color schemes and account sync', () => {
         setTheme('light');
         expect(getActiveCodeHighlighterTheme()).toBe('github-light');
 
-        setModeThemeSelection('light', 'gruvbox');
-        expect(getActiveCodeHighlighterTheme()).toBe('gruvbox-light-medium');
-        expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-code-keyword: #9d0006;');
+        setModeThemeSelection('light', 'vitesse');
+        expect(getActiveCodeHighlighterTheme()).toBe('vitesse-light');
+        expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-code-keyword: #1e754f;');
 
         // Custom themes fall back to the polarity matching their base color.
         saveCustomTheme('light', { base: '#121824', accent: '#4f8cf5', contrast: 50 });

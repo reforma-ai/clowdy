@@ -111,7 +111,6 @@ export function PullRequestChip({
                 <Text variant="xs" color="secondary" className={styles.metadata}>
                     <span className={styles.number}>{number}</span>
                     {!statusUnknown && <PullRequestCommitCount count={pr.commitCount} />}
-                    <PullRequestStatus state={statusUnknown ? undefined : pr.state} note={statusNote} />
                     {sourceLabel && (
                         <span className={styles.source} title={sourceLabel}>
                             {sourceLabel}
@@ -123,6 +122,9 @@ export function PullRequestChip({
                             <span className={styles.triagePausedText}>{triagePausedReason}</span>
                         </span>
                     )}
+                    <span className={styles.status}>
+                        <PullRequestStatus state={statusUnknown ? undefined : pr.state} note={statusNote} />
+                    </span>
                 </Text>
                 {hasChecks(pr.checks) && (
                     <RowControls className={styles.checks}>
