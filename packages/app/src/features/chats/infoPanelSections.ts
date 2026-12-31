@@ -4,6 +4,7 @@ import {
     Checkbox,
     Commit,
     СontextUsage as ContextUsage,
+    Diff,
     Plan,
     Robot2,
     Server,
@@ -77,6 +78,16 @@ export const INFO_PANEL_SECTION_META: Record<
         icon: History,
         size: 16,
     },
+    commits: {
+        get title() {
+            return m.desktop_conversation_commits();
+        },
+        get description() {
+            return m.desktop_settings_info_panel_commits_description();
+        },
+        icon: Commit,
+        size: 14,
+    },
     changedFiles: {
         get title() {
             return m.desktop_conversation_changed_files();
@@ -84,7 +95,7 @@ export const INFO_PANEL_SECTION_META: Record<
         get description() {
             return m.desktop_settings_info_panel_changed_files_description();
         },
-        icon: Commit,
+        icon: Diff,
         size: 14,
     },
     commands: {
