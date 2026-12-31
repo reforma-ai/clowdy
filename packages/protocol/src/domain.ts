@@ -1643,6 +1643,8 @@ export interface Run {
      * `shownRunStatus`.
      */
     awaitingUser?: boolean;
+    /** Newest persisted question or permission-request stream sequence while waiting for the person. */
+    attentionSeq?: number;
     /** The countdown of the run's open question. Absent when it waits for as long as it takes, and once the person began to answer. */
     autoAnswer?: AutoAnswerCountdown;
     createdAt: number;

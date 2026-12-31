@@ -1,6 +1,7 @@
 import { z } from 'zod';
 
 import { MAX_ATTACHMENT_BYTES, MAX_ATTACHMENTS_PER_MESSAGE } from './api';
+import { shownRunStatus } from './domain';
 
 import type { Run, SyncedComposerDoc, SyncedComposerNode, WorktreeName, WorktreeNamesUpdate } from './domain';
 
@@ -121,9 +122,16 @@ export function failureReadId(run: Pick<Run, 'id' | 'status' | 'finishedAt'>): s
     return run.status === 'failed' ? `${run.id}:${run.finishedAt ?? 0}` : undefined;
 }
 
-/** Extracts the `chatId` from a read-state target key (`<chatId>`, `reply:<chatId>` or `failure:<chatId>`), or `undefined` if malformed. */
+/** A seen question does not change waiting state. A later request in the same run has a newer durable sequence. */
+export function questionReadId(run: Pick<Run, 'id' | 'status' | 'awaitingUser' | 'attentionSeq'>): string | undefined {
+    return shownRunStatus(run) === 'waiting_user' && run.attentionSeq !== undefined
+        ? `${run.id}:${run.attentionSeq}`
+        : undefined;
+}
+
+/** Extracts the `chatId` from a read-state target key (`<chatId>`, `reply:<chatId>` `failure:<chatId>` or `question:<chatId>`), or `undefined` if malformed. */
 export function chatIdFromReadTargetKey(targetKey: string): string | undefined {
-    const raw = targetKey.replace(/^(?:reply|failure):/, '');
+    const raw = targetKey.replace(/^(?:reply|failure|question):/, '');
     return SAFE_ID_PATTERN.test(raw) ? raw : undefined;
 }
 

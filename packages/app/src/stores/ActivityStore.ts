@@ -105,6 +105,7 @@ interface ActivitySource {
     supported: boolean;
     chatCompletions: boolean;
     failureReads: boolean;
+    questionReads: boolean;
     readSyncSupported: boolean;
     draftSyncSupported: boolean;
     cursor: number;
@@ -187,6 +188,10 @@ export class ActivityStore {
 
     failureReadsForDaemon(daemonId: string): boolean {
         return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.failureReads ?? false;
+    }
+
+    questionReadsForDaemon(daemonId: string): boolean {
+        return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.questionReads ?? false;
     }
 
     readSyncSupportedForDaemon(daemonId = this.primaryId): boolean {
@@ -299,6 +304,7 @@ export class ActivityStore {
             supported: snapshot !== undefined,
             chatCompletions: snapshot?.chatCompletions === true,
             failureReads: snapshot?.failureReads === true,
+            questionReads: snapshot?.questionReads === true,
             readSyncSupported: snapshot?.readStates !== undefined,
             draftSyncSupported: snapshot?.drafts !== undefined || snapshot?.newDrafts !== undefined,
             cursor,
