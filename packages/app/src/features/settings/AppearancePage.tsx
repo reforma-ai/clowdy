@@ -4,7 +4,6 @@ import { ListBoxItem } from '@clowdy/components/List';
 import { Select } from '@clowdy/components/Select';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
-import { ToggleButtonGroup, ToggleButtonGroupItem } from '@clowdy/components/ToggleButtonGroup';
 import { getLocale } from '@clowdy/i18n';
 import * as m from '@clowdy/i18n/messages';
 import { cn } from '@clowdy/lib';
@@ -133,21 +132,33 @@ export function AppearancePage() {
                         title={m.desktop_diagram_style()}
                         description={m.desktop_diagram_style_description()}
                     >
-                        <ToggleButtonGroup
-                            aria-label={m.desktop_diagram_style()}
-                            size="sm"
-                            selectedKeys={[diagramStylePreference.style]}
-                            onSelectionChange={keys => {
-                                diagramStylePreference.setStyle(keys.has('handDrawn') ? 'handDrawn' : 'classic');
-                            }}
-                        >
-                            <ToggleButtonGroupItem value="classic">
-                                {m.desktop_diagram_style_classic()}
-                            </ToggleButtonGroupItem>
-                            <ToggleButtonGroupItem value="handDrawn">
-                                {m.desktop_diagram_style_hand_drawn()}
-                            </ToggleButtonGroupItem>
-                        </ToggleButtonGroup>
+                        <Box direction="row" gap="lg" role="group" aria-label={m.desktop_diagram_style()}>
+                            {(
+                                [
+                                    {
+                                        style: 'classic',
+                                        get label() {
+                                            return m.desktop_diagram_style_classic();
+                                        },
+                                    },
+                                    {
+                                        style: 'handDrawn',
+                                        get label() {
+                                            return m.desktop_diagram_style_hand_drawn();
+                                        },
+                                    },
+                                ] as const
+                            ).map(({ style, label }) => (
+                                <PreviewCard
+                                    key={style}
+                                    label={label}
+                                    isActive={diagramStylePreference.style === style}
+                                    onSelect={() => diagramStylePreference.setStyle(style)}
+                                >
+                                    <DiagramPreview style={style} />
+                                </PreviewCard>
+                            ))}
+                        </Box>
                     </SettingsLayout.Row>
                     <SettingsLayout.Row
                         searchId="appearance.space-switcher"
@@ -332,6 +343,146 @@ export function AppearancePage() {
             </SettingsLayout.Section>
             <PanelOrderSettings />
         </SettingsLayout.Page>
+    );
+}
+
+function DiagramPreview({ style }: { style: 'classic' | 'handDrawn' }) {
+    return (
+        <div className={styles.diagramPreview} aria-hidden="true">
+            {style === 'classic' ? (
+                <svg viewBox="0 0 60 42" fill="none">
+                    <rect
+                        x="17"
+                        y="4.5"
+                        width="26"
+                        height="11"
+                        rx="2.5"
+                        fill="var(--color-primary-muted-light)"
+                        stroke="var(--color-primary)"
+                        strokeWidth="1.15"
+                    />
+                    <line
+                        x1="23"
+                        y1="10"
+                        x2="37"
+                        y2="10"
+                        stroke="var(--color-primary)"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                    />
+                    <path
+                        d="M30 15.5V21M16 26.5V21H44V26.5M14 24.5L16 26.8L18 24.5M42 24.5L44 26.8L46 24.5"
+                        stroke="var(--color-secondary-content)"
+                        strokeWidth="1"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity="0.65"
+                    />
+                    <rect
+                        x="6"
+                        y="28"
+                        width="20"
+                        height="10"
+                        rx="2.5"
+                        fill="var(--color-surface)"
+                        stroke="var(--color-secondary-border)"
+                        strokeWidth="1.15"
+                    />
+                    <line
+                        x1="11"
+                        y1="33"
+                        x2="21"
+                        y2="33"
+                        stroke="var(--color-secondary-content)"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        opacity="0.55"
+                    />
+                    <rect
+                        x="34"
+                        y="28"
+                        width="20"
+                        height="10"
+                        rx="2.5"
+                        fill="var(--color-surface)"
+                        stroke="var(--color-secondary-border)"
+                        strokeWidth="1.15"
+                    />
+                    <line
+                        x1="39"
+                        y1="33"
+                        x2="49"
+                        y2="33"
+                        stroke="var(--color-secondary-content)"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        opacity="0.55"
+                    />
+                </svg>
+            ) : (
+                <svg viewBox="0 0 60 42" fill="none">
+                    <path
+                        d="M17.4 5.4C25 4.4 34.4 5 42.6 4.8C43.3 8.1 42.8 11.8 42.4 15.2C34.5 16 25.5 15.3 17.1 15.6C16.6 12.1 16.9 8.4 17.4 5.4Z"
+                        fill="var(--color-primary-muted-light)"
+                        stroke="var(--color-primary)"
+                        strokeWidth="1.15"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                    <path
+                        d="M18.2 4.8C26.2 5.5 35 4.5 43 5.3"
+                        stroke="var(--color-primary)"
+                        strokeWidth="0.7"
+                        strokeLinecap="round"
+                        opacity="0.55"
+                    />
+                    <path
+                        d="M23 10.4Q30 9.1 37 10.3"
+                        stroke="var(--color-primary)"
+                        strokeWidth="1.6"
+                        strokeLinecap="round"
+                    />
+                    <path
+                        d="M29.6 15.8C28.1 21 20.5 20.3 16.4 26.6M30.6 15.8C32.3 21.1 39.8 20.1 43.8 26.6M14.1 24.2L16.2 26.9L18.7 24.9M41.4 24.8L43.9 26.9L46 24.1"
+                        stroke="var(--color-secondary-content)"
+                        strokeWidth="1.05"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                        opacity="0.7"
+                    />
+                    <path
+                        d="M6.4 28.5C12.5 27.6 19.5 28.3 25.8 28C26.3 31.2 25.9 34.7 25.5 37.7C19.2 38.4 12.6 37.7 6.2 38C5.7 34.9 6 31.4 6.4 28.5Z"
+                        fill="var(--color-surface)"
+                        stroke="var(--color-secondary-border)"
+                        strokeWidth="1.15"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                    <path
+                        d="M11 33.4Q16 32.1 21 33.1"
+                        stroke="var(--color-secondary-content)"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        opacity="0.55"
+                    />
+                    <path
+                        d="M34.3 28.2C40.5 28.8 47.2 27.7 53.7 28.4C54.2 31.4 53.6 34.9 53.4 37.9C47.3 37.4 40.5 38.3 34.1 37.7C33.7 34.7 34 31.3 34.3 28.2Z"
+                        fill="var(--color-surface)"
+                        stroke="var(--color-secondary-border)"
+                        strokeWidth="1.15"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                    />
+                    <path
+                        d="M39 32.9Q44 34 49 32.8"
+                        stroke="var(--color-secondary-content)"
+                        strokeWidth="1.5"
+                        strokeLinecap="round"
+                        opacity="0.55"
+                    />
+                </svg>
+            )}
+        </div>
     );
 }
 

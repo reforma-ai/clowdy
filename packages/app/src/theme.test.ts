@@ -165,13 +165,12 @@ describe('custom color schemes and account sync', () => {
                 base: '#f7f7f4',
                 accent: '#d87347',
                 contrast: 25,
-                sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
             },
         })!;
 
         expect(created).not.toBeNull();
         expect(getColorSchemeState().selection.light).toBe(created.id);
-        expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-background: #efece7;');
+        expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-primary: #d87347;');
 
         const pasted = applyThemeString('#121824,#4f8cf5,55');
         expect(pasted?.mode).toBe('dark');

@@ -428,7 +428,6 @@ const Sidebar = observer(function Sidebar({
         <div
             ref={sidebarRef}
             className={cn(styles.sidebar, className)}
-            data-settings-sidebar=""
             hidden={compact && pageShown}
             inert={compact && pageShown}
         >
