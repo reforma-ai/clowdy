@@ -1230,6 +1230,12 @@ cmd_install() {
     fi
 
     ensure_host_dependencies "$roles"
+    case " $roles " in
+    *" daemon "*)
+        [ "$(id -u)" != 0 ] ||
+            warn "installing as root, so agents get full control of this host: a regular user with sudo rights is recommended. To switch, run \`$PROG uninstall\` and install again from that user"
+        ;;
+    esac
     say "Installing Clowdy server $version for $(id -un)"
     place_release "$RELEASE_DIR" "$version"
     switch_current "$version"

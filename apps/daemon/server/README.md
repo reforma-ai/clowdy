@@ -16,6 +16,7 @@ Once unpacked manually or built with `./clowdy server build [linux-x64|linux-arm
 - `tar`, coreutils, and `flock` from `util-linux` are needed to unpack or install the package. The direct download also needs `curl` and a working HTTPS trust store.
 - On Ubuntu and Debian, a fresh install or adding a role installs missing runtime packages via APT. Both roles need `ca-certificates`. The daemon also needs Git, an OpenSSH client for SSH Git remotes, and `libatomic1` for provider tools that run on Node.js. It installs `curl` when neither `curl` nor `wget` is available for provider setup. APT runs as root or through passwordless `sudo`. If it cannot install the packages, the script prints the package command for an administrator and exits with code 6. Run the installer again under the account that will use Clowdy.
 - Install, update, and sign in to agents (`claude`, `codex` and the rest) from the app's Providers page or on the host as the same account. The service looks for them in `~/.local/bin`, `~/.bun/bin`, `~/.cargo/bin`, `~/.npm-global/bin` and the system folders. Private Git repositories use credentials available to the account that runs the daemon.
+- A regular user with `sudo` rights rather than `root`: agents run with the rights of the account. The installer warns when it installs the daemon as root and goes on.
 - Lingering for the account, so the service survives logout. The installer tries `loginctl enable-linger` itself and, if the host refuses, prints the exact command for someone with root.
 
 ## Roles

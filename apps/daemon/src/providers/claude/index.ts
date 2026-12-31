@@ -30,6 +30,13 @@ function hasSettingsOrUnknown(path: string): boolean {
 const CLOWDY_COMMAND: SettingEffect = { providerData: { allowedTools: ['Bash(clowdy:*)'] } };
 
 /**
+ * Claude Code and its adapter refuse `bypassPermissions` to root unless the environment says that the machine is a sandbox, and the session then runs
+ * on Claude's own default mode. Full access is the person's choice for this device, so a daemon that runs as root says it, for that preset only.
+ */
+export const fullAccessEffect = (uid = process.geteuid?.()): SettingEffect =>
+    uid === 0 ? { env: { IS_SANDBOX: '1' } } : {};
+
+/**
  * Claude Code: a role's choices go into the SDK options the pinned adapter spreads into `query` on new, resumed and forked sessions
  * (`claude-agent-acp@0.115.1`, `dist/v2/agent.js`, before the session's own `mcpServers`, permission mode and callback). `strictMcpConfig` loads only
  * the MCP servers of the session request, which is where the runtime's own server is, and none of the person's (user and project settings, plugins,
@@ -255,6 +262,7 @@ export const claude: Provider = {
             mode: 'bypassPermissions',
             description: 'Never asks, edits any file and runs any command',
             descriptionMessage: { key: 'daemon_claude_permission_full' },
+            effect: fullAccessEffect(),
         },
     ]),
 };

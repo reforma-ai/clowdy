@@ -1,3 +1,10 @@
+/* The user and the port, with the advice about the user close under them. */
+.account {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-sm);
+}
+
 /* User and port side by side: the port is a short number. */
 .pair {
     display: grid;

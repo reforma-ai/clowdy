@@ -1305,6 +1305,7 @@
     "desktop_connections_identity_file": "Файл ключа",
     "desktop_connections_optional_uses_your_default_ssh_key": "Если оставить пустым, будет использован SSH-ключ по умолчанию",
     "desktop_connections_linux_setup_guide": "Руководство по установке в Linux",
+    "desktop_connections_regular_user_recommended": "Используйте обычного пользователя с правами sudo, а не root",
     "desktop_connections_looking_for_this_file": "Поиск файла",
     "desktop_connections_not_available_in_this_view": "Недоступно в этом представлении",
     "desktop_connections_copy_relative_path": "Скопировать относительный путь",
