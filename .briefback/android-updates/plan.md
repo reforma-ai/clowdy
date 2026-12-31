@@ -24,6 +24,7 @@ Files: Android native plugin, manifest, build settings, and APK build command in
 
 - [x] Check the feed in the sideload client, compare Android build numbers, surface a new version, and make the install action available in Settings. Handle missing metadata, request errors, pending downloads and returning from Android install permissions.
 - [x] Verify feed and UI states using focused tests and a rendered phone-width Settings view. Document the user flow and release setup.
+- [x] Replace the foreground update toast with a download button beside Settings in the phone's chat list. Keep the button while a newer APK is known, including through failed checks, and open About on press.
 
 Files: mobile TypeScript bridge and shared Settings. Use the contracts set by stages 1 and 2. The coordinator integrates both native and web changes in the same checkout.
 

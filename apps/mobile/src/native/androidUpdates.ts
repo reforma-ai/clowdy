@@ -1,5 +1,6 @@
 import { registerPlugin } from '@capacitor/core';
 import { GITHUB_URL } from '@clowdy/constants';
+import { observable, runInAction } from 'mobx';
 
 import { nativeFetch } from './nativeFetch';
 
@@ -70,6 +71,7 @@ function parseRelease(value: unknown): AndroidRelease {
 }
 
 export function createAndroidUpdates(plugin: AndroidUpdatesPlugin, fetchRelease = nativeFetch): MobileAppUpdates {
+    const availableVersion = observable.box<string | undefined>(undefined);
     let pending: Promise<MobileAppUpdate | null> | undefined;
     let installation: { versionCode: number; result: Promise<'installer' | 'permission'> } | undefined;
 
@@ -103,14 +105,22 @@ export function createAndroidUpdates(plugin: AndroidUpdatesPlugin, fetchRelease 
     }
 
     return {
+        get availableVersion() {
+            return availableVersion.get();
+        },
         async getVersion() {
             const info = await plugin.getInfo();
             return info.enabled ? info.version : null;
         },
         check() {
-            return (pending ??= checkRelease().finally(() => {
-                pending = undefined;
-            }));
+            return (pending ??= checkRelease()
+                .then(update => {
+                    runInAction(() => availableVersion.set(update?.version));
+                    return update;
+                })
+                .finally(() => {
+                    pending = undefined;
+                }));
         },
     };
 }

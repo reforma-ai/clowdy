@@ -29,7 +29,7 @@ Use the same private Android signing key for every release so an installed APK c
 
 Set `CLOWDY_ANDROID_RELEASE` to `true`. The workflow aligns, signs and verifies the APK before publishing it. Download the highest-version APK from the mobile prerelease for the first installation.
 
-The APK from this workflow can check for updates in **Settings → About**. The mobile prerelease includes `Clowdy-android.json`, which gives the app the Android version code, size and checksum of the signed APK. The publisher uploads the APK before announcing it and keeps the ten most recent APKs. When an update is available, Clowdy downloads and verifies it, then opens Android's installer for confirmation. If Android asks to allow installs from Clowdy, enable that permission and return to tap **Update** again.
+The APK from this workflow can check for updates in **Settings → About**. When Clowdy finds a newer version, a download button beside Settings in the phone's chat list opens About. The mobile prerelease includes `Clowdy-android.json`, which gives the app the Android version code, size and checksum of the signed APK. The publisher uploads the APK before announcing it and keeps the ten most recent APKs. Tap **Update** to download and verify the APK, then confirm in Android's installer. If Android asks to allow installs from Clowdy, enable that permission and return to tap **Update** again.
 
 Anyone upgrading from an APK built before in-app updates must first install a newer signed APK from GitHub. Android requires the installed app and its update to use the same signing key. The workflow enables this feature only for the APK it publishes directly; normal local Android builds omit the install permission.
 
