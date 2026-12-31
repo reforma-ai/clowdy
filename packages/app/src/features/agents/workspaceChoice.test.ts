@@ -149,11 +149,12 @@ describe('the chats that use a worktree', () => {
     });
     const workspace = { id: 'wks_1', folderId: 'f', path: '/work/api-fix', managed: false, ready: true };
 
-    it('are the ones the person made and has not put away, and not the threads that share it', () => {
+    it('are the ones the person made and has not put away, and not the threads and side chats that share it', () => {
         const chats = [
             chat('a', { workspace }),
             chat('b', { workspace: { ...workspace, path: '/work/api-fix/' } }),
             chat('thread', { workspace, parentChatId: 'a' }),
+            chat('side', { workspace, sideChat: true }),
             chat('archived', { workspace, archivedAt: 5 }),
             chat('elsewhere', { workspace: { ...workspace, path: '/work/other' } }),
             chat('plain', {}),
