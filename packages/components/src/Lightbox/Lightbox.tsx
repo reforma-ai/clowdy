@@ -22,6 +22,7 @@ import { Show } from '../Show';
 import { Spinner } from '../Spinner';
 import { Text } from '../Text';
 import styles from './Lightbox.module.css';
+import { imageBounds, type LightboxZoom, usePinchZoom } from './usePinchZoom';
 import { usePullToClose } from './usePullToClose';
 
 import type { MouseEvent } from 'react';
@@ -82,7 +83,7 @@ const SCROLL_STEP = 80;
  * With a `gallery` it lists thumbnails beside the image and steps between images by click and arrow keys.
  * An image is shown whole, except a very tall one, which fits the width and scrolls with the overlay. A click shows one that is
  * scaled down at its own size, and the next click fits it again. While there is somewhere to scroll, up and down scroll instead of stepping.
- * On a phone it fills the screen with the image in the middle, and a pull down with a finger closes it.
+ * On a phone it fills the screen with the image in the middle. Pinching resizes the image, and a pull down closes it at its fitted size.
  */
 export const Lightbox = observer(function Lightbox({
     id,
@@ -383,10 +384,10 @@ const LightboxStage = observer(function LightboxStage({
     const [isSmall, setIsSmall] = useState(false);
     const [isLong, setIsLong] = useState(false);
     const [canZoom, setCanZoom] = useState(false);
-    const [isZoomed, setIsZoomed] = useState(false);
+    const [zoom, setZoom] = useState<LightboxZoom | null>(null);
+    const isZoomed = zoom !== null && zoom.width !== 'fit';
     const imageRef = useRef<HTMLImageElement>(null);
-    /** The point of the image that was pressed, as shares of its size, and where on the screen it was. */
-    const anchorRef = useRef<{ x: number; y: number; clientX: number; clientY: number }>(null);
+    const fittedWidth = useRef(0);
     const settle = useCallback((image: HTMLImageElement) => {
         setIsSmall(image.naturalWidth < 320 && image.naturalHeight < 320);
         setIsLong(image.naturalHeight > image.naturalWidth * LONG_IMAGE_RATIO);
@@ -407,11 +408,14 @@ const LightboxStage = observer(function LightboxStage({
     useLayoutEffect(() => {
         const image = imageRef.current;
 
-        if (!image || status !== 'loaded' || isSmall || isZoomed) {
+        if (!image || status !== 'loaded' || isZoomed) {
             return;
         }
 
-        const measure = () => setCanZoom(image.naturalWidth > image.clientWidth + 1);
+        const measure = () => {
+            fittedWidth.current = imageBounds(image).width;
+            setCanZoom(!isSmall && image.naturalWidth > image.clientWidth + 1);
+        };
 
         measure();
 
@@ -422,39 +426,43 @@ const LightboxStage = observer(function LightboxStage({
         return () => observer.disconnect();
     }, [status, isSmall, isZoomed]);
 
-    // Once the image has its other size, what was under the pointer stays under it.
+    usePinchZoom(imageRef, fittedWidth, status === 'loaded' && !error && !!src, setZoom);
+
+    // Once the image has its new size, keep its anchored point under the pointer or the fingers.
     useLayoutEffect(() => {
-        const anchor = anchorRef.current;
         const image = imageRef.current;
 
-        anchorRef.current = null;
-
-        if (!anchor || !image) {
+        if (!zoom || !image) {
             return;
         }
 
-        const { left, top, width, height } = image.getBoundingClientRect();
+        const { anchor } = zoom;
+        const { left, top, width, height } = imageBounds(image);
 
         overlayOf(image)?.scrollBy({
             left: left + anchor.x * width - anchor.clientX,
             top: top + anchor.y * height - anchor.clientY,
         });
-    }, [isZoomed]);
+    }, [zoom]);
+
+    const canToggleZoom = canZoom || isZoomed;
 
     const toggleZoom = (event: MouseEvent) => {
         const image = imageRef.current;
 
-        if (!canZoom || !image) {
+        if (!canToggleZoom || !image) {
             return;
         }
 
-        const { left, top, width, height } = image.getBoundingClientRect();
+        const { left, top, width, height } = imageBounds(image);
         // A press from the keyboard has no point: the middle of the image is it.
         const clientX = event.detail === 0 ? left + width / 2 : event.clientX;
         const clientY = event.detail === 0 ? top + height / 2 : event.clientY;
 
-        anchorRef.current = { x: (clientX - left) / width, y: (clientY - top) / height, clientX, clientY };
-        setIsZoomed(!isZoomed);
+        setZoom({
+            width: isZoomed ? 'fit' : 'actual',
+            anchor: { x: (clientX - left) / width, y: (clientY - top) / height, clientX, clientY },
+        });
     };
 
     const effectiveStatus = error ? 'error' : !src ? 'loading' : status;
@@ -466,7 +474,7 @@ const LightboxStage = observer(function LightboxStage({
             align="center"
             justify="center"
             data-status={effectiveStatus}
-            data-small-image={isSmall || undefined}
+            data-small-image={(isSmall && !isZoomed) || undefined}
             data-long={isLong || undefined}
             data-zoomed={isZoomed || undefined}
         >
@@ -476,15 +484,16 @@ const LightboxStage = observer(function LightboxStage({
                     type="button"
                     className={styles.zoom}
                     data-slot="lightbox-zoom"
-                    tabIndex={canZoom ? undefined : -1}
-                    aria-disabled={!canZoom || undefined}
-                    aria-description={canZoom ? (isZoomed ? m.common_zoom_out() : m.common_zoom_in()) : undefined}
+                    tabIndex={canToggleZoom ? undefined : -1}
+                    aria-disabled={!canToggleZoom || undefined}
+                    aria-description={canToggleZoom ? (isZoomed ? m.common_zoom_out() : m.common_zoom_in()) : undefined}
                     onClick={toggleZoom}
                 >
                     <img
                         draggable={false}
                         ref={settleCached}
                         className={styles.image}
+                        style={typeof zoom?.width === 'number' ? { width: zoom.width } : undefined}
                         src={src}
                         alt={alt}
                         onLoad={event => settle(event.currentTarget)}

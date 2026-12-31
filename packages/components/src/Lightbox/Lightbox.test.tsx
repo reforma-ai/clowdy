@@ -96,6 +96,15 @@ function fire(type: 'load' | 'error') {
     });
 }
 
+async function touch(type: 'touchstart' | 'touchmove' | 'touchend', points: [number, number][]) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+
+    Object.assign(event, { touches: points.map(([clientX, clientY]) => ({ clientX, clientY })) });
+    await act(async () => void image().dispatchEvent(event));
+
+    return event;
+}
+
 beforeEach(() => {
     (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
     host = document.createElement('div');
@@ -330,6 +339,33 @@ describe('Lightbox', () => {
             expect(stage().hasAttribute('data-zoomed')).toBe(false);
         });
 
+        it('scales the image continuously with two fingers and returns it to the fitted size', async () => {
+            vi.spyOn(HTMLImageElement.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 400, 200));
+            await renderSized([800, 400], 400);
+
+            await touch('touchstart', [
+                [100, 100],
+                [200, 100],
+            ]);
+            const move = await touch('touchmove', [
+                [75, 100],
+                [225, 100],
+            ]);
+            await nextFrame();
+            expect({ width: image().style.width, browserGestureCancelled: move.defaultPrevented }).toEqual({
+                width: '600px',
+                browserGestureCancelled: true,
+            });
+
+            await touch('touchmove', [
+                [110, 100],
+                [190, 100],
+            ]);
+            await nextFrame();
+            await touch('touchend', []);
+            expect(image().style.width).toBe('');
+        });
+
         it('does not zoom an image already at its own size', async () => {
             await renderSized([780, 600], 780);
 
@@ -366,15 +402,6 @@ describe('Lightbox', () => {
     describe('with a finger', () => {
         const overlay = () => stage().closest<HTMLElement>('[data-modal-overlay]')!;
         const pullOf = () => overlay().style.getPropertyValue('--lightbox-pull');
-
-        async function touch(type: 'touchstart' | 'touchmove' | 'touchend', points: [number, number][]) {
-            const event = new Event(type, { bubbles: true, cancelable: true });
-
-            Object.assign(event, { touches: points.map(([clientX, clientY]) => ({ clientX, clientY })) });
-            await act(async () => void image().dispatchEvent(event));
-
-            return event;
-        }
 
         async function pull(...points: [number, number][]) {
             await touch('touchstart', [[100, 100]]);
