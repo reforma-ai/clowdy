@@ -1,5 +1,4 @@
 import { Button } from '@clowdy/components/Button';
-import { PanelLoadingState } from '@clowdy/components/Panel';
 import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -67,7 +66,7 @@ export function ProvidersPage() {
     if (status === 'loading' && agents.length === 0) {
         return (
             <SettingsLayout.Page description={description}>
-                <PanelLoadingState label={m.desktop_providers_searching()} />
+                <SettingsLayout.Loading label={m.desktop_providers_searching()} />
             </SettingsLayout.Page>
         );
     }

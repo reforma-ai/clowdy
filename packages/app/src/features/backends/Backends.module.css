@@ -211,12 +211,6 @@
     gap: var(--spacing-12);
 }
 
-.waiting {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-md);
-}
-
 .computerHeader {
     display: flex;
     align-items: center;

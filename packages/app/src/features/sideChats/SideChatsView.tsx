@@ -15,6 +15,7 @@ import { WorkspaceBindingProvider, workspaceBinding } from '../../stores/Workspa
 import { ChatView } from '../chats/ChatView';
 import { useCloseTarget } from '../sidePanel/closeTarget';
 import { closeWithLastTab } from '../sidePanel/closeWithLastTab';
+import { closeSideChat } from './closeSideChat';
 import { EmptyAsk } from './EmptyAsk';
 import styles from './SideChatsView.module.css';
 import { isSideChat, sideChatsOf } from './sideChatsStore';
@@ -111,14 +112,23 @@ export function SideChatsView({
         };
     }, [visible, chat, run, ui, store, chatCompletions]);
 
+    // A chat archived elsewhere, on another device or from its own menu, takes its tab with it.
+    const archivedTabs = store.tabs
+        .filter(id => ownerOf(id)?.project.chats.get(id)?.archivedAt !== undefined)
+        .join('\n');
+    useEffect(() => {
+        if (archivedTabs) for (const id of archivedTabs.split('\n')) store.close(id);
+    }, [archivedTabs, store]);
+
+    const closeTab = (id: string) => {
+        void closeSideChat(root, store, ownerOf(id)?.project, id);
+        if (store.tabs.length === 0 && closeWithLastTab.enabled) onClose();
+    };
+
     useCloseTarget(view, {
         close: () => {
-            if (store.selected) {
-                store.close(store.selected);
-                if (store.tabs.length === 0 && closeWithLastTab.enabled) onClose();
-            } else {
-                onClose();
-            }
+            if (store.selected) closeTab(store.selected);
+            else onClose();
         },
     });
 
@@ -217,10 +227,7 @@ export function SideChatsView({
                             active={store.selected === id}
                             closeLabel={`Close ${label}`}
                             onSelect={() => store.select(id)}
-                            onClose={() => {
-                                store.close(id);
-                                if (store.tabs.length === 0 && closeWithLastTab.enabled) onClose();
-                            }}
+                            onClose={() => closeTab(id)}
                         />
                     );
                 })}

@@ -58,7 +58,7 @@ import { reasonOf } from '../features/remote/remoteActions';
 import { remoteEnvironments } from '../features/remote/remoteStore';
 import { sshDistroOf, thisComputerName } from '../features/remote/remoteView';
 import { blobToBinary, dataUrlToBinary } from '../features/settings/projects/spaceIconCodec';
-import { isSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
+import { isSideChat, revealSideChat, sideChatsOf } from '../features/sideChats/sideChatsStore';
 import { panelPlace, placeKey } from '../features/sidePanel/currentPlace';
 import { panelOrder } from '../features/sidePanel/panelOrder';
 import { hasFolderFiles } from '../features/spaceFolders/folderPresence';
@@ -2055,9 +2055,7 @@ export class RootStore {
                                 const chat = resolveChat();
                                 if (!chat || chat.archivedAt !== undefined) return;
                                 if (chat.sideChat) {
-                                    const side = sideChatsOf(uiProjectId);
-                                    side.add(chatId);
-                                    if (side.docked) ui.openSidePanelTab('sideChats');
+                                    revealSideChat(ui, chatId);
                                 } else {
                                     ui.openChat(chatId);
                                     if (runId) ui.openRun(runId);

@@ -29,7 +29,6 @@ import { SignInWaiting } from './SignInWaiting';
 import { leavesOrganizations, sharedOrganizationNames } from './sharedOrganizations';
 import { UserAvatar } from './UserAvatar';
 import { useSignInPending } from './useSignInPending';
-import { Waiting } from './Waiting';
 
 /** Tracks browser sign-in progress and cancellation for one existing connection. */
 function useConnectionSignIn(bridge: BackendsBridge, connectionId: string, onBeforeSignIn?: () => Promise<void>) {
@@ -490,7 +489,7 @@ export const CloudSection = observer(function CloudSection({ standalone = false 
                 {m.desktop_connections_couldn_t_read_your_connections()}
             </Text>
         ) : (
-            <Waiting />
+            <SettingsLayout.Loading label={m.desktop_settings_copy_loading()} />
         );
     }
 

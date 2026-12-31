@@ -59,13 +59,14 @@ export function effectiveChoice(
     return base === undefined ? { mode: 'new' } : { mode: 'new', base };
 }
 
-/** The chats that work in the worktree at `path`, as the list shows chats: the ones the person made and has not put away (their threads share the worktree and are not named). */
+/** The chats that work in the worktree at `path`, as the list shows chats: the ones the person made and has not put away (their threads and side chats share the worktree and are not named). */
 export function chatsUsing(chats: Iterable<Chat>, path: string, workspaceId?: string): Chat[] {
     return [...chats].filter(
         chat =>
             chat.workspace !== undefined &&
             chat.archivedAt === undefined &&
             chat.parentChatId === undefined &&
+            !chat.sideChat &&
             (chat.workspace.id === workspaceId || samePath(chat.workspace.path, path))
     );
 }

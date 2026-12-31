@@ -37,7 +37,7 @@ const draw = () =>
     act(async () =>
         reactRoot.render(
             <RootStoreProvider value={store}>
-                <DeveloperToolsPage />
+                <DeveloperToolsPage headerTarget={null} />
             </RootStoreProvider>
         )
     );
@@ -74,25 +74,30 @@ afterEach(async () => {
     store.dispose();
 });
 
-it('keeps missing required tools first and ignored reminders folded until opened', async () => {
+const shownTools = () => [...container.querySelectorAll('[data-tool]')].map(row => row.getAttribute('data-tool'));
+
+it('groups tools by purpose in a fixed order, with ignored reminders folded at the end until opened', async () => {
     await start([
         tool('git', { installed: true, version: '2.50' }),
+        tool('uv'),
         tool('bun'),
         tool('docker', { ignored: true }),
-        tool('node', { required: true }),
+        tool('node', { required: true, installed: true }),
+        tool('future' as DeviceTool['id']),
+        tool('jq'),
     ]);
-    expect([...container.querySelectorAll('[data-tool]')].map(row => row.getAttribute('data-tool'))).toEqual([
-        'node',
-        'bun',
-        'git',
+    expect([...container.querySelectorAll('h2')].map(title => title.textContent)).toEqual([
+        m.desktop_tools_languages(),
+        m.desktop_tools_package_managers(),
+        m.desktop_workspace_source_control(),
+        m.desktop_tools_utilities(),
     ]);
+    expect(shownTools()).toEqual(['node', 'bun', 'uv', 'git', 'jq', 'future']);
+    expect(container.querySelector('[data-tool="bun"]')?.closest('section')?.textContent).toContain(
+        m.desktop_tools_package_managers()
+    );
     await act(async () => container.querySelector<HTMLElement>('[role="row"][aria-expanded="false"]')!.click());
-    expect([...container.querySelectorAll('[data-tool]')].map(row => row.getAttribute('data-tool'))).toEqual([
-        'node',
-        'bun',
-        'git',
-        'docker',
-    ]);
+    expect(shownTools()).toEqual(['node', 'bun', 'uv', 'git', 'jq', 'future', 'docker']);
 });
 
 it('ignores a missing tool on the selected device and restores it from the folded group', async () => {
@@ -115,6 +120,7 @@ it('offers the guide without an install action where the device has no installer
     const row = container.querySelector('[data-tool="docker"]')!;
     expect(row.querySelector('a')?.getAttribute('href')).toBe('https://example.com/install');
     expect(row.textContent).toContain('Managed by asdf');
+    expect(row.textContent).not.toContain(m.desktop_connections_not_installed());
     expect(button(row, m.desktop_provider_install())).toBeUndefined();
 });
 

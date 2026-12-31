@@ -58,9 +58,7 @@ export const OrganizationPage = observer(function OrganizationPage({
                         </Button>
                     </div>
                 ) : (
-                    <Text role="status" color="secondary">
-                        {m.web_loading_your_organizations()}
-                    </Text>
+                    <SettingsLayout.Loading label={m.web_loading_your_organizations()} />
                 )}
             </SettingsLayout.Page>
         );

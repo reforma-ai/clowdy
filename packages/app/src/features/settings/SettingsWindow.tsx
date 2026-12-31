@@ -1,3 +1,4 @@
+import { Box } from '@clowdy/components/Box';
 import { Button } from '@clowdy/components/Button';
 import { SettingsLayout, type SettingsNavItem, useSettingsLayout } from '@clowdy/components/SettingsLayout';
 import * as m from '@clowdy/i18n/messages';
@@ -190,7 +191,7 @@ const PAGES: readonly PageView[] = [
             return m.desktop_general();
         },
         icon: <Tool />,
-        render: () => <DeveloperToolsPage />,
+        render: ({ headerTarget }) => <DeveloperToolsPage headerTarget={headerTarget} />,
     },
     {
         id: 'shortcuts',
@@ -489,6 +490,11 @@ export const SettingsWindow = observer(function SettingsWindow() {
                 headerRight={
                     page.id === 'worktrees' || page.id === 'usage' ? (
                         <div key={page.id} ref={setHeaderTarget} />
+                    ) : page.id === 'developer-tools' ? (
+                        <Box key={page.id} direction="row" align="center" gap="md">
+                            <div ref={setHeaderTarget} />
+                            <MachineHeaderSelect />
+                        </Box>
                     ) : (
                         headerAction(
                             page.id,

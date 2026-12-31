@@ -14,6 +14,7 @@ import { Button } from '../Button';
 import { For } from '../For';
 import { SearchInput } from '../Input';
 import { ListBox, ListBoxHeader, ListBoxItem, ListBoxSection } from '../List';
+import { PanelLoadingState } from '../Panel/PanelStates';
 import { Scrollable } from '../Scrollable';
 import { Show } from '../Show';
 import { useBoxWidth } from '../SplitView/useBoxWidth';
@@ -28,7 +29,6 @@ import {
     sectionVariants,
 } from './motion';
 import { Block, Card, EmptyCard, ListActions, Row, RowActions, Section } from './SettingsKit';
-import kitStyles from './SettingsKit.module.css';
 import styles from './SettingsLayout.module.css';
 
 import type { ReactNode } from 'react';
@@ -945,11 +945,16 @@ function Intro({ className, children }: { className?: string; children: ReactNod
 /** The body of a settings page, as it scrolls under the window's title: what the page is for (drawn under the title, as `Intro`), then its sections, 24px apart. */
 function Page({ description, children }: { description?: ReactNode; children?: ReactNode }) {
     return (
-        <div className={kitStyles.page}>
+        <div className={styles.page}>
             {description && <Intro>{description}</Intro>}
             {children}
         </div>
     );
+}
+
+/** Centers in a page body or in the section that is waiting for data. */
+function Loading({ label }: { label?: string }) {
+    return <PanelLoadingState label={label} className={styles.loading} />;
 }
 
 function Empty({ children }: { children: ReactNode }) {
@@ -985,6 +990,7 @@ export const SettingsLayout = Object.assign(SettingsLayoutRoot, {
     Content,
     Pane,
     Empty,
+    Loading,
     Intro,
     Page,
     Section,
@@ -1001,4 +1007,5 @@ Sidebar.displayName = 'SettingsLayout.Sidebar';
 Content.displayName = 'SettingsLayout.Content';
 Pane.displayName = 'SettingsLayout.Pane';
 Empty.displayName = 'SettingsLayout.Empty';
+Loading.displayName = 'SettingsLayout.Loading';
 Page.displayName = 'SettingsLayout.Page';

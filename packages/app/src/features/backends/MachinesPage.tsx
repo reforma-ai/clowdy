@@ -61,7 +61,6 @@ import {
 import { openShareMachineDialog } from './ShareMachineDialog';
 import { leavesOrganizations, sharedOrganizationNames } from './sharedOrganizations';
 import { deviceChoices } from './useDevice';
-import { Waiting } from './Waiting';
 import { WorkPlaceRow } from './WorkPlaceRow';
 import { openRemoteAccess } from './workPlace';
 
@@ -1054,7 +1053,9 @@ export const MachinesPage = observer(function MachinesPage() {
                                         {m.desktop_connections_couldn_t_read_saved_ssh_machines()}
                                     </Text>
                                 )}
-                                {!locked && !hasMachines && isReadingMachines && <Waiting />}
+                                {!locked && !hasMachines && isReadingMachines && (
+                                    <SettingsLayout.Loading label={m.desktop_settings_copy_loading()} />
+                                )}
                                 {!locked && !hasMachines && !isReadingMachines && (
                                     <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
                                         <Desktop size={20} className={styles.pairEmptyIcon} aria-hidden />

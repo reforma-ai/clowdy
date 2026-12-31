@@ -50,13 +50,36 @@ export interface SettingsSearchEntry {
 
 const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
     {
-        id: 'developer-tools.catalog',
+        id: 'developer-tools.languages',
         pageId: 'developer-tools',
-        targetId: 'developer-tools.catalog',
-        label: m.desktop_tools_title,
+        targetId: 'developer-tools.languages',
+        label: m.desktop_tools_languages,
         description: m.desktop_tools_description,
-        keywords:
-            'node npm npx bun pnpm python uv ripgrep rg jq java go rust cargo rustup docker git gh glab install ignore version developer tools',
+        keywords: 'node npm npx python java go rust cargo rustup runtime install ignore version',
+    },
+    {
+        id: 'developer-tools.package-managers',
+        pageId: 'developer-tools',
+        targetId: 'developer-tools.package-managers',
+        label: m.desktop_tools_package_managers,
+        description: m.desktop_tools_description,
+        keywords: 'bun pnpm uv install ignore version',
+    },
+    {
+        id: 'developer-tools.source-control',
+        pageId: 'developer-tools',
+        targetId: 'developer-tools.source-control',
+        label: m.desktop_workspace_source_control,
+        description: m.desktop_tools_description,
+        keywords: 'git github gh gitlab glab cli install ignore version',
+    },
+    {
+        id: 'developer-tools.utilities',
+        pageId: 'developer-tools',
+        targetId: 'developer-tools.utilities',
+        label: m.desktop_tools_utilities,
+        description: m.desktop_tools_description,
+        keywords: 'docker ripgrep rg jq install ignore version',
     },
     // Appearance
     {
