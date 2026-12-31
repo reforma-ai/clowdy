@@ -195,5 +195,10 @@
     "daemon_git_author_name_invalid": "Introduce un nombre que Git pueda usar",
     "daemon_git_no_commit_author": "Git no tiene un nombre ni un correo para tus commits. Añádelos en Configuración > Control de versiones.",
     "daemon_git_no_commit_author_member": "Git no tiene un nombre ni un correo para los commits en este dispositivo. Pide a su propietario que los añada.",
-    "daemon_git_others_checkout": "{branch} está abierta en un árbol de trabajo que no puedes usar"
+    "daemon_git_others_checkout": "{branch} está abierta en un árbol de trabajo que no puedes usar",
+    "daemon_tool_docker_desktop": "Docker Desktop tiene sus propios términos de licencia y puede requerir permisos de administrador",
+    "daemon_tool_admin": "Requiere permisos de administrador",
+    "daemon_tool_admin_may": "Puede requerir permisos de administrador",
+    "daemon_tool_managed_by": "{name} lo gestiona {manager} ({path}). Instala o elige una versión allí.",
+    "daemon_tool_incomplete": "{name} ya está instalado en {path}, pero falta {program}"
 }

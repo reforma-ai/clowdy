@@ -148,6 +148,11 @@
     color: var(--color-secondary-muted-text);
 }
 
+/* Wrapped controls keep the same visible gap and edge inset as the other actions. */
+.foot:has(> :not(.logToggle)) .logToggle {
+    margin-block: 0;
+}
+
 .log {
     @ruleset typography-text-code-sm;
 

@@ -1,0 +1,276 @@
+import { Button } from '@clowdy/components/Button';
+import { Chip } from '@clowdy/components/Chip';
+import { FileIcon } from '@clowdy/components/FileIcon';
+import { GridList, GridListItem, RowControls } from '@clowdy/components/List';
+import { PanelLoadingState } from '@clowdy/components/Panel';
+import { SettingsLayout } from '@clowdy/components/SettingsLayout';
+import { Slot } from '@clowdy/components/Slot';
+import { Text } from '@clowdy/components/Text';
+import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
+import { Check, ChevronDown, ChevronRight, CodeBraces, CodeSlash, Search } from '@clowdy/icons/14';
+import { Github, Gitlab } from '@clowdy/icons/logo';
+import { observer } from 'mobx-react-lite';
+import { useEffect, useState } from 'react';
+
+import { displayError, i18nDaemon } from '../../shared/i18nDaemon';
+import { useRootStore } from '../../stores';
+import { deviceToolOperationId } from '../../stores/DeviceToolsStore';
+import { useTargetTransport } from '../../stores/daemonScope';
+import styles from './DeveloperToolsPage.module.css';
+import { InstallActions } from './providers/InstallActions';
+import { OperationDialog } from './providers/OperationDialog';
+import { useOperation } from './providers/useOperation';
+import { ReadFailed } from './ReadFailed';
+
+import type { DeviceTool, DeviceToolId } from '@clowdy/protocol';
+
+/** A file whose icon in the file tree is the logo of the tool. */
+const LOGO_FILE: Partial<Record<DeviceToolId, string>> = {
+    node: '.nvmrc',
+    bun: 'bun.lock',
+    pnpm: 'pnpm-lock.yaml',
+    python: 'main.py',
+    uv: 'uv.lock',
+    java: 'Main.java',
+    go: 'main.go',
+    rust: 'main.rs',
+    docker: 'Dockerfile',
+    git: '.gitignore',
+};
+
+function ToolMark({ tool }: { tool: DeviceTool }) {
+    const file = LOGO_FILE[tool.id];
+    if (file) return <FileIcon path={file} kind="file" className={styles.logo} />;
+    if (tool.id === 'gh') return <Github size={20} />;
+    if (tool.id === 'glab') return <Gitlab size={20} />;
+    if (tool.id === 'ripgrep') return <Search size={20} />;
+    if (tool.id === 'jq') return <CodeBraces size={20} />;
+    return <CodeSlash size={20} />;
+}
+
+const ToolRow = observer(function ToolRow({ tool }: { tool: DeviceTool }) {
+    const root = useRootStore();
+    const transport = useTargetTransport();
+    const store = root.toolsFor(transport);
+    const [pending, setPending] = useState(false);
+    const operation = useOperation(
+        { id: deviceToolOperationId(tool.id), name: tool.name, maintenance: tool.maintenance },
+        () => ({ subject: store.tools?.find(item => item.id === tool.id), ready: store.status === 'ready' })
+    );
+    const running = tool.maintenance?.state === 'running' || !!operation.watched;
+    const failed = !tool.installed && tool.maintenance?.state === 'failed' ? tool.maintenance : undefined;
+    const send = async (action: () => Promise<unknown>) => {
+        setPending(true);
+        try {
+            await action();
+            return true;
+        } catch (error) {
+            toast.error({ title: tool.name, message: displayError(error) });
+            return false;
+        } finally {
+            setPending(false);
+        }
+    };
+    const install = () => void operation.start('install', () => send(() => store.install(tool.id)));
+    const sourceControl = tool.id === 'git' || tool.id === 'gh' || tool.id === 'glab';
+    const line = running
+        ? tool.maintenance?.message || m.desktop_installing()
+        : failed?.message ||
+          (tool.ignored
+              ? m.desktop_tools_ignored()
+              : tool.installed
+                ? tool.version || m.desktop_tools_installed()
+                : m.desktop_connections_not_installed());
+
+    return (
+        <div className={styles.row} data-tool={tool.id}>
+            <span className={styles.mark} aria-hidden="true">
+                <ToolMark tool={tool} />
+            </span>
+            <div className={styles.body}>
+                <div className={styles.title}>
+                    <Text variant="sm" weight="medium">
+                        {tool.name}
+                    </Text>
+                    {tool.required && (
+                        <Chip size="xs" className={styles.required}>
+                            {m.desktop_tools_required()}
+                        </Chip>
+                    )}
+                    {tool.installed && <Check size={14} className={styles.installed} aria-hidden="true" />}
+                </div>
+                <Text variant="xs" color={failed ? 'danger' : 'secondary'} wrap="anywhere" whitespace="normal">
+                    {line}
+                </Text>
+                {tool.installed && tool.maintenance?.state === 'done' && tool.maintenance.message && (
+                    <Text variant="xs" color="secondary" wrap="anywhere" whitespace="pre-wrap">
+                        {tool.maintenance.message}
+                    </Text>
+                )}
+                {!tool.installed && !tool.ignored && tool.note && (
+                    <Text variant="xs" color="secondary" wrap="anywhere" whitespace="normal">
+                        {i18nDaemon(tool.note, tool.noteMessage)}
+                    </Text>
+                )}
+            </div>
+            <RowControls className={styles.actions}>
+                {running ? (
+                    <Button size="sm" onPress={operation.open}>
+                        {m.desktop_tools_installing_output()}
+                    </Button>
+                ) : tool.ignored ? (
+                    <Button size="sm" isPending={pending} onPress={() => void send(() => store.ignore(tool.id, false))}>
+                        {m.desktop_tools_stop_ignoring()}
+                    </Button>
+                ) : !tool.installed ? (
+                    <>
+                        {failed && (failed.log || failed.terminal) && (
+                            <Button size="sm" variant="bordered" onPress={operation.open}>
+                                {m.desktop_workspace_show_output()}
+                            </Button>
+                        )}
+                        <InstallActions
+                            canInstall={!!tool.canInstall}
+                            installCommand={tool.installCommand}
+                            installGuide={tool.installGuide}
+                            isPending={pending}
+                            isChecking={store.status === 'loading'}
+                            fallbackTooltip={m.desktop_tools_install_for_user()}
+                            commandTooltip={command => m.desktop_settings_git_run_install_command({ command })}
+                            onInstall={install}
+                            onCheckAgain={() => void store.refresh()}
+                        />
+                        <Button
+                            size="sm"
+                            variant="bordered"
+                            isDisabled={pending}
+                            onPress={() => void send(() => store.ignore(tool.id, true))}
+                        >
+                            {m.desktop_tools_ignore()}
+                        </Button>
+                    </>
+                ) : sourceControl ? (
+                    <Button size="sm" onPress={() => root.ui.showSettingsPage('source-control')}>
+                        {m.desktop_tools_source_control_settings()}
+                    </Button>
+                ) : null}
+            </RowControls>
+            <OperationDialog
+                name={`device-tool-install-${tool.id}`}
+                title={m.desktop_install_name({ name: tool.name })}
+                running={!operation.fresh || operation.maintenance?.state === 'running'}
+                isOpen={operation.showUpdate}
+                onOpenChange={operation.changeOpen}
+                maintenance={operation.maintenance}
+                onRetry={tool.canInstall ? install : undefined}
+            />
+        </div>
+    );
+});
+
+/** The developer tools of the device chosen in Settings, with its own installs and ignored reminders. */
+export const DeveloperToolsPage = observer(function DeveloperToolsPage() {
+    const root = useRootStore();
+    const transport = useTargetTransport();
+    const store = root.toolsFor(transport);
+    const supported = transport.capabilities?.deviceTools === true;
+    const [showIgnored, setShowIgnored] = useState(false);
+    const [checking, setChecking] = useState(false);
+    const checkAgain = async () => {
+        setChecking(true);
+        await store.refresh();
+        setChecking(false);
+    };
+
+    useEffect(() => {
+        if (!supported) return;
+        const read = () => void store.refresh();
+        read();
+        window.addEventListener('focus', read);
+        return () => window.removeEventListener('focus', read);
+    }, [store, supported]);
+
+    if (!supported || store.status === 'unsupported')
+        return (
+            <SettingsLayout.Page>
+                <SettingsLayout.EmptyCard label={m.desktop_tools_unsupported()} />
+            </SettingsLayout.Page>
+        );
+
+    const tools = store.tools ?? [];
+    const shown = tools
+        .filter(tool => !tool.ignored)
+        .sort(
+            (a, b) =>
+                Number(a.installed) - Number(b.installed) ||
+                Number(!!b.required) - Number(!!a.required) ||
+                a.name.localeCompare(b.name)
+        );
+    const ignored = tools.filter(tool => tool.ignored).sort((a, b) => a.name.localeCompare(b.name));
+
+    return (
+        <SettingsLayout.Page>
+            <SettingsLayout.Section
+                title={m.desktop_settings_device_section()}
+                description={m.desktop_tools_description()}
+                searchId="developer-tools.catalog"
+                action={
+                    <Button
+                        size="sm"
+                        isPending={checking || store.status === 'loading'}
+                        onPress={() => void checkAgain()}
+                    >
+                        {m.desktop_connections_check_again()}
+                    </Button>
+                }
+            >
+                {store.status === 'failed' && <ReadFailed message={store.error} onRetry={() => void store.refresh()} />}
+                {!store.tools && store.status !== 'failed' && <PanelLoadingState label={m.desktop_tools_checking()} />}
+                {store.tools && (
+                    <SettingsLayout.Card divided={false} className={styles.card}>
+                        <GridList
+                            aria-label={m.desktop_tools_title()}
+                            selectionMode="none"
+                            keyboardNavigationBehavior="tab"
+                            className={styles.list}
+                        >
+                            {shown.map(tool => (
+                                <GridListItem key={tool.id} id={tool.id} textValue={tool.name}>
+                                    <Slot slot="label" as="div">
+                                        <ToolRow tool={tool} />
+                                    </Slot>
+                                </GridListItem>
+                            ))}
+                            {ignored.length > 0 && (
+                                <GridListItem
+                                    id="ignored"
+                                    textValue={m.desktop_tools_ignored()}
+                                    expanded={showIgnored}
+                                    onAction={() => setShowIgnored(value => !value)}
+                                >
+                                    <Slot slot="label" as="div" className={styles.fold}>
+                                        <span className={styles.mark}>
+                                            {showIgnored ? <ChevronDown /> : <ChevronRight />}
+                                        </span>
+                                        <Text variant="sm">
+                                            {m.desktop_tools_ignored_count({ count: ignored.length })}
+                                        </Text>
+                                    </Slot>
+                                </GridListItem>
+                            )}
+                            {showIgnored &&
+                                ignored.map(tool => (
+                                    <GridListItem key={tool.id} id={tool.id} textValue={tool.name}>
+                                        <Slot slot="label" as="div">
+                                            <ToolRow tool={tool} />
+                                        </Slot>
+                                    </GridListItem>
+                                ))}
+                        </GridList>
+                    </SettingsLayout.Card>
+                )}
+            </SettingsLayout.Section>
+        </SettingsLayout.Page>
+    );
+});

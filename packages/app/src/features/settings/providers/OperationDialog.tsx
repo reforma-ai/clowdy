@@ -44,6 +44,14 @@ export function OperationDialog({
 }: OperationDialogProps) {
     const terminals = useTerminalsStore();
     const terminalInfo = maintenance?.terminal;
+    // The step a program names itself. Where it names none, the message is the end of the log, which is in view already.
+    const step =
+        maintenance?.state === 'running' &&
+        maintenance.log &&
+        maintenance.message &&
+        !maintenance.log.replace(/\s+/g, ' ').includes(maintenance.message.replace(/^…/, '').trim())
+            ? maintenance.message
+            : undefined;
     const terminal = useMemo(() => (terminalInfo ? new TerminalSession(terminalInfo) : undefined), [terminalInfo?.id]);
 
     useEffect(
@@ -91,15 +99,30 @@ export function OperationDialog({
                         {terminal ? (
                             <TerminalHost session={terminal} onGone={() => terminals.forget(terminal)} />
                         ) : (
-                            <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
-                                {maintenance?.log || maintenance?.message || m.desktop_agent_starting()}
-                            </Text>
+                            <>
+                                {step && (
+                                    <Text variant="sm" color="secondary" role="status">
+                                        {step}
+                                    </Text>
+                                )}
+                                <Text variant="sm" color="secondary" wrap="anywhere" className={styles.updateLog}>
+                                    {maintenance?.log || maintenance?.message || m.desktop_agent_starting()}
+                                </Text>
+                            </>
                         )}
-                        {maintenance?.state === 'failed' && maintenance.message && (terminal || maintenance.log) && (
-                            <Text variant="sm" color="danger">
-                                {maintenance.message}
-                            </Text>
-                        )}
+                        {maintenance &&
+                            maintenance.state !== 'running' &&
+                            maintenance.message &&
+                            (terminal || maintenance.log) && (
+                                <Text
+                                    variant="sm"
+                                    color={maintenance.state === 'failed' ? 'danger' : 'secondary'}
+                                    whitespace="pre-wrap"
+                                    wrap="anywhere"
+                                >
+                                    {maintenance.message}
+                                </Text>
+                            )}
                     </div>
                 </div>
             </DialogLayout>

@@ -73,6 +73,7 @@ describe('the Settings window', () => {
             'Browser',
             'Computer Use',
             'Source Control',
+            'Developer tools',
             'Shortcuts',
             'Spaces',
             'Worktrees',

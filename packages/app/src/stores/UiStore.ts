@@ -49,6 +49,7 @@ export const SETTINGS_PAGES = [
     'browser',
     'computer-use',
     'source-control',
+    'developer-tools',
     'shortcuts',
     'projects',
     'worktrees',

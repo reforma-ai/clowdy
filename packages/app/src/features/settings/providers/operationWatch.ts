@@ -48,7 +48,10 @@ function entries(scope: object) {
 function progress(watch: Watch, agent: Pick<Subject, 'name'>) {
     if (!watch.visible && !watch.progress) {
         watch.progress = toast.progress({
-            title: watch.action === 'install' ? `Installing ${agent.name}` : `Updating ${agent.name}`,
+            title:
+                watch.action === 'install'
+                    ? `${m.desktop_installing()} ${agent.name}`
+                    : `${m.desktop_updating()} ${agent.name}`,
             icon: watch.action === 'install' ? Download : Refresh,
             initialValue: null,
         });
@@ -124,7 +127,7 @@ export function acceptOperation(root: RootStore, id: string, watch: Watch, sourc
                     result.message ||
                     (watch.action === 'update'
                         ? `Updated${agent.version ? ` to ${agent.version}` : ''}`
-                        : `Installed${agent.version ? ` ${agent.version}` : ''}`),
+                        : `${m.desktop_tools_installed()}${agent.version ? ` ${agent.version}` : ''}`),
             });
             notify?.(true);
         }
