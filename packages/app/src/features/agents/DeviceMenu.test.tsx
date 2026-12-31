@@ -358,8 +358,11 @@ describe('DeviceMenu in sidebar device headers', () => {
         await settle();
 
         await vi.waitFor(() =>
-            expect(menuItemByKey('server-update')?.textContent).toContain(m.desktop_connections_update_server())
+            expect(menuItemByKey('server-update')?.textContent).toContain(
+                m.desktop_connections_server_update_to({ version: 101 })
+            )
         );
+        expect(menuItemByKey('server-update')?.getAttribute('title')).toBeNull();
         await press(menuItemByKey('server-update')!);
         await settle();
         expect(appliedVersions).toEqual([101]);
@@ -389,7 +392,12 @@ describe('DeviceMenu in sidebar device headers', () => {
         });
         await settle();
         await vi.waitFor(() =>
-            expect(menuItemByKey('server-update')?.textContent).toContain(m.desktop_connections_update_server())
+            expect(menuItemByKey('server-update')?.textContent).toContain(
+                m.desktop_connections_server_update_to({ version: 101 })
+            )
+        );
+        expect(menuItemByKey('server-update')?.getAttribute('title')).toBe(
+            m.desktop_connections_server_operation({ status: 'busy', version: 101 })
         );
         await press(menuItemByKey('server-update')!);
         await settle();
@@ -413,6 +421,68 @@ describe('DeviceMenu in sidebar device headers', () => {
         await press(buttonNamed(document.body, m.common_save())!);
         await settle();
         expect(renamed).toEqual(['Build box v2']);
+    });
+
+    it('shows up-to-date status with version on a second line without a redundant tooltip and shows feedback while re-checking', async () => {
+        let resolveRecheck: (() => void) | undefined;
+        let checks = 0;
+        const upToDateStatus: ServerUpdateStatus = {
+            supported: true,
+            installedVersion: 6506,
+            availableVersion: null,
+            operation: {
+                id: 'op_prev',
+                version: 6506,
+                startedAt: Date.now() - 10_000,
+                status: 'successful',
+            },
+        };
+        const { bridge } = await mountSidebar({ cloudUpdateStatus: upToDateStatus });
+        const origRequest = bridge.request;
+        bridge.request = (async request => {
+            if (
+                request.method === 'GET' &&
+                request.path.split('?')[0] === `/v1/machines/machine_build/daemon${ROUTES.serverUpdate}`
+            ) {
+                checks += 1;
+                if (checks >= 2) {
+                    await new Promise<void>(resolve => {
+                        resolveRecheck = resolve;
+                    });
+                }
+                return { ok: true, status: 200, body: upToDateStatus };
+            }
+            return origRequest(request);
+        }) as BackendsBridge['request'];
+
+        const more = deviceHeader().querySelector<HTMLButtonElement>(
+            `button[aria-label="Build box ${m.desktop_connections_device_actions()}"]`
+        )!;
+        await press(more);
+        await settle();
+
+        await vi.waitFor(() =>
+            expect(menuItemByKey('server-update')?.textContent).toContain(
+                m.desktop_connections_server_up_to_date({ version: 6506 })
+            )
+        );
+        const item = menuItemByKey('server-update')!;
+        expect(item.textContent).toContain(m.desktop_connections_check_for_server_updates());
+        expect(item.getAttribute('title')).toBeNull();
+        expect(item.querySelector('[role="status"]')).toBeNull();
+
+        await press(item);
+        await settle();
+        expect(document.body.querySelector('[role="menu"]')).not.toBeNull();
+        expect(menuItemByKey('server-update')?.querySelector('[role="status"]')).not.toBeNull();
+        expect(menuItemByKey('server-update')?.textContent).toContain(m.desktop_connections_server_checking_updates());
+
+        await act(async () => resolveRecheck?.());
+        await settle();
+        expect(menuItemByKey('server-update')?.querySelector('[role="status"]')).toBeNull();
+        expect(menuItemByKey('server-update')?.textContent).toContain(
+            m.desktop_connections_server_up_to_date({ version: 6506 })
+        );
     });
 
     it('offers Connect, Disconnect, and Reconnect across SSH and Cloud offline states', async () => {
