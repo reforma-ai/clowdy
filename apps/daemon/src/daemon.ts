@@ -47,6 +47,7 @@ import { ensurePersonalProject } from './domain/projects';
 import { deleteRemovedTrees, recoverRemovedTrees, stopDeletingTrees } from './domain/removedTrees';
 import { reserveClone } from './domain/workspaces';
 import { createEngines } from './engine';
+import { readLoginPath } from './engine/acp/discovery';
 import { AgentRegistry } from './engine/acp/registry';
 import { FilesService } from './files/service';
 import { FsService } from './fs/service';
@@ -121,6 +122,9 @@ import { SshAgents } from './ssh/agents';
 import { Store } from './store';
 import { runTerminalOperation } from './terminals/operation';
 import { TerminalService } from './terminals/service';
+import { announceToolsChanged } from './tools/announce';
+import { withoutToolPaths } from './tools/paths';
+import { ToolsService } from './tools/service';
 import { recoverWorkflows } from './workflows';
 import { validateValue } from './workflows/schema';
 import { type Delay, WorkflowService } from './workflows/service';
@@ -182,6 +186,8 @@ export interface DaemonOptions {
         Partial<Pick<PullRequests, 'clearModeCache' | 'readTriageDetails' | 'readTitle'>>;
     /** Replaces the setup of GitHub in Settings (the install of `git` and `gh`, the sign-in); tests use it to put programs of their own in the place of the person's. */
     github?: GitHubSetupService;
+    /** Replaces the developer tools service; tests use it to isolate tool probing and installs. */
+    tools?: ToolsService;
     /** Replaces the user's `glab`; tests use it to put a `glab` of their own in its place. */
     glab?: Glab;
     sshKey?: SshKeyService;
@@ -575,6 +581,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             remote: gitRemote,
             gitlab: { hosts: gitLabHosts, glab },
         });
+        const announceTools = () => announceToolsChanged(store);
         // Settings uses the same native gh discovery and account reader as source control.
         const github =
             options.github ??
@@ -582,16 +589,37 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 pullRequests: nativePullRequests,
                 publish: gitPublish,
                 operationRunner,
-                announce: () => announceGitHubChanged(store),
+                announce: () => {
+                    announceGitHubChanged(store);
+                    announceTools();
+                },
             });
         const gitlab = new GitLabSetupService({
             glab,
             hosts: gitLabHosts,
             operationRunner,
-            announce: () => announceGitLabChanged(store),
+            announce: () => {
+                announceGitLabChanged(store);
+                announceTools();
+            },
             forgetAccount: () => gitPublish.forgetAccount(),
             forgetPullRequests: () => pullRequests.clearModeCache?.(),
         });
+        const tools =
+            options.tools ??
+            new ToolsService({
+                db: store.db,
+                github,
+                gitlab,
+                operationRunner,
+                announce: announceTools,
+                onInstalled: () => agents.refresh(),
+                searchPath: () => agents.systemPath(),
+                loginPath: () =>
+                    process.platform === 'win32'
+                        ? Promise.resolve(undefined)
+                        : readLoginPath(withoutToolPaths(process.env)),
+            });
         const archiveRetention = new ArchiveRetentionService(
             store,
             () => services,
@@ -701,6 +729,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             gitPublish,
             github,
             gitlab,
+            tools,
             commitIdentity,
             sshKey: options.sshKey ?? new SshKeyService(),
             glab,
@@ -781,6 +810,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
                 services.gitPublish.stop();
                 services.github.stop();
                 services.gitlab.stop();
+                services.tools.stop();
                 services.glab.stop();
                 chatTitles.stop();
                 services.commitMessages.stop();

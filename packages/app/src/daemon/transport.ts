@@ -25,6 +25,8 @@ import type {
     CommandResult,
     DatabaseCompactResult,
     DatabaseInfo,
+    DeviceToolId,
+    DeviceTools,
     DirectoryListing,
     DocsTree,
     FolderGit,
@@ -443,6 +445,12 @@ export interface Transport {
     addGitLabHost: (host: string) => Promise<GitLabSetup>;
     /** Removes a self-managed GitLab host (`DELETE /v1/gitlab/hosts?host=`) and answers the setup after it. 400 for GitLab.com. */
     removeGitLabHost: (host: string) => Promise<GitLabSetup>;
+    /** Developer tools on the machine the daemon runs on (`GET /v1/tools`). */
+    getDeviceTools: () => Promise<DeviceTools>;
+    /** Installs a missing developer tool for the user's account (`POST /v1/tools/install`) and answers at once; progress is `DeviceTool.maintenance`. */
+    installDeviceTool: (tool: DeviceToolId) => Promise<void>;
+    /** Marks or unmarks a developer tool as ignored on this device (`POST /v1/tools/ignore`). */
+    ignoreDeviceTool: (tool: DeviceToolId, ignored: boolean) => Promise<void>;
     /** Who the commits made on the daemon's machine are by (`GET /v1/git-identity`): git's own setting, else an account Clowdy fills in. */
     getGitIdentity: () => Promise<GitIdentitySetup>;
     /** Saves the author in git's own configuration there (`POST /v1/git-identity`). Rejects with the reason for a name or an email git cannot take. */

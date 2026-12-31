@@ -5,6 +5,7 @@ import { daemonAgentsState, useTargetTransport } from '../../../stores/daemonSco
 import { acceptOperation, currentOperation, dropOperation, operationWatch, showOperation } from './operationWatch';
 
 import type { AgentMaintenance } from '@clowdy/protocol';
+import type { Transport } from '../../../daemon/transport';
 import type { Subject, WatchSource } from './operationWatch';
 
 type Action = 'install' | 'update';
@@ -25,9 +26,14 @@ interface Operation {
  * (`showUpdate`), the progress toast that stands in for the window while it is closed, and the toast of its end. `subject.maintenance` is the operation as the daemon says it; `source` tells the
  * watch where to read it while the card is away (a provider's is `root.agents`).
  */
-export function useOperation(subject: Subject & { maintenance?: AgentMaintenance }, source?: WatchSource) {
+export function useOperation(
+    subject: Subject & { maintenance?: AgentMaintenance },
+    source?: WatchSource,
+    target?: Transport
+) {
     const root = useRootStore();
-    const transport = useTargetTransport();
+    const fallbackTransport = useTargetTransport();
+    const transport = target ?? fallbackTransport;
     const scope = transport;
     const [showUpdate, setShowUpdate] = useState(false);
     const [operation, setOperation] = useState<Operation>();

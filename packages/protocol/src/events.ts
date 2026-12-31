@@ -142,6 +142,8 @@ export type EventData =
     | { type: 'github.changed' }
     /** What Settings > Source control > GitLab shows changed (`glab` installed, a sign-in that printed its code or ended, a host added). Clients refetch `GET /v1/gitlab`. */
     | { type: 'gitlab.changed' }
+    /** What Settings > Developer tools shows changed (a tool installed, being installed, or ignored). Clients refetch `GET /v1/tools`. */
+    | { type: 'tools.changed' }
     /** Background Git activity updated a folder checkout or worktree. Clients refresh Git status for that place. */
     | { type: 'git.changed'; folderId?: FolderId; workspaceId?: WorkspaceId }
     /** Per-actor chat read state for the event's `projectId`. Carries the full project read state so log coalescing is lossless. */
