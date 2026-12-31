@@ -4085,6 +4085,47 @@ describe('worktree cards', () => {
         expect(isSelected(key)).toBe(true);
     });
 
+    it.each([false, true])(
+        'only flags threads that need the user in the overview (completion generations: %s)',
+        async chatCompletions => {
+            await restart(withFixtureWorktrees(createFixtureData()), { chatCompletions });
+            await vi.waitFor(() => expect(store.activity.chatCompletionsForDaemon()).toBe(chatCompletions));
+            await draw(() => ui().setGroupByWorktree(true));
+            await press(rowOf(mainKey()));
+            const now = Date.now() + 1;
+            await draw(() => {
+                for (const id of ['c-2', 'c-6a1']) {
+                    const chat = project().chats.get(id)!;
+                    const run = project().runs.get(chat.orchestratorRunId!)!;
+                    project().runs.set(run.id, { ...run, status: 'succeeded', finishedAt: now });
+                    project().chats.set(id, { ...chat, completion: { id: `reply-${id}`, runId: run.id, at: now } });
+                }
+                const waiting = project().runs.get('r-orch-6e')!;
+                project().runs.set(waiting.id, { ...waiting, awaitingUser: true });
+                const native = project().runs.get('r-na-07')!;
+                project().runs.set(native.id, { ...native, status: 'failed' });
+            });
+
+            const attention = [...overview().querySelectorAll('[role="rowgroup"]')].find(
+                section => section.querySelector('h3')?.textContent === m.desktop_checkout_needs_attention()
+            )!;
+            const completedThread = project().chats.get('c-6a1')!;
+            expect(
+                ui().hasUnreadChatCompletion(completedThread, project().runs.get('r-orch-6a1'), chatCompletions)
+            ).toBe(true);
+            expect(attention.querySelector('[data-key="chat:c-6a1"]')).toBeNull();
+            expect(attention.querySelector('[data-key="chat:c-6c"]')).toBeNull();
+            expect(attention.querySelector('[data-key="run:r-na-07"]')).toBeNull();
+            expect(attention.querySelector('[data-key="chat:c-2"]')?.textContent).toContain(
+                m.desktop_settings_activity_unread_reply()
+            );
+            const waitingRow = attention.querySelector<HTMLElement>('[data-key="chat:c-6e"]')!;
+            expect(waitingRow?.textContent).toContain(m.desktop_conversation_waiting_for_you());
+            await press(waitingRow);
+            expect(ui().chatId).toBe('c-6e');
+        }
+    );
+
     it('starts a new chat from the overview in the selected worktree', async () => {
         await restart();
         await draw(() => ui().setGroupByWorktree(true));
