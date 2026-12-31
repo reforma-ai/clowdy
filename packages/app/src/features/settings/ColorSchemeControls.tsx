@@ -265,6 +265,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                         size="sm"
                         variant="bordered"
                         className={styles.select}
+                        triggerClassName={styles.selectTrigger}
                         selectedKey={activeId}
                         onSelectionChange={(key: unknown) => {
                             if (typeof key === 'string') {
@@ -283,10 +284,10 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                         }
                     >
                         {item => (
-                            <ListBoxItem id={item.id} textValue={item.label}>
+                            <ListBoxItem id={item.id} textValue={item.label} className={styles.selectOption}>
                                 <span className={styles.optionItem}>
                                     <ThemeBadge config={item.config} />
-                                    <span>{item.label}</span>
+                                    <span className={styles.optionLabel}>{item.label}</span>
                                 </span>
                             </ListBoxItem>
                         )}
