@@ -720,8 +720,11 @@ export function lostBackgroundMessage(items: readonly BackgroundItem[]): string 
     ].join('\n');
 }
 
-/** Told with the message of a turn the user started though its worktree's setup did not finish (`chat.retrySetup` with `skipFailed`): what failed and what never ran. */
-export function skippedSetupMessage(steps: readonly WorkspaceSetupStep[]): string {
+/**
+ * Told with the message of a turn the user started though its worktree's setup did not finish (`chat.retrySetup` with `skipFailed`): what failed and what never ran.
+ * `readySince`: another chat of the worktree set it up, or went on without its setup too, after this failure.
+ */
+export function skippedSetupMessage(steps: readonly WorkspaceSetupStep[], readySince: boolean): string {
     const skipped = steps.flatMap(({ kind, command, state, error }) =>
         kind === 'command' && state === 'skipped'
             ? [`- ${JSON.stringify(command)}: ${error === undefined ? 'did not run' : `failed (${error})`}`]
@@ -731,6 +734,9 @@ export function skippedSetupMessage(steps: readonly WorkspaceSetupStep[]): strin
     return [
         'The setup of your worktree did not finish, and the user chose to start without it. The checkout is complete, but what these commands prepare (dependencies, for one) may be missing:',
         ...skipped,
+        ...(readySince
+            ? ['Another chat works in this worktree and may have run them since. Check before you run them.']
+            : []),
         'Take this into account. Run them yourself if the work needs them and the cause is gone.',
     ].join('\n');
 }

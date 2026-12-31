@@ -27,16 +27,18 @@
     color: var(--color-secondary-muted-text);
 }
 
+/* The branch gives way first; a title that still does not fit wraps. */
 .title {
-    flex-shrink: 0;
-    max-width: 100%;
+    min-width: 0;
     font-weight: 500;
 }
 
 .branch {
     @ruleset typography-text-code-sm;
 
-    min-width: 0;
+    flex-shrink: 100;
+    min-width: 30%;
+    text-align: end;
     margin-left: auto;
     overflow: hidden;
     color: var(--color-secondary-muted-text);

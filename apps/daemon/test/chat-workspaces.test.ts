@@ -2484,6 +2484,54 @@ describe('the setup of a new worktree', () => {
             }
         );
 
+        test.skipIf(!posix)(
+            'of a worktree another chat went on in: trying again runs them, and leaving them out says they may have run since',
+            async () => {
+                const { engine, chat, flag, retry, make, send, h, chatOf, runOf, stepOf } = await failing();
+                const { path } = chat.workspace!;
+                const again = await make({ mode: 'existing', path });
+                const late = await make({ mode: 'existing', path });
+
+                await send(again, 'Again', 'failed');
+                await send(late, 'Late', 'failed');
+                expect(chatOf(again.id).workspace?.id).toBe(chat.workspace!.id);
+
+                // The first chat starts without the setup, which makes the worktree ready for all of them.
+                expect((await retry({ skipFailed: true })).ok).toBe(true);
+                await waitFor(() => runOf(chat.id).status === 'succeeded', 'the first chat to go on');
+                expect(engine.turns[0].prompt).not.toContain('may have run them since');
+
+                writeFileSync(flag, '');
+                expect((await h.sendAsync('chat.retrySetup', { chatId: again.id })).ok).toBe(true);
+                await waitFor(() => runOf(again.id).status === 'succeeded', 'the setup to run again');
+                expect(existsSync(join(path, 'after'))).toBe(true);
+                expect(kinds(stepOf(again)[0])).toContain('touch after done');
+
+                expect((await h.sendAsync('chat.retrySetup', { chatId: late.id, skipFailed: true })).ok).toBe(true);
+                await waitFor(() => runOf(late.id).status === 'succeeded', 'the last chat to go on');
+                expect(engine.turns.at(-1)!.prompt).toContain('may have run them since');
+                expect(chatOf(late.id).workspace?.ready).toBe(true);
+            }
+        );
+
+        test.skipIf(!posix)('are not left out for the worktree a chat moved to after the failure', async () => {
+            const { engine, chat, retry, make, send, h, chatOf, runOf } = await failing();
+            const target = await make({ mode: 'new' });
+
+            await send(target, 'Target', 'failed');
+            await h.okAsync('chat.move', {
+                chatId: chat.id,
+                folderId: target.folderId!,
+                worktreePath: target.workspace!.path,
+                expected: { folderId: chat.folderId, workspaceId: chat.workspace!.id },
+            });
+
+            expect(failure(await retry({ skipFailed: true })).code).toBe('invalid');
+            expect(chatOf(target.id).workspace?.ready).toBe(false);
+            expect(runOf(chat.id).status).toBe('failed');
+            expect(engine.turns).toHaveLength(0);
+        });
+
         test('are not tried again after a turn that failed for another reason', async () => {
             const { make, send, h } = await setup({
                 // biome-ignore lint/correctness/useYield: a session that fails at once
