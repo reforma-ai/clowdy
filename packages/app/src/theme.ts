@@ -3,24 +3,32 @@ import { COMPACT_SCREEN_QUERY } from '@clowdy/lib/compactScreen';
 import { useSyncExternalStore } from 'react';
 
 import {
+    type ActiveColorSchemeSelection,
     buildColorSchemeCss,
     type ColorSchemeConfig,
+    type ColorSchemePreviewOverride,
     type ColorSchemeState,
-    CUSTOM_PRESET_ID,
+    type CustomTheme,
     colorSchemeSignature,
     DEFAULT_PRESET_ID,
-    defaultColorSchemeState,
+    defaultModeConfig,
+    defaultSelection,
+    findCustomTheme,
     findPreset,
-    isSameColorConfig,
+    MAX_CUSTOM_THEMES,
     parseThemeString,
-    resolveModeConfig,
-    sanitizeColorSchemeState,
     sanitizeConfig,
+    sanitizeCustomThemes,
+    sanitizeSelection,
     type ThemeMode,
 } from './colorScheme';
+import { followPreferences, preferenceWritten } from './stores/followedPreferences';
 
 const THEME_KEY = 'clowdy:theme';
+/** Device-local active Light/Dark preset or custom theme IDs. */
 const COLOR_SCHEME_KEY = 'clowdy:color-scheme';
+/** Account-synced library of named custom themes available on every device of the person. */
+const CUSTOM_THEMES_KEY = 'clowdy:custom-themes';
 const COLOR_SCHEME_STYLE_ID = 'clowdy-color-scheme';
 const COLOR_SCHEME_ATTR = 'data-color-scheme';
 
@@ -32,10 +40,17 @@ export interface SystemBarTheme {
 }
 
 let theme: Theme = 'system';
-let colorScheme: ColorSchemeState = defaultColorSchemeState();
+let customThemes: CustomTheme[] = [];
+let selection: ActiveColorSchemeSelection = defaultSelection();
+let snapshot: ColorSchemeState = { selection, customThemes };
+let activePreview: ColorSchemePreviewOverride | null = null;
 let storageBound = false;
 const systemBarListeners = new Set<(bars: SystemBarTheme) => void>();
 const themeListeners = new Set<() => void>();
+
+function rebuildSnapshot(): void {
+    snapshot = { selection, customThemes };
+}
 
 function readStoredTheme(): Theme {
     try {
@@ -47,26 +62,34 @@ function readStoredTheme(): Theme {
     }
 }
 
-function readStoredColorScheme(): ColorSchemeState {
+function readStoredCustomThemes(): CustomTheme[] {
     try {
-        const raw = localStorage.getItem(COLOR_SCHEME_KEY);
-        if (!raw) return defaultColorSchemeState();
+        const raw = localStorage.getItem(CUSTOM_THEMES_KEY);
+        if (!raw) return [];
 
-        return sanitizeColorSchemeState(JSON.parse(raw));
+        return sanitizeCustomThemes(JSON.parse(raw));
     } catch {
-        return defaultColorSchemeState();
+        return [];
     }
 }
 
-function persistColorScheme(next: ColorSchemeState): void {
+function readStoredSelection(themes: CustomTheme[]): {
+    selection: ActiveColorSchemeSelection;
+    migratedCustoms: CustomTheme[];
+} {
     try {
-        const defaults = defaultColorSchemeState();
-        const isPristine =
-            next.light.preset === DEFAULT_PRESET_ID &&
-            next.dark.preset === DEFAULT_PRESET_ID &&
-            isSameColorConfig(next.light.custom, defaults.light.custom) &&
-            isSameColorConfig(next.dark.custom, defaults.dark.custom);
-        if (isPristine) {
+        const raw = localStorage.getItem(COLOR_SCHEME_KEY);
+        if (!raw) return { selection: defaultSelection(), migratedCustoms: [] };
+
+        return sanitizeSelection(JSON.parse(raw), themes);
+    } catch {
+        return { selection: defaultSelection(), migratedCustoms: [] };
+    }
+}
+
+function persistSelection(next: ActiveColorSchemeSelection): void {
+    try {
+        if (next.light === DEFAULT_PRESET_ID && next.dark === DEFAULT_PRESET_ID) {
             localStorage.removeItem(COLOR_SCHEME_KEY);
         } else {
             localStorage.setItem(COLOR_SCHEME_KEY, JSON.stringify(next));
@@ -76,9 +99,22 @@ function persistColorScheme(next: ColorSchemeState): void {
     }
 }
 
-function applyColorSchemeToDocument(doc: Document, state: ColorSchemeState): void {
-    const signature = colorSchemeSignature(state);
-    const css = buildColorSchemeCss(state);
+function persistCustomThemes(next: CustomTheme[], notifyAccount = true): void {
+    try {
+        localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(next));
+        if (notifyAccount) preferenceWritten(CUSTOM_THEMES_KEY);
+    } catch {
+        // The choice still applies for this session.
+    }
+}
+
+function applyColorSchemeToDocument(
+    doc: Document,
+    state: ColorSchemeState,
+    preview: ColorSchemePreviewOverride | null
+): void {
+    const signature = colorSchemeSignature(state, preview);
+    const css = buildColorSchemeCss(state, preview);
     const existing = doc.getElementById(COLOR_SCHEME_STYLE_ID);
 
     if (!signature || !css) {
@@ -142,16 +178,17 @@ export function onThemeChange(listener: () => void): () => void {
 export function syncThemeToDocument(target: Document): void {
     target.documentElement.className = document.documentElement.className;
     target.documentElement.style.colorScheme = document.documentElement.style.colorScheme;
-    applyColorSchemeToDocument(target, colorScheme);
+    applyColorSchemeToDocument(target, snapshot, activePreview);
 }
 
 /** `.dark` on `<html>` switches the design tokens; `system` follows the OS appearance. */
 function apply(): void {
-    const dark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+    const naturalDark = theme === 'dark' || (theme === 'system' && matchMedia('(prefers-color-scheme: dark)').matches);
+    const dark = activePreview?.forceMode ? activePreview.mode === 'dark' : naturalDark;
 
     document.documentElement.classList.toggle('dark', dark);
     document.documentElement.style.colorScheme = dark ? 'dark' : 'light';
-    applyColorSchemeToDocument(document, colorScheme);
+    applyColorSchemeToDocument(document, snapshot, activePreview);
     paintSystemBars();
     notifyThemeListeners();
 }
@@ -165,7 +202,7 @@ export function getResolvedThemeMode(): ThemeMode {
 }
 
 export function getColorSchemeState(): ColorSchemeState {
-    return colorScheme;
+    return snapshot;
 }
 
 export function useColorSchemeState(): ColorSchemeState {
@@ -186,84 +223,197 @@ export function setTheme(next: Theme): void {
     void window.desktop?.setThemeSource(next);
 }
 
-function updateColorScheme(next: ColorSchemeState): void {
-    colorScheme = next;
-    persistColorScheme(next);
-    applyColorSchemeToDocument(document, colorScheme);
-    paintSystemBars();
-    notifyThemeListeners();
+/** Sets a live preview while editing a custom theme in Settings; pass `null` to clear and restore the active theme. */
+export function setColorSchemePreview(preview: ColorSchemePreviewOverride | null): void {
+    activePreview = preview;
+    apply();
 }
 
-/** Selects a named preset (including `default` or `custom`) for one mode, preserving saved custom values. */
-export function setModeColorPreset(mode: ThemeMode, presetId: string): void {
-    if (presetId !== CUSTOM_PRESET_ID && !findPreset(mode, presetId)) return;
+/** Selects a built-in preset or saved custom theme ID for one mode on this device. */
+export function setModeThemeSelection(mode: ThemeMode, id: string): void {
+    const valid = Boolean(findPreset(mode, id) || findCustomTheme(customThemes, id, mode));
+    if (!valid) return;
 
-    const current = colorScheme[mode];
-    const nextMode = {
-        preset: presetId,
-        custom: current.custom,
-    };
-
-    updateColorScheme({
-        ...colorScheme,
-        [mode]: nextMode,
-    });
+    selection = { ...selection, [mode]: id };
+    rebuildSnapshot();
+    persistSelection(selection);
+    apply();
 }
 
-/** Updates one or more custom fields (Base, Accent, Contrast) for a mode and switches that mode to `custom`. */
-export function setModeCustomColors(mode: ThemeMode, patch: Partial<ColorSchemeConfig>): void {
-    const baseConfig = resolveModeConfig(colorScheme, mode);
-    const nextConfig = sanitizeConfig({ ...baseConfig, ...patch }, baseConfig);
+function createThemeId(): string {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+        return `custom-${crypto.randomUUID().slice(0, 8)}`;
+    }
 
-    updateColorScheme({
-        ...colorScheme,
-        [mode]: {
-            preset: CUSTOM_PRESET_ID,
-            custom: nextConfig,
-        },
-    });
+    return `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
 }
 
-/** Resets a mode back to Clowdy's default Warm Workshop scheme and clears its saved custom values. */
+export function canAddCustomTheme(state: ColorSchemeState = snapshot): boolean {
+    return state.customThemes.length < MAX_CUSTOM_THEMES;
+}
+
+/**
+ * Saves (creates or updates) a custom theme in the account-synced library and optionally selects it for its mode on this device.
+ * Returns `null` when creating a new theme would exceed `MAX_CUSTOM_THEMES`, so existing themes are never silently dropped.
+ */
+export function saveCustomTheme(
+    input: { id?: string; name: string; mode: ThemeMode; config: ColorSchemeConfig },
+    options?: { select?: boolean }
+): CustomTheme | null {
+    const cleanName = input.name.trim().slice(0, 48) || 'Custom theme';
+    const cleanConfig = sanitizeConfig(input.config, defaultModeConfig(input.mode));
+    const existing = input.id ? findCustomTheme(customThemes, input.id) : undefined;
+    if (!existing && customThemes.length >= MAX_CUSTOM_THEMES) {
+        return null;
+    }
+
+    const saved: CustomTheme = existing
+        ? { id: existing.id, name: cleanName, mode: input.mode, config: cleanConfig }
+        : {
+              id: input.id && !findPreset(input.mode, input.id) ? input.id : createThemeId(),
+              name: cleanName,
+              mode: input.mode,
+              config: cleanConfig,
+          };
+
+    const nextThemes = existing
+        ? customThemes.map(entry => (entry.id === existing.id ? saved : entry))
+        : [...customThemes, saved];
+
+    customThemes = nextThemes;
+    if (existing && existing.mode !== saved.mode && selection[existing.mode] === existing.id) {
+        selection = { ...selection, [existing.mode]: DEFAULT_PRESET_ID };
+    }
+    if (options?.select !== false) {
+        selection = { ...selection, [saved.mode]: saved.id };
+        persistSelection(selection);
+    } else if (existing && existing.mode !== saved.mode) {
+        persistSelection(selection);
+    }
+    rebuildSnapshot();
+    persistCustomThemes(customThemes, true);
+    apply();
+
+    return saved;
+}
+
+/** Deletes a saved custom theme from the account-synced library, falling back to Reforma default if active on this device. */
+export function deleteCustomTheme(id: string): void {
+    const nextThemes = customThemes.filter(entry => entry.id !== id);
+    if (nextThemes.length === customThemes.length) return;
+
+    customThemes = nextThemes;
+    let selectionChanged = false;
+    const nextSelection = { ...selection };
+    if (nextSelection.light === id) {
+        nextSelection.light = DEFAULT_PRESET_ID;
+        selectionChanged = true;
+    }
+    if (nextSelection.dark === id) {
+        nextSelection.dark = DEFAULT_PRESET_ID;
+        selectionChanged = true;
+    }
+    if (selectionChanged) {
+        selection = nextSelection;
+        persistSelection(selection);
+    }
+
+    rebuildSnapshot();
+    persistCustomThemes(customThemes, true);
+    apply();
+}
+
+/** Resets a mode on this device back to Reforma default. */
 export function resetModeColorScheme(mode: ThemeMode): void {
-    const defaults = defaultColorSchemeState();
-
-    updateColorScheme({
-        ...colorScheme,
-        [mode]: defaults[mode],
-    });
+    setModeThemeSelection(mode, DEFAULT_PRESET_ID);
 }
 
-/** Parses and applies a pasted theme string, targeting the mode matching its base luminance. */
-export function applyThemeString(raw: string): { mode: ThemeMode; config: ColorSchemeConfig } | null {
+/** Parses a pasted theme string, saves it as a custom theme synced to the account, and selects it for its mode. */
+export function applyThemeString(
+    raw: string,
+    options?: { targetId?: string; name?: string }
+): { mode: ThemeMode; theme: CustomTheme } | null {
     const parsed = parseThemeString(raw);
     if (!parsed) return null;
 
-    setModeCustomColors(parsed.inferredMode, parsed.config);
+    const existing = options?.targetId
+        ? findCustomTheme(customThemes, options.targetId, parsed.inferredMode)
+        : undefined;
+    const saved = saveCustomTheme(
+        {
+            id: existing?.id,
+            name: options?.name ?? existing?.name ?? parsed.name ?? 'Custom theme',
+            mode: parsed.inferredMode,
+            config: parsed.config,
+        },
+        { select: true }
+    );
+    if (!saved) return null;
 
-    return { mode: parsed.inferredMode, config: parsed.config };
+    return { mode: parsed.inferredMode, theme: saved };
+}
+
+function reloadFromStorage(): void {
+    customThemes = readStoredCustomThemes();
+    const { selection: storedSelection, migratedCustoms } = readStoredSelection(customThemes);
+    if (migratedCustoms.length > 0) {
+        const room = Math.max(0, MAX_CUSTOM_THEMES - customThemes.length);
+        const added = migratedCustoms.slice(0, room);
+        if (added.length > 0) {
+            customThemes = [...customThemes, ...added];
+            persistCustomThemes(customThemes, true);
+        }
+        // Reconcile selection against the merged library in case the cap prevented adding a migrated entry.
+        const reconciled: ActiveColorSchemeSelection = {
+            light:
+                findPreset('light', storedSelection.light) ||
+                findCustomTheme(customThemes, storedSelection.light, 'light')
+                    ? storedSelection.light
+                    : DEFAULT_PRESET_ID,
+            dark:
+                findPreset('dark', storedSelection.dark) || findCustomTheme(customThemes, storedSelection.dark, 'dark')
+                    ? storedSelection.dark
+                    : DEFAULT_PRESET_ID,
+        };
+        persistSelection(reconciled);
+        selection = reconciled;
+        rebuildSnapshot();
+        return;
+    }
+    selection = storedSelection;
+    rebuildSnapshot();
 }
 
 function handleStorage(event: StorageEvent): void {
     if (event.key === null) {
         theme = readStoredTheme();
-        colorScheme = readStoredColorScheme();
+        reloadFromStorage();
         apply();
     } else if (event.key === THEME_KEY) {
         theme = readStoredTheme();
         apply();
-    } else if (event.key === COLOR_SCHEME_KEY) {
-        colorScheme = readStoredColorScheme();
-        applyColorSchemeToDocument(document, colorScheme);
-        paintSystemBars();
-        notifyThemeListeners();
+    } else if (event.key === COLOR_SCHEME_KEY || event.key === CUSTOM_THEMES_KEY) {
+        reloadFromStorage();
+        apply();
     }
 }
+
+followPreferences(
+    [CUSTOM_THEMES_KEY],
+    () => {
+        reloadFromStorage();
+        apply();
+    },
+    {
+        isOffered: value => Array.isArray(value) && value.length > 0,
+    }
+);
 
 /** Restores the remembered appearance and keeps `system` in step with the OS. */
 export function initTheme(): void {
     theme = readStoredTheme();
-    colorScheme = readStoredColorScheme();
+    activePreview = null;
+    reloadFromStorage();
     apply();
     matchMedia('(prefers-color-scheme: dark)').addEventListener('change', apply);
     // The background of a phone is not the one of a wide screen, and a tablet window can become either.

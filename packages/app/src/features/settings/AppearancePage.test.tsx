@@ -5,7 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { resetModeColorScheme } from '../../theme';
+import { initTheme } from '../../theme';
 import { spaceSwitcher } from '../agents/spaceSwitcherPreference';
 import { diagramStylePreference } from '../chats/diagramStylePreference';
 import { alwaysShowInfo } from '../sidePanel/alwaysShowInfo';
@@ -40,8 +40,8 @@ beforeEach(() => {
     localStorage.removeItem('clowdy:mascot-appearance');
     localStorage.removeItem('clowdy:side-panel-memory');
     localStorage.removeItem('clowdy:color-scheme');
-    resetModeColorScheme('light');
-    resetModeColorScheme('dark');
+    localStorage.removeItem('clowdy:custom-themes');
+    initTheme();
     panelMemory.setMode('place');
     theme.current = 'system';
     theme.set.mockClear();
@@ -242,53 +242,69 @@ describe('AppearancePage', () => {
         );
     });
 
-    it('lets you pick a color scheme preset, tweak custom values, and reset back to default', () => {
-        const presets = container.querySelector('[role="group"][aria-label="Color scheme presets"]')!;
-        const presetButton = (name: string) =>
-            [...presets.querySelectorAll('button')].find(button => button.textContent?.includes(name))!;
+    it('shows Light and Dark Reforma selectors in System mode, previews edits live, saves to account-synced custom themes, and cancels cleanly', () => {
+        // System mode renders both Light and Dark scheme rows with Reforma selected by default.
+        const lightSelect = container.querySelector<HTMLButtonElement>('button[aria-label="Light"]')!;
+        const darkSelect = container.querySelector<HTMLButtonElement>('button[aria-label="Dark"]')!;
+        expect(lightSelect.textContent).toContain('Reforma');
+        expect(darkSelect.textContent).toContain('Reforma');
 
-        expect(presetButton('Default').getAttribute('aria-pressed')).toBe('true');
+        // Clicking Edit on the Dark row opens the Linear-style editor and live-previews Dark mode.
+        const editButtons = [...container.querySelectorAll('button')].filter(button => button.textContent === 'Edit');
+        expect(editButtons).toHaveLength(2);
+        act(() => editButtons[1].click());
 
-        act(() => presetButton('Nordic').click());
-        expect(presetButton('Nordic').getAttribute('aria-pressed')).toBe('true');
-        expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-primary: #4f83f3;');
+        expect(container.textContent).toContain('Edit "Custom theme"');
+        expect(document.documentElement.classList.contains('dark')).toBe(true);
 
-        // Adjusting contrast moves the mode to custom and updates the style tag.
+        // Toggle separate sidebar colors and adjust contrast.
+        const sidebarSwitch = container.querySelector<HTMLInputElement>(
+            'input[role="switch"][aria-label="Use separate sidebar colors"]'
+        )!;
+        act(() => sidebarSwitch.click());
+        expect(container.querySelector('button[aria-label="Sidebar background"]')).not.toBeNull();
+
         const slider = container.querySelector<HTMLInputElement>('input[type="range"][aria-label="Contrast"]')!;
         act(() => {
             const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
-            setter.call(slider, '78');
+            setter.call(slider, '72');
             slider.dispatchEvent(new Event('input', { bubbles: true }));
             slider.dispatchEvent(new Event('change', { bubbles: true }));
         });
-        expect(presetButton('Nordic').getAttribute('aria-pressed')).toBe('false');
-        expect(presetButton('Custom').getAttribute('aria-pressed')).toBe('true');
-        expect(document.documentElement.getAttribute('data-color-scheme')).toContain(',78');
+        expect(document.documentElement.getAttribute('data-color-scheme')).toContain(',72,');
 
-        // Switching to another preset keeps the Custom choice available so saved tweaks can be restored.
-        act(() => presetButton('Pure').click());
-        expect(presetButton('Pure').getAttribute('aria-pressed')).toBe('true');
-        expect(presetButton('Custom').getAttribute('aria-pressed')).toBe('false');
-        act(() => presetButton('Custom').click());
-        expect(presetButton('Custom').getAttribute('aria-pressed')).toBe('true');
-        expect(document.documentElement.getAttribute('data-color-scheme')).toContain(',78');
-
-        // Reset restores the default preset and clears injected styles and the Custom pill.
-        const resetBtn = [...container.querySelectorAll('button')].find(button =>
-            button.textContent?.includes('Reset')
-        )!;
-        act(() => resetBtn.click());
-        expect(presetButton('Default').getAttribute('aria-pressed')).toBe('true');
-        expect(presetButton('Custom')).toBeUndefined();
+        // Cancel reverts preview without saving to localStorage.
+        const cancelBtn = [...container.querySelectorAll('button')].find(button => button.textContent === 'Cancel')!;
+        act(() => cancelBtn.click());
         expect(document.getElementById('clowdy-color-scheme')).toBeNull();
+        expect(localStorage.getItem('clowdy:custom-themes')).toBeNull();
+
+        // Re-open Edit on Light row, open Accent color bar popover, and Save changes.
+        const freshEdits = [...container.querySelectorAll('button')].filter(button => button.textContent === 'Edit');
+        act(() => freshEdits[0].click());
+        const accentBar = container.querySelector<HTMLButtonElement>('button[aria-label="Accent"]')!;
+        act(() => accentBar.click());
+        expect(document.querySelector('input[type="range"][aria-label="Accent saturation"]')).not.toBeNull();
+        expect(document.querySelector('input[type="range"][aria-label="Accent brightness"]')).not.toBeNull();
+        expect(document.querySelector('input[type="range"][aria-label="Accent hue"]')).not.toBeNull();
+
+        const saveBtn = [...container.querySelectorAll('button')].find(
+            button => button.textContent === 'Save changes'
+        )!;
+        act(() => saveBtn.click());
+        expect(localStorage.getItem('clowdy:custom-themes')).toContain('Custom theme');
+        expect(lightSelect.textContent).toContain('Custom theme');
     });
 
-    it('switches between light and dark scheme editors and pastes Linear theme strings', async () => {
+    it('pastes Linear theme strings inside the editor and falls back to manual popover when clipboard read is denied', async () => {
         const readText = vi.fn(async () => '#121824,#4f8cf5,55');
         Object.defineProperty(navigator, 'clipboard', {
             configurable: true,
             value: { readText, writeText: vi.fn(async () => undefined) },
         });
+
+        const editBtn = [...container.querySelectorAll('button')].find(button => button.textContent === 'Edit')!;
+        act(() => editBtn.click());
 
         const pasteBtn = [...container.querySelectorAll('button')].find(button =>
             button.textContent?.includes('Paste')
@@ -300,14 +316,9 @@ describe('AppearancePage', () => {
 
         expect(readText).toHaveBeenCalledTimes(1);
         expect(document.documentElement.getAttribute('data-color-scheme')).toContain('d:#121824,#4F8CF5,55');
-        // Successful clipboard paste does not open the manual paste fallback popover.
         expect(document.querySelector('input[placeholder*="BASE"]')).toBeNull();
-        // Editor switches to Dark mode to reflect the pasted dark theme.
-        const modeGroup = container.querySelector('[aria-label="Edited theme mode"]')!;
-        const darkToggle = [...modeGroup.querySelectorAll('button')].find(b => b.textContent === 'Dark')!;
-        expect(darkToggle.getAttribute('aria-checked')).toBe('true');
 
-        // Blocked clipboard read opens the manual paste popover fallback.
+        // Denied clipboard read opens the manual paste popover fallback.
         readText.mockRejectedValueOnce(new Error('denied'));
         await act(async () => {
             pasteBtn.click();
@@ -315,11 +326,16 @@ describe('AppearancePage', () => {
         });
         expect(document.querySelector('input[placeholder*="BASE"]')).not.toBeNull();
 
-        // Clicking a color swatch opens the color picker popover with separate saturation, brightness, and hue sliders.
-        const accentSwatch = container.querySelector<HTMLButtonElement>('button[aria-label="Accent"]')!;
-        act(() => accentSwatch.click());
-        expect(document.querySelector('input[type="range"][aria-label="Accent saturation"]')).not.toBeNull();
-        expect(document.querySelector('input[type="range"][aria-label="Accent brightness"]')).not.toBeNull();
-        expect(document.querySelector('input[type="range"][aria-label="Accent hue"]')).not.toBeNull();
+        // Saving a pasted dark theme while editing an existing light custom theme must keep the original light theme intact.
+        const saveBtn = [...container.querySelectorAll('button')].find(
+            button => button.textContent === 'Save changes'
+        )!;
+        act(() => saveBtn.click());
+        const savedList = JSON.parse(localStorage.getItem('clowdy:custom-themes') ?? '[]') as Array<{
+            id: string;
+            mode: string;
+        }>;
+        expect(savedList).toHaveLength(1);
+        expect(savedList[0].mode).toBe('dark');
     });
 });

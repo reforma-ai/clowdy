@@ -86,11 +86,12 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         options: () => [
             m.desktop_color_scheme_preset_default(),
             m.desktop_color_scheme_preset_high_contrast(),
-            m.desktop_color_scheme_base(),
+            m.desktop_color_scheme_background(),
             m.desktop_color_scheme_accent(),
             m.desktop_color_scheme_contrast(),
+            m.desktop_color_scheme_separate_sidebar(),
         ],
-        keywords: 'custom palette base accent contrast linear colors presets',
+        keywords: 'custom palette reforma base background accent contrast sidebar linear colors presets',
     },
     {
         id: 'appearance.diagram-style',

@@ -1,16 +1,20 @@
 // @vitest-environment happy-dom
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { followedPreferences, onPreferenceChosen, takePreference } from './stores/followedPreferences';
 import {
     applyThemeString,
+    canAddCustomTheme,
+    deleteCustomTheme,
     getColorSchemeState,
     getSystemBarTheme,
     getTheme,
     initTheme,
     onSystemBarThemeChange,
     resetModeColorScheme,
-    setModeColorPreset,
-    setModeCustomColors,
+    saveCustomTheme,
+    setColorSchemePreview,
+    setModeThemeSelection,
     setTheme,
     syncThemeToDocument,
 } from './theme';
@@ -123,53 +127,84 @@ it('tells a native shell the colors of its bars at once and at each change, unti
     document.head.innerHTML = '';
 });
 
-describe('custom color schemes', () => {
-    it('injects and removes the scoped token stylesheet and persists across initTheme', () => {
-        expect(document.getElementById('clowdy-color-scheme')).toBeNull();
-        expect(document.documentElement.hasAttribute('data-color-scheme')).toBe(false);
+describe('custom color schemes and account sync', () => {
+    it('syncs custom themes via followPreferences while keeping active device selection local', () => {
+        const synced = followedPreferences().map(entry => entry.key);
+        expect(synced).toContain('clowdy:custom-themes');
+        expect(synced).not.toContain('clowdy:color-scheme');
+        expect(synced).not.toContain('clowdy:theme');
 
-        setModeColorPreset('dark', 'linear');
+        // Receiving synced custom themes from the account makes them available immediately without changing device selection.
+        const customPref = followedPreferences().find(entry => entry.key === 'clowdy:custom-themes')!;
+        takePreference(customPref, [
+            {
+                id: 'custom-from-mac',
+                name: 'Mac Indigo',
+                mode: 'dark',
+                config: { base: '#14151a', accent: '#6c79f2', contrast: 50 },
+            },
+        ]);
+        expect(getColorSchemeState().customThemes).toHaveLength(1);
+        expect(getColorSchemeState().customThemes[0].id).toBe('custom-from-mac');
+        expect(getColorSchemeState().selection.dark).toBe('default');
+
+        // Selecting it on this device applies its tokens.
+        setModeThemeSelection('dark', 'custom-from-mac');
         expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-primary: #6c79f2;');
-        expect(document.documentElement.getAttribute('data-color-scheme')).toContain('d:#14151A,#6C79F2,45');
-        expect(localStorage.getItem('clowdy:color-scheme')).toContain('"preset":"linear"');
 
-        // Re-init restores persisted scheme.
-        document.getElementById('clowdy-color-scheme')?.remove();
-        document.documentElement.removeAttribute('data-color-scheme');
-        initTheme();
-        expect(getColorSchemeState().dark.preset).toBe('linear');
-        expect(document.getElementById('clowdy-color-scheme')).not.toBeNull();
-
-        // Resetting removes the style tag and clears storage.
-        resetModeColorScheme('dark');
+        // Deleting it from another device falls back cleanly to Reforma default.
+        takePreference(customPref, []);
         expect(document.getElementById('clowdy-color-scheme')).toBeNull();
-        expect(document.documentElement.hasAttribute('data-color-scheme')).toBe(false);
-        expect(localStorage.getItem('clowdy:color-scheme')).toBeNull();
     });
 
-    it('switches a mode to custom on color tweaks and applies pasted Linear theme strings', () => {
-        setModeCustomColors('light', { accent: '#5e6ad2', contrast: 70 });
-        expect(getColorSchemeState().light).toEqual({
-            preset: 'custom',
-            custom: { base: '#f8f7f5', accent: '#5e6ad2', contrast: 70 },
-        });
+    it('creates, updates, deletes custom themes, and applies pasted Linear theme strings', () => {
+        const created = saveCustomTheme({
+            name: 'Warm Studio',
+            mode: 'light',
+            config: {
+                base: '#f7f7f4',
+                accent: '#d87347',
+                contrast: 25,
+                sidebar: { base: '#efece7', accent: '#d87347', contrast: 30 },
+            },
+        })!;
+
+        expect(created).not.toBeNull();
+        expect(getColorSchemeState().selection.light).toBe(created.id);
+        expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-background: #efece7;');
 
         const pasted = applyThemeString('#121824,#4f8cf5,55');
-        expect(pasted).toEqual({
-            mode: 'dark',
-            config: { base: '#121824', accent: '#4f8cf5', contrast: 55 },
-        });
-        expect(getColorSchemeState().dark).toEqual({
-            preset: 'custom',
-            custom: { base: '#121824', accent: '#4f8cf5', contrast: 55 },
-        });
-
+        expect(pasted?.mode).toBe('dark');
+        expect(getColorSchemeState().selection.dark).toBe(pasted?.theme.id);
         expect(applyThemeString('invalid')).toBeNull();
+
+        deleteCustomTheme(created.id);
+        expect(getColorSchemeState().selection.light).toBe('default');
+        expect(getColorSchemeState().customThemes.find(entry => entry.id === created.id)).toBeUndefined();
     });
 
-    it('syncs active class and custom color scheme stylesheet into a child document', () => {
+    it('live-previews a draft theme and temporarily forces mode without persisting until saved', () => {
+        setTheme('light');
+        expect(document.documentElement.classList.contains('dark')).toBe(false);
+
+        setColorSchemePreview({
+            mode: 'dark',
+            config: { base: '#14151a', accent: '#6c79f2', contrast: 50 },
+            forceMode: true,
+        });
+        expect(document.documentElement.classList.contains('dark')).toBe(true);
+        expect(document.getElementById('clowdy-color-scheme')?.textContent).toContain('--color-primary: #6c79f2;');
+        expect(localStorage.getItem('clowdy:color-scheme')).toBeNull();
+        expect(localStorage.getItem('clowdy:custom-themes')).toBeNull();
+
+        setColorSchemePreview(null);
+        expect(document.documentElement.classList.contains('dark')).toBe(false);
+        expect(document.getElementById('clowdy-color-scheme')).toBeNull();
+    });
+
+    it('syncs active class and custom color scheme stylesheet into a child document and resets on storage clear', () => {
         setTheme('dark');
-        setModeColorPreset('dark', 'midnight');
+        setModeThemeSelection('dark', 'midnight');
 
         const childDoc = document.implementation.createHTMLDocument('popup');
         syncThemeToDocument(childDoc);
@@ -181,24 +216,51 @@ describe('custom color schemes', () => {
         expect(childDoc.getElementById('clowdy-color-scheme')?.textContent).toBe(
             document.getElementById('clowdy-color-scheme')?.textContent
         );
-    });
 
-    it('preserves saved custom colors when switching presets and resets on storage clear events', () => {
-        setModeCustomColors('dark', { base: '#181420', accent: '#a975f7', contrast: 65 });
-        setModeColorPreset('dark', 'linear');
-        expect(getColorSchemeState().dark.preset).toBe('linear');
-        expect(getColorSchemeState().dark.custom).toEqual({ base: '#181420', accent: '#a975f7', contrast: 65 });
-
-        // Returning to default still keeps saved custom in storage until explicitly reset.
-        setModeColorPreset('dark', 'default');
-        expect(getColorSchemeState().dark.custom).toEqual({ base: '#181420', accent: '#a975f7', contrast: 65 });
-        expect(localStorage.getItem('clowdy:color-scheme')).not.toBeNull();
-
-        // Another window clearing localStorage fires a storage event with key: null.
-        setModeColorPreset('dark', 'linear');
         localStorage.clear();
         window.dispatchEvent(new StorageEvent('storage', { key: null }));
-        expect(getColorSchemeState().dark.preset).toBe('default');
+        expect(getColorSchemeState().selection.dark).toBe('default');
         expect(document.getElementById('clowdy-color-scheme')).toBeNull();
+
+        resetModeColorScheme('dark');
+        expect(getColorSchemeState().selection.dark).toBe('default');
+    });
+
+    it('notifies account sync on legacy v1 migration and refuses creating past MAX_CUSTOM_THEMES without dropping existing themes', () => {
+        const chosen = vi.fn();
+        const stop = onPreferenceChosen(chosen);
+        localStorage.setItem(
+            'clowdy:color-scheme',
+            JSON.stringify({
+                light: { preset: 'custom', custom: { base: '#f7f7f4', accent: '#d87347', contrast: 30 } },
+                dark: { preset: 'default', custom: { base: '#242526', accent: '#d97348', contrast: 40 } },
+            })
+        );
+        initTheme();
+        stop();
+
+        expect(chosen).toHaveBeenCalledWith(expect.objectContaining({ key: 'clowdy:custom-themes' }));
+        expect(getColorSchemeState().customThemes).toHaveLength(1);
+
+        // Fill up to the 24-theme limit; the 25th save must return null and preserve the first theme.
+        const firstId = getColorSchemeState().customThemes[0].id;
+        for (let i = 1; i < 24; i++) {
+            expect(
+                saveCustomTheme(
+                    { name: `Theme ${i}`, mode: 'dark', config: { base: '#14151a', accent: '#6c79f2', contrast: 45 } },
+                    { select: false }
+                )
+            ).not.toBeNull();
+        }
+        expect(canAddCustomTheme()).toBe(false);
+        expect(
+            saveCustomTheme({
+                name: 'Overflow',
+                mode: 'dark',
+                config: { base: '#14151a', accent: '#6c79f2', contrast: 45 },
+            })
+        ).toBeNull();
+        expect(getColorSchemeState().customThemes).toHaveLength(24);
+        expect(getColorSchemeState().customThemes[0].id).toBe(firstId);
     });
 });
