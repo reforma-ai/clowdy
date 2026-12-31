@@ -4,6 +4,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import * as localizedMessages from '@clowdy/i18n/messages';
 import { AttentionCircle } from '@clowdy/icons/14';
+import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
 
 import { useRootStore } from '../../../stores';
@@ -69,7 +70,7 @@ function ToolIdentity({
 }) {
     return (
         <>
-            <span className={providerStyles.icon}>
+            <span className={cn(providerStyles.icon, tool.id !== 'gh' && providerStyles.iconBadge)}>
                 <ToolIcon tool={tool.id} />
             </span>
             <div className={providerStyles.who}>
