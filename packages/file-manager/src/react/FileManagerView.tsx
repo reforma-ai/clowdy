@@ -20,14 +20,14 @@ import type { KeyboardEvent, ReactNode } from 'react';
 import type { FileManager } from '../FileManager';
 import type { FileEntry } from '../provider';
 import type { ExplorerHandle, ExplorerProps } from './explorer/Explorer';
-import type { FileMenuItem } from './explorer/ExplorerMenu';
 import type { ExplorerScope } from './explorer/explorerContext';
+import type { FileMenuItem } from './HostMenuItem';
 
 export interface FileManagerViewProps {
     manager: FileManager;
     /** Converts a provider-relative path to the path shown on a file tab. */
     displayPath?: (path: string) => string;
-    /** Items the host adds to the explorer's row menus, for the files and folders they act on. */
+    /** Items the host adds to the explorer's row menus and to the menus of the file tabs, for the files and folders they act on. */
     menuItems?: (targets: readonly FileEntry[]) => FileMenuItem[];
     /** Toggles the host's hidden-file preference from the root area's menu. */
     onToggleHidden?: () => void;
@@ -106,8 +106,25 @@ export const FileManagerView = observer(function FileManagerView({
     const [scopeQuery, setScopeQuery] = useState('');
     const scoped = scope ? scopeFilter(manager.tree, scope, scopeQuery) : undefined;
 
+    // Out of the menu of a tab. A name typed in a filter could leave the file without a row, so both filters are dropped.
+    // In one column the tree comes to the front instead, and the host's choice for two columns stays.
+    const showInTree = (path: string, compact: boolean) => {
+        setScopeQuery('');
+
+        if (!compact && !sidebarOpen) {
+            onSidebarToggle?.();
+        }
+
+        void manager.showInTree(path);
+    };
+
     // ⌘ on macOS and Ctrl elsewhere, by physical key like the app's hotkeys.
     const handleKeyDown = (event: KeyboardEvent) => {
+        // A key pressed in an open menu bubbles here through React, though the menu is not inside the view.
+        if (!event.currentTarget.contains(event.target as Node)) {
+            return;
+        }
+
         const mod = isMac ? event.metaKey : event.ctrlKey;
         const alt = event.altKey && !event.metaKey && !event.ctrlKey;
 
@@ -150,11 +167,15 @@ export const FileManagerView = observer(function FileManagerView({
             front={treeInFront ? 'sidebar' : 'main'}
             backTo="sidebar"
             onFrontChange={nothingOpen ? undefined : front => manager.bringToFront(front === 'main' ? 'file' : 'tree')}
-            main={actions => (
+            main={(actions, compact) => (
                 <EditorArea
                     manager={manager}
                     displayPath={displayPath}
                     editorExtensions={editorExtensions}
+                    menuItems={menuItems}
+                    onShowInTree={
+                        compact || sidebarOpen || onSidebarToggle ? path => showInTree(path, compact) : undefined
+                    }
                     toolbar={actions && <div className={styles.closedActions}>{actions}</div>}
                 />
             )}

@@ -71,6 +71,8 @@ import type {
     TaskComment,
     TaskLabel,
     TaskStatus,
+    WorkspaceSetupProgress,
+    WorkspaceSetupStep,
     WorktreeInfo,
 } from '@clowdy/protocol';
 
@@ -2025,6 +2027,90 @@ export function withFixtureWorkspace(data: FixtureData, now = Date.now()): Fixtu
         createdAt: ago(30),
         updatedAt: ago(28),
     });
+
+    return data;
+}
+
+export const FIXTURE_SETUP_SCRIPTS = ['running', 'failed', 'blocked', 'done', 'skipped'] as const;
+export type FixtureSetupScript = (typeof FIXTURE_SETUP_SCRIPTS)[number];
+
+/** The steps of a setup as a device tells them: `failed` at a command, `blocked` at the checkout, which nothing can go on without. */
+export function fixtureSetup(script: FixtureSetupScript, startedAt: number): WorkspaceSetupProgress {
+    const at = (from: number, to?: number) => ({
+        startedAt: startedAt + from,
+        ...(to !== undefined && { endedAt: startedAt + to }),
+    });
+    const fetch: WorkspaceSetupStep = { id: 'fetch', kind: 'fetch', state: 'done', ...at(0, 2100) };
+    const worktree: WorkspaceSetupStep = { id: 'worktree', kind: 'worktree', state: 'done', ...at(2100, 2900) };
+    const files: WorkspaceSetupStep = { id: 'files', kind: 'files', state: 'done', ...at(2900, 2950) };
+    const install: WorkspaceSetupStep = { id: 'init-0', kind: 'command', command: 'bun install', state: 'pending' };
+    const build: WorkspaceSetupStep = { id: 'init-1', kind: 'command', command: 'bun run build', state: 'pending' };
+    const missing = {
+        error: 'The worktree init command failed: bun is not installed or not on the PATH',
+        missingProgram: 'bun',
+        ...at(2950, 3100),
+    };
+
+    switch (script) {
+        case 'running':
+            return { steps: [fetch, worktree, files, { ...install, state: 'running', ...at(2950) }, build] };
+        case 'failed':
+            return {
+                steps: [fetch, worktree, files, { ...install, state: 'error', ...missing }, build],
+                canContinue: true,
+            };
+        case 'skipped':
+            return {
+                steps: [
+                    fetch,
+                    worktree,
+                    files,
+                    { ...install, state: 'skipped', ...missing },
+                    { ...build, state: 'skipped' },
+                ],
+            };
+        case 'blocked':
+            return {
+                steps: [
+                    fetch,
+                    { ...worktree, state: 'error', error: "Couldn't make the worktree: No space left on device" },
+                    { id: 'files', kind: 'files', state: 'pending' },
+                    install,
+                    build,
+                ],
+            };
+        case 'done':
+            return {
+                steps: [
+                    fetch,
+                    worktree,
+                    files,
+                    { ...install, state: 'done', ...at(2950, 21_400) },
+                    { ...build, state: 'done', ...at(21_400, 74_000) },
+                ],
+            };
+    }
+}
+
+/** Puts the chat of `withFixtureWorkspace` where its setup is as `script` says, and gives the data back. */
+export function withFixtureSetup(data: FixtureData, script: FixtureSetupScript, now = Date.now()): FixtureData {
+    const run = data.runs.find(candidate => candidate.id === FIXTURE_WORKSPACE_RUN_ID) as Run;
+    const chat = data.chats.find(candidate => candidate.id === FIXTURE_WORKSPACE_CHAT_ID) as Chat;
+    const items = data.items[FIXTURE_WORKSPACE_RUN_ID];
+    const setup = fixtureSetup(script, script === 'running' ? now - 12_000 : items[1].at);
+    const error = setup.steps.find(step => step.state === 'error')?.error;
+    const step = items[1].body as Extract<StreamItemBody, { kind: 'tool' }>;
+
+    Object.assign(step, { setup, state: error ? 'error' : script === 'running' ? 'running' : 'done', error });
+    if (error) step.output += '\nRunning .clowdy/config.json worktree init\nsh: 1: bun: not found';
+    if (script === 'done' || script === 'skipped') return data;
+
+    items.splice(2);
+    if (error) items.push({ ...items[1], id: `${items[1].id}-error`, seq: 3, body: { kind: 'error', text: error } });
+    delete run.result;
+    if (script === 'running') delete run.finishedAt;
+    Object.assign(run, { status: error ? 'failed' : 'running', ...(error && { error }) });
+    if (chat.workspace) chat.workspace.ready = false;
 
     return data;
 }

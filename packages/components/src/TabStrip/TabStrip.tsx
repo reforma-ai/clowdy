@@ -10,7 +10,7 @@ import { Text } from '../Text';
 import { Tooltip } from '../Tooltip';
 import styles from './TabStrip.module.css';
 
-import type { ReactNode } from 'react';
+import type { MouseEvent, ReactNode } from 'react';
 
 export interface TabStripProps {
     /** Names the tab list for assistive technology. */
@@ -60,6 +60,10 @@ export interface TabProps {
     onSelect: () => void;
     /** Enables the close button and middle-click to close. */
     onClose?: () => void;
+    /** Opens the tab's right-click menu. */
+    onContextMenu?: (event: MouseEvent) => void;
+    /** The tab's menu is open: the tab stays highlighted while the pointer is in the menu. */
+    menuOpen?: boolean;
 }
 
 /** One tab of a `TabStrip`: its label selects it, and an opened or chosen one scrolls into view. */
@@ -75,6 +79,8 @@ export const Tab = observer(function Tab({
     className,
     onSelect,
     onClose,
+    onContextMenu,
+    menuOpen,
 }: TabProps) {
     const tab = useRef<HTMLDivElement>(null);
 
@@ -92,6 +98,8 @@ export const Tab = observer(function Tab({
             data-closable={!!onClose || undefined}
             data-dirty={dirty || undefined}
             data-deleted={deleted || undefined}
+            data-menu-open={menuOpen || undefined}
+            onContextMenu={onContextMenu}
             onMouseDown={event => {
                 // Middle click closes instead of starting autoscroll.
                 if (event.button === 1) {

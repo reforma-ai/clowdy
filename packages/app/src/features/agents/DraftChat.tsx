@@ -7,6 +7,7 @@ import { GitFolder } from '@clowdy/icons/14';
 import { mainFolder, rebindNewChatDraftKey } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectState, useProjectUi, useRootStore } from '../../stores';
@@ -40,6 +41,31 @@ import { worktreeCards, worktreeKey } from './worktreeCards';
 import type { FolderId, FolderWorktrees, ProjectFolder } from '@clowdy/protocol';
 import type { DaemonMachineChoice } from '../../stores/RootStore';
 import type { draftDeviceTarget } from './draftDeviceTarget';
+
+async function moveComposerToChat(open: () => boolean): Promise<boolean> {
+    if (
+        !document.startViewTransition ||
+        !window.CSS?.supports('selector(:active-view-transition-type(chat-composer))') ||
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+    ) {
+        return open();
+    }
+
+    let opened = false;
+    const transition = document.startViewTransition({
+        types: ['chat-composer'],
+        update: () => {
+            flushSync(() => {
+                opened = open();
+            });
+            if (!opened) transition.skipTransition();
+        },
+    });
+    // An interrupted animation still applies the navigation.
+    void transition.ready.catch(() => undefined);
+    await transition.updateCallbackDone;
+    return opened;
+}
 
 function MachineErrorBanner({
     machineName,
@@ -475,30 +501,36 @@ export const DraftChat = observer(function DraftChat({
                                         : !placeReady
                                           ? m.desktop_connecting_to_devices()
                                           : undefined),
-                                onStarted: (chatId, key) => {
+                                onStarted: (chatId, key, accepted) => {
                                     const id = key?.slice(keyFor('').length) ?? draftId;
-                                    const selected = ui.draft && ui.draftId === id;
-                                    const draft = id ? ui.newChatDrafts.get(id) : undefined;
-                                    const chosenWorkspace =
-                                        draft?.operation?.type === 'chat.create'
-                                            ? draft.operation.workspace
-                                            : (draft?.workspace ?? workspace);
-                                    const chosenFolderId =
-                                        draft?.operation?.type === 'chat.create'
-                                            ? (draft.operation.folderId ?? null)
-                                            : (draft?.folderId ?? folderId ?? null);
-                                    const chosenDaemonId = draft?.daemonId ?? daemonId;
-                                    if (id && !ui.newChatDrafts.remove(id)) return false;
-                                    if (id) ui.promoteDraftSidePanel(id, chatId);
-                                    root.rememberSpaceDevice(draftScopeId, chosenDaemonId);
-                                    root.rememberSpaceChatPlace(
-                                        draftScopeId,
-                                        chosenDaemonId,
-                                        chosenFolderId,
-                                        chosenWorkspace
-                                    );
-                                    if (selected) ui.openChat(chatId);
-                                    return true;
+                                    const open = () => {
+                                        const selected = ui.draft && ui.draftId === id;
+                                        const draft = id ? ui.newChatDrafts.get(id) : undefined;
+                                        const chosenWorkspace =
+                                            draft?.operation?.type === 'chat.create'
+                                                ? draft.operation.workspace
+                                                : (draft?.workspace ?? workspace);
+                                        const chosenFolderId =
+                                            draft?.operation?.type === 'chat.create'
+                                                ? (draft.operation.folderId ?? null)
+                                                : (draft?.folderId ?? folderId ?? null);
+                                        const chosenDaemonId = draft?.daemonId ?? daemonId;
+                                        if (id && !ui.newChatDrafts.remove(id)) return false;
+                                        if (accepted?.chat) project.rememberCreatedChat(accepted.chat, accepted.runId);
+                                        if (id) ui.promoteDraftSidePanel(id, chatId);
+                                        root.rememberSpaceDevice(draftScopeId, chosenDaemonId);
+                                        root.rememberSpaceChatPlace(
+                                            draftScopeId,
+                                            chosenDaemonId,
+                                            chosenFolderId,
+                                            chosenWorkspace
+                                        );
+                                        if (selected) ui.openChat(chatId);
+                                        return true;
+                                    };
+                                    return ui.draft && ui.draftId === id && root.selectedProjectId === draftScopeId
+                                        ? moveComposerToChat(open)
+                                        : open();
                                 },
                                 onOpenBoundChat: chatId => ui.openChat(chatId),
                                 defaults,

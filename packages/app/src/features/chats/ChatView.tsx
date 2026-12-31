@@ -3,10 +3,12 @@ import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
+import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useAgents, useChatStream, useProjectState, useProjectUi, useRootStore } from '../../stores';
 import {
     hasPointerMoved,
     isActivityKey,
+    lastFailedSetup,
     openQuestion,
     type PointerPoint,
     type StreamEditing,
@@ -47,6 +49,7 @@ import { useFork } from './useFork';
 import { useHandoff } from './useHandoff';
 import { questionAnswerKey, questionNoteKey, useOwnQuestions, useSentQuestionNotes } from './useOwnAnswer';
 import { useStreamLinks } from './useStreamLinks';
+import { WorkspaceSetupActions } from './WorkspaceSetupActions';
 
 import type { Chat, StreamItem } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -70,6 +73,7 @@ export function ChatView({
 }) {
     const root = useRootStore();
     const project = useProjectState();
+    const transport = usePlaceTransport({ projectId: chat.projectId, chatId: chat.id });
     const ui = useProjectUi();
     const scrollMemory = useMemo(() => chatScrollMemory(ui, chat.id), [ui, chat.id]);
     const links = useStreamLinks(chat);
@@ -213,6 +217,18 @@ export function ChatView({
         (item: StreamItem) => (item.id === overflowAt ? <CompactAction chatId={chat.id} /> : null),
         [overflowAt, chat.id]
     );
+    // Only the turn the chat ended with can be run again. A device that sends the steps has the command, but a relay on the way may not know it yet.
+    const failedSetup =
+        run?.status === 'failed' && writable && transport.capabilities?.setupRetry !== false
+            ? lastFailedSetup(stream?.items ?? [])?.id
+            : undefined;
+    const setupActions = useCallback(
+        (item: StreamItem) =>
+            item.id === failedSetup && item.body.kind === 'tool' ? (
+                <WorkspaceSetupActions chatId={chat.id} canContinue={item.body.setup?.canContinue === true} />
+            ) : null,
+        [failedSetup, chat.id]
+    );
     const followLatest = useCallback(() => streamView.current?.followLatest(), []);
     // The question the orchestrator waits on is answered in the stream, where its card draws the fields of these boxes; the message box is out of the way meanwhile.
     const ownQuestions = useOwnQuestions(chat, run, asked);
@@ -339,6 +355,7 @@ export function ChatView({
                     forkedFrom={origin}
                     emptyState={<ChatGreeting className={styles.empty} />}
                     errorAction={errorAction}
+                    setupActions={setupActions}
                     afterBlocks={
                         <>
                             <CiRuns chat={chat} run={run} writable={writable} />

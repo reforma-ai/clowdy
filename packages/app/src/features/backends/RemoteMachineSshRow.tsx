@@ -277,7 +277,7 @@ export function RemoteMachineSshRow({
     const managedUpdate =
         status.state === 'connected' && bridge.checkServerUpdate && bridge.applyServerUpdate
             ? {
-                  check: () => bridge.checkServerUpdate!(environment.id),
+                  check: (statusOnly?: boolean) => bridge.checkServerUpdate!(environment.id, statusOnly),
                   apply: (version: number) => bridge.applyServerUpdate!(environment.id, version),
               }
             : cloudUpdate;

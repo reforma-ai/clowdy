@@ -155,6 +155,7 @@ const SAMPLE_COMMANDS: { [K in CommandType]: Extract<CommandInput, { type: K }> 
     },
     'chat.setModel': { type: 'chat.setModel', chatId: 'cht_1', model: 'sonnet' },
     'chat.compact': { type: 'chat.compact', chatId: 'cht_1' },
+    'chat.retrySetup': { type: 'chat.retrySetup', chatId: 'cht_1', skipFailed: true },
     'chat.setArchived': {
         type: 'chat.setArchived',
         chatId: 'cht_1',
