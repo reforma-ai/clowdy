@@ -2528,6 +2528,75 @@ describe('Machines page', () => {
         expect(text(container)).not.toContain(m.web_couldn_t_check_access_to_your_machines());
     });
 
+    describe('while Cloud does not answer', () => {
+        const AWAY = { ...CLOUD_IN, status: 'unreachable' as const, detail: 'No answer from the backend' };
+        const MEMBERSHIPS = [
+            { backendId: 'backend_cloud', url: CLOUD_IN.url, machineId: 'machine_me', pinnedCa: false },
+        ];
+        const row = (name: string) => container.querySelector(`[role="listitem"] [aria-label="${name}"]`);
+
+        beforeEach(async () => {
+            const startedRemote = remoteEnvironments.start(mockBridge({ environments: [], statuses: {} }));
+            stopRemote = startedRemote.stop;
+            await startedRemote.loaded;
+        });
+
+        it('keeps the known devices and the state of Remote access, with nothing to change on them', async () => {
+            await draw([CLOUD_IN], [{ ...MINE, controllerRequired: true }, OTHER], MEMBERSHIPS);
+            expect(row('Build box')).not.toBeNull();
+
+            await act(async () => bridge.send([AWAY]));
+            await settle();
+
+            expect(text(row('Build box'))).toContain("Can't reach Clowdy Cloud");
+            expect(text(row('Build box'))).not.toContain('Offline');
+            expect(buttonNamed(container, 'Build box actions')).toBeUndefined();
+            expect(row('Build box')?.querySelector<HTMLInputElement>('input[role="switch"]')?.disabled).toBe(true);
+            expect(text(container)).not.toContain('Connect to a device');
+            expect(remoteSwitch().checked).toBe(true);
+            expect(remoteSwitch().disabled).toBe(true);
+
+            await act(async () => bridge.send([CLOUD_IN]));
+            await settle();
+            expect(remoteSwitch().disabled).toBe(false);
+        });
+
+        it('says that it cannot reach Cloud when no devices were ever read', async () => {
+            await draw([AWAY], [OTHER], MEMBERSHIPS);
+
+            expect(text(container)).toContain("Can't reach Clowdy Cloud");
+            expect(text(container)).toContain('Your devices will show here once the connection is back');
+            expect(text(container)).not.toContain('Connect to a device');
+            expect(buttonNamed(container, 'Connect device')).toBeDefined();
+        });
+
+        it('says why the devices of a connected Cloud could not be read', async () => {
+            await draw([CLOUD_IN], [OTHER], MEMBERSHIPS, {
+                'GET /v1/machines': refused('busy', 'The backend is busy', 503),
+            });
+
+            expect(text(container)).toContain("Couldn't read the devices: The backend is busy");
+            expect(text(container)).not.toContain('Connect to a device');
+        });
+
+        it('shows a device that also has SSH once', async () => {
+            const ssh = mockBridge({
+                environments: [{ ...BUILD, name: 'Build SSH', remoteMachineIds: { backend_cloud: OTHER.id } }],
+                statuses: {},
+            });
+            stopRemote?.();
+            const startedRemote = remoteEnvironments.start(ssh);
+            stopRemote = startedRemote.stop;
+            await startedRemote.loaded;
+            await draw([CLOUD_IN], [MINE, OTHER], MEMBERSHIPS);
+            await act(async () => bridge.send([AWAY]));
+            await settle();
+
+            expect(container.querySelectorAll('[role="listitem"]')).toHaveLength(1);
+            expect(row('Build SSH')).not.toBeNull();
+        });
+    });
+
     it('keeps paired SSH machineId order and avoids duplicate alias keys while Cloud is locked', async () => {
         const sshEnv1 = {
             ...BUILD,

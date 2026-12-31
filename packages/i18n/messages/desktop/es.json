@@ -1345,6 +1345,7 @@
     "desktop_connections_connect_to_another_computer_or_server_remotely": "Conéctate a otro equipo o servidor",
     "desktop_connections_run_agents_on_another_mac_windows_or_linux_machine_via_cloud_or_ssh": "Ejecuta agentes en otro dispositivo Mac, Windows o Linux mediante Cloud o SSH",
     "desktop_connections_run_agents_on_another_mac_windows_or_linux_machine_via_cloud": "Ejecuta agentes en otro dispositivo Mac, Windows o Linux mediante Cloud",
+    "desktop_connections_devices_show_when_back": "Tus dispositivos aparecerán aquí cuando se restablezca la conexión",
     "desktop_connections_run_agents_on_another_linux_machine_via_ssh": "Ejecuta agentes en otro dispositivo Linux mediante SSH",
     "desktop_connections_install_clowdy_on_a_linux_machine_over_ssh_and_connect_through_an_ssh_tunnel": "Instala Clowdy en un dispositivo Linux y conéctate mediante un túnel SSH.",
     "desktop_connections_manage_server": "Gestionar servidor",

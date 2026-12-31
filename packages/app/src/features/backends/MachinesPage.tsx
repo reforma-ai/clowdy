@@ -34,7 +34,7 @@ import {
     setAccountMachinePreference,
     unpairMachine,
 } from './backendActions';
-import { BackendRequestError, backends } from './backendsStore';
+import { BackendRequestError, backends, isAway } from './backendsStore';
 import {
     canManageCloudServerUpdates,
     cloudMachineDescription,
@@ -61,6 +61,7 @@ import {
 import { openShareMachineDialog } from './ShareMachineDialog';
 import { leavesOrganizations, sharedOrganizationNames } from './sharedOrganizations';
 import { deviceChoices } from './useDevice';
+import { Waiting } from './Waiting';
 import { WorkPlaceRow } from './WorkPlaceRow';
 import { openRemoteAccess } from './workPlace';
 
@@ -306,6 +307,12 @@ function machineSubtitle(
     return parts.join(', ');
 }
 
+/** Why nothing can be asked of a backend that is away. */
+const awayReason = (connection: BackendConnection): string =>
+    connection.status === 'starting'
+        ? m.desktop_connections_connecting()
+        : m.desktop_connections_can_t_reach_v0({ v0: connection.name });
+
 /**
  * Settings > Cloud & Devices shows this computer and the machines it can reach.
  */
@@ -387,27 +394,48 @@ export const MachinesPage = observer(function MachinesPage() {
     const PlatformIcon = systemIcon({ platform, distro: localDistro });
     const osSummary = machine?.arch ? `${platformLabel(platform)} (${machine.arch})` : platformLabel(platform);
     const { title: modelTitle, detail: modelDetail } = splitModel(computerInfo?.model);
-    const headline = machine?.name ?? modelTitle ?? computerTitle;
+    const awayCloud = cloud && isAway(cloud) ? cloud : undefined;
+    // While the backend is away, this computer is still the device it was at the last read.
+    const awayCloudMachine =
+        awayCloud &&
+        backends.directories
+            .get(awayCloud.id)
+            ?.machines.find(item => isThisComputer(item, awayCloud.backendId, backends.worker.memberships));
+    const headline = machine?.name ?? awayCloudMachine?.name ?? modelTitle ?? computerTitle;
     const subtitle = machineSubtitle(osSummary, computerInfo, modelDetail);
-    const remoteControlOn = Boolean(cloud && isConnected(cloud) && cloudMachine?.controllerRequired);
+    const remoteControlOn = Boolean((cloudMachine ?? awayCloudMachine)?.controllerRequired);
     const remoteConnections = [
         ...(cloud && isConnected(cloud) ? [cloud] : []),
         ...backends.connected.filter(c => c.id !== CLOUD_BACKEND_CONNECTION_ID),
     ];
-    const ownedMachines: PairedMachineRef[] = [];
+    const awayConnections = backends.connections.filter(
+        connection =>
+            isAway(connection) && (connection.id === cloud?.id || connection.id !== CLOUD_BACKEND_CONNECTION_ID)
+    );
     const seenMachineIds = new Set<string>();
-    for (const connection of remoteConnections) {
-        const directory = backends.directories.get(connection.id);
-        for (const item of directory?.machines ?? []) {
-            if (!connection.user || item.ownerUserId !== connection.user.id) continue;
-            if (isThisComputer(item, connection.backendId, backends.worker.memberships)) continue;
-            if (seenMachineIds.has(item.id)) continue;
-            seenMachineIds.add(item.id);
-            ownedMachines.push({ connection, machine: item });
+    const ownedMachinesOf = (connections: readonly BackendConnection[]): PairedMachineRef[] => {
+        const owned: PairedMachineRef[] = [];
+        for (const connection of connections) {
+            for (const item of backends.directories.get(connection.id)?.machines ?? []) {
+                if (!connection.user || item.ownerUserId !== connection.user.id) continue;
+                if (isThisComputer(item, connection.backendId, backends.worker.memberships)) continue;
+                if (seenMachineIds.has(item.id)) continue;
+                seenMachineIds.add(item.id);
+                owned.push({ connection, machine: item });
+            }
         }
-    }
+        return owned;
+    };
+    const ownedMachines = ownedMachinesOf(remoteConnections);
     // A device with Remote access off cannot be used from here.
     const remoteMachines = ownedMachines.filter(({ machine }) => machine.controllerRequired === true);
+    /** The devices of the last read of a backend that does not answer now: shown, with nothing to ask of them. */
+    const awayMachines = ownedMachinesOf(awayConnections).filter(({ machine }) => machine.controllerRequired === true);
+    const unreadAway = awayConnections.find(({ id }) => !backends.directories.has(id));
+    const isReadingMachines = remoteConnections.some(({ id }) => !backends.directories.has(id));
+    const machinesError = remoteConnections
+        .map(({ id }) => backends.directories.get(id)?.machinesError)
+        .find(error => error !== undefined);
     const organizationsOf = (connectionId: string, target: BackendMachineView | undefined) =>
         sharedOrganizationNames(target, organizations[connectionId] ?? backends.directories.get(connectionId)?.teams);
     const sshBridge = root?.isWebPage ? undefined : remoteEnvironments.bridge;
@@ -504,14 +532,18 @@ export const MachinesPage = observer(function MachinesPage() {
     };
 
     const accountActions = (connection: BackendConnection, target: BackendMachineView) => (
-        <Tooltip content={m.device_sharing_use_account_tooltip()} placement="top" nonInteractiveTrigger>
+        <Tooltip
+            content={isAway(connection) ? awayReason(connection) : m.device_sharing_use_account_tooltip()}
+            placement="top"
+            nonInteractiveTrigger
+        >
             <span style={{ display: 'inline-flex' }}>
                 <Switch
                     size="sm"
                     aria-label={m.device_sharing_use_device({ device: target.name })}
                     isSelected={target.accountEnabled !== false}
                     isPending={pendingPreference === target.id}
-                    isDisabled={pendingPreference !== undefined}
+                    isDisabled={pendingPreference !== undefined || isAway(connection)}
                     onChange={enabled => void toggleAccount(connection, target, enabled)}
                 />
             </span>
@@ -711,12 +743,22 @@ export const MachinesPage = observer(function MachinesPage() {
                                     title={m.desktop_connections_remote_access()}
                                     description={m.desktop_connections_remote_access_clients()}
                                 >
-                                    <Switch
-                                        size="sm"
-                                        isPending={togglingRemote}
-                                        isSelected={remoteControlOn}
-                                        onChange={next => void onToggleRemoteControl(next)}
-                                    />
+                                    <Tooltip
+                                        content={awayCloud && awayReason(awayCloud)}
+                                        isDisabled={!awayCloud}
+                                        placement="top"
+                                        nonInteractiveTrigger
+                                    >
+                                        <span style={{ display: 'inline-flex' }}>
+                                            <Switch
+                                                size="sm"
+                                                isPending={togglingRemote}
+                                                isDisabled={awayCloud !== undefined}
+                                                isSelected={remoteControlOn}
+                                                onChange={next => void onToggleRemoteControl(next)}
+                                            />
+                                        </span>
+                                    </Tooltip>
                                 </SettingsLayout.Row>
                             </>
                         )}
@@ -779,7 +821,14 @@ export const MachinesPage = observer(function MachinesPage() {
                                 needsCode,
                             });
                         }
-                        const unmergedMachines = visibleMachines.filter(
+                        // An SSH row stands for its device on a backend that is away too, without what only the backend can do.
+                        for (const { connection, machine } of awayMachines) {
+                            const isSsh = sshEnvironments.some(
+                                ({ remoteMachineIds }) => remoteMachineIds?.[connection.backendId!] === machine.id
+                            );
+                            if (isSsh) mergedMachineIds.add(machine.id);
+                        }
+                        const unmergedMachines = [...visibleMachines, ...awayMachines].filter(
                             ({ machine }) => !mergedMachineIds.has(machine.id)
                         );
                         const remoteEntries = deviceOrder.sort<RemoteDeviceItem>(
@@ -820,6 +869,9 @@ export const MachinesPage = observer(function MachinesPage() {
                             entry => entry.orderKeys
                         );
                         const hasMachines = remoteEntries.length > 0;
+                        const emptyTitle = unreadAway
+                            ? awayReason(unreadAway)
+                            : (machinesError ?? m.desktop_connections_connect_to_a_machine());
                         const renderRemoteEntry = (entry: RemoteDeviceItem) => {
                             if (entry.kind === 'ssh') {
                                 const updateTarget = updateTargetByEnvironmentId.get(entry.environment.id);
@@ -869,14 +921,17 @@ export const MachinesPage = observer(function MachinesPage() {
                             }
                             const { connection, machine: item } = entry;
                             const ItemIcon = systemIcon({ platform: item.platform, distro: item.capabilities?.distro });
+                            const away = isAway(connection);
                             const canControl = item.workspace?.access === 'owner';
-                            const isOwner = Boolean(connection.user && item.ownerUserId === connection.user.id);
+                            const isOwner = Boolean(
+                                !away && connection.user && item.ownerUserId === connection.user.id
+                            );
                             const target = { connection, machine: item };
                             const autoUpdate = canManageCloudUpdates(target) ? cloudAutoUpdate(target) : undefined;
                             const needsCode = Boolean(isOwner && item.controllerRequired && !canControl);
                             const details = [
-                                cloudMachineDescription(item, now),
-                                sharedWithLabel(connection.id, item),
+                                away ? awayReason(connection) : cloudMachineDescription(item, now),
+                                away ? undefined : sharedWithLabel(connection.id, item),
                                 needsCode ? m.web_confirm_this_client() : undefined,
                             ]
                                 .filter(Boolean)
@@ -908,11 +963,13 @@ export const MachinesPage = observer(function MachinesPage() {
                                         </div>
                                     </div>
                                     <div className={styles.pairedMeta}>
-                                        <Chip tone={item.online ? 'success' : 'neutral'} size="sm" shape="pill">
-                                            {item.online
-                                                ? m.desktop_connections_online()
-                                                : m.desktop_conversation_offline()}
-                                        </Chip>
+                                        {!away && (
+                                            <Chip tone={item.online ? 'success' : 'neutral'} size="sm" shape="pill">
+                                                {item.online
+                                                    ? m.desktop_connections_online()
+                                                    : m.desktop_conversation_offline()}
+                                            </Chip>
+                                        )}
                                         {accountActions(connection, item)}
                                         {needsCode && (
                                             <Button
@@ -997,18 +1054,21 @@ export const MachinesPage = observer(function MachinesPage() {
                                         {m.desktop_connections_couldn_t_read_saved_ssh_machines()}
                                     </Text>
                                 )}
-                                {!locked && !hasMachines && (
+                                {!locked && !hasMachines && isReadingMachines && <Waiting />}
+                                {!locked && !hasMachines && !isReadingMachines && (
                                     <SettingsLayout.Card divided={false} className={styles.pairEmptyCard}>
                                         <Desktop size={20} className={styles.pairEmptyIcon} aria-hidden />
                                         <Text variant="md" weight="medium">
-                                            {m.desktop_connections_connect_to_a_machine()}
+                                            {emptyTitle}
                                         </Text>
                                         <Text variant="xs" color="secondary">
-                                            {hasPairing && hasSsh
-                                                ? m.desktop_connections_run_agents_on_another_mac_windows_or_linux_machine_via_cloud_or_ssh()
-                                                : hasPairing
-                                                  ? m.desktop_connections_run_agents_on_another_mac_windows_or_linux_machine_via_cloud()
-                                                  : m.desktop_connections_run_agents_on_another_linux_machine_via_ssh()}
+                                            {unreadAway || machinesError
+                                                ? m.desktop_connections_devices_show_when_back()
+                                                : hasPairing && hasSsh
+                                                  ? m.desktop_connections_run_agents_on_another_mac_windows_or_linux_machine_via_cloud_or_ssh()
+                                                  : hasPairing
+                                                    ? m.desktop_connections_run_agents_on_another_mac_windows_or_linux_machine_via_cloud()
+                                                    : m.desktop_connections_run_agents_on_another_linux_machine_via_ssh()}
                                         </Text>
                                         <Button
                                             variant="ghost"
