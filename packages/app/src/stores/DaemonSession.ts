@@ -437,6 +437,7 @@ export class DaemonSession {
             this.syncStatus = 'connected';
             this.bannerVisible = false;
             if (this.agentsStatus === 'failed') void this.refreshAgents();
+            this.streams.retryFailed();
             this.#catchUpCallbacks = { caughtUp: callbacks.caughtUp, resync: callbacks.resync };
             callbacks.connected();
             if (this.#needSnapshot) {
