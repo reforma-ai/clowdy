@@ -41,6 +41,7 @@ import {
     setRunWork,
     toldPolicyAfterCut,
     upsertRun,
+    withRunAttentionSeq,
 } from '../db/runs';
 import { recordUsage } from '../db/usage';
 import { countWorkflowRuns } from '../db/workflowRuns';
@@ -654,6 +655,7 @@ export class RunService {
     activateDurableQuestion(runId: string, questionId: string): void {
         let scheduled: { minutes: number; ms: number } | undefined;
         this.store.tx(() => {
+            const previousAttentionSeq = this.require(runId).attentionSeq;
             const item = findQuestion(this.store.db, runId, questionId);
             if (!item || item.body.kind !== 'question' || item.body.state !== 'preparing')
                 throw conflict('Question is no longer pending', undefined, { key: 'daemon_6faae8143d8a' });
@@ -665,7 +667,7 @@ export class RunService {
             if (this.statusOf(runId) !== 'waiting_user') {
                 this.setStatus(runId, 'waiting_user', { reason: 'Waiting for your answer' });
             }
-            this.setAwaitingUser(runId, true);
+            this.setAwaitingUser(runId, true, { value: previousAttentionSeq });
             this.setAutoAnswer(runId, autoAnswer);
             if (timeout) {
                 scheduled = timeout;
@@ -1257,6 +1259,7 @@ export class RunService {
      */
     private waitForPerson(runId: string, reason: string, write: () => void, strict = false): void {
         const parked = this.store.tx(() => {
+            const previousAttentionSeq = this.require(runId).attentionSeq;
             for (const item of listOpenQuestions(this.store.db, runId)) {
                 if (item.body.kind === 'question' && !this.answers.has(item.body.questionId)) {
                     updateItem(this.store, runId, item.seq, { ...item.body, state: 'expired' });
@@ -1272,7 +1275,7 @@ export class RunService {
             }
 
             // Whatever the status, the run now has something open to the person: a run that keeps `waiting_background` is still told apart by it.
-            this.setAwaitingUser(runId, true);
+            this.setAwaitingUser(runId, true, { value: previousAttentionSeq });
 
             return this.statusOf(runId) === 'waiting_user';
         });
@@ -1307,15 +1310,16 @@ export class RunService {
      * Keeps `Run.awaitingUser`: set while the run has a question or a request open to the person, cleared when the last one ends. Nothing is written when
      * it already stands so, and a run that is over keeps none. It never throws: it runs where a wait ends, and the store may be gone when the daemon stops.
      */
-    private setAwaitingUser(runId: string, awaiting: boolean): void {
+    private setAwaitingUser(runId: string, awaiting: boolean, previous?: { value?: number }): void {
         try {
             const run = getRun(this.store.db, runId);
-            if (!run || (run.awaitingUser === true) === awaiting || (awaiting && isTerminalRunStatus(run.status))) {
-                return;
-            }
+            if (!run || (awaiting && isTerminalRunStatus(run.status))) return;
+            const unchangedGeneration = !previous || previous.value === run.attentionSeq;
+            if ((run.awaitingUser === true) === awaiting && unchangedGeneration) return;
 
             this.update(runId, current => {
-                const { awaitingUser: _awaiting, autoAnswer: _autoAnswer, ...rest } = current;
+                if (awaiting && current.awaitingUser) return current;
+                const { awaitingUser: _awaiting, autoAnswer: _autoAnswer, attentionSeq: _seq, ...rest } = current;
                 return awaiting ? { ...rest, awaitingUser: true } : rest;
             });
         } catch (error) {
@@ -1957,7 +1961,7 @@ export class RunService {
 
     private update(runId: string, change: (run: Run) => Run): void {
         this.store.tx(() => {
-            const next = change(this.require(runId));
+            const next = withRunAttentionSeq(this.store.db, change(this.require(runId)));
 
             upsertRun(this.store.db, next);
             this.store.emit(next.projectId, { type: 'run.upserted', run: next });

@@ -1,0 +1,175 @@
+@reference '@clowdy/styles/rulesets';
+
+/* A card to read (DESIGN.md, Head and rows): 12px on every side, one line under the head, the icons and the texts each on one left line. */
+.card {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-12);
+    min-width: 0;
+    padding: var(--spacing-12);
+    border: 1px solid var(--color-secondary-muted-border);
+    border-radius: calc(var(--radius-xl) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-surface-float);
+}
+
+.head {
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-8);
+    min-width: 0;
+    padding-bottom: var(--spacing-12);
+    border-bottom: 1px solid var(--color-surface-border);
+}
+
+.headIcon {
+    flex-shrink: 0;
+    color: var(--color-secondary-muted-text);
+}
+
+/* The branch gives way first; a title that would leave it no room wraps. */
+.title {
+    flex-shrink: 0;
+    max-width: 65%;
+    font-weight: 500;
+}
+
+.branch {
+    @ruleset typography-text-code-sm;
+
+    min-width: 0;
+    margin-left: auto;
+    overflow: hidden;
+    color: var(--color-secondary-muted-text);
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-8);
+    min-width: 0;
+}
+
+.steps {
+    display: flex;
+    flex-direction: column;
+    gap: var(--spacing-8);
+    min-width: 0;
+    margin: 0;
+    padding: 0;
+    list-style: none;
+}
+
+.step {
+    display: flex;
+    align-items: flex-start;
+    gap: var(--spacing-8);
+    min-width: 0;
+    line-height: var(--spacing-20);
+}
+
+.stepIcon {
+    display: inline-flex;
+    flex-shrink: 0;
+    align-items: center;
+    height: var(--spacing-20);
+    color: var(--color-secondary-muted-text);
+}
+
+.step[data-state='done'] .stepIcon {
+    color: var(--color-success-text);
+}
+
+.step[data-state='error'] .stepIcon {
+    color: var(--color-danger-text);
+}
+
+.step[data-state='pending'] .stepText,
+.step[data-state='skipped'] .stepText {
+    color: var(--color-secondary-muted-text);
+}
+
+.stepText {
+    display: flex;
+    flex: 1;
+    flex-direction: column;
+    min-width: 0;
+}
+
+/* A setup script may have many lines: it is read here, and scrolls when it is long. */
+.command {
+    @ruleset typography-text-code-sm;
+
+    max-height: calc(4 * var(--spacing-20));
+    overflow-y: auto;
+    line-height: var(--spacing-20);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.reason {
+    line-height: var(--spacing-20);
+    overflow-wrap: anywhere;
+}
+
+.step[data-state='error'] .reason,
+.loose {
+    color: var(--color-danger-text);
+}
+
+/* Under the texts of the rows: the icon's width and the gap after it. */
+.loose {
+    padding-left: calc(var(--spacing-14) + var(--spacing-8));
+}
+
+.time {
+    flex-shrink: 0;
+    line-height: var(--spacing-20);
+    white-space: nowrap;
+}
+
+.foot {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--spacing-8);
+}
+
+/* As tall as the buttons beside it to press, and no taller than its words in the layout. */
+.logToggle {
+    @ruleset typography-text-sm;
+
+    gap: var(--spacing-4);
+    min-height: var(--spacing-30);
+    margin-block: calc((var(--spacing-18) - var(--spacing-30)) / 2);
+    margin-left: auto;
+    color: var(--color-secondary-muted-text);
+}
+
+.log {
+    @ruleset typography-text-code-sm;
+
+    max-height: var(--spacing-256);
+    margin: 0;
+    padding: var(--spacing-8) var(--spacing-12);
+    overflow: auto;
+    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
+    corner-shape: superellipse(var(--squircle-value));
+    background-color: var(--color-secondary-muted-light);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.readyTitle {
+    flex-shrink: 0;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.readyContent {
+    padding-block: var(--spacing-8);
+}

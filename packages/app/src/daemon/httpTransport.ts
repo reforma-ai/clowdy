@@ -11,6 +11,7 @@ import {
     memberRequestRevision,
     ROUTES,
     remoteBrowserTurnOf,
+    workspaceCommandRevision,
 } from '@clowdy/protocol';
 
 import { type ChannelConfig, resolveChannelConfig } from './channelConfig';
@@ -214,6 +215,18 @@ const COMMAND_RETRY_MS = 500;
 const DESKTOP_PROXY_TURN_ATTEMPT_HEADER = 'x-clowdy-turn-attempt';
 /** A slow response may still complete: this timer only informs, it never aborts or retries it. */
 export const COMMUNICATION_DELAY_MS = 10_000;
+
+/** What a relay of this contract revision takes; a direct connection has none and needs no such answer. */
+const withRevision = (channel: ChannelConfig, revision: number | undefined): ChannelConfig =>
+    revision === undefined
+        ? channel
+        : {
+              ...channel,
+              capabilities: {
+                  ...channel.capabilities,
+                  setupRetry: revision >= workspaceCommandRevision({ type: 'chat.retrySetup' }),
+              },
+          };
 
 const sleepFor = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 
@@ -532,6 +545,7 @@ export class HttpTransport implements Transport {
                         workspaceOperations.includes('hosted-browser-stream'),
                 },
             };
+        this.#channel = withRevision(this.#channel, workspaceRevision);
         this.#headers = headersFor(token, this.#channel);
         this.#refreshToken = refreshToken;
         this.#socketFetch = fetchImpl;
@@ -942,6 +956,7 @@ export class HttpTransport implements Transport {
                     !!workspaceOperations?.includes('hosted-browser-stream'),
             },
         };
+        this.#channel = withRevision(this.#channel, workspaceRevision);
         // A refresh must never share a read that belonged to the previous daemon address.
         this.#underWay.clear();
         this.#snapshotQuerySupported = true;
