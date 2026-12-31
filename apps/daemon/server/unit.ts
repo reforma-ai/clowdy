@@ -138,6 +138,8 @@ export function renderAutoUpdateService({ home, serverDir, envFile }: UnitOption
         '[Service]',
         'Type=oneshot',
         'UMask=0077',
+        // A verified release can wait for long-running chats without timing out the oneshot worker.
+        'TimeoutStartSec=infinity',
         `Environment=${systemdWord(`PATH=${servicePath(home).join(':')}`)}`,
         `ExecStart=${managedServerEnvironment(serverDir, envFile)} ${systemdWord(join(current, 'bin/clowdy-server'))} auto-update check`,
     ].join('\n')}\n`;
