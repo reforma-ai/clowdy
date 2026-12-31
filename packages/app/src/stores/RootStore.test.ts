@@ -1294,6 +1294,12 @@ describe('RootStore projects', () => {
         root.selectProject(FIXTURE_PERSONAL_PROJECT_ID, { instant: true });
         root.selectProject(FIXTURE_PERSONAL_PROJECT_ID);
         expect([root.selectedProjectId, switches.length]).toEqual([FIXTURE_PERSONAL_PROJECT_ID, 1]);
+
+        const staleAfter = vi.fn();
+        root.selectProject(FIXTURE_EMPTY_PROJECT_ID, { after: staleAfter });
+        root.selectProject(FIXTURE_PROJECT_ID, { instant: true });
+        switches[1]();
+        expect([root.selectedProjectId, staleAfter.mock.calls.length]).toEqual([FIXTURE_PROJECT_ID, 0]);
         root.dispose();
     });
 

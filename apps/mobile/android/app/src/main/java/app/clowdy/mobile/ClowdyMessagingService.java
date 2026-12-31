@@ -53,8 +53,11 @@ public class ClowdyMessagingService extends MessagingService {
         tap.putExtras(extras);
         // Capacitor recognizes this extra for both cold-start and already-running activity taps.
         tap.putExtra("google.message_id", message.getMessageId() == null ? chatId : message.getMessageId());
+        String eventId = data.get("eventId");
+        if (eventId != null && (eventId.isEmpty() || eventId.length() > 200)) eventId = null;
         StatusNotifications.show(this, title, body, kind, data.get("space"),
-            "true".equals(data.get("sound")), chatId, tap, extras, machineId, revision, message.getSentTime(), !isAppActive());
+            "true".equals(data.get("sound")), chatId, tap, extras, machineId, revision, eventId,
+            message.getSentTime(), !isAppActive());
     }
 
     @Override

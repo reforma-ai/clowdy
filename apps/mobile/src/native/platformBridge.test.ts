@@ -185,7 +185,7 @@ describe('native platform integration', () => {
 
     it('posts Android notifications in the foreground and background and opens the chat on tap', async () => {
         const notifications = getMobilePlatformHooks().notifications!;
-        const versioned = { ...notification, daemonId: 'enrolled:cloud:m1' };
+        const versioned = { ...notification, daemonId: 'enrolled:cloud:m1', eventId: 'reply_1' };
         await notifications.show(versioned, true);
         boundary.listeners.get('appStateChange')!({ isActive: false });
         await notifications.show(versioned, false);
@@ -201,6 +201,7 @@ describe('native platform integration', () => {
             space: 'Clowdy',
             sound: true,
             machineId: 'm1',
+            eventId: 'reply_1',
             extra: { projectId: 'project-1', chatId: 'chat-1', daemonId: 'enrolled:cloud:m1' },
         });
         expect(boundary.showStatusNotification).toHaveBeenNthCalledWith(2, expect.objectContaining({ sound: false }));

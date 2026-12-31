@@ -285,6 +285,7 @@ export class WorkerPushEvents {
         const spaceName = cutTitle(getProject(this.store.db, chat.projectId)?.name ?? '')
             .replace(/\p{Cc}+/gu, ' ')
             .trim();
+        const eventId = kind === 'attention' ? questionReadId(run) : kind === 'failure' ? failureReadId(run) : noticeId;
         return {
             projectId: chat.projectId,
             chatId,
@@ -292,6 +293,7 @@ export class WorkerPushEvents {
             thread: chat.parentChatId !== undefined,
             title: cutTitle(chat.title || 'Chat'),
             ...(spaceName && { spaceName }),
+            ...(eventId && { eventId }),
         };
     }
 

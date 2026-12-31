@@ -238,6 +238,19 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                     ? m.desktop_notification_status_replied()
                     : m.desktop_notification_status_finished();
             const spaceName = root.projectById(uiProjectId)?.name;
+            const eventId = failed
+                ? data.type === 'run.upserted'
+                    ? failureReadId(data.run)
+                    : undefined
+                : kind === 'attention'
+                  ? seenQuestion
+                  : intermediate
+                    ? data.type === 'chat.upserted'
+                        ? data.chat.intermediateReply?.id
+                        : undefined
+                    : data.type === 'chat.upserted'
+                      ? data.chat.completion?.id
+                      : undefined;
             void notifications
                 .show(
                     {
@@ -245,6 +258,7 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                         body: mobileBody,
                         status: intermediate ? 'reply' : notification.kind,
                         ...(spaceName && { spaceName }),
+                        ...(eventId && { eventId }),
                     },
                     shouldPlaySound && sound !== 'none'
                 )

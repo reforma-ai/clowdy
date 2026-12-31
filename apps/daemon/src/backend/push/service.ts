@@ -55,6 +55,7 @@ export const pushRegistrationSchema = z.discriminatedUnion('platform', [
 ]);
 
 const idSchema = z.string().regex(/^[\w-]{1,200}$/);
+const eventIdSchema = z.string().regex(/^[\w:-]{1,200}$/);
 const removalSchema = z.object({
     chatIds: z.array(idSchema).max(MAX_PUSH_SYNC_CHUNK_IDS),
 });
@@ -80,6 +81,7 @@ const eventSchema = z.object({
         .max(MAX_PUSH_TITLE_LENGTH)
         .transform(name => name.replace(/\p{Cc}+/gu, ' ').trim() || undefined)
         .optional(),
+    eventId: eventIdSchema.optional(),
 });
 
 interface PushRow {
@@ -402,7 +404,7 @@ export class BackendPush {
 
     private async send(machineId: BackendMachineId, event: BackendPushEvent): Promise<void> {
         if (!this.platforms.length) return;
-        const { projectId, chatId, kind, title, spaceName } = event;
+        const { projectId, chatId, kind, title, spaceName, eventId } = event;
         // Preparation is the first database operation, keeping socket order even while providers wait.
         const { rows, revision } = await this.prepare(machineId, () =>
             this.store.db.write(async tx => {
@@ -441,6 +443,7 @@ export class BackendPush {
                     kind,
                     ...(spaceName && { spaceName }),
                     ...(row.platform === 'android' && row.drawsStatus === 1 && { revision }),
+                    ...(eventId && { eventId }),
                 });
                 if (result === 'gone') gone.push(row);
             })

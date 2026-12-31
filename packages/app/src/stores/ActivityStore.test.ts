@@ -1447,4 +1447,42 @@ describe('Activity across spaces', () => {
         expect(activityOf(root).working).toBe(false);
         root.dispose();
     });
+
+    it('opens a chat that arrives after a warm resume when the project is already ready', async () => {
+        const existing = chat('c-existing', 'r-existing');
+        const root = rootWith([existing], [run('r-existing', 'succeeded')]);
+        await root.load();
+        root.selectProject(projectId, { instant: true });
+        await vi.waitFor(() => expect(root.projectState(projectId)?.status).toBe('ready'));
+
+        root.ui.forProject(projectId).openChat(existing.id);
+        root.ui.setChatListOpen(true);
+
+        const arriving = chat('c-arriving', 'r-arriving');
+        root.activity.open(projectId, arriving.id);
+        expect(root.ui.forProject(projectId).chatId).toBe(existing.id);
+
+        root.handleEvent(event({ type: 'chat.upserted', chat: arriving }));
+        expect(root.ui.forProject(projectId).chatId).toBe(arriving.id);
+        expect(root.ui.chatListOpen).toBe(false);
+        root.dispose();
+    });
+
+    it('cancels a pending warm-resume open when the user selects another chat first', async () => {
+        const existing = chat('c-existing', 'r-existing');
+        const other = chat('c-other', 'r-other');
+        const root = rootWith([existing, other], [run('r-existing', 'succeeded'), run('r-other', 'succeeded')]);
+        await root.load();
+        root.selectProject(projectId, { instant: true });
+        await vi.waitFor(() => expect(root.projectState(projectId)?.status).toBe('ready'));
+
+        root.ui.forProject(projectId).openChat(existing.id);
+        const arriving = chat('c-arriving', 'r-arriving');
+        root.activity.open(projectId, arriving.id);
+
+        root.ui.forProject(projectId).openChat(other.id);
+        root.handleEvent(event({ type: 'chat.upserted', chat: arriving }));
+        expect(root.ui.forProject(projectId).chatId).toBe(other.id);
+        root.dispose();
+    });
 });
