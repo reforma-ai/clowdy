@@ -4787,6 +4787,7 @@
     "desktop_usage_unknown_model": "Modelo desconocido",
     "desktop_usage_removed_spaces": "Spaces eliminados",
     "desktop_usage_since": "Datos recopilados desde el {date}",
+    "desktop_usage_privacy_note": "Solo se guardan cantidades, nunca textos, títulos, rutas ni pull requests concretos",
     "desktop_usage_loading": "Sumando el uso",
     "desktop_usage_failed": "No se pudo leer el uso",
     "desktop_usage_empty": "No hay nada en este período",

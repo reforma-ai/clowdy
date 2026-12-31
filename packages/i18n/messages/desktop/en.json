@@ -4784,6 +4784,7 @@
     "desktop_usage_unknown_model": "Unknown model",
     "desktop_usage_removed_spaces": "Removed Spaces",
     "desktop_usage_since": "Collected since {date}",
+    "desktop_usage_privacy_note": "Only totals are kept, never chat contents, titles, paths or specific pull requests",
     "desktop_usage_loading": "Adding up the usage",
     "desktop_usage_failed": "Couldn't read the usage",
     "desktop_usage_empty": "Nothing in this period",
