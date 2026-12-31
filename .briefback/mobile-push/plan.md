@@ -71,22 +71,23 @@ and iPhone retain text notifications. iPhone receives no silent removal messages
 
 The one registration flag is `drawsStatus?: true`. Android retries without it against
 an older strict backend. `BackendPushEvent.spaceName?: string` is cleaned/cut like
-the title and never retained or logged. Optional `revision` uses the durable daemon
-event cursor, scoped by `machineId`. FCM show data is `operation=show`, `revision`,
-`title`, `body`, `kind`, `space`, `sound` and routing IDs, all strings. Old-worker
-shows omit ordering fields and retain repeated delivery without removal guarantees.
+the title and never retained or logged. The server assigns durable revisions per machine with
+`max(previous + 1, Date.now())`, stored in `push_sync_state`. Workers carry no
+revision, so restoring their database cannot suppress new pushes. FCM show data is `operation=show`, `revision`,
+`title`, `body`, `kind`, `space`, `sound` and routing IDs, all strings. Capable
+Android receives server ordering even for shows from an older worker, which still
+cannot request removals.
 
 Schema stays 49, adding routing-only `push_deliveries` and `push_sync_state`.
 Per-machine preparation queues precede provider awaits, token rotation preserves
-recipient history and completed-sync watermarks survive restart. Removal wins ties.
+recipient history and the server ordering counter survive restart. Removal wins ties.
 New `push-remove` and chunked-complete `push-sync` envelopes are ignored silently
 by old servers. Startup seeds possibly-pushed unread chats and reconciles only
 recorded recipients. Read-before-timer sends neither show nor needless removal.
 
 Removal data is `operation=remove`, JSON `chatIds`, `revision`, `machineId`, packed
 to 3500 data bytes and max 100 IDs. NORMAL priority and 28-day TTL are independent of
-the 30/min real-push budget. Shows keep HIGH priority and 1-hour TTL. Exact source
-cursors preserve order through delayed delivery and replacement generations.
+the 30/min real-push budget. Shows keep HIGH priority and 1-hour TTL. Server ordering preserves delayed delivery and replacement generations.
 
 Optional `Run.attentionSeq` is the newest activated question/approval stream seq
 while waiting. Keeping the newest closed request avoids generation rollback when
@@ -101,13 +102,13 @@ a second question without a status change stays unchanged.
 Android local delivery shares the native renderer/PNGs because Capacitor supports
 subtext only on group summaries and loads large icons as bitmaps. Existing tap paths
 are preserved. Local notifications share chat tags and clear on open/read. History
-is bounded to 2048 records per machine, 32 machines and 24 hours. Overflow advances
-a conservative source floor, which may suppress a delayed unread show, and requests
-resync. Active-notification metadata also protects newer shows after history expiry.
+is bounded to 2048 records per machine, 32 machines and 24 hours. Overflow and expiry forget uncertain history and favor showing pushes. There
+is no retired cursor floor. Local reads diff cached prior marks, and opening a
+visible chat clears its displayed notification unconditionally, even offline. Active-notification metadata also protects newer shows after history expiry.
 `onDeletedMessages` preserves unread notifications and forces reconciliation on the
 next app resume. It cannot reconcile while JavaScript is stopped.
 
-All focused package checks and both final R8 release builds passed. Native evidence,
+The original build evidence below is superseded by the post-review gate on `b6493818c`. Native evidence,
 commands, source/APK hashes and limitations are attached to `CLO-1256` and saved in
 `/tmp/clowdy-status-build-vm89iveq/android-cancellation-checks.md`. Icons were inspected
 at 48/200 px on light/dark: `/tmp/clowdy-status-icons-tools/status-icons-review.png`.
@@ -117,3 +118,27 @@ latest request near its end. No extra local schema step or stream query is neede
 for non-waiting run lists. The full repository suite was not run. Server deployment,
 signed publication and the user's phone check remain with the parent. Work stays on
 the current branch without merging. The user's setup.md was left untouched.
+
+### Accepted review corrections
+
+The server now owns the durable ordering clock: max(previous + 1, Date.now()) per
+machine, persisted in push_sync_state. Worker messages carry no revision. This
+replaces the original source-cursor design and its reset/overflow suppression.
+Local events never compare source cursors with server revisions. Uncertain history
+must favor showing pushes, with no conservative retired floor. Forced registration
+refresh targets only that user's active computers. Read cleanup diffs new marks,
+and a visible chat clears its shown notification unconditionally, even offline.
+All four accepted defects were reproduced by failing regressions before their fixes.
+Source review passed and code was committed as `b6493818c`. Complete requested
+files and release checks run after the final code commit, superseding earlier gates.
+
+Post-review checks on b6493818c: the complete backend-push, provider, worker-push-events,
+upgrade and PostgreSQL-import files passed 156 tests with temporary PostgreSQL and no
+skips. Full protocol rerun passed 643 tests after an unrelated concurrent timeout.
+Daemon/protocol/app/mobile lint and types passed. Mobile 25, notification 48 and
+native JVM 13 tests passed, as did the rebuilt mobile bundle. Final APK verification
+is recorded separately in android-review-fixes-checks.md. No code changed after this
+code commit. The simpler ordering no longer uses source cursors or snapshot
+watermarks, and native uncertainty favors an extra notification over losing a push.
+Remote removals leave an unversioned local notification alone when its order is
+unknown. Local read/open still clears it. Production deployment and phone tests remain.
