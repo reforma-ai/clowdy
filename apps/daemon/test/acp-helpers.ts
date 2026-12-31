@@ -59,7 +59,7 @@ export interface RigOptions {
     systemPromptEnv?: ResolvedAgent['systemPromptEnv'];
     /** The daemon's data directory, where the file of such a prompt is written. */
     dataDir?: string;
-    /** What the agent is told it can do in `initialize`, as the built-in catalog gives it to Cursor. */
+    /** What the agent is told it can do in `initialize`, as the built-in catalog gives it to Copilot. */
     clientMeta?: Record<string, unknown>;
     v1Subagents?: ResolvedAgent['v1Subagents'];
     nativeImages?: ResolvedAgent['nativeImages'];

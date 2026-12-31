@@ -98,8 +98,8 @@ function modeChoice(options: SelectOption[], mode: string): ConfigChange | undef
 }
 
 /**
- * The reasoning option that has a choice called `effort`. An agent names it as it likes (Claude `effort`, Codex `reasoning_effort`, one of
- * Cursor's several per model), and a model may carry other `thought_level` options with other values (Cursor's `thinking`), so the option is
+ * The reasoning option that has a choice called `effort`. An agent names it as it likes (Claude `effort`, Codex `reasoning_effort`),
+ * and a model may carry other `thought_level` options with other values (a `thinking` switch), so the option is
  * found by the value it offers. Call it on the options the agent reported after the model was set: a model decides which levels exist.
  */
 function effortChoice(options: SelectOption[], effort: string): ConfigChange | undefined {
@@ -198,7 +198,7 @@ export async function applyChoices({
         }
     }
 
-    // ACP adapters expose fast mode as a speed select (on/off); Cursor uses true/false.
+    // ACP adapters expose fast mode as a speed select (on/off or true/false).
     // Apply after the model and effort since these may change its advertised options.
     const speed = current.find(option => option.id === 'fast' || option.id === 'fast-mode');
     const tier = speed && (changeTo(speed, fast ? 'on' : 'off') ?? changeTo(speed, fast ? 'true' : 'false'));

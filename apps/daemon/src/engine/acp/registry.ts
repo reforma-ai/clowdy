@@ -297,7 +297,7 @@ export class AgentRegistry {
         return this.spec(id)?.taskTools ?? this.stored.agents.find(agent => agent.id === id)?.taskTools ?? 'cli';
     }
 
-    /** The door the agent uses for the work-plan checklist tool (`plan_update`): MCP by default, CLI where MCP is unavailable or gated (Pi, Cursor). */
+    /** The door the agent uses for the work-plan checklist tool (`plan_update`): MCP by default, CLI where MCP is unavailable (Pi). */
     planChannel(id: string): TaskChannel {
         return this.spec(id)?.planTools ?? this.stored.agents.find(agent => agent.id === id)?.planTools ?? 'mcp';
     }

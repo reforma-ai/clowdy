@@ -57,8 +57,7 @@ interface Entry {
 }
 
 /**
- * Who is signed in to each agent and how much of its plan is used, read from the agent's own program (and, for Cursor, its
- * dashboard) and kept in memory. Nothing here starts a run. Reads happen when somebody asks for the agents and the last
+ * Who is signed in to each agent and how much of its plan is used, read from the agent's own program and kept in memory. Nothing here starts a run. Reads happen when somebody asks for the agents and the last
  * read is old, one at a time per agent; a failed read is tried again after a growing pause and the last good usage stays.
  */
 export class ProvidersService {

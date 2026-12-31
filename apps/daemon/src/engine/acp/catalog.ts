@@ -4,7 +4,7 @@ import type { ContextLimit, MessageDescriptor, PermissionPresetId } from '@clowd
 
 /** How an agent is started over ACP. */
 export type Launch =
-    /** The agent's own program speaks ACP when given these arguments (`cursor-agent acp`). */
+    /** The agent's own program speaks ACP when given these arguments (`opencode acp`). */
     | { kind: 'binary'; args: string[] }
     /**
      * An adapter package wraps the agent. It is fetched on first use by `bun x --bun` (the daemon's own Bun; no Node is needed); `pathEnv` is the variable that points it at
@@ -190,7 +190,7 @@ export interface AgentSpec {
     taskTools?: TaskChannel;
     /**
      * How the agent reaches the work-plan checklist tool (`plan_update`): `mcp` (the default) exposes it on the session's MCP server; `cli` exposes `clowdy plan update`
-     * in its shell instead (used where `mcpServers` is ignored or requires disk approval, such as Pi and Cursor).
+     * in its shell instead (used where `mcpServers` is ignored or requires disk approval, such as Pi).
      */
     planTools?: TaskChannel;
 }

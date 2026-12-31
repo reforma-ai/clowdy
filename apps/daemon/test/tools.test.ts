@@ -459,7 +459,7 @@ describe('the tool vocabulary', () => {
         }
     });
 
-    test('plan_update updates rich run workPlan and uses MCP by default with CLI fallback for Pi and Cursor', async () => {
+    test('plan_update updates rich run workPlan and uses MCP by default with CLI fallback for Pi', async () => {
         const { h, exec, orchestrator } = await setup();
         const registry = h.daemon.services.agents;
         expect(registry.planChannel('claude')).toBe('mcp');
@@ -467,7 +467,6 @@ describe('the tool vocabulary', () => {
         expect(registry.planChannel('antigravity')).toBe('mcp');
         expect(registry.planChannel('omp')).toBe('mcp');
         expect(registry.planChannel('pi')).toBe('cli');
-        expect(registry.planChannel('cursor')).toBe('cli');
 
         await exec(orchestrator, 'plan_update', {
             explanation: 'Investigating ACP checklist parity',
@@ -647,38 +646,6 @@ describe('ask_user', () => {
         );
         expect(engine.closed).toBe(1);
         expect(h.run(runId).result).toBeUndefined();
-    });
-
-    test("Cursor's unnamed question call is not left in the stream as a failed tool", async () => {
-        const engine = new ScriptEngine(async function* ({ options }) {
-            yield { type: 'session', sessionId: 's-1' };
-            yield { type: 'tool', toolCallId: 'read', name: 'Read', input: { path: 'a.ts' }, state: 'done' };
-            yield { type: 'tool', toolCallId: 'q', name: 'MCP: tool', input: {}, state: 'running' };
-            await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
-        });
-        const h = await startHarness(
-            {},
-            {
-                engines: new Map([
-                    ['fake', engine],
-                    ['cursor', engine],
-                ]),
-            }
-        );
-        harnesses.push(h);
-        const project = h.openRepo();
-        const backend = await h.useTaskBackend(project.id);
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default', engine: 'cursor' });
-        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
-        await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
-        const bodies = h.store.db
-            .query<{ body: string }, [string]>('SELECT body FROM stream_items WHERE run_id = ?')
-            .all(runId)
-            .map(row => JSON.parse(row.body) as { kind: string; name?: string });
-
-        expect(bodies.some(body => body.kind === 'question')).toBe(true);
-        expect(bodies.some(body => body.kind === 'tool' && body.name === 'Read')).toBe(true);
-        expect(bodies.some(body => body.kind === 'tool' && body.name === 'MCP: tool')).toBe(false);
     });
 
     test('an injected provider identifies its own question title in the stream', async () => {

@@ -111,7 +111,7 @@ let clientCapabilities: unknown;
 let counter = 0;
 const resumeMode = process.env.FAKE_ACP_RESUME ?? 'resume';
 
-/** FAKE_ACP_LOST=1: the agent no longer has any session it is asked to resume or load, as Cursor does with a folder it has not seen. */
+/** FAKE_ACP_LOST=1: the agent no longer has any session it is asked to resume or load. */
 function lose(): void {
     if (process.env.FAKE_ACP_LOST === '1') {
         throw new RequestError(-32002, 'Session not found');
@@ -161,7 +161,7 @@ const LEVEL_NAMES: Record<string, string> = { xhigh: 'Extra high' };
 
 /**
  * The options an agent reports: the model, and with `FAKE_ACP_EFFORT=1` a reasoning level that follows the model (as Claude's and Codex's do).
- * `FAKE_ACP_EFFORT=thinking` puts another `thought_level` option, with values of its own, in front of it (as Cursor's `thinking` is).
+ * `FAKE_ACP_EFFORT=thinking` puts another `thought_level` option, with values of its own, in front of it.
  */
 const allOptions = (model: string, effort: string, mode: string) => [
     {

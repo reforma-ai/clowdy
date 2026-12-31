@@ -158,7 +158,7 @@ export interface LoginOptions {
 }
 
 /**
- * Runs the vendor's own login program (`claude auth login`, `codex login`, `cursor-agent login`) for the person. The
+ * Runs the vendor's own login program (`claude auth login`, `codex login`) for the person. The
  * program opens the browser and keeps the tokens in its own store; this only starts it, passes on the link and code it
  * prints, hands it the code the person pastes when it waits for one (`Provider.login.pasteCode`), and notices how it ended. One sign-in per agent at a time. Nothing here sees a
  * token, and a pasted code goes to the program's standard input and nowhere else.

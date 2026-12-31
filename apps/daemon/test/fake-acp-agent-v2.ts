@@ -192,7 +192,7 @@ let clientCapabilities: unknown;
 let counter = 0;
 const resumeMode = process.env.FAKE_ACP_RESUME ?? 'resume';
 
-/** FAKE_ACP_LOST=1: the agent no longer has any session it is asked to resume, as Cursor does with a folder it has not seen. */
+/** FAKE_ACP_LOST=1: the agent no longer has any session it is asked to resume. */
 function lose(): void {
     if (process.env.FAKE_ACP_LOST === '1') {
         throw new RequestError(-32002, 'Session not found');
