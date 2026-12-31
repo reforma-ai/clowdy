@@ -1,11 +1,22 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+    chmodSync,
+    existsSync,
+    mkdirSync,
+    mkdtempSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    statSync,
+    writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DEVICE_TOOL_IDS, type DeviceTools, ROUTES } from '@clowdy/protocol';
 
 import { openDatabase } from '../src/db/connection';
 import { runProgram } from '../src/process/run';
+import { managedToolsRoot, toolsWorkDir } from '../src/tools/paths';
 import { ToolsService } from '../src/tools/service';
 import { startHarness } from './helpers';
 
@@ -86,7 +97,13 @@ const waitUntil = async (predicate: () => Promise<boolean> | boolean, timeoutMs 
 
 afterEach(() => {
     while (tempDirs.length > 0) {
-        rmSync(tempDirs.pop()!, { recursive: true, force: true });
+        const dir = tempDirs.pop()!;
+        try {
+            chmodSync(dir, 0o755);
+        } catch {
+            // Ignore cleanup chmod error.
+        }
+        rmSync(dir, { recursive: true, force: true });
     }
 });
 
@@ -135,6 +152,11 @@ describe('ToolsService', () => {
             expect(byId.get('go')).toMatchObject({ installed: true, version: '1.27.5' });
             expect(byId.get('java')).toMatchObject({ installed: true, version: '25.0.5.1' });
             expect(byId.get('bun')).toMatchObject({ installed: false, canInstall: true });
+            // Archive tools omit installCommand.
+            expect(byId.get('ripgrep')).toMatchObject({ installed: false, canInstall: true });
+            expect(byId.get('ripgrep')?.installCommand).toBeUndefined();
+            // A read never creates ~/.local/share/clowdy-tools when nothing has been installed.
+            expect(existsSync(managedToolsRoot(home))).toBe(false);
             expect(byId.get('git')).toMatchObject({ installed: true, version: '2.49.0' });
             expect(byId.get('gh')).toMatchObject({ installed: false, canInstall: true });
             expect(byId.get('glab')).toMatchObject({ installed: false, canInstall: true });
@@ -169,15 +191,15 @@ describe('ToolsService', () => {
 
         const db = openDatabase(join(root, 'clowdy.db'));
         let refreshed = 0;
-        const ranCommands: Array<{ program: string; args: string[] }> = [];
+        const ranCommands: Array<{ program: string; args: string[]; cwd: string }> = [];
 
         const operationRunner: OperationRunner = async (command, _signal, onStart) => {
-            ranCommands.push({ program: command.program, args: command.args });
+            ranCommands.push({ program: command.program, args: command.args, cwd: command.cwd });
             onStart({
                 id: 'trm_test',
                 projectId: 'prj_1',
                 folderId: 'fld_1',
-                cwd: '/tmp',
+                cwd: command.cwd,
                 shell: 'sh',
                 cols: 80,
                 rows: 24,
@@ -222,6 +244,8 @@ describe('ToolsService', () => {
             expect(refreshed).toBe(1);
             expect(ranCommands[0]?.args[1]).toContain('https://bun.com/install');
             expect(ranCommands[0]?.args[1]).toContain('env SHELL=/bin/sh bash "$tmp"');
+            expect(ranCommands[0]?.cwd).toBe(toolsWorkDir(home));
+            expect(statSync(toolsWorkDir(home)).mode & 0o777).toBe(0o700);
 
             // Shell profile received the single marked block for ~/.bun/bin.
             const zshrc = readFileSync(join(home, '.zshrc'), 'utf8');
@@ -477,6 +501,134 @@ describe('ToolsService', () => {
             expect(bun.maintenance?.message).toContain('Could not resolve host: bun.com');
             expect(bun.maintenance?.message).not.toContain('was not found');
         } finally {
+            service.stop();
+            db.close();
+        }
+    });
+
+    test('probes run in home (never /tmp) and do not offer install for incomplete tools or version manager shims', async () => {
+        const root = makeTemp('clowdy-tools-shims-');
+        const home = join(root, 'home');
+        const bin = join(root, 'bin');
+        const asdfShims = join(home, '.asdf', 'shims');
+        const pyenvShims = join(home, '.pyenv', 'shims');
+        const cwdLog = join(root, 'probe-cwd.log');
+        mkdirSync(home, { recursive: true });
+        mkdirSync(bin, { recursive: true });
+        mkdirSync(asdfShims, { recursive: true });
+        mkdirSync(pyenvShims, { recursive: true });
+
+        // Incomplete node (no npm) also logs its cwd to verify probes run in home, not tmpdir().
+        writeFileSync(join(bin, 'node'), `#!/bin/sh\npwd > ${JSON.stringify(cwdLog)}\necho v22.0.0\n`, { mode: 0o755 });
+        // Failing asdf shim for go.
+        writeFileSync(join(asdfShims, 'go'), '#!/bin/sh\necho "No version is set for command go" >&2\nexit 126\n', {
+            mode: 0o755,
+        });
+        // Failing pyenv shim for python3.
+        writeFileSync(
+            join(pyenvShims, 'python3'),
+            '#!/bin/sh\necho "pyenv: python3: command not found" >&2\nexit 127\n',
+            {
+                mode: 0o755,
+            }
+        );
+        // Failing Corepack pnpm shim.
+        writeFileSync(join(bin, 'pnpm'), '#!/bin/sh\n# corepack shim\necho "Corepack error" >&2\nexit 1\n', {
+            mode: 0o755,
+        });
+        makeFakeExecutable(bin, 'tar', 'tar 1.0');
+        makeFakeExecutable(bin, 'curl', 'curl 8.0');
+        makeFakeExecutable(bin, 'sh', 'sh');
+
+        const db = openDatabase(join(root, 'clowdy.db'));
+        const service = new ToolsService({
+            db,
+            github: fakeGitHub([]),
+            gitlab: fakeGitLab([]),
+            operationRunner: async () => 0,
+            announce: () => {},
+            env: () => ({ PATH: `${asdfShims}:${pyenvShims}:${bin}`, HOME: home, SHELL: '/bin/sh' }),
+            platform: 'linux',
+            arch: 'x64',
+            home,
+            libcInfo: { libc: 'glibc', glibcVersion: { major: 2, minor: 41 }, isAlpine: false },
+        });
+
+        try {
+            const { tools } = await service.read();
+            const byId = new Map(tools.map(t => [t.id, t]));
+
+            // Probe ran in home, not /tmp, and did not create ~/.local/share/clowdy-tools.
+            expect(readFileSync(cwdLog, 'utf8').trim()).toBe(realpathSync(home));
+            expect(existsSync(managedToolsRoot(home))).toBe(false);
+
+            // Incomplete node without npm gets no canInstall and explains why in note.
+            expect(byId.get('node')).toMatchObject({ installed: false });
+            expect(byId.get('node')?.canInstall).toBeUndefined();
+            expect(byId.get('node')?.note).toContain('npm is missing');
+            await expect(service.install('node')).rejects.toThrow('npm is missing');
+
+            // Version manager shims get no canInstall and name the manager in note.
+            expect(byId.get('go')?.canInstall).toBeUndefined();
+            expect(byId.get('go')?.note).toContain('asdf');
+
+            expect(byId.get('python')?.canInstall).toBeUndefined();
+            expect(byId.get('python')?.note).toContain('pyenv');
+
+            expect(byId.get('pnpm')?.canInstall).toBeUndefined();
+            expect(byId.get('pnpm')?.note).toContain('Corepack');
+        } finally {
+            service.stop();
+            db.close();
+        }
+    });
+
+    test('surfaces shell profile update failure with the manual PATH line instead of swallowing it', async () => {
+        const root = makeTemp('clowdy-tools-profile-fail-');
+        const home = join(root, 'home');
+        const zdotdir = join(root, 'ro-zdotdir');
+        const bin = join(root, 'bin');
+        mkdirSync(home, { recursive: true });
+        mkdirSync(zdotdir, { recursive: true });
+        writeFileSync(join(zdotdir, '.zshrc'), '# keep whole\n');
+        makeFakeExecutable(bin, 'curl', 'curl 8.0');
+        makeFakeExecutable(bin, 'sh', 'sh');
+        makeFakeExecutable(bin, 'bash', 'bash');
+        makeFakeExecutable(bin, 'unzip', 'unzip');
+
+        // Make ZDOTDIR read-only so atomic profile write fails.
+        chmodSync(zdotdir, 0o555);
+        const db = openDatabase(join(root, 'clowdy.db'));
+        const service = new ToolsService({
+            db,
+            github: fakeGitHub([]),
+            gitlab: fakeGitLab([]),
+            operationRunner: async () => {
+                makeFakeExecutable(join(home, '.bun', 'bin'), 'bun', '1.5.0');
+                return 0;
+            },
+            announce: () => {},
+            loginPath: async () => bin,
+            env: () => ({ PATH: bin, HOME: home, SHELL: '/bin/zsh', ZDOTDIR: zdotdir }),
+            platform: 'darwin',
+            arch: 'arm64',
+            home,
+            libcInfo: { libc: 'none', isAlpine: false },
+        });
+
+        try {
+            await service.install('bun');
+            await waitUntil(
+                async () => (await service.read()).tools.find(t => t.id === 'bun')?.maintenance?.state === 'done'
+            );
+
+            const bun = (await service.read()).tools.find(t => t.id === 'bun')!;
+            expect(bun.installed).toBe(true);
+            expect(bun.maintenance?.message).toContain("Couldn't update");
+            expect(bun.maintenance?.message).toContain('export PATH="$HOME/.bun/bin:$PATH"');
+            expect(readFileSync(join(zdotdir, '.zshrc'), 'utf8')).toBe('# keep whole\n');
+        } finally {
+            chmodSync(zdotdir, 0o755);
             service.stop();
             db.close();
         }

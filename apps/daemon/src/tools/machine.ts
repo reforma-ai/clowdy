@@ -1,5 +1,6 @@
 import { existsSync, readdirSync } from 'node:fs';
 import { homedir } from 'node:os';
+import { join } from 'node:path';
 
 export type LibcKind = 'glibc' | 'musl' | 'none';
 
@@ -14,8 +15,12 @@ export interface ToolMachine {
     libc: LibcKind;
     glibcVersion?: GlibcVersion;
     isAlpine: boolean;
+    /** On Linux musl: whether both `libatomic.so.1` and `libstdc++.so.6` are present for the official Node.js musl archive. */
+    hasNodeMuslLibs?: boolean;
     root: boolean;
     home: string;
+    /** Environment variables for resolving user tool directories (`PNPM_HOME`, `XDG_DATA_HOME`, `CARGO_HOME`, `BUN_INSTALL`). */
+    env?: Record<string, string | undefined>;
     which: (name: string) => string | undefined;
 }
 
@@ -23,6 +28,7 @@ export interface LibcInfo {
     libc: LibcKind;
     glibcVersion?: GlibcVersion;
     isAlpine: boolean;
+    hasNodeMuslLibs?: boolean;
 }
 
 /** Parses `glibc 2.41` (`getconf GNU_LIBC_VERSION`) or `ldd (Debian GLIBC 2.41-12) 2.41`. */
@@ -56,6 +62,14 @@ function hasMuslLoader(): boolean {
     return false;
 }
 
+function hasSharedLib(name: string): boolean {
+    return ['/usr/lib', '/lib'].some(dir => existsSync(join(dir, name)));
+}
+
+function detectNodeMuslLibs(): boolean {
+    return hasSharedLib('libatomic.so.1') && hasSharedLib('libstdc++.so.6');
+}
+
 function runQuick(cmd: string[]): string {
     try {
         const result = Bun.spawnSync(cmd, { stdout: 'pipe', stderr: 'pipe' });
@@ -74,7 +88,7 @@ export function detectLibc(platform: NodeJS.Platform = process.platform): LibcIn
 
     const isAlpine = existsSync('/etc/alpine-release');
     if (isAlpine || hasMuslLoader()) {
-        cachedLinuxLibc = { libc: 'musl', isAlpine };
+        cachedLinuxLibc = { libc: 'musl', isAlpine, hasNodeMuslLibs: detectNodeMuslLibs() };
         return cachedLinuxLibc;
     }
 
@@ -87,7 +101,7 @@ export function detectLibc(platform: NodeJS.Platform = process.platform): LibcIn
 
     const lddOut = runQuick(['ldd', '--version']);
     if (/musl/i.test(lddOut)) {
-        cachedLinuxLibc = { libc: 'musl', isAlpine: false };
+        cachedLinuxLibc = { libc: 'musl', isAlpine: false, hasNodeMuslLibs: detectNodeMuslLibs() };
         return cachedLinuxLibc;
     }
 
@@ -106,6 +120,7 @@ export function detectMachine(options: {
     home?: string;
     root?: boolean;
     path?: string;
+    env?: Record<string, string | undefined>;
     libcInfo?: LibcInfo;
 }): ToolMachine {
     const platform = options.platform ?? process.platform;
@@ -121,8 +136,10 @@ export function detectMachine(options: {
         libc: libcInfo.libc,
         ...(libcInfo.glibcVersion && { glibcVersion: libcInfo.glibcVersion }),
         isAlpine: libcInfo.isAlpine,
+        ...(libcInfo.hasNodeMuslLibs !== undefined && { hasNodeMuslLibs: libcInfo.hasNodeMuslLibs }),
         root,
         home,
+        ...(options.env && { env: options.env }),
         which: name => Bun.which(name, { PATH: searchPath }) ?? undefined,
     };
 }

@@ -9,7 +9,7 @@ import {
     OFFICIAL_URLS,
 } from './catalog';
 import { meetsGlibc, type ToolMachine } from './machine';
-import { localBinDir, npmGlobalBinDir, pnpmBinDirs } from './paths';
+import { bunBinDir, cargoBinDir, localBinDir, npmGlobalBinDir, pnpmBinDirs } from './paths';
 
 export type ArchiveToolId = 'node' | 'ripgrep' | 'jq' | 'java' | 'go';
 
@@ -17,8 +17,6 @@ export type ToolInstallPlan =
     | {
           kind: 'archive';
           tool: ArchiveToolId;
-          /** Human-readable summary of the install step for tooltips. */
-          command: string;
           note?: string;
           /** User bin dirs that should be reachable in new shells after install. */
           profileDirs: string[];
@@ -111,11 +109,12 @@ function fallbackPackagePlan(tool: ManagedToolId, machine: ToolMachine, note?: s
 const isSupportedUnixArch = (arch: string): arch is 'x64' | 'arm64' => arch === 'x64' || arch === 'arm64';
 
 /**
- * Downloads an official installer script to a temporary file before executing it so that a `curl` failure
- * aborts with curl's own exit code and error message instead of being masked by `| sh` exiting 0.
+ * Downloads an official installer script into the private 0700 working directory (`./install.XXXXXX`, never `/tmp`)
+ * before executing it, so a `curl` failure keeps curl's own exit code and stderr message instead of being masked
+ * by `| sh` exiting 0. Returned verbatim as both `args[1]` and `command` so shown and executed commands always agree.
  */
 function checkedScriptShell(curlCommand: string, runWithTmp: string): string {
-    return `tmp=$(mktemp "\${TMPDIR:-/tmp}/clowdy-install.XXXXXX") && trap 'status=$?; rm -f "$tmp"; exit "$status"' EXIT && ${curlCommand} -o "$tmp" && ${runWithTmp}`;
+    return `tmp=$(mktemp ./install.XXXXXX) && trap 'status=$?; rm -f "$tmp"; exit "$status"' EXIT && ${curlCommand} -o "$tmp" && ${runWithTmp}`;
 }
 
 /**
@@ -155,20 +154,35 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
     const sh = machine.which('sh') ?? '/bin/sh';
     const bash = machine.which('bash');
     const hasUnzip = Boolean(machine.which('unzip'));
+    const env = machine.env ?? {};
 
     switch (tool) {
         case 'node': {
+            if (machine.platform === 'linux' && machine.libc === 'musl') {
+                // On Alpine, prefer apk when root/sudo is available because the official musl build needs libatomic and libstdc++.
+                if (machine.isAlpine) {
+                    const apkPlan = linuxPackagePlan('node', machine);
+                    if (apkPlan) return apkPlan;
+                }
+                if (machine.arch === 'x64' && hasTar && machine.hasNodeMuslLibs === true) {
+                    return {
+                        kind: 'archive',
+                        tool: 'node',
+                        profileDirs: [localBinDir(machine.home), npmGlobalBinDir(machine.home)],
+                    };
+                }
+                return undefined;
+            }
+
             const officialFits =
                 supportedArch &&
                 hasTar &&
                 (machine.platform === 'darwin' ||
-                    (machine.libc === 'glibc' && meetsGlibc(machine.glibcVersion, 2, 34)) ||
-                    (machine.libc === 'musl' && machine.arch === 'x64'));
+                    (machine.libc === 'glibc' && meetsGlibc(machine.glibcVersion, 2, 34)));
             if (officialFits) {
                 return {
                     kind: 'archive',
                     tool: 'node',
-                    command: 'Download official Node.js LTS archive into ~/.local/share/clowdy-tools',
                     profileDirs: [localBinDir(machine.home), npmGlobalBinDir(machine.home)],
                 };
             }
@@ -180,7 +194,6 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 return {
                     kind: 'archive',
                     tool: 'ripgrep',
-                    command: 'Download official ripgrep release archive into ~/.local/share/clowdy-tools',
                     profileDirs: [localBinDir(machine.home)],
                 };
             }
@@ -192,7 +205,6 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 return {
                     kind: 'archive',
                     tool: 'jq',
-                    command: 'Download official jq release binary into ~/.local/share/clowdy-tools',
                     profileDirs: [localBinDir(machine.home)],
                 };
             }
@@ -204,7 +216,6 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 return {
                     kind: 'archive',
                     tool: 'java',
-                    command: 'Download official Eclipse Temurin LTS archive into ~/.local/share/clowdy-tools',
                     profileDirs: [localBinDir(machine.home)],
                 };
             }
@@ -216,7 +227,6 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 return {
                     kind: 'archive',
                     tool: 'go',
-                    command: 'Download official Go release archive into ~/.local/share/clowdy-tools',
                     profileDirs: [localBinDir(machine.home), join(machine.home, 'go', 'bin')],
                 };
             }
@@ -230,19 +240,16 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
                 Boolean(curl && bash && hasUnzip) &&
                 (machine.platform === 'darwin' || machine.libc === 'glibc' || machine.isAlpine);
             if (scriptFits) {
-                const command = `curl -fsSL ${OFFICIAL_URLS.bunInstallScript} | env SHELL=/bin/sh bash`;
+                const command = checkedScriptShell(
+                    `curl --proto '=https' --tlsv1.2 -fsSL ${OFFICIAL_URLS.bunInstallScript}`,
+                    'env SHELL=/bin/sh bash "$tmp"'
+                );
                 return {
                     kind: 'script',
                     program: sh,
-                    args: [
-                        '-c',
-                        checkedScriptShell(
-                            `curl -fsSL ${OFFICIAL_URLS.bunInstallScript}`,
-                            'env SHELL=/bin/sh bash "$tmp"'
-                        ),
-                    ],
+                    args: ['-c', command],
                     command,
-                    profileDirs: [join(machine.home, '.bun', 'bin')],
+                    profileDirs: [bunBinDir(machine.home, machine.platform, env)],
                 };
             }
             return fallbackPackagePlan('bun', machine);
@@ -250,19 +257,16 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
 
         case 'pnpm': {
             if (supportedArch && curl) {
-                const command = `curl -fsSL ${OFFICIAL_URLS.pnpmInstallScript} | env PNPM_NO_MODIFY_PATH=1 sh -`;
+                const command = checkedScriptShell(
+                    `curl --proto '=https' --tlsv1.2 -fsSL ${OFFICIAL_URLS.pnpmInstallScript}`,
+                    'env PNPM_NO_MODIFY_PATH=1 sh "$tmp"'
+                );
                 return {
                     kind: 'script',
                     program: sh,
-                    args: [
-                        '-c',
-                        checkedScriptShell(
-                            `curl -fsSL ${OFFICIAL_URLS.pnpmInstallScript}`,
-                            'env PNPM_NO_MODIFY_PATH=1 sh "$tmp"'
-                        ),
-                    ],
+                    args: ['-c', command],
                     command,
-                    profileDirs: [pnpmBinDirs(machine.home, machine.platform)[0]!],
+                    profileDirs: [pnpmBinDirs(machine.home, machine.platform, env)[0]!],
                 };
             }
             return fallbackPackagePlan('pnpm', machine);
@@ -270,17 +274,14 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
 
         case 'uv': {
             if (supportedArch && curl) {
-                const command = `curl -LsSf ${OFFICIAL_URLS.uvInstallScript} | env UV_NO_MODIFY_PATH=1 sh`;
+                const command = checkedScriptShell(
+                    `curl --proto '=https' --tlsv1.2 -LsSf ${OFFICIAL_URLS.uvInstallScript}`,
+                    'env UV_NO_MODIFY_PATH=1 sh "$tmp"'
+                );
                 return {
                     kind: 'script',
                     program: sh,
-                    args: [
-                        '-c',
-                        checkedScriptShell(
-                            `curl -LsSf ${OFFICIAL_URLS.uvInstallScript}`,
-                            'env UV_NO_MODIFY_PATH=1 sh "$tmp"'
-                        ),
-                    ],
+                    args: ['-c', command],
                     command,
                     profileDirs: [localBinDir(machine.home)],
                 };
@@ -289,35 +290,42 @@ export function toolInstallPlan(tool: ManagedToolId, machine: ToolMachine): Tool
         }
 
         case 'python': {
-            const hasUv = Boolean(machine.which('uv')) || toolInstallPlan('uv', machine) !== undefined;
-            if (supportedArch && hasUv) {
-                return {
-                    kind: 'uv-python',
-                    command: 'uv python install --default',
-                    profileDirs: [localBinDir(machine.home)],
-                };
+            if (supportedArch) {
+                if (machine.which('uv')) {
+                    return {
+                        kind: 'uv-python',
+                        command: 'uv python install --default',
+                        profileDirs: [localBinDir(machine.home)],
+                    };
+                }
+                const uvPlan = toolInstallPlan('uv', machine);
+                if (uvPlan && uvPlan.kind !== 'archive') {
+                    return {
+                        kind: 'uv-python',
+                        command: `${uvPlan.command} && uv python install --default`,
+                        profileDirs: [...new Set([...(uvPlan.profileDirs ?? []), localBinDir(machine.home)])],
+                    };
+                }
             }
             return fallbackPackagePlan('python', machine);
         }
 
         case 'rust': {
+            // Official rustup script installs the minimal toolchain directly; Unix package fallbacks leave no toolchain configured.
             if (supportedArch && curl) {
-                const command = `curl --proto '=https' --tlsv1.2 -sSf ${OFFICIAL_URLS.rustupInstallScript} | sh -s -- -y --no-modify-path --profile minimal`;
+                const command = checkedScriptShell(
+                    `curl --proto '=https' --tlsv1.2 -sSf ${OFFICIAL_URLS.rustupInstallScript}`,
+                    'sh "$tmp" -y --no-modify-path --profile minimal'
+                );
                 return {
                     kind: 'script',
                     program: sh,
-                    args: [
-                        '-c',
-                        checkedScriptShell(
-                            `curl --proto '=https' --tlsv1.2 -sSf ${OFFICIAL_URLS.rustupInstallScript}`,
-                            'sh "$tmp" -y --no-modify-path --profile minimal'
-                        ),
-                    ],
+                    args: ['-c', command],
                     command,
-                    profileDirs: [join(machine.home, '.cargo', 'bin')],
+                    profileDirs: [cargoBinDir(machine.home, machine.platform, env)],
                 };
             }
-            return fallbackPackagePlan('rust', machine);
+            return undefined;
         }
     }
 }

@@ -194,14 +194,6 @@ export const MANAGED_TOOLS: readonly ToolCatalogEntry[] = [
         programs: ['rustc', 'cargo', 'rustup'],
         versionArgs: ['--version'],
         installGuide: 'https://rustup.rs/',
-        linuxPackages: {
-            'apt-get': ['rustup'],
-            dnf: ['rustup'],
-            pacman: ['rustup'],
-            zypper: ['rustup'],
-            apk: ['rustup'],
-        },
-        brew: { name: 'rustup' },
         winget: { id: 'Rustlang.Rustup' },
     },
     {

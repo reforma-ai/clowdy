@@ -12,8 +12,10 @@ function machine(overrides: Partial<ToolMachine> & { bins?: readonly string[] } 
         libc: overrides.libc ?? 'glibc',
         glibcVersion: overrides.glibcVersion ?? { major: 2, minor: 41 },
         isAlpine: overrides.isAlpine ?? false,
+        ...(overrides.hasNodeMuslLibs !== undefined && { hasNodeMuslLibs: overrides.hasNodeMuslLibs }),
         root: overrides.root ?? false,
         home: overrides.home ?? '/home/dev',
+        ...(overrides.env && { env: overrides.env }),
         which: overrides.which ?? (name => (bins.has(name) ? `/usr/bin/${name}` : undefined)),
     };
 }
@@ -52,7 +54,7 @@ describe('parseToolVersion', () => {
 });
 
 describe('toolInstallPlan', () => {
-    test('macOS arm64 chooses official archives and scripts without sudo, brew cask for Docker', () => {
+    test('macOS arm64 chooses official archives (without installCommand) and https-only scripts whose shown and run commands agree', () => {
         const mac = machine({
             platform: 'darwin',
             arch: 'arm64',
@@ -61,36 +63,44 @@ describe('toolInstallPlan', () => {
             bins: ['tar', 'curl', 'sh', 'bash', 'unzip', 'brew'],
         });
 
-        expect(toolInstallPlan('node', mac)).toMatchObject({ kind: 'archive', tool: 'node' });
-        expect(toolInstallPlan('ripgrep', mac)).toMatchObject({ kind: 'archive', tool: 'ripgrep' });
-        expect(toolInstallPlan('jq', mac)).toMatchObject({ kind: 'archive', tool: 'jq' });
-        expect(toolInstallPlan('java', mac)).toMatchObject({ kind: 'archive', tool: 'java' });
-        expect(toolInstallPlan('go', mac)).toMatchObject({ kind: 'archive', tool: 'go' });
+        for (const archiveId of ['node', 'ripgrep', 'jq', 'java', 'go'] as const) {
+            const plan = toolInstallPlan(archiveId, mac);
+            expect(plan).toMatchObject({ kind: 'archive', tool: archiveId });
+            expect('command' in (plan ?? {})).toBe(false);
+        }
 
-        expect(toolInstallPlan('bun', mac)).toMatchObject({
-            kind: 'script',
-            command: 'curl -fsSL https://bun.com/install | env SHELL=/bin/sh bash',
-            args: ['-c', expect.stringContaining('-o "$tmp" && env SHELL=/bin/sh bash "$tmp"')],
+        for (const scriptId of ['bun', 'pnpm', 'uv', 'rust'] as const) {
+            const plan = toolInstallPlan(scriptId, mac);
+            expect(plan?.kind).toBe('script');
+            if (plan?.kind === 'script') {
+                expect(plan.args[0]).toBe('-c');
+                expect(plan.args[1]).toBe(plan.command);
+                expect(plan.command).toContain("--proto '=https'");
+                expect(plan.command).toContain('mktemp ./install.XXXXXX');
+                expect(plan.command).not.toContain('TMPDIR');
+                expect(plan.command).not.toContain('/tmp');
+            }
+        }
+
+        // Python without uv shows both the uv install step and uv python install --default.
+        const pyNoUv = toolInstallPlan('python', mac);
+        expect(pyNoUv).toMatchObject({ kind: 'uv-python' });
+        if (pyNoUv?.kind === 'uv-python') {
+            expect(pyNoUv.command).toContain('https://astral.sh/uv/install.sh');
+            expect(pyNoUv.command).toEndWith('&& uv python install --default');
+        }
+
+        // Python with uv already present shows only uv python install --default.
+        const macWithUv = machine({
+            platform: 'darwin',
+            arch: 'arm64',
+            libc: 'none',
+            home: '/Users/dev',
+            bins: ['tar', 'curl', 'sh', 'bash', 'unzip', 'uv'],
         });
-        expect(toolInstallPlan('pnpm', mac)).toMatchObject({
-            kind: 'script',
-            command: 'curl -fsSL https://get.pnpm.io/install.sh | env PNPM_NO_MODIFY_PATH=1 sh -',
-            args: ['-c', expect.stringContaining('-o "$tmp" && env PNPM_NO_MODIFY_PATH=1 sh "$tmp"')],
-        });
-        expect(toolInstallPlan('uv', mac)).toMatchObject({
-            kind: 'script',
-            command: 'curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh',
-            args: ['-c', expect.stringContaining('-o "$tmp" && env UV_NO_MODIFY_PATH=1 sh "$tmp"')],
-        });
-        expect(toolInstallPlan('python', mac)).toMatchObject({
+        expect(toolInstallPlan('python', macWithUv)).toMatchObject({
             kind: 'uv-python',
             command: 'uv python install --default',
-        });
-        expect(toolInstallPlan('rust', mac)).toMatchObject({
-            kind: 'script',
-            command:
-                "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal",
-            args: ['-c', expect.stringContaining('-o "$tmp" && sh "$tmp" -y --no-modify-path --profile minimal')],
         });
 
         const docker = toolInstallPlan('docker', mac);
@@ -104,6 +114,51 @@ describe('toolInstallPlan', () => {
     test('macOS without brew returns guide-only (undefined) for Docker', () => {
         const mac = machine({ platform: 'darwin', arch: 'arm64', libc: 'none', bins: ['tar', 'curl', 'sh'] });
         expect(toolInstallPlan('docker', mac)).toBeUndefined();
+    });
+
+    test('Rust drops Unix package manager fallback when curl is absent', () => {
+        const linuxWithApt = machine({
+            platform: 'linux',
+            arch: 'x64',
+            libc: 'glibc',
+            root: true,
+            bins: ['apt-get', 'sh'],
+        });
+        expect(toolInstallPlan('rust', linuxWithApt)).toBeUndefined();
+
+        const macWithBrew = machine({
+            platform: 'darwin',
+            arch: 'arm64',
+            libc: 'none',
+            bins: ['brew', 'sh'],
+        });
+        expect(toolInstallPlan('rust', macWithBrew)).toBeUndefined();
+    });
+
+    test('respects BUN_INSTALL, CARGO_HOME, PNPM_HOME and XDG_DATA_HOME in plan profileDirs', () => {
+        const custom = machine({
+            platform: 'linux',
+            arch: 'x64',
+            libc: 'glibc',
+            home: '/home/dev',
+            env: {
+                BUN_INSTALL: '/opt/my-bun',
+                CARGO_HOME: '/opt/my-cargo',
+                PNPM_HOME: '/opt/my-pnpm',
+            },
+        });
+        expect(toolInstallPlan('bun', custom)?.profileDirs).toEqual(['/opt/my-bun/bin']);
+        expect(toolInstallPlan('rust', custom)?.profileDirs).toEqual(['/opt/my-cargo/bin']);
+        expect(toolInstallPlan('pnpm', custom)?.profileDirs).toEqual(['/opt/my-pnpm/bin']);
+
+        const xdg = machine({
+            platform: 'linux',
+            arch: 'x64',
+            libc: 'glibc',
+            home: '/home/dev',
+            env: { XDG_DATA_HOME: '/home/dev/xdg-data' },
+        });
+        expect(toolInstallPlan('pnpm', xdg)?.profileDirs).toEqual(['/home/dev/xdg-data/pnpm/bin']);
     });
 
     test('Linux glibc >= 2.34 uses official builds; older glibc falls back to package manager for Node', () => {
@@ -137,22 +192,67 @@ describe('toolInstallPlan', () => {
         expect(toolInstallPlan('node', oldNoSudo)).toBeUndefined();
     });
 
-    test('Linux musl selects official Node archive on x64 only and falls back to apk on arm64', () => {
-        const alpineX64 = machine({
+    test('Alpine x64 Node prefers apk with root/sudo, else official archive only when libatomic and libstdc++ exist', () => {
+        // Root on Alpine x64 uses apk directly.
+        const alpineX64Root = machine({
             platform: 'linux',
             arch: 'x64',
             libc: 'musl',
             isAlpine: true,
+            hasNodeMuslLibs: true,
             root: true,
             bins: ['tar', 'curl', 'sh', 'bash', 'unzip', 'apk'],
         });
-        expect(toolInstallPlan('node', alpineX64)).toMatchObject({ kind: 'archive', tool: 'node' });
-        expect(toolInstallPlan('bun', alpineX64)).toMatchObject({ kind: 'script' });
-        expect(toolInstallPlan('ripgrep', alpineX64)).toMatchObject({ kind: 'archive', tool: 'ripgrep' });
-        expect(toolInstallPlan('jq', alpineX64)).toMatchObject({ kind: 'archive', tool: 'jq' });
-        expect(toolInstallPlan('java', alpineX64)).toMatchObject({ kind: 'archive', tool: 'java' });
-        expect(toolInstallPlan('go', alpineX64)).toMatchObject({ kind: 'archive', tool: 'go' });
+        expect(toolInstallPlan('node', alpineX64Root)).toMatchObject({
+            kind: 'command',
+            command: 'apk add nodejs npm',
+        });
 
+        // Non-root with sudo on Alpine x64 uses sudo apk.
+        const alpineX64Sudo = machine({
+            platform: 'linux',
+            arch: 'x64',
+            libc: 'musl',
+            isAlpine: true,
+            hasNodeMuslLibs: false,
+            root: false,
+            bins: ['tar', 'curl', 'sh', 'apk', 'sudo'],
+        });
+        expect(toolInstallPlan('node', alpineX64Sudo)).toMatchObject({
+            kind: 'command',
+            command: 'sudo apk add nodejs npm',
+        });
+
+        // Non-root without sudo on Alpine x64 WITH libatomic + libstdc++ uses official musl archive.
+        const alpineX64WithLibs = machine({
+            platform: 'linux',
+            arch: 'x64',
+            libc: 'musl',
+            isAlpine: true,
+            hasNodeMuslLibs: true,
+            root: false,
+            bins: ['tar', 'curl', 'sh', 'bash', 'unzip', 'apk'],
+        });
+        expect(toolInstallPlan('node', alpineX64WithLibs)).toMatchObject({ kind: 'archive', tool: 'node' });
+        expect(toolInstallPlan('bun', alpineX64WithLibs)).toMatchObject({ kind: 'script' });
+        expect(toolInstallPlan('ripgrep', alpineX64WithLibs)).toMatchObject({ kind: 'archive', tool: 'ripgrep' });
+        expect(toolInstallPlan('jq', alpineX64WithLibs)).toMatchObject({ kind: 'archive', tool: 'jq' });
+        expect(toolInstallPlan('java', alpineX64WithLibs)).toMatchObject({ kind: 'archive', tool: 'java' });
+        expect(toolInstallPlan('go', alpineX64WithLibs)).toMatchObject({ kind: 'archive', tool: 'go' });
+
+        // Non-root without sudo on Alpine x64 WITHOUT libatomic/libstdc++ is guide-only.
+        const alpineX64NoLibs = machine({
+            platform: 'linux',
+            arch: 'x64',
+            libc: 'musl',
+            isAlpine: true,
+            hasNodeMuslLibs: false,
+            root: false,
+            bins: ['tar', 'curl', 'sh', 'apk'],
+        });
+        expect(toolInstallPlan('node', alpineX64NoLibs)).toBeUndefined();
+
+        // Alpine arm64 root uses apk; non-root without sudo is guide-only even if libs exist.
         const alpineArm64Root = machine({
             platform: 'linux',
             arch: 'arm64',
@@ -165,7 +265,6 @@ describe('toolInstallPlan', () => {
             kind: 'command',
             command: 'apk add nodejs npm',
         });
-        // Without bash/unzip on Alpine, Bun has no apk package and falls back to guide-only.
         expect(toolInstallPlan('bun', alpineArm64Root)).toBeUndefined();
         expect(toolInstallPlan('pnpm', alpineArm64Root)).toMatchObject({ kind: 'script' });
         expect(toolInstallPlan('uv', alpineArm64Root)).toMatchObject({ kind: 'script' });
