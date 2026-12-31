@@ -1,0 +1,24 @@
+/*
+ * The demo looks like the app's window on a Mac. The system draws its buttons there and the browser does not, so they are drawn here.
+ * A phone and a narrow page have the app's own layout for them, without a title bar.
+ */
+@media (width >= 900px) {
+    html:root {
+        --titlebar-inset: 74px;
+    }
+
+    html:root body::after {
+        content: '';
+        position: fixed;
+        z-index: 1;
+        top: 16px;
+        left: 18px;
+        width: 52px;
+        height: 12px;
+        background:
+            radial-gradient(circle at 6px 6px, #ff5f57 5.5px, transparent 6px),
+            radial-gradient(circle at 26px 6px, #febc2e 5.5px, transparent 6px),
+            radial-gradient(circle at 46px 6px, #28c840 5.5px, transparent 6px);
+        pointer-events: none;
+    }
+}

@@ -1,0 +1,48 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex" />
+    <link rel="icon" href="data:," />
+    <title>Clowdy demo on a page</title>
+    <style>
+      :root { color-scheme: light dark; --page: light-dark(#fff, #121211); --text: light-dark(#1c1c1a, #f1efea); --muted: light-dark(#6f6b63, #a19c92); --line: light-dark(#e2ded5, #34322e); }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--page); color: var(--text); font: 16px/1.5 ui-sans-serif, system-ui, sans-serif; }
+      main { max-width: 1280px; margin: 0 auto; padding: 72px 24px 96px; }
+      h1 { max-width: 18ch; margin: 0 auto; font-size: clamp(32px, 5vw, 56px); line-height: 1.08; letter-spacing: -0.02em; text-align: center; text-wrap: balance; }
+      p { max-width: 56ch; margin: 20px auto 32px; color: var(--muted); font-size: 18px; text-align: center; text-wrap: pretty; }
+      nav { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-bottom: 24px; }
+      button { padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: none; color: inherit; font: inherit; font-size: 14px; cursor: pointer; }
+      button:hover, button[aria-pressed='true'] { background: light-dark(#f3f0ea, #26241f); }
+      clowdy-demo { border: 1px solid var(--line); border-radius: 14px; box-shadow: 0 30px 80px -30px rgb(0 0 0 / 35%); }
+    </style>
+    <script type="module" src="./embed/clowdy-demo.ts"></script>
+  </head>
+  <body>
+    <main>
+      <h1>All your agents in one window</h1>
+      <p>This is the real app on made-up data. Click around, answer a question or open another Space.</p>
+      <nav aria-label="Show in the demo">
+        <button type="button" data-chat="cht_launch" aria-pressed="true">Agents at work</button>
+        <button type="button" data-chat="cht_pricing">Questions with previews</button>
+        <button type="button" data-chat="cht_revenue">Answers you can use</button>
+        <button type="button" data-chat="cht_sso">Pull requests and CI</button>
+        <button type="button" data-chat="cht_postgres">Work on a server</button>
+        <button type="button" data-chat="cht_checkout">Live mockups</button>
+      </nav>
+      <clowdy-demo></clowdy-demo>
+    </main>
+    <script type="module">
+      const demo = document.querySelector('clowdy-demo');
+      const buttons = document.querySelectorAll('[data-chat]');
+
+      for (const button of buttons)
+        button.addEventListener('click', () => {
+          demo.show(button.dataset.chat);
+          for (const other of buttons) other.setAttribute('aria-pressed', String(other === button));
+        });
+    </script>
+  </body>
+</html>
