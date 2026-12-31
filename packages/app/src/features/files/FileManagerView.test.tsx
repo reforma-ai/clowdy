@@ -932,6 +932,7 @@ describe('on a phone', () => {
             addEventListener: () => undefined,
             removeEventListener: () => undefined,
         }));
+        box.width = 390;
         act(() => root.unmount());
         root = createRoot(container);
         manager.setViewOnly(true);
