@@ -110,7 +110,6 @@ import type {
     TerminalCreate,
     TerminalId,
     TerminalInfo,
-    UsageQuery,
     UsageStatistics,
     WorkerBackendLink,
     WorkerBackendLinkRequest,
@@ -128,6 +127,8 @@ import type {
     WorkerSpaceFolderResetRequest,
     WorkerSpaceFolderResetResult,
     WorkspaceId,
+    WorktreeCleanupDelay,
+    WorktreeCleanupSettings,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
 } from '@clowdy/protocol';
@@ -823,6 +824,8 @@ export interface Transport {
     setGitAutoSync: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     getGitSmartMode: () => Promise<GitSmartModeSettings>;
     setGitSmartMode: (update: GitSmartModeUpdate) => Promise<GitSmartModeSettings>;
+    getWorktreeCleanup: () => Promise<WorktreeCleanupSettings>;
+    setWorktreeCleanup: (delay: WorktreeCleanupDelay) => Promise<WorktreeCleanupSettings>;
     getPullRequestAttribution: () => Promise<{ enabled: boolean }>;
     setPullRequestAttribution: (enabled: boolean, migrate?: boolean) => Promise<{ enabled: boolean }>;
     /** The release channel a managed Linux server updates from; `null` on a device that does not update itself that way. */
@@ -861,7 +864,7 @@ export interface Transport {
     /** Makes a local project work on a backend Space: its tasks live there. */
     linkProjectToBackend: (projectId: string, request: WorkerBackendLinkRequest) => Promise<WorkerBackendLink>;
     /** What the device's activity journal counted, by calendar day, model and Space. */
-    getUsage: (query: UsageQuery) => Promise<UsageStatistics>;
+    getUsage: () => Promise<UsageStatistics>;
     /** The size of the daemon's database (file, WAL, free pages) and what a compaction needs. Read from file sizes and page counts, never by a scan. */
     getDatabaseInfo: () => Promise<DatabaseInfo>;
     /** Rewrites the daemon's database once. The daemon answers nothing while it runs and replies when it is over; refused (`TransportError` 409) while agents are at work or the disk is too full. */

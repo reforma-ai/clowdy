@@ -25,7 +25,6 @@ import {
     PROTOCOL_VERSION,
     parseArchiveRetention,
     parseGitScope,
-    parseUsageDays,
     projectUiOrderInputSchema,
     RELEASE_CHANNELS,
     REMOTE_BROWSER_TURN_HEADER,
@@ -35,6 +34,7 @@ import {
     SSH_KEY_TYPES,
     syncedComposerDraftInputSchema,
     syncedNewChatDraftInputSchema,
+    worktreeCleanupUpdateSchema,
     worktreeNamesUpdateSchema,
 } from '@clowdy/protocol';
 import { z } from 'zod';
@@ -70,11 +70,13 @@ import {
     readGitSmartModeSettings,
     readPullRequestAttribution,
     readThreadLimits,
+    readWorktreeCleanupDelay,
     writeBrowserSettings,
     writeGitAutoSync,
     writeGitAutoUpdateInterval,
     writeGitSmartMode,
     writePullRequestAttribution,
+    writeWorktreeCleanupDelay,
 } from '../db/appSettings';
 import {
     deleteComposerDraft,
@@ -187,12 +189,13 @@ export interface RouteContext {
 const OWNER_ONLY_ROUTES: readonly RegExp[] = [
     /^\/v1\/power$/,
     /^\/v1\/database(?:\/compact)?$/,
-    /^\/v1\/usage$/,
+    /^\/v1\/usage\/counts$/,
     /^\/v1\/browser-settings$/,
     /^\/v1\/browser-preview\/setup$/,
     /^\/v1\/projects\/[^/]+\/browser-preview$/,
     /^\/v1\/projects\/[^/]+\/browser-tabs$/,
     /^\/v1\/archive-retention(?:\/preview)?$/,
+    /^\/v1\/worktree-cleanup$/,
     /^\/v1\/server-update$/,
     /^\/v1\/server-auto-update$/,
     /^\/v1\/server-release-channel$/,
@@ -603,17 +606,8 @@ export function createRoutes(context: RouteContext): Route[] {
         { method: 'GET', pattern: /^\/v1\/power$/, handle: () => json(services.power.settings) },
         {
             method: 'GET',
-            pattern: /^\/v1\/usage$/,
-            handle: (_request, url) => {
-                const wanted = url.searchParams.get('days');
-                const days = wanted === null ? undefined : parseUsageDays(wanted);
-                const timeZone = url.searchParams.get('timeZone');
-
-                if (wanted !== null && days === undefined) throw invalid('days is not a number of days');
-                if (!timeZone) throw invalid('timeZone is required');
-
-                return json(usageStatistics(store.db, { days, timeZone }));
-            },
+            pattern: /^\/v1\/usage\/counts$/,
+            handle: () => json(usageStatistics(store.db)),
         },
         // The size is read from file sizes and page counts, never by a scan. A compaction answers only once it is over: the daemon does nothing else while it runs.
         {
@@ -909,6 +903,21 @@ export function createRoutes(context: RouteContext): Route[] {
                 })();
                 services.onGitSmartModeChanged?.();
                 return json(settings);
+            },
+        },
+        {
+            method: 'GET',
+            pattern: /^\/v1\/worktree-cleanup$/,
+            handle: () => json({ delay: readWorktreeCleanupDelay(store.db) }),
+        },
+        {
+            method: 'POST',
+            pattern: /^\/v1\/worktree-cleanup$/,
+            handle: async request => {
+                const { delay } = await readJson(request, worktreeCleanupUpdateSchema);
+                const saved = writeWorktreeCleanupDelay(store.db, delay);
+                services.onWorktreeCleanupChanged?.();
+                return json({ delay: saved });
             },
         },
         {

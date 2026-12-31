@@ -40,7 +40,7 @@
 }
 
 .barsInset {
-    padding: var(--spacing-xxs) calc(var(--spacing-xs) + var(--spacing-md)) var(--spacing-xs);
+    padding: 0 calc(var(--spacing-xs) + var(--spacing-md) + 1px) var(--spacing-xs);
 }
 
 .bar {

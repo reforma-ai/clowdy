@@ -20,12 +20,12 @@ export class PullRequestCiStore {
 
     /** The device says that the CI of a pull request changed. */
     note(url: string, checks: GitChecks): void {
-        runInAction(() => keep(this.#live, keyOf(url), { checks, seq: this.next() }));
+        runInAction(() => keep(this.#live, pullRequestKey(url), { checks, seq: this.next() }));
     }
 
     /** The newest counts: those of a read that began at `seq`, or what the device said since. */
     latest<T extends GitChecks | undefined>(url: string, checks: T, seq: number): T | GitChecks {
-        const live = this.#live.get(keyOf(url));
+        const live = this.#live.get(pullRequestKey(url));
 
         // A read that does not know them takes nothing away.
         return live && (live.seq > seq || checks === undefined) ? live.checks : checks;
@@ -33,20 +33,21 @@ export class PullRequestCiStore {
 
     /** Changes with every change that the device tells of. */
     revisionOf(url: string): number {
-        return this.#live.get(keyOf(url))?.seq ?? 0;
+        return this.#live.get(pullRequestKey(url))?.seq ?? 0;
     }
 
     /** The CI as it was last read. */
     runOf(url: string): CiRun | undefined {
-        return this.#runs.get(keyOf(url));
+        return this.#runs.get(pullRequestKey(url));
     }
 
     remember(url: string, run: CiRun): void {
-        runInAction(() => keep(this.#runs, keyOf(url), run));
+        runInAction(() => keep(this.#runs, pullRequestKey(url), run));
     }
 }
 
-const keyOf = (url: string): string => (parsePullRequestUrl(url)?.url ?? url).toLowerCase();
+/** One address for a pull request, however it was written. */
+export const pullRequestKey = (url: string): string => (parsePullRequestUrl(url)?.url ?? url).toLowerCase();
 
 /** Sets it as the newest one and lets the oldest go. */
 function keep<T>(map: Map<string, T>, key: string, value: T): void {

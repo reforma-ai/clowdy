@@ -1,10 +1,11 @@
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
-import { type KeyboardEvent, type PointerEvent, useId, useState } from 'react';
+import { type KeyboardEvent, type MouseEvent, useId, useState } from 'react';
 
 import styles from './UsageChart.module.css';
 import { axisLabel, barLabel, formatMetric, metricLabel, metricValue, type UsageMetric, usageTicks } from './usageView';
 
+import type { Ref } from 'react';
 import type { UsageBar, UsageBars } from './usageView';
 
 /** Up to so many bars each has its date on the axis; of more bars only `AXIS_LABELS` do. */
@@ -26,8 +27,26 @@ function partsOf(metric: UsageMetric, bar: UsageBar): { label: string; value: st
     ];
 }
 
-/** One count over time as bars. The bar under the pointer, or the one the arrow keys are on, tells its date and its count. */
-export function UsageChart({ metric, unit, bars, label }: UsageBars & { metric: UsageMetric; label: string }) {
+/**
+ * One count over time as bars. The bar under the pointer, or the one the arrow keys are on, tells its date and its count. A click or Enter picks it, and a second one or Escape
+ * lets it go.
+ */
+export function UsageChart({
+    metric,
+    unit,
+    bars,
+    label,
+    picked,
+    onPick,
+    plotRef,
+}: UsageBars & {
+    plotRef?: Ref<HTMLDivElement>;
+    metric: UsageMetric;
+    label: string;
+    /** One of `bars`. */
+    picked?: UsageBar;
+    onPick: (bar: UsageBar | undefined) => void;
+}) {
     const [active, setActive] = useState<number>();
     const hintId = useId();
     const values = bars.map(bar => metricValue(metric, bar));
@@ -38,19 +57,35 @@ export function UsageChart({ metric, unit, bars, label }: UsageBars & { metric: 
     const shown = active === undefined ? undefined : bars[active];
     const valueText = (index: number) => formatMetric(metric, values[index]!);
 
-    const point = (event: PointerEvent<HTMLDivElement>) => {
+    const last = bars.length - 1;
+    const start = picked ? bars.indexOf(picked) : last;
+    const toggle = (bar: UsageBar | undefined) => onPick(bar === picked ? undefined : bar);
+
+    const indexAt = (event: MouseEvent<HTMLDivElement>) => {
         const { left, width } = event.currentTarget.getBoundingClientRect();
         const index = Math.floor(((event.clientX - left) / width) * bars.length);
-        setActive(Math.min(bars.length - 1, Math.max(0, index)));
+        return Math.min(last, Math.max(0, index));
     };
+    const point = (event: MouseEvent<HTMLDivElement>) => setActive(indexAt(event));
 
     const onKeyDown = (event: KeyboardEvent) => {
-        const last = bars.length - 1;
-        const from = active === undefined ? last : Math.min(active, last);
+        if ((event.key === 'Enter' || event.key === ' ') && shown) {
+            event.preventDefault();
+            toggle(shown);
+            return;
+        }
+        const from = active === undefined ? start : Math.min(active, last);
         const next = { ArrowLeft: from - 1, ArrowRight: from + 1, Home: 0, End: last }[event.key];
         if (next === undefined) return;
         event.preventDefault();
         setActive(Math.min(last, Math.max(0, next)));
+    };
+
+    // In the capture phase: the listener of the dialog sits between the page and this tree, and would close it first.
+    const onEscape = (event: KeyboardEvent) => {
+        if (event.key !== 'Escape' || !picked) return;
+        event.stopPropagation();
+        onPick(undefined);
     };
 
     return (
@@ -69,6 +104,7 @@ export function UsageChart({ metric, unit, bars, label }: UsageBars & { metric: 
                 ))}
             </div>
             <div
+                ref={plotRef}
                 className={styles.plot}
                 role="group"
                 aria-label={label}
@@ -77,22 +113,29 @@ export function UsageChart({ metric, unit, bars, label }: UsageBars & { metric: 
                 tabIndex={0}
                 onPointerMove={point}
                 onPointerDown={point}
+                onClick={event => toggle(bars[indexAt(event)])}
                 onPointerLeave={event => {
                     // A finger that is lifted leaves too: what it pointed at stays until a tap elsewhere.
                     if (event.pointerType !== 'touch') setActive(undefined);
                 }}
                 onFocus={event => {
-                    if (event.currentTarget.matches(':focus-visible')) setActive(bars.length - 1);
+                    if (event.currentTarget.matches(':focus-visible')) setActive(start);
                 }}
                 onBlur={() => setActive(undefined)}
+                onKeyDownCapture={onEscape}
                 onKeyDown={onKeyDown}
             >
                 {ticks.map(tick => (
                     <span key={tick} className={styles.line} style={{ bottom: `${(tick / top) * 100}%` }} />
                 ))}
-                <div className={styles.bars}>
+                <div className={styles.bars} data-picked={picked ? '' : undefined}>
                     {bars.map((bar, index) => (
-                        <span key={bar.from} className={styles.band} data-active={bar === shown || undefined}>
+                        <span
+                            key={bar.from}
+                            className={styles.band}
+                            data-active={bar === shown || undefined}
+                            data-picked={bar === picked || undefined}
+                        >
                             <span
                                 className={styles.bar}
                                 data-empty={values[index] === 0 || undefined}
@@ -156,7 +199,7 @@ export function UsageChart({ metric, unit, bars, label }: UsageBars & { metric: 
                 </thead>
                 <tbody>
                     {bars.map((bar, index) => (
-                        <tr key={bar.from}>
+                        <tr key={bar.from} aria-current={bar === picked || undefined}>
                             <th scope="row">{barLabel(bar, unit)}</th>
                             <td>{valueText(index)}</td>
                         </tr>

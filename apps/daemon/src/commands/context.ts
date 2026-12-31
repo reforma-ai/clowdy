@@ -148,6 +148,8 @@ export interface Services {
     commitMessages: CommitMessages;
     /** Notifies background auto-update maintenance when Smart mode or its interval changes. */
     onGitSmartModeChanged?: () => void;
+    /** Notifies background worktree cleanup when its idle delay changes. */
+    onWorktreeCleanupChanged?: () => void;
 }
 
 export type CommandOf<T extends CommandType> = Extract<Command, { type: T }>;

@@ -150,7 +150,6 @@ import type {
     TerminalCreate,
     TerminalId,
     TerminalInfo,
-    UsageQuery,
     UsageStatistics,
     WorkerBackendLink,
     WorkerBackendLinkRequest,
@@ -167,6 +166,8 @@ import type {
     WorkerSpaceFolderResetRequest,
     WorkerSpaceFolderResetResult,
     WorkspaceId,
+    WorktreeCleanupDelay,
+    WorktreeCleanupSettings,
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
 } from '@clowdy/protocol';
@@ -435,6 +436,7 @@ const ENDPOINTS = {
     getPowerSettings: { method: 'GET', path: ROUTES.power },
     getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
     getGitSmartMode: { method: 'GET', path: ROUTES.gitSmartMode },
+    getWorktreeCleanup: { method: 'GET', path: ROUTES.worktreeCleanup },
     getPullRequestAttribution: { method: 'GET', path: ROUTES.pullRequestAttribution },
     getServerReleaseChannel: { method: 'GET', path: ROUTES.serverReleaseChannel },
     getArchiveRetention: { method: 'GET', path: ROUTES.archiveRetention },
@@ -1992,6 +1994,12 @@ export class HttpTransport implements Transport {
         return this.#write(ROUTES.gitSmartMode, update);
     }
 
+    getWorktreeCleanup: Transport['getWorktreeCleanup'] = this.#endpoint('getWorktreeCleanup');
+
+    setWorktreeCleanup(delay: WorktreeCleanupDelay): Promise<WorktreeCleanupSettings> {
+        return this.#write(ROUTES.worktreeCleanup, { delay });
+    }
+
     getPullRequestAttribution: Transport['getPullRequestAttribution'] = this.#endpoint('getPullRequestAttribution');
 
     setPullRequestAttribution(enabled: boolean, migrate = false): Promise<{ enabled: boolean }> {
@@ -2115,8 +2123,8 @@ export class HttpTransport implements Transport {
         return this.#rpc('PUT', ROUTES.projectWorktreeNames(projectId), { body: update });
     }
 
-    getUsage(query: UsageQuery): Promise<UsageStatistics> {
-        return this.#get(ROUTES.usage(query));
+    getUsage(): Promise<UsageStatistics> {
+        return this.#get(ROUTES.usageCounts);
     }
 
     getDatabaseInfo: Transport['getDatabaseInfo'] = this.#endpoint('getDatabaseInfo');

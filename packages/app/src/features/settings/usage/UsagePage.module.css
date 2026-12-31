@@ -4,12 +4,22 @@
     display: flex;
     flex-direction: column;
     gap: var(--spacing-24);
-    transition: opacity var(--transition-duration-fast);
 }
 
-/* The numbers of the previous period stay in place while the next are read. */
-.reading[aria-busy] {
-    opacity: 0.6;
+.period {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: var(--spacing-xxs);
+}
+
+.hidden {
+    @ruleset visually-hidden;
+}
+
+/* As wide as the longest usual label, so the arrows stay under the pointer from one period to the next. */
+.periodTrigger {
+    min-width: 9.5rem;
 }
 
 .overview {
@@ -63,8 +73,16 @@
 
 .chartHead {
     display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: var(--spacing-md);
+}
+
+.chartTitle {
+    display: flex;
     flex-direction: column;
     gap: var(--spacing-xxs);
+    min-width: 0;
 }
 
 .ranking {

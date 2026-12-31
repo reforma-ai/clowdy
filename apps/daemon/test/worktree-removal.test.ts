@@ -3,6 +3,7 @@ import {
     chmodSync,
     existsSync,
     mkdirSync,
+    mkdtempSync,
     readdirSync,
     readFileSync,
     realpathSync,
@@ -10,6 +11,7 @@ import {
     symlinkSync,
     writeFileSync,
 } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { basename, dirname, join } from 'node:path';
 
 import { getChat } from '../src/db/chats';
@@ -1840,7 +1842,7 @@ describe('tidy removal', () => {
 describe('automatic worktree cleanup', () => {
     const twelveHours = 12 * 60 * 60_000;
 
-    test('removes a merged archived worktree only after twelve idle hours and recreates it on the next turn', async () => {
+    test('removes a merged archived worktree and its branch only after twelve idle hours and recreates it on the next turn', async () => {
         const { h, repo, start, send, chatOf, hasBranch } = await setup();
         const chat = await start();
         const { path, branch } = chat.workspace!;
@@ -1859,7 +1861,7 @@ describe('automatic worktree cleanup', () => {
             hasBranch(branch!),
             chatOf(chat.id).archivedAt,
             chatOf(chat.id).workspace?.ready,
-        ]).toEqual([false, true, archivedAt, false]);
+        ]).toEqual([false, false, archivedAt, false]);
         h.ok('chat.setArchived', { chatId: chat.id, archived: false });
         await send(chat, 'Resume');
         expect([existsSync(path), git(path, 'rev-parse', 'HEAD'), chatOf(chat.id).workspace?.ready]).toEqual([
@@ -1867,6 +1869,238 @@ describe('automatic worktree cleanup', () => {
             tip,
             true,
         ]);
+    });
+
+    test('persists worktree cleanup delay over HTTP and honors off and 1h delays', async () => {
+        const { h, repo, start, chatOf, hasBranch } = await setup();
+        expect(await (await h.fetch('/v1/worktree-cleanup')).json()).toEqual({ delay: '12h' });
+        expect(
+            (
+                await h.fetch('/v1/worktree-cleanup', {
+                    method: 'POST',
+                    body: JSON.stringify({ delay: '2h' }),
+                })
+            ).status
+        ).toBe(400);
+
+        const chat = await start();
+        const { path, branch } = chat.workspace!;
+        commit(path);
+        git(repo, 'merge', '--ff-only', branch!);
+        h.ok('chat.setArchived', { chatId: chat.id, archived: true });
+        const archivedAt = chatOf(chat.id).archivedAt!;
+
+        expect(
+            await (
+                await h.fetch('/v1/worktree-cleanup', {
+                    method: 'POST',
+                    body: JSON.stringify({ delay: 'off' }),
+                })
+            ).json()
+        ).toEqual({ delay: 'off' });
+
+        const cleanupOff = new WorktreeCleanup(h.daemon.services, { now: () => archivedAt + 30 * 24 * 60 * 60_000 });
+        await cleanupOff.sweep();
+        expect([existsSync(path), hasBranch(branch!)]).toEqual([true, true]);
+
+        expect(
+            await (
+                await h.fetch('/v1/worktree-cleanup', {
+                    method: 'POST',
+                    body: JSON.stringify({ delay: '1h' }),
+                })
+            ).json()
+        ).toEqual({ delay: '1h' });
+
+        let now = archivedAt + 60 * 60_000 - 1;
+        const cleanup1h = new WorktreeCleanup(h.daemon.services, { now: () => now });
+        await cleanup1h.sweep();
+        expect(existsSync(path)).toBe(true);
+        now++;
+        await cleanup1h.sweep();
+        expect([existsSync(path), hasBranch(branch!)]).toEqual([false, false]);
+    });
+
+    test('reclaims squash-merged and standalone worktrees, and leaves worktrees with open PRs untouched', async () => {
+        const { h, repo, project, folder, start, chatOf, hasBranch } = await setup();
+
+        // Squash-merged chat worktree (not a strict git ancestor of main, but identical tree / cherry-pick equivalent).
+        const squashChat = await start();
+        const squashPath = squashChat.workspace!.path;
+        const squashBranch = squashChat.workspace!.branch!;
+        writeFileSync(join(squashPath, 'feature.txt'), 'squashed change\n');
+        git(squashPath, 'add', 'feature.txt');
+        git(squashPath, 'commit', '-m', 'Feature work');
+        git(repo, 'merge', '--squash', squashBranch);
+        git(repo, 'commit', '-m', 'Squash merge feature');
+        h.ok('chat.setArchived', { chatId: squashChat.id, archived: true });
+
+        // Standalone (+ New worktree) with no chats and integrated branch.
+        const created = (await h.okAsync('workspace.create', {
+            projectId: project.id,
+            folderId: folder.id,
+            branchName: 'standalone-idle',
+        })) as { path: string; branch: string };
+        const standalonePath = created.path;
+        const standaloneBranch = created.branch;
+
+        // Open PR blocks automatic cleanup even when the branch has no commits ahead of base.
+        const prChat = await start();
+        const prPath = prChat.workspace!.path;
+        const prBranch = prChat.workspace!.branch!;
+        h.ok('chat.setArchived', { chatId: prChat.id, archived: true });
+
+        const originalRead = h.daemon.services.pullRequests.read.bind(h.daemon.services.pullRequests);
+        h.daemon.services.pullRequests.read = async place => {
+            if (place.workspace?.branch === prBranch) {
+                return {
+                    isRepository: true,
+                    access: 'ready',
+                    pullRequest: {
+                        number: 77,
+                        title: 'Open PR',
+                        url: 'https://github.com/o/r/pull/77',
+                        state: 'open',
+                        head: prBranch,
+                        base: 'main',
+                        headCommit: git(prPath, 'rev-parse', 'HEAD'),
+                        updatedAt: Date.now(),
+                        checks: { state: 'none', total: 0, passing: 0, failing: 0, pending: 0, skipped: 0 },
+                    },
+                };
+            }
+            return originalRead(place);
+        };
+
+        const cleanup = new WorktreeCleanup(h.daemon.services, { now: () => Date.now() + twelveHours + 1000 });
+        await cleanup.sweep();
+
+        expect([existsSync(squashPath), hasBranch(squashBranch), chatOf(squashChat.id).workspace?.ready]).toEqual([
+            false,
+            false,
+            false,
+        ]);
+        expect([existsSync(standalonePath), hasBranch(standaloneBranch)]).toEqual([false, false]);
+        expect([existsSync(prPath), hasBranch(prBranch)]).toEqual([true, true]);
+    });
+
+    test('deletes the matching origin branch during automatic cleanup only when Source Control Sync is enabled', async () => {
+        const { h, repo, start, hasBranch } = await setup();
+        const remote = mkdtempSync(join(tmpdir(), 'clowdy-cleanup-origin-'));
+        try {
+            git(remote, 'init', '--bare');
+            git(repo, 'remote', 'add', 'origin', remote);
+            git(repo, 'push', '-u', 'origin', 'main');
+
+            // Sync OFF: local worktree + local branch go, origin branch stays.
+            await h.fetch('/v1/git-auto-sync', { method: 'POST', body: JSON.stringify({ enabled: false }) });
+            const chatOff = await start();
+            const branchOff = chatOff.workspace!.branch!;
+            commit(chatOff.workspace!.path);
+            git(chatOff.workspace!.path, 'push', '-u', 'origin', branchOff);
+            git(repo, 'merge', '--ff-only', branchOff);
+            git(repo, 'push', 'origin', 'main');
+            h.ok('chat.setArchived', { chatId: chatOff.id, archived: true });
+
+            const cleanup = new WorktreeCleanup(h.daemon.services, { now: () => Date.now() + twelveHours + 1000 });
+            await cleanup.sweep();
+            expect([existsSync(chatOff.workspace!.path), hasBranch(branchOff)]).toEqual([false, false]);
+            expect(git(remote, 'branch', '--list', branchOff)).toContain(branchOff);
+
+            // Sync ON: local worktree + local branch + origin branch all go.
+            await h.fetch('/v1/git-auto-sync', { method: 'POST', body: JSON.stringify({ enabled: true }) });
+            const chatOn = await start();
+            const branchOn = chatOn.workspace!.branch!;
+            writeFileSync(join(chatOn.workspace!.path, 'sync-on.txt'), 'synced\n');
+            git(chatOn.workspace!.path, 'add', 'sync-on.txt');
+            git(chatOn.workspace!.path, 'commit', '-m', 'Sync on work');
+            git(chatOn.workspace!.path, 'push', '-u', 'origin', branchOn);
+            git(repo, 'merge', '--ff-only', branchOn);
+            git(repo, 'push', 'origin', 'main');
+            h.ok('chat.setArchived', { chatId: chatOn.id, archived: true });
+
+            await cleanup.sweep();
+            expect([existsSync(chatOn.workspace!.path), hasBranch(branchOn)]).toEqual([false, false]);
+            expect(git(remote, 'branch', '--list', branchOn)).toBe('');
+        } finally {
+            rmSync(remote, { recursive: true, force: true });
+        }
+    });
+
+    test('review regressions: keeps unmerged remote branch, fails closed when PR state is unknown, and honors mid-sweep setting changes', async () => {
+        const { h, repo, store, start, hasBranch } = await setup();
+        const remote = mkdtempSync(join(tmpdir(), 'clowdy-cleanup-review-'));
+        const otherClone = mkdtempSync(join(tmpdir(), 'clowdy-cleanup-other-'));
+        try {
+            git(remote, 'init', '--bare');
+            git(repo, 'remote', 'add', 'origin', remote);
+            git(repo, 'push', '-u', 'origin', 'main');
+            await h.fetch('/v1/git-auto-sync', { method: 'POST', body: JSON.stringify({ enabled: true }) });
+
+            // 1. Remote branch has an extra unmerged commit fetched from elsewhere -> local goes, remote branch stays.
+            const remoteAheadChat = await start();
+            const remoteAheadBranch = remoteAheadChat.workspace!.branch!;
+            commit(remoteAheadChat.workspace!.path);
+            git(remoteAheadChat.workspace!.path, 'push', '-u', 'origin', remoteAheadBranch);
+            git(repo, 'merge', '--ff-only', remoteAheadBranch);
+            git(repo, 'push', 'origin', 'main');
+            git(otherClone, 'clone', '-b', remoteAheadBranch, remote, '.');
+            git(otherClone, 'config', 'user.email', 'other@example.com');
+            git(otherClone, 'config', 'user.name', 'Other');
+            writeFileSync(join(otherClone, 'remote-only.txt'), 'unmerged remote work\n');
+            git(otherClone, 'add', 'remote-only.txt');
+            git(otherClone, 'commit', '-m', 'Remote-only commit');
+            git(otherClone, 'push', 'origin', remoteAheadBranch);
+            git(repo, 'fetch', 'origin');
+            h.ok('chat.setArchived', { chatId: remoteAheadChat.id, archived: true });
+
+            // 2. Branch on origin when pullRequests.read cannot establish PR state -> fail closed (nothing removed).
+            const unknownPrChat = await start();
+            const unknownPrBranch = unknownPrChat.workspace!.branch!;
+            writeFileSync(join(unknownPrChat.workspace!.path, 'pr-check.txt'), 'integrated\n');
+            git(unknownPrChat.workspace!.path, 'add', 'pr-check.txt');
+            git(unknownPrChat.workspace!.path, 'commit', '-m', 'PR check');
+            git(unknownPrChat.workspace!.path, 'push', '-u', 'origin', unknownPrBranch);
+            git(repo, 'merge', '--ff-only', unknownPrBranch);
+            git(repo, 'push', 'origin', 'main');
+            h.ok('chat.setArchived', { chatId: unknownPrChat.id, archived: true });
+
+            const originalRead = h.daemon.services.pullRequests.read.bind(h.daemon.services.pullRequests);
+            h.daemon.services.pullRequests.read = async place => {
+                if (place.workspace?.branch === unknownPrBranch) {
+                    return { isRepository: true, access: 'not_signed_in' };
+                }
+                return originalRead(place);
+            };
+
+            const cleanup = new WorktreeCleanup(h.daemon.services, { now: () => Date.now() + twelveHours + 1000 });
+            await cleanup.sweep();
+
+            expect([existsSync(remoteAheadChat.workspace!.path), hasBranch(remoteAheadBranch)]).toEqual([false, false]);
+            expect(git(remote, 'branch', '--list', remoteAheadBranch)).toContain(remoteAheadBranch);
+            expect([existsSync(unknownPrChat.workspace!.path), hasBranch(unknownPrBranch)]).toEqual([true, true]);
+            expect(git(remote, 'branch', '--list', unknownPrBranch)).toContain(unknownPrBranch);
+
+            // 3. Turning cleanup Off while a sweep waits on the worktree lock stops removal of that worktree.
+            const midSweepChat = await start();
+            const { id, path, branch } = midSweepChat.workspace!;
+            h.ok('chat.setArchived', { chatId: midSweepChat.id, archived: true });
+            const gate = latch();
+            const holding = exclusive(store, pathKey(path), undefined, () => gate.wait());
+            const sweeping = cleanup.sweep();
+            try {
+                await waitFor(() => isBeingRemoved(store, id), 'cleanup to reach the worktree lock');
+                await h.fetch('/v1/worktree-cleanup', { method: 'POST', body: JSON.stringify({ delay: 'off' }) });
+            } finally {
+                gate.release();
+                await holding;
+                await sweeping;
+            }
+            expect([existsSync(path), hasBranch(branch!)]).toEqual([true, true]);
+        } finally {
+            rmSync(remote, { recursive: true, force: true });
+            rmSync(otherClone, { recursive: true, force: true });
+        }
     });
 
     test.each([
@@ -1887,8 +2121,10 @@ describe('automatic worktree cleanup', () => {
         if (kind === 'unmerged') commit(path);
         if (kind === 'locked') git(repo, 'worktree', 'lock', path);
         if (kind === 'different branch') git(path, 'switch', '-c', 'another-branch');
-        if (kind === 'missing base')
+        if (kind === 'missing base') {
+            commit(path);
             store.db.query('UPDATE workspaces SET base = ? WHERE id = ?').run('deleted-parent', chat.workspace!.id);
+        }
         if (kind !== 'unarchived') h.ok('chat.setArchived', { chatId: chat.id, archived: true });
         const before = chatOf(chat.id);
         if (kind === 'shared') await make({ mode: 'existing', path });

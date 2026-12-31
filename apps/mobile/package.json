@@ -2,7 +2,7 @@
     "name": "@clowdy/mobile",
     "private": true,
     "license": "Apache-2.0",
-    "version": "0.0.0",
+    "version": "0.1.0",
     "description": "Clowdy Capacitor app for iPhone, iPad and Android",
     "type": "module",
     "scripts": {

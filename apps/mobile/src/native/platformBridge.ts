@@ -9,9 +9,16 @@ import { Network } from '@capacitor/network';
 import { Share } from '@capacitor/share';
 import { SplashScreen } from '@capacitor/splash-screen';
 import { StatusBar, Style } from '@capacitor/status-bar';
-import { dispatchNativeBack, registerMobilePlatformHooks } from '@clowdy/app/platform/mobileHooks';
+import {
+    dispatchNativeBack,
+    getMobilePlatformHooks,
+    registerMobilePlatformHooks,
+} from '@clowdy/app/platform/mobileHooks';
 import { onSystemBarThemeChange } from '@clowdy/app/theme';
+import { toast } from '@clowdy/components/Toast';
+import * as m from '@clowdy/i18n/messages';
 
+import { androidUpdates } from './androidUpdates';
 import { bytesToBase64 } from './base64';
 import { ClowdyNative, isNativeMobile } from './clowdyNative';
 import { mobileBackends } from './mobileBackends';
@@ -23,6 +30,8 @@ const notificationListeners = new Set<(target: NotificationTarget) => void>();
 let pendingNotification: NotificationTarget | undefined;
 let activeRoot: RootStore | undefined;
 let notificationId = Math.floor(Date.now() % 2_000_000_000);
+let nextAndroidUpdateCheck = 0;
+let offeredAndroidVersion: string | undefined;
 
 export function onNotificationClick(listener: (target: NotificationTarget) => void): () => void {
     notificationListeners.add(listener);
@@ -36,9 +45,35 @@ export function onNotificationClick(listener: (target: NotificationTarget) => vo
 
 export function attachMobileRoot(root: RootStore): () => void {
     activeRoot = root;
+    offerAndroidUpdate();
     return () => {
         if (activeRoot === root) activeRoot = undefined;
     };
+}
+
+function offerAndroidUpdate() {
+    const updates = getMobilePlatformHooks().appUpdates;
+    if (!activeRoot || !updates || Date.now() < nextAndroidUpdateCheck) return;
+
+    nextAndroidUpdateCheck = Date.now() + 6 * 60 * 60 * 1000;
+    void updates
+        .check()
+        .then(update => {
+            if (!activeRoot) {
+                nextAndroidUpdateCheck = 0;
+                return;
+            }
+            if (!update || update.version === offeredAndroidVersion) return;
+            offeredAndroidVersion = update.version;
+            toast.info({
+                title: m.desktop_settings_mobile_update_available({ version: update.version }),
+                action: { label: m.desktop_about(), onPress: () => activeRoot?.ui.openSettings('about') },
+            });
+        })
+        .catch(() => {
+            // A foreground check is quiet offline. A later resume can retry sooner after a failed request.
+            nextAndroidUpdateCheck = Date.now() + 5 * 60 * 1000;
+        });
 }
 
 /** Native listeners and platform overrides are installed once, before React boots. */
@@ -56,6 +91,7 @@ export function installPlatformBridge(): () => void {
             .catch(() => undefined);
     };
     const native = isNativeMobile();
+    const android = native && Capacitor.getPlatform() === 'android';
     const shareCleanup = native
         ? Filesystem.rmdir({ path: 'share', directory: Directory.Cache, recursive: true }).catch(() => undefined)
         : Promise.resolve();
@@ -63,6 +99,7 @@ export function installPlatformBridge(): () => void {
     stops.push(
         registerMobilePlatformHooks({
             previewFramePath: '/preview-frame.html',
+            ...(android && { appUpdates: androidUpdates }),
             ...(native && {
                 openExternalUrl: async (url: string) => {
                     const target = new URL(url);
@@ -138,6 +175,7 @@ export function installPlatformBridge(): () => void {
                 if (isActive) {
                     activeRoot?.wake('resume');
                     mobileBackends.wakeSignInPoll();
+                    offerAndroidUpdate();
                 }
             })
         );
@@ -155,7 +193,7 @@ export function installPlatformBridge(): () => void {
                 }
             })
         );
-        if (Capacitor.getPlatform() === 'android') {
+        if (android) {
             listen(
                 App.addListener('backButton', () => {
                     if (!dispatchNativeBack()) void App.minimizeApp().catch(() => undefined);

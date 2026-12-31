@@ -231,6 +231,8 @@ export function checksOf({
 
     for (const job of jobs) counts[CHECK_OF[job.state]]++;
 
+    const waiting = jobs.filter(job => job.state === 'waiting').length;
+
     const total: GitChecks['state'] =
         hasNoChecks({ jobs, state }) && !expected
             ? 'none'
@@ -240,7 +242,7 @@ export function checksOf({
                 ? 'pending'
                 : 'passing';
 
-    return { state: total, ...counts, ...(truncated && { truncated }) };
+    return { state: total, ...counts, ...(waiting > 0 && { waiting }), ...(truncated && { truncated }) };
 }
 
 const CHECK_OF = {

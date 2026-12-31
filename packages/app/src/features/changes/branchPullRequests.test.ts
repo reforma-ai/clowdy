@@ -87,6 +87,19 @@ it('shows no merged PR once the branch has moved past the newest one, and does n
     });
 });
 
+it('keeps an ended PR whose CI the chat follows below the live ones', () => {
+    const open = { number: 45, state: 'open' as const };
+    const merged = { number: 46, state: 'merged' as const, movedPast: true as const };
+    const older = { number: 42, state: 'merged' as const };
+    const isFollowed = ({ number }: { number: number }) => number === 46;
+
+    expect(partitionPullRequests([older, merged, open], isFollowed)).toEqual({
+        visible: [open, merged],
+        archived: [older],
+    });
+    expect(partitionPullRequests([older, merged], isFollowed)).toEqual({ visible: [merged], archived: [older] });
+});
+
 it('shows up to ten newest archived requests alongside the active branch status', () => {
     const closed = Array.from({ length: 15 }, (_, index) => ({ number: index + 2, state: 'closed' as const }));
     const merged = { number: 1, state: 'merged' as const };

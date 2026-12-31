@@ -28,6 +28,7 @@ import {
     MAX_GIT_DISCARD_PATHS,
     MAX_GIT_MESSAGE_CHARS,
     parseGitScope,
+    worktreeCleanupUpdateSchema,
 } from './git';
 import { GITHUB_TOOL_IDS } from './github';
 import {
@@ -49,7 +50,6 @@ import { serverInputSubmissionSchema } from './servers';
 import { SSH_KEY_TYPES } from './sshKey';
 import { SSH_RELAY_OPERATION, SSH_RELAY_PATH } from './sshRelay';
 import { isTerminalSize } from './terminals';
-import { isTimeZoneText, parseUsageDays } from './usage';
 
 export type BackendWorkspaceTransport = 'http' | 'sse' | 'websocket';
 export type BackendWorkspaceMethod = 'GET' | 'PUT' | 'POST' | 'DELETE';
@@ -1319,14 +1319,7 @@ const OPERATION_SPECS = [
         required: ['value'],
         ownerOnly: true,
     }),
-    defineOp({
-        operation: 'usage-get',
-        method: 'GET',
-        path: '/v1/usage',
-        query: { days: candidate => parseUsageDays(candidate) !== undefined, timeZone: isTimeZoneText },
-        required: ['timeZone'],
-        ownerOnly: true,
-    }),
+    defineOp({ operation: 'usage-get', method: 'GET', path: '/v1/usage/counts', ownerOnly: true }),
     defineOp({ operation: 'database-get', method: 'GET', path: '/v1/database', ownerOnly: true }),
     defineOp({
         operation: 'database-compact',
@@ -1351,6 +1344,14 @@ const OPERATION_SPECS = [
         path: '/v1/git-smart-mode',
         ownerOnly: true,
         bodySchema: gitSmartModeUpdateSchema,
+    }),
+    defineOp({ operation: 'worktree-cleanup-get', method: 'GET', path: '/v1/worktree-cleanup', ownerOnly: true }),
+    defineOp({
+        operation: 'worktree-cleanup-set',
+        method: 'POST',
+        path: '/v1/worktree-cleanup',
+        ownerOnly: true,
+        bodySchema: worktreeCleanupUpdateSchema,
     }),
     defineOp({
         operation: 'server-update-get',

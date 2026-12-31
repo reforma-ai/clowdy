@@ -9,7 +9,7 @@ import { Dialog } from 'react-aria-components';
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
 import { useProjectUi } from '../../stores';
 import { appendTextIntoComposer, useHasComposer } from '../chats/composerBridge';
-import { CiLinkButton, CiRunDetails, CiRunIcon, CiRunSummary, CiRunTitle, causeOf } from './CiRunDetails';
+import { CiLinkButton, CiRunDetails, CiRunSummary, CiRunTitle, causeOf } from './CiRunDetails';
 import { fixRequest } from './ciRun';
 import { cardViewOf, rememberCardView } from './ciRunMemory';
 import styles from './PullRequestCiPopover.module.css';
@@ -30,7 +30,7 @@ export interface PullRequestCiPopoverProps {
     onClose: () => void;
 }
 
-/** The CI of a pull request, opened from the counter in its row, which `triggerRef` is. It is read only while the popover is open. */
+/** The CI of a pull request, opened from the bars in its row, which `triggerRef` is. It is read only while the popover is open. */
 export function PullRequestCiPopover({ triggerRef, onClose, ...ci }: PullRequestCiPopoverProps) {
     return (
         <Popover
@@ -75,13 +75,14 @@ const PullRequestCi = observer(function PullRequestCi({
     return (
         <>
             <div className={styles.header}>
-                {run && <CiRunIcon run={run} isPullRequest />}
+                <span className={styles.link}>
+                    <CiLinkButton url={url} title={title} isPullRequest />
+                </span>
                 <Text variant="xs" weight="medium" truncate className={styles.title} title={title}>
                     {/* The row above has the title. */}
                     <CiRunTitle run={run}>{(run && causeOf(run)) ?? title}</CiRunTitle>
                 </Text>
-                {run && <CiRunSummary run={run} besideMark />}
-                <CiLinkButton url={url} title={title} isPullRequest />
+                {run && <CiRunSummary run={run} timeOnly />}
             </div>
             {run ? (
                 <CiRunDetails

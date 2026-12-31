@@ -596,6 +596,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             }
         );
         let worktreeAutoUpdate: WorktreeAutoUpdate | undefined;
+        let worktreeCleanup: WorktreeCleanup | undefined;
         const services: Services = {
             browser,
             desktopTabs,
@@ -679,6 +680,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
             gitLabHosts,
             commitMessages: new CommitMessages({ store, agents, providers, generation: textGeneration }),
             onGitSmartModeChanged: () => worktreeAutoUpdate?.reconfigure(),
+            onWorktreeCleanupChanged: () => worktreeCleanup?.reconfigure(),
         };
 
         // Expire legacy recovery copies in the background; new discards never create them.
@@ -695,7 +697,7 @@ export async function startDaemon(config: Config, options: DaemonOptions = {}): 
         let usageSync: UsageSync | undefined;
         let usageFolding: ReturnType<typeof setInterval> | undefined;
         let stopping: Promise<void> | undefined;
-        const worktreeCleanup = new WorktreeCleanup(services, options.worktreeCleanup || undefined);
+        worktreeCleanup = new WorktreeCleanup(services, options.worktreeCleanup || undefined);
         worktreeAutoUpdate = new WorktreeAutoUpdate(services, options.worktreeAutoUpdate || undefined);
 
         const stop = () =>

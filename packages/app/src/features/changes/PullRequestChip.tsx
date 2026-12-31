@@ -1,13 +1,13 @@
 import { Button } from '@clowdy/components/Button';
 import { GridListItem, RowActionButton, RowControls } from '@clowdy/components/List';
-import { Spinner } from '@clowdy/components/Spinner';
 import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Close } from '@clowdy/icons/12';
-import { CircleCheck, CircleMinus, CircleWarning } from '@clowdy/icons/14';
+import { CircleWarning } from '@clowdy/icons/14';
 import { Github, Gitlab } from '@clowdy/icons/logo';
 
-import { areChecksRunning, hasChecks } from '../ciRuns/ciRun';
+import { JobBars } from '../ciRuns/CiRunDetails';
+import { checkBars, checksSummary, hasChecks } from '../ciRuns/ciRun';
 import { openEffects } from '../openWith';
 import { forgeWords, pullRequestNumber } from './forgeWords';
 import { PULL_REQUEST_STATE_LABEL } from './gitSummary';
@@ -17,42 +17,6 @@ import { PullRequestStatus } from './PullRequestStatus';
 import type { GitChecks, GitPullRequestSummary } from '@clowdy/protocol';
 
 type ChipPullRequest = GitPullRequestSummary & { checks?: GitChecks };
-
-/** The checks of a pull request in short: what failed, and how far the rest got or how many passed. */
-function PullRequestChecks({ checks }: { checks: GitChecks }) {
-    const { state, failing, passing, pending, skipped } = checks;
-    const finished = failing + passing + skipped;
-    const failed = failing > 0 || state === 'failing';
-    const running = areChecksRunning(checks);
-
-    return (
-        <span className={styles.checkCounts} aria-hidden="true">
-            {failed && (
-                <span className={styles.checkCount} data-check="failed">
-                    <CircleWarning className={styles.failed} />
-                    {failing > 0 && failing}
-                </span>
-            )}
-            {running ? (
-                <span className={styles.checkCount} data-check="running">
-                    <Spinner className={styles.running} />
-                    {finished + pending > 0 && `${finished}/${finished + pending}`}
-                </span>
-            ) : passing > 0 ? (
-                <span className={styles.checkCount} data-check="passed">
-                    <CircleCheck className={styles.passed} />
-                    {passing}
-                </span>
-            ) : (
-                !failed && (
-                    <span className={styles.checkCount} data-check="skipped">
-                        <CircleMinus />
-                    </span>
-                )
-            )}
-        </span>
-    );
-}
 
 /** What a screen reader hears of a pull request's row: its state, its title and its checks. A merge request of GitLab (`provider`) says so. */
 export function pullRequestLabel(pr: ChipPullRequest, provider?: 'gitlab'): string {
@@ -97,7 +61,6 @@ export function PullRequestChip({
 }) {
     const words = forgeWords(provider);
     const number = pullRequestNumber(pr.number, provider);
-    const hasEndAffix = hasChecks(pr.checks) || onUnlink !== undefined;
     const statusNote = statusUnknown
         ? m.desktop_git_request_status_unknown()
         : stale
@@ -111,12 +74,13 @@ export function PullRequestChip({
             textValue={`${pr.title} ${number}${sourceLabel ? ` ${sourceLabel}` : ''}`}
             className={styles.row}
             data-stale={stale || undefined}
+            align="start"
             aria-label={statusNote ? `${label}, ${statusNote}` : label}
             icon={
                 provider === 'gitlab' ? (
-                    <Gitlab size={14} aria-hidden="true" />
+                    <Gitlab size={14} className={styles.logo} aria-hidden="true" />
                 ) : (
-                    <Github size={14} aria-hidden="true" />
+                    <Github size={14} className={styles.logo} aria-hidden="true" />
                 )
             }
             onAction={() => {
@@ -124,39 +88,18 @@ export function PullRequestChip({
                 onOpen?.();
             }}
             endAffix={
-                hasEndAffix ? (
-                    <span className={styles.end}>
-                        {hasChecks(pr.checks) && (
-                            <RowControls>
-                                <Button
-                                    size="xs"
-                                    variant="filling"
-                                    color="secondary"
-                                    className={styles.checks}
-                                    preventFocusOnPress
-                                    aria-label={m.desktop_ci_show_checks({ request: number })}
-                                    aria-haspopup="dialog"
-                                    aria-expanded={checksOpen === true}
-                                    onPress={event => onShowChecks(event.target)}
-                                >
-                                    <PullRequestChecks checks={pr.checks} />
-                                </Button>
-                            </RowControls>
-                        )}
-                        {onUnlink && (
-                            <RowControls className={styles.controls}>
-                                <RowActionButton
-                                    icon={<Close size={12} aria-hidden="true" />}
-                                    label={m.desktop_git_unlink_pr({ short: words.short })}
-                                    onPress={onUnlink}
-                                />
-                            </RowControls>
-                        )}
-                    </span>
+                onUnlink ? (
+                    <RowControls className={styles.controls}>
+                        <RowActionButton
+                            icon={<Close size={12} aria-hidden="true" />}
+                            label={m.desktop_git_unlink_pr({ short: words.short })}
+                            onPress={onUnlink}
+                        />
+                    </RowControls>
                 ) : undefined
             }
         >
-            <Text slot="label" className={styles.copy}>
+            <Text slot="label" className={styles.copy} data-beside-control={onUnlink ? true : undefined}>
                 <Text variant="sm" weight="medium" truncate title={pr.title}>
                     {pr.title || number}
                 </Text>
@@ -175,6 +118,26 @@ export function PullRequestChip({
                         </span>
                     )}
                 </Text>
+                {hasChecks(pr.checks) && (
+                    <RowControls className={styles.checks}>
+                        <Button
+                            size="unset"
+                            variant="filling"
+                            color="secondary"
+                            className={styles.checksButton}
+                            contentClassName={styles.checksContent}
+                            preventFocusOnPress
+                            tooltip={checksSummary(pr.checks)}
+                            tooltipDisabled={checksOpen}
+                            aria-label={m.desktop_ci_show_checks({ request: number })}
+                            aria-haspopup="dialog"
+                            aria-expanded={checksOpen === true}
+                            onPress={event => onShowChecks(event.target)}
+                        >
+                            <JobBars jobs={checkBars(pr.checks)} className={styles.bars} />
+                        </Button>
+                    </RowControls>
+                )}
             </Text>
         </GridListItem>
     );

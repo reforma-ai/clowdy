@@ -485,6 +485,8 @@ export interface GitChecks {
     failing: number;
     pending: number;
     skipped: number;
+    /** How many of the pending ones have not started. Absent for none, and from a daemon that does not tell them apart. */
+    waiting?: number;
     /** GitHub has more than `MAX_GIT_CHECKS` checks. The counts cover the first page and `state` also reflects GitHub’s total. */
     truncated?: true;
 }
@@ -1230,3 +1232,23 @@ export const gitSmartModeUpdateSchema = z
     .refine(value => value.enabled !== undefined || value.autoUpdateInterval !== undefined, {
         message: 'At least one of enabled or autoUpdateInterval is required',
     });
+
+/** Supported idle delays before automatic background worktree cleanup reclaims an integrated worktree. */
+export const WORKTREE_CLEANUP_DELAYS = ['off', '1h', '12h', '1d', '3d', '7d'] as const;
+export type WorktreeCleanupDelay = (typeof WORKTREE_CLEANUP_DELAYS)[number];
+export const DEFAULT_WORKTREE_CLEANUP_DELAY: WorktreeCleanupDelay = '12h';
+export const worktreeCleanupDelaySchema = z.enum(WORKTREE_CLEANUP_DELAYS);
+
+/** What `GET` and `POST /v1/worktree-cleanup` answer. */
+export interface WorktreeCleanupSettings {
+    delay: WorktreeCleanupDelay;
+}
+
+/** The body of `POST /v1/worktree-cleanup`. */
+export interface WorktreeCleanupUpdate {
+    delay: WorktreeCleanupDelay;
+}
+
+export const worktreeCleanupUpdateSchema = z.strictObject({
+    delay: worktreeCleanupDelaySchema,
+});
