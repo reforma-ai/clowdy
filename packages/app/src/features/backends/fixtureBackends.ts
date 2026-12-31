@@ -73,7 +73,7 @@ const DESKTOP_APPS: BackendAccountSession[] = [
         id: 'app_pc',
         expiresAt: null,
         current: false,
-        name: 'MAKSIMKACHUE7A6',
+        name: 'OFFICE-PC',
         platform: 'windows',
         machineId: 'machine_pc',
         updatedAt: NOW - 60 * 60_000,

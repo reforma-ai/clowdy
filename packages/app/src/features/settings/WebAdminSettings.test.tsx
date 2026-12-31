@@ -474,7 +474,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
             {
                 id: 'cred_pc',
                 expiresAt: null,
-                name: 'MAKSIMKACHUE7A6',
+                name: 'OFFICE-PC',
                 platform: 'windows',
                 machineId: 'machine_pc',
                 updatedAt: 2_000,
@@ -509,7 +509,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         const list = (label: string) => container.querySelector(`[role="grid"][aria-label="${label}"]`)!;
         const titles = (label: string) =>
             [...list(label).querySelectorAll('[role="row"]')].map(row => row.getAttribute('aria-label'));
-        expect(titles(m.web_desktop_apps())).toEqual(['MAKSIMKACHUE7A6', m.web_desktop_app()]);
+        expect(titles(m.web_desktop_apps())).toEqual(['OFFICE-PC', m.web_desktop_app()]);
         expect(titles(m.web_browsers())).toEqual(['Chrome', 'Safari']);
         expect(
             list(m.web_desktop_apps()).compareDocumentPosition(list(m.web_browsers())) &
@@ -535,7 +535,7 @@ describe('Embedded Account, Organization, People & Cloud Space settings', () => 
         expect(requests).toContainEqual({ path: 'credential-revoke', body: { id: 'cred_old' } });
 
         await press(signOut);
-        expect(dialog().textContent).toContain('MAKSIMKACHUE7A6');
+        expect(dialog().textContent).toContain('OFFICE-PC');
         expect(dialog().textContent).toContain(m.web_sign_out_remote_device_message());
         expect(requests).not.toContainEqual({ path: 'credential-revoke', body: { id: 'cred_pc' } });
         await press(buttonNamed(dialog(), m.web_sign_out()));

@@ -283,6 +283,8 @@ export interface FixtureTransportOptions {
     shell?: FixtureShellScript;
     /** What the agent says to a message: `REPLY` unless a script says otherwise. */
     reply?: string;
+    /** The number the ids of what is made here count from: a page with several devices gives each its own, so no two chats share an id. */
+    firstId?: number;
     /** Advertises durable chat completion generations on `ActivitySnapshot`. */
     chatCompletions?: boolean;
     /** Enables synced per-actor read states in `ActivitySnapshot` and seeds initial per-project read states. */
@@ -458,7 +460,7 @@ export class FixtureTransport implements Transport {
     readonly #log: ClowdyEvent[] = [];
     readonly #subscribers = new Set<(event: ClowdyEvent) => void>();
     #cursor = 1000;
-    #idCounter = 100;
+    #idCounter: number;
     #timelineStarted = false;
     readonly #files = new Map<string, StoredFile>();
     readonly #annotationPins = new Map<string, 'active' | 'released'>();
@@ -528,6 +530,7 @@ export class FixtureTransport implements Transport {
         servers,
         shell,
         reply = REPLY,
+        firstId = 100,
         chatCompletions = false,
         readStates,
         draftSync,
@@ -539,6 +542,7 @@ export class FixtureTransport implements Transport {
         this.#timeline = timeline;
         this.#terminals = new FixtureTerminals(shell);
         this.#reply = reply;
+        this.#idCounter = firstId;
         this.#chatCompletions = chatCompletions;
         this.#readSyncEnabled = readStates !== undefined;
         this.#draftSyncEnabled = Boolean(draftSync || composerDrafts !== undefined || newChatDrafts !== undefined);
