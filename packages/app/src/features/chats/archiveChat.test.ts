@@ -546,6 +546,53 @@ describe('archiveChat with a managed worktree', () => {
         expect(openConfirmModal).not.toHaveBeenCalled();
     });
 
+    it('opens the Archive modal when only idle side chats share the worktree and detaches them on removal', async () => {
+        store.dispose();
+        const data = withFixtureWorkspace(createFixtureData());
+        const source = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        data.chats.push({
+            ...source,
+            id: 'c-side',
+            title: 'Side ask',
+            sideChat: true,
+            orchestratorRunId: undefined,
+            archivedAt: undefined,
+        });
+        const transport = new FixtureTransport({ data });
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        const promise = archiveChat(store, ui(), chat, false);
+        await settle();
+        expect(openConfirmModal).toHaveBeenCalledTimes(1);
+
+        const inputs = [...dialog().querySelectorAll<HTMLInputElement>('input[type="checkbox"]')];
+        await act(async () => inputs[0]!.click());
+        const modalOptions = vi.mocked(openConfirmModal).mock.calls[0]![0];
+        await modalOptions.onConfirm();
+        await expect(promise).resolves.toBe(true);
+        await archived(chat.id, true);
+
+        const sideChat = project().chats.get('c-side')!;
+        expect(sideChat.archivedAt).toBeUndefined();
+        expect(sideChat.workspace).toBeUndefined();
+    });
+
+    it('does not open the Archive modal when archiving a side chat itself', async () => {
+        store.dispose();
+        const data = withFixtureWorkspace(createFixtureData());
+        const source = data.chats.find(chat => chat.id === FIXTURE_WORKSPACE_CHAT_ID)!;
+        source.sideChat = true;
+        store = new RootStore(new FixtureTransport({ data }), { storage: memoryStorage() });
+        await store.load();
+
+        const chat = project().chats.get(FIXTURE_WORKSPACE_CHAT_ID)!;
+        await expect(archiveChat(store, ui(), chat, false)).resolves.toBe(true);
+        await archived(chat.id, true);
+        expect(openConfirmModal).not.toHaveBeenCalled();
+    });
+
     it('archives immediately without a modal when the daemon reports eligible false or legacy response', async () => {
         store.dispose();
         const data = withFixtureWorkspace(createFixtureData());

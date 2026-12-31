@@ -979,6 +979,7 @@ export function fixtureProjectWorktrees(
                     chat.workspace?.folderId === folder.id &&
                     chat.workspace.path === worktree.path
             );
+            const listedChats = chats.filter(chat => !chat.sideChat);
             const workspace = chats[0]?.workspace;
             const locked = worktree.locked;
             const base =
@@ -1008,12 +1009,16 @@ export function fixtureProjectWorktrees(
                 ...(workspace && { workspaceId: workspace.id }),
                 managed: workspace?.managed ?? worktree.path.startsWith(`${FIXTURE_WORKSPACES_ROOT}/`),
                 ...(worktree.active && { active: true }),
-                chats: chats.map(chat => ({ id: chat.id, title: chat.title, archived: chat.archivedAt !== undefined })),
+                chats: listedChats.map(chat => ({
+                    id: chat.id,
+                    title: chat.title,
+                    archived: chat.archivedAt !== undefined,
+                })),
                 ...(locked !== undefined
                     ? { blocked: 'locked' as const }
                     : elsewhere
                       ? { blocked: 'other-space' as const }
-                      : chats.some(chat => chat.archivedAt === undefined) && { blocked: 'chats' as const }),
+                      : listedChats.some(chat => chat.archivedAt === undefined) && { blocked: 'chats' as const }),
             };
         });
 

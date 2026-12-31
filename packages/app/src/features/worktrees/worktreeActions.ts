@@ -99,7 +99,19 @@ export async function readWorktree({ root, projectId, daemonId, folderId, path, 
     return { worktree: fallback, snapshot, forgotten: true };
 }
 
-/** Direct links as reported by Git's worktree list or the more recent chat snapshot. */
+function isLinkedToWorktree(
+    chat: Chat,
+    worktree: Pick<WorktreeInfo, 'path' | 'workspaceId'>,
+    folderId: FolderId
+): boolean {
+    return Boolean(
+        chat.workspace &&
+            ((worktree.workspaceId && chat.workspace.id === worktree.workspaceId) ||
+                (chat.workspace.folderId === folderId && samePath(chat.workspace.path, worktree.path)))
+    );
+}
+
+/** Direct non-side-chat links as reported by Git's worktree list or the more recent chat snapshot. */
 export function linkedChatIds(
     worktree: Pick<WorktreeInfo, 'path' | 'workspaceId' | 'chats'>,
     snapshot: Pick<ProjectSnapshot, 'chats' | 'runs'>,
@@ -107,12 +119,7 @@ export function linkedChatIds(
 ): Set<string> {
     const linked = new Set(worktree.chats.map(chat => chat.id));
     for (const chat of snapshot.chats) {
-        if (
-            chat.workspace &&
-            ((worktree.workspaceId && chat.workspace.id === worktree.workspaceId) ||
-                (chat.workspace.folderId === folderId && samePath(chat.workspace.path, worktree.path)))
-        )
-            linked.add(chat.id);
+        if (!chat.sideChat && isLinkedToWorktree(chat, worktree, folderId)) linked.add(chat.id);
     }
     return linked;
 }
@@ -142,12 +149,16 @@ export function affectedChats(
     const candidateIds = new Set(candidates.map(chat => chat.id));
     const roots = candidates.filter(chat => !ancestorChats(chats, chat.id).some(parent => candidateIds.has(parent.id)));
     const ids = new Set(affected.map(chat => chat.id));
+    const linkedSideChats = snapshot.chats.filter(
+        chat => chat.sideChat && isLinkedToWorktree(chat, worktree, folderId)
+    );
+    const runTargets = [...affected, ...linkedSideChats];
     const busy = snapshot.runs.find(
         run =>
             !isTerminalRunStatus(run.status) &&
-            affected.some(chat => run.chatId === chat.id || run.rootRunId === chat.orchestratorRunId)
+            runTargets.some(chat => run.chatId === chat.id || run.rootRunId === chat.orchestratorRunId)
     );
-    const busyChat = busy && (chats.get(busy.chatId ?? '') ?? chatOfRun(affected, busy));
+    const busyChat = busy && (chats.get(busy.chatId ?? '') ?? chatOfRun(runTargets, busy));
     return {
         roots,
         affected,

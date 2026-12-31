@@ -562,12 +562,13 @@ async function removeWithChat(
 ): Promise<() => unknown> {
     const { store, config } = services;
     const chat = requireChat(store, command.chatId);
-    // An archived chat of the same worktree may still hold a session open in it.
-    const archived = (chat.workspace ? chatsOfWorkspace(store.db, chat.workspace.id) : []).filter(
-        id => getChat(store.db, id)?.archivedAt !== undefined
-    );
+    // An archived chat or an idle side chat of the same worktree may still hold a session open in it.
+    const linked = (chat.workspace ? chatsOfWorkspace(store.db, chat.workspace.id) : []).filter(id => {
+        const candidate = getChat(store.db, id);
+        return candidate !== undefined && (candidate.archivedAt !== undefined || candidate.sideChat === true);
+    });
 
-    const closing = closeIdleSessions(services, workflowTree(store, chat.id), archived);
+    const closing = closeIdleSessions(services, workflowTree(store, chat.id), linked);
     if (closing) await closing;
     cancelWorkflowsOfTree(services, chat.id, `The chat that started the workflow was ${done}`);
 

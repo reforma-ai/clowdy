@@ -2304,18 +2304,26 @@ export class FixtureTransport implements Transport {
             blockedReason,
         });
 
+        if (chat.sideChat) return blocked('Side chats do not own a worktree', false);
         if (!workspace.managed) return blocked('Clowdy did not make this worktree', false);
 
         const below = new Set([chat.id, ...this.#threadsBelow(chat).map(thread => thread.id)]);
         const other = this.#data.chats.find(
-            each => each.workspace?.id === workspace.id && each.archivedAt === undefined && !below.has(each.id)
+            each =>
+                !each.sideChat &&
+                each.workspace?.id === workspace.id &&
+                each.archivedAt === undefined &&
+                !below.has(each.id)
         );
 
         if (other) return blocked(`The chat "${other.title}" works in this worktree too`, false);
         if (!workspace.ready) return blocked('The worktree is gone from the disk', false);
         if (!folder) return blocked('The folder of this worktree is gone', true);
         if (row?.locked !== undefined) return blocked('The worktree is locked', true);
-        if (row?.active) return blocked('A run is still working in this worktree', true);
+        const busyLinked = this.#data.chats.some(
+            each => each.workspace?.id === workspace.id && !below.has(each.id) && this.#isChatBusy(each)
+        );
+        if (row?.active || busyLinked) return blocked('A run is still working in this worktree', true);
         if (row?.blocked === 'other-space') return blocked('Another space or folder has chats in this worktree', true);
 
         const head = this.#data.git[folder.path];
@@ -2419,7 +2427,13 @@ export class FixtureTransport implements Transport {
         this.#opened.delete(workspace.id);
 
         for (const linked of this.#data.chats.filter(each => each.workspace?.id === workspace.id)) {
-            linked.workspace = { ...linked.workspace!, ready: false };
+            if (linked.sideChat) {
+                linked.folderId = linked.folderId ?? workspace.folderId;
+                delete linked.workspace;
+                delete linked.lastRun;
+            } else {
+                linked.workspace = { ...linked.workspace!, ready: false };
+            }
             this.#emit(linked.projectId, { type: 'chat.upserted', chat: linked });
         }
     }
@@ -2513,8 +2527,9 @@ export class FixtureTransport implements Transport {
                 'invalid',
                 'Finishing a missing worktree requires confirmed chats and leaves files and branch untouched'
             );
+        const mainLinkedHere = linkedHere.filter(chat => !chat.sideChat);
         if (command.forgetMissing && listed) return fail('conflict', 'Git lists this worktree again');
-        if (!listed && (!command.forgetMissing || !linkedHere.length))
+        if (!listed && (!command.forgetMissing || !mainLinkedHere.length))
             return fail('conflict', 'Git does not list it as a worktree of the folder');
         if (
             command.forgetMissing &&
@@ -2536,7 +2551,7 @@ export class FixtureTransport implements Transport {
             changes: 0,
             submodules: false,
             managed: false,
-            chats: linkedHere.map(chat => ({
+            chats: mainLinkedHere.map(chat => ({
                 id: chat.id,
                 title: chat.title,
                 archived: chat.archivedAt !== undefined,
@@ -2578,8 +2593,12 @@ export class FixtureTransport implements Transport {
 
         if (busy && !command.chatDisposition)
             return fail('conflict', `The chat "${busy.title}" works in this worktree`);
+        const sideChatsHere = linkedHere.filter(chat => chat.sideChat);
         if ((command.chatDisposition ? affected : linked).some(chat => this.#isChatBusy(chat))) {
             return fail('conflict', 'The agents of this chat or of its threads are still working. Stop them first.');
+        }
+        if (sideChatsHere.some(chat => this.#isChatBusy(chat))) {
+            return fail('conflict', 'A run is still working in this worktree');
         }
 
         if (worktree.active) return fail('conflict', 'A run is still working in this worktree');
@@ -2642,6 +2661,13 @@ export class FixtureTransport implements Transport {
             }
         } else if (command.chatDisposition === 'delete') {
             this.#deleteChats(affected);
+        }
+
+        for (const sideChat of sideChatsHere) {
+            sideChat.folderId = sideChat.folderId ?? folder.id;
+            delete sideChat.workspace;
+            delete sideChat.lastRun;
+            this.#emit(sideChat.projectId, { type: 'chat.upserted', chat: sideChat });
         }
 
         const edits = this.#worktreeEdits(folder.path);
