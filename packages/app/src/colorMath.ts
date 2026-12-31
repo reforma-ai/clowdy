@@ -248,7 +248,7 @@ export function compositeOver(fg: Rgb, alpha: number, bg: Rgb): Rgb {
 export function pickReadableForeground(backgroundHex: string): '#ffffff' | '#141414' {
     const { l } = rgbToOklch(hexToRgb(backgroundHex));
 
-    return l >= 0.78 ? '#141414' : '#ffffff';
+    return l >= 0.74 ? '#141414' : '#ffffff';
 }
 
 /** Adjusts OKLCH lightness until the color meets `minRatio` contrast against `againstHex`, keeping its hue. */

@@ -1,3 +1,5 @@
+import { SHIKI_THEME_DARK, SHIKI_THEME_LIGHT } from '@clowdy/constants';
+
 import {
     clamp,
     compositeOver,
@@ -24,9 +26,37 @@ export interface ColorSchemeConfig {
     contrast: number;
 }
 
+export interface CodeSyntaxPalette {
+    keyword: string;
+    string: string;
+    number: string;
+    comment: string;
+    function: string;
+    type: string;
+    tag: string;
+}
+
+/** Inline TextMate theme accepted directly by Shiki for VS Code themes not bundled in `shiki`. */
+export interface ShikiCustomTheme {
+    name: string;
+    type: ThemeMode;
+    colors: Record<string, string>;
+    tokenColors: Array<{
+        scope: string | string[];
+        settings: { foreground?: string; fontStyle?: string };
+    }>;
+}
+
+export type CodeHighlighterTheme = string | ShikiCustomTheme;
+
 export interface ColorSchemePreset {
     id: string;
+    label: string;
     config: ColorSchemeConfig;
+    /** Bundled Shiki theme name or inline TextMate theme for chat code blocks. */
+    shikiTheme?: CodeHighlighterTheme;
+    /** Syntax token colors (`--color-code-*`) for CodeMirror editors and diff views. */
+    codeTokens?: CodeSyntaxPalette;
 }
 
 /** Account-synced custom theme per mode (at most one custom light and one custom dark theme). */
@@ -51,12 +81,410 @@ export const DEFAULT_CONTRAST = 40;
 export const DEFAULT_PRESET_ID = 'default';
 export const CUSTOM_THEME_ID = 'custom';
 
+const TOKYO_NIGHT_LIGHT_SHIKI_THEME: ShikiCustomTheme = {
+    name: 'tokyo-night-light',
+    type: 'light',
+    colors: {
+        'editor.background': '#d5d6db',
+        'editor.foreground': '#343b58',
+    },
+    tokenColors: [
+        {
+            scope: ['comment', 'punctuation.definition.comment'],
+            settings: { foreground: '#6c6e75', fontStyle: 'italic' },
+        },
+        {
+            scope: ['keyword', 'storage.type', 'storage.modifier', 'keyword.control', 'keyword.operator.expression'],
+            settings: { foreground: '#5a4a78' },
+        },
+        { scope: ['keyword.operator', 'punctuation'], settings: { foreground: '#40434f' } },
+        { scope: ['string', 'string.quoted', 'punctuation.definition.string'], settings: { foreground: '#485e30' } },
+        {
+            scope: ['constant.numeric', 'constant.language', 'constant.character', 'support.constant'],
+            settings: { foreground: '#965027' },
+        },
+        {
+            scope: ['entity.name.function', 'support.function', 'meta.function-call'],
+            settings: { foreground: '#34548a' },
+        },
+        {
+            scope: [
+                'entity.name.type',
+                'entity.name.class',
+                'support.type',
+                'support.class',
+                'entity.other.inherited-class',
+            ],
+            settings: { foreground: '#166775' },
+        },
+        { scope: ['entity.name.tag', 'meta.tag', 'variable.language'], settings: { foreground: '#8c4351' } },
+        {
+            scope: ['entity.other.attribute-name', 'variable.other.property', 'support.type.property-name'],
+            settings: { foreground: '#33635c' },
+        },
+        { scope: ['variable', 'variable.parameter'], settings: { foreground: '#343b58' } },
+    ],
+};
+
+const COBALT2_SHIKI_THEME: ShikiCustomTheme = {
+    name: 'cobalt2',
+    type: 'dark',
+    colors: {
+        'editor.background': '#193549',
+        'editor.foreground': '#ffffff',
+    },
+    tokenColors: [
+        {
+            scope: ['comment', 'punctuation.definition.comment'],
+            settings: { foreground: '#0088ff', fontStyle: 'italic' },
+        },
+        {
+            scope: ['keyword', 'storage.type', 'storage.modifier', 'keyword.control', 'keyword.operator'],
+            settings: { foreground: '#ff9d00' },
+        },
+        { scope: ['string', 'string.quoted', 'punctuation.definition.string'], settings: { foreground: '#a5ff90' } },
+        {
+            scope: ['constant.numeric', 'constant.language', 'constant.character', 'support.constant'],
+            settings: { foreground: '#ff628c' },
+        },
+        {
+            scope: ['entity.name.function', 'support.function', 'meta.function-call', 'entity.other.attribute-name'],
+            settings: { foreground: '#ffc600' },
+        },
+        {
+            scope: [
+                'entity.name.type',
+                'entity.name.class',
+                'support.type',
+                'support.class',
+                'entity.other.inherited-class',
+            ],
+            settings: { foreground: '#80ffbb' },
+        },
+        {
+            scope: ['entity.name.tag', 'variable.other.property', 'support.type.property-name'],
+            settings: { foreground: '#9effff' },
+        },
+        { scope: ['variable', 'variable.parameter'], settings: { foreground: '#e1efff' } },
+    ],
+};
+
 export const LIGHT_PRESETS: readonly ColorSchemePreset[] = [
-    { id: 'default', config: { base: '#f8f7f5', accent: '#d97348', contrast: 40 } },
+    {
+        id: 'default',
+        label: 'Reforma',
+        config: { base: '#f8f7f5', accent: '#d97348', contrast: 40 },
+        shikiTheme: SHIKI_THEME_LIGHT,
+    },
+    {
+        id: 'github',
+        label: 'GitHub',
+        config: { base: '#ffffff', accent: '#0969da', contrast: 42 },
+        shikiTheme: 'github-light',
+        codeTokens: {
+            keyword: '#cf222e',
+            string: '#0a3069',
+            number: '#0550ae',
+            comment: '#57606a',
+            function: '#8250df',
+            type: '#953800',
+            tag: '#116329',
+        },
+    },
+    {
+        id: 'atom-one',
+        label: 'Atom One',
+        config: { base: '#fafafa', accent: '#4078f2', contrast: 40 },
+        shikiTheme: 'one-light',
+        codeTokens: {
+            keyword: '#a626a4',
+            string: '#50a14f',
+            number: '#986801',
+            comment: '#787a82',
+            function: '#4078f2',
+            type: '#c18401',
+            tag: '#e45649',
+        },
+    },
+    {
+        id: 'ayu',
+        label: 'Ayu',
+        config: { base: '#fcfcfc', accent: '#fa8d3e', contrast: 42 },
+        shikiTheme: 'ayu-light',
+        codeTokens: {
+            keyword: '#fa8532',
+            string: '#6c9300',
+            number: '#a37acc',
+            comment: '#787b80',
+            function: '#c78500',
+            type: '#2889ab',
+            tag: '#2889ab',
+        },
+    },
+    {
+        id: 'catppuccin',
+        label: 'Catppuccin',
+        config: { base: '#eff1f5', accent: '#8839ef', contrast: 42 },
+        shikiTheme: 'catppuccin-latte',
+        codeTokens: {
+            keyword: '#8839ef',
+            string: '#40a02b',
+            number: '#fe640b',
+            comment: '#6c6f85',
+            function: '#1e66f5',
+            type: '#df8e1d',
+            tag: '#d20f39',
+        },
+    },
+    {
+        id: 'tokyo-night',
+        label: 'Tokyo Night',
+        config: { base: '#d5d6db', accent: '#34548a', contrast: 42 },
+        shikiTheme: TOKYO_NIGHT_LIGHT_SHIKI_THEME,
+        codeTokens: {
+            keyword: '#5a4a78',
+            string: '#485e30',
+            number: '#965027',
+            comment: '#6c6e75',
+            function: '#34548a',
+            type: '#166775',
+            tag: '#8c4351',
+        },
+    },
+    {
+        id: 'gruvbox',
+        label: 'Gruvbox',
+        config: { base: '#fbf1c7', accent: '#d65d0e', contrast: 44 },
+        shikiTheme: 'gruvbox-light-medium',
+        codeTokens: {
+            keyword: '#9d0006',
+            string: '#79740e',
+            number: '#8f3f71',
+            comment: '#7c6f64',
+            function: '#b57614',
+            type: '#076678',
+            tag: '#427b58',
+        },
+    },
+    {
+        id: 'solarized',
+        label: 'Solarized',
+        config: { base: '#fdf6e3', accent: '#268bd2', contrast: 44 },
+        shikiTheme: 'solarized-light',
+        codeTokens: {
+            keyword: '#859900',
+            string: '#2aa198',
+            number: '#d33682',
+            comment: '#78888a',
+            function: '#268bd2',
+            type: '#cb4b16',
+            tag: '#dc322f',
+        },
+    },
+    {
+        id: 'rose-pine',
+        label: 'Rosé Pine',
+        config: { base: '#faf4ed', accent: '#b4637a', contrast: 42 },
+        shikiTheme: 'rose-pine-dawn',
+        codeTokens: {
+            keyword: '#286983',
+            string: '#c97d1c',
+            number: '#b4637a',
+            comment: '#797593',
+            function: '#907aa9',
+            type: '#56949f',
+            tag: '#b4637a',
+        },
+    },
+    {
+        id: 'everforest',
+        label: 'Everforest',
+        config: { base: '#f3ead3', accent: '#5a8f49', contrast: 42 },
+        shikiTheme: 'everforest-light',
+        codeTokens: {
+            keyword: '#e6504d',
+            string: '#b58200',
+            number: '#c752a3',
+            comment: '#7b8779',
+            function: '#6f8500',
+            type: '#3a94c5',
+            tag: '#d96b1c',
+        },
+    },
 ];
 
 export const DARK_PRESETS: readonly ColorSchemePreset[] = [
-    { id: 'default', config: { base: '#242526', accent: '#d97348', contrast: 40 } },
+    {
+        id: 'default',
+        label: 'Reforma',
+        config: { base: '#242526', accent: '#d97348', contrast: 40 },
+        shikiTheme: SHIKI_THEME_DARK,
+    },
+    {
+        id: 'github',
+        label: 'GitHub',
+        config: { base: '#0d1117', accent: '#2f81f7', contrast: 45 },
+        shikiTheme: 'github-dark-default',
+        codeTokens: {
+            keyword: '#ff7b72',
+            string: '#a5d6ff',
+            number: '#79c0ff',
+            comment: '#8b949e',
+            function: '#d2a8ff',
+            type: '#ffa657',
+            tag: '#7ee787',
+        },
+    },
+    {
+        id: 'atom-one',
+        label: 'Atom One',
+        config: { base: '#282c34', accent: '#528bff', contrast: 42 },
+        shikiTheme: 'one-dark-pro',
+        codeTokens: {
+            keyword: '#c678dd',
+            string: '#98c379',
+            number: '#d19a66',
+            comment: '#7f848e',
+            function: '#61afef',
+            type: '#e5c07b',
+            tag: '#e06c75',
+        },
+    },
+    {
+        id: 'ayu',
+        label: 'Ayu',
+        config: { base: '#0b0e14', accent: '#e6b450', contrast: 45 },
+        shikiTheme: 'ayu-dark',
+        codeTokens: {
+            keyword: '#ff8f40',
+            string: '#aad94c',
+            number: '#d2a6ff',
+            comment: '#6c7989',
+            function: '#ffb454',
+            type: '#39bae6',
+            tag: '#59c2ff',
+        },
+    },
+    {
+        id: 'catppuccin',
+        label: 'Catppuccin',
+        config: { base: '#1e1e2e', accent: '#cba6f7', contrast: 42 },
+        shikiTheme: 'catppuccin-mocha',
+        codeTokens: {
+            keyword: '#cba6f7',
+            string: '#a6e3a1',
+            number: '#fab387',
+            comment: '#9399b2',
+            function: '#89b4fa',
+            type: '#f9e2af',
+            tag: '#f38ba8',
+        },
+    },
+    {
+        id: 'nord',
+        label: 'Nord',
+        config: { base: '#2e3440', accent: '#88c0d0', contrast: 42 },
+        shikiTheme: 'nord',
+        codeTokens: {
+            keyword: '#81a1c1',
+            string: '#a3be8c',
+            number: '#b48ead',
+            comment: '#7b88a1',
+            function: '#88c0d0',
+            type: '#8fbcbb',
+            tag: '#bf616a',
+        },
+    },
+    {
+        id: 'cobalt2',
+        label: 'Cobalt2',
+        config: { base: '#193549', accent: '#ffc600', contrast: 45 },
+        shikiTheme: COBALT2_SHIKI_THEME,
+        codeTokens: {
+            keyword: '#ff9d00',
+            string: '#a5ff90',
+            number: '#ff628c',
+            comment: '#4aa3ff',
+            function: '#ffc600',
+            type: '#80ffbb',
+            tag: '#9effff',
+        },
+    },
+    {
+        id: 'monokai',
+        label: 'Monokai',
+        config: { base: '#272822', accent: '#f92672', contrast: 44 },
+        shikiTheme: 'monokai',
+        codeTokens: {
+            keyword: '#f92672',
+            string: '#e6db74',
+            number: '#ae81ff',
+            comment: '#88846f',
+            function: '#a6e22e',
+            type: '#66d9ef',
+            tag: '#f92672',
+        },
+    },
+    {
+        id: 'synthwave-84',
+        label: "SynthWave '84",
+        config: { base: '#262335', accent: '#ff7edb', contrast: 48 },
+        shikiTheme: 'synthwave-84',
+        codeTokens: {
+            keyword: '#fede5d',
+            string: '#ff8b39',
+            number: '#f97e72',
+            comment: '#848bbd',
+            function: '#36f9f6',
+            type: '#fe4450',
+            tag: '#72f1b8',
+        },
+    },
+    {
+        id: 'everforest',
+        label: 'Everforest',
+        config: { base: '#2d353b', accent: '#a7c080', contrast: 42 },
+        shikiTheme: 'everforest-dark',
+        codeTokens: {
+            keyword: '#e67e80',
+            string: '#dbbc7f',
+            number: '#d699b6',
+            comment: '#859289',
+            function: '#a7c080',
+            type: '#7fbbb3',
+            tag: '#e69875',
+        },
+    },
+    {
+        id: 'dracula',
+        label: 'Dracula',
+        config: { base: '#282a36', accent: '#bd93f9', contrast: 45 },
+        shikiTheme: 'dracula',
+        codeTokens: {
+            keyword: '#ff79c6',
+            string: '#f1fa8c',
+            number: '#bd93f9',
+            comment: '#7e8ec0',
+            function: '#50fa7b',
+            type: '#8be9fd',
+            tag: '#ff79c6',
+        },
+    },
+    {
+        id: 'solarized',
+        label: 'Solarized',
+        config: { base: '#002b36', accent: '#2aa198', contrast: 44 },
+        shikiTheme: 'solarized-dark',
+        codeTokens: {
+            keyword: '#859900',
+            string: '#2aa198',
+            number: '#d33682',
+            comment: '#738d94',
+            function: '#268bd2',
+            type: '#cb4b16',
+            tag: '#dc322f',
+        },
+    },
 ];
 
 export function presetsForMode(mode: ThemeMode): readonly ColorSchemePreset[] {
@@ -187,6 +615,28 @@ export function resolveModeConfig(state: ColorSchemeState, mode: ThemeMode): Col
     }
 
     return findPreset(mode, activeId)?.config ?? defaultModeConfig(mode);
+}
+
+/** Returns the Shiki syntax theme matching the active preset, or a polarity-safe default for Custom schemes. */
+export function resolveCodeHighlighterTheme(state: ColorSchemeState, mode: ThemeMode): CodeHighlighterTheme {
+    const activeId = resolveActiveId(state, mode);
+    const preset = findPreset(mode, activeId);
+    if (preset?.shikiTheme) return preset.shikiTheme;
+
+    const config = resolveModeConfig(state, mode);
+
+    return inferModeFromBase(config.base) === 'dark' ? SHIKI_THEME_DARK : SHIKI_THEME_LIGHT;
+}
+
+function applyCodeSyntaxTokens(tokens: Record<string, string>, palette?: CodeSyntaxPalette): void {
+    if (!palette) return;
+    tokens['--color-code-keyword'] = palette.keyword;
+    tokens['--color-code-string'] = palette.string;
+    tokens['--color-code-number'] = palette.number;
+    tokens['--color-code-comment'] = palette.comment;
+    tokens['--color-code-function'] = palette.function;
+    tokens['--color-code-type'] = palette.type;
+    tokens['--color-code-tag'] = palette.tag;
 }
 
 /** Formats a mode's scheme into a compact Linear-style shareable string. */
@@ -753,6 +1203,9 @@ export function buildColorSchemeCss(state: ColorSchemeState, preview?: ColorSche
     if (lightCustom) {
         const config = lightPreview ?? resolveModeConfig(state, 'light');
         const lightTokens = generateModeTokens(config, 'light');
+        if (!lightPreview) {
+            applyCodeSyntaxTokens(lightTokens, findPreset('light', resolveActiveId(state, 'light'))?.codeTokens);
+        }
         blocks.push(
             serializeBlock(":root[data-color-scheme]:not(.dark), [data-color-scheme] [data-theme='light']", lightTokens)
         );
@@ -763,6 +1216,9 @@ export function buildColorSchemeCss(state: ColorSchemeState, preview?: ColorSche
     if (darkCustom) {
         const config = darkPreview ?? resolveModeConfig(state, 'dark');
         const darkTokens = generateModeTokens(config, 'dark');
+        if (!darkPreview) {
+            applyCodeSyntaxTokens(darkTokens, findPreset('dark', resolveActiveId(state, 'dark'))?.codeTokens);
+        }
         blocks.push(serializeBlock(".dark[data-color-scheme], [data-color-scheme] [data-theme='dark']", darkTokens));
     } else {
         blocks.push(serializeBlock("[data-color-scheme] [data-theme='dark']", WARM_WORKSHOP_PRIMITIVES));

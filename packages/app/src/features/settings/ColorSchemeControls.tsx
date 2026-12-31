@@ -14,7 +14,9 @@ import { type CSSProperties, Fragment, useEffect, useRef, useState } from 'react
 import { pickReadableForeground } from '../../colorMath';
 import {
     type ColorSchemeConfig,
+    type ColorSchemePreset,
     CUSTOM_THEME_ID,
+    DEFAULT_PRESET_ID,
     formatThemeString,
     presetsForMode,
     resolveActiveId,
@@ -37,13 +39,8 @@ const LIGHT_BASE_SWATCHES = ['#f8f7f5', '#ffffff', '#f4f6f9', '#f4f7f4', '#faf5f
 const DARK_BASE_SWATCHES = ['#242526', '#111214', '#14151a', '#121824', '#141d18', '#1c1622', '#1d1916', '#18181b'];
 const ACCENT_SWATCHES = ['#d97348', '#5e6ad2', '#4f83f3', '#3f8a5c', '#d44d7a', '#a975f7', '#d9962b', '#e05a4f'];
 
-function presetLabel(id: string): string {
-    switch (id) {
-        case 'default':
-            return m.desktop_color_scheme_preset_default();
-        default:
-            return id;
-    }
+function presetLabel(preset: ColorSchemePreset): string {
+    return preset.id === DEFAULT_PRESET_ID ? m.desktop_color_scheme_preset_default() : preset.label;
 }
 
 function ThemeBadge({ config }: { config: ColorSchemeConfig }) {
@@ -151,7 +148,7 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
         const items: ThemeSelectOption[] = [
             ...presetsForMode(mode).map(preset => ({
                 id: preset.id,
-                label: presetLabel(preset.id),
+                label: presetLabel(preset),
                 config: preset.config,
             })),
             ...(savedCustom
