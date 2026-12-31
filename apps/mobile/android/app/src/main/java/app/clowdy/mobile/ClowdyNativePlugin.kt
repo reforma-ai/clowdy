@@ -52,7 +52,7 @@ class ClowdyNativePlugin : Plugin() {
             val title = required(call, "title")
             val body = required(call, "body")
             val kind = required(call, "kind")
-            require(id >= 0 && projectId.isNotEmpty() && chatId.isNotEmpty() && StatusNotifications.icon(kind) != 0)
+            require(id >= 0 && projectId.isNotEmpty() && chatId.isNotEmpty() && StatusNotifications.dot(kind) != 0)
             val notification = JSObject().put("id", id).put("title", title).put("body", body).put("extra", extra)
             val tap = Intent(context, MainActivity::class.java).apply {
                 action = Intent.ACTION_MAIN

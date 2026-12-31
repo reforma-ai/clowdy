@@ -52,4 +52,20 @@ public class StatusNotificationsTest {
             "machine-1", "completion", null
         ));
     }
+
+    @Test public void mapsStatusKindsToDesktopDotTonesAndDrawables() {
+        assertEquals("warning", StatusNotifications.dotTone("completion"));
+        assertEquals("warning", StatusNotifications.dotTone("reply"));
+        assertEquals("accent", StatusNotifications.dotTone("attention"));
+        assertEquals("danger", StatusNotifications.dotTone("failure"));
+        assertNull(StatusNotifications.dotTone("unknown"));
+        assertNull(StatusNotifications.dotTone(null));
+
+        assertEquals(R.drawable.ic_status_dot_warning, StatusNotifications.dot("completion"));
+        assertEquals(R.drawable.ic_status_dot_warning, StatusNotifications.dot("reply"));
+        assertEquals(R.drawable.ic_status_dot_accent, StatusNotifications.dot("attention"));
+        assertEquals(R.drawable.ic_status_dot_danger, StatusNotifications.dot("failure"));
+        assertEquals(0, StatusNotifications.dot("unknown"));
+        assertEquals(0, StatusNotifications.dot(null));
+    }
 }

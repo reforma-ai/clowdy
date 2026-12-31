@@ -3,4 +3,5 @@
     <color name="launch_background">#242526</color>
     <color name="launcher_background">#1B1C1D</color>
     <color name="brand_foreground">#F0ECE8</color>
+    <color name="status_accent">#8C8AFA</color>
 </resources>
