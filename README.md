@@ -31,7 +31,7 @@ Running one coding agent is easy. Running a whole team across several projects w
 
 And it all feels effortless: the tools you use dozens of times a day are right beside the conversation, not scattered across apps and terminal windows.
 
-The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), changes to the mobile app and its shared packages on `main` publish Android APKs to the mobile GitHub prerelease and upload iPhone and iPad builds to TestFlight. An optional Nightly app builds from `next` and can be installed alongside Stable. The GitHub APK checks its own channel for updates in Settings.
+The Capacitor app for **iPhone, iPad and Android** is in development preview, awaiting device verification. It bundles the workspace UI with Clowdy Cloud and self-hosted sign-in, native networking, secure credentials and system sharing. System notifications for activity received while the app is running are awaiting integration. Develop it with `./clowdy mobile dev` and build with `./clowdy mobile build`. Once [mobile signing is configured](apps/mobile/RELEASING.md), changes to the mobile app and its shared packages on `main` publish Android APKs to the mobile GitHub prerelease and upload iPhone and iPad builds to TestFlight. An optional Nightly app builds from `next` and can be installed alongside Stable. The GitHub APK checks its own channel for updates in Settings.
 
 ## Installation
 
@@ -122,7 +122,7 @@ Choose how far the agent can go on its own:
 
 Set when the agent asks you to make a decision, which reviews to run and how to deliver the changes. You can step in at any point.
 
-**Steer or queue — your choice.** Keep writing while an agent is working. Steer sends new instructions as soon as the agent can receive them; Queue lets it finish its current turn before starting the next. Queue several follow-ups, reorder or edit them, or send one early. Choose your preferred behavior in Settings → Chat and use Cmd+Enter on macOS or Ctrl+Enter on Windows for the other option.
+**Steer or queue — your choice.** Keep writing while an agent is working. Steer sends new instructions as soon as the agent can receive them; Queue lets it finish its current turn before starting the next. Queue several follow-ups, reorder or edit them, or send one early. Choose your preferred behavior in Settings → Chat and use Cmd+Enter on macOS or Ctrl+Enter on Windows for the other option, or right-click Send (hold it on a phone) to pick one for a single message.
 
 **Outputs in one place** (awaiting integration): The Info panel lists the files, folders, links and generated images a chat, its threads and its tasks produced, so a plan, report, image preview or link is one click away.
 

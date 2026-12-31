@@ -1,5 +1,5 @@
 import { triggerHaptic } from '@clowdy/lib/haptics';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 
 import { attachHorizontalSwipe } from '../../gestures/horizontalSwipe';
 import { swipeDecision } from '../../gestures/swipeTracker';
@@ -24,14 +24,12 @@ function movesInside(target: EventTarget | null): boolean {
 
 /**
  * Slides between the views with two fingers. From the chat, one finger can open the list from the left half or the tools from the right half, and close the list over the chat
- * beside it. In the tools, one finger moves between tabs, with the chat before the first tab. The chat scales and darkens as either side opens.
- * Returns whether the fingers hold the track now.
+ * beside it. In the tools, one finger moves between tabs, with the chat before the first tab. Returns the view being pulled in, if a swipe holds the track.
  */
 export function useViewSwipe(
     track: RefObject<HTMLElement | null>,
     options: {
         view: MobileView;
-        chat: RefObject<HTMLElement | null>;
         /** What darkens the chat beside the list. */
         shade: RefObject<HTMLElement | null>;
         /** The view can be gone to. */
@@ -43,58 +41,83 @@ export function useViewSwipe(
         tabs: readonly SidePanelTab[];
         onShowTab: (tab: SidePanelTab) => void;
     }
-): boolean {
-    const [dragging, setDragging] = useState(false);
+): MobileView | undefined {
+    const [destination, setDestination] = useState<MobileView>();
     const latest = useRef(options);
+    const { shade } = options;
 
     useEffect(() => {
         latest.current = options;
     });
+
+    useLayoutEffect(() => {
+        if (destination !== undefined) return;
+        // The committed view and its transition must be in place before removing the last drag position.
+        track.current?.style.removeProperty('transform');
+        shade.current?.style.removeProperty('opacity');
+    }, [destination, shade, track]);
 
     useEffect(() => {
         const node = track.current;
         if (!node) return;
 
         let swipeTab: SidePanelTab | undefined;
+        let drag: { offsets: Record<MobileView, number>; offset: number; destination: MobileView } | undefined;
+        let frame: number | undefined;
 
         const neighbor = (x: number): MobileView | undefined => {
             const next = VIEWS[VIEWS.indexOf(latest.current.view) - Math.sign(x)];
             return next && next !== latest.current.view && latest.current.has(next) ? next : undefined;
         };
-        const spanTo = (view: MobileView) =>
-            Math.abs(latest.current.offsetOf(view) - latest.current.offsetOf(latest.current.view));
-        const place = (offset: number) => {
-            const { chat, shade, offsetOf } = latest.current;
-            const span = Math.abs(offsetOf(offset < 0 ? 'tools' : 'list'));
+        const paint = () => {
+            frame = undefined;
+            if (!drag) return;
+            const { offset, offsets } = drag;
+            const span = offset < 0 ? -offsets.tools : offsets.list;
             const progress = span > 0 ? Math.min(1, Math.abs(offset) / span) : 0;
 
-            node.style.transform = `translateX(${offset}px)`;
-            chat.current?.style.setProperty('--mobile-panel-progress', String(progress));
+            node.style.transform = `translate3d(${offset}px, 0, 0)`;
             if (shade.current) shade.current.style.opacity = String(progress);
         };
+        const cancelFrame = () => {
+            if (frame !== undefined) window.cancelAnimationFrame(frame);
+            frame = undefined;
+        };
         const letGo = () => {
-            const { chat, shade } = latest.current;
+            cancelFrame();
             swipeTab = undefined;
-            node.style.transform = '';
-            chat.current?.style.removeProperty('--mobile-panel-progress');
-            if (shade.current) shade.current.style.opacity = '';
-            setDragging(false);
+            drag = undefined;
+            setDestination(undefined);
         };
 
         const swipe = attachHorizontalSwipe(
             node,
             {
                 start: touchTravel => {
-                    if (!swipeTab) setDragging(true);
+                    if (!swipeTab) {
+                        const { view, offsetOf } = latest.current;
+                        // These sizes stay constant while the track translates. Reading them after each style write flushes layout.
+                        const offsets = { list: offsetOf('list'), chat: 0, tools: offsetOf('tools') };
+                        drag = { offsets, offset: offsets[view], destination: view };
+                        setDestination(view);
+                    }
                     // Start at the current view even if the first touch move arrived past the threshold.
                     return -touchTravel;
                 },
                 move: x => {
-                    if (swipeTab) return;
+                    if (!drag) return;
+                    const { view } = latest.current;
                     const next = neighbor(x);
-                    const span = next ? spanTo(next) : 0;
+                    const start = drag.offsets[view];
+                    const span = next ? Math.abs(drag.offsets[next] - start) : 0;
                     const shown = next ? Math.max(-span, Math.min(span, x)) : x * RESISTANCE;
-                    place(latest.current.offsetOf(latest.current.view) + shown);
+                    const target = next ?? view;
+                    if (drag.destination !== target) {
+                        drag.destination = target;
+                        setDestination(target);
+                    }
+                    drag.offset = start + shown;
+                    frame ??= window.requestAnimationFrame(paint);
                 },
                 release: (x, velocity) => {
                     if (swipeTab) {
@@ -105,7 +128,11 @@ export function useViewSwipe(
                         return;
                     }
                     const next = neighbor(x);
-                    const goes = next !== undefined && swipeDecision(x, velocity, spanTo(next)) !== 0;
+                    const goes =
+                        drag &&
+                        next !== undefined &&
+                        swipeDecision(x, velocity, Math.abs(drag.offsets[next] - drag.offsets[latest.current.view])) !==
+                            0;
                     letGo();
                     if (goes) {
                         triggerHaptic('light');
@@ -133,8 +160,14 @@ export function useViewSwipe(
             }
         );
 
-        return () => swipe.dispose();
-    }, [track]);
+        // The cached offsets belong to the viewport where the swipe began.
+        window.addEventListener('resize', swipe.cancel);
+        return () => {
+            window.removeEventListener('resize', swipe.cancel);
+            swipe.dispose();
+            cancelFrame();
+        };
+    }, [shade, track]);
 
-    return dragging;
+    return destination;
 }

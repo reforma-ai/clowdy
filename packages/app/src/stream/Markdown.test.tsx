@@ -244,7 +244,10 @@ describe('Markdown', () => {
     });
 
     it('links what the app opens in the browser, https, and leaves the rest as text', () => {
-        const out = html('[docs](https://example.com/a), [plain](http://example.com/b) and [mail](mailto:a@b.co)');
+        const out = html(
+            '[docs](https://example.com/a), [plain](http://example.com/b), [mail](mailto:a@b.co), ' +
+                '[unresolved](docs/overview#intro) and [unsafe](javascript:alert%281%29)'
+        );
 
         expect(out).toContain('href="https://example.com/a"');
         expect(out).toContain('data-color="inherit"');
@@ -253,6 +256,10 @@ describe('Markdown', () => {
         expect(out).not.toContain('mailto:');
         expect(out).toContain('plain');
         expect(out).toContain('mail');
+        expect(out).toContain('unresolved');
+        expect(out).toContain('unsafe');
+        expect(out).not.toMatch(/href="(?:docs\/overview|javascript:)/);
+        expect(out).not.toContain('[blocked]');
     });
 
     it('does not make a link of one that is still arriving', () => {
@@ -515,18 +522,20 @@ describe('Markdown', () => {
                 const out = html(
                     'See [Limits](packages/protocol/src/api.ts:497), [notes](./My%20Notes/note.md#L12-L14), ' +
                         '[Readme](README.md), [build](deploy/Dockerfile:6), [config](@scope/config.ts:8), ' +
+                        '[Release setup](apps/mobile/RELEASING.md#iphone-and-ipad), ' +
                         '[web](https://example.com/api.ts#L10), ' +
                         'and [section](#overview).',
                     {},
                     props
                 );
 
-                expect(out.match(/data-streamdown="inline-code-chip"/g)).toHaveLength(5);
+                expect(out.match(/data-streamdown="inline-code-chip"/g)).toHaveLength(6);
                 expect(out).toContain('aria-label="Open packages/protocol/src/api.ts:497"');
                 expect(out).toContain('aria-label="Open My Notes/note.md:12"');
                 expect(out).toContain('aria-label="Open README.md"');
                 expect(out).toContain('aria-label="Open deploy/Dockerfile:6"');
                 expect(out).toContain('aria-label="Open @scope/config.ts:8"');
+                expect(out).toContain('aria-label="Open apps/mobile/RELEASING.md"');
                 expect(out).toContain('href="https://example.com/api.ts#L10"');
                 expect(out).not.toContain('aria-label="Open #overview');
             }

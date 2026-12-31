@@ -91,13 +91,13 @@ export function usePullToClose(viewer: RefObject<HTMLElement | null>, close: () 
             moveTo(overlay.clientHeight);
         };
 
-        overlay.addEventListener('touchstart', onStart, { passive: true });
+        overlay.addEventListener('touchstart', onStart, { capture: true, passive: true });
         overlay.addEventListener('touchmove', onMove, { passive: false });
         overlay.addEventListener('touchend', onEnd);
         overlay.addEventListener('touchcancel', goBack);
 
         return () => {
-            overlay.removeEventListener('touchstart', onStart);
+            overlay.removeEventListener('touchstart', onStart, true);
             overlay.removeEventListener('touchmove', onMove);
             overlay.removeEventListener('touchend', onEnd);
             overlay.removeEventListener('touchcancel', goBack);

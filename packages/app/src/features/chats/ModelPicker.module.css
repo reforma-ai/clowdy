@@ -25,9 +25,9 @@
 }
 
 /*
- * The composer card is the container: a narrow card keeps the model's name and drops its level to leave room for the other controls.
+ * Match the composer controls' rem sizing so the level disappears sooner when the phone scales them up.
  */
-@container (max-width: 380px) {
+@container (max-width: 24rem) {
     .trigger .level {
         display: none;
     }

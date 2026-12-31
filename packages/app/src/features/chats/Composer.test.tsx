@@ -1420,6 +1420,80 @@ describe('Composer', () => {
             ]);
         });
 
+        const openSendMenu = () => {
+            const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 });
+            act(() => void button('Send')!.dispatchEvent(event));
+
+            return event.defaultPrevented;
+        };
+        const choice = (label: string) =>
+            [...document.querySelectorAll<HTMLElement>('[role="menuitem"]')].find(item =>
+                item.textContent?.startsWith(label)
+            );
+
+        it.each([
+            { setting: 'steer', pick: 'Add to queue', mode: 'queue' },
+            { setting: 'steer', pick: 'Steer', mode: 'steer' },
+            { setting: 'queue', pick: 'Steer', mode: 'steer' },
+            { setting: 'queue', pick: 'Add to queue', mode: 'queue' },
+        ] as const)(
+            'sends with "$pick" of the menu of Send when Enter says $setting',
+            async ({ setting, pick, mode }) => {
+                busyEnter.setMode(setting);
+                await mount(accepted, runWith('running'));
+                type('Use the blue one');
+                expect(openSendMenu()).toBe(true);
+                expect(sent).toEqual([]);
+                await act(async () => choice(pick)!.click());
+
+                expect(sent).toMatchObject([{ type: 'chat.send', text: 'Use the blue one', mode }]);
+                expect(busyEnter.mode).toBe(setting);
+                expect(choice(pick)).toBeUndefined();
+            }
+        );
+
+        const focusedRow = () => document.querySelector('[role="menuitem"][data-focused]');
+
+        it.each([
+            { setting: 'steer', metaKey: false, mode: 'steer' },
+            { setting: 'steer', metaKey: true, mode: 'queue' },
+            { setting: 'queue', metaKey: false, mode: 'queue' },
+            { setting: 'queue', metaKey: true, mode: 'steer' },
+        ] as const)(
+            'keeps the keys of the message box in the menu of Send: $setting, Cmd $metaKey',
+            async ({ setting, metaKey, mode }) => {
+                busyEnter.setMode(setting);
+                await mount(accepted, runWith('running'));
+                type('Use the blue one');
+                openSendMenu();
+                const key = { key: 'Enter', code: 'Enter', metaKey, bubbles: true, cancelable: true };
+                await act(async () => {
+                    await vi.waitFor(() => expect(focusedRow()).not.toBeNull());
+                });
+                await act(async () => {
+                    const row = focusedRow()!;
+                    row.dispatchEvent(new KeyboardEvent('keydown', key));
+                    row.dispatchEvent(new KeyboardEvent('keyup', key));
+                });
+
+                expect(sent).toMatchObject([{ type: 'chat.send', text: 'Use the blue one', mode }]);
+            }
+        );
+
+        it('has no menu on Send while the orchestrator is at rest, and closes an open one when the turn ends', async () => {
+            await mount(accepted, runWith('running'));
+            type('Use the blue one');
+            openSendMenu();
+            expect(choice('Steer')).toBeDefined();
+
+            await mount(accepted, runWith('succeeded'));
+            expect(choice('Steer')).toBeUndefined();
+            expect(openSendMenu()).toBe(false);
+
+            await mount(accepted, runWith('running'));
+            expect(choice('Steer')).toBeUndefined();
+        });
+
         it('says the message will wait while the orchestrator works, and not while it waits for background work', async () => {
             await mount(accepted, runWith('running'));
 

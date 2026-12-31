@@ -85,24 +85,25 @@ const resize = (small: boolean) =>
         phone = small;
         for (const listener of [...screenListeners]) listener();
     });
+function touch(target: HTMLElement, type: string, at: number, timeStamp: number, fingers: number) {
+    const event = new Event(type, { bubbles: true, cancelable: true });
+    const touches = [at, at + 60].slice(0, fingers).map(clientX => ({ clientX, clientY: 300 }));
+    Object.defineProperty(event, 'touches', { value: touches });
+    Object.defineProperty(event, 'timeStamp', { value: timeStamp });
+    target.dispatchEvent(event);
+}
+
 const swipe = (
     from: number,
     to: number,
     { count = 2, target = track() as HTMLElement, via = (from + to) / 2, back = to } = {}
 ) =>
     act(async () => {
-        const touch = (type: string, at: number, timeStamp: number, fingers = count) => {
-            const event = new Event(type, { bubbles: true, cancelable: true });
-            const touches = [at, at + 60].slice(0, fingers).map(clientX => ({ clientX, clientY: 300 }));
-            Object.defineProperty(event, 'touches', { value: touches });
-            Object.defineProperty(event, 'timeStamp', { value: timeStamp });
-            target.dispatchEvent(event);
-        };
-        touch('touchstart', from, 0);
-        touch('touchmove', via, 40);
-        touch('touchmove', to, 80);
-        if (back !== to) touch('touchmove', back, 120);
-        touch('touchend', back, 130, count - 1);
+        touch(target, 'touchstart', from, 0, count);
+        touch(target, 'touchmove', via, 40, count);
+        touch(target, 'touchmove', to, 80, count);
+        if (back !== to) touch(target, 'touchmove', back, 120, count);
+        touch(target, 'touchend', back, 130, count - 1);
     });
 
 describe('MobileShell', () => {
@@ -170,21 +171,36 @@ describe('MobileShell', () => {
             expect(view()).toBe('chat');
         });
 
-        it('starts the list without a jump and darkens the chat as the list moves', async () => {
-            const shade = track().querySelector<HTMLElement>(
-                `:scope > button[aria-label="${m.desktop_conversation_chat()}"]`
-            )!;
-            const steps: number[] = [];
-            const note = () => void steps.push(Number(shade.style.opacity));
+        it('paints the latest list position once per frame without mounting the tools', async () => {
+            const node = track();
+            const shade = node.querySelector<HTMLButtonElement>(':scope > button')!;
+            const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+            const cancel = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {});
             expect(shade.inert).toBe(true);
 
-            container.addEventListener('touchmove', note);
-            await swipe(40, 240, { count: 1 });
-            container.removeEventListener('touchmove', note);
+            let paint: FrameRequestCallback | undefined;
+            await act(() => {
+                touch(node, 'touchstart', 40, 0, 1);
+                touch(node, 'touchmove', 100, 40, 1);
+                paint = frames.mock.lastCall![0];
+                const scheduled = frames.mock.calls.length;
+                touch(node, 'touchmove', 160, 60, 1);
+                touch(node, 'touchmove', 240, 80, 1);
+                expect(frames).toHaveBeenCalledTimes(scheduled);
+            });
+            expect(node.style.transform).toBe('');
+            expect(tools().querySelector('nav')).toBeNull();
 
-            expect(steps[0]).toBe(0);
-            expect(steps[1]).toBeGreaterThan(steps[0]!);
-            expect(steps[1]).toBeLessThan(1);
+            paint!(100);
+            expect(node.style.transform).toBe('translate3d(140px, 0, 0)');
+            expect(Number(shade.style.opacity)).toBe(140 / 300);
+            await act(() => {
+                touch(node, 'touchmove', 250, 100, 1);
+                touch(node, 'touchend', 250, 110, 0);
+            });
+            expect(cancel).toHaveBeenCalledWith(1);
+            expect(view()).toBe('list');
+            expect(node.style.transform).toBe('');
             expect(shade.style.opacity).toBe('');
             expect(shade.inert).toBe(false);
         });
@@ -198,18 +214,28 @@ describe('MobileShell', () => {
 
         it('opens the tools from the right half of the chat and darkens the chat during the swipe', async () => {
             const shade = track().querySelector<HTMLElement>(':scope > button')!;
-            const steps: { transform: string; opacity: number }[] = [];
-            const note = () =>
-                void steps.push({ transform: track().style.transform, opacity: Number(shade.style.opacity) });
+            const chat = container.querySelector('main')!;
+            const frames = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
 
-            container.addEventListener('touchmove', note);
-            await swipe(260, 60, { count: 1, target: container.querySelector('main')!, via: 256 });
-            container.removeEventListener('touchmove', note);
+            let paint: FrameRequestCallback | undefined;
+            await act(() => {
+                touch(chat, 'touchstart', 260, 0, 1);
+                touch(chat, 'touchmove', 256, 40, 1);
+                paint = frames.mock.lastCall![0];
+            });
+            paint!(50);
+            expect(track().style.transform).toBe('translate3d(0px, 0, 0)');
+            expect(Number(shade.style.opacity)).toBe(0);
 
-            expect(steps).toEqual([
-                { transform: 'translateX(0px)', opacity: 0 },
-                { transform: 'translateX(-196px)', opacity: 196 / 300 },
-            ]);
+            await act(() => {
+                touch(chat, 'touchmove', 60, 80, 1);
+                paint = frames.mock.lastCall![0];
+            });
+            paint!(90);
+            expect(track().style.transform).toBe('translate3d(-196px, 0, 0)');
+            expect(Number(shade.style.opacity)).toBe(196 / 300);
+            expect(tools().querySelector('nav')).not.toBeNull();
+            await act(() => touch(chat, 'touchend', 60, 100, 0));
             expect(view()).toBe('tools');
         });
 

@@ -10,6 +10,7 @@ const sanitize = defaultRehypePlugins.sanitize as [
         protocols?: { src?: readonly string[] };
     },
 ];
+const harden = defaultRehypePlugins.harden as [unknown, Record<string, unknown>];
 
 const rehypeSanitize = [
     sanitize[0],
@@ -37,7 +38,7 @@ const rehypeSanitize = [
 export const PERSON_REHYPE_PLUGINS = [
     rehypeNormalizeFileLinks,
     rehypeSanitize,
-    defaultRehypePlugins.harden,
+    [harden[0], { ...harden[1], linkBlockPolicy: 'text-only' }],
 ] as NonNullable<StreamdownProps['rehypePlugins']>;
 
 export const STREAMDOWN_OPTIONS = {

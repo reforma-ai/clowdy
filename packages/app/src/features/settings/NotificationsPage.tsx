@@ -10,10 +10,13 @@ import { observer } from 'mobx-react-lite';
 import { useEffect, useState } from 'react';
 
 import { TEST_NOTIFICATION_ID } from '../../bridge/bridge';
+import { getMobilePlatformHooks } from '../../platform/mobileHooks';
 import { reportTestNotificationFailure } from '../notifications/notificationErrors';
 import { notificationPreferences, SOUND_OPTIONS } from '../notifications/notificationPreferences';
 import { type SoundPreview, soundPreview } from '../notifications/soundPreview';
-import { SystemAccessRow } from './SystemAccessControls';
+import { AccessTitle, SystemAccessRow } from './SystemAccessControls';
+
+import type { MobileNotificationPermission, MobileNotifications } from '../../platform/mobileHooks';
 
 const INDICATOR_OPTIONS = [
     {
@@ -136,6 +139,7 @@ export const NotificationsPage = observer(function NotificationsPage({
     preview?: SoundPreview;
 }) {
     const preferences = notificationPreferences;
+    const { notifications } = getMobilePlatformHooks();
     const [testNotificationFailed, setTestNotificationFailed] = useState(false);
     useEffect(() => {
         const stopFailure = window.desktop?.onNotificationFailure?.(() => setTestNotificationFailed(true));
@@ -266,63 +270,67 @@ export const NotificationsPage = observer(function NotificationsPage({
                         </Select>
                     </SettingsLayout.Row>
 
-                    <SettingsLayout.Row
-                        searchId="notifications.show-as"
-                        title={m.desktop_settings_extra_show_notifications_as()}
-                        description={
-                            effectiveDelivery === 'system'
-                                ? m.desktop_settings_notifications_system_desc()
-                                : effectiveDelivery === 'island'
-                                  ? m.desktop_settings_notifications_island_desc()
-                                  : m.desktop_settings_notifications_toast_desc()
-                        }
-                    >
-                        <Box direction="row" align="center" gap="sm">
-                            {effectiveDelivery === 'system' && (
-                                <Button
+                    {notifications ? (
+                        <MobileNotificationAccess notifications={notifications} />
+                    ) : (
+                        <SettingsLayout.Row
+                            searchId="notifications.show-as"
+                            title={m.desktop_settings_extra_show_notifications_as()}
+                            description={
+                                effectiveDelivery === 'system'
+                                    ? m.desktop_settings_notifications_system_desc()
+                                    : effectiveDelivery === 'island'
+                                      ? m.desktop_settings_notifications_island_desc()
+                                      : m.desktop_settings_notifications_toast_desc()
+                            }
+                        >
+                            <Box direction="row" align="center" gap="sm">
+                                {effectiveDelivery === 'system' && (
+                                    <Button
+                                        size="sm"
+                                        variant="ghost"
+                                        onPress={() => {
+                                            if (
+                                                !window.desktop?.showNotification ||
+                                                !window.desktop.notificationFailureDetails
+                                            ) {
+                                                reportTestNotificationFailure();
+                                                return;
+                                            }
+                                            void window.desktop
+                                                .showNotification({
+                                                    title: 'Clowdy',
+                                                    body: m.desktop_settings_notifications_test_body(),
+                                                    projectId: TEST_NOTIFICATION_ID,
+                                                    chatId: TEST_NOTIFICATION_ID,
+                                                })
+                                                .then(
+                                                    () => setTestNotificationFailed(false),
+                                                    () => {
+                                                        setTestNotificationFailed(true);
+                                                        reportTestNotificationFailure();
+                                                    }
+                                                );
+                                        }}
+                                    >
+                                        {m.desktop_settings_notifications_test()}
+                                    </Button>
+                                )}
+                                <Select
+                                    aria-label={m.desktop_settings_extra_show_notifications_as()}
                                     size="sm"
-                                    variant="ghost"
-                                    onPress={() => {
-                                        if (
-                                            !window.desktop?.showNotification ||
-                                            !window.desktop.notificationFailureDetails
-                                        ) {
-                                            reportTestNotificationFailure();
-                                            return;
-                                        }
-                                        void window.desktop
-                                            .showNotification({
-                                                title: 'Clowdy',
-                                                body: m.desktop_settings_notifications_test_body(),
-                                                projectId: TEST_NOTIFICATION_ID,
-                                                chatId: TEST_NOTIFICATION_ID,
-                                            })
-                                            .then(
-                                                () => setTestNotificationFailed(false),
-                                                () => {
-                                                    setTestNotificationFailed(true);
-                                                    reportTestNotificationFailure();
-                                                }
-                                            );
+                                    items={deliveryOptions}
+                                    selectedKey={effectiveDelivery}
+                                    onSelectionChange={(key: unknown) => {
+                                        const choice = deliveryOptions.find(option => option.id === key);
+                                        if (choice) preferences.setDelivery(choice.id);
                                     }}
                                 >
-                                    {m.desktop_settings_notifications_test()}
-                                </Button>
-                            )}
-                            <Select
-                                aria-label={m.desktop_settings_extra_show_notifications_as()}
-                                size="sm"
-                                items={deliveryOptions}
-                                selectedKey={effectiveDelivery}
-                                onSelectionChange={(key: unknown) => {
-                                    const choice = deliveryOptions.find(option => option.id === key);
-                                    if (choice) preferences.setDelivery(choice.id);
-                                }}
-                            >
-                                {option => <ListBoxItem id={option.id} text={option.label} />}
-                            </Select>
-                        </Box>
-                    </SettingsLayout.Row>
+                                    {option => <ListBoxItem id={option.id} text={option.label} />}
+                                </Select>
+                            </Box>
+                        </SettingsLayout.Row>
+                    )}
                     <SettingsLayout.Row
                         searchId="notifications.while-working"
                         title={m.desktop_settings_extra_replies_while_agents_work()}
@@ -346,7 +354,11 @@ export const NotificationsPage = observer(function NotificationsPage({
             <SettingsLayout.Section
                 searchId="notifications.sounds"
                 title={m.desktop_settings_copy_sounds()}
-                description={m.desktop_settings_extra_sounds_follow_your_choices_in_notify_me_about_and_in_the_open_chat()}
+                description={
+                    notifications
+                        ? m.desktop_settings_mobile_notification_sounds()
+                        : m.desktop_settings_extra_sounds_follow_your_choices_in_notify_me_about_and_in_the_open_chat()
+                }
             >
                 <SettingsLayout.Card divided>
                     <SoundRow
@@ -368,6 +380,75 @@ export const NotificationsPage = observer(function NotificationsPage({
         </SettingsLayout.Page>
     );
 });
+
+function MobileNotificationAccess({ notifications }: { notifications: MobileNotifications }) {
+    const [permission, setPermission] = useState<MobileNotificationPermission>();
+    const [requesting, setRequesting] = useState(false);
+
+    useEffect(() => {
+        if (requesting) return;
+        let current = 0;
+        const refresh = () => {
+            if (document.visibilityState === 'hidden') return;
+            const request = ++current;
+            void notifications.getPermission().then(
+                value => {
+                    if (request === current) setPermission(value);
+                },
+                () => {
+                    if (request === current) setPermission(undefined);
+                }
+            );
+        };
+        refresh();
+        window.addEventListener('focus', refresh);
+        document.addEventListener('visibilitychange', refresh);
+        return () => {
+            current++;
+            window.removeEventListener('focus', refresh);
+            document.removeEventListener('visibilitychange', refresh);
+        };
+    }, [notifications, requesting]);
+
+    const status =
+        permission === 'granted'
+            ? 'allowed'
+            : permission === 'denied'
+              ? 'denied'
+              : permission
+                ? 'not-determined'
+                : 'unknown';
+    return (
+        <SettingsLayout.Row
+            searchId="notifications.show-as"
+            title={<AccessTitle title={m.desktop_settings_mobile_system_notifications()} status={status} />}
+            description={
+                permission === 'denied'
+                    ? m.desktop_settings_mobile_notification_denied()
+                    : m.desktop_settings_mobile_notification_permission()
+            }
+        >
+            {permission !== 'granted' && permission !== 'denied' && (
+                <Button
+                    variant="filled"
+                    size="sm"
+                    isPending={requesting}
+                    onPress={() => {
+                        setRequesting(true);
+                        void notifications
+                            .requestPermission()
+                            .then(setPermission, () => setPermission(undefined))
+                            .finally(() => {
+                                setRequesting(false);
+                            });
+                    }}
+                >
+                    {m.main_allow()}
+                </Button>
+            )}
+        </SettingsLayout.Row>
+    );
+}
 
 function SoundRow({
     searchId,

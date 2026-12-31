@@ -24,7 +24,7 @@ import { CiRuns } from './CiRuns';
 import { durationOf, failureDetails, orderedJobs } from './ciRun';
 import { collapseCardViews } from './ciRunMemory';
 
-import type { ChatCiRun, CiJob, CiState } from '@clowdy/protocol';
+import type { ChatCiRun, CiJob, CiState, RunStatus } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 
 vi.mock('@clowdy/components/Toast', () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
@@ -122,6 +122,10 @@ describe('CiRuns', () => {
 
     it('omits After merge / After push labels from the chat card both collapsed and expanded', async () => {
         await draw('c-3');
+        // Its agent is at work in the fixtures, and the card shows once it rests.
+        const project = root.selectedProject!;
+        const run = project.runs.get(project.chats.get('c-3')!.orchestratorRunId!)!;
+        await act(async () => runInAction(() => project.runs.set(run.id, { ...run, status: 'succeeded' })));
 
         expect(headerButton().getAttribute('aria-expanded')).toBe('false');
         expect(container.textContent).not.toContain('After merge');
@@ -293,6 +297,26 @@ describe('CiRuns', () => {
         reactRoot = createRoot(container);
         await draw(FAILED_CHAT, only('failed'));
         expect(container.textContent).toContain('Failed');
+    });
+
+    it('is away while the agent works, and back when it rests, also with background work left', async () => {
+        await draw(FIXTURE_LAST_RUN_CHAT_ID);
+        const project = root.selectedProject!;
+        const run = project.runs.get(project.chats.get(FIXTURE_LAST_RUN_CHAT_ID)!.orchestratorRunId!)!;
+        const become = (status: RunStatus) =>
+            act(async () => runInAction(() => project.runs.set(run.id, { ...run, status })));
+
+        await become('running');
+        expect(headerButton()).toBeNull();
+
+        await become('waiting_background');
+        expect(headerButton()).not.toBeNull();
+
+        await become('waiting_user');
+        expect(headerButton()).toBeNull();
+
+        await become('succeeded');
+        expect(headerButton()).not.toBeNull();
     });
 
     it('is not there on a device that does not follow CI', async () => {

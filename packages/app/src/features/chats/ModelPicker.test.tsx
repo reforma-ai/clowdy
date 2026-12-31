@@ -932,11 +932,11 @@ describe('when the models are not there', () => {
 
 describe('the pill in a narrow card', () => {
     // The level is dropped by a container query on the composer card (jsdom-style tests do not lay anything out), so the rule is read from the source.
-    it('drops the level below 380px, because the context ring takes about 34px of the same row as the pill', () => {
+    it('scales the cutoff for hiding the level with the composer controls', () => {
         const pickerCss = readFileSync(join(import.meta.dirname, 'ModelPicker.module.css'), 'utf8');
-        const widths = [...pickerCss.matchAll(/@container \(max-width: (\d+)px\)/g)].map(match => Number(match[1]));
+        const widths = [...pickerCss.matchAll(/@container \(max-width: (\d+)rem\)/g)].map(match => Number(match[1]));
 
-        expect(widths).toEqual([380]);
+        expect(widths).toEqual([24]);
     });
 });
 

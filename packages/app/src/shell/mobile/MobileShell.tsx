@@ -89,7 +89,6 @@ export const MobileShell = observer(function MobileShell() {
     const column = useMemo(() => ({ slot, onColumn: setHasColumn }), [slot]);
     const track = useRef<HTMLDivElement>(null);
     const list = useRef<HTMLElement>(null);
-    const chat = useRef<HTMLElement>(null);
     const shade = useRef<HTMLButtonElement>(null);
     const ready = root.phase === 'ready' && !root.isWebInitialLoading;
     // A space with nothing to list, or one that is out of reach, has no column. The way to the others is still there.
@@ -108,9 +107,8 @@ export const MobileShell = observer(function MobileShell() {
     };
     // The tools are places of the history; the list is over whichever place is on show.
     useBackLayer(view === 'list', () => ui.setChatListOpen(false));
-    const dragging = useViewSwipe(track, {
+    const swipeDestination = useViewSwipe(track, {
         view,
-        chat,
         shade,
         has: next => ready && (next !== 'tools' || available),
         offsetOf: of =>
@@ -120,11 +118,16 @@ export const MobileShell = observer(function MobileShell() {
         tabs: visiblePanelTabs(ui),
         onShowTab: showTab,
     });
-    const drawsTools = useLinger(view === 'tools' || dragging) && available;
+    const drawsTools = useLinger(view === 'tools' || swipeDestination === 'tools') && available;
 
     return (
         <div ref={frame} className={styles.shell} data-mobile-shell="">
-            <div ref={track} className={styles.track} data-view={view} data-dragging={dragging || undefined}>
+            <div
+                ref={track}
+                className={styles.track}
+                data-view={view}
+                data-dragging={swipeDestination !== undefined || undefined}
+            >
                 <aside
                     ref={list}
                     className={styles.list}
@@ -140,7 +143,7 @@ export const MobileShell = observer(function MobileShell() {
                     )}
                 </aside>
 
-                <main ref={chat} className={styles.chat} inert={view !== 'chat'}>
+                <main className={styles.chat} inert={view !== 'chat'}>
                     {ready && <ClientTrustNotice />}
                     <div className={styles.page} data-has-bar={ready || undefined}>
                         {ready && <ChatBar hasTools={available} onShow={show} />}

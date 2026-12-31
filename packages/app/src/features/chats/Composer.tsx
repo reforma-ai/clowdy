@@ -162,6 +162,7 @@ import type {
     FolderId,
     ProjectId,
     QueuedMessage,
+    QueuedMessageMode,
     Run,
 } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -1045,8 +1046,8 @@ export function Composer({
         if (chat && !editMode && existingState(key).pending) void recoverExisting(key);
     }, [key, chat?.id, editMode]);
 
-    /** Sends the message; `mod` (Cmd/Ctrl+Enter) sends it the other way than Enter while the orchestrator works. */
-    const send = async (from: ComposerDoc, mod = false, confirmNewChat = false) => {
+    /** Sends the message; `mode` says how it waits while the orchestrator works, the way Enter does unless Cmd/Ctrl+Enter or the menu of Send chose. */
+    const send = async (from: ComposerDoc, mode: QueuedMessageMode = busyEnter.mode, confirmNewChat = false) => {
         // A press while the same message is being checked or sent waits for that one: it would send the message twice.
         if (checkingKeys.current.has(key) || isDraftSending(key) || start?.journal?.get()?.deleting || !deviceReady)
             return;
@@ -1079,7 +1080,7 @@ export function Composer({
         checkingKeys.current.add(key);
         setCheckingRevision(current => current + 1);
         try {
-            await sendChecked(from, mod, pending, held, message);
+            await sendChecked(from, mode, pending, held, message);
         } catch {
             toast.error({ message: m.desktop_couldn_t_complete_the_send_press_send_to_try_again() });
         } finally {
@@ -1101,7 +1102,7 @@ export function Composer({
      */
     const sendChecked = async (
         from: ComposerDoc,
-        mod: boolean,
+        waitMode: QueuedMessageMode,
         pending: FirstMessage | Extract<Command, { type: 'chat.create' | 'chat.send' }> | undefined,
         held: readonly DraftFile[],
         message: string
@@ -1175,7 +1176,7 @@ export function Composer({
         if (chat && !editMode) {
             if (isDraftSending(key)) return;
             const reply = replyQuoteOf(key);
-            const mode = model.handoff ? ('handoff' as const) : sendMode(busyEnter.mode, mod);
+            const mode = model.handoff ? ('handoff' as const) : waitMode;
             const { queuePlace } = existingState(key);
             const command = {
                 type: 'chat.send' as const,
@@ -1329,7 +1330,7 @@ export function Composer({
                 ...(heldAnnotations.length && { annotations: structuredClone([...heldAnnotations]) }),
                 ...(annotationRevision !== undefined && { annotationRevision }),
                 ...(quotes.length && { quotes }),
-                mode: sendMode(busyEnter.mode, mod),
+                mode: waitMode,
                 ...(editorContext && { editorContext }),
                 ...(browserContext && { browserContext }),
                 ...(handoffs.length && {
@@ -1985,7 +1986,9 @@ export function Composer({
                                 }
                                 submitOnEnter
                                 onSubmit={(next, origin) =>
-                                    editMode ? submitEdit(next) : void send(next, origin?.mod === true)
+                                    editMode
+                                        ? submitEdit(next)
+                                        : void send(next, sendMode(busyEnter.mode, origin?.mod === true))
                                 }
                                 onEscape={editMode?.onCancel}
                                 onHistoryArrow={recallMessage && historyArrow}
@@ -2113,7 +2116,7 @@ export function Composer({
                                                 running={running && !editMode}
                                                 waits={busy && !editMode && !model.handoff ? busyEnter.mode : undefined}
                                                 isStopping={isStopping}
-                                                onSend={() => {
+                                                onSend={mode => {
                                                     if (boundChatId && openingBoundChat) {
                                                         if (daemonId) root.rememberChatDaemon(boundChatId, daemonId);
                                                         start?.onOpenBoundChat?.(boundChatId);
@@ -2127,7 +2130,7 @@ export function Composer({
                                                         return;
                                                     }
 
-                                                    void send(words, false, true);
+                                                    void send(words, mode, true);
                                                     // Keep the on-screen keyboard in its current state after Send.
                                                     if (!setupOnSend && !usesScreenKeyboard()) field.current?.focus();
                                                 }}

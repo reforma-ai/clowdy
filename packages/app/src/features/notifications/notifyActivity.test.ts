@@ -516,21 +516,32 @@ describe('chat notifications', () => {
 
 describe('notifications of a mobile shell', () => {
     it.each([
-        ['shown', async () => true, 0],
-        ['not shown', async () => false, 1],
-        ['failed', () => Promise.reject(new Error('Not allowed')), 1],
-    ])('%s by the system', async (_name, answer, toasts) => {
+        ['shown', async (): Promise<void> => undefined, 'notification-3', true],
+        ['silent', async (): Promise<void> => undefined, 'none', false],
+        ['unavailable', () => Promise.reject(new Error('Not allowed')), 'notification-3', true],
+    ] as const)('uses only the system when the notification is %s', async (_name, answer, sound, audible) => {
         Object.defineProperty(window, 'desktop', { value: undefined, configurable: true });
         notificationPreferences.setScope('chats');
         notificationPreferences.setDelivery('toast');
+        notificationPreferences.setCompletionSound(sound);
         vi.mocked(showNotificationToast).mockClear();
-        const notifyLocal = vi.fn(answer);
-        const unregister = registerMobilePlatformHooks({ notifyLocal });
-        notifyActivity(completion(), root());
-        await new Promise(resolve => setTimeout(resolve, 0));
-        unregister();
-
-        expect(notifyLocal).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ chatId: 'c1', title: 'A chat' }));
-        expect(showNotificationToast).toHaveBeenCalledTimes(toasts);
+        vi.mocked(playSound).mockClear();
+        const show = vi.fn(answer);
+        const unregister = registerMobilePlatformHooks({
+            notifications: { getPermission: async () => 'granted', requestPermission: async () => 'granted', show },
+        });
+        try {
+            notifyActivity(completion(), root());
+            await Promise.resolve();
+            expect(show).toHaveBeenCalledExactlyOnceWith(
+                expect.objectContaining({ chatId: 'c1', title: 'A chat' }),
+                audible
+            );
+            expect(showNotificationToast).not.toHaveBeenCalled();
+            expect(playSound).not.toHaveBeenCalled();
+        } finally {
+            unregister();
+            notificationPreferences.setCompletionSound('notification-3');
+        }
     });
 });

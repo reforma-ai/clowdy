@@ -125,6 +125,9 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
                   !!ui.checkout
               ).chat?.id === chatId &&
               !ui.runId);
+    const sound =
+        kind === 'attention' ? notificationPreferences.attentionSound : notificationPreferences.completionSound;
+    const shouldPlaySound = !visible || notificationPreferences.soundInOpenChat;
     if (!visible || notificationPreferences.notificationInOpenChat) {
         const question = !failed && kind === 'attention' && data.type === 'run.upserted' ? data.run : undefined;
         const notification = {
@@ -142,8 +145,21 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
             ...(question && { runId: question.id }),
             daemonId: sourceDaemonId ?? root.resolveDaemonId({ projectId: event.projectId, chatId }),
         };
+        const localizedBody = failed
+            ? m.desktop_conversation_chat_failed()
+            : kind === 'attention'
+              ? m.desktop_conversation_chat_needs_your_attention()
+              : intermediate
+                ? m.desktop_conversation_chat_replied()
+                : m.desktop_conversation_chat_finished();
+        const { notifications } = getMobilePlatformHooks();
+        if (notifications && !window.desktop?.showNotification) {
+            void notifications
+                .show({ ...notification, body: localizedBody }, shouldPlaySound && sound !== 'none')
+                .catch(() => undefined);
+            return;
+        }
         const delivery = notificationPreferences.effectiveDelivery();
-        const { notifyLocal } = getMobilePlatformHooks();
         const islandNotify = window.desktop?.nativeActivity?.notify;
         if (delivery === 'island' && islandNotify) {
             const project = root.projectById(uiProjectId);
@@ -151,13 +167,6 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
             const projectIcon = project ? projectGroupIcon(root, project) : undefined;
             const iconSrc = project ? root.projectIcons?.src?.(project) : undefined;
             const syncIconDataUrl = cachedProjectIconDataUrl(iconSrc);
-            const localizedBody = failed
-                ? m.desktop_conversation_chat_failed()
-                : kind === 'attention'
-                  ? m.desktop_conversation_chat_needs_your_attention()
-                  : intermediate
-                    ? m.desktop_conversation_chat_replied()
-                    : m.desktop_conversation_chat_finished();
             const sendIsland = (projectIconDataUrl: string | undefined, autoAnswer: AutoAnswerCountdown | undefined) =>
                 islandNotify({
                     kind: notification.kind,
@@ -182,14 +191,6 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
             } else {
                 void sendIsland(syncIconDataUrl, question?.autoAnswer);
             }
-        } else if (notifyLocal && !window.desktop?.showNotification) {
-            // The shell knows whether the app is on screen: it answers false when a toast does better.
-            void Promise.resolve()
-                .then(() => notifyLocal(notification))
-                .catch(() => false)
-                .then(shown => {
-                    if (!shown) showNotificationToast(notification, root);
-                });
         } else if (
             delivery === 'toast' ||
             delivery === 'island' ||
@@ -201,9 +202,5 @@ export function notifyActivity(event: ClowdyEvent, root: RootStore, daemonId?: s
             void window.desktop.showNotification(notification).catch(() => showNotificationToast(notification, root));
         }
     }
-    if (!visible || notificationPreferences.soundInOpenChat) {
-        playSound(
-            kind === 'attention' ? notificationPreferences.attentionSound : notificationPreferences.completionSound
-        );
-    }
+    if (shouldPlaySound) playSound(sound);
 }
