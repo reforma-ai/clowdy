@@ -21,10 +21,18 @@ const rows = Array.from({ length: 600 }, (_, i) => ({
 let cursor = 'cursor0';
 let deltaReads = 0;
 let resumes = 0;
+let olderReads = 0;
+let failOlderRead = false;
+let releaseOlderRead: (() => void) | undefined;
 let feedStatus: (status: any) => void = () => {};
 const base = new FixtureTransport();
 const transport = overrideTransport(base, {
     getHistory: async (_run, before) => {
+        if (before !== undefined) {
+            olderReads++;
+            if (failOlderRead) throw new Error('Could not fetch the older page');
+            if (olderReads === 1) await new Promise<void>(resolve => (releaseOlderRead = resolve));
+        }
         const below = rows.filter(row => row.seq < (before ?? Infinity));
         const items = below.slice(-200);
         return { items, cursor, eventCursor: 1000, ...(below.length > 200 && { before: items[0].seq }) } as any;
@@ -49,9 +57,12 @@ const stream = root.streams.of('transcript-run');
 root.streams.hold(stream);
 await stream.load();
 console.log('stream ready', stream.status, stream.ids.length);
+const savedPosition = { top: 100, anchor: { id: 'transcript-403', offset: 32 } };
+const scrollMemory = { read: () => savedPosition, write: () => {} };
 const View = observer(() => (
     <StreamView
         items={stream.items}
+        scrollMemory={scrollMemory}
         history={
             stream.olderBefore
                 ? {
@@ -72,14 +83,39 @@ const anchor = () => {
     )!;
     return { id: row.dataset.messageId!, y: row.getBoundingClientRect().top };
 };
+const expectOlderReads = (expected: number) => {
+    if (olderReads !== expected) throw new Error(`Expected ${expected} older-page requests, got ${olderReads}`);
+};
 (window as any).acceptance = async () => {
     await sleep(500);
     const scroller = document.querySelector<HTMLElement>('[data-swipe-root]')!;
+    const olderButton = () =>
+        [...document.querySelectorAll('button')].find(button => button.textContent?.includes('Load older messages'))!;
+    const scrollUpTo = (top: number) => {
+        scroller.dispatchEvent(new WheelEvent('wheel', { deltaY: -1, bubbles: true }));
+        scroller.scrollTop = top;
+    };
+    expectOlderReads(0);
+    const restoredMessage = scroller.querySelector(`[data-message-id="${savedPosition.anchor.id}"]`)!;
+    const restoredOffset = restoredMessage.getBoundingClientRect().top - scroller.getBoundingClientRect().top;
+    if (Math.abs(restoredOffset - savedPosition.anchor.offset) > 2)
+        throw new Error(`The saved message was restored at offset ${restoredOffset}`);
+    scroller.scrollTop = 600;
+    await sleep(100);
+    scroller.scrollTop = 120;
+    await sleep(150);
+    expectOlderReads(0);
     scroller.scrollTop = 600;
     await sleep(150);
+    expectOlderReads(0);
+    scrollUpTo(120);
+    for (let i = 0; i < 50 && !releaseOlderRead; i++) await sleep(20);
+    if (!releaseOlderRead) throw new Error('Scrolling up did not load an older page');
+    scrollUpTo(80);
+    await sleep(100);
+    expectOlderReads(1);
     const before = anchor();
-    const older = [...document.querySelectorAll('button')].find(b => b.textContent?.includes('Load older messages'))!;
-    older.click();
+    releaseOlderRead();
     await sleep(600);
     const afterOlder = document
         .querySelector<HTMLElement>(`[data-message-id="${before.id}"]`)!
@@ -105,8 +141,24 @@ const anchor = () => {
             'RootStore recovery or anchor failed: ' +
                 JSON.stringify({ deltaReads, resumes, afterRecovery, recoveryBefore })
         );
+    failOlderRead = true;
+    scrollUpTo(120);
+    await sleep(200);
+    expectOlderReads(2);
+    if (!scroller.querySelector('[role="alert"]')?.textContent?.includes(stream.error) || !stream.error)
+        throw new Error('The older-page failure was not displayed');
+    scrollUpTo(60);
+    await sleep(150);
+    expectOlderReads(2);
+    failOlderRead = false;
+    olderButton().click();
+    await sleep(400);
+    expectOlderReads(3);
+    if (stream.olderBefore !== undefined || stream.error || olderButton())
+        throw new Error('The manual retry did not load the last page');
     return {
         rows: stream.ids.length,
+        olderReads,
         olderAnchorShift: afterOlder - before.y,
         recoveryAnchorShift: afterRecovery - recoveryBefore.y,
         deltaReads,

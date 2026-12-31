@@ -1,15 +1,15 @@
 // @vitest-environment happy-dom
 import { describe, expect, it, vi } from 'vitest';
 
-import { captureScrollPosition, restoreScrollPosition } from './scrollPosition';
+import { captureScrollPosition, captureVisibleScrollPosition, restoreScrollPosition } from './scrollPosition';
 
 const rect = (top: number, bottom: number) => ({ top, bottom, height: bottom - top }) as DOMRect;
 
-function scroller(top: number) {
+function scroller(top: number, height = 1200) {
     const scroll = document.createElement('div');
     Object.defineProperties(scroll, {
         clientHeight: { value: 400 },
-        scrollHeight: { value: 1200 },
+        scrollHeight: { value: height },
     });
     scroll.scrollTop = top;
     vi.spyOn(scroll, 'getBoundingClientRect').mockReturnValue(rect(100, 500));
@@ -23,6 +23,16 @@ describe('reading position', () => {
         expect(captureScrollPosition(scroller(799.5))).toBeUndefined();
         expect(captureScrollPosition(scroller(750))).toBeUndefined();
         expect(captureScrollPosition(scroller(749))).toEqual({ top: 749 });
+    });
+
+    it('keeps the visible message when paging a short transcript', () => {
+        const scroll = scroller(0, 430);
+        const message = document.createElement('div');
+        message.dataset.turn = 'short-chat';
+        vi.spyOn(message, 'getBoundingClientRect').mockReturnValue(rect(144, 300));
+        scroll.append(message);
+
+        expect(captureVisibleScrollPosition(scroll)).toEqual({ top: 0, anchor: { id: 'short-chat', offset: 44 } });
     });
 
     it('restores the same part of a message even when earlier content changes height', () => {
