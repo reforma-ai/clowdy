@@ -7,7 +7,7 @@
   <p>Pronounced “cloudy” /ˈklaʊdi/</p>
   <p><strong>Build with a whole team of AI agents. Stay in control of everything.</strong></p>
   <p>Clowdy is a free, open-source Agentic Development Environment (ADE). Run agents across providers and worktrees in one workspace using the models and subscriptions you already have.</p>
-  <p>Works with Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent, Pi and Oh My Pi (omp).</p>
+  <p>Works with Claude Code, Codex, Antigravity, Grok Build, Cursor, Kimi Code, OpenCode, GitHub Copilot CLI, Hermes Agent, Pi and Oh My Pi (omp).</p>
   <p>macOS and Windows · <a href="./LICENSE">Apache 2.0</a></p>
   <p>
     <a href="https://github.com/reforma-ai/clowdy/releases/latest/download/Clowdy-arm64.dmg"><strong>Download for Mac (Apple silicon)</strong></a> |
@@ -240,7 +240,7 @@ Network access serves functionality such as updates, Git hosting integrations an
 
 ## Supported agents
 
-**Claude Code, Codex, Cursor, Kimi Code, OpenCode, Antigravity, GitHub Copilot CLI, Grok Build, Hermes Agent, Pi and Oh My Pi (omp).** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
+**Claude Code, Codex, Antigravity, Grok Build, Cursor, Kimi Code, OpenCode, GitHub Copilot CLI, Hermes Agent, Pi and Oh My Pi (omp).** Bring your existing accounts and subscriptions. Clowdy can help install, sign in to and update supported agent CLIs; you can also register a custom ACP agent.
 
 Windows installation of built-in provider CLIs through WinGet and vendor PowerShell installers is awaiting integration. Clowdy offers official setup instructions when the selected computer cannot run the installer.
 
