@@ -8,7 +8,7 @@
  *
  * Bundles live in one permanent prerelease tagged `ota` (a prerelease never becomes Latest, which the shell updater
  * follows): `bundle-<version>.tar.gz` files and one signed `manifest.json` naming the newest. Publishing uploads the
- * archive, then replaces the manifest. Archives are retained so a client that read an older manifest still finds it.
+ * archive, then replaces the manifest. The release workflows retain the current and previous archive after publication.
  * The app installs a bundle only on a shell at least `minShell`; so a bundle goes out only when that
  * shell is released and has not changed since (`SHELL_PATHS`), or an older shell would get code that needs a newer one.
  *
@@ -424,7 +424,7 @@ async function publish(outdir: string, shellRevision?: string): Promise<void> {
             target,
         });
     }
-    // Retain versioned assets forever. A retry may reuse only byte-identical files.
+    // A retry may reuse only byte-identical files. The release workflows prune superseded assets after publication.
     for (const [tag, file] of [
         ...(result.decision === 'publish' ? [[OTA_TAG, archive] as const] : []),
         ...serverFiles.map(file => [serverReleaseTag, file] as const),

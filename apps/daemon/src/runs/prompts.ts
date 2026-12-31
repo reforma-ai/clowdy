@@ -25,6 +25,7 @@ import type {
     ProjectFolder,
     Task,
     WorkPlan,
+    WorkspaceSetupStep,
 } from '@clowdy/protocol';
 
 /**
@@ -716,6 +717,21 @@ export function lostBackgroundMessage(items: readonly BackgroundItem[]): string 
     return [
         'The background work you had running was lost when your session was cut off (stopped, restarted or failed). It did not finish and no result will arrive. Start it again if still needed.',
         ...items.map(item => `- ${BACKGROUND_KINDS[item.kind]}: ${namedTitle(item.title)}`),
+    ].join('\n');
+}
+
+/** Told with the message of a turn the user started though its worktree's setup did not finish (`chat.retrySetup` with `skipFailed`): what failed and what never ran. */
+export function skippedSetupMessage(steps: readonly WorkspaceSetupStep[]): string {
+    const skipped = steps.flatMap(({ kind, command, state, error }) =>
+        kind === 'command' && state === 'skipped'
+            ? [`- ${JSON.stringify(command)}: ${error === undefined ? 'did not run' : `failed (${error})`}`]
+            : []
+    );
+
+    return [
+        'The setup of your worktree did not finish, and the user chose to start without it. The checkout is complete, but what these commands prepare (dependencies, for one) may be missing:',
+        ...skipped,
+        'Take this into account. Run them yourself if the work needs them and the cause is gone.',
     ].join('\n');
 }
 

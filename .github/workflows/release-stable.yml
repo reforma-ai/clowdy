@@ -56,6 +56,30 @@ jobs:
         with:
             revision: ${{ needs.approve.outputs.desktop_source }}
 
+    retain-desktop-releases:
+        name: Retain Stable desktop and Linux releases
+        needs: [approve, desktop-ota, desktop-shell]
+        if: >-
+            ${{ !cancelled() && needs.approve.outputs.approved == 'true' &&
+                (needs.desktop-ota.result == 'success' || needs.desktop-shell.result == 'success') }}
+        runs-on: ubuntu-latest
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  ref: ${{ github.sha }}
+                  persist-credentials: false
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - run: bun install --frozen-lockfile
+            - name: Prune superseded Stable versions
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
+              run: bun apps/desktop/scripts/release-retention.ts stable --apply
+
     mobile:
         needs: approve
         if: needs.approve.outputs.approved == 'true' && (needs.approve.outputs.android == 'true' || needs.approve.outputs.ios == 'true')

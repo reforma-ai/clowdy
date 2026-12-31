@@ -34,6 +34,7 @@ import { prepareFork } from '../runs/fork';
 import { requireEnabled, sendMessage } from '../runs/messages';
 import { boundNote } from '../runs/prompts';
 import { isAtRest } from '../runs/queue';
+import { prepareSetupRetry } from '../runs/retrySetup';
 import { PROMOTED_SESSION_PREFIX, sessionReconstructionPrefix } from '../runs/sessionReconstruction';
 import { deleteOriginBranch } from './originBranch';
 
@@ -405,7 +406,7 @@ export const chatHandlers: Pick<Handlers, ChatCommand> = {
  */
 export const chatAsyncHandlers: Pick<
     AsyncHandlers,
-    'chat.create' | 'chat.fork' | 'chat.edit' | 'chat.setArchived' | 'chat.delete'
+    'chat.create' | 'chat.fork' | 'chat.edit' | 'chat.retrySetup' | 'chat.setArchived' | 'chat.delete'
 > = {
     /**
      * A task can require a backend read. A `workspace` waits for git after the task, agent, folder and project have been checked.
@@ -493,6 +494,8 @@ export const chatAsyncHandlers: Pick<
             handoffs: command.handoffs,
             handoffDoc: command.handoffDoc,
         }),
+
+    'chat.retrySetup': (services, command) => prepareSetupRetry(services, command.chatId, command.skipFailed === true),
 
     'chat.setArchived': async (services, command) => {
         assertRemovalAsked(command);

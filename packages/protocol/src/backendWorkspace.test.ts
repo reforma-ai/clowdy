@@ -666,7 +666,8 @@ describe('ordinary workspace command admission', () => {
         const archive = { type: 'chat.setArchived', ...chat, archived: true };
         const remove = { type: 'chat.delete', ...chat };
 
-        expect(WORKSPACE_CONTRACT_REVISION).toBe(7);
+        expect(WORKSPACE_CONTRACT_REVISION).toBe(8);
+        expect(workspaceCommandRevision({ type: 'chat.retrySetup', ...chat })).toBe(8);
         expect(workspaceCommandRevision(remove)).toBe(0);
         expect(workspaceCommandRevision({ ...remove, removeWorkspace: true })).toBe(2);
         expect(workspaceCommandRevision({ ...remove, removeWorkspace: true, workspaceRemoval: {} })).toBe(7);
