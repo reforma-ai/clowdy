@@ -21,6 +21,7 @@ export function MissingProviderDialog({ agent, onInstall, onInstallGlobally }: M
     const canInstall = !!agent.canInstall;
     const canInstallGlobally = !!agent.canInstallGlobally;
     const hasInstaller = canInstall || canInstallGlobally;
+    const hasActions = hasInstaller || Boolean(agent.installGuide);
 
     return (
         <DialogLayout
@@ -31,16 +32,17 @@ export function MissingProviderDialog({ agent, onInstall, onInstallGlobally }: M
                     : `${agent.name} was not found on this computer`
             }
             actions={
-                hasInstaller ? (
-                    <>
+                hasActions ? (
+                    <div className={styles.actions}>
                         {agent.installGuide && (
-                            <LinkButton size="md" href={agent.installGuide}>
+                            <LinkButton size="md" href={agent.installGuide} className={styles.guide}>
                                 {m.desktop_provider_guide_open()}
                             </LinkButton>
                         )}
                         {canInstallGlobally && (
                             <Button
                                 variant="bordered"
+                                className={styles.actionButton}
                                 onPress={() => {
                                     modal.cancel();
                                     onInstallGlobally();
@@ -52,6 +54,7 @@ export function MissingProviderDialog({ agent, onInstall, onInstallGlobally }: M
                         {canInstall && (
                             <Button
                                 color="contrast"
+                                className={styles.actionButton}
                                 onPress={() => {
                                     modal.cancel();
                                     onInstall();
@@ -60,14 +63,8 @@ export function MissingProviderDialog({ agent, onInstall, onInstallGlobally }: M
                                 {m.desktop_provider_install()}
                             </Button>
                         )}
-                    </>
-                ) : (
-                    agent.installGuide && (
-                        <LinkButton size="md" href={agent.installGuide}>
-                            {m.desktop_provider_guide_open()}
-                        </LinkButton>
-                    )
-                )
+                    </div>
+                ) : undefined
             }
         >
             {hasInstaller ? (

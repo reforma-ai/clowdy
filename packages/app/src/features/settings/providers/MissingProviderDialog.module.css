@@ -20,3 +20,32 @@
     overflow-wrap: anywhere;
     white-space: pre-wrap;
 }
+
+.actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: var(--spacing-md);
+    width: 100%;
+}
+
+:global([data-modal-drawer]) .actions {
+    flex-direction: column-reverse;
+    align-items: center;
+}
+
+:global([data-modal-drawer]) .actionButton {
+    width: 100%;
+    min-width: 0;
+    max-width: 100%;
+}
+
+:global([data-modal-drawer]) .guide {
+    max-width: 100%;
+    height: auto;
+    min-height: var(--clowdy-button-size);
+    white-space: normal;
+    text-align: center;
+    text-wrap: balance;
+}
