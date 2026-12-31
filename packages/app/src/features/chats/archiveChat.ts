@@ -83,7 +83,7 @@ function recordArchiveUndo(root: RootStore, project: ProjectState, chat: Chat, a
             showUndone(label);
             return true;
         },
-        { icon: Archive, actionByTitle: true }
+        { icon: Archive, labelAsTitle: true }
     );
 }
 

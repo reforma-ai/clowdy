@@ -92,7 +92,7 @@ it('uses one leading tile for messages, status, results, and progress', async ()
     element.remove();
 });
 
-it('shows a contextual icon and an action immediately after the toast title', async () => {
+it('shows a contextual icon and the action beside the close button', async () => {
     const element = document.createElement('div');
     document.body.append(element);
     const root = createRoot(element);
@@ -105,15 +105,15 @@ it('shows a contextual icon and an action immediately after the toast title', as
             key = toast.show({
                 title: 'Archived chat',
                 icon: Icon,
-                action: { label: 'Undo', placement: 'title', onPress },
+                action: { label: 'Undo', onPress },
             });
         });
         const item = document.body.querySelector('[data-toast]')!;
         expect(item.querySelector('[data-toast-icon] [data-archive-icon]')).not.toBeNull();
-        const title = item.querySelector('[slot="title"]')!;
-        const undo = title.nextElementSibling as HTMLButtonElement;
-        expect(undo.tagName).toBe('BUTTON');
+        const [undo, close] = item.querySelectorAll('button');
+        expect(item.querySelector('[slot="title"]')?.textContent).toBe('Archived chat');
         expect(undo.textContent).toBe('Undo');
+        expect(undo.parentElement?.nextElementSibling).toBe(close);
         await act(async () => undo.click());
         expect(onPress).toHaveBeenCalledOnce();
         expect(document.body.querySelector('[data-toast]')).toBeNull();
