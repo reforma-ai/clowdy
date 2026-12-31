@@ -7,7 +7,7 @@ import { Text } from '@clowdy/components/Text';
 import * as m from '@clowdy/i18n/messages';
 import { Github } from '@clowdy/icons/logo';
 import { observer } from 'mobx-react-lite';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 import { LinkButton } from '../../../shared/LinkButton';
 import { watchGitHubChanges } from '../../../shared/watchGitHubChanges';
@@ -42,11 +42,15 @@ export const GitHubAppConnection = observer(function GitHubAppConnection({
     transport,
     onChanged,
     compact = false,
+    intro,
     settings = false,
 }: {
     transport: Transport;
     onChanged?: () => void;
+    /** For the narrow access card of a repository. */
     compact?: boolean;
+    /** What the compact card says above Connect. The sign-in step takes its place while a code waits. */
+    intro?: ReactNode;
     settings?: boolean;
 }) {
     const [status, setStatus] = useState<GitHubAppStatus>();
@@ -115,27 +119,29 @@ export const GitHubAppConnection = observer(function GitHubAppConnection({
             {m.common_cancel()}
         </Button>
     );
-    const actions = status && !status.authorization && (
+    // The compact card keeps its button in place while the connection is read.
+    const actions = (status ? !status.authorization : compact && !error) && (
         <Box direction="row" gap="sm" wrap>
-            {!status.connected && (
+            {!status?.connected && (
                 <Button
-                    size={settings ? 'sm' : 'xs'}
+                    size={settings || compact ? 'sm' : 'xs'}
                     variant="bordered"
                     color="secondary"
+                    isDisabled={!status}
                     isPending={connecting}
                     spinnerPlacement="start"
                     onPress={() => void send(() => transport.startGitHubAppAuthorization())}
                 >
-                    {!connecting && <Github size={14} aria-hidden="true" />}
+                    {!connecting && !compact && <Github size={14} aria-hidden="true" />}
                     {m.desktop_settings_github_app_connect()}
                 </Button>
             )}
-            {status.connected && compact && !error && (
-                <Button size="xs" variant="bordered" isDisabled={checking} onPress={onChanged}>
+            {status?.connected && compact && !error && (
+                <Button size="sm" variant="bordered" isDisabled={checking} onPress={onChanged}>
                     {m.desktop_try_again()}
                 </Button>
             )}
-            {status.connected && !compact && (
+            {status?.connected && !compact && (
                 <>
                     <LinkButton
                         size={settings ? 'sm' : 'xs'}
@@ -168,8 +174,9 @@ export const GitHubAppConnection = observer(function GitHubAppConnection({
     );
 
     const details = (
-        <Box gap="sm">
-            {!settings && !status && !error && (
+        <Box gap={compact ? 'md' : 'sm'}>
+            {compact && !signInSession && !status?.connected && intro}
+            {!settings && !compact && !status && !error && (
                 <Text role="status" variant="sm">
                     {m.desktop_settings_github_app_checking()}
                 </Text>
@@ -190,7 +197,7 @@ export const GitHubAppConnection = observer(function GitHubAppConnection({
             )}
             {status && (
                 <>
-                    {!settings && !status.authorization && (
+                    {!settings && !status.authorization && (status.connected || !compact) && (
                         <Text
                             variant="xs"
                             color={status.connected ? undefined : 'secondary'}
@@ -198,19 +205,23 @@ export const GitHubAppConnection = observer(function GitHubAppConnection({
                         >
                             {status.connected
                                 ? m.desktop_settings_github_app_connected()
-                                : compact
-                                  ? m.desktop_settings_github_app_repo_hint()
-                                  : m.desktop_settings_github_app_disconnected()}
+                                : m.desktop_settings_github_app_disconnected()}
                         </Text>
                     )}
-                    {!settings &&
-                        (signInSession ? (
-                            <SignInPlate session={signInSession} site="GitHub" divided={false} action={cancel} />
-                        ) : (
-                            actions
-                        ))}
                 </>
             )}
+            {!settings &&
+                (signInSession ? (
+                    <SignInPlate
+                        session={signInSession}
+                        site="GitHub"
+                        divided={false}
+                        compact={compact}
+                        action={cancel}
+                    />
+                ) : (
+                    actions
+                ))}
             {error && (
                 <Button size="sm" variant="bordered" isDisabled={pending} onPress={() => void refresh()}>
                     {m.desktop_try_again()}

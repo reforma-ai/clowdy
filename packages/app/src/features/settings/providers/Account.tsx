@@ -148,6 +148,8 @@ export interface SignInPlateProps {
     footer?: ReactNode;
     /** The line above, which parts it from the card's first row. Off where it stands on its own. */
     divided?: boolean;
+    /** For a narrow card: the code takes a row of its own, and the page's button shares the next one with `action`. */
+    compact?: boolean;
     /** A button after the page's one (Cancel), where no row above has a place for it. */
     action?: ReactNode;
     className?: string;
@@ -158,7 +160,16 @@ export interface SignInPlateProps {
  * paste back, with the button that copies the code and opens the page (`https:` only, another kind of link is copied). Nothing before the program has said what to do, nor once it has signed the person in: `SignInStatus` says that it starts or finishes.
  * A provider's card, the GitHub card, the GitHub App and a GitLab host draw the same one.
  */
-export function SignInPlate({ session, site, paste, footer, divided = true, action, className }: SignInPlateProps) {
+export function SignInPlate({
+    session,
+    site,
+    paste,
+    footer,
+    divided = true,
+    compact = false,
+    action,
+    className,
+}: SignInPlateProps) {
     const { url, code, pasteCode } = session;
 
     if (session.step === 'starting' || session.finishing) return null;
@@ -185,7 +196,7 @@ export function SignInPlate({ session, site, paste, footer, divided = true, acti
         ));
 
     return (
-        <div className={cn(styles.panel, divided && styles.divided, className)}>
+        <div className={cn(styles.panel, divided && styles.divided, compact && styles.compact, className)}>
             <div className={styles.panelText} role="status">
                 <Text variant="sm" weight="medium">
                     {!code
@@ -194,7 +205,7 @@ export function SignInPlate({ session, site, paste, footer, divided = true, acti
                           ? m.desktop_settings_account_enter_code_on({ site })
                           : m.desktop_settings_account_enter_code()}
                 </Text>
-                <Text variant="sm" color="secondary">
+                <Text variant={compact ? 'xs' : 'sm'} color="secondary">
                     {pasteCode ? m.desktop_settings_account_sign_in_paste() : m.desktop_settings_account_sign_in_auto()}
                 </Text>
             </div>

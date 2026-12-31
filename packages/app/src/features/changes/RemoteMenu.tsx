@@ -42,7 +42,7 @@ import { useCreateRepository } from './useCreateRepository';
 import { useRemoteActions } from './useRemoteActions';
 
 import type { ReactNode } from 'react';
-import type { GitHubAccessController } from '../../shared/GitHubRepositoryAccess';
+import type { GitHubAccessController } from '../../shared/useGitHubRepositoryAccess';
 import type { PlaceFacts } from './gitFacts';
 import type { RemoteActions } from './RemoteActions';
 

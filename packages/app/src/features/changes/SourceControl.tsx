@@ -13,7 +13,6 @@ import { createRepositoryButton } from './changesActions';
 import { mergeChatPullRequestRows, useChatPullRequests } from './chatPullRequests';
 import { forgeWords } from './forgeWords';
 import { GitHubAccessCard } from './GitHubAccessCard';
-import { GitHubSetup } from './GitHubSetup';
 import { GitLabSetup } from './GitLabSetup';
 import { SourceControlStatus, useSourceControlRepository } from './SourceControlStatus';
 import styles from './SourceControlStatus.module.css';
@@ -161,9 +160,7 @@ export const SourceControl = observer(function SourceControl({
                 </Text>
             )}
             {facts && showGitHubAccess && (
-                <GitHubAccessCard facts={facts} controller={controls.github}>
-                    {needsSetup && <GitHubSetup facts={facts} />}
-                </GitHubAccessCard>
+                <GitHubAccessCard facts={facts} controller={controls.github} needsSetup={needsSetup} />
             )}
             {facts && showGitLabSetup && <GitLabSetup facts={facts} />}
         </div>
