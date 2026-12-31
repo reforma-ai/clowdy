@@ -162,6 +162,10 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'clowdy chat read <chat>                   # read a mentioned chat in your space',
         'clowdy chat read <chat> --before <nextBefore>   # read the preceding page',
     ],
+    board_post: [
+        'clowdy board post "I own the workspace schema until integration"   # silent note for other agents in the space (30 min)',
+        'clowdy board post --broadcast "Regenerated protocol types; rebuild before testing"   # also steers currently running chats in this worktree',
+    ],
     memory_list: [
         'clowdy memory list                        # the notes of both scopes: name, type, description',
         'clowdy memory list --scope space          # one scope, all of it, when the index in the prompt was cut',

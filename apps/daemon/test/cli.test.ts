@@ -428,6 +428,51 @@ describe("clowdy in an agent's shell, against a daemon", () => {
         expect((await json('clowdy board list --json')).result.notes).toEqual([]);
     });
 
+    test('broadcasts worktree board notes through the shim and enforces the per-minute limit', async () => {
+        const { h, engine, project, on, shell, json } = await setup();
+        engine.steerAnswer = () => true;
+        const peer = h.ok('chat.create', { projectId: project.id, title: 'Active peer' }).chat;
+        on('Keep working', held(latch()));
+        const peerSent = h.ok('chat.send', { chatId: peer.id, text: 'Keep working' });
+        await waitFor(() => h.run(peerSent.runId).status === 'running', 'active peer running');
+
+        const first = await shell('clowdy board post --broadcast "Protocol regenerated"');
+        expect({ code: first.code, stderr: first.stderr }).toEqual({ code: 0, stderr: '' });
+        expect(JSON.parse(first.stdout)).toEqual({
+            text: 'Protocol regenerated',
+            broadcast: {
+                worktree: project.path,
+                delivered: [{ chatId: peer.id, title: 'Active peer', delivery: 'steered' }],
+            },
+        });
+
+        const second = await json('clowdy board post "Build green again" --broadcast --json');
+        expect(second.result.broadcast.delivered).toEqual([
+            { chatId: peer.id, title: 'Active peer', delivery: 'steered' },
+        ]);
+
+        const third = await shell(`clowdy board post --broadcast "${'😀'.repeat(281)}"`);
+        expect({ code: third.code, stderr: third.stderr }).toEqual({ code: 0, stderr: '' });
+        expect(JSON.parse(third.stdout)).toMatchObject({
+            text: '😀'.repeat(280),
+            truncated: true,
+            broadcast: {
+                worktree: project.path,
+                delivered: [{ chatId: peer.id, title: 'Active peer', delivery: 'steered' }],
+            },
+        });
+
+        const fourth = await shell('clowdy board post --broadcast "Fourth notice"');
+        expect(fourth.code).toBe(1);
+        expect(fourth.stderr).toContain('Broadcast rate limit reached');
+
+        expect((await json('clowdy board list --json')).result.notes.map((n: { text: string }) => n.text)).toEqual([
+            'Protocol regenerated',
+            'Build green again',
+            '😀'.repeat(280),
+        ]);
+    });
+
     test('releases a lock after a terminated command exits', async () => {
         const { project, env, shell } = await setup();
         const marker = join(tempDir(), 'ready');
