@@ -33,6 +33,7 @@ export interface ComparisonAheadMenuTarget {
     workspace?: ChatWorkspace;
     worktreePath?: string;
     checkoutBranch?: string;
+    hasOpenPullRequest?: boolean;
     onOpenChange?: (open: boolean) => void;
 }
 
@@ -92,10 +93,11 @@ const ComparisonAheadMenuLoaded = observer(function ComparisonAheadMenuLoaded({
     const creating = facts.creatingPullRequest;
     const loadingGit = git === undefined;
     const loadingPullRequest = !facts.status.settled || !facts.pullRequest.settled;
-    const showPullRequestActions = !facts.pr;
+    const showPullRequestActions = !facts.pr && !target.hasOpenPullRequest;
     const pushAction = status ? remoteActions(status, facts.switching).find(action => action.id === 'push') : undefined;
     const showGitLabLoading =
         !githubRepository &&
+        showPullRequestActions &&
         loadingPullRequest &&
         status?.isRepository === true &&
         status.origin &&
@@ -159,7 +161,7 @@ const ComparisonAheadMenuLoaded = observer(function ComparisonAheadMenuLoaded({
                     creating={creating}
                     showPullRequestActions={showPullRequestActions}
                     requestActions={requestActions}
-                    loadingPullRequest={loadingPullRequest}
+                    loadingPullRequest={showPullRequestActions ? loadingPullRequest : false}
                     onAction={onClose}
                 />
             ) : showGitLabLoading ? (
@@ -220,7 +222,7 @@ const ComparisonAheadMenuObserved = observer(function ComparisonAheadMenuObserve
     return <ComparisonAheadMenuLoaded target={target} place={place} facts={facts} onClose={onClose} />;
 });
 
-/** Lazy action menu opened from a worktree's ahead-of-base commit badge (`↑ N`). */
+/** Lazy action menu opened from a worktree's ahead-of-base or unpushed commit badge (`↑ N`). */
 export function ComparisonAheadMenu({ target, onClose }: { target: ComparisonAheadMenuTarget; onClose: () => void }) {
     const { projectId, folder, transport, main, workspace, worktreePath } = target;
     const [resolvedWorkspace, setResolvedWorkspace] = useState<ChatWorkspace | undefined>(workspace);
