@@ -564,7 +564,7 @@ describe('the sync button in the sidebar', () => {
 
     it.each([
         ['behind', 'Pull 2 commits', 0, 2, 'Last fetched 3 minutes ago'],
-        ['diverged', 'Pull & Push 1 commit', 1, 2, '2 commits to pull and 1 commit to push'],
+        ['diverged', 'Pull 2 & Push 1 commit', 1, 2, '2 commits to pull and 1 commit to push'],
     ] as const)(
         'recommends the upstream action before updating the base for a branch that is %s',
         async (remote, label, ahead, behind, detail) => {
@@ -573,7 +573,7 @@ describe('the sync button in the sidebar', () => {
             const pull = vi.spyOn(transport, 'pullGit');
             const pr = vi.spyOn(transport, 'getGitPullRequest');
 
-            const subtitle = remote === 'diverged' ? 'Pull 2, push 1' : 'Last fetched 3 minutes ago';
+            const subtitle = remote === 'diverged' ? '' : 'Last fetched 3 minutes ago';
             expect(syncCopy()).toBe(`${label}${subtitle}`);
             expect(syncButton().getAttribute('aria-label')).toBe(label);
             expect(syncButton().querySelector('svg')).toBeNull();
