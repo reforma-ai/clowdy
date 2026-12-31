@@ -2,10 +2,9 @@ import '@clowdy/styles/auth-layout';
 
 import { animateAuthPresentation } from '@clowdy/components/AuthPresentation';
 import { Button } from '@clowdy/components/Button';
-import { FormField } from '@clowdy/components/FormField';
 import { Input } from '@clowdy/components/Input';
-import { Modal } from '@clowdy/components/Modal';
-import { Popover, PopoverTrigger } from '@clowdy/components/Popover';
+import { Dialog, Modal } from '@clowdy/components/Modal';
+import { DialogLayout } from '@clowdy/components/modals';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
@@ -13,7 +12,7 @@ import { useAppLocale } from '@clowdy/i18n/react';
 import { Server } from '@clowdy/icons/14';
 import { cn } from '@clowdy/lib';
 import { observer } from 'mobx-react-lite';
-import { type FormEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 
 import { type BackendSignInInput, CLOUD_BACKEND_CONNECTION_ID } from '../../bridge/backends';
 import { ScreenLoader } from '../../shared/ScreenLoader';
@@ -256,26 +255,41 @@ const SignInPage = observer(function SignInPage({
             title={m.desktop_connections_gate_title()}
             caption={m.desktop_connections_gate_caption()}
             corner={
-                <PopoverTrigger isOpen={isServerOpen} onOpenChange={setIsServerOpen}>
+                <>
                     <Button
                         variant="ghost"
                         color="secondary"
                         size="sm"
                         iconOnly
+                        className={styles.serverTrigger}
                         aria-label={m.desktop_connections_gate_server()}
+                        aria-haspopup="dialog"
+                        aria-expanded={isServerOpen}
                         tooltip={m.desktop_connections_gate_server()}
                         isDisabled={signingIn}
+                        onPress={() => setIsServerOpen(true)}
                     >
                         <Server />
                     </Button>
-                    <Popover placement="top end" width={320} aria-label={m.desktop_connections_gate_server()}>
+                    <Dialog
+                        name="auth-server"
+                        class={styles.serverDialog}
+                        width={400}
+                        isOpen={isServerOpen}
+                        onOpenChange={setIsServerOpen}
+                        shadow
+                        clickOut
+                        closeOnEscape
+                        closeButton
+                        handle={false}
+                    >
                         <ServerForm
                             initialUrl={isCloud ? '' : (target?.url ?? '')}
                             onSubmit={useServer}
                             onUseCloud={isCloud || !cloud ? undefined : () => void useCloud()}
                         />
-                    </Popover>
-                </PopoverTrigger>
+                    </Dialog>
+                </>
             }
         >
             <div className={styles.actions}>
@@ -316,12 +330,12 @@ function ServerForm({
     onSubmit: (url: string) => void;
     onUseCloud?: () => void;
 }) {
+    const hintId = useId();
+    const errorId = useId();
     const [url, setUrl] = useState(initialUrl);
     const [problem, setProblem] = useState<string>();
 
-    const submit = (event: FormEvent) => {
-        event.preventDefault();
-
+    const submit = () => {
         const address = normalizeBackendUrl(url);
         const found =
             backendFieldProblems({ url, token: '' }, false).url ??
@@ -332,16 +346,39 @@ function ServerForm({
         if (!found) onSubmit(address);
     };
 
+    const describedBy = problem ? `${hintId} ${errorId}` : hintId;
+
     return (
-        <form className={styles.serverForm} onSubmit={submit}>
-            <FormField layout="vertical" isInvalid={problem !== undefined}>
-                <FormField.Label>{m.desktop_connections_server_url()}</FormField.Label>
-                <FormField.Description>{m.desktop_connections_gate_server_hint()}</FormField.Description>
+        <DialogLayout
+            className={styles.serverForm}
+            title={m.desktop_connections_server_url()}
+            description={
+                <span id={hintId} className={styles.serverDescription}>
+                    {m.desktop_connections_gate_server_hint()}
+                </span>
+            }
+            onSubmit={submit}
+            actions={
+                <>
+                    <Button type="submit" color="contrast" fullWidth>
+                        {m.desktop_connections_sign_in()}
+                    </Button>
+                    {onUseCloud && (
+                        <Button variant="ghost" color="secondary" fullWidth onPress={onUseCloud}>
+                            {m.desktop_connections_connect_to_clowdy_cloud()}
+                        </Button>
+                    )}
+                </>
+            }
+        >
+            <div className={styles.serverField}>
                 <Input
-                    type="text"
+                    type="url"
                     aria-label={m.desktop_connections_server_url()}
+                    aria-describedby={describedBy}
                     placeholder="https://server.example:8443"
                     value={url}
+                    isInvalid={problem !== undefined}
                     autoFocus
                     autoCapitalize="off"
                     autoCorrect="off"
@@ -351,16 +388,12 @@ function ServerForm({
                         setProblem(undefined);
                     }}
                 />
-                <FormField.Error>{problem}</FormField.Error>
-            </FormField>
-            <Button type="submit" color="contrast" size="sm" fullWidth>
-                {m.desktop_connections_sign_in()}
-            </Button>
-            {onUseCloud && (
-                <Button variant="ghost" color="secondary" size="sm" fullWidth onPress={onUseCloud}>
-                    {m.desktop_connections_connect_to_clowdy_cloud()}
-                </Button>
-            )}
-        </form>
+                {problem && (
+                    <Text id={errorId} variant="sm" color="danger" role="alert">
+                        {problem}
+                    </Text>
+                )}
+            </div>
+        </DialogLayout>
     );
 }

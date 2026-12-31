@@ -268,20 +268,56 @@ describe('the sign-in page', () => {
 
         await press(m.desktop_connections_gate_server());
 
-        const input = document.body.querySelector('input')!;
+        const dialog = document.body.querySelector('[role="dialog"]');
+        expect(dialog).not.toBeNull();
+
+        const input = dialog!.querySelector('input')!;
+        const describedText = () =>
+            (input.getAttribute('aria-describedby') ?? '')
+                .split(/\s+/)
+                .filter(Boolean)
+                .map(id => document.getElementById(id)?.textContent ?? '')
+                .join(' ');
         const type = (value: string) =>
             act(async () => {
                 Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
                 input.dispatchEvent(new Event('input', { bubbles: true }));
             });
 
+        expect(describedText()).toContain(m.desktop_connections_gate_server_hint());
+
         await type('');
         await press(m.desktop_connections_sign_in());
         expect(bridge.signIn).not.toHaveBeenCalled();
+        const alertText = dialog!.querySelector('[role="alert"]')?.textContent ?? '';
+        expect(alertText).toBeTruthy();
+        expect(describedText()).toContain(alertText);
 
         await type('https://server.example:8443/');
         await press(m.desktop_connections_sign_in());
         expect(bridge.signIn).toHaveBeenCalledWith({ url: 'https://server.example:8443', name: 'server.example:8443' });
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+    });
+
+    it('resets unsaved server address input and validation error when reopened', async () => {
+        await open([CLOUD_OUT]);
+
+        await press(m.desktop_connections_gate_server());
+        const input = document.body.querySelector<HTMLInputElement>('[role="dialog"] input')!;
+        await act(async () => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, 'not-a-url');
+            input.dispatchEvent(new Event('input', { bubbles: true }));
+        });
+        await press(m.desktop_connections_sign_in());
+        expect(document.body.querySelector('[role="dialog"] [role="alert"]')).not.toBeNull();
+
+        await act(async () => input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })));
+        await settle();
+        expect(document.body.querySelector('[role="dialog"]')).toBeNull();
+
+        await press(m.desktop_connections_gate_server());
+        expect(document.body.querySelector<HTMLInputElement>('[role="dialog"] input')?.value).toBe('');
+        expect(document.body.querySelector('[role="dialog"] [role="alert"]')).toBeNull();
     });
 
     it('switches to Clowdy Cloud from a signed-out custom server without removing or revoking it', async () => {
