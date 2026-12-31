@@ -29,6 +29,14 @@ describe('the scenario', () => {
         expect(ids).not.toContain(undefined);
     });
 
+    it('opens the first chat in its own Space alone', async () => {
+        const world = createWorld();
+        const { root } = await bootDemo(world);
+        const opened = world.computer.data.projects.map(({ id }) => [id, root.ui.forProject(id).chatId]);
+
+        expect(opened.filter(([, chatId]) => chatId !== null)).toEqual([[world.start.projectId, world.start.chatId]]);
+    });
+
     it('gives every chat a stream and an agent that its device has', () => {
         for (const { data } of devices)
             for (const chat of data.chats) {
@@ -198,6 +206,19 @@ describe('the task board', () => {
         return (reply as { body: T }).body;
     };
     const listed = async () => (await request<{ tasks: Array<{ id: string }> }>('GET', '/tasks')).tasks.map(t => t.id);
+
+    it('adds the first task of an empty board', async () => {
+        const cloud = createWorld().cloud;
+        const [spaceId] = Object.entries(cloud.boards).find(([, { tasks }]) => tasks.length === 0)!;
+        const reply = await demoBackends(cloud).request({
+            connectionId: cloud.connection.id,
+            method: 'POST',
+            path: `/v1/spaces/${spaceId}/tasks`,
+            body: { title: 'First' },
+        } as Parameters<typeof bridge.request>[0]);
+
+        expect(reply).toMatchObject({ ok: true, body: { title: 'First', key: 'REF-1', spaceId, archivedAt: null } });
+    });
 
     it('archives a task with those inside it, and takes them back', async () => {
         const child = tasks.find(({ parentId }) => parentId !== null)!;

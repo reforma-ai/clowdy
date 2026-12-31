@@ -2,6 +2,7 @@ import { COMPUTER_AGENTS, MINI_AGENTS, MODELS, SERVER_AGENTS } from './agents';
 import { DeviceBuilder } from './build';
 import { CLOUD, LINKS, MINI, SERVER, START } from './cloud';
 import { addOrbit, addOrbitMini, addOrbitServer } from './orbit';
+import { addReforma } from './reforma';
 import { addPersonal, addStorefront, addTidepool } from './spaces';
 
 import type { DemoWorld } from '../runtime/boot';
@@ -16,6 +17,7 @@ export function createWorld(): DemoWorld {
     addOrbit(computer, LINKS.orbit);
     addStorefront(computer, LINKS.store);
     addTidepool(computer, LINKS.tidepool);
+    addReforma(computer, LINKS.reforma);
     addOrbitServer(server, LINKS.orbit);
     addOrbitMini(mini, LINKS.orbit);
 

@@ -14,12 +14,14 @@ const MIA = 'user_mia';
 const SAM = 'user_sam';
 const NORTHWIND = 'org_northwind';
 const OPEN_SOURCE = 'org_open';
+const REFORMA_TEAM = 'org_reforma';
 
 export const SERVER = 'machine_server';
 export const MINI = 'machine_mini';
 export const PC = 'machine_pc';
 
 export const LINKS = {
+    reforma: { backendId: BACKEND, spaceId: 'space_reforma' },
     orbit: { backendId: BACKEND, spaceId: 'space_orbit' },
     store: { backendId: BACKEND, spaceId: 'space_store' },
     tidepool: { backendId: BACKEND, spaceId: 'space_tidepool' },
@@ -193,15 +195,23 @@ export const CLOUD: DemoCloud = {
         status: 'connected',
     } as DemoCloud['connection'],
     organizations: [
+        { id: REFORMA_TEAM, name: 'Reforma', role: 'admin', shortId: 'reforma' },
         { id: NORTHWIND, name: 'Northwind', role: 'admin', shortId: 'northwind' },
         { id: OPEN_SOURCE, name: 'Open source', role: 'admin', shortId: 'open-source' },
     ],
     spaces: [
+        { id: LINKS.reforma.spaceId, teamId: REFORMA_TEAM, name: 'Reforma', position: 0 },
         { id: LINKS.orbit.spaceId, teamId: NORTHWIND, name: 'Orbit', position: 1 },
         { id: LINKS.store.spaceId, teamId: NORTHWIND, name: 'Storefront', position: 2 },
         { id: LINKS.tidepool.spaceId, teamId: OPEN_SOURCE, name: 'Tidepool', position: 1 },
     ],
     folders: [
+        {
+            id: 'bf_reforma',
+            spaceId: LINKS.reforma.spaceId,
+            name: 'reforma',
+            git: { url: 'git@github.com:reforma-ai/reforma.git' },
+        },
         {
             id: 'bf_orbit',
             spaceId: LINKS.orbit.spaceId,
@@ -242,6 +252,7 @@ export const CLOUD: DemoCloud = {
         { id: SAM, name: 'Sam Okafor', email: 'sam@northwind.example' },
     ],
     boards: {
+        [LINKS.reforma.spaceId]: board(LINKS.reforma.spaceId, 'REF', []),
         [LINKS.orbit.spaceId]: ORBIT_BOARD,
         [LINKS.store.spaceId]: board(
             LINKS.store.spaceId,

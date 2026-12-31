@@ -67,8 +67,10 @@ export async function bootDemo(world: DemoWorld, wanted?: string): Promise<Demo>
 
             return device;
         },
-        initialUi: { chatId },
     });
+
+    // In its own Space alone: `initialUi` would open it in every Space, and one with no chats could not start its first.
+    root.ui.forProject(projectId).openChat(chatId);
 
     root.watchLinks();
     root.startSharedRefresh();

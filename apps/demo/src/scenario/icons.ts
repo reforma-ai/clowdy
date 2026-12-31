@@ -1,5 +1,9 @@
 /** The icons of the scenario's repositories. */
 
+/** The real mark, as Reforma has it on its own pages. The other icons are made up. */
+export const REFORMA_ICON =
+    '<svg xmlns="http://www.w3.org/2000/svg" viewBox="-2 -2 22 22" fill="#D97348"><path d="M3.9 10.2a3.9 3.9 0 1 1 0 7.8 3.9 3.9 0 0 1 0-7.8Z"/><path d="M10.2 10.2A7.8 7.8 0 0 1 18 18h-7.8Z"/><path d="M0 0h7.8v7.8H0Z"/><path d="M10.2 0h3.9a3.9 3.9 0 0 1 0 7.8h-3.9Z"/></svg>';
+
 const tile = (from: string, to: string, mark: string) =>
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="g" x1="0" y1="0" x2="1" y2="1"><stop stop-color="${from}"/><stop offset="1" stop-color="${to}"/></linearGradient></defs><rect width="64" height="64" rx="15" fill="url(#g)"/>${mark}</svg>`;
 

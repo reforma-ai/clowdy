@@ -55,6 +55,7 @@ Two things about the host:
 
 | Space | Chat | Shows |
 | --- | --- | --- |
+| Reforma | none yet | The final version for the website, being filled. The Spaces below are drafts |
 | Orbit | `cht_launch` | Claude at work with sub-agents, threads on Codex and Grok, and work progress. It finishes in about 40 seconds |
 | Orbit | `cht_pricing` | A question with live mockups |
 | Orbit | `cht_import` | Three questions, one with several answers |
@@ -101,4 +102,5 @@ The build compiles the message catalogs first, which takes minutes. Set `CLOWDY_
 | `src/embed` | The `<clowdy-demo>` element |
 | `plugins` | What keeps the first download small: other languages, rare file icons, Settings, the terminal and the editors are loaded when they are needed |
 
-The page is public. Every company, person, address and line of code in the scenario is invented, and has to stay so.
+The page is public. Every company, person, address and line of code in the scenario is invented, and has to stay so. The one exception is Reforma:
+its name and mark are real, and nothing else about it is.

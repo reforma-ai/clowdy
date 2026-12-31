@@ -117,7 +117,8 @@ export function demoBackends(cloud: DemoCloud): BackendsBridge {
         if (method === 'POST' && path === '/tasks') {
             const number = Math.max(0, ...found.tasks.map(task => task.number)) + 1;
             const task: BackendTask = {
-                ...structuredClone(found.tasks[0]!),
+                backendId: connection.backendId!,
+                spaceId,
                 id: `${spaceId}-t${number}`,
                 number,
                 key: `${found.prefix}-${number}`,
@@ -127,9 +128,15 @@ export function demoBackends(cloud: DemoCloud): BackendsBridge {
                 parentId: null,
                 dependsOn: [],
                 labelIds: [],
+                references: [],
                 assigneeUserId: null,
-                priority: undefined,
-                estimate: undefined,
+                createdBy: { kind: 'user', userId: connection.user!.id },
+                createdAt: Date.now(),
+                updatedAt: Date.now(),
+                closedAt: null,
+                archivedAt: null,
+                claim: null,
+                locations: [],
                 revision: 0,
             };
 
