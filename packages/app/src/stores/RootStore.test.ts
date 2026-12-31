@@ -1589,8 +1589,11 @@ describe('RootStore resync', () => {
     it('re-subscribes and clears the sync banner after resync even when a held stream fails recovery', async () => {
         const transport = new FixtureTransport();
         const feeds: Array<(status: FeedStatus) => void> = [];
+        let failing = false;
         const broken = overrideTransport(transport, {
             getHistoryChanges: () => Promise.reject(new Error('stream unavailable')),
+            getItems: (target, afterSeq) =>
+                failing ? Promise.reject(new Error('stream unavailable')) : transport.getItems(target, afterSeq),
             subscribe: (cursor, onEvent, onStatus) => {
                 feeds.push(onStatus);
 
@@ -1605,6 +1608,7 @@ describe('RootStore resync', () => {
         const release = root.streams.hold(stream);
         await stream.load();
 
+        failing = true;
         feeds[0]('resync');
         await vi.advanceTimersByTimeAsync(BANNER_DELAY_MS);
         await settle();
@@ -1613,6 +1617,36 @@ describe('RootStore resync', () => {
         expect(root.syncStatus).toBe('connected');
         expect(root.bannerVisible).toBe(false);
         expect(stream.status).toBe('failed');
+        release();
+        root.dispose();
+    });
+
+    it('loads a chat whose history failed again when the feed is back', async () => {
+        const transport = new FixtureTransport();
+        let failing = true;
+        const root = new RootStore(
+            overrideTransport(transport, {
+                getItems: (target, afterSeq) =>
+                    failing
+                        ? Promise.reject(new Error('Lost the connection to the daemon'))
+                        : transport.getItems(target, afterSeq),
+            }),
+            { storage: memoryStorage() }
+        );
+
+        await root.load();
+        await settle();
+        const stream = root.streams.of('r-1');
+        const release = root.streams.hold(stream);
+        await stream.load();
+        expect(stream.status).toBe('failed');
+
+        failing = false;
+        root.handleFeedStatus('reconnecting');
+        root.handleFeedStatus('connected');
+        await settle();
+
+        expect(stream.status).toBe('ready');
         release();
         root.dispose();
     });

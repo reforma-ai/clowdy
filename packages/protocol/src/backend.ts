@@ -393,7 +393,7 @@ export const BACKEND_PUSH_KINDS = ['completion', 'reply', 'attention', 'failure'
 /** `reply` is an answer of a chat whose nested agents still work. */
 export type BackendPushKind = (typeof BACKEND_PUSH_KINDS)[number];
 export const MAX_PUSH_TITLE_LENGTH = 200;
-/** What a phone is told about a chat. The backend passes the title on to Google or Apple and never stores or logs it. */
+/** What a phone is told about a chat. The backend passes its title and Space name on and never stores or logs them. */
 export interface BackendPushEvent {
     projectId: string;
     chatId: string;
@@ -401,6 +401,8 @@ export interface BackendPushEvent {
     /** The chat was started by another chat. */
     thread: boolean;
     title: string;
+    /** The Space's displayed name on the computer, when it has one. No chat message text. */
+    spaceName?: string;
 }
 export const BACKEND_PUSH_APP_IDS = ['app.clowdy.mobile', 'app.clowdy.mobile.nightly'] as const;
 /** A phone's address and what it wants to hear, kept with the signed-in session that sent it and gone with it. */
@@ -416,6 +418,8 @@ export interface BackendPushRegistration {
     replies: boolean;
     completionSound: boolean;
     attentionSound: boolean;
+    /** Android can draw the status notification itself instead of using FCM's notification template. */
+    drawsStatus?: true;
 }
 /** The data of a push, as strings. The phone opens the chat with it. */
 export interface BackendPushData {

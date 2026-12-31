@@ -1,9 +1,9 @@
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile, stat, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { gunzipSync } from 'node:zlib';
 
+import { arch, SERVER_TARGETS } from '../../daemon/scripts/server-target';
 import { RELEASE_SOURCE_FILE, validateReleaseSource } from '../../daemon/server/auto-update-setting';
-import { sha256 } from '../src/main/bundleManifest';
 import {
     openServerManifest,
     serverManifestName,
@@ -22,12 +22,16 @@ export async function buildServers(
     protocol: number,
     releaseSource?: ReleaseSource
 ): Promise<ServerManifest> {
-    const { buildServerPackage } = await import('../../daemon/scripts/server-bundle');
+    const { buildServerPackages } = await import('../../daemon/scripts/server-bundle');
+    const packages = await buildServerPackages(dir, String(version), SERVER_TARGETS, releaseSource);
     const archives = {} as ServerManifest['archives'];
-    for (const arch of ['x64', 'arm64'] as const) {
-        const result = await buildServerPackage(dir, String(version), `linux-${arch}`, releaseSource);
-        const bytes = await readFile(result.tarball);
-        archives[arch] = { name: path.basename(result.tarball), size: bytes.length, sha256: sha256(bytes) };
+    for (const result of packages) {
+        const { size } = await stat(result.tarball);
+        archives[arch(result.target)] = {
+            name: path.basename(result.tarball),
+            size,
+            sha256: result.sha256,
+        };
     }
     const manifest = { version, protocol, archives };
     await writeFile(path.join(dir, '.server-unsigned.json'), JSON.stringify(manifest));

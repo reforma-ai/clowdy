@@ -119,6 +119,30 @@ function harness(
 }
 
 describe('mobile push registration and lifecycle', () => {
+    it('keeps push active on an older server and upgrades the registration after resume', async () => {
+        let upgraded = false;
+        const env = harness({
+            respond: req => {
+                if (!upgraded && (req.body as { drawsStatus?: true })?.drawsStatus)
+                    return { ok: false, status: 400, error: 'invalid' };
+                return { ok: true, status: 200, body: { active: true } };
+            },
+        });
+        const stop = env.controller.start();
+        await vi.waitFor(() => expect(env.push.register).toHaveBeenCalledTimes(1));
+        env.listeners.get('registration')!({ value: 'token-1' });
+        await vi.waitFor(() => expect(env.requests).toHaveLength(2));
+        expect(env.requests.map(req => (req.body as { drawsStatus?: true }).drawsStatus)).toEqual([true, undefined]);
+        expect(env.controller.isActiveForDaemon('enrolled:cloud:m1')).toBe(true);
+        upgraded = true;
+        await env.controller.onResume();
+        expect(env.requests).toHaveLength(3);
+        expect(env.requests[2]!.body).toMatchObject({ drawsStatus: true });
+        await env.controller.onResume();
+        expect(env.requests).toHaveLength(3);
+        stop();
+    });
+
     it('guards Android registration when Firebase is not configured', async () => {
         const env = harness({ configured: false, permission: 'granted' });
         const stop = env.controller.start();
@@ -181,6 +205,7 @@ describe('mobile push registration and lifecycle', () => {
 
         env.listeners.get('registration')!({ value: 'token-1' });
         await vi.waitFor(() => expect(env.requests).toHaveLength(1));
+        expect(env.requests[0]!.body).toMatchObject({ platform: 'android', drawsStatus: true });
 
         // Token rotation updates all connected backends.
         env.listeners.get('registration')!({ value: 'token-2' });

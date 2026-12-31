@@ -9,6 +9,7 @@ import { useCallback, useContext, useEffect, useRef, useState } from 'react';
 
 import { reasonOf } from '../remote/remoteActions';
 import { BackendRequestError, backends } from './backendsStore';
+import { openServerUpdateDialog } from './ServerUpdateDialog';
 
 import type { ServerAutoUpdateSettings, ServerUpdateOperation, ServerUpdateStatus } from '@clowdy/protocol';
 
@@ -161,14 +162,26 @@ export function ServerAutoUpdateMenuSection({
 }
 
 export interface ServerUpdateRequest {
-    check: () => Promise<ServerUpdateStatus>;
+    check: (statusOnly?: boolean) => Promise<ServerUpdateStatus>;
     apply: (version: number) => Promise<ServerUpdateOperation>;
 }
 
 export function cloudServerUpdate(connectionId: string, machineId: string): ServerUpdateRequest {
     const route = `/v1/machines/${encodeURIComponent(machineId)}/daemon${ROUTES.serverUpdate}`;
+    let supportsStatusOnly = true;
     return {
-        check: async () => (await backends.request(connectionId, 'GET', route)) as ServerUpdateStatus,
+        check: async statusOnly => {
+            if (statusOnly && supportsStatusOnly) {
+                try {
+                    return (await backends.request(connectionId, 'GET', `${route}?status=1`)) as ServerUpdateStatus;
+                } catch (error) {
+                    if (!(error instanceof BackendRequestError) || ![400, 403, 404].includes(error.status)) throw error;
+                    // An older backend may reject an unknown query before forwarding it to the daemon.
+                    supportsStatusOnly = false;
+                }
+            }
+            return (await backends.request(connectionId, 'GET', route)) as ServerUpdateStatus;
+        },
         apply: async version =>
             (await backends.request(connectionId, 'POST', route, { version })) as ServerUpdateOperation,
     };
@@ -180,69 +193,43 @@ export function ServerUpdateMenuSection({ targetKey, request }: { targetKey: str
     const isOpen = triggerState?.isOpen ?? true;
     const [status, setStatus] = useState<ServerUpdateStatus>();
     const [error, setError] = useState<string>();
-    const [pending, setPending] = useState(false);
     const requestRef = useRef(request);
     requestRef.current = request;
     const generation = useRef(0);
-    const checkSequence = useRef(0);
     const inFlight = useRef<number | undefined>(undefined);
     const load = useCallback(async () => {
         if (inFlight.current === generation.current) return;
         const seq = generation.current;
         inFlight.current = seq;
-        const check = ++checkSequence.current;
         try {
             const result = await requestRef.current.check();
-            if (seq !== generation.current || check !== checkSequence.current) return;
+            if (seq !== generation.current) return;
             setStatus(result);
             setError(undefined);
         } catch (failure) {
-            if (seq === generation.current && check === checkSequence.current) setError(reasonOf(failure));
+            if (seq === generation.current) setError(reasonOf(failure));
         } finally {
-            if (inFlight.current === seq && check === checkSequence.current) inFlight.current = undefined;
+            if (inFlight.current === seq) inFlight.current = undefined;
         }
     }, []);
     useEffect(() => {
         generation.current++;
         setStatus(undefined);
         setError(undefined);
-        setPending(false);
         if (!isOpen) return;
         void load();
         return () => {
             generation.current++;
         };
     }, [isOpen, targetKey, load]);
-    const running = pending || (status?.supported && status.operation?.status === 'running');
-    useEffect(() => {
-        if (!isOpen || !running || pending) return;
-        const timer = setInterval(() => void load(), 5000);
-        return () => clearInterval(timer);
-    }, [isOpen, running, pending, load]);
+    const operation = status?.supported ? status.operation : null;
+    const running = operation?.status === 'running';
     const version = status?.supported ? status.availableVersion : null;
-    const apply = async () => {
-        if (!version || running) return;
-        const seq = generation.current;
-        checkSequence.current++;
-        inFlight.current = undefined;
-        setPending(true);
-        const progress = toast.progress({
-            title: m.desktop_connections_updating_server(),
-            icon: Refresh,
-            initialValue: null,
-        });
-        try {
-            const operation = await requestRef.current.apply(version);
-            if (seq === generation.current) {
-                setStatus(previous => (previous?.supported ? { ...previous, operation } : previous));
-                await load();
-            }
-        } catch (failure) {
-            if (seq === generation.current) setError(reasonOf(failure));
-        } finally {
-            progress.close();
-            if (seq === generation.current) setPending(false);
-        }
+    const open = () => {
+        const statusOnly = status?.supported ? status.canCheckOperation : undefined;
+        if (running) openServerUpdateDialog(targetKey, { request, version: operation.version, operation, statusOnly });
+        else if (version && !error) openServerUpdateDialog(targetKey, { request, version, statusOnly });
+        else void load();
     };
     const title =
         error ??
@@ -275,9 +262,9 @@ export function ServerUpdateMenuSection({ targetKey, request }: { targetKey: str
             }
             icon={<Refresh />}
             title={title}
-            shouldCloseOnSelect={false}
-            isDisabled={Boolean(running) || status?.supported === false}
-            onAction={() => void (version && !error ? apply() : load())}
+            shouldCloseOnSelect={Boolean(running || (version && !error))}
+            isDisabled={status?.supported === false}
+            onAction={open}
         />
     );
 }

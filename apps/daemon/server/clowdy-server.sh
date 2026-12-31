@@ -517,7 +517,10 @@ acquire_lock() {
     chmod 700 "$SERVER_DIR" || die "could not make server state directory private"
     exec 9>>"$SERVER_DIR/.lock"
     if ! flock -n 9; then
-        [ -z "$MANUAL_UPDATE_ID" ] || exit "$EXIT_ACTIVE_RUNS"
+        if [ -n "$MANUAL_UPDATE_ID" ]; then
+            warn "another $PROG command is changing this installation: wait for it to finish"
+            exit "$EXIT_ACTIVE_RUNS"
+        fi
         die "another $PROG command is changing this installation: wait for it to finish"
     fi
 }
@@ -1735,16 +1738,33 @@ unpack_upgrade() {
 
 # Only restart the daemon controlled by this service or the detached launcher. An inactive or externally supervised daemon stays alone.
 auto_update_idle() {
-    local current="$1" background_pid="$2" managed_pid
-    read_health || return 1
-    [ "$(health_value version)" = "$current" ] && [ "$(health_value activeRuns)" = 0 ] || return 1
+    local current="$1" background_pid="$2" manual="${3:-0}" managed_pid runs
+    if ! read_health; then
+        [ "$manual" = 0 ] || die 'could not read the daemon health'
+        return 1
+    fi
+    runs=$(health_value activeRuns)
+    if [ "$manual" = 1 ] && [ "${runs:-0}" -gt 0 ] 2>/dev/null; then
+        refuse_runs "$runs" upgrade
+    fi
+    if [ "$(health_value version)" != "$current" ] || [ "$runs" != 0 ]; then
+        [ "$manual" = 0 ] || die 'the running daemon does not match the installed release or did not report its active runs'
+        return 1
+    fi
     if have_systemd; then
-        service_active || return 1
+        if ! service_active; then
+            [ "$manual" = 0 ] || die 'the managed daemon service is not running'
+            return 1
+        fi
         managed_pid=$(sc show "$UNIT" --value --property=MainPID)
     else
         managed_pid=$background_pid
     fi
-    [ -n "$managed_pid" ] && [ "$managed_pid" = "$(health_value pid)" ]
+    if [ -z "$managed_pid" ] || [ "$managed_pid" != "$(health_value pid)" ]; then
+        [ "$manual" = 0 ] || die 'the running daemon is not managed by this installation'
+        return 1
+    fi
+    return 0
 }
 
 AUTO_UPGRADE=0
@@ -1822,13 +1842,15 @@ cmd_server_update() {
     case $selected in '' | *[!0-9]*) usage_error 'server-update requires a numeric version' ;; esac
     case $operation in '' | *[!A-Za-z0-9-]*) usage_error 'server-update requires an operation identifier' ;; esac
     [ $# -eq 3 ] || usage_error 'server-update requires version, operation and daemon pid'
+    exec >> "$SERVER_DIR/server-update-$operation.log" 2>&1
     MANUAL_UPDATE_ID=$operation
     MANUAL_UPDATE_VERSION=$selected
     trap cleanup EXIT
     ctl server-update-state "$SERVER_DIR" "$operation" "$selected" running "$$"
     acquire_lock
     current=$(current_version)
-    auto_update_idle "$current" "$background_pid" || exit "$EXIT_ACTIVE_RUNS"
+    auto_update_idle "$current" "$background_pid" 1 || exit "$EXIT_ACTIVE_RUNS"
+    say "Downloading and verifying server release $selected"
     UPDATE_DOWNLOAD=$(mktemp -d "$SERVER_DIR/.auto-update-XXXXXX")
     update=$(ctl auto-update-download "$SERVER_DIR" "$(host_arch)" "$current" 0 "$UPDATE_DOWNLOAD/package.tar.gz" "$selected") ||
         die 'could not verify the selected server update'
@@ -1836,6 +1858,7 @@ cmd_server_update() {
     version=${update% *}
     protocol=${update#* }
     [ "$version" = "$selected" ] || die 'the advertised update changed'
+    say "Installing server release $selected"
     unpack_upgrade "$UPDATE_DOWNLOAD/package.tar.gz"
     [ "$(cat "$UNPACKED/VERSION")" = "$version" ] && [ "$(cat "$UNPACKED/PROTOCOL")" = "$protocol" ] ||
         die 'the signed update package has a different version or protocol'
@@ -2001,14 +2024,20 @@ upgrade_from_dir() {
     if [ "$AUTO_UPGRADE" = 1 ]; then
         [ "$was_active" = 1 ] || return 0
         [ "$MANUAL_UPGRADE" = 1 ] || auto_update_wanted || return 0
-        if ! auto_update_idle "$old_ver" "$AUTO_BACKGROUND_PID" || [ "$(health_value pid)" != "$old_pid" ]; then
+        if ! auto_update_idle "$old_ver" "$AUTO_BACKGROUND_PID" "$MANUAL_UPGRADE" || [ "$(health_value pid)" != "$old_pid" ]; then
             [ "$MANUAL_UPGRADE" = 0 ] || exit "$EXIT_ACTIVE_RUNS"
             return 0
         fi
         ctl prepare-auto-update "$SERVER_DIR" "$data" "$old_pid" "$$" || prepare_code=$?
         case $prepare_code in
         0) ;;
-        "$EXIT_ACTIVE_RUNS") [ "$MANUAL_UPGRADE" = 0 ] || exit "$EXIT_ACTIVE_RUNS"; return 0 ;;
+        "$EXIT_ACTIVE_RUNS")
+            if [ "$MANUAL_UPGRADE" = 1 ]; then
+                warn 'the daemon became busy before restarting. Wait for active runs to finish and try again'
+                exit "$EXIT_ACTIVE_RUNS"
+            fi
+            return 0
+            ;;
         *) die 'the daemon could not reserve a restart for the automatic update' ;;
         esac
         # Move an uncommitted attempt or locally built package aside. Only the freshly verified archive may be activated.

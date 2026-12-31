@@ -119,7 +119,14 @@ describe('with a phone', () => {
         expect(sent).toEqual([]);
         await wait();
         expect(sent).toEqual([
-            { projectId: 'prj_1', chatId: 'cht_1', kind: 'completion', thread: false, title: 'Title of cht_1' },
+            {
+                projectId: 'prj_1',
+                chatId: 'cht_1',
+                kind: 'completion',
+                thread: false,
+                title: 'Title of cht_1',
+                spaceName: 'Site',
+            },
         ]);
         // An ordinary save carries the same completion again.
         notice('cht_1', 'completion', 'done_1');
@@ -230,10 +237,22 @@ describe('with a phone', () => {
     });
 
     test('cuts a long title between two characters', async () => {
+        store.db.run('UPDATE projects SET name = ? WHERE id = ?', [
+            `\n${'s'.repeat(MAX_PUSH_TITLE_LENGTH - 2)}🙂`,
+            'prj_1',
+        ]);
         chat('cht_2', { title: `${'a'.repeat(MAX_PUSH_TITLE_LENGTH - 1)}🙂` });
         finish('cht_2');
         await wait();
         expect(sent[0]!.title).toBe('a'.repeat(MAX_PUSH_TITLE_LENGTH - 1));
+        expect(sent[0]!.spaceName).toBe('s'.repeat(MAX_PUSH_TITLE_LENGTH - 2));
+    });
+
+    test('omits a Space name when it has no visible text', async () => {
+        store.db.run("UPDATE projects SET name = '\n' WHERE id = 'prj_1'");
+        finish('cht_1');
+        await wait();
+        expect(sent[0]).not.toHaveProperty('spaceName');
     });
 
     test('forgets what waits when the last phone is gone', async () => {

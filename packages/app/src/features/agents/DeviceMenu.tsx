@@ -199,7 +199,7 @@ export const DeviceMenu = observer(function DeviceMenu({
             ? {
                   targetKey: `device:${sshEnvironment.id}:${sshState}`,
                   request: {
-                      check: () => sshBridge.checkServerUpdate!(sshEnvironment.id),
+                      check: (statusOnly?: boolean) => sshBridge.checkServerUpdate!(sshEnvironment.id, statusOnly),
                       apply: (version: number) => sshBridge.applyServerUpdate!(sshEnvironment.id, version),
                   },
               }

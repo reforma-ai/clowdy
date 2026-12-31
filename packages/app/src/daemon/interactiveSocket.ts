@@ -137,6 +137,8 @@ interface Pending {
     lane: InteractiveLane;
     /** A slow read on the `background` lane: only so many go out at once (`slowSlots`). */
     slow: boolean;
+    /** A `GET`: it changes nothing, so its failure does not wonder whether it ran. */
+    read: boolean;
     text: string;
     /** UTF-8 bytes of `text`, counted against `MAX_QUEUED_BYTES` while it waits. */
     bytes: number;
@@ -312,6 +314,7 @@ export class InteractiveSocket {
                 onState: init.onState,
                 lane: init.lane,
                 slow: init.lane === 'background' && slowRead(init),
+                read: init.method === 'GET',
                 text,
                 bytes,
                 timeoutMs,
@@ -678,7 +681,9 @@ export class InteractiveSocket {
         if (this.#socket !== socket || this.#inFlight.get(pending.id) !== pending) return;
         this.#settle(pending, {
             error: failure(
-                "The daemon did not answer in time, so it isn't known whether the request ran",
+                pending.read
+                    ? 'The daemon did not answer in time'
+                    : "The daemon did not answer in time, so it isn't known whether the request ran",
                 { code: 'timeout', outcome: 'unknown' },
                 504
             ),
@@ -730,15 +735,18 @@ export class InteractiveSocket {
     #lost(code: number, reason: string): void {
         const wasReady = this.#ready;
         this.#detach();
-        const lost = failure(
-            "Lost the connection to the daemon before it answered, so it isn't known whether the request ran",
-            { code: 'disconnected', outcome: 'unknown' },
-            503,
-            { closeCode: code, reason }
-        );
+        const lost = (read: boolean) =>
+            failure(
+                read
+                    ? 'Lost the connection to the daemon'
+                    : "Lost the connection to the daemon before it answered, so it isn't known whether the request ran",
+                { code: 'disconnected', outcome: 'unknown' },
+                503,
+                { closeCode: code, reason }
+            );
         for (const pending of this.#inFlight.values()) {
             clearTimeout(pending.deadline);
-            this.#settle(pending, { error: lost });
+            this.#settle(pending, { error: lost(pending.read) });
         }
         this.#inFlight.clear();
         for (const subscription of this.#subscriptions.values()) {

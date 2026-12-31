@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { isVersionAheadOf } from '@clowdy/lib/semver';
 
-import { createRelease, deleteDraft, listReleases, publishAsLatest, type Release } from './github';
+import { createRelease, deleteRelease, listReleases, publishAsLatest, type Release } from './github';
 
 // Not `import.meta.dir`: Vitest loads this file in Node.
 const desktopRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -282,7 +282,7 @@ async function publish(): Promise<void> {
     await validateShellArtifacts(releaseDir, version);
     await verifyShellArchives(releaseDir, version);
 
-    if (releases.some(release => release.tagName === tag && release.isDraft)) await deleteDraft(tag);
+    if (releases.some(release => release.tagName === tag && release.isDraft)) await deleteRelease(tag);
 
     await createRelease({
         tag,

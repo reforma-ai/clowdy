@@ -58,6 +58,7 @@ export const remoteBrowserTurnSchema = z.discriminatedUnion('type', [
     z.strictObject({ ...turnKey, type: z.literal('chat.send') }),
     z.strictObject({ ...turnKey, type: z.literal('chat.edit'), itemId: turnId }),
     z.strictObject({ ...turnKey, type: z.literal('chat.sendQueued'), itemId: turnId }),
+    z.strictObject({ ...turnKey, type: z.literal('chat.retrySetup') }),
 ]);
 export type RemoteBrowserTurn = z.infer<typeof remoteBrowserTurnSchema>;
 export const remoteBrowserTurnReplySchema = z.strictObject({ admissionId: z.uuid() });
@@ -69,7 +70,7 @@ export function remoteBrowserTurnOf(command: unknown): RemoteBrowserTurn | undef
         type,
         requestId,
         chatId,
-        ...(type !== 'chat.send' && { itemId }),
+        ...(type !== 'chat.send' && type !== 'chat.retrySetup' && { itemId }),
     });
     return parsed.success ? parsed.data : undefined;
 }

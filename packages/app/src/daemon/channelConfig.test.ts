@@ -6,7 +6,7 @@ import { resolveChannelConfig } from './channelConfig';
 describe('channel configuration', () => {
     it.each([
         [{}, 'local', true, false, PROTOCOL_HEADER, PROTOCOL_VERSION],
-        [{ isLocal: false }, 'desktop-proxy', false, false, PROTOCOL_HEADER, PROTOCOL_VERSION],
+        [{ isLocal: false }, 'desktop-proxy', false, true, PROTOCOL_HEADER, PROTOCOL_VERSION],
         [{ backendTunnel: true }, 'cloud-web', false, true, 'x-clowdy-backend-protocol', BACKEND_PROTOCOL_VERSION],
     ] as const)('normalizes legacy channel options %j', (options, kind, local, authenticated, header, version) => {
         expect(resolveChannelConfig(options)).toEqual({

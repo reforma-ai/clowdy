@@ -375,6 +375,29 @@ describe('the list', () => {
         }).toEqual({ sidebarOpen: true, chat: 'c-1', editing: true });
     });
 
+    it('keeps the mobile list open when archiving the open chat from its row action button', async () => {
+        await draw(() => {
+            ui().openChat('c-4');
+            store.ui.setCompact(true);
+            store.ui.setChatListOpen(true);
+        });
+        const archiveButton = rowOf('c-4').querySelector<HTMLButtonElement>(
+            `button[aria-label="${m.desktop_conversation_archive()}"]`
+        )!;
+        const controls = archiveButton.closest<HTMLElement>('[data-row-controls]')!;
+        // A click landing directly on RowControls (for example after a control unmounts on pointerup) must not dismiss the list.
+        await act(async () => {
+            controls.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }));
+        });
+        expect(store.ui.chatListOpen).toBe(true);
+
+        await press(archiveButton);
+        await vi.waitFor(() => expect(project().chats.get('c-4')?.archivedAt).toBeDefined());
+
+        expect(ui().chatId).not.toBe('c-4');
+        expect(store.ui.chatListOpen).toBe(true);
+    });
+
     it('marks a started chat with its provider and an unstarted chat with the speech bubble', async () => {
         const providerOf = (key: string) => rowOf(key).querySelector('[data-provider]')?.getAttribute('data-provider');
 

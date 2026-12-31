@@ -110,7 +110,14 @@ import { ChatIcon, ChatStatus } from './ChatIcon';
 import { ChatListCard } from './ChatListCard';
 import { chatListPreferences } from './chatListPreferences';
 import { DeviceMenu } from './DeviceMenu';
-import { chatActivityOf, folderHiddenKeys, loadedProjectBindings, showsDeviceHeader } from './hiddenFoldersView';
+import {
+    chatActivityOf,
+    folderHiddenKeys,
+    loadedProjectBindings,
+    lostProjectBindings,
+    showsDeviceHeader,
+    sortBindingsByDevice,
+} from './hiddenFoldersView';
 import { openNewChat, openNewChatIn, startNewChat } from './openNewChat';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 import { ProjectMenu } from './ProjectMenu';
@@ -181,6 +188,9 @@ type ListEntry =
 
 interface DeviceSection {
     daemonId: string;
+    machineId?: string;
+    backendId?: string;
+    isLocal: boolean;
     machineName: string;
     status: DaemonMachineChoice['status'];
     error?: string;
@@ -719,6 +729,16 @@ export function AgentList({
         );
     };
     const loadedDevices: DeviceSection[] = [];
+    const sectionOf = (binding: DaemonProjectBinding) => ({
+        daemonId: binding.daemonId,
+        ...(binding.machineId && { machineId: binding.machineId }),
+        ...(binding.backendId && { backendId: binding.backendId }),
+        isLocal: binding.isLocal,
+        machineName: root.daemonLabel(binding.daemonId),
+        status: binding.status,
+        ...(binding.error && { error: binding.error }),
+        showHeader: showsDeviceHeader(root.cloudOnly, binding),
+    });
     const deviceDrafts = new Set<NewChatDraft>();
     let totalSimpleRows = 0;
 
@@ -905,11 +925,7 @@ export function AgentList({
             });
 
         loadedDevices.push({
-            daemonId: binding.daemonId,
-            machineName: root.daemonLabel(binding.daemonId),
-            status: binding.status,
-            ...(binding.error && { error: binding.error }),
-            showHeader: showsDeviceHeader(root.cloudOnly, binding),
+            ...sectionOf(binding),
             entries: bEntries,
             archived: bArchived,
             state: binding.state,
@@ -949,12 +965,16 @@ export function AgentList({
         }
     }
 
-    const devices = loadedDevices
-        .filter(device => device.entries.length > 0)
-        .map(device => ({
+    const lostDevices = lostProjectBindings(root, bindings, project).map(
+        (binding): DeviceSection => ({ ...sectionOf(binding), entries: [], archived: [] })
+    );
+    const shownDevices = [...loadedDevices.filter(device => device.entries.length > 0), ...lostDevices];
+    const devices = (lostDevices.length ? sortBindingsByDevice(root, shownDevices, machineChoices) : shownDevices).map(
+        device => ({
             ...device,
-            isCollapsed: device.showHeader && ui.collapsedDevices.includes(device.daemonId),
-        }));
+            isCollapsed: device.showHeader && Boolean(device.state) && ui.collapsedDevices.includes(device.daemonId),
+        })
+    );
     const isSyncing =
         devicesLoading ||
         (!root.remoteDevicesPaused && Boolean(ensuringMachine)) ||
@@ -1213,7 +1233,7 @@ export function AgentList({
     // The grid does not report a selection when the open row is pressed again.
     const onClick = (event: MouseEvent) => {
         const target = event.target as Element;
-        if (target.closest('button, [data-renaming]')) return;
+        if (target.closest('button, [data-row-controls], [data-renaming]')) return;
         const key = target.closest('[role="row"]')?.getAttribute('data-key');
         if (key && key === selectedId) showSelected();
     };
@@ -1925,7 +1945,7 @@ export function AgentList({
                 <ProjectMenu size={compact ? 'md' : 'sm'} />
             </SidebarHeading>
 
-            <PanelContent contentClass={styles.content} containerRef={scrollportRef}>
+            <PanelContent contentClass={styles.content} containerRef={scrollportRef} edgeFade>
                 <Button
                     variant="bordered"
                     size="sm"
@@ -2012,7 +2032,7 @@ export function AgentList({
                                         isCollapsed={device.isCollapsed}
                                         project={project}
                                         deviceState={device.state}
-                                        onToggle={() => ui.toggleDeviceCollapsed(device.daemonId)}
+                                        onToggle={device.state && (() => ui.toggleDeviceCollapsed(device.daemonId))}
                                     />
                                     {device.isCollapsed ? null : device.entries.map(renderEntry)}
                                 </GridListSection>,
@@ -2301,7 +2321,8 @@ function DeviceSectionHeader({
     isCollapsed: boolean;
     project: ProjectState;
     deviceState: ProjectState | undefined;
-    onToggle: () => void;
+    /** Missing while the device has nothing to fold. */
+    onToggle: (() => void) | undefined;
 }) {
     const [menuOpen, setMenuOpen] = useState(false);
     const contextMenu = useContextMenu();
@@ -2310,7 +2331,8 @@ function DeviceSectionHeader({
         <GridListHeader
             className={styles.deviceHeader}
             data-device-header={daemonId}
-            data-collapsed={isCollapsed || undefined}
+            data-foldable={Boolean(onToggle) || undefined}
+            data-collapsed={isCollapsed || !onToggle || undefined}
             data-open={menuOpen || contextMenu.isOpen || undefined}
             onClick={event => {
                 if (
@@ -2319,7 +2341,7 @@ function DeviceSectionHeader({
                 ) {
                     return;
                 }
-                onToggle();
+                onToggle?.();
             }}
             onContextMenu={event => {
                 if (!event.currentTarget.contains(event.target as Node)) return;
@@ -2332,15 +2354,17 @@ function DeviceSectionHeader({
                     <span className={styles.deviceIcon}>
                         <DeviceIcon daemonId={daemonId} />
                     </span>
-                    <button
-                        type="button"
-                        className={styles.deviceToggle}
-                        aria-label={`${isCollapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${machineName}`}
-                        aria-expanded={!isCollapsed}
-                        onClick={onToggle}
-                    >
-                        {isCollapsed ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
-                    </button>
+                    {onToggle && (
+                        <button
+                            type="button"
+                            className={styles.deviceToggle}
+                            aria-label={`${isCollapsed ? m.desktop_conversation_expand() : m.desktop_conversation_collapse()} ${machineName}`}
+                            aria-expanded={!isCollapsed}
+                            onClick={onToggle}
+                        >
+                            {isCollapsed ? <ChevronRight aria-hidden="true" /> : <ChevronDown aria-hidden="true" />}
+                        </button>
+                    )}
                 </span>
                 <span className={styles.deviceName}>{machineName}</span>
                 {statusLabel &&

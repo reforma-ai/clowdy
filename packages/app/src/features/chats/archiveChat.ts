@@ -45,7 +45,7 @@ function advanceAfterArchive(
                   !ancestorChats(project.chats, candidate.id).some(ancestor => ancestor.id === chat.id)
           )
         : [];
-    ui.openChat(visibleChats(remaining, ui.chatOrder)[0]?.id ?? null);
+    ui.settleOnChat(visibleChats(remaining, ui.chatOrder)[0]?.id ?? null);
 }
 
 function recordArchiveUndo(root: RootStore, project: ProjectState, chat: Chat, affected: Chat[], archivedAt: number) {
@@ -257,7 +257,7 @@ export async function archiveRun(
     const result = await perform(root, { type: 'run.setArchived', runId: run.id, archived: true });
 
     if (result.ok && open && (open.id === run.id || ancestorRuns(project.runs, open).some(({ id }) => id === run.id)))
-        ui.openChat(chatOfRun(project.chats.values(), run)?.id ?? null);
+        ui.settleOnChat(chatOfRun(project.chats.values(), run)?.id ?? null);
 }
 
 /** Brings the sub-agent out of the archive, into the list: only the sub-agent itself, what it started stays put away. False when the daemon refused (the person has been told). */

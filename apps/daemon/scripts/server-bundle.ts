@@ -144,7 +144,6 @@ async function layOut(
 
     await bundleDaemon(path.join(folder, 'daemon'), version);
     await bundleRoles(path.join(folder, 'daemon'));
-    await buildWeb(path.join(folder, 'web'));
 
     // The plugin is its manifest and its skills; the package's scripts and configs stay behind.
     await cp(path.join(systemSkills, '.claude-plugin'), path.join(folder, 'system-skills/.claude-plugin'), {
@@ -210,39 +209,63 @@ export async function buildServerPackage(
     target: ServerTarget,
     releaseSource?: ReleaseSource
 ): Promise<ServerPackage> {
+    const [built] = await buildServerPackages(outdir, version, [target], releaseSource);
+    return built!;
+}
+
+/** Builds the packages for this release with the same portable web assets. */
+export async function buildServerPackages(
+    outdir: string,
+    version: string,
+    targets: readonly ServerTarget[],
+    releaseSource?: ReleaseSource
+): Promise<ServerPackage[]> {
     if (!isValidVersion(version)) {
         throw new Error(
             `"${version}" is not a version: use letters, digits and . _ + -, starting with a letter or a digit`
         );
     }
 
-    if (!isServerTarget(target)) {
-        throw new Error(`Unknown target "${target}": the server package is built for ${SERVER_TARGETS.join(' and ')}`);
+    for (const target of targets) {
+        if (!isServerTarget(target))
+            throw new Error(
+                `Unknown target "${target}": the server package is built for ${SERVER_TARGETS.join(' and ')}`
+            );
     }
+    if (targets.length === 0) return [];
 
+    const source = releaseSource && validateReleaseSource(releaseSource);
     const work = await mkdtemp(path.join(tmpdir(), 'clowdy-server-'));
-    const top = packageName(version, target);
-    const folder = path.join(work, top);
 
     try {
-        await mkdir(folder, { recursive: true });
-        await layOut(folder, version, target, releaseSource && validateReleaseSource(releaseSource));
+        await buildWeb(path.join(work, 'web'));
+        const packages: ServerPackage[] = [];
+        for (const target of targets) {
+            const top = packageName(version, target);
+            const folder = path.join(work, top);
+            await mkdir(folder, { recursive: true });
+            await layOut(folder, version, target, source);
 
-        const archive = gzipSync(writeTar(await collect(folder, top)), { level: 9 });
-        const sha256 = createHash('sha256').update(archive).digest('hex');
-        const name = tarballName(version, target);
+            const files = await collect(folder, top);
+            files.push(...(await collect(work, top, 'web')));
+            const archive = gzipSync(writeTar(files), { level: 9 });
+            const sha256 = createHash('sha256').update(archive).digest('hex');
+            const name = tarballName(version, target);
 
-        await mkdir(outdir, { recursive: true });
-        await writeFile(path.join(outdir, name), archive);
-        await writeFile(path.join(outdir, `${name}.sha256`), checksumLine(sha256, name));
+            await mkdir(outdir, { recursive: true });
+            await writeFile(path.join(outdir, name), archive);
+            await writeFile(path.join(outdir, `${name}.sha256`), checksumLine(sha256, name));
+            packages.push({
+                tarball: path.join(outdir, name),
+                checksum: path.join(outdir, `${name}.sha256`),
+                sha256,
+                version,
+                target,
+            });
+            await rm(folder, { recursive: true, force: true });
+        }
 
-        return {
-            tarball: path.join(outdir, name),
-            checksum: path.join(outdir, `${name}.sha256`),
-            sha256,
-            version,
-            target,
-        };
+        return packages;
     } finally {
         await rm(work, { recursive: true, force: true });
     }

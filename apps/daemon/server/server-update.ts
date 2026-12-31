@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { readFile, rename, writeFile } from 'node:fs/promises';
+import { open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 import { launchServerUpdate } from './auto-update-background';
@@ -7,6 +7,28 @@ import { discoverAutoUpdate } from './auto-update-download';
 import { installedReleaseSource } from './auto-update-setting';
 
 import type { ServerUpdateOperation, ServerUpdateStatus } from '@clowdy/protocol';
+
+function outputPath(serverDir: string, id: string): string | undefined {
+    if (/^[a-zA-Z0-9-]+$/.test(id)) return join(serverDir, `server-update-${id}.log`);
+}
+
+async function readOutput(serverDir: string, id: string): Promise<string | undefined> {
+    const path = outputPath(serverDir, id);
+    if (!path) return;
+    try {
+        const file = await open(path, 'r');
+        try {
+            const { size } = await file.stat();
+            const tail = Buffer.alloc(Math.min(size, 8 * 1024));
+            const { bytesRead } = await file.read(tail, 0, tail.length, size - tail.length);
+            return tail.subarray(0, bytesRead).toString('utf8').trim() || undefined;
+        } finally {
+            await file.close();
+        }
+    } catch {
+        // Older installations and updaters that have yet to start have no output.
+    }
+}
 
 async function operation(serverDir: string): Promise<ServerUpdateOperation | null> {
     try {
@@ -35,13 +57,16 @@ async function operation(serverDir: string): Promise<ServerUpdateOperation | nul
     }
 }
 
-export async function checkServerUpdate(): Promise<ServerUpdateStatus> {
+export async function checkServerUpdate(statusOnly = false): Promise<ServerUpdateStatus> {
     const serverDir = process.platform === 'linux' ? process.env.CLOWDY_SERVER_DIR : undefined;
     const source = serverDir && (await installedReleaseSource(serverDir));
     if (!serverDir || !source || (process.arch !== 'arm64' && process.arch !== 'x64'))
         return { supported: false, reason: 'This device is not a managed server installation' };
     const installedVersion = Number((await readFile(join(serverDir, 'current/VERSION'), 'utf8')).trim());
     const previous = await operation(serverDir);
+    if (previous) previous.output = await readOutput(serverDir, previous.id);
+    const status = { supported: true, installedVersion, operation: previous, canCheckOperation: true } as const;
+    if (statusOnly) return { ...status, availableVersion: null };
     try {
         const candidate = await discoverAutoUpdate({
             source,
@@ -49,13 +74,11 @@ export async function checkServerUpdate(): Promise<ServerUpdateStatus> {
             installedVersion,
             skipThroughVersion: 0,
         });
-        return { supported: true, installedVersion, availableVersion: candidate?.version ?? null, operation: previous };
+        return { ...status, availableVersion: candidate?.version ?? null };
     } catch {
         return {
-            supported: true,
-            installedVersion,
+            ...status,
             availableVersion: null,
-            operation: previous,
             discoveryError: 'Could not check server releases',
         };
     }
@@ -76,6 +99,8 @@ export async function applyServerUpdate(version: number): Promise<ServerUpdateOp
         const staging = `${path}.${result.id}`;
         await writeFile(staging, JSON.stringify(result), { mode: 0o600, flag: 'wx' });
         await rename(staging, path);
+        const previousOutput = status.operation && outputPath(serverDir, status.operation.id);
+        if (previousOutput) void rm(previousOutput, { force: true }).catch(() => {});
         try {
             const task = launchServerUpdate(serverDir, version, result.id);
             void task.exited
@@ -85,6 +110,7 @@ export async function applyServerUpdate(version: number): Promise<ServerUpdateOp
                     if (latest?.id !== result.id || latest.status !== 'running') return;
                     latest.status = 'failed';
                     latest.finishedAt = Date.now();
+                    latest.detail = 'The server updater exited before reporting its result';
                     const failedPath = `${path}.${randomUUID()}`;
                     await writeFile(failedPath, JSON.stringify(latest), { mode: 0o600 });
                     await rename(failedPath, path);
@@ -93,6 +119,7 @@ export async function applyServerUpdate(version: number): Promise<ServerUpdateOp
         } catch {
             result.status = 'failed';
             result.finishedAt = Date.now();
+            result.detail = 'Could not start the server updater';
             await writeFile(path, JSON.stringify(result), { mode: 0o600 });
         }
         return result;

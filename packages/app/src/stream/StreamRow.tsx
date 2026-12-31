@@ -27,6 +27,8 @@ import { groupToolRuns, type ItemBlock, type StreamBlock } from './turns';
 import { UserBubble } from './UserBubble';
 import { ViewedImages } from './ViewedImages';
 import { Worked } from './Worked';
+import { WorkspaceSetupCard } from './WorkspaceSetupCard';
+import { isWorkspaceSetup } from './workspaceSetup';
 
 import type { ApprovalDecision, QuestionNoteInput, StreamItem } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
@@ -53,6 +55,7 @@ export interface StreamRowContext {
     ) => boolean | void | Promise<boolean | void>;
     onDecide?: (approvalId: string, decision: ApprovalDecision) => void | Promise<void>;
     errorAction?: (item: StreamItem) => ReactNode;
+    setupActions?: (item: StreamItem) => ReactNode;
     active: boolean;
     childCalls?: ReadonlySet<string>;
 }
@@ -78,7 +81,7 @@ export function StreamRow({
         [item, answer, show, context]
     );
     const { body } = item;
-    const { editing, active, onAnswer, onAnswerQuestions, onDecide, errorAction } = context;
+    const { editing, active, onAnswer, onAnswerQuestions, onDecide, errorAction, setupActions } = context;
 
     switch (body.kind) {
         case 'user':
@@ -183,6 +186,9 @@ export function StreamRow({
                     </>
                 );
             }
+
+            if (isWorkspaceSetup(body))
+                return <WorkspaceSetupCard call={body} active={active} actions={setupActions?.(item)} />;
 
             {
                 const url = browserNavigationUrl(body);

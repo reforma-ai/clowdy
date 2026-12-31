@@ -313,6 +313,8 @@ export interface EnrolledDaemonSession {
     home?: string;
     cursor: number;
     offlineStale?: boolean;
+    /** Was lost at least once in this window: until its chats are here again, the sidebar keeps its place. */
+    wentOffline?: boolean;
     syncStatus?: SyncStatus;
     resumeCursor?: number;
     resuming?: { done: Promise<void>; finish: () => void };
@@ -339,7 +341,10 @@ export interface DaemonProjectBinding {
     error?: string;
     transport: Transport;
     project: Project;
+    /** Missing until the chats are loaded, and again once the device has been offline for a while. */
     state?: ProjectState;
+    /** The device was lost in this window, so a missing `state` is not its first load. */
+    wentOffline?: true;
 }
 
 type EnsuredSpace = {
@@ -3109,8 +3114,8 @@ export class RootStore {
             ...(chatId && { chatId }),
         });
         if (!this.activity.readSyncSupportedForDaemon(daemonId)) return;
-        if (payload.targetKey.startsWith('failure:')) {
-            void this.#pushFailureRead(daemonId, daemonProjectId, payload);
+        if (payload.targetKey.startsWith('failure:') || payload.targetKey.startsWith('question:')) {
+            void this.#pushSystemNotificationRead(daemonId, daemonProjectId, payload);
             return;
         }
         const ui = this.projectUi(daemonProjectId);
@@ -3124,13 +3129,16 @@ export class RootStore {
     }
 
     /** Sent by itself: a daemon, or an older server before it, that refuses the key must not refuse other reads with it. */
-    async #pushFailureRead(
+    async #pushSystemNotificationRead(
         daemonId: string,
         daemonProjectId: ProjectId,
         { targetKey, generationId }: MarkChatReadPayload
     ): Promise<void> {
         const transport = this.daemons.transportOf(daemonId);
-        if (!transport.updateChatReadState || !this.activity.failureReadsForDaemon(daemonId)) return;
+        const supported = targetKey.startsWith('question:')
+            ? this.activity.questionReadsForDaemon(daemonId)
+            : this.activity.failureReadsForDaemon(daemonId);
+        if (!transport.updateChatReadState || !supported) return;
         try {
             await transport.updateChatReadState(daemonProjectId, { seen: { [targetKey]: generationId } });
         } catch {
@@ -3395,6 +3403,7 @@ export class RootStore {
                     transport: entry ? this.daemons.transportOf(session.daemonId) : session.transport,
                     project,
                     state: session.offlineStale ? undefined : session.states.get(project.id),
+                    ...(session.wentOffline && { wentOffline: true as const }),
                 },
             ];
         });
@@ -5697,6 +5706,7 @@ export class RootStore {
                 peer.offlineStaleTimer = setTimeout(expire, ENROLLED_OFFLINE_STALE_MS);
             }
             runInAction(() => {
+                if (payload.status === 'offline') peer.wentOffline = true;
                 peer.phase = 'unreachable';
                 peer.loadError =
                     payload.error ??

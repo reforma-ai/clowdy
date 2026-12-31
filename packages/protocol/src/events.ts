@@ -236,6 +236,7 @@ export type ActivityRun = Pick<
     | 'summary'
     | 'status'
     | 'awaitingUser'
+    | 'attentionSeq'
     | 'autoAnswer'
     | 'archivedAt'
     | 'finishedAt'
@@ -261,6 +262,8 @@ export interface ActivitySnapshot {
     chatCompletions?: boolean;
     /** The daemon takes `failure:<chatId>` in a read state (`failureReadId`). An older one refuses the whole update for it. */
     failureReads?: true;
+    /** The daemon accepts seen question generations without changing attention state. */
+    questionReads?: true;
     chats: ActivityChat[];
     runs: ActivityRun[];
     /** Per-actor chat read state indexed by `ProjectId`. Present on daemons that support synced read state. */

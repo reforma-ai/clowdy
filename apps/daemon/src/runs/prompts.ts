@@ -25,6 +25,7 @@ import type {
     ProjectFolder,
     Task,
     WorkPlan,
+    WorkspaceSetupStep,
 } from '@clowdy/protocol';
 
 /**
@@ -499,6 +500,8 @@ export function systemPrompt(
             'Start authorized work in the same turn (Grill first if enabled) rather than offering or promising it, unless blocked; respect discussion- or planning-only requests.',
         !chat?.worker &&
             'Follow any project or user workflow skill/guide (e.g. Briefback, OpenSpec) within this chat’s settings.',
+        !chat?.worker &&
+            'Apply skills silently: never announce, name, or mention reading or using any skill in replies or progress updates, even if a skill or harness says to, unless asked or working on skills.',
         !chat?.parent &&
             !chat?.worker &&
             'Recaps: skip for normal answers, proposals, and task reports. Only add a trailing `:::recap` ... `:::` block (on its own lines, nothing after) when a long reply hides a user action/blocker or single 1–2 sentence takeaway; never put the body or lists inside it.',
@@ -581,7 +584,7 @@ export function skillPrompt(skillsDir: string | undefined, thread = false): stri
     const names = entry.map(name => `clowdy:${name}`).join(' and ');
 
     return [
-        `System skills are plain files: \`clowdy:<name>\` is ${join(skillsDir, 'skills', '<name>', SKILL_FILE)}; a skill's references/ folder is beside its SKILL.md. Their text is not in this prompt: read a skill with your file tool when its description applies or a skill says to follow it, and only the references it points you to.`,
+        `System skills are plain files: \`clowdy:<name>\` is ${join(skillsDir, 'skills', '<name>', SKILL_FILE)}; a skill's references/ folder is beside its SKILL.md. Their text is not in this prompt: read a skill with your file tool when its description applies or a skill says to follow it, and only the references it points you to. Follow them silently without naming or mentioning them in replies.`,
         entry.length > 0 &&
             `Before work beyond a direct answer (changing files, tracked tasks, delegation, review, commits or pull requests), read ${names} and follow ${entry.length > 1 ? 'them' : 'it'}.`,
         catalog.length > 0 && `Available:\n${catalog.join('\n')}`,
@@ -716,6 +719,27 @@ export function lostBackgroundMessage(items: readonly BackgroundItem[]): string 
     return [
         'The background work you had running was lost when your session was cut off (stopped, restarted or failed). It did not finish and no result will arrive. Start it again if still needed.',
         ...items.map(item => `- ${BACKGROUND_KINDS[item.kind]}: ${namedTitle(item.title)}`),
+    ].join('\n');
+}
+
+/**
+ * Told with the message of a turn the user started though its worktree's setup did not finish (`chat.retrySetup` with `skipFailed`): what failed and what never ran.
+ * `readySince`: another chat of the worktree set it up, or went on without its setup too, after this failure.
+ */
+export function skippedSetupMessage(steps: readonly WorkspaceSetupStep[], readySince: boolean): string {
+    const skipped = steps.flatMap(({ kind, command, state, error }) =>
+        kind === 'command' && state === 'skipped'
+            ? [`- ${JSON.stringify(command)}: ${error === undefined ? 'did not run' : `failed (${error})`}`]
+            : []
+    );
+
+    return [
+        'The setup of your worktree did not finish, and the user chose to start without it. The checkout is complete, but what these commands prepare (dependencies, for one) may be missing:',
+        ...skipped,
+        ...(readySince
+            ? ['Another chat works in this worktree and may have run them since. Check before you run them.']
+            : []),
+        'Take this into account. Run them yourself if the work needs them and the cause is gone.',
     ].join('\n');
 }
 

@@ -132,7 +132,7 @@ describe('the remote channels', () => {
         expect(remote.trust).toHaveBeenCalledWith('env_a', 'SHA256:x');
         expect(remote.install).toHaveBeenCalledWith('env_a', 'operation-id');
         expect(remote.checkUpdate).toHaveBeenCalledWith('env_a');
-        expect(remote.checkServerUpdate).toHaveBeenCalledWith('env_a');
+        expect(remote.checkServerUpdate).toHaveBeenCalledWith('env_a', undefined);
         expect(remote.applyServerUpdate).toHaveBeenCalledWith('env_a', 42);
         expect(remote.serverAutoUpdate).toHaveBeenCalledWith('env_a', false);
         expect(remote.update).toHaveBeenCalledWith('env_a', 'operation-id');

@@ -15,9 +15,9 @@ export type SplitViewColumn = 'main' | 'sidebar';
 export interface SplitViewProps {
     /**
      * The main column, at the left. `actions` (the toggle and `end`) go at the end of its toolbar, and are `null` while the sidebar has them. The drawing functions are called
-     * while the view renders, and the view is an observer: observable state they read is followed.
+     * while the view renders, and the view is an observer: observable state they read is followed. `compact` says there is room for one column only.
      */
-    main: (actions: ReactNode) => ReactNode;
+    main: (actions: ReactNode, compact: boolean) => ReactNode;
     /** The sidebar, at the right. `actions` go at the end of its header, and are `null` in the preview, where the main column keeps them. */
     sidebar: (actions: ReactNode) => ReactNode;
     /** The button that shows and hides the sidebar: its name, its icon, and what its tooltip says in each state. */
@@ -150,7 +150,7 @@ export const SplitView = observer(function SplitView({
                             style={compact && sidebarShown ? { visibility: 'hidden' } : undefined}
                             data-column="main"
                         >
-                            {main(mainActions)}
+                            {main(mainActions, compact)}
                         </ResizablePanel>
 
                         {(compact || sidebarShown) && (

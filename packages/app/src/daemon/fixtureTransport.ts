@@ -69,6 +69,7 @@ import {
     fixtureHasCommit,
     fixtureProjectWorktrees,
     fixturePullRequestCi,
+    fixtureSetup,
     fixtureViewedProblem,
     fixtureWorkspaceLog,
 } from './fixtureData';
@@ -5132,6 +5133,8 @@ export class FixtureTransport implements Transport {
                 return this.#sendQueued(command.chatId, command.itemId);
             case 'chat.fork':
                 return this.#forkChat(command.chatId, command.itemId);
+            case 'chat.retrySetup':
+                return this.#retrySetup(command.chatId, command.skipFailed === true);
             case 'chat.edit':
                 return this.#editMessage(
                     command.chatId,
@@ -6172,8 +6175,44 @@ export class FixtureTransport implements Transport {
         );
     }
 
+    /** `chat.retrySetup` as the daemon does it: the turn that failed in its setup goes on with its own message, after a setup that works now or without what failed. */
+    #retrySetup(chatId: string, skipFailed: boolean): Outcome {
+        const chat = this.#data.chats.find(candidate => candidate.id === chatId);
+        const run = this.#data.runs.find(candidate => candidate.id === chat?.orchestratorRunId);
+
+        if (!chat) return fail('not_found', 'No such chat');
+        if (run && !isTerminalRunStatus(run.status)) return fail('conflict', 'The agent is working already');
+
+        const items = (run && this.#data.items[run.id]) ?? [];
+        const item = items.findLast(({ body }) => body.kind !== 'error');
+
+        if (run?.status !== 'failed' || item?.body.kind !== 'tool' || item.body.name !== 'workspace')
+            return fail('invalid', 'The last turn of this chat did not fail while its worktree was prepared');
+        if (skipFailed && !item.body.setup?.canContinue)
+            return fail('invalid', 'The worktree is not ready to work in. Try the setup again');
+
+        const fromSeq = skipFailed ? item.seq + 1 : item.seq;
+
+        this.#data.items[run.id] = items.filter(({ seq }) => seq < fromSeq);
+        this.#rewrites.set(run.id, (this.#rewrites.get(run.id) ?? 0) + 1);
+        this.#emit(run.projectId, { type: 'stream.truncated', runId: run.id, fromSeq, removedRunIds: [] });
+        delete run.error;
+
+        if (skipFailed) {
+            const { error: _, ...body } = item.body;
+
+            item.body = { ...body, state: 'done', setup: fixtureSetup('skipped', item.at) };
+            this.#emit(run.projectId, { type: 'stream.item', item: structuredClone(item) });
+            if (chat.workspace) chat.workspace.ready = true;
+        }
+
+        this.#startTurn(chat, run, undefined);
+
+        return ok({ chatId, runId: run.id });
+    }
+
     /** A turn of a chat's orchestrator: the message that starts it, a canned reply, and the end of the turn, after which the queue gives the next one. */
-    #startTurn(chat: Chat, run: Run, body: StreamItemBody, reply = REPLY): void {
+    #startTurn(chat: Chat, run: Run, body: StreamItemBody | undefined, reply = REPLY): void {
         const turn = (this.#turns.get(run.id) ?? 0) + 1;
 
         this.#turns.set(run.id, turn);
@@ -6186,7 +6225,7 @@ export class FixtureTransport implements Transport {
             this.#saveRun(run);
         }
 
-        this.#appendItem(run, body);
+        if (body) this.#appendItem(run, body);
         this.#prepareWorkspace(chat, run);
         this.#later(400, () => this.#streamReply(run, reply));
         this.#later(TURN_MS, () => {
@@ -6214,6 +6253,7 @@ export class FixtureTransport implements Transport {
             state: 'done',
             input: { path: workspace.path, ...(workspace.branch && { branch: workspace.branch }), base },
             output: fixtureWorkspaceLog(workspace, base),
+            setup: fixtureSetup('done', Date.now()),
         });
         workspace.ready = true;
         this.#emit(chat.projectId, { type: 'chat.upserted', chat });

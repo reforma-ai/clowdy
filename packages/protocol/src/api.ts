@@ -27,6 +27,8 @@ export interface ServerUpdateOperation {
     updaterPid?: number;
     finishedAt?: number;
     detail?: string;
+    /** Recent installer output, when the server retained it. */
+    output?: string;
 }
 
 export type ServerUpdateStatus =
@@ -36,6 +38,7 @@ export type ServerUpdateStatus =
           installedVersion: number;
           availableVersion: number | null;
           discoveryError?: string;
+          canCheckOperation?: true;
           operation: ServerUpdateOperation | null;
       };
 
