@@ -23,6 +23,7 @@ import { readBackendTLS } from './network';
 import { migratePostgres } from './postgres/schema';
 import { readBackendPublicAuth } from './publicAuthConfig';
 import { createPushProviders, readBackendPush } from './push/config';
+import { ensureWebPushProvider } from './push/web';
 import { startBackend } from './server';
 import { BackendStore } from './store';
 import { loadBackendWeb } from './web';
@@ -86,7 +87,8 @@ try {
     const web = loadBackendWeb(resolve(webDirectory || join(import.meta.dir, '..', 'web')));
     if (webDirectory && !web) throw new Error('CLOWDY_BACKEND_WEB_DIR has no index.html');
     const publicAuth = readBackendPublicAuth(process.env, { web: !!web });
-    const push = createPushProviders(readBackendPush(process.env));
+    const pushConfig = readBackendPush(process.env);
+    const push = createPushProviders(pushConfig);
     const publicCloud = publicAuth.registration || publicAuth.publicOrigin === DEFAULT_CLOUD_BACKEND_URL;
     const { requestLimits, ...storeLimits } = readBackendLimits(process.env, publicCloud);
     const limits = { attachmentQuota: readBackendAttachmentQuota(process.env, publicCloud), ...storeLimits };
@@ -95,6 +97,7 @@ try {
             ? await BackendStore.openSqlite(directory, limits)
             : await openPostgresStore(postgresUrl, directory, limits);
     store = opened;
+    push.web = await ensureWebPushProvider(opened, pushConfig.web, publicAuth.publicOrigin);
     await opened.db.write(tx =>
         opened.bootstrap(tx, bootstrap => {
             // This runs inside the bootstrap transaction: a failed file write rolls it back.

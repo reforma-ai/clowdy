@@ -274,7 +274,8 @@ describe('AboutPage', () => {
         const update = m.desktop_settings_mobile_update_install();
         await press(update);
         expect(button(update)?.hasAttribute('data-pending')).toBe(true);
-        expect(button(m.main_check_for_updates())?.disabled).toBe(true);
+        // One button at a time: with a version to install there is nothing to look for.
+        expect(button(m.main_check_for_updates())).toBeUndefined();
         await act(async () => firstInstall.resolve('permission'));
         expect(updates().textContent).toContain(m.desktop_settings_mobile_update_permission());
         await press(update);
@@ -302,7 +303,9 @@ describe('AboutPage', () => {
         const { bridge, change } = fakeDesktop(STATUS);
 
         await draw();
+        expect(button(m.main_check_for_updates())).toBeDefined();
         await change({ ...STATUS, ready: 251 });
+        expect(button(m.main_check_for_updates())).toBeUndefined();
 
         expect(container.textContent).toContain('Update ready');
         expect(container.textContent).toContain('Applies the next time Clowdy opens');

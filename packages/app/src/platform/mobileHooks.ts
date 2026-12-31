@@ -38,6 +38,10 @@ export interface MobileNotifications {
     remove?(target: { chatId: string; daemonId?: string }): Promise<void>;
 }
 
+export interface WebPushInstallHint {
+    platform: 'ios' | 'android' | 'other';
+}
+
 /** What a native mobile shell does instead of the browser. Each one is optional, and the desktop and web apps register none. */
 export interface MobilePlatformHooks {
     openExternalUrl?: (url: string) => Promise<void> | void;
@@ -45,6 +49,8 @@ export interface MobilePlatformHooks {
     saveOrShareFile?: (file: { name: string; mediaType: string; bytes: Uint8Array }) => Promise<boolean>;
     writeClipboard?: (text: string) => Promise<void>;
     notifications?: MobileNotifications;
+    /** Present on regular mobile browser tabs so Settings can guide Home Screen PWA installation and link to the native mobile app. */
+    webPushInstallHint?: WebPushInstallHint;
     triggerHaptic?: (style: HapticStyle) => void;
     /** Where the shell serves the page of `@clowdy/protocol/previewFrame`. */
     previewFramePath?: string;

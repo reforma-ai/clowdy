@@ -38,3 +38,26 @@ export const PUSH_DELIVERIES_SCHEMA = `
         revision INTEGER NOT NULL
     );
 `;
+
+/** v51: Web Push keys and subscriptions live independently of rotating browser access tokens. */
+export const WEB_PUSH_SCHEMA = `
+    CREATE TABLE IF NOT EXISTS web_push_keys (
+        id INTEGER PRIMARY KEY CHECK(id=1),
+        "publicKey" TEXT NOT NULL,
+        "privateKey" TEXT NOT NULL,
+        subject TEXT NOT NULL,
+        "createdAt" INTEGER NOT NULL
+    );
+    CREATE TABLE IF NOT EXISTS web_push_registrations (
+        "sessionId" TEXT PRIMARY KEY REFERENCES browser_sessions(id) ON DELETE CASCADE,
+        endpoint TEXT NOT NULL UNIQUE,
+        p256dh TEXT NOT NULL,
+        auth TEXT NOT NULL,
+        locale TEXT NOT NULL,
+        scope TEXT NOT NULL,
+        replies INTEGER NOT NULL,
+        "completionSound" INTEGER NOT NULL,
+        "attentionSound" INTEGER NOT NULL,
+        "updatedAt" INTEGER NOT NULL
+    );
+`;
