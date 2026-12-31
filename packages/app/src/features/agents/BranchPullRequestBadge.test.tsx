@@ -257,54 +257,69 @@ describe('the pull request of a branch in the chat list', () => {
         expect(card()?.textContent).toContain('Last known status');
     });
 
-    it('shows the unpushed commit pill beside an open PR and notes it in the hover card', async () => {
+    it('shows only the unpushed pill until origin has the commits', async () => {
         const project = root.selectedProject!;
         const folder = project.project.folders.find(candidate => candidate.id === 'fld_car_rental')!;
-        await act(async () =>
-            reactRoot.render(
-                <RootStoreProvider value={root}>
-                    <ProjectProvider value={project}>
-                        <PlaceTransportProvider value={transport}>
-                            <div role="row">
-                                <Badge
-                                    branchKey={{
-                                        projectId: FIXTURE_PROJECT_ID,
-                                        folderId: 'fld_car_rental',
-                                        branch: 'clowdy/ab12cd34',
-                                    }}
-                                    worktree={{
-                                        branch: 'clowdy/ab12cd34',
-                                        comparisonAhead: { base: 'origin/main', count: 12 },
-                                        upstreamAhead: 1,
-                                    }}
-                                    aheadMenu={{
-                                        projectId: FIXTURE_PROJECT_ID,
-                                        folder,
-                                        transport,
-                                        main: true,
-                                    }}
-                                    visible
-                                    crossWorktree={false}
-                                />
-                            </div>
-                        </PlaceTransportProvider>
-                    </ProjectProvider>
-                </RootStoreProvider>
-            )
-        );
-        await vi.waitFor(() => expect(badge()).not.toBeNull());
+        const workspace = [...project.chats.values()].find(chat => chat.workspace)?.workspace;
+        const open = vi.spyOn(openEffects, 'openUrl').mockImplementation(() => undefined as never);
+        const render = (upstreamAhead: number) =>
+            act(async () =>
+                reactRoot.render(
+                    <RootStoreProvider value={root}>
+                        <ProjectProvider value={project}>
+                            <PlaceTransportProvider value={transport}>
+                                <div role="row">
+                                    <Badge
+                                        branchKey={{
+                                            projectId: FIXTURE_PROJECT_ID,
+                                            folderId: 'fld_car_rental',
+                                            branch: 'clowdy/ab12cd34',
+                                        }}
+                                        worktree={{
+                                            branch: 'clowdy/ab12cd34',
+                                            comparisonAhead: { base: 'origin/main', count: 12 },
+                                            upstreamAhead,
+                                        }}
+                                        aheadMenu={{
+                                            projectId: FIXTURE_PROJECT_ID,
+                                            folder,
+                                            transport,
+                                            workspace,
+                                        }}
+                                        visible
+                                        crossWorktree={false}
+                                    />
+                                </div>
+                            </PlaceTransportProvider>
+                        </ProjectProvider>
+                    </RootStoreProvider>
+                )
+            );
+        await render(1);
+        const unpushed = () => container.querySelector<HTMLButtonElement>('button[data-upstream-ahead]')!;
+        await vi.waitFor(() => expect(unpushed()).not.toBeNull());
 
-        const unpushed = container.querySelector<HTMLButtonElement>('button[data-upstream-ahead]');
-        expect(unpushed).not.toBeNull();
-        expect(unpushed!.getAttribute('aria-label')).toBe('1 commit not pushed to origin');
-        expect(unpushed!.querySelector('[data-commit-count="up"]')?.textContent).toBe('1');
-        expect(unpushed!.querySelector('[data-tone="warning"]')).not.toBeNull();
+        expect(unpushed().getAttribute('aria-label')).toBe('1 commit not pushed to origin');
+        expect(unpushed().querySelector('[data-commit-count="up"]')?.textContent).toBe('1');
+        expect(unpushed().querySelector('[data-tone="warning"]')).not.toBeNull();
         expect(container.querySelector('[data-comparison-ahead]')).toBeNull();
-        expect(badge().getAttribute('aria-label')).toBe('Open PR #128, 1 commit not pushed to origin');
+        expect(badge()).toBeNull();
 
-        await hover();
-        await wait();
-        expect(card()?.textContent).toContain('1 commit not pushed to origin');
+        await act(async () => unpushed().click());
+        const github = () => document.querySelector<HTMLElement>('[role="menuitem"][data-key="github"]')!;
+        await vi.waitFor(() => expect(github()).not.toBeNull());
+        await act(async () => {
+            github().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }));
+        });
+        const openRequest = () =>
+            document.querySelector<HTMLElement>('[role="menuitem"][data-key="open-pull-request"]')!;
+        await vi.waitFor(() => expect(openRequest()?.textContent).toBe('Open PR #128'));
+        await act(async () => openRequest().click());
+        expect(open).toHaveBeenCalledWith('https://github.com/acme/car-rental/pull/128');
+
+        await render(0);
+        expect(unpushed()).toBeNull();
+        expect(badge().getAttribute('aria-label')).toBe('Open PR #128');
     });
 
     it('omits the unpushed commit pill when the branch PR is already merged', async () => {

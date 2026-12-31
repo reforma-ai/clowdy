@@ -7,6 +7,7 @@ import * as m from '@clowdy/i18n/messages';
 import { Attention } from '@clowdy/icons/12';
 import { ArrowDown, ArrowDownRight, ArrowUp, ArrowUpRight, ChevronRight, Refresh, Undo } from '@clowdy/icons/14';
 import { Github } from '@clowdy/icons/logo';
+import { parsePullRequestUrl } from '@clowdy/protocol';
 import { useEffect, useId, useRef, useState } from 'react';
 
 import { usePlaceTransport } from '../../daemon/usePlaceTransport';
@@ -33,7 +34,7 @@ import {
     syncIntegration,
 } from './changesActions';
 import { abortMerge, askAgentToResolveConflicts } from './conflictActions';
-import { forgeWords } from './forgeWords';
+import { forgeWords, pullRequestNumber } from './forgeWords';
 import { retryGitSync, showGitFailure } from './GitFailureDialog';
 import { GitHubModeMenu } from './GitHubModeMenu';
 import { openPublishRepositoryDialog } from './PublishRepositoryDialog';
@@ -41,6 +42,7 @@ import styles from './RemoteMenu.module.css';
 import { useCreateRepository } from './useCreateRepository';
 import { useRemoteActions } from './useRemoteActions';
 
+import type { GitPullRequestSummary } from '@clowdy/protocol';
 import type { ReactNode } from 'react';
 import type { GitHubAccessController } from '../../shared/useGitHubRepositoryAccess';
 import type { PlaceFacts } from './gitFacts';
@@ -166,13 +168,36 @@ export function RemoteActionMenuItem({
     );
 }
 
-/** Shared GitHub submenu (access toggle, open repository, and PR creation items). */
+export function OpenPullRequestMenuItem({
+    request,
+    onAction,
+}: {
+    request: GitPullRequestSummary;
+    onAction?: () => void;
+}) {
+    const provider = parsePullRequestUrl(request.url)?.provider === 'gitlab' ? 'gitlab' : undefined;
+
+    return (
+        <MenuItem
+            id="open-pull-request"
+            text={m.desktop_git_request_open({ request: pullRequestNumber(request.number, provider) })}
+            icon={<ArrowUpRight aria-hidden="true" />}
+            onAction={() => {
+                onAction?.();
+                openEffects.openUrl(request.url);
+            }}
+        />
+    );
+}
+
+/** Shared GitHub submenu with repository access and the actions for the branch's PR. */
 export function GitHubMenuSubmenu({
     githubRepository,
     remoteBusy,
     creating,
     showPullRequestActions,
     requestActions,
+    openRequest,
     loadingPullRequest = false,
     onAction,
 }: {
@@ -181,6 +206,7 @@ export function GitHubMenuSubmenu({
     creating: boolean;
     showPullRequestActions: boolean;
     requestActions: ReturnType<typeof usePullRequestCreation>;
+    openRequest?: GitPullRequestSummary;
     loadingPullRequest?: boolean;
     onAction?: () => void;
 }) {
@@ -219,7 +245,9 @@ export function GitHubMenuSubmenu({
                         icon={<Github size={14} aria-hidden="true" />}
                         onAction={() => openEffects.openUrl(githubRepository.url)}
                     />
-                    {loadingPullRequest ? (
+                    {openRequest ? (
+                        <OpenPullRequestMenuItem request={openRequest} />
+                    ) : loadingPullRequest ? (
                         <MenuItem
                             id="loading-pull-request"
                             icon={<Spinner size="xxs" aria-hidden="true" />}
@@ -244,7 +272,7 @@ export function RemoteMenu({
     folderPath,
     github,
     showPullRequestActions,
-    hasOpenPullRequest,
+    openRequest,
 }: {
     facts: PlaceFacts;
     checkoutBranch?: string;
@@ -252,7 +280,7 @@ export function RemoteMenu({
     folderPath: string;
     github?: { url: string; access: GitHubAccessController };
     showPullRequestActions?: boolean;
-    hasOpenPullRequest?: boolean;
+    openRequest?: GitPullRequestSummary;
 }) {
     const root = useRootStore();
     const ui = useProjectUi();
@@ -287,7 +315,7 @@ export function RemoteMenu({
     });
     const { generation, browser } = requestActions;
     const recommendation =
-        !hasOpenPullRequest &&
+        !openRequest &&
         !accessSwitching &&
         !remote.busy &&
         !switching &&
@@ -361,8 +389,10 @@ export function RemoteMenu({
     if (!view) return null;
 
     const actions = remoteActions(status, facts.switching);
-    const pullRequest = showPullRequestActions && (
-        <CreatePullRequest actions={requestActions} inline={!!githubRepository} />
+    const pullRequest = openRequest ? (
+        <OpenPullRequestMenuItem request={openRequest} />
+    ) : (
+        showPullRequestActions && <CreatePullRequest actions={requestActions} inline={!!githubRepository} />
     );
     const { running, notice } = remote;
     const initializing = repository.creating;
@@ -483,6 +513,7 @@ export function RemoteMenu({
                                 creating={creating}
                                 showPullRequestActions={!!showPullRequestActions}
                                 requestActions={requestActions}
+                                openRequest={openRequest}
                             />
                         ) : (
                             pullRequest
