@@ -172,12 +172,17 @@
     --page-bottom-inset: var(--spacing-md);
     /* A phone has no width to spare at the sides of the chat. The words, one step further in than the message box, start under the button of the list. */
     --page-inline-inset: var(--spacing-10);
+    --page-header-end-inset: var(--page-inline-inset);
 
     position: relative;
     display: flex;
     flex: 1;
     flex-direction: column;
     min-height: 0;
+}
+
+.page:has(> .toTools) {
+    --page-header-end-inset: calc(var(--view-bar-height) - var(--spacing-4));
 }
 
 /* A conversation has its title between the two buttons. Any other page starts under them. */
@@ -225,7 +230,7 @@
     z-index: var(--z-raised);
     top: 0;
     /* Where the line of a title ends. */
-    right: calc(var(--view-bar-height) - var(--spacing-4));
+    right: var(--page-header-end-inset);
     display: flex;
     align-items: center;
     height: var(--view-bar-height);
@@ -299,7 +304,7 @@
     padding-inline: var(--spacing-xs);
     overflow-y: auto;
     scrollbar-width: none;
-    border-inline-end: 1px solid var(--color-surface-border);
+    border-inline-start: 1px solid var(--color-surface-border);
     background-color: var(--color-surface);
 }
 

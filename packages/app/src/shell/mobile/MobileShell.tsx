@@ -88,7 +88,7 @@ function useLinger(active: boolean): boolean {
 }
 
 /**
- * The shell of a phone: the list of chats, the chat and the tools share a track. Narrow screens switch views with buttons or swipes. In a wider window the left rail opens tools
+ * The shell of a phone: the list of chats, the chat and the tools share a track. Narrow screens switch views with buttons or swipes. In a wider window the right rail opens tools
  * directly, and Info can sit beside the chat. The views draw the same screens the desktop shell does.
  */
 export const MobileShell = observer(function MobileShell({ wideTouch = false }: { wideTouch?: boolean } = {}) {
@@ -186,7 +186,6 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
             data-landscape-display={landscapeChat || undefined}
         >
             <div ref={safeContent} className={styles.safeContent} data-side-navigation={sideNavigation || undefined}>
-                {sideNavigation && navigation(true)}
                 <div
                     ref={track}
                     className={styles.track}
@@ -263,6 +262,7 @@ export const MobileShell = observer(function MobileShell({ wideTouch = false }: 
                         )}
                     </section>
                 </div>
+                {sideNavigation && navigation(true)}
             </div>
             <ShellOverlays />
         </div>

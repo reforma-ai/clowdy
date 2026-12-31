@@ -5,7 +5,7 @@ Feature task: CLO-1223
 ## Decisions
 
 - Use two equal columns for chat on a short landscape phone. The transcript uses the left column and the existing composer and status blocks use the right column.
-- Put tool navigation on the left where a mobile window can fit it. Changes, Files, Docs, and Tasks use their existing split layouts when their content fits. Info can sit beside the chat.
+- Put tool navigation on the right, as on desktop, where a mobile window can fit it. Changes, Files, Docs, and Tasks use their existing split layouts when their content fits. Info can sit beside the chat.
 - Use available width so the layout can adapt while folding and in split-window mode. Keep compact navigation on narrow screens and keep drafts in the existing chat instance.
 - Verify the renderer at representative viewport sizes. Fold8 and Ultra ship with different aspect ratios, and iPhone Duo's usable width also varies by system bars and SDK.
 
@@ -20,7 +20,7 @@ Feature task: CLO-1223
 ## Stages
 
 - [x] CLO-1226. Verify responsive transcript and composer columns, including when the keyboard takes space.
-- [x] CLO-1224. Add left-side tool navigation and reuse each tool's wide layout. Exercise Changes, Files, Docs, Tasks and Info in their usual entry points.
+- [x] CLO-1224. Add right-side tool navigation and reuse each tool's wide layout. Exercise Changes, Files, Docs, Tasks and Info in their usual entry points.
 - [x] CLO-1225. Inspect the fixture renderer at representative Fold8, Fold8 Ultra, iPhone Duo, and near-square foldable sizes. Check portrait, short landscape, resizing, and wide and narrow tool panes.
 
 ## Verification
