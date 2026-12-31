@@ -35,6 +35,13 @@ demo.show('cht_pricing');
 
 `dist/index.html` is a sample page with such buttons. The demo leaves the page's focus and scroll position alone until the visitor clicks inside.
 
+Two things about the host:
+
+- On another origin than the page, `clowdy-demo.js` needs the header `Access-Control-Allow-Origin`, as every module script does.
+- When the folder is on the site's own origin, send `Content-Security-Policy: sandbox allow-scripts allow-forms; frame-ancestors 'self'` with `preview-frame.html`
+  and `Content-Security-Policy: sandbox allow-scripts; frame-ancestors 'self'` with `opendil/frame.html`. The app's own servers do. Both pages run what they are given, so
+  nobody else should be able to frame them. `preview-frame.html` also refuses to work outside a sandbox.
+
 ## What is in it
 
 | Space | Chat | Shows |

@@ -8,20 +8,25 @@ import { THEMES } from '@clowdy/constants';
 import type { RootStore } from '@clowdy/app/stores';
 import type { DemoChat, DemoMessage } from '../embed/messages';
 
+/** Whether the visitor is in the demo, as opposed to the page around it. */
+let isInside = false;
+
 /** The app puts the cursor into its message box as it opens a chat. In a frame that would take the focus from the site and scroll to the demo. */
 export function keepFocusOutside(): void {
     if (window.parent === window) return;
 
     const { focus } = HTMLElement.prototype;
     const { scrollIntoView } = Element.prototype;
-    let isInside = false;
 
     const enter = () => {
         isInside = true;
     };
 
     for (const event of ['pointerdown', 'keydown', 'touchstart'])
-        window.addEventListener(event, enter, { capture: true, once: true, passive: true });
+        window.addEventListener(event, enter, { capture: true, passive: true });
+    window.addEventListener('blur', () => {
+        isInside = false;
+    });
 
     HTMLElement.prototype.focus = function (options) {
         if (isInside) focus.call(this, { ...options, preventScroll: true });
@@ -48,6 +53,8 @@ export function followSite(root: RootStore, projects: ReadonlyMap<string, string
         } else if (message?.type === 'clowdy-demo:show' && typeof message.chat === 'string') {
             const projectId = projects.get(message.chat);
 
+            // A button of the site opens it, and keeps its focus.
+            isInside = false;
             if (projectId) root.activity.open(projectId, message.chat);
         }
     });

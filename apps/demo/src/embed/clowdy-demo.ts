@@ -38,6 +38,8 @@ export class ClowdyDemo extends HTMLElement {
         { rootMargin: '600px' }
     );
     #isReady = false;
+    /** The chat that was asked for while the frame was loading. */
+    #wanted: string | undefined;
     /** What `show` can open, once the demo has loaded (`ready`). */
     chats: readonly DemoChat[] = [];
 
@@ -77,7 +79,8 @@ export class ClowdyDemo extends HTMLElement {
 
     /** Opens a chat of the scenario, for a button of the page. `chats` has the ids. */
     show(chat: string): void {
-        this.#send({ type: 'clowdy-demo:show', chat });
+        if (this.#isReady) this.#send({ type: 'clowdy-demo:show', chat });
+        else this.#wanted = chat;
     }
 
     readonly #listen = (event: MessageEvent) => {
@@ -91,6 +94,8 @@ export class ClowdyDemo extends HTMLElement {
         this.#frame.toggleAttribute('data-ready', true);
         // What changed while the frame was loading.
         this.#send({ type: 'clowdy-demo:theme', theme: this.getAttribute('theme') ?? 'system' });
+        if (this.#wanted !== undefined) this.#send({ type: 'clowdy-demo:show', chat: this.#wanted });
+        this.#wanted = undefined;
         this.dispatchEvent(new Event('ready'));
     };
 

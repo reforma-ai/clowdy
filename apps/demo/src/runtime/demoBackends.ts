@@ -34,6 +34,7 @@ export interface DemoCloud {
 export function demoBackends(cloud: DemoCloud): BackendsBridge {
     const base = fixtureBackends('?signedOut');
     const revisions = new Map<string, number>();
+    let madeLabels = 0;
     const { connection } = cloud;
 
     const board = (spaceId: string, method: string, path: string, body: unknown): unknown => {
@@ -54,7 +55,8 @@ export function demoBackends(cloud: DemoCloud): BackendsBridge {
 
                 return { ...rest, space, revision, tasks: found.tasks.filter(task => task.archivedAt === null) };
             }
-            if (path.startsWith('/archive')) return { tasks: [], nextCursor: null };
+            if (path.startsWith('/archive'))
+                return { tasks: found.tasks.filter(task => task.archivedAt !== null), nextCursor: null };
 
             const chat = /^\/chats\/([^/]+)\/tasks$/.exec(path);
             if (chat) return (found.chatTasks[chat[1]!] ?? []).flatMap(key => taskOf(key) ?? []);
@@ -72,6 +74,13 @@ export function demoBackends(cloud: DemoCloud): BackendsBridge {
             );
         }
 
+        const changed = <T>(result: T): T => {
+            revisions.set(spaceId, revision + 1);
+
+            return result;
+        };
+        const remove = <T>(list: T[], item: T) => list.splice(list.indexOf(item), 1);
+
         const change = (task: BackendTask) => {
             const { status, labels, parent, expectedRevision: _expected, ...rest } = body as Record<string, unknown>;
 
@@ -87,9 +96,22 @@ export function demoBackends(cloud: DemoCloud): BackendsBridge {
                 revision: task.revision + 1,
                 updatedAt: Date.now(),
             });
-            revisions.set(spaceId, revision + 1);
 
-            return task;
+            return changed(task);
+        };
+
+        /** The tasks with everything inside them, put into the archive or taken out of it. */
+        const archive = (ids: string[], archivedAt: number | null): string[] => {
+            const moved = found.tasks.filter(task => ids.includes(task.id));
+
+            // The list grows as it is walked: the tasks inside a task follow it.
+            for (const task of moved) {
+                task.archivedAt = archivedAt;
+                task.revision++;
+                moved.push(...found.tasks.filter(other => other.parentId === task.id && !moved.includes(other)));
+            }
+
+            return changed(moved.map(({ id }) => id));
         };
 
         if (method === 'POST' && path === '/tasks') {
@@ -120,7 +142,7 @@ export function demoBackends(cloud: DemoCloud): BackendsBridge {
         const commented = comment && taskOf(comment[1]!);
         if (method === 'POST' && commented) {
             const written: BackendTaskComment = {
-                id: `${commented.id}-c${found.comments.length + 1}`,
+                id: `${commented.id}-c${Date.now()}`,
                 taskId: commented.id,
                 author: { kind: 'user', userId: connection.user!.id },
                 body: (body as { body: string }).body,
@@ -128,14 +150,56 @@ export function demoBackends(cloud: DemoCloud): BackendsBridge {
             };
 
             found.comments.push(written);
-            revisions.set(spaceId, revision + 1);
 
-            return written;
+            return changed(written);
         }
 
-        const task = taskOf(/^\/tasks\/([^/]+)$/.exec(path)?.[1] ?? '');
+        const commentId = /^\/tasks\/[^/]+\/comments\/([^/]+)$/.exec(path)?.[1];
+        const known = found.comments.find(({ id }) => id === commentId);
+        if (known) {
+            if (method === 'PATCH') return changed(Object.assign(known, body, { editedAt: Date.now() }));
 
-        return method === 'PATCH' && task ? change(task) : undefined;
+            remove(found.comments, known);
+
+            return changed({ commentId: known.id });
+        }
+
+        if (method === 'POST' && path === '/labels') {
+            const { name, color = '#26b5ce' } = body as { name: string; color?: string };
+            const label = { id: `${spaceId}-l${++madeLabels}`, name, color };
+
+            found.labels.push(label);
+
+            return changed(label);
+        }
+
+        const label = found.labels.find(({ id }) => path === `/labels/${id}`);
+        if (label) {
+            if (method === 'PATCH') return changed(Object.assign(label, body));
+
+            remove(found.labels, label);
+            for (const task of found.tasks) task.labelIds = task.labelIds.filter(id => id !== label.id);
+
+            return changed({ labelId: label.id });
+        }
+
+        if (method === 'POST' && path === '/tasks/archive') {
+            const archivedAt = Date.now();
+
+            return { archived: archive((body as { taskIds: string[] }).taskIds, archivedAt), canceled: [], archivedAt };
+        }
+
+        const [, reference = '', action] = /^\/tasks\/([^/]+)(?:\/(archive|unarchive))?$/.exec(path) ?? [];
+        const task = taskOf(reference);
+        if (!task) return undefined;
+        if (action === 'archive') return { archived: archive([task.id], Date.now()), canceled: [], task };
+        if (action === 'unarchive') return { restored: archive([task.id], null), task };
+        if (method === 'PATCH') return change(task);
+        if (method !== 'DELETE') return undefined;
+
+        remove(found.tasks, task);
+
+        return changed({ taskId: task.id });
     };
 
     const answer = ({ method, path, body }: BackendRequest): unknown => {

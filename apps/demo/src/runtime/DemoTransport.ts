@@ -85,6 +85,8 @@ export interface DemoDevice {
 const NOT_HERE = "The demo can't do this. Install Clowdy to try it on your own code";
 const REPLY =
     'In the app I would start on this now. This is a demo, so there is no agent behind it. [Install Clowdy](https://clowdy.app) and I will do it on your own code.';
+/** How long a job that is started again takes. */
+const RERUN_MS = 12_000;
 const COMMITTED_BY = { author: 'Alex Rivera', authorEmail: 'alex@northwind.example' };
 
 const later = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
@@ -104,12 +106,13 @@ export class DemoTransport extends FixtureTransport {
     #cursor = 1000;
     #watched = false;
 
-    constructor(device: DemoDevice, { isLocal }: { isLocal: boolean }) {
+    constructor(device: DemoDevice, { isLocal, firstId }: { isLocal: boolean; firstId?: number }) {
         super({
             data: device.data,
             reply: REPLY,
             shell: createShell(device.home),
             chatCompletions: true,
+            firstId,
             readStates: Object.fromEntries(
                 Object.entries(device.seen).map(([projectId, seen]) => [projectId, { since: 0, seen }])
             ),
@@ -236,7 +239,12 @@ export class DemoTransport extends FixtureTransport {
         if (checkout) checkout.ci = ci;
         this.#publish(projectId, { type: 'pullRequest.ci.changed', url, checks });
 
-        for (const run of this.device.ci) if (run.url === url) this.updateCi(run.id, known => ({ ...known, ...ci }));
+        for (const run of this.device.ci)
+            if (run.url === url)
+                this.updateCi(run.id, ({ finishedAt: _finishedAt, canRerun: _canRerun, ...known }) => ({
+                    ...known,
+                    ...ci,
+                }));
     }
 
     /** Changes the CI card of a chat, for the script. */
@@ -567,8 +575,13 @@ export class DemoTransport extends FixtureTransport {
         return structuredClone({ runs: this.device.ci.filter(run => run.chatId === chatId) });
     }
 
-    override async rerunChatCi(_projectId: string, _chatId: string, id: string): Promise<void> {
+    override async rerunChatCi(projectId: string, _chatId: string, id: string): Promise<void> {
+        const run = this.device.ci.find(candidate => candidate.id === id);
+        if (!run || run.state === 'running') return;
+        if (this.#checkoutOfRequest(run.url)?.ci) return this.rerunPullRequestCi(projectId, run.url);
+
         this.updateCi(id, restarted);
+        void later(RERUN_MS).then(() => this.updateCi(id, () => again(run)));
     }
 
     #checkoutOfRequest(url: string): DemoCheckout | undefined {
@@ -586,12 +599,20 @@ export class DemoTransport extends FixtureTransport {
     override async rerunPullRequestCi(projectId: string, url: string): Promise<void> {
         const checkout = this.#checkoutOfRequest(url);
 
-        if (!checkout?.pullRequest) return;
+        if (!checkout?.pullRequest || !checkout.ci || checkout.ci.state === 'running') return;
 
-        const { failing, pending, ...rest } = checkout.pullRequest.checks;
-        const checks = { ...rest, state: 'pending' as const, failing: 0, pending: pending + failing };
+        const { ci } = checkout;
+        const { checks } = checkout.pullRequest;
+        const { failing, pending, ...rest } = checks;
 
-        if (checkout.ci) this.updateChecks(projectId, url, restarted(checkout.ci), checks);
+        this.updateChecks(projectId, url, restarted(ci), {
+            ...rest,
+            state: 'pending',
+            failing: 0,
+            pending: pending + failing,
+        });
+        // Nobody changed the code, so the result is the same.
+        void later(RERUN_MS).then(() => this.updateChecks(projectId, url, again(ci), checks));
     }
 
     /* Changes to the working trees. What has no sensible result without a real repository is refused in plain words. */
@@ -634,6 +655,13 @@ export class DemoTransport extends FixtureTransport {
         const gone = checkout.uncommitted.filter(file => paths.includes(file.path));
 
         checkout.uncommitted = checkout.uncommitted.filter(file => !paths.includes(file.path));
+
+        const files = this.#fileSystems.get(this.#path(projectId, place));
+
+        for (const { path, before } of files ? gone : [])
+            if (before === null) await files!.delete([path]);
+            else await files!.write(path, before);
+
         this.#changed(projectId, place);
 
         return {
@@ -891,6 +919,33 @@ function drawPage(address: string, { width, height }: PageSize): Promise<string>
     drawnPages.set(key, drawn);
 
     return drawn;
+}
+
+/** The run with its failed jobs ended again just now, as they did before. */
+function again<T extends CiRun>(run: T): T {
+    const now = Date.now();
+    const moved = (time: number | undefined, by: number) => time && time + by;
+
+    return {
+        ...run,
+        finishedAt: now,
+        jobs: run.jobs.map(job => {
+            if (job.state !== 'failed') return job;
+
+            const by = now - (job.finishedAt ?? now);
+
+            return {
+                ...job,
+                startedAt: moved(job.startedAt, by),
+                finishedAt: now,
+                steps: job.steps.map(step => ({
+                    ...step,
+                    startedAt: moved(step.startedAt, by),
+                    finishedAt: moved(step.finishedAt, by),
+                })),
+            };
+        }),
+    };
 }
 
 /** The run with its failed jobs started again. */

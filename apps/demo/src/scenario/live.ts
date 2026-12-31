@@ -12,19 +12,29 @@ const seconds = (count: number) => new Promise<void>(resolve => setTimeout(resol
 
 let writtenItems = 0;
 
-/** Writes the turn of one chat. Every step waits, and nothing more is written once the person has stopped the run. */
+/** Writes the turn of one chat. Every step waits, and nothing more is written once the run has stopped, also when a new message starts it again. */
 class Turn {
+    isOn = true;
+
     constructor(
         private readonly transport: DemoTransport,
         private readonly runId: string
-    ) {}
+    ) {
+        // Only what happens from now on.
+        const leave = transport.subscribe(
+            Number.POSITIVE_INFINITY,
+            ({ data }) => {
+                if (data.type !== 'run.upserted' || data.run.id !== runId || data.run.status === 'running') return;
 
-    get #isOn(): boolean {
-        return this.transport.run(this.runId)?.status === 'running';
+                this.isOn = false;
+                leave();
+            },
+            () => undefined
+        );
     }
 
     #write(body: StreamItemBody, id = `live-${++writtenItems}`): string {
-        if (this.#isOn) this.transport.writeItem(this.runId, { id, body });
+        if (this.isOn) this.transport.writeItem(this.runId, { id, body });
 
         return id;
     }
@@ -44,7 +54,7 @@ class Turn {
         const words = text.split(/(?<=\s)/);
         let id: string | undefined;
 
-        for (let end = 6; end < words.length && this.#isOn; end += 6) {
+        for (let end = 6; end < words.length && this.isOn; end += 6) {
             id = this.#write({ kind: 'assistant', text: words.slice(0, end).join(''), done: false }, id);
             await seconds(0.12);
         }
@@ -55,7 +65,7 @@ class Turn {
     /** Moves the work progress on to this step. */
     progress(current: number): void {
         const plan = this.transport.run(this.runId)?.workPlan;
-        if (!plan || !this.#isOn) return;
+        if (!plan || !this.isOn) return;
 
         this.transport.updateRun(this.runId, {
             workPlan: {
@@ -69,7 +79,7 @@ class Turn {
     }
 
     end(): void {
-        if (this.#isOn) this.transport.endTurn(this.runId);
+        if (this.isOn) this.transport.endTurn(this.runId);
     }
 }
 
@@ -113,7 +123,7 @@ async function launch(transport: DemoTransport): Promise<void> {
     report(transport, 'run_tests', 'agent-tests', 'Nine tests for the tiles and the period switch, all passing.');
     await seconds(2);
 
-    if (tests?.body.kind === 'tool' && transport.run(runId)?.status === 'running')
+    if (tests?.body.kind === 'tool' && turn.isOn)
         transport.writeItem(runId, {
             id: tests.id,
             body: { ...tests.body, state: 'done', output: '48 passed (3.12s)' },

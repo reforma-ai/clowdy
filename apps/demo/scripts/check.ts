@@ -1,6 +1,6 @@
 /**
- * Opens the built demo in Chromium the way the site does, in its frame, and shows every chat of the scenario. Fails on an error in the console, a
- * request that leaves the page, a chat that stays empty, or a page that loses its place or its focus to the frame.
+ * Opens the built demo in Chromium the way the site does, in its frame, shows every chat of the scenario, and opens Settings and the side panel's tabs. Fails on
+ * an error in the console, a request that leaves the page, a chat that stays empty, or a page that loses its place or its focus to the frame.
  *
  *     bun run build && bun run check
  *
@@ -96,9 +96,10 @@ async function checkChat(page: Page, { id, title }: DemoChat): Promise<void> {
         await chat.locator('header[data-conversation-header]').filter({ hasText: title }).waitFor({ timeout: 8000 });
         await page.waitForTimeout(SETTLE_MS);
 
-        const text = await chat.innerText();
+        // The stream alone: the message box has words of its own.
+        const text = await chat.locator('[data-swipe-root]').innerText();
 
-        if (text.length < title.length + 80) problems.add(`${title}: the chat is empty`);
+        if (text.length < 60) problems.add(`${title}: the chat is empty`);
         // An SVG of the scenario that is gone or broken.
         if (/unavailable|couldn.t (load|read|open)/i.test(text)) problems.add(`${title}: something is unavailable`);
     } catch {
@@ -120,7 +121,50 @@ async function visit({ page }: { page: Page }): Promise<void> {
     if (focus !== 'BODY') problems.add(`The focus went to ${focus}`);
 }
 
+/** A visitor who has been inside: the panel's tabs and Settings open, and then a button of the site keeps its focus while the demo shows another chat. */
+async function lookAround(): Promise<void> {
+    const { page } = await openPage();
+    const demo = page.frameLocator('clowdy-demo iframe');
+
+    for (const name of ['Files', 'Changes', 'Docs', 'Terminal', 'Tasks', 'Browser', 'Settings'])
+        try {
+            await demo
+                .getByRole('button', { name: new RegExp(`^${name}`) })
+                .last()
+                .click({ timeout: 8000 });
+            await page.waitForTimeout(SETTLE_MS);
+        } catch {
+            problems.add(`${name} does not open`);
+        }
+
+    await page.keyboard.press('Escape');
+
+    const button = page.locator('[data-chat="cht_revenue"]');
+
+    await button.click();
+    await page.waitForTimeout(SETTLE_MS * 2);
+    if (!(await button.evaluate(element => element === document.activeElement)))
+        problems.add('The demo took the focus from a button of the site');
+}
+
+/** A button of the site works before the demo has loaded. */
+async function askEarly(): Promise<void> {
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+
+    await page.goto(`${origin}${FOLDER}`, { waitUntil: 'commit' });
+    await page.locator('[data-chat="cht_sso"]').click();
+    await page
+        .frameLocator('clowdy-demo iframe')
+        .locator('header[data-conversation-header]')
+        .filter({ hasText: 'Sign in with SSO' })
+        .waitFor({ timeout: 15_000 })
+        .catch(() => problems.add('A chat that was asked for while the demo loaded is not on show'));
+}
+
+const around = Promise.all([lookAround(), askEarly()]);
+
 await Promise.all([first, ...(await Promise.all(Array.from({ length: PAGES - 1 }, openPage)))].map(visit));
+await around;
 await browser.close();
 server.close();
 

@@ -1,15 +1,34 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
-import { projectsOf } from '../runtime/boot';
+import { bootDemo, projectsOf } from '../runtime/boot';
 import { DemoTransport } from '../runtime/DemoTransport';
+import { demoBackends } from '../runtime/demoBackends';
+import { playDemo } from './live';
 import { createWorld } from './world';
 
 import type { CommandInput } from '@clowdy/app/daemon/transport';
+import type { Demo } from '../runtime/boot';
 
 const world = createWorld();
 const devices = [world.computer, ...Object.values(world.devices)];
 
 describe('the scenario', () => {
+    it('gives new chats of different devices different ids', async () => {
+        const world = createWorld();
+        const { computer, devices } = await bootDemo(world);
+        const ids = await Promise.all(
+            [computer, ...Object.values(devices)].map(async daemon => {
+                const [{ id: projectId } = { id: '' }] = daemon.device.data.projects;
+                const made = await daemon.command({ type: 'chat.create', projectId } as CommandInput);
+
+                return (made as { data?: { chatId?: string; chat?: { id: string } } }).data;
+            })
+        );
+
+        expect(new Set(ids.map(data => JSON.stringify(data))).size).toBe(ids.length);
+        expect(ids).not.toContain(undefined);
+    });
+
     it('gives every chat a stream and an agent that its device has', () => {
         for (const { data } of devices)
             for (const chat of data.chats) {
@@ -100,5 +119,111 @@ describe('DemoTransport', () => {
         await Promise.resolve();
 
         expect(seen).toEqual([cursor + 1]);
+    });
+
+    it('puts a discarded file back in the files as well', async () => {
+        const device = createWorld().computer;
+        const daemon = new DemoTransport(device, { isLocal: true });
+        const files = daemon.fileSystem(projectId, 'fld_orbit');
+        const changes = device.repositories[0]!.checkout.uncommitted;
+        const edited = changes.find(({ before }) => before !== null)!;
+        const added = changes.find(({ before }) => before === null)!;
+
+        await daemon.discardGit(projectId, { folderId: 'fld_orbit' }, [edited.path, added.path]);
+
+        expect(await files.read(edited.path)).toMatchObject({ text: edited.before });
+        await expect(files.read(added.path)).rejects.toThrow();
+    });
+
+    describe('with a clock', () => {
+        afterEach(() => vi.useRealTimers());
+
+        it('ends a rerun of the failed checks with the same result', async () => {
+            vi.useFakeTimers();
+
+            const world = createWorld();
+            const device = Object.values(world.devices).find(({ ci }) => ci.some(run => run.state === 'failed'))!;
+            const daemon = new DemoTransport(device, { isLocal: false });
+            const { id, projectId, chatId, url } = device.ci.find(run => run.state === 'failed')!;
+            const stateOf = async () => [
+                (await daemon.getChatCi(projectId, chatId)).runs.find(run => run.id === id)?.state,
+                (await daemon.getPullRequestCi(projectId, url)).ci?.state,
+            ];
+
+            await daemon.rerunChatCi(projectId, chatId, id);
+            expect(await stateOf()).toEqual(['running', 'running']);
+
+            await vi.advanceTimersByTimeAsync(15_000);
+            expect(await stateOf()).toEqual(['failed', 'failed']);
+        });
+
+        it('keeps the script out of the turn that the visitor starts after a stop', async () => {
+            vi.useFakeTimers();
+
+            const daemon = new DemoTransport(createWorld().computer, { isLocal: true });
+            const runId = 'run-cht_launch';
+
+            playDemo({ computer: daemon, devices: {} } as unknown as Demo);
+            await vi.advanceTimersByTimeAsync(12_500);
+            await daemon.command({ type: 'run.cancel', runId } as CommandInput);
+            await vi.advanceTimersByTimeAsync(100);
+            await daemon.command({ type: 'chat.send', chatId: 'cht_launch', text: 'Hello' } as CommandInput);
+            await vi.advanceTimersByTimeAsync(60_000);
+
+            const written = JSON.stringify(daemon.device.data.items[runId]);
+
+            expect(written).toContain('Hello');
+            expect(written).toContain('This is a demo');
+            expect(written).not.toContain('All 48 tests pass');
+        });
+    });
+});
+
+describe('the task board', () => {
+    const { cloud } = createWorld();
+    const [spaceId, { tasks, labels }] = Object.entries(cloud.boards).find(([, board]) =>
+        board.tasks.some(({ parentId }) => parentId !== null)
+    )!;
+    const bridge = demoBackends(cloud);
+    const request = async <T>(method: 'GET' | 'POST' | 'PATCH' | 'DELETE', path: string, body?: unknown) => {
+        const reply = await bridge.request<T>({
+            connectionId: cloud.connection.id,
+            method,
+            path: `/v1/spaces/${spaceId}${path}`,
+            body,
+        } as Parameters<typeof bridge.request>[0]);
+
+        expect(reply.ok, `${method} ${path}`).toBe(true);
+
+        return (reply as { body: T }).body;
+    };
+    const listed = async () => (await request<{ tasks: Array<{ id: string }> }>('GET', '/tasks')).tasks.map(t => t.id);
+
+    it('archives a task with those inside it, and takes them back', async () => {
+        const child = tasks.find(({ parentId }) => parentId !== null)!;
+        const family = [child.parentId!, child.id];
+
+        await request('POST', `/tasks/${child.parentId}/archive`, {});
+        expect(await listed()).not.toEqual(expect.arrayContaining([expect.stringMatching(family.join('|'))]));
+
+        await request('POST', `/tasks/${child.parentId}/unarchive`, {});
+        expect(await listed()).toEqual(expect.arrayContaining(family));
+    });
+
+    it('edits and deletes comments, labels and tasks', async () => {
+        const task = tasks.at(-1)!;
+        const comment = await request<{ id: string }>('POST', `/tasks/${task.id}/comments`, { body: 'One' });
+        const label = await request<{ id: string }>('POST', '/labels', { name: 'Later' });
+
+        expect(await request('PATCH', `/tasks/${task.id}/comments/${comment.id}`, { body: 'Two' })).toMatchObject({
+            body: 'Two',
+        });
+        expect(await request('PATCH', `/labels/${label.id}`, { name: 'Soon' })).toMatchObject({ name: 'Soon' });
+        await request('DELETE', `/tasks/${task.id}/comments/${comment.id}`);
+        await request('DELETE', `/labels/${label.id}`);
+        expect(labels.map(({ id }) => id)).not.toContain(label.id);
+
+        await request('DELETE', `/tasks/${task.id}`);
+        expect(await listed()).not.toContain(task.id);
     });
 });

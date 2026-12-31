@@ -45,7 +45,10 @@ export async function bootDemo(world: DemoWorld, wanted?: string): Promise<Demo>
             : world.start;
     const computer = new DemoTransport(world.computer, { isLocal: true });
     const devices = Object.fromEntries(
-        Object.entries(world.devices).map(([id, device]) => [id, new DemoTransport(device, { isLocal: false })])
+        Object.entries(world.devices).map(([id, device], index) => [
+            id,
+            new DemoTransport(device, { isLocal: false, firstId: (index + 1) * 10_000 }),
+        ])
     );
     const bridge = demoBackends(world.cloud);
 
