@@ -173,8 +173,6 @@ export interface Provider {
         /** Scriptblock entry points that use LASTEXITCODE for their own final status. */
         reportsExitCode?: true;
     };
-    /** Setup instructions specific to the Windows provider. */
-    windowsInstallGuide?: string;
     /** Windows executable names when the installer publishes different launchers from Unix. */
     windowsPrograms?: readonly string[];
     /** The CLI's own updater, run for a copy the person installed. */

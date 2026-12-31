@@ -648,41 +648,17 @@ describe('ask_user', () => {
         expect(h.run(runId).result).toBeUndefined();
     });
 
-    test('an injected provider identifies its own question title in the stream', async () => {
+    test("the agent's own call of the question tool is a card, not a tool item in the stream", async () => {
         const engine = new ScriptEngine(async function* ({ options }) {
             yield { type: 'session', sessionId: 's-1' };
-            yield { type: 'tool', toolCallId: 'q', name: 'Vendor question', input: {}, state: 'running' };
+            yield { type: 'tool', toolCallId: 'q', name: 'ask_user', input: {}, state: 'running' };
             yield { type: 'tool', toolCallId: 'other', name: 'MCP: tool', input: {}, state: 'done' };
             await options.tools.find(tool => tool.name === 'ask_user')!.execute(questionInput(), options.signal);
         });
-        const agents = new AgentRegistry({
-            providers: [
-                {
-                    spec: {
-                        id: 'extra',
-                        name: 'Extra',
-                        programs: ['extra'],
-                        launch: { kind: 'binary', args: [] },
-                        elicitation: true,
-                        questionToolTitles: ['Vendor question'],
-                    },
-                },
-            ],
-        });
-        const h = await startHarness(
-            {},
-            {
-                engines: new Map([
-                    ['fake', engine],
-                    ['extra', engine],
-                ]),
-                agents,
-            }
-        );
+        const h = await startHarness({}, { engines: scriptEngines(engine) });
         harnesses.push(h);
         const project = h.openRepo();
-        const backend = await h.useTaskBackend(project.id);
-        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default', engine: 'extra' });
+        const { chat } = h.ok('chat.create', { projectId: project.id, mode: 'default' });
         const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'go' });
         await waitFor(() => h.run(runId).status === 'waiting_user', 'the question');
         const bodies = h.store.db
@@ -690,8 +666,7 @@ describe('ask_user', () => {
             .all(runId)
             .map(row => JSON.parse(row.body) as { kind: string; name?: string });
         expect(bodies.some(body => body.kind === 'question')).toBe(true);
-        expect(bodies.some(body => body.kind === 'tool' && body.name === 'Vendor question')).toBe(false);
-        expect(bodies.some(body => body.kind === 'tool' && body.name === 'MCP: tool')).toBe(true);
+        expect(bodies.filter(body => body.kind === 'tool').map(body => body.name)).toEqual(['MCP: tool']);
     });
 
     test('an agent without elicitation stops before the question opens and continues after the answer', async () => {

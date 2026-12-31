@@ -13,9 +13,9 @@ import type { AskQuestionPayload, ToolDeps } from './tool-kit';
 
 export const ASK_USER = 'ask_user';
 
-/** A question tool's canonical name or a title declared by the provider. */
-export function isQuestionTool(name: string, titles: readonly string[] = []): boolean {
-    return name === ASK_USER || titles.includes(name);
+/** Whether a tool call is Clowdy's question tool. */
+export function isQuestionTool(name: string): boolean {
+    return name === ASK_USER;
 }
 
 const TRAILING_RECOMMENDED = /\s+\(recommended\)\s*$/i;
