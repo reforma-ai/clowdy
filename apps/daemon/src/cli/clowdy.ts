@@ -186,6 +186,9 @@ export const EXAMPLES: Readonly<Record<string, readonly string[]>> = {
         'EOF',
         'clowdy git pr-create --title "Try the new cache" --body-file pr.md --base next --draft',
     ],
+    git_pr_merge: [
+        'clowdy git pr-merge https://github.com/acme/app/pull/12 --sha <full sha> --method squash   # merge, squash or rebase',
+    ],
     worktree_name: [
         'clowdy worktree name fix-login-redirect   # once, before your first commit: the branch of your worktree is renamed where it stands',
     ],

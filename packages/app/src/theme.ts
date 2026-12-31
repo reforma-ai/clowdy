@@ -1,10 +1,11 @@
-import { THEMES, type Theme } from '@clowdy/constants';
+import { SHIKI_THEME_DARK, SHIKI_THEME_LIGHT, THEMES, type Theme } from '@clowdy/constants';
 import { COMPACT_SCREEN_QUERY } from '@clowdy/lib/compactScreen';
 import { useSyncExternalStore } from 'react';
 
 import {
     type ActiveColorSchemeSelection,
     buildColorSchemeCss,
+    type CodeHighlighterTheme,
     type ColorSchemeConfig,
     type ColorSchemePreviewOverride,
     type ColorSchemeState,
@@ -15,7 +16,9 @@ import {
     defaultSelection,
     findPreset,
     hasSavedCustomThemes,
+    inferModeFromBase,
     parseThemeString,
+    resolveCodeHighlighterTheme,
     type SavedCustomThemes,
     sanitizeConfig,
     sanitizeCustomThemes,
@@ -211,6 +214,21 @@ export function getColorSchemeState(): ColorSchemeState {
 
 export function useColorSchemeState(): ColorSchemeState {
     return useSyncExternalStore(onThemeChange, getColorSchemeState, getColorSchemeState);
+}
+
+/** Returns the Shiki syntax theme matching the currently active mode and color scheme preset. */
+export function getActiveCodeHighlighterTheme(): CodeHighlighterTheme {
+    const mode = getResolvedThemeMode();
+    if (activePreview && activePreview.mode === mode) {
+        return inferModeFromBase(activePreview.config.base) === 'dark' ? SHIKI_THEME_DARK : SHIKI_THEME_LIGHT;
+    }
+
+    return resolveCodeHighlighterTheme(snapshot, mode);
+}
+
+/** Subscribes React components to the active Shiki syntax theme. */
+export function useCodeHighlighterTheme(): CodeHighlighterTheme {
+    return useSyncExternalStore(onThemeChange, getActiveCodeHighlighterTheme, getActiveCodeHighlighterTheme);
 }
 
 /** Applies and remembers the appearance, and tells the window so its native material follows. */

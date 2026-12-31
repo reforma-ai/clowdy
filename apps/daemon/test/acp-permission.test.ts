@@ -289,6 +289,7 @@ describe('isSafeClowdyCommand', () => {
     test('asks about what leaves the device, however it is written', () => {
         for (const line of [
             'clowdy git pr-create --title x --body y',
+            'clowdy git pr-merge https://github.com/acme/app/pull/1 --sha abc --method merge',
             'clowdy git-carry push',
             'clowdy g"it" carry --args push',
             `"${posixShim}" git pr-create --title x`,

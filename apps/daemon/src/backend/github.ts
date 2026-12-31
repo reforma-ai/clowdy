@@ -9,7 +9,8 @@ import type { BackendGitHubGrant, BackendGitHubOperation, BackendPrincipal } fro
 import type { BackendTransaction } from './database';
 import type { BackendStore } from './store';
 
-const OPERATIONS = ['clone', 'fetch', 'push', 'create_pull_request'] as const;
+const GRANT_OPERATIONS = ['clone', 'fetch', 'push', 'create_pull_request', 'merge_pull_request'] as const;
+const PUBLIC_OPERATIONS = ['clone', 'fetch', 'push', 'create_pull_request'] as const;
 const repositoryOf = (value: unknown): string => {
     if (typeof value !== 'string' || !/^[a-z\d][a-z\d-]{0,38}\/[a-z\d_.-]{1,100}$/i.test(value))
         throw new BackendError('invalid');
@@ -17,15 +18,24 @@ const repositoryOf = (value: unknown): string => {
     if (name === '.' || name === '..') throw new BackendError('invalid');
     return value.toLowerCase();
 };
+type InternalGitHubOperation = BackendGitHubOperation | 'delete_branch' | 'read_merge_readiness';
+
 interface Lease {
     actor: BackendPrincipal;
     machineId: string;
     spaceId: string;
     repository: string;
-    operation: BackendGitHubOperation | 'delete_branch';
+    operation: InternalGitHubOperation;
     revision: number;
+    installationId?: number;
+    repositoryId?: number;
     expiresAt: number;
     removal?: RemovalGitScope;
+}
+export interface PinnedGitHubGrant {
+    installationId: number;
+    repositoryId: number;
+    revision: number;
 }
 export interface RemovalGitScope {
     operationId: string;
@@ -47,7 +57,12 @@ export interface TeamGitHubIssuer {
             repository: string;
             installationId: number;
             repositoryId: number;
-            permissions: { contents?: 'read' | 'write'; pull_requests?: 'write' };
+            permissions: {
+                contents?: 'read' | 'write';
+                pull_requests?: 'read' | 'write';
+                checks?: 'read';
+                actions?: 'read';
+            };
         },
         use: (token: string) => Promise<T>
     ): Promise<T>;
@@ -118,7 +133,7 @@ export class BackendGitHub {
             !Number.isSafeInteger(body.repositoryId) ||
             (body.repositoryId as number) <= 0 ||
             !Array.isArray(body.operations) ||
-            body.operations.some(op => !OPERATIONS.includes(op)) ||
+            body.operations.some(op => !GRANT_OPERATIONS.includes(op)) ||
             new Set(body.operations).size !== body.operations.length
         )
             throw new BackendError('invalid');
@@ -162,10 +177,18 @@ export class BackendGitHub {
             (auth.usableTeamIds === 'all' || !auth.usableTeamIds.includes(machineSpace.teamId))
         )
             throw new BackendError('forbidden');
+        const requiredGrant: BackendGitHubOperation =
+            lease.operation === 'delete_branch'
+                ? 'push'
+                : lease.operation === 'read_merge_readiness'
+                  ? 'merge_pull_request'
+                  : lease.operation;
         if (
             !grant ||
-            !grant.operations.includes(lease.operation === 'delete_branch' ? 'push' : lease.operation) ||
-            (lease.revision !== 0 && grant.revision !== lease.revision)
+            !grant.operations.includes(requiredGrant) ||
+            (lease.revision !== 0 && grant.revision !== lease.revision) ||
+            (lease.installationId !== undefined && grant.installationId !== lease.installationId) ||
+            (lease.repositoryId !== undefined && grant.repositoryId !== lease.repositoryId)
         )
             throw new BackendError('forbidden');
         const { space } = await this.store.spaceFor(tx, lease.actor, lease.spaceId);
@@ -177,7 +200,7 @@ export class BackendGitHub {
         if (
             body.identity !== 'team' ||
             typeof body.machineId !== 'string' ||
-            !OPERATIONS.includes(body.operation as BackendGitHubOperation) ||
+            !PUBLIC_OPERATIONS.includes(body.operation as (typeof PUBLIC_OPERATIONS)[number]) ||
             Object.keys(body).some(key => !['identity', 'machineId', 'operation', 'repository'].includes(key))
         )
             throw new BackendError('invalid');
@@ -259,6 +282,95 @@ export class BackendGitHub {
         ]);
         return authorization.authorization;
     }
+
+    /** Internal pull request merge lease. The public authorizer deliberately cannot mint merge_pull_request. */
+    async authorizePullRequestMerge(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        spaceId: string,
+        machineId: string,
+        repository: string,
+        expectedGrant?: PinnedGitHubGrant
+    ) {
+        return this.#authorizeInternalMergeLease(
+            tx,
+            actor,
+            spaceId,
+            machineId,
+            repository,
+            'merge_pull_request',
+            expectedGrant
+        );
+    }
+
+    /** Internal read-only pull request readiness lease tied to the opt-in merge_pull_request grant. */
+    async authorizePullRequestMergeReadiness(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        spaceId: string,
+        machineId: string,
+        repository: string
+    ) {
+        return this.#authorizeInternalMergeLease(tx, actor, spaceId, machineId, repository, 'read_merge_readiness');
+    }
+
+    async #authorizeInternalMergeLease<Operation extends 'merge_pull_request' | 'read_merge_readiness'>(
+        tx: BackendTransaction,
+        actor: BackendPrincipal,
+        spaceId: string,
+        machineId: string,
+        repository: string,
+        operation: Operation,
+        expectedGrant?: PinnedGitHubGrant
+    ) {
+        if (typeof machineId !== 'string' || !machineId) throw new BackendError('invalid');
+        if (
+            expectedGrant !== undefined &&
+            (!Number.isSafeInteger(expectedGrant.installationId) ||
+                expectedGrant.installationId <= 0 ||
+                !Number.isSafeInteger(expectedGrant.repositoryId) ||
+                expectedGrant.repositoryId <= 0 ||
+                !Number.isSafeInteger(expectedGrant.revision) ||
+                expectedGrant.revision <= 0)
+        )
+            throw new BackendError('invalid');
+        const lease: Lease = {
+            actor,
+            spaceId,
+            repository: repositoryOf(repository),
+            machineId,
+            operation,
+            revision: 0,
+            expiresAt: this.now() + 60_000,
+        };
+        const currentGrant = await this.allowed(tx, lease);
+        if (
+            expectedGrant !== undefined &&
+            (currentGrant.installationId !== expectedGrant.installationId ||
+                currentGrant.repositoryId !== expectedGrant.repositoryId ||
+                currentGrant.revision !== expectedGrant.revision)
+        )
+            throw new BackendError('conflict', 'Team GitHub grant changed');
+        lease.revision = currentGrant.revision;
+        lease.installationId = currentGrant.installationId;
+        lease.repositoryId = currentGrant.repositoryId;
+        const authorization = randomBytes(32).toString('base64url');
+        await tx.execute(
+            `DELETE FROM github_authorizations WHERE ${tx.dialect === 'postgres' ? "(value::jsonb->>'expiresAt')::bigint" : "json_extract(value,'$.expiresAt')"}<=$1`,
+            [this.now()]
+        );
+        await tx.execute(`INSERT INTO github_authorizations VALUES ($1,$2)`, [
+            digest(authorization),
+            JSON.stringify(lease),
+        ]);
+        return {
+            authorization,
+            expiresAt: lease.expiresAt,
+            machineId: lease.machineId,
+            repository: lease.repository,
+            operation,
+        };
+    }
     /** Trusted executor only: the callback must perform exactly the lease's operation against its repository. Never expose it as a generic token API. */
     async execute<T>(
         worker: BackendPrincipal,
@@ -268,7 +380,7 @@ export class BackendGitHub {
             token: string,
             context: {
                 repository: string;
-                operation: BackendGitHubOperation | 'delete_branch';
+                operation: InternalGitHubOperation;
                 removal?: RemovalGitScope;
             }
         ) => Promise<T>
@@ -297,12 +409,21 @@ export class BackendGitHub {
         const permissions =
             lease.operation === 'create_pull_request'
                 ? { pull_requests: 'write' as const }
-                : {
-                      contents:
-                          lease.operation === 'push' || lease.operation === 'delete_branch'
-                              ? ('write' as const)
-                              : ('read' as const),
-                  };
+                : lease.operation === 'read_merge_readiness'
+                  ? {
+                        contents: 'read' as const,
+                        pull_requests: 'read' as const,
+                        checks: 'read' as const,
+                        actions: 'read' as const,
+                    }
+                  : {
+                        contents:
+                            lease.operation === 'push' ||
+                            lease.operation === 'delete_branch' ||
+                            lease.operation === 'merge_pull_request'
+                                ? ('write' as const)
+                                : ('read' as const),
+                    };
         try {
             return await issuer.withToken(
                 {

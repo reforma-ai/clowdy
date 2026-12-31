@@ -1,12 +1,19 @@
-import { GitHubApi } from '../github/api';
+import { CommandError } from '../errors';
+import { mergeGitHubPullRequest } from '../git/mergePullRequest';
+import { readGitHubPullRequestMergeReadiness } from '../git/mergeReadiness';
+import { accessProblemOf, GitHubApi } from '../github/api';
 import { GitHubGitTransport, teamGitEnv } from '../github/gitTransport';
 import { runProgram } from '../process/run';
 import { BackendError } from './errors';
 import { validRemoteBranchName } from './githubChannel';
 
 import type { BackendPrincipal } from '@clowdy/protocol';
+import type { MergeGitHubPullRequestInput } from '../git/mergePullRequest';
+import type { PullRequestMergeReadiness } from '../git/mergeReadiness';
 import type { GitHubTokens } from '../github/access';
 import type { BackendGitHub, TeamGitHubIssuer } from './github';
+
+const COMMIT_SHA = /^[0-9a-f]{40}$/;
 
 /** Adapter for one trusted built-in operation only; no account access or native credential fallback. */
 function tokensFor(repository: string, token: string): GitHubTokens {
@@ -245,6 +252,82 @@ export function createTeamPullRequest(
                 const response = await call('POST', `/repos/${owner}/${name}/pulls`, input);
                 if (response.status !== 201) throw new BackendError('forbidden');
             });
+        } finally {
+            api.stop();
+        }
+    });
+}
+
+/** Backend REST operation, independent of worker filesystem/provider state. Only an exact 40-digit SHA-pinned merge is accepted. */
+export async function mergeTeamPullRequest(
+    github: BackendGitHub,
+    issuer: TeamGitHubIssuer,
+    worker: BackendPrincipal,
+    authorization: string,
+    input: MergeGitHubPullRequestInput,
+    request?: typeof fetch,
+    current?: () => void | Promise<void>
+): Promise<{ sha: string }> {
+    if (
+        !input ||
+        typeof input !== 'object' ||
+        Object.keys(input).some(key => !['number', 'sha', 'method'].includes(key)) ||
+        !Number.isSafeInteger(input.number) ||
+        input.number <= 0 ||
+        typeof input.sha !== 'string' ||
+        !COMMIT_SHA.test(input.sha) ||
+        (input.method !== 'merge' && input.method !== 'squash' && input.method !== 'rebase')
+    )
+        throw new BackendError('invalid');
+
+    type MergeOutcome = { ok: true; sha: string } | { ok: false; error: BackendError };
+    const outcome = await github.execute<MergeOutcome>(worker, authorization, issuer, async (token, context) => {
+        await current?.();
+        if (context.operation !== 'merge_pull_request') throw new BackendError('forbidden');
+        const api = new GitHubApi({ tokens: tokensFor(context.repository, token), ...(request && { fetch: request }) });
+        const [owner, name] = context.repository.split('/');
+        try {
+            const merged = await mergeGitHubPullRequest(api, { owner, name }, input);
+            return { ok: true, sha: merged.sha };
+        } catch (error) {
+            if (error instanceof CommandError && error.code === 'conflict' && !accessProblemOf(error)) {
+                return { ok: false, error: new BackendError('conflict', error.message) };
+            }
+            throw new BackendError('forbidden');
+        } finally {
+            api.stop();
+        }
+    });
+    if (!outcome.ok) throw outcome.error;
+    return { sha: outcome.sha };
+}
+
+/** Read-only backend GraphQL readiness check, bound to the repository's opt-in merge grant and a read-only token. */
+export async function readTeamPullRequestMergeReadiness(
+    github: BackendGitHub,
+    issuer: TeamGitHubIssuer,
+    worker: BackendPrincipal,
+    authorization: string,
+    input: { number: number },
+    request?: typeof fetch,
+    current?: () => void | Promise<void>
+): Promise<PullRequestMergeReadiness> {
+    if (
+        !input ||
+        typeof input !== 'object' ||
+        Object.keys(input).some(key => key !== 'number') ||
+        !Number.isSafeInteger(input.number) ||
+        input.number <= 0
+    )
+        throw new BackendError('invalid');
+
+    return github.execute(worker, authorization, issuer, async (token, context) => {
+        await current?.();
+        if (context.operation !== 'read_merge_readiness') throw new BackendError('forbidden');
+        const api = new GitHubApi({ tokens: tokensFor(context.repository, token), ...(request && { fetch: request }) });
+        const [owner, name] = context.repository.split('/');
+        try {
+            return await readGitHubPullRequestMergeReadiness(api, { owner, name }, { number: input.number });
         } finally {
             api.stop();
         }

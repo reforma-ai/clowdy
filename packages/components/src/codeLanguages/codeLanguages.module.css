@@ -1,35 +1,35 @@
 @layer components {
     .keyword {
-        color: var(--color-accent-text);
+        color: var(--color-code-keyword, var(--color-accent-text));
     }
 
     .string {
-        color: var(--color-success-text);
+        color: var(--color-code-string, var(--color-success-text));
     }
 
     .number {
-        color: var(--color-primary-text);
+        color: var(--color-code-number, var(--color-primary-text));
     }
 
     .comment {
-        color: var(--color-secondary-muted-text);
+        color: var(--color-code-comment, var(--color-secondary-muted-text));
         font-style: italic;
     }
 
     .function {
-        color: var(--color-interactive-text);
+        color: var(--color-code-function, var(--color-interactive-text));
     }
 
     .type {
-        color: var(--color-warning-text);
+        color: var(--color-code-type, var(--color-warning-text));
     }
 
     .tag {
-        color: var(--color-danger-text);
+        color: var(--color-code-tag, var(--color-danger-text));
     }
 
     .heading {
-        color: var(--color-primary-text);
+        color: var(--color-code-keyword, var(--color-primary-text));
         font-weight: 600;
     }
 
@@ -46,7 +46,7 @@
     }
 
     .link {
-        color: var(--color-interactive-text);
+        color: var(--color-code-function, var(--color-interactive-text));
         text-decoration: underline;
     }
 }

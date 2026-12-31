@@ -155,6 +155,8 @@ describe('the prompts of a run', () => {
 
         expect(handsOn).toContain('Start authorized work in the same turn');
         expect(handsOff).toContain('Start authorized work in the same turn');
+        expect(handsOn).toContain('Check assumptions against evidence');
+        expect(handsOff).toContain('Check assumptions against evidence');
         expect(handsOn).toContain('workflow skill/guide');
         expect(handsOff).toContain('workflow skill/guide');
         expect(handsOn).toContain('Apply skills silently:');
@@ -162,8 +164,8 @@ describe('the prompts of a run', () => {
         expect(handsOn).toContain('even if a skill or harness says to');
         expect(handsOn).toContain('ask_user');
         expect(handsOff).not.toContain('ask_user');
-        expect(handsOff).toContain('assumption');
-        expect(handsOn).not.toContain('assumption');
+        expect(handsOff).toContain('report consequential ones to the user');
+        expect(handsOn).not.toContain('report consequential ones to the user');
         expect(handsOn).not.toContain('Treat actionable suggestions');
         expect(handsOff).toContain('Treat actionable suggestions');
         expect(handsOn).not.toContain('Follow clowdy:orchestrate');

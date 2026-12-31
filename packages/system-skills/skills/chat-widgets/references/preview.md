@@ -5,6 +5,7 @@ Read this reference before writing a `clowdy-preview` fence. Use `clowdy-preview
 ## Runtime and sandbox
 
 - Write an HTML fragment (no `<!doctype>`, `<html>`, `<head>`, or `<body>`), optionally with `<style>` and inline `<script>`.
+- For an `ask_user` option's `preview`, send the raw fragment or one closed `clowdy-preview` fence with no surrounding text. Chat replies and question descriptions can include the fence alongside Markdown prose.
 - The preview waits until the closing fence arrives, then runs live inline inside a sandboxed opaque-origin iframe (up to 560px tall inline; an Expand button opens the full 1120px modal).
 - **No network, storage, or external libraries**: `default-src 'none'`, `<link>`, `<iframe>`, `<object>`, `<embed>`, external images, and external links are stripped or blocked. Put all styles, SVG, and plain JavaScript inline.
 - Put a concise `<h1>` or `<h2>` inside the markup when a title helps: Clowdy uses it as the title of the expanded modal.

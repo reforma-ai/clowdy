@@ -64,7 +64,7 @@ export function computerUsePrompt(
     if (!skillsDir || !cliRegistered || !computerSkillAvailable(skillsDir)) return '';
     if (!browserEnabled)
         return `For interaction with a macOS app, read clowdy:computer-use at ${join(skillsDir, 'skills/computer-use/SKILL.md')} when the Clowdy computer CLI is available. ${BROWSER_DISABLED_MESSAGE}, so the browser part of the computer CLI (cua.getBrowser, cua.listTabs, cua.getTab, cua.createBrowserTab) refuses; ignore the browser sections of that skill. Do not offer to open or control websites in Clowdy; web search remains available for search.`;
-    return `For website interaction, read clowdy:computer-use at ${join(skillsDir, 'skills/computer-use/SKILL.md')} when the Clowdy computer CLI is available, unless the user chose another browser. Pass this guidance to subagents working on browser tasks. Web search remains available for search; the desktop may be unavailable or remote.`;
+    return `For website interaction (unless the user chose another browser) or interaction with a macOS app, read clowdy:computer-use at ${join(skillsDir, 'skills/computer-use/SKILL.md')}. Pass this guidance to subagents working on either kind of task. Web search remains available for search. The desktop may be unavailable or remote.`;
 }
 
 /**
@@ -342,7 +342,7 @@ function deliveryPolicyLines(policy: AutopilotPolicy, autoSync: boolean): string
             }
             if (triage.mergeWhenReady) {
                 lines.push(
-                    'Merge when ready: Clowdy never merges the PR itself. It messages you when a linked PR looks ready; then merge it yourself and follow what the merge starts (CI, deployments, releases, follow-up release PRs) to the end (orchestrate/references/git.md, Merging a pull request).'
+                    'Merge when ready: Clowdy messages you when a linked PR looks ready. Review the PR, use the merge command from the message, and follow what the merge starts (orchestrate/references/git.md, Merging a pull request).'
                 );
             }
             return lines;
@@ -497,7 +497,7 @@ export function systemPrompt(
               ? INTRO
               : 'You are the orchestrator of a Clowdy chat.',
         !chat?.worker &&
-            'Start authorized work in the same turn (Grill first if enabled) rather than offering or promising it, unless blocked; respect discussion- or planning-only requests.',
+            'Start authorized work in the same turn (Grill first if enabled). Respect discussion-only and planning-only requests. Check assumptions against evidence and revisit decisions when facts change.',
         !chat?.worker &&
             'Follow any project or user workflow skill/guide (e.g. Briefback, OpenSpec) within this chat’s settings.',
         !chat?.worker &&

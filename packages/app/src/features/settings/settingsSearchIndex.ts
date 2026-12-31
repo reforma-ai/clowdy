@@ -2,6 +2,7 @@ import * as m from '@clowdy/i18n/messages';
 import { ARCHIVE_RETENTION_DAYS } from '@clowdy/protocol';
 
 import { CLOUD_BACKEND_NAME } from '../../bridge/backends';
+import { DARK_PRESETS, LIGHT_PRESETS } from '../../colorScheme';
 import { groupHelpEntries } from '../../hotkeys/helpEntries';
 import { shortcutEntries } from '../../shell/keymap';
 import { CHAT_LIST_OPTIONS } from '../agents/chatListPreferences';
@@ -116,14 +117,17 @@ const STATIC_ENTRIES: readonly SettingsSearchEntry[] = [
         label: m.desktop_color_scheme,
         description: m.desktop_color_scheme_description,
         options: () => [
-            m.desktop_color_scheme_preset_default(),
-            m.desktop_color_scheme_preset_high_contrast(),
-            m.desktop_color_scheme_background(),
-            m.desktop_color_scheme_accent(),
-            m.desktop_color_scheme_contrast(),
-            m.desktop_color_scheme_separate_sidebar(),
+            ...new Set([
+                m.desktop_color_scheme_preset_default(),
+                ...LIGHT_PRESETS.map(preset => preset.label),
+                ...DARK_PRESETS.map(preset => preset.label),
+                m.desktop_color_scheme_background(),
+                m.desktop_color_scheme_accent(),
+                m.desktop_color_scheme_contrast(),
+            ]),
         ],
-        keywords: 'custom palette reforma base background accent contrast sidebar linear colors presets',
+        keywords:
+            'custom palette reforma github atom one ayu catppuccin nord cobalt2 monokai synthwave everforest dracula solarized tokyo night gruvbox rose pine base background accent contrast colors presets',
     },
     {
         id: 'appearance.diagram-style',

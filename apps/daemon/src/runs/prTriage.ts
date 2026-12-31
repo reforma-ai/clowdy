@@ -2,6 +2,7 @@ import {
     clampAutopilotPolicyForLevel,
     isBlockedLabel,
     isTerminalRunStatus,
+    parsePullRequestUrl,
     resolveAutopilotPolicy,
     resolveAutopilotTriage,
 } from '@clowdy/protocol';
@@ -12,6 +13,7 @@ import { readLocalWork } from '../db/appSettings';
 import {
     getChatPullRequestLink,
     listAllChatPullRequestLinks,
+    listChatPullRequestLinks,
     resetChatPullRequestTriageCycles,
     updateChatPullRequestTriage,
 } from '../db/chatPullRequests';
@@ -22,9 +24,10 @@ import { countWorkflowRuns } from '../db/workflowRuns';
 import { rootChatOf } from '../domain/chats';
 import { resolvePlace } from '../domain/places';
 import { queueOf } from '../domain/queue';
-import { errorMessage } from '../errors';
+import { conflict, errorMessage, invalid, unavailable } from '../errors';
 import { checksOf } from '../git/ciRuns';
 import { sendMessage } from './messages';
+import { mergeRouteKey } from './pullRequestMerge';
 
 import type {
     AutopilotLevelProfiles,
@@ -39,6 +42,7 @@ import type { Place } from '../domain/places';
 import type { PullRequestCi } from '../git/pullRequestCi';
 import type { PullRequestTriageComment, PullRequestTriageDetails } from '../git/pullRequestTriage';
 import type { MessageDeps } from './messages';
+import type { MergeMethod, PullRequestMerge, PullRequestReadiness } from './pullRequestMerge';
 
 export const MAX_TRIAGE_CYCLES = 5;
 export const DEFAULT_TRIAGE_POLL_MS = 60_000;
@@ -58,6 +62,8 @@ export interface TriageDeps extends MessageDeps {
     /** The one reading of a pull request's checks. Without it nothing is known of them, and no merge is asked for. */
     pullRequestCi?: Pick<PullRequestCi, 'read'>;
     triageProvider?: PullRequestTriageProvider;
+    /** Merges through Clowdy's GitHub access. Without it every merge is the agent's own `gh` or `glab`. */
+    merge?: Pick<PullRequestMerge, 'routeOf' | 'merge' | 'readTeamReadiness'>;
     pollIntervalMs?: number;
     maxCycles?: number;
 }
@@ -76,6 +82,9 @@ export interface EvaluateTriageInput {
     details: PullRequestTriageDetails;
     /** The checks of its last commit; absent when they are not known. */
     checks?: GitChecks;
+    /** Who can merge it: the agent's own program (the default), Clowdy, or nobody knows yet, and then no merge is asked for. */
+    mergeWith?: 'native' | 'clowdy' | 'unknown';
+    mergeRoute?: string;
     triageWindow?: TriageRunWindow;
     maxCycles?: number;
 }
@@ -94,6 +103,8 @@ interface ParsedFingerprint {
     comments: string[];
     /** The agent was told that this commit is ready to merge. */
     ready: boolean;
+    readyRoute?: string;
+    readyBase?: string;
 }
 
 function parseTriageFingerprint(raw: string | undefined): ParsedFingerprint | undefined {
@@ -105,6 +116,8 @@ function parseTriageFingerprint(raw: string | undefined): ParsedFingerprint | un
             conflicts: Boolean(parsed.conflicts),
             comments: Array.isArray(parsed.comments) ? parsed.comments.map(String) : [],
             ready: parsed.ready === true,
+            ...(typeof parsed.readyRoute === 'string' && { readyRoute: parsed.readyRoute }),
+            ...(typeof parsed.readyBase === 'string' && { readyBase: parsed.readyBase }),
         };
     } catch {
         return undefined;
@@ -143,13 +156,15 @@ export function filterTriageComments(
 export function triageFingerprintOf(
     details: PullRequestTriageDetails,
     filteredComments: readonly PullRequestTriageComment[],
-    ready = false
+    ready = false,
+    readyRoute?: string
 ): string {
     return JSON.stringify({
         headCommit: details.headCommit ?? '',
         conflicts: details.mergeable === 'conflicting',
         comments: filteredComments.map(comment => `${comment.id}:${comment.updatedAt}`).sort(),
         ready,
+        ...(ready && readyRoute && { readyRoute, readyBase: details.base }),
     } satisfies ParsedFingerprint);
 }
 
@@ -199,18 +214,40 @@ export function buildTriagePrompt(input: {
     return lines.join('\n');
 }
 
-/** Asks the agent to merge a ready PR and to see through what the merge starts. The app never merges: only the agent can judge the result and act on it. */
-export function buildMergePrompt(link: ChatPullRequestLink, details: PullRequestTriageDetails): string {
+/** Asks the agent to merge a ready PR and to see through what the merge starts. The app never merges on its own: only the agent can judge the result and act on it. */
+export function buildMergePrompt(
+    link: ChatPullRequestLink,
+    details: PullRequestTriageDetails,
+    throughClowdy = false
+): string {
     const commit = details.headCommit;
-    const command =
-        link.provider === 'gitlab'
-            ? `glab mr merge ${details.number} --auto-merge=false --yes${commit ? ` --sha ${commit}` : ''}`
-            : `gh pr merge ${link.url} --merge${commit ? ` --match-head-commit ${commit}` : ''}`;
+    const command = throughClowdy
+        ? `clowdy git pr-merge ${link.url} --sha ${commit} --method merge`
+        : link.provider === 'gitlab'
+          ? `glab mr merge ${details.number} --auto-merge=false --yes${commit ? ` --sha ${commit}` : ''}`
+          : `gh pr merge ${link.url} --merge${commit ? ` --match-head-commit ${commit}` : ''}`;
+    const others = throughClowdy ? '`--method squash`, `--method rebase`' : '`--squash`, `--rebase`';
     return [
         `${link.url} (PR #${details.number}, branch ${details.head || link.branch || 'unknown'} -> ${details.base || 'base'}) looks ready to merge${commit ? ` at ${commit}` : ''}.`,
         'Merge when ready is on for this chat, which is the user’s permission to merge it. Do it yourself, by the steps of orchestrate/references/git.md, Merging a pull request: read the PR and its comments again and hold the merge if one asks for it, merge, then follow what the merge starts and report how it ended.',
-        `Merge the way the project’s rules say, pinned to that commit: \`${command}\` (or \`--squash\`, \`--rebase\`). Never bypass branch protection or a required approval.`,
+        `Merge the way the project’s rules say, pinned to that commit: \`${command}\` (or ${others}). Never bypass branch protection or a required approval.`,
+        ...(throughClowdy
+            ? [
+                  'This repository is merged through Clowdy’s GitHub access, so use that command in place of `gh pr merge`. If it is refused, report why and stop: do not merge another way.',
+              ]
+            : []),
     ].join('\n');
+}
+
+/** Whether GitHub or GitLab would take the merge now and the checks do not speak against it. */
+function canMerge(details: PullRequestTriageDetails, checks: GitChecks | undefined): boolean {
+    return (
+        details.state === 'open' &&
+        details.mergeable === 'mergeable' &&
+        details.mergeStateStatus !== 'BLOCKED' &&
+        (checks?.state === 'passing' || checks?.state === 'none') &&
+        details.reviewDecision !== 'changes_requested'
+    );
 }
 
 function isPolicyEligible(
@@ -265,9 +302,10 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
     const toldReady =
         prev?.ready === true && prev.headCommit === headCommit && !rawHasConflicts && !rawHasFailingChecks;
     const fingerprint = triageFingerprintOf(
-        { ...details, mergeable: hasConflicts ? 'conflicting' : 'mergeable' },
+        { ...details, base: prev?.readyBase ?? details.base, mergeable: hasConflicts ? 'conflicting' : 'mergeable' },
         filteredComments,
-        toldReady
+        toldReady,
+        prev?.readyRoute
     );
 
     const conflictsChanged = hasConflicts && (!prev || headCommit !== prev.headCommit || !prev.conflicts);
@@ -297,13 +335,9 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
         triage.mergeWhenReady &&
         !toldReady &&
         !link.triagePausedReason &&
-        details.state === 'open' &&
-        details.mergeable === 'mergeable' &&
-        details.mergeStateStatus !== 'BLOCKED' &&
-        (checks?.state === 'passing' || checks?.state === 'none') &&
-        !rawHasConflicts &&
-        details.reviewDecision !== 'changes_requested' &&
-        unresolvedComments.length === 0
+        canMerge(details, checks) &&
+        unresolvedComments.length === 0 &&
+        input.mergeWith !== 'unknown'
     ) {
         const cycles = link.triageCycles ?? 0;
         // One more than the fixes get, so a PR that took all of them can still be merged.
@@ -316,9 +350,14 @@ export function evaluatePullRequestTriage(input: EvaluateTriageInput): TriageDec
         }
         return {
             action: 'wake',
-            fingerprint: triageFingerprintOf({ ...details, mergeable: 'mergeable' }, filteredComments, true),
+            fingerprint: triageFingerprintOf(
+                { ...details, mergeable: 'mergeable' },
+                filteredComments,
+                true,
+                input.mergeRoute
+            ),
             nextCycles: cycles + 1,
-            prompt: buildMergePrompt(link, details),
+            prompt: buildMergePrompt(link, details, input.mergeWith === 'clowdy'),
             reason: { kind: 'merge', ...pullRequest },
         };
     }
@@ -418,15 +457,21 @@ export class PrTriageService {
         }
 
         const place = this.#placeFor(link, chat);
-        const details = await this.#provider.readTriageDetails?.(place, link);
-        if (!details || this.#stopped) return;
-        // They only say whether it can be merged, so nobody reads them for a pull request that is not to be merged now.
         const { mergeWhenReady } = resolveAutopilotTriage(policy.delivery.triage);
-        const wasReady = parseTriageFingerprint(link.triageFingerprint)?.ready === true;
-        const checks =
-            details.state === 'open' && (mergeWhenReady || wasReady) && !this.#isChatBusy(chat)
-                ? await this.#checksOf(place, link, details)
-                : undefined;
+        const told = parseTriageFingerprint(link.triageFingerprint);
+        const wasReady = told?.ready === true;
+        const { details, checks } = await this.#readiness(
+            place,
+            link,
+            (mergeWhenReady || wasReady) && !this.#isChatBusy(chat)
+        );
+        if (!details || this.#stopped) return;
+        const mergeAccess =
+            mergeWhenReady && canMerge(details, checks) && !(wasReady && told.headCommit === details.headCommit)
+                ? await this.#mergeWith(link, place)
+                : this.deps.merge
+                  ? { mergeWith: 'unknown' as const }
+                  : undefined;
         if (this.#stopped) return;
 
         store.tx(() => {
@@ -475,6 +520,7 @@ export class PrTriageService {
                 link: evaluatedLink,
                 details,
                 checks,
+                ...mergeAccess,
                 triageWindow,
                 maxCycles: this.#maxCycles,
             });
@@ -516,6 +562,129 @@ export class PrTriageService {
                 store.emit(freshChat.projectId, { type: 'chat.pullRequests.changed', chatId: freshChat.id });
             }
         });
+    }
+
+    /** Whose command the agent is told to merge with. Unknown while the Space's access cannot be read: the next sweep asks again. */
+    async #mergeWith(
+        link: ChatPullRequestLink,
+        place: Place | undefined
+    ): Promise<Pick<EvaluateTriageInput, 'mergeWith' | 'mergeRoute'>> {
+        if (!this.deps.merge) return { mergeWith: 'native' };
+        try {
+            const route = await this.deps.merge.routeOf(link, place);
+            const mergeRoute = mergeRouteKey(route);
+            return mergeRoute ? { mergeWith: 'clowdy', mergeRoute } : { mergeWith: 'native' };
+        } catch (error) {
+            console.error(`[clowdy] The access that merges ${link.url} is not known: ${errorMessage(error)}`);
+            return { mergeWith: 'unknown' };
+        }
+    }
+
+    /**
+     * Merges a linked pull request for the agent that was told it is ready (`clowdy git pr-merge`), through Clowdy's GitHub access. What allowed the wake has to hold still:
+     * the chat's policy, the link, the commit and the state of the pull request, which is read again.
+     */
+    async mergeReady(
+        run: Pick<Run, 'id' | 'chatId'>,
+        { url, sha, method }: { url: string; sha: string; method: MergeMethod },
+        signal?: AbortSignal
+    ): Promise<{ url: string; sha: string }> {
+        const { merge } = this.deps;
+        if (!merge) throw unavailable('Merging is unavailable');
+        const address = parsePullRequestUrl(url)?.url;
+        if (!address) throw invalid('Give the address of the linked pull request');
+
+        const { link, chat, policy, readyRoute, readyBase } = this.#allowedMerge(run, address, sha);
+        const place = this.#placeFor(link, chat);
+        const { details, checks } = await this.#readiness(place, link, true);
+        if (!details) throw unavailable('The pull request could not be read');
+        if (
+            details.number !== link.number ||
+            parsePullRequestUrl(details.url)?.url.toLowerCase() !== address.toLowerCase()
+        )
+            throw conflict('The linked address leads to another pull request');
+        if (details.headCommit !== sha)
+            throw conflict('The pull request has another commit now. Clowdy tells you when that one is ready');
+        if (details.base !== readyBase) throw conflict('The target branch changed after the pull request was ready');
+        if (
+            filterTriageComments(details.comments, policy.delivery.triage).some(comment => comment.unresolved) ||
+            !canMerge(details, checks)
+        )
+            throw conflict(
+                'The pull request is not ready to merge: check its state, checks, conflicts and requested reviews'
+            );
+
+        const merged = await merge.merge(
+            {
+                link,
+                place,
+                runId: run.id,
+                sha,
+                method,
+                readyRoute,
+                confirm: () => {
+                    if (this.#stopped) throw unavailable('The daemon is stopping');
+                    const current = this.#allowedMerge(run, address, sha);
+                    if (
+                        current.link.id !== link.id ||
+                        current.link.folderId !== link.folderId ||
+                        current.link.sourceChatId !== link.sourceChatId ||
+                        current.link.provider !== link.provider ||
+                        current.readyRoute !== readyRoute ||
+                        current.readyBase !== readyBase
+                    )
+                        throw conflict('The link of this pull request changed');
+                },
+            },
+            signal
+        );
+        return { url: link.url, sha: merged.sha };
+    }
+
+    /** Keep the usual PR and CI reader. A Team-only installation can read readiness through the backend as well. */
+    async #readiness(
+        place: Place | undefined,
+        link: ChatPullRequestLink,
+        withChecks: boolean
+    ): Promise<PullRequestReadiness> {
+        if (!withChecks) return { details: await this.#provider.readTriageDetails?.(place, link) };
+
+        let details: PullRequestTriageDetails | undefined;
+        let readError: unknown;
+        try {
+            details = await this.#provider.readTriageDetails?.(place, link);
+        } catch (error) {
+            readError = error;
+        }
+        if (details && details.state !== 'open') return { details };
+        const checks = details && (await this.#checksOf(place, link, details));
+        if (checks) return { details, checks };
+
+        const team = await this.deps.merge?.readTeamReadiness(link, place);
+        if (team?.details) return team;
+        if (readError) throw readError;
+        return { details };
+    }
+
+    /** The link the chat may merge at `sha` now, by its policy and by what it was told. */
+    #allowedMerge(
+        run: Pick<Run, 'chatId'>,
+        address: string,
+        sha: string
+    ): { link: ChatPullRequestLink; chat: Chat; policy: AutopilotPolicy; readyRoute: string; readyBase: string } {
+        const { store } = this.deps;
+        const chat = run.chatId ? getChat(store.db, run.chatId) : undefined;
+        if (!chat || chat.parentChatId !== undefined)
+            throw conflict('Only the top-level chat a pull request is linked to can merge it');
+        const { eligible, policy } = isPolicyEligible(chat, effectiveAutopilotProfiles(store.db, chat.projectId));
+        if (!eligible || !resolveAutopilotTriage(policy.delivery.triage).mergeWhenReady)
+            throw conflict('Merge when ready is off for this chat');
+        const link = listChatPullRequestLinks(store.db, chat.id).find(each => each.url === address);
+        if (!link) throw conflict('This pull request is not linked to this chat');
+        const told = parseTriageFingerprint(link.triageFingerprint);
+        if (link.triagePausedReason || !told?.ready || told.headCommit !== sha || !told.readyRoute || !told.readyBase)
+            throw conflict('Clowdy has not said that this commit is ready to merge');
+        return { link, chat, policy, readyRoute: told.readyRoute, readyBase: told.readyBase };
     }
 
     /** The checks of the commit that was just read, or nothing when they are of another one or cannot be read: its conflicts and comments still count. */
