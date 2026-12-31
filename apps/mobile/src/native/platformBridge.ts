@@ -225,6 +225,7 @@ export function installPlatformBridge(): () => void {
                                 ...(notification.spaceName && { space: notification.spaceName }),
                                 sound: playSound,
                                 ...(machineId && { machineId }),
+                                ...(notification.eventId && { eventId: notification.eventId }),
                                 extra: {
                                     projectId: notification.projectId,
                                     chatId: notification.chatId,

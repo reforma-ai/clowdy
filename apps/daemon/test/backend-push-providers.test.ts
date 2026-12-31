@@ -83,7 +83,7 @@ describe('FCM', () => {
             expect(
                 await provider.send(
                     { ...android, drawsStatus: true },
-                    message({ sound, spaceName: 'Clowdy', revision: 12 })
+                    message({ sound, spaceName: 'Clowdy', revision: 12, eventId: 'cmp_1' })
                 )
             ).toBe('sent');
             expect(sent[0]!.body).toEqual({
@@ -100,6 +100,7 @@ describe('FCM', () => {
                         sound: String(sound),
                         operation: 'show',
                         revision: '12',
+                        eventId: 'cmp_1',
                     },
                     android: { priority: 'HIGH', ttl: '3600s' },
                 },

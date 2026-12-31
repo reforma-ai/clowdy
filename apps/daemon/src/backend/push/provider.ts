@@ -16,6 +16,7 @@ export interface PushMessage {
     kind: BackendPushKind;
     spaceName?: string;
     revision?: number;
+    eventId?: string;
 }
 
 export interface PushRemoval {
