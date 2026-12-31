@@ -57,18 +57,6 @@
     flex: none;
 }
 
-.editor {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-lg);
-}
-
-.editorHeader {
-    display: flex;
-    flex-direction: column;
-    gap: var(--spacing-xxs);
-}
-
 .editorRows {
     display: flex;
     flex-direction: column;
@@ -92,24 +80,6 @@
     width: 240px;
     max-width: 100%;
     flex: none;
-}
-
-.nameControl {
-    display: flex;
-    align-items: center;
-    gap: var(--spacing-sm);
-}
-
-.nameControl .themeBadge {
-    height: var(--spacing-30);
-    padding: 0 var(--spacing-8);
-    border-radius: calc(var(--radius-md) * var(--squircle-radius-factor));
-    font-size: 12px;
-}
-
-.nameInput {
-    flex: 1;
-    min-width: 0;
 }
 
 .sliderRow {

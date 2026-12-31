@@ -8,17 +8,15 @@ import {
     type ColorSchemeConfig,
     type ColorSchemePreviewOverride,
     type ColorSchemeState,
-    type CustomTheme,
+    CUSTOM_THEME_ID,
     colorSchemeSignature,
     DEFAULT_PRESET_ID,
-    defaultCustomThemeName,
     defaultModeConfig,
     defaultSelection,
-    findCustomTheme,
     findPreset,
-    MAX_CUSTOM_THEMES,
-    nextUniqueThemeName,
+    hasSavedCustomThemes,
     parseThemeString,
+    type SavedCustomThemes,
     sanitizeConfig,
     sanitizeCustomThemes,
     sanitizeSelection,
@@ -42,7 +40,7 @@ export interface SystemBarTheme {
 }
 
 let theme: Theme = 'system';
-let customThemes: CustomTheme[] = [];
+let customThemes: SavedCustomThemes = {};
 let selection: ActiveColorSchemeSelection = defaultSelection();
 let snapshot: ColorSchemeState = { selection, customThemes };
 let activePreview: ColorSchemePreviewOverride | null = null;
@@ -64,28 +62,28 @@ function readStoredTheme(): Theme {
     }
 }
 
-function readStoredCustomThemes(): CustomTheme[] {
+function readStoredCustomThemes(): SavedCustomThemes {
     try {
         const raw = localStorage.getItem(CUSTOM_THEMES_KEY);
-        if (!raw) return [];
+        if (!raw) return {};
 
         return sanitizeCustomThemes(JSON.parse(raw));
     } catch {
-        return [];
+        return {};
     }
 }
 
-function readStoredSelection(themes: CustomTheme[]): {
+function readStoredSelection(themes: SavedCustomThemes): {
     selection: ActiveColorSchemeSelection;
-    migratedCustoms: CustomTheme[];
+    migratedCustoms: SavedCustomThemes;
 } {
     try {
         const raw = localStorage.getItem(COLOR_SCHEME_KEY);
-        if (!raw) return { selection: defaultSelection(), migratedCustoms: [] };
+        if (!raw) return { selection: defaultSelection(), migratedCustoms: {} };
 
         return sanitizeSelection(JSON.parse(raw), themes);
     } catch {
-        return { selection: defaultSelection(), migratedCustoms: [] };
+        return { selection: defaultSelection(), migratedCustoms: {} };
     }
 }
 
@@ -101,9 +99,13 @@ function persistSelection(next: ActiveColorSchemeSelection): void {
     }
 }
 
-function persistCustomThemes(next: CustomTheme[], notifyAccount = true): void {
+function persistCustomThemes(next: SavedCustomThemes, notifyAccount = true): void {
     try {
-        localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(next));
+        if (!hasSavedCustomThemes(next)) {
+            localStorage.removeItem(CUSTOM_THEMES_KEY);
+        } else {
+            localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(next));
+        }
         if (notifyAccount) preferenceWritten(CUSTOM_THEMES_KEY);
     } catch {
         // The choice still applies for this session.
@@ -231,9 +233,9 @@ export function setColorSchemePreview(preview: ColorSchemePreviewOverride | null
     apply();
 }
 
-/** Selects a built-in preset or saved custom theme ID for one mode on this device. */
+/** Selects a built-in preset or `'custom'` for one mode on this device. */
 export function setModeThemeSelection(mode: ThemeMode, id: string): void {
-    const valid = Boolean(findPreset(mode, id) || findCustomTheme(customThemes, id, mode));
+    const valid = Boolean(findPreset(mode, id) || (id === CUSTOM_THEME_ID && customThemes[mode]));
     if (!valid) return;
 
     selection = { ...selection, [mode]: id };
@@ -242,87 +244,24 @@ export function setModeThemeSelection(mode: ThemeMode, id: string): void {
     apply();
 }
 
-function createThemeId(): string {
-    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
-        return `custom-${crypto.randomUUID().slice(0, 8)}`;
-    }
-
-    return `custom-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
-}
-
-export function canAddCustomTheme(state: ColorSchemeState = snapshot): boolean {
-    return state.customThemes.length < MAX_CUSTOM_THEMES;
-}
-
-/**
- * Saves (creates or updates) a custom theme in the account-synced library and optionally selects it for its mode on this device.
- * Returns `null` when creating a new theme would exceed `MAX_CUSTOM_THEMES`, so existing themes are never silently dropped.
- */
+/** Saves the single account-synced custom theme for a mode and optionally selects it on this device. */
 export function saveCustomTheme(
-    input: { id?: string; name: string; mode: ThemeMode; config: ColorSchemeConfig },
+    mode: ThemeMode,
+    config: ColorSchemeConfig,
     options?: { select?: boolean }
-): CustomTheme | null {
-    const cleanName = input.name.trim().slice(0, 48) || defaultCustomThemeName(input.mode);
-    const cleanConfig = sanitizeConfig(input.config, defaultModeConfig(input.mode));
-    const existing = input.id ? findCustomTheme(customThemes, input.id) : undefined;
-    if (!existing && customThemes.length >= MAX_CUSTOM_THEMES) {
-        return null;
-    }
+): ColorSchemeConfig {
+    const cleanConfig = sanitizeConfig(config, defaultModeConfig(mode));
+    customThemes = { ...customThemes, [mode]: cleanConfig };
 
-    const saved: CustomTheme = existing
-        ? { id: existing.id, name: cleanName, mode: input.mode, config: cleanConfig }
-        : {
-              id: input.id && !findPreset(input.mode, input.id) ? input.id : createThemeId(),
-              name: cleanName,
-              mode: input.mode,
-              config: cleanConfig,
-          };
-
-    const nextThemes = existing
-        ? customThemes.map(entry => (entry.id === existing.id ? saved : entry))
-        : [...customThemes, saved];
-
-    customThemes = nextThemes;
-    if (existing && existing.mode !== saved.mode && selection[existing.mode] === existing.id) {
-        selection = { ...selection, [existing.mode]: DEFAULT_PRESET_ID };
-    }
     if (options?.select !== false) {
-        selection = { ...selection, [saved.mode]: saved.id };
-        persistSelection(selection);
-    } else if (existing && existing.mode !== saved.mode) {
+        selection = { ...selection, [mode]: CUSTOM_THEME_ID };
         persistSelection(selection);
     }
     rebuildSnapshot();
     persistCustomThemes(customThemes, true);
     apply();
 
-    return saved;
-}
-
-/** Deletes a saved custom theme from the account-synced library, falling back to Reforma default if active on this device. */
-export function deleteCustomTheme(id: string): void {
-    const nextThemes = customThemes.filter(entry => entry.id !== id);
-    if (nextThemes.length === customThemes.length) return;
-
-    customThemes = nextThemes;
-    let selectionChanged = false;
-    const nextSelection = { ...selection };
-    if (nextSelection.light === id) {
-        nextSelection.light = DEFAULT_PRESET_ID;
-        selectionChanged = true;
-    }
-    if (nextSelection.dark === id) {
-        nextSelection.dark = DEFAULT_PRESET_ID;
-        selectionChanged = true;
-    }
-    if (selectionChanged) {
-        selection = nextSelection;
-        persistSelection(selection);
-    }
-
-    rebuildSnapshot();
-    persistCustomThemes(customThemes, true);
-    apply();
+    return cleanConfig;
 }
 
 /** Resets a mode on this device back to Reforma default. */
@@ -330,64 +269,23 @@ export function resetModeColorScheme(mode: ThemeMode): void {
     setModeThemeSelection(mode, DEFAULT_PRESET_ID);
 }
 
-/** Parses a pasted theme string, saves it as a custom theme synced to the account, and selects it for its mode. */
-export function applyThemeString(
-    raw: string,
-    options?: { targetId?: string; name?: string; defaultName?: (mode: ThemeMode) => string }
-): { mode: ThemeMode; theme: CustomTheme } | null {
+/** Parses a pasted theme string, saves it into that mode's custom slot synced to the account, and selects it. */
+export function applyThemeString(raw: string): { mode: ThemeMode; config: ColorSchemeConfig } | null {
     const parsed = parseThemeString(raw);
     if (!parsed) return null;
 
-    const existing = options?.targetId
-        ? findCustomTheme(customThemes, options.targetId, parsed.inferredMode)
-        : undefined;
-    const baseName =
-        options?.name ??
-        existing?.name ??
-        parsed.name ??
-        options?.defaultName?.(parsed.inferredMode) ??
-        defaultCustomThemeName(parsed.inferredMode);
-    const resolvedName = existing ? baseName : nextUniqueThemeName(baseName, customThemes, parsed.inferredMode);
-    const saved = saveCustomTheme(
-        {
-            id: existing?.id,
-            name: resolvedName,
-            mode: parsed.inferredMode,
-            config: parsed.config,
-        },
-        { select: true }
-    );
-    if (!saved) return null;
+    const config = saveCustomTheme(parsed.inferredMode, parsed.config, { select: true });
 
-    return { mode: parsed.inferredMode, theme: saved };
+    return { mode: parsed.inferredMode, config };
 }
 
 function reloadFromStorage(): void {
     customThemes = readStoredCustomThemes();
     const { selection: storedSelection, migratedCustoms } = readStoredSelection(customThemes);
-    if (migratedCustoms.length > 0) {
-        const room = Math.max(0, MAX_CUSTOM_THEMES - customThemes.length);
-        const added = migratedCustoms.slice(0, room);
-        if (added.length > 0) {
-            customThemes = [...customThemes, ...added];
-            persistCustomThemes(customThemes, true);
-        }
-        // Reconcile selection against the merged library in case the cap prevented adding a migrated entry.
-        const reconciled: ActiveColorSchemeSelection = {
-            light:
-                findPreset('light', storedSelection.light) ||
-                findCustomTheme(customThemes, storedSelection.light, 'light')
-                    ? storedSelection.light
-                    : DEFAULT_PRESET_ID,
-            dark:
-                findPreset('dark', storedSelection.dark) || findCustomTheme(customThemes, storedSelection.dark, 'dark')
-                    ? storedSelection.dark
-                    : DEFAULT_PRESET_ID,
-        };
-        persistSelection(reconciled);
-        selection = reconciled;
-        rebuildSnapshot();
-        return;
+    if (hasSavedCustomThemes(migratedCustoms)) {
+        customThemes = { ...migratedCustoms, ...customThemes };
+        persistCustomThemes(customThemes, true);
+        persistSelection(storedSelection);
     }
     selection = storedSelection;
     rebuildSnapshot();
@@ -414,7 +312,7 @@ followPreferences(
         apply();
     },
     {
-        isOffered: value => Array.isArray(value) && value.length > 0,
+        isOffered: value => hasSavedCustomThemes(sanitizeCustomThemes(value)),
     }
 );
 

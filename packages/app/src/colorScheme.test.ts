@@ -5,18 +5,16 @@ import {
     buildColorSchemeCss,
     type ColorSchemeState,
     colorSchemeSignature,
-    defaultModeConfig,
     defaultSelection,
     formatThemeString,
     generateModeTokens,
-    nextUniqueThemeName,
     parseThemeString,
     sanitizeCustomThemes,
     sanitizeSelection,
 } from './colorScheme';
 
 function defaultState(): ColorSchemeState {
-    return { selection: defaultSelection(), customThemes: [] };
+    return { selection: defaultSelection(), customThemes: {} };
 }
 
 describe('colorScheme', () => {
@@ -162,60 +160,39 @@ describe('colorScheme', () => {
         expect(parseThemeString('#ffffff,#000000,notanumber')).toBeNull();
     });
 
-    it('sanitizes custom themes and migrates legacy v1 stored selection safely', () => {
-        const customs = sanitizeCustomThemes([
+    it('sanitizes custom themes and migrates legacy array and v1 stored formats safely', () => {
+        const fromLegacyArray = sanitizeCustomThemes([
             {
-                id: 'default',
-                name: 'Ignored',
-                mode: 'light',
-                config: { base: '#ffffff', accent: '#000', contrast: 50 },
-            },
-            {
-                id: 'my-theme',
-                name: '  Reforma Soft  ',
+                id: 'custom-1',
+                name: 'Old',
                 mode: 'light',
                 config: { base: 'invalid', accent: '#123', contrast: 999 },
             },
             {
-                id: 'my-theme',
-                name: 'Duplicate',
-                mode: 'light',
-                config: { base: '#fff', accent: '#000', contrast: 50 },
+                id: 'custom-2',
+                name: 'Dark',
+                mode: 'dark',
+                config: { base: '#121824', accent: '#4f8cf5', contrast: 55 },
             },
         ]);
-        expect(customs).toEqual([
-            {
-                id: 'my-theme',
-                name: 'Reforma Soft',
-                mode: 'light',
-                config: { base: '#f8f7f5', accent: '#112233', contrast: 100 },
-            },
-        ]);
+        expect(fromLegacyArray).toEqual({
+            light: { base: '#f8f7f5', accent: '#112233', contrast: 100 },
+            dark: { base: '#121824', accent: '#4f8cf5', contrast: 55 },
+        });
+
+        const migratedId = sanitizeSelection({ light: 'custom-1', dark: 'default' }, fromLegacyArray);
+        expect(migratedId.selection).toEqual({ light: 'custom', dark: 'default' });
 
         const legacy = sanitizeSelection(
             {
                 light: { preset: 'nordic', custom: { base: '#f8f7f5', accent: '#d97348', contrast: 40 } },
                 dark: { preset: 'custom', custom: { base: '#14151a', accent: '#6c79f2', contrast: 55 } },
             },
-            customs
+            {}
         );
-        expect(legacy.selection).toEqual({ light: 'nordic', dark: 'custom-migrated-dark' });
-        expect(legacy.migratedCustoms).toEqual([
-            {
-                id: 'custom-migrated-dark',
-                name: 'Custom dark',
-                mode: 'dark',
-                config: { base: '#14151a', accent: '#6c79f2', contrast: 55 },
-            },
-        ]);
-
-        const namedCustoms = [
-            { id: 'c1', name: 'Custom light', mode: 'light' as const, config: defaultModeConfig('light') },
-            { id: 'c2', name: 'Custom light 2', mode: 'light' as const, config: defaultModeConfig('light') },
-            { id: 'c3', name: 'Custom dark', mode: 'dark' as const, config: defaultModeConfig('dark') },
-        ];
-        expect(nextUniqueThemeName('Custom light', namedCustoms, 'light')).toBe('Custom light 3');
-        expect(nextUniqueThemeName('Custom dark', namedCustoms, 'dark')).toBe('Custom dark 2');
-        expect(nextUniqueThemeName('Custom light', namedCustoms, 'dark')).toBe('Custom light');
+        expect(legacy.selection).toEqual({ light: 'nordic', dark: 'custom' });
+        expect(legacy.migratedCustoms).toEqual({
+            dark: { base: '#14151a', accent: '#6c79f2', contrast: 55 },
+        });
     });
 });
