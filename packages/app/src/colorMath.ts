@@ -241,13 +241,14 @@ export function compositeOver(fg: Rgb, alpha: number, bg: Rgb): Rgb {
     };
 }
 
-/** Picks pure white or pure black for text on a solid filled surface, guaranteeing >= 4.58:1 WCAG AA contrast. */
-export function pickReadableForeground(backgroundHex: string): '#ffffff' | '#000000' {
-    const bg = hexToRgb(backgroundHex);
-    const whiteContrast = contrastRatio(bg, { r: 255, g: 255, b: 255 });
-    const blackContrast = contrastRatio(bg, { r: 0, g: 0, b: 0 });
+/**
+ * Picks crisp white or dark ink for text/icons on a solid colored control using perceptual OKLCH lightness.
+ * Saturated brand accents (terracotta, rose, blue, green, violet) keep white; genuinely light yellows/pastels/whites switch to dark ink.
+ */
+export function pickReadableForeground(backgroundHex: string): '#ffffff' | '#141414' {
+    const { l } = rgbToOklch(hexToRgb(backgroundHex));
 
-    return whiteContrast >= blackContrast ? '#ffffff' : '#000000';
+    return l >= 0.78 ? '#141414' : '#ffffff';
 }
 
 /** Adjusts OKLCH lightness until the color meets `minRatio` contrast against `againstHex`, keeping its hue. */

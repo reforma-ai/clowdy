@@ -52,15 +52,14 @@ describe('colorMath', () => {
         }
     });
 
-    it('picks dark foreground on bright accents and guarantees WCAG AA >= 4.5:1 even on midtones', () => {
-        expect(pickReadableForeground('#f7e052')).toBe('#000000');
-        expect(pickReadableForeground('#a8f0c6')).toBe('#000000');
+    it('picks dark ink on bright pastels/yellows and white on saturated brand accents like Blossom and Terracotta', () => {
+        expect(pickReadableForeground('#f7e052')).toBe('#141414');
+        expect(pickReadableForeground('#a8f0c6')).toBe('#141414');
+        expect(pickReadableForeground('#f8f7f5')).toBe('#141414');
+        expect(pickReadableForeground('#d44d7a')).toBe('#ffffff');
+        expect(pickReadableForeground('#d97348')).toBe('#ffffff');
         expect(pickReadableForeground('#5e6ad2')).toBe('#ffffff');
         expect(pickReadableForeground('#1b1c1d')).toBe('#ffffff');
-        // Mid-gray #777777 misses 4.5:1 against white (4.48:1) so pure black (4.69:1) must win.
-        const midFg = pickReadableForeground('#777777');
-        expect(midFg).toBe('#000000');
-        expect(contrastRatio(hexToRgb('#777777'), hexToRgb(midFg))).toBeGreaterThanOrEqual(4.5);
     });
 
     it('adjusts accent text lightness to meet WCAG AA contrast against both light and dark surfaces', () => {
