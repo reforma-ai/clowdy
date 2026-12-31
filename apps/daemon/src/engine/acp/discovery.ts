@@ -5,7 +5,7 @@ import { delimiter, join, win32 } from 'node:path';
 
 import { windowsPowerShell } from '../../process/powershell';
 import { windowsScriptCommand } from '../../process/windows-command';
-import { existingUserToolDirs, mergeToolPath } from '../../tools/paths';
+import { existingUserToolDirs, mergeToolPath, readClowdyInstalledDirs } from '../../tools/paths';
 import { buildAgentEnv } from './env';
 
 import type { SystemNode } from '../../providers/node-runtime';
@@ -166,7 +166,14 @@ export class Discovery {
             const raw = search.flatMap(path => path?.split(sepChar) ?? []).filter(Boolean);
             const toolDirs = this.customInstallDirs ? [] : existingUserToolDirs(this.home, this.platform, this.env);
             const merged =
-                toolDirs.length > 0 ? mergeToolPath(raw.join(sepChar), toolDirs, this.platform).split(sepChar) : raw;
+                toolDirs.length > 0
+                    ? mergeToolPath(
+                          raw.join(sepChar),
+                          toolDirs,
+                          this.platform,
+                          readClowdyInstalledDirs(this.home)
+                      ).split(sepChar)
+                    : raw;
 
             return [...new Set([...merged, ...this.extraDirs].filter(Boolean))];
         })();

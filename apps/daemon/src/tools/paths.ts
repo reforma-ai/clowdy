@@ -1,13 +1,19 @@
 import { randomUUID } from 'node:crypto';
 import {
+    chmodSync,
+    chownSync,
+    closeSync,
     existsSync,
+    fsyncSync,
     lstatSync,
     mkdirSync,
+    openSync,
     readFileSync,
     readlinkSync,
     realpathSync,
     renameSync,
     rmSync,
+    statSync,
     symlinkSync,
     writeFileSync,
 } from 'node:fs';
@@ -22,6 +28,9 @@ export const MANAGED_TOOLS_REL = join('.local', 'share', 'clowdy-tools');
 /** Relative folder under `$HOME` where global `npm install -g` packages land for Clowdy-installed Node.js. */
 export const NPM_GLOBAL_REL = '.npm-global';
 
+const INSTALLED_DIRS_FILE = 'installed-dirs.json';
+const WORK_DIR_NAME = '.work';
+
 const PROFILE_START = '# >>> clowdy tools >>>';
 const PROFILE_END = '# <<< clowdy tools <<<';
 
@@ -29,6 +38,23 @@ const UNIX_SYSTEM_DIRS = new Set(['/usr/bin', '/bin', '/usr/sbin', '/sbin']);
 
 export function managedToolsRoot(home: string): string {
     return join(home, MANAGED_TOOLS_REL);
+}
+
+/** Private working directory owned by the account (`~/.local/share/clowdy-tools/.work`, mode 0700) for running installers. */
+export function toolsWorkDir(home: string): string {
+    return join(managedToolsRoot(home), WORK_DIR_NAME);
+}
+
+/** Ensures the private 0700 installer working directory exists under `$HOME`. Call only when installing, never on reads. */
+export function ensureToolsWorkDir(home: string): string {
+    const dir = toolsWorkDir(home);
+    mkdirSync(dir, { recursive: true, mode: 0o700 });
+    try {
+        chmodSync(dir, 0o700);
+    } catch {
+        // Ignore chmod failure on platforms/filesystems without POSIX permissions.
+    }
+    return dir;
 }
 
 export function localBinDir(home: string): string {
@@ -43,7 +69,23 @@ export function npmGlobalBinDir(home: string): string {
     return join(home, NPM_GLOBAL_REL, 'bin');
 }
 
-/** Directories where pnpm installs its executable (`$PNPM_HOME/bin` on v12+, `$PNPM_HOME` on older layouts). */
+/** Resolved Bun bin directory respecting `BUN_INSTALL`. */
+export function bunBinDir(home: string, platform: NodeJS.Platform = process.platform, env: Env = {}): string {
+    if (platform === 'win32') {
+        return env.BUN_INSTALL ? win32.join(env.BUN_INSTALL, 'bin') : win32.join(home, '.bun', 'bin');
+    }
+    return env.BUN_INSTALL ? join(env.BUN_INSTALL, 'bin') : join(home, '.bun', 'bin');
+}
+
+/** Resolved Cargo/rustup bin directory respecting `CARGO_HOME`. */
+export function cargoBinDir(home: string, platform: NodeJS.Platform = process.platform, env: Env = {}): string {
+    if (platform === 'win32') {
+        return env.CARGO_HOME ? win32.join(env.CARGO_HOME, 'bin') : win32.join(home, '.cargo', 'bin');
+    }
+    return env.CARGO_HOME ? join(env.CARGO_HOME, 'bin') : join(home, '.cargo', 'bin');
+}
+
+/** Directories where pnpm installs its executable (`$PNPM_HOME/bin` on v12+, `$PNPM_HOME` on older layouts), respecting `PNPM_HOME` and `XDG_DATA_HOME`. */
 export function pnpmBinDirs(home: string, platform: NodeJS.Platform = process.platform, env: Env = {}): string[] {
     if (platform === 'win32') {
         const base = env.PNPM_HOME || win32.join(env.LOCALAPPDATA || win32.join(home, 'AppData', 'Local'), 'pnpm');
@@ -61,16 +103,16 @@ export function pnpmBinDirs(home: string, platform: NodeJS.Platform = process.pl
     return [join(base, 'bin'), base];
 }
 
-/** Standard user-level tool bin directories under `home` for the platform. */
+/** Standard user-level tool bin directories under `home` for the platform, respecting tool environment overrides. */
 export function userToolDirs(home: string, platform: NodeJS.Platform = process.platform, env: Env = {}): string[] {
     if (platform === 'win32') {
         const local = env.LOCALAPPDATA || win32.join(home, 'AppData', 'Local');
         return [
             win32.join(local, 'Microsoft', 'WinGet', 'Links'),
             win32.join(home, '.local', 'bin'),
-            env.BUN_INSTALL ? win32.join(env.BUN_INSTALL, 'bin') : win32.join(home, '.bun', 'bin'),
+            bunBinDir(home, platform, env),
             ...pnpmBinDirs(home, platform, env),
-            env.CARGO_HOME ? win32.join(env.CARGO_HOME, 'bin') : win32.join(home, '.cargo', 'bin'),
+            cargoBinDir(home, platform, env),
             win32.join(home, 'go', 'bin'),
         ];
     }
@@ -78,9 +120,9 @@ export function userToolDirs(home: string, platform: NodeJS.Platform = process.p
     return [
         localBinDir(home),
         npmGlobalBinDir(home),
-        env.BUN_INSTALL ? join(env.BUN_INSTALL, 'bin') : join(home, '.bun', 'bin'),
+        bunBinDir(home, platform, env),
         ...pnpmBinDirs(home, platform, env),
-        env.CARGO_HOME ? join(env.CARGO_HOME, 'bin') : join(home, '.cargo', 'bin'),
+        cargoBinDir(home, platform, env),
         join(home, 'go', 'bin'),
     ];
 }
@@ -107,46 +149,156 @@ function normalizeEntry(entry: string, platform: NodeJS.Platform): string {
 }
 
 /**
+ * Atomically writes `content` to `targetFile`: resolves symlinks first so a symlinked target keeps its link intact,
+ * preserves existing file mode and owner when possible, writes + fsyncs a sibling temporary file, and renames it into place.
+ */
+function atomicWritePreserving(targetFile: string, content: string, defaultMode = 0o644): void {
+    let realTarget = targetFile;
+    try {
+        if (lstatSync(targetFile).isSymbolicLink()) {
+            realTarget = existsSync(targetFile)
+                ? realpathSync(targetFile)
+                : resolve(dirname(targetFile), readlinkSync(targetFile));
+        }
+    } catch (error) {
+        if ((error as { code?: string }).code !== 'ENOENT') throw error;
+    }
+
+    let mode = defaultMode;
+    let owner: { uid: number; gid: number } | undefined;
+    try {
+        const stat = statSync(realTarget);
+        mode = stat.mode & 0o7777;
+        owner = { uid: stat.uid, gid: stat.gid };
+    } catch (error) {
+        if ((error as { code?: string }).code !== 'ENOENT') throw error;
+    }
+
+    const dir = dirname(realTarget);
+    mkdirSync(dir, { recursive: true });
+
+    const tempFile = join(dir, `.${basename(realTarget)}.clowdy-${randomUUID()}.tmp`);
+    let fd: number | undefined;
+    try {
+        fd = openSync(tempFile, 'wx', mode);
+        writeFileSync(fd, content, 'utf8');
+        fsyncSync(fd);
+        closeSync(fd);
+        fd = undefined;
+
+        try {
+            chmodSync(tempFile, mode);
+        } catch {
+            // Best-effort on filesystems without POSIX mode bits.
+        }
+        if (owner) {
+            try {
+                chownSync(tempFile, owner.uid, owner.gid);
+            } catch {
+                // Non-root users may not be able to change owner/group; preserve best-effort.
+            }
+        }
+
+        renameSync(tempFile, realTarget);
+    } catch (error) {
+        if (fd !== undefined) {
+            try {
+                closeSync(fd);
+            } catch {
+                // Ignore close failure while unwinding.
+            }
+        }
+        rmSync(tempFile, { force: true });
+        throw error;
+    }
+}
+
+/**
+ * Reads directories that Clowdy has recorded installing tools into for `home`.
+ * Pure read: never creates `~/.local/share/clowdy-tools`.
+ */
+export function readClowdyInstalledDirs(home: string): Set<string> {
+    const file = join(managedToolsRoot(home), INSTALLED_DIRS_FILE);
+    try {
+        if (!existsSync(file)) return new Set();
+        const parsed: unknown = JSON.parse(readFileSync(file, 'utf8'));
+        if (!Array.isArray(parsed)) return new Set();
+        return new Set(parsed.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0));
+    } catch {
+        return new Set();
+    }
+}
+
+/** Records directories that Clowdy installed tools into so they may take precedence over system stubs. */
+export function recordClowdyInstalledDirs(home: string, dirs: readonly string[]): void {
+    const existing = readClowdyInstalledDirs(home);
+    let changed = false;
+    for (const dir of dirs) {
+        const normalized = dir.replace(/[/\\]+$/, '') || dir;
+        if (!normalized || existing.has(normalized)) continue;
+        existing.add(normalized);
+        changed = true;
+    }
+    if (!changed) return;
+
+    const root = managedToolsRoot(home);
+    mkdirSync(root, { recursive: true, mode: 0o755 });
+    atomicWritePreserving(join(root, INSTALLED_DIRS_FILE), `${JSON.stringify([...existing].sort(), null, 2)}\n`, 0o644);
+}
+
+/**
  * Merges `dirs` into `currentPath` without duplicates.
- * On Unix, directories not already present are inserted immediately before the first system directory
- * (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`) so user-installed tools override macOS `/usr/bin/java` and
- * `/usr/bin/python3` stubs while keeping Homebrew and user version managers ahead of them.
+ * Appends directories by default so pre-existing user folders (such as a stale `~/.cargo/bin`) never shadow
+ * system binaries. Only directories explicitly listed in `priorityDirs` (folders Clowdy installed a tool into)
+ * are inserted ahead of Unix system directories (`/usr/bin`, `/bin`, `/usr/sbin`, `/sbin`) so Clowdy-installed
+ * tools override macOS `/usr/bin/java` and `/usr/bin/python3` stubs while keeping Homebrew ahead.
  */
 export function mergeToolPath(
     currentPath: string | undefined,
     dirs: readonly string[],
-    platform: NodeJS.Platform = process.platform
+    platform: NodeJS.Platform = process.platform,
+    priorityDirs?: ReadonlySet<string>
 ): string {
     const sepChar = platform === 'win32' ? win32.delimiter : delimiter;
     const existing = (currentPath ?? '').split(sepChar).filter(Boolean);
     const seen = new Set(existing.map(entry => normalizeEntry(entry, platform)));
-    const additions: string[] = [];
+    const normalizedPriority = priorityDirs
+        ? new Set([...priorityDirs].map(entry => normalizeEntry(entry, platform)))
+        : undefined;
+
+    const ahead: string[] = [];
+    const appended: string[] = [];
 
     for (const dir of dirs) {
         if (!dir) continue;
         const key = normalizeEntry(dir, platform);
         if (seen.has(key)) continue;
         seen.add(key);
-        additions.push(dir);
+        if (platform !== 'win32' && normalizedPriority?.has(key)) {
+            ahead.push(dir);
+        } else {
+            appended.push(dir);
+        }
     }
 
-    if (additions.length === 0) return currentPath ?? '';
+    if (ahead.length === 0 && appended.length === 0) return currentPath ?? '';
 
-    if (platform === 'win32') {
-        return [...existing, ...additions].join(sepChar);
+    if (platform === 'win32' || ahead.length === 0) {
+        return [...existing, ...ahead, ...appended].join(sepChar);
     }
 
     const systemIndex = existing.findIndex(entry => UNIX_SYSTEM_DIRS.has(normalizeEntry(entry, platform)));
     if (systemIndex === -1) {
-        return [...existing, ...additions].join(sepChar);
+        return [...existing, ...ahead, ...appended].join(sepChar);
     }
 
-    return [...existing.slice(0, systemIndex), ...additions, ...existing.slice(systemIndex)].join(sepChar);
+    return [...existing.slice(0, systemIndex), ...ahead, ...existing.slice(systemIndex), ...appended].join(sepChar);
 }
 
 /**
  * Returns `env` with any existing user-level tool bin directories merged into `PATH`.
  * Leaves `env` untouched when none of those directories exist on disk (e.g. a synthetic test `HOME`).
+ * Only directories recorded by Clowdy installs are placed ahead of Unix system dirs; all others are appended.
  */
 export function withToolPaths(
     env: Record<string, string>,
@@ -154,6 +306,7 @@ export function withToolPaths(
         platform?: NodeJS.Platform;
         home?: string;
         exists?: (path: string) => boolean;
+        priorityDirs?: ReadonlySet<string>;
     } = {}
 ): Record<string, string> {
     const platform = options.platform ?? process.platform;
@@ -162,7 +315,8 @@ export function withToolPaths(
 
     if (dirs.length === 0) return env;
 
-    const merged = mergeToolPath(env.PATH, dirs, platform);
+    const priorityDirs = options.priorityDirs ?? readClowdyInstalledDirs(home);
+    const merged = mergeToolPath(env.PATH, dirs, platform, priorityDirs);
     if (merged === (env.PATH ?? '')) return env;
 
     return { ...env, PATH: merged };
@@ -334,6 +488,56 @@ function escapeDoubleQuoted(value: string): string {
     return value.replace(/["\\`]/g, '\\$&');
 }
 
+/** Human-readable PATH line to show the user if updating their shell profile automatically fails. */
+export function formatManualPathLine(dirs: readonly string[], home: string, kind: ShellKind): string {
+    const exprs = dirs.map(dir => escapeDoubleQuoted(asHomeExpr(dir, home)));
+    if (kind === 'fish') {
+        return `fish_add_path -p ${exprs.map(expr => `"${expr}"`).join(' ')}`;
+    }
+    return `export PATH="${exprs.join(':')}:$PATH"`;
+}
+
+function isClowdyBlockLine(line: string): boolean {
+    const trimmed = line.trim();
+    return (
+        trimmed === '' ||
+        trimmed === PROFILE_START ||
+        trimmed === PROFILE_END ||
+        trimmed === 'case ":$PATH:" in' ||
+        /^\*:"[^"]+":\*\)\s*;;$/.test(trimmed) ||
+        /^\*\)\s*export PATH="[^":]+:\$PATH"\s*;;$/.test(trimmed) ||
+        trimmed === 'esac' ||
+        /^fish_add_path -p "[^"]+"$/.test(trimmed)
+    );
+}
+
+/**
+ * Finds an intact Clowdy-managed block by pairing each `# <<< clowdy tools <<<` with the LAST `# >>> clowdy tools >>>`
+ * before it, and verifying every line in between was written by Clowdy. Damaged blocks (e.g. a lone start marker or
+ * one containing user lines) are never matched so user lines are never deleted.
+ */
+function findIntactBlock(content: string): { start: number; end: number } | undefined {
+    let searchFrom = 0;
+
+    while (searchFrom < content.length) {
+        const endMarker = content.indexOf(PROFILE_END, searchFrom);
+        if (endMarker === -1) return undefined;
+
+        const end = endMarker + PROFILE_END.length;
+        const start = content.lastIndexOf(PROFILE_START, endMarker);
+        if (start !== -1) {
+            const candidate = content.slice(start, end);
+            if (candidate.split(/\r?\n/).every(isClowdyBlockLine)) {
+                return { start, end };
+            }
+        }
+
+        searchFrom = end;
+    }
+
+    return undefined;
+}
+
 function extractBlockDirs(block: string, home: string): string[] {
     const dirs: string[] = [];
     const seen = new Set<string>();
@@ -361,7 +565,7 @@ function renderProfileBlock(dirs: readonly string[], home: string, kind: ShellKi
         if (kind === 'fish') {
             lines.push(`fish_add_path -p "${expr}"`);
         } else {
-            lines.push(`case ":$PATH:" in`);
+            lines.push('case ":$PATH:" in');
             lines.push(`  *:"${expr}":*) ;;`);
             lines.push(`  *) export PATH="${expr}:$PATH" ;;`);
             lines.push('esac');
@@ -371,10 +575,19 @@ function renderProfileBlock(dirs: readonly string[], home: string, kind: ShellKi
     return lines.join('\n');
 }
 
+export interface ProfileUpdateResult {
+    changed: boolean;
+    file?: string;
+    added: string[];
+    manualLine?: string;
+}
+
 /**
  * Ensures `neededDirs` are reachable in new shells by maintaining at most one clearly marked block
  * (`# >>> clowdy tools >>>` ... `# <<< clowdy tools <<<`) in the user's shell profile, added once and
  * only when at least one directory is missing from `existingShellPath`.
+ * Writes atomically via a sibling temp file (resolving symlinks and preserving mode/owner) and leaves
+ * damaged blocks completely untouched so user lines are never lost.
  */
 export function ensureShellProfilePath(options: {
     home: string;
@@ -384,7 +597,7 @@ export function ensureShellProfilePath(options: {
     neededDirs: readonly string[];
     /** PATH reported by the user's login shell (or daemon fallback); dirs already in it are not added. */
     existingShellPath?: string;
-}): { changed: boolean; file?: string; added: string[] } {
+}): ProfileUpdateResult {
     if (options.platform === 'win32') return { changed: false, added: [] };
 
     const pathEntries = new Set(
@@ -403,13 +616,8 @@ export function ensureShellProfilePath(options: {
     const target = shellProfileTarget(options.home, options.platform, options.shell, { zdotdir: options.zdotdir });
     const current = existsSync(target.file) ? readFileSync(target.file, 'utf8') : '';
 
-    const startIdx = current.indexOf(PROFILE_START);
-    const endIdx = startIdx === -1 ? -1 : current.indexOf(PROFILE_END, startIdx);
-
-    const existingBlockDirs =
-        startIdx !== -1 && endIdx !== -1
-            ? extractBlockDirs(current.slice(startIdx, endIdx + PROFILE_END.length), options.home)
-            : [];
+    const intact = findIntactBlock(current);
+    const existingBlockDirs = intact ? extractBlockDirs(current.slice(intact.start, intact.end), options.home) : [];
 
     const combined = [...existingBlockDirs];
     const added: string[] = [];
@@ -424,8 +632,8 @@ export function ensureShellProfilePath(options: {
 
     const block = renderProfileBlock(combined, options.home, target.kind);
     let next: string;
-    if (startIdx !== -1 && endIdx !== -1) {
-        next = `${current.slice(0, startIdx)}${block}${current.slice(endIdx + PROFILE_END.length)}`;
+    if (intact) {
+        next = `${current.slice(0, intact.start)}${block}${current.slice(intact.end)}`;
     } else {
         const prefix =
             current.length === 0
@@ -438,7 +646,11 @@ export function ensureShellProfilePath(options: {
         next = `${prefix}${block}\n`;
     }
 
-    mkdirSync(dirname(target.file), { recursive: true });
-    writeFileSync(target.file, next, { mode: 0o644 });
-    return { changed: true, file: target.file, added };
+    atomicWritePreserving(target.file, next, 0o644);
+    return {
+        changed: true,
+        file: target.file,
+        added,
+        manualLine: formatManualPathLine(added, options.home, target.kind),
+    };
 }

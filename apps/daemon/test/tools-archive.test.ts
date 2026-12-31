@@ -11,6 +11,7 @@ import {
     installArchiveTool,
     parseSingleSha256,
     verifyTarArchive,
+    whyToolNodeDoesNotRun,
 } from '../src/tools/archive';
 import { OFFICIAL_URLS } from '../src/tools/catalog';
 import { localBinDir, managedToolsRoot } from '../src/tools/paths';
@@ -159,6 +160,13 @@ describe('downloadAndVerify and parseSingleSha256', () => {
         const h = 'a'.repeat(64);
         expect(parseSingleSha256(`${h}  ripgrep.tar.gz\n`, 'ripgrep.tar.gz')).toBe(h);
         expect(parseSingleSha256(`${h}\n`)).toBe(h);
+    });
+
+    test('whyToolNodeDoesNotRun never mentions apt on Alpine', () => {
+        const alpine = fakeMachine('/home/dev', { platform: 'linux', arch: 'x64', libc: 'musl', isAlpine: true });
+        const msg = whyToolNodeDoesNotRun('Error relocating bin/node: libatomic.so.1: symbol not found', alpine);
+        expect(msg).toContain('apk add libatomic libstdc++');
+        expect(msg).not.toMatch(/\bapt\b/i);
     });
 });
 

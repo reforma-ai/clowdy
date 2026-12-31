@@ -591,6 +591,24 @@ const REQUIRED_ARCHIVE_BINS: Record<ArchiveToolId, readonly string[]> = {
     go: ['go'],
 };
 
+/** Platform-appropriate explanation when a downloaded Node.js binary fails to start (never naming apt on Alpine/musl). */
+export function whyToolNodeDoesNotRun(stderr: string, machine: ToolMachine): string {
+    if (machine.libc === 'musl' || machine.isAlpine) {
+        if (/libatomic|libstdc\+\+/i.test(stderr)) {
+            return machine.isAlpine
+                ? 'Node.js needs the libatomic and libstdc++ packages on Alpine: install them as an administrator (`apk add libatomic libstdc++`), then try again'
+                : 'Node.js needs libatomic and libstdc++ on this system: install them as an administrator, then try again';
+        }
+        const firstLine = stderr
+            .split('\n')
+            .map(line => line.trim())
+            .find(Boolean);
+        return `The Node.js that was downloaded does not run on this system${firstLine ? `: ${firstLine.slice(0, 160)}` : ''}`;
+    }
+
+    return whyNodeDoesNotRun(stderr);
+}
+
 /**
  * Installs an official archive or standalone binary into `~/.local/share/clowdy-tools/<tool>/<version>`
  * and links its programs into `~/.local/bin` (never replacing files Clowdy did not create).
@@ -634,6 +652,12 @@ export async function installArchiveTool(options: InstallArchiveOptions): Promis
 
     const work = join(toolRoot, `.tmp-${randomUUID()}`);
     const staged = join(work, 'unpacked');
+    mkdirSync(work, { recursive: true, mode: 0o700 });
+    try {
+        chmodSync(work, 0o700);
+    } catch {
+        // Ignore on filesystems without POSIX permissions.
+    }
     mkdirSync(staged, { recursive: true, mode: 0o755 });
 
     try {
@@ -687,7 +711,7 @@ export async function installArchiveTool(options: InstallArchiveOptions): Promis
             signal,
         });
         if (check.code !== 0) {
-            if (tool === 'node') throw new Error(whyNodeDoesNotRun(check.stderr));
+            if (tool === 'node') throw new Error(whyToolNodeDoesNotRun(check.stderr, machine));
             const detail = (check.stderr || check.stdout).trim().split('\n')[0];
             throw new Error(
                 `The downloaded ${tool} binary did not run on this system${detail ? `: ${detail.slice(0, 160)}` : ''}`
