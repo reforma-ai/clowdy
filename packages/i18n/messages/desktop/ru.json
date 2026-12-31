@@ -64,6 +64,8 @@
     "desktop_color_scheme_sidebar_background": "Фон боковой панели",
     "desktop_color_scheme_sidebar_contrast": "Контраст боковой панели",
     "desktop_color_scheme_edit": "Изменить",
+    "desktop_color_scheme_refine": "Настроить",
+    "desktop_color_scheme_refine_as_custom": "Настроить как свою",
     "desktop_color_scheme_edit_title": "Изменить «{name}»",
     "desktop_color_scheme_edit_description": "Изменения применяются для предпросмотра до сохранения или отмены",
     "desktop_color_scheme_create": "Создать свою тему",

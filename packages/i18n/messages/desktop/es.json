@@ -64,6 +64,8 @@
     "desktop_color_scheme_sidebar_background": "Fondo de la barra lateral",
     "desktop_color_scheme_sidebar_contrast": "Contraste de la barra lateral",
     "desktop_color_scheme_edit": "Editar",
+    "desktop_color_scheme_refine": "Ajustar",
+    "desktop_color_scheme_refine_as_custom": "Ajustar como personalizado",
     "desktop_color_scheme_edit_title": "Editar \"{name}\"",
     "desktop_color_scheme_edit_description": "Los cambios se previsualizan hasta que guardes o canceles",
     "desktop_color_scheme_create": "Crear tema personalizado",

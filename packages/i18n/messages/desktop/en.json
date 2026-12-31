@@ -64,6 +64,8 @@
     "desktop_color_scheme_sidebar_background": "Sidebar background",
     "desktop_color_scheme_sidebar_contrast": "Sidebar contrast",
     "desktop_color_scheme_edit": "Edit",
+    "desktop_color_scheme_refine": "Refine",
+    "desktop_color_scheme_refine_as_custom": "Refine as custom",
     "desktop_color_scheme_edit_title": "Edit \"{name}\"",
     "desktop_color_scheme_edit_description": "Changes preview across the app until you save or cancel",
     "desktop_color_scheme_create": "Create custom theme",

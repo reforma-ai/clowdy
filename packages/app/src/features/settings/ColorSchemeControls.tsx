@@ -145,6 +145,8 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
         const activeConfig = resolveModeConfig(schemeState, mode);
         const savedCustom = schemeState.customThemes[mode];
         const isEditing = activeEditingMode === mode;
+        const refineLabel =
+            activeId === CUSTOM_THEME_ID ? m.desktop_color_scheme_refine() : m.desktop_color_scheme_refine_as_custom();
         const baseSwatches = mode === 'dark' ? DARK_BASE_SWATCHES : LIGHT_BASE_SWATCHES;
         const items: ThemeSelectOption[] = [
             ...presetsForMode(mode).map(preset => ({
@@ -186,12 +188,13 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                         </Select>
 
                         <Button
-                            variant="filled"
+                            variant="filling"
                             color={isEditing ? 'primary' : undefined}
                             size="sm"
                             iconOnly
-                            aria-label={m.desktop_color_scheme_edit()}
-                            tooltip={m.desktop_color_scheme_edit()}
+                            isPressed={isEditing}
+                            aria-label={refineLabel}
+                            tooltip={refineLabel}
                             aria-expanded={isEditing}
                             onPress={() => toggleEdit(mode)}
                         >
