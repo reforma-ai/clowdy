@@ -7,6 +7,7 @@ import { Oclock } from '@clowdy/icons/14';
 import { formatDuration, formatMessageTime, StatusDot } from '../../shared';
 import { useNow } from '../../shared/useNow';
 import { useAgents } from '../../stores';
+import { formatAgo } from '../tasks/taskView';
 import { compactState } from './compactState';
 import { cacheReadout, contextFill, MIN_SUMMARIZE_TOKENS } from './contextUsage';
 import styles from './SummaryBlocks.module.css';
@@ -15,23 +16,22 @@ import { useCompact } from './useCompact';
 
 import type { Chat, ChatRunTiming, Run } from '@clowdy/protocol';
 
-function RunDurationView({ timing, now, running }: { timing: ChatRunTiming; now?: number; running: boolean }) {
-    const duration = running
-        ? formatDuration(Math.max(0, (now ?? Date.now()) - timing.startedAt))
-        : formatDuration(Math.max(1000, timing.endedAt! - timing.startedAt));
-    const tooltip = running
-        ? m.desktop_run_running_since({ time: formatMessageTime(timing.startedAt) })
-        : m.desktop_run_ran_from_to({
-              start: formatMessageTime(timing.startedAt),
-              end: formatMessageTime(timing.endedAt!),
-          });
-    const label = running ? m.desktop_run_current_duration({ duration }) : m.desktop_run_last_duration({ duration });
-
+function RunTimingView({
+    text,
+    label,
+    tooltip,
+    running,
+}: {
+    text: string;
+    label: string;
+    tooltip: string;
+    running: boolean;
+}) {
     return (
         <Tooltip content={tooltip} nonInteractiveTrigger>
-            {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The duration has a keyboard-accessible tooltip. */}
+            {/* biome-ignore lint/a11y/noNoninteractiveTabindex: The time has a keyboard-accessible tooltip. */}
             <span className={styles.timing} tabIndex={0} aria-label={label} data-running={running || undefined}>
-                <span className={styles.timingText}>{duration}</span>
+                <span className={styles.timingText}>{text}</span>
                 <span className={styles.timingMark} aria-hidden>
                     {running ? (
                         <StatusDot className={styles.timingDot} size="sm" status="running" tone="success" />
@@ -44,21 +44,47 @@ function RunDurationView({ timing, now, running }: { timing: ChatRunTiming; now?
     );
 }
 
-function LiveRunDurationBadge({ timing }: { timing: ChatRunTiming }) {
-    const now = useNow(1000);
+/** How long the current run has been going. */
+function LiveRunBadge({ startedAt }: { startedAt: number }) {
+    const duration = formatDuration(Math.max(0, useNow(1000) - startedAt));
 
-    return <RunDurationView timing={timing} now={now} running />;
-}
-
-function RunDurationBadge({ timing }: { timing: ChatRunTiming }) {
-    return timing.endedAt === undefined ? (
-        <LiveRunDurationBadge timing={timing} />
-    ) : (
-        <RunDurationView timing={timing} running={false} />
+    return (
+        <RunTimingView
+            text={duration}
+            label={m.desktop_run_current_duration({ duration })}
+            tooltip={m.desktop_run_running_since({ time: formatMessageTime(startedAt) })}
+            running
+        />
     );
 }
 
-/** Usage, run duration, and inline summarize action, with a loading state until a reading is available. */
+/** How long ago the last run ended, which tells how stale its context is. The tooltip has how long it took. */
+function EndedRunBadge({ startedAt, endedAt }: { startedAt: number; endedAt: number }) {
+    const when = formatAgo(endedAt, useNow());
+
+    return (
+        <RunTimingView
+            text={when}
+            label={m.desktop_run_last_ago({ when })}
+            tooltip={m.desktop_run_ran_for_from_to({
+                duration: formatDuration(Math.max(1000, endedAt - startedAt)),
+                start: formatMessageTime(startedAt),
+                end: formatMessageTime(endedAt),
+            })}
+            running={false}
+        />
+    );
+}
+
+function RunTimingBadge({ timing: { startedAt, endedAt } }: { timing: ChatRunTiming }) {
+    return endedAt === undefined ? (
+        <LiveRunBadge startedAt={startedAt} />
+    ) : (
+        <EndedRunBadge startedAt={startedAt} endedAt={endedAt} />
+    );
+}
+
+/** Usage, run timing, and inline summarize action, with a loading state until a reading is available. */
 export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined }) {
     const { agents } = useAgents();
     const context = run?.context;
@@ -74,7 +100,7 @@ export function SummaryContext({ chat, run }: { chat: Chat; run: Run | undefined
         <div className={styles.contextGroup}>
             <SummaryGroup
                 title={m.desktop_conversation_context_usage()}
-                summary={timing ? <RunDurationBadge timing={timing} /> : undefined}
+                summary={timing ? <RunTimingBadge timing={timing} /> : undefined}
             >
                 <div className={styles.contextRow}>
                     <SummaryRow
