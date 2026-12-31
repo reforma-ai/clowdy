@@ -271,7 +271,7 @@ export class ActivityStore {
     }
 
     /** The cached read document before the next activity event is applied. */
-    readStateForDaemon(projectId: ProjectId, daemonId = this.primaryId): ChatReadState | undefined {
+    readStateForDaemon(projectId: ProjectId, daemonId: string): ChatReadState | undefined {
         return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.readStates.get(projectId);
     }
 
