@@ -1,5 +1,7 @@
 .scroll {
+    display: flex;
     flex: 1;
+    flex-direction: column;
     min-height: 0;
     overflow: auto;
     padding: var(--spacing-xl);
@@ -7,10 +9,11 @@
 
 .checkout {
     display: flex;
+    flex-shrink: 0;
     flex-direction: column;
     gap: var(--spacing-lg);
     width: min(100%, 36rem);
-    margin: var(--spacing-xl) auto;
+    margin: auto;
 }
 
 .header {
@@ -153,9 +156,5 @@
 @media (--tablet-max) {
     .scroll {
         padding: var(--spacing-md);
-    }
-
-    .checkout {
-        margin-block: var(--spacing-md);
     }
 }
