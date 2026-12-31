@@ -2225,6 +2225,41 @@ describe('chat completion dots', () => {
         }
     });
 
+    it('tells the daemon that a failure was seen, and marks nothing in the list', async () => {
+        const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+        const data = createFixtureData();
+        const orch1 = data.runs.find(candidate => candidate.id === 'r-orch-1')!;
+        orch1.status = 'failed';
+        orch1.finishedAt = 500;
+        const transport = new FixtureTransport({
+            data,
+            chatCompletions: true,
+            readStates: { [FIXTURE_PROJECT_ID]: { since: 100, seen: {} } },
+        });
+        const updateSpy = vi.spyOn(transport, 'updateChatReadState');
+        store.dispose();
+        store = new RootStore(transport, { storage: memoryStorage() });
+        await store.load();
+        await draw(() => {
+            ui().setChatListLayout('folder');
+            ui().openChat('c-4');
+        });
+        try {
+            const dot = dotOf('c-1');
+            await draw(() => ui().openChat('c-1'));
+            await vi.waitFor(() =>
+                expect(updateSpy).toHaveBeenCalledWith(FIXTURE_PROJECT_ID, {
+                    seen: { 'failure:c-1': 'r-orch-1:500' },
+                })
+            );
+            await draw();
+            expect(dotOf('c-1')).toBe(dot);
+            expect(store.activity.unreadTotal).toBe(0);
+        } finally {
+            focus.mockRestore();
+        }
+    });
+
     it('uses per-daemon chatCompletionsForDaemon instead of global root.activity.chatCompletions in AgentList and Screen', async () => {
         const focus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
         const peerProjectId = 'prj_peer_dots';

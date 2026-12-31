@@ -3103,6 +3103,10 @@ export class RootStore {
             ...(chatId && { chatId }),
         });
         if (!this.activity.readSyncSupportedForDaemon(daemonId)) return;
+        if (payload.targetKey.startsWith('failure:')) {
+            void this.#pushFailureRead(daemonId, daemonProjectId, payload);
+            return;
+        }
         const ui = this.projectUi(daemonProjectId);
         ui.notePendingReadPush(payload.targetKey, payload.generationId);
         void this.#syncChatReadUpdate(
@@ -3111,6 +3115,22 @@ export class RootStore {
             { seen: { [payload.targetKey]: payload.generationId } },
             { pendingSeen: { [payload.targetKey]: payload.generationId } }
         );
+    }
+
+    /** Sent by itself: a daemon, or an older server before it, that refuses the key must not refuse other reads with it. */
+    async #pushFailureRead(
+        daemonId: string,
+        daemonProjectId: ProjectId,
+        { targetKey, generationId }: MarkChatReadPayload
+    ): Promise<void> {
+        const transport = this.daemons.transportOf(daemonId);
+        if (!transport.updateChatReadState || !this.activity.failureReadsForDaemon(daemonId)) return;
+        try {
+            await transport.updateChatReadState(daemonProjectId, { seen: { [targetKey]: generationId } });
+        } catch {
+            // Sent again when the chat is looked at again.
+            if (!this.disposed) this.projectUi(daemonProjectId).clearPendingReadPush(targetKey, generationId, false);
+        }
     }
 
     #flushPendingReadUpdates(

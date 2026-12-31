@@ -177,6 +177,44 @@ describe('UiStore', () => {
         });
     });
 
+    it('reports a reply that was seen even when replies are marked read on arrival', () => {
+        const onMarkChatRead = vi.fn();
+        const ui = new UiStore(memoryStorage(), undefined, undefined, undefined, undefined, onMarkChatRead).forProject(
+            'p1'
+        );
+        const reply = { id: 'reply:c1', projectId: 'p1', completion: { id: 'g1', at: 5, runId: 'r1' } };
+        // What the activity store does while the setting for replies is off.
+        ui.markChatCompletionSeen(reply, undefined, true, { sync: false });
+        expect(onMarkChatRead).not.toHaveBeenCalled();
+        ui.markChatCompletionSeen(reply, undefined, true);
+        expect(onMarkChatRead).toHaveBeenCalledWith(
+            expect.objectContaining({ targetKey: 'reply:c1', generationId: 'g1' })
+        );
+    });
+
+    it('reports each failure of a chat once, and takes marks it does not know', () => {
+        const onMarkChatRead = vi.fn();
+        const ui = new UiStore(memoryStorage(), undefined, undefined, undefined, undefined, onMarkChatRead).forProject(
+            'p1'
+        );
+        const chat = { id: 'c1', projectId: 'p1' };
+        const failed = { id: 'r1', status: 'failed', finishedAt: 5 } as const;
+        ui.markChatCompletionSeen(chat, failed, true);
+        ui.markChatCompletionSeen(chat, failed, true);
+        ui.markChatCompletionSeen(chat, { id: 'r1', status: 'running' }, true);
+        ui.markChatCompletionSeen(chat, { ...failed, finishedAt: 9 }, true);
+        expect(onMarkChatRead.mock.calls.map(([{ targetKey, generationId }]) => [targetKey, generationId])).toEqual([
+            ['failure:c1', 'r1:5'],
+            ['failure:c1', 'r1:9'],
+        ]);
+
+        const done = { ...chat, completion: { id: 'g1', at: 5, runId: 'r1' } };
+        ui.applyRemoteReadState('p1', { since: 1, seen: { 'failure:c1': 'r1:5', 'later:c1': 'x' } });
+        expect(ui.hasUnreadChatCompletion(done, undefined, true)).toBe(true);
+        ui.applyRemoteReadState('p1', { since: 1, seen: { c1: 'g1', 'later:c1': 'x' } });
+        expect(ui.hasUnreadChatCompletion(done, undefined, true)).toBe(false);
+    });
+
     it('migrates local Desktop history once without letting remote Web baselines overwrite Desktop history', () => {
         // 1. Web connects first with a stale browser baseline and stale seen generation: it seeds `now` and drops stale pre-baseline entries.
         const webStorage = memoryStorage({

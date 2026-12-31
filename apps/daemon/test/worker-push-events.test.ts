@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { join } from 'node:path';
-import { MAX_PUSH_TITLE_LENGTH } from '@clowdy/protocol';
+import { failureReadId, MAX_PUSH_TITLE_LENGTH } from '@clowdy/protocol';
 
 import { WorkerPushEvents } from '../src/backend/worker/pushEvents';
 import { deleteChatAndRuns, getChat, upsertChat } from '../src/db/chats';
@@ -151,6 +151,19 @@ describe('with a phone', () => {
         upsertChatReadState(store, 'prj_1', { seen: { 'reply:cht_2': 'reply_1' } });
         await wait();
         expect(sent).toEqual([]);
+    });
+
+    test('says nothing of a failure that was seen, and tells about the next one of the same run', async () => {
+        const failed = { id: 'run_cht_1', status: 'failed', finishedAt: 100 } as const;
+        run('cht_1', failed);
+        upsertChatReadState(store, 'prj_1', { seen: { 'failure:cht_1': failureReadId(failed)! } });
+        await wait();
+        expect(sent).toEqual([]);
+
+        run('cht_1', { status: 'running' });
+        run('cht_1', { ...failed, finishedAt: 200 });
+        await wait();
+        expect(sent.map(({ kind }) => kind)).toEqual(['failure']);
     });
 
     test('a read by the owner through the tunnel counts, an earlier read does not', async () => {

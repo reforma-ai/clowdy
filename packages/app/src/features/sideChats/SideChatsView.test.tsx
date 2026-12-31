@@ -278,6 +278,34 @@ it.each([false, true])('marks a visible Ask completion read (docked: %s)', async
     vi.restoreAllMocks();
 });
 
+it('tells the daemon that a failed side chat was seen', async () => {
+    vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    root.activity.chatCompletions = true;
+    const seen = vi.spyOn(root.selectedProjectUi!, 'markChatCompletionSeen');
+    const project = root.selectedProject!;
+    const side = sideChatsOf(project.id);
+    const chat = { ...project.chats.get('c-1')!, sideChat: true };
+    const run = { ...project.runs.get(chat.orchestratorRunId!)!, status: 'failed' as const, finishedAt: 5 };
+    act(() => {
+        project.chats.set(chat.id, chat);
+        project.runs.set(run.id, run);
+        side.add(chat.id);
+    });
+    await act(async () =>
+        reactRoot.render(
+            <RootStoreProvider value={root}>
+                <View docked={false} onDock={() => {}} onClose={() => {}} />
+            </RootStoreProvider>
+        )
+    );
+    expect(seen).toHaveBeenCalledWith(
+        expect.objectContaining({ id: 'c-1' }),
+        expect.objectContaining({ id: run.id, status: 'failed', finishedAt: 5 }),
+        true
+    );
+    vi.restoreAllMocks();
+});
+
 it.each(['closed', 'archived', 'covered', 'blurred'])('does not read an Ask completion while %s', async state => {
     vi.spyOn(document, 'hasFocus').mockReturnValue(state !== 'blurred');
     root.activity.chatCompletions = true;

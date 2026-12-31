@@ -1,4 +1,10 @@
-import { isBusyRunStatus, isTerminalRunStatus, MAX_PUSH_TITLE_LENGTH, shownRunStatus } from '@clowdy/protocol';
+import {
+    failureReadId,
+    isBusyRunStatus,
+    isTerminalRunStatus,
+    MAX_PUSH_TITLE_LENGTH,
+    shownRunStatus,
+} from '@clowdy/protocol';
 
 import { getChatOwner } from '../../actor';
 import { getChat } from '../../db/chats';
@@ -145,7 +151,7 @@ export class WorkerPushEvents {
         if (!run) return undefined;
         const status = shownRunStatus(run);
         if (kind === 'attention' && status !== 'waiting_user') return undefined;
-        if (kind === 'failure' && status !== 'failed') return undefined;
+        if (kind === 'failure' && !this.isUnreadFailure(chat, run)) return undefined;
         if (kind === 'completion' && (!isTerminalRunStatus(run.status) || !this.isUnread(chat, 'completion', noticeId)))
             return undefined;
         // The agents under a chat that replied still work, and its own run may rest for them.
@@ -157,6 +163,12 @@ export class WorkerPushEvents {
             thread: chat.parentChatId !== undefined,
             title: cutTitle(chat.title || 'Chat'),
         };
+    }
+
+    private isUnreadFailure(chat: Chat, run: Run): boolean {
+        const id = failureReadId(run);
+        const state = getProjectChatReadState(this.store.db, chat.projectId);
+        return id !== undefined && state?.seen[`failure:${chat.id}`] !== id;
     }
 
     /**

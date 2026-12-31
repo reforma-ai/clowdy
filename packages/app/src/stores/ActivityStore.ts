@@ -104,6 +104,7 @@ function activityDraftTitle(doc: SyncedComposerDoc): string {
 interface ActivitySource {
     supported: boolean;
     chatCompletions: boolean;
+    failureReads: boolean;
     readSyncSupported: boolean;
     draftSyncSupported: boolean;
     cursor: number;
@@ -182,6 +183,10 @@ export class ActivityStore {
 
     chatCompletionsForDaemon(daemonId = this.primaryId): boolean {
         return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.chatCompletions ?? false;
+    }
+
+    failureReadsForDaemon(daemonId: string): boolean {
+        return (this.#sources.get(daemonId) ?? this.#pausedPeers.get(daemonId)?.source)?.failureReads ?? false;
     }
 
     readSyncSupportedForDaemon(daemonId = this.primaryId): boolean {
@@ -293,6 +298,7 @@ export class ActivityStore {
         let source: ActivitySource = {
             supported: snapshot !== undefined,
             chatCompletions: snapshot?.chatCompletions === true,
+            failureReads: snapshot?.failureReads === true,
             readSyncSupported: snapshot?.readStates !== undefined,
             draftSyncSupported: snapshot?.drafts !== undefined || snapshot?.newDrafts !== undefined,
             cursor,

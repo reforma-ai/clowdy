@@ -647,6 +647,7 @@ export class FixtureTransport implements Transport {
             projects: this.#listed(),
             activity: {
                 ...(this.#chatCompletions && { chatCompletions: true }),
+                failureReads: true,
                 chats: activityChats.map(
                     ({
                         id,

@@ -1,5 +1,5 @@
 import { isCompactScreen } from '@clowdy/lib/compactScreen';
-import { MAX_UI_ORDER_ITEMS } from '@clowdy/protocol';
+import { failureReadId, MAX_UI_ORDER_ITEMS } from '@clowdy/protocol';
 import {
     type IObservableValue,
     makeAutoObservable,
@@ -1146,6 +1146,18 @@ export class ProjectUi {
                     generationId: chat.completion.id,
                 });
             }
+        }
+        // Read by the daemon alone, for pushes: a failed chat has no unread mark here.
+        const failure = run && failureReadId(run);
+        const targetKey = `failure:${chat.id}`;
+        if (failure && options?.sync !== false && this.#syncedGenerations.get(targetKey) !== failure) {
+            this.#syncedGenerations.set(targetKey, failure);
+            this.#onMarkChatRead?.({
+                uiProjectId: this.projectId,
+                projectId: chat.projectId,
+                targetKey,
+                generationId: failure,
+            });
         }
     }
 
