@@ -7,6 +7,7 @@ import { DEFAULT_TIMINGS } from '../config';
 import { CommandError, errorMessage } from '../errors';
 import { isBelow, isGitName, locate } from '../fs/paths';
 import { inheritedEnv } from '../process/env';
+import { withToolPaths } from '../tools/paths';
 import { setupFileProblem } from './folderSettings';
 import { runLines } from './lines';
 
@@ -340,7 +341,7 @@ export function setupShell(
  */
 function setupEnvironment(run: Pick<SetupRun, 'root' | 'workspace' | 'branch'>): Record<string, string> {
     return {
-        ...inheritedEnv(),
+        ...withToolPaths(inheritedEnv()),
         CLOWDY_ROOT_PATH: run.root,
         CLOWDY_WORKSPACE_PATH: run.workspace,
         CLOWDY_BRANCH: run.branch ?? '',

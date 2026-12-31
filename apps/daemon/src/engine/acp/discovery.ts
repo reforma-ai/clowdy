@@ -5,6 +5,7 @@ import { delimiter, join, win32 } from 'node:path';
 
 import { windowsPowerShell } from '../../process/powershell';
 import { windowsScriptCommand } from '../../process/windows-command';
+import { existingUserToolDirs, mergeToolPath } from '../../tools/paths';
 import { buildAgentEnv } from './env';
 
 import type { SystemNode } from '../../providers/node-runtime';
@@ -133,6 +134,7 @@ export class Discovery {
     private platform: NodeJS.Platform;
     private home: string;
     private readLogin: () => Promise<string | undefined>;
+    private customInstallDirs: boolean;
     private extraDirs: string[];
     private fallbackDirs: () => readonly string[];
     private dirsPromise?: Promise<string[]>;
@@ -145,6 +147,7 @@ export class Discovery {
         this.readLogin =
             options.loginPath ??
             (() => (this.platform === 'win32' ? readWindowsUserPath(this.env) : readLoginPath(this.env)));
+        this.customInstallDirs = options.installDirs !== undefined;
         this.extraDirs = options.installDirs ?? installDirs(this.home, options.providerInstallDirs ?? []);
         if (!options.installDirs && this.platform === 'win32') {
             const local = this.env.LOCALAPPDATA || win32.join(this.home, 'AppData', 'Local');
@@ -158,10 +161,14 @@ export class Discovery {
         this.dirsPromise ??= (async () => {
             const login = await this.readLogin().catch(() => undefined);
             const windows = this.platform === 'win32';
+            const sepChar = windows ? win32.delimiter : delimiter;
             const search = windows ? [this.env.PATH, login] : [login, this.env.PATH];
-            const all = search.flatMap(path => path?.split(windows ? win32.delimiter : delimiter) ?? []);
+            const raw = search.flatMap(path => path?.split(sepChar) ?? []).filter(Boolean);
+            const toolDirs = this.customInstallDirs ? [] : existingUserToolDirs(this.home, this.platform, this.env);
+            const merged =
+                toolDirs.length > 0 ? mergeToolPath(raw.join(sepChar), toolDirs, this.platform).split(sepChar) : raw;
 
-            return [...new Set([...all, ...this.extraDirs].filter(Boolean))];
+            return [...new Set([...merged, ...this.extraDirs].filter(Boolean))];
         })();
 
         return this.dirsPromise;
