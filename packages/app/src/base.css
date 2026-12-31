@@ -300,12 +300,12 @@ body::before {
 
 /* The page color lives on the body. Over a system material it tints that color, so the theme shows and the blur comes through. */
 html[data-window-material] body {
-    background-color: color-mix(in srgb, var(--color-background) 60%, transparent);
+    background-color: color-mix(in srgb, var(--color-background) var(--window-material-tint, 60%), transparent);
 }
 
 /* The dark page is already close to the material's own darkness, so it takes less of the tint to keep the text legible, and the blur comes through more. */
 html.dark[data-window-material] body {
-    background-color: color-mix(in srgb, var(--color-background) 50%, transparent);
+    background-color: color-mix(in srgb, var(--color-background) var(--window-material-tint, 50%), transparent);
 }
 
 :is(

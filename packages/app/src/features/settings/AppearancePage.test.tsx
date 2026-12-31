@@ -41,6 +41,8 @@ beforeEach(() => {
     localStorage.removeItem('clowdy:side-panel-memory');
     localStorage.removeItem('clowdy:color-scheme');
     localStorage.removeItem('clowdy:custom-themes');
+    localStorage.removeItem('clowdy:window-translucency');
+    window.desktop = undefined;
     initTheme();
     panelMemory.setMode('place');
     theme.current = 'system';
@@ -327,5 +329,33 @@ describe('AppearancePage', () => {
             await Promise.resolve();
         });
         expect(document.querySelector('input[placeholder*="BASE"]')).not.toBeNull();
+    });
+
+    it('shows the Window translucency slider only when desktop material is available and supports resetting to Auto', () => {
+        expect(container.querySelector('input[aria-label="Window translucency"]')).toBeNull();
+
+        window.desktop = { material: true } as unknown as typeof window.desktop;
+        act(() => root.unmount());
+        root = createRoot(container);
+        act(() => root.render(<Settings />));
+
+        const slider = container.querySelector<HTMLInputElement>('input[aria-label="Window translucency"]')!;
+        expect(slider).not.toBeNull();
+        expect(slider.value).toBe('40');
+        expect(container.querySelector('button[aria-label="Use theme default"]')).toBeNull();
+
+        act(() => {
+            const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+            setter.call(slider, '10');
+            slider.dispatchEvent(new Event('input', { bubbles: true }));
+            slider.dispatchEvent(new Event('change', { bubbles: true }));
+        });
+        expect(document.documentElement.style.getPropertyValue('--window-material-tint')).toBe('90%');
+
+        const resetBtn = container.querySelector<HTMLButtonElement>('button[aria-label="Use theme default"]')!;
+        expect(resetBtn).not.toBeNull();
+        act(() => resetBtn.click());
+        expect(document.documentElement.style.getPropertyValue('--window-material-tint')).toBe('');
+        expect(container.querySelector('button[aria-label="Use theme default"]')).toBeNull();
     });
 });

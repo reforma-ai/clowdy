@@ -8,7 +8,7 @@ import { SettingsLayout } from '@clowdy/components/SettingsLayout';
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { Copy, More, PaintBucket, Paste } from '@clowdy/icons/14';
+import { Copy, More, PaintBucket, Paste, Undo } from '@clowdy/icons/14';
 import { type CSSProperties, Fragment, useEffect, useRef, useState } from 'react';
 
 import { pickReadableForeground } from '../../colorMath';
@@ -25,10 +25,15 @@ import {
 } from '../../colorScheme';
 import {
     applyThemeString,
+    getEffectiveWindowTranslucency,
+    getResolvedThemeMode,
+    resetModeWindowTranslucency,
     saveCustomTheme,
     setColorSchemePreview,
     setModeThemeSelection,
+    setModeWindowTranslucency,
     useColorSchemeState,
+    useWindowTranslucencyOverrides,
 } from '../../theme';
 import { ColorBarPicker } from './ColorPickerPopover';
 import styles from './ColorSchemeControls.module.css';
@@ -71,11 +76,16 @@ export interface ColorSchemeControlsProps {
  */
 export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
     const schemeState = useColorSchemeState();
+    const translucencyOverrides = useWindowTranslucencyOverrides();
     const [editingMode, setEditingMode] = useState<ThemeMode | null>(null);
     const [pasteTarget, setPasteTarget] = useState<ThemeMode | null>(null);
     const [pasteDraft, setPasteDraft] = useState('');
     const lightRowAnchorRef = useRef<HTMLDivElement>(null);
     const darkRowAnchorRef = useRef<HTMLDivElement>(null);
+    const supportsMaterial = window.desktop?.material === true;
+    const resolvedMode = getResolvedThemeMode();
+    const activeTranslucency = getEffectiveWindowTranslucency(resolvedMode);
+    const hasManualTranslucency = translucencyOverrides[resolvedMode] !== undefined;
 
     const activeEditingMode: ThemeMode | null =
         editingMode && (theme === 'system' || theme === editingMode) ? editingMode : null;
@@ -312,6 +322,45 @@ export function ColorSchemeControls({ theme }: ColorSchemeControlsProps) {
                     m.desktop_color_scheme_description(),
                     'appearance.color-scheme'
                 )
+            )}
+
+            {supportsMaterial && (
+                <SettingsLayout.Row
+                    searchId="appearance.window-translucency"
+                    title={m.desktop_window_translucency()}
+                    description={m.desktop_window_translucency_description()}
+                >
+                    <div className={styles.translucencyRow}>
+                        {hasManualTranslucency && (
+                            <Button
+                                variant="filling"
+                                size="sm"
+                                iconOnly
+                                aria-label={m.desktop_window_translucency_reset()}
+                                tooltip={m.desktop_window_translucency_reset()}
+                                onPress={() => resetModeWindowTranslucency(resolvedMode)}
+                            >
+                                <Undo />
+                            </Button>
+                        )}
+                        <input
+                            type="range"
+                            min={0}
+                            max={100}
+                            step={1}
+                            value={activeTranslucency}
+                            aria-label={m.desktop_window_translucency()}
+                            className={styles.slider}
+                            style={{ '--slider-pct': `${activeTranslucency}%` } as CSSProperties}
+                            onChange={event =>
+                                setModeWindowTranslucency(resolvedMode, Number(event.currentTarget.value))
+                            }
+                        />
+                        <Text variant="sm" color="secondary" className={styles.translucencyValue}>
+                            {activeTranslucency}%
+                        </Text>
+                    </div>
+                </SettingsLayout.Row>
             )}
 
             <Popover
