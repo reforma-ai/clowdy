@@ -40,7 +40,7 @@ Each platform is on only when all its values are set. A partial APNs set or an u
 
 - [x] `CLO-1227` Server and machine. Owns `apps/daemon/**`. Depends on the contract (`e44c4b351`). Commits: `27ae0d65b` machine side, `7b2dd6dd6` server and delivery, `0a2b08b8a` and `fb32945ad` review fixes.
 - [x] `CLO-1228` Phone apps. Owns `apps/mobile/**`, `packages/app/src/platform/mobileHooks.ts`, `packages/app/src/features/notifications/**`, `packages/app/src/features/settings/NotificationsPage*`, and `.github/workflows/release-mobile.yml` when needed. Depends on the contract. Commits: `72aa72d2a` registration and taps, `5f35dc07b` native setup, `f24bdadf7` release workflow, `03c56fd6c` and `643c0db57` review fixes.
-- [ ] `CLO-1229` Firebase setup and a check on a real Android phone. Depends on both stages and on the user's Firebase project.
+- [x] `CLO-1229` Firebase setup and a check on a real Android phone. Depends on both stages and on the user's Firebase project.
 
 Both stages passed an independent review after fixes.
 
@@ -48,7 +48,7 @@ The integrated gate on the branch merged with `next` failed: 32 of 34 tasks pass
 
 #140 brought the feature to `main` as `e13e02976`. The combined code passed the build, lint, types and all tests outside the daemon. Five daemon tests failed: three browser tests fail the same way on the old `main`, one is as flaky there, and one passed when run alone.
 
-Clowdy Cloud has the Firebase key since 2026-12-31 and restarted healthy with it. Android 0.1.337 is the first build with push. Not checked yet: a real push with the app closed, which also shows whether the `clowdy-push` account may send. The iPhone waits for signing and the APNs key (`CLO-1194`), and its release follows `apps/mobile/RELEASING.md`.
+Clowdy Cloud has the Firebase key since 2026-12-31 and restarted healthy with it. Android 0.1.337 is the first build with push. The user confirmed on 2026-12-31 that push works on their Android phone, so the `clowdy-push` account may send. The iPhone waits for signing and the APNs key (`CLO-1194`), and its release follows `apps/mobile/RELEASING.md`.
 
 Another chat edits `packages/app` in the same checkout. Commit by path and leave its files alone.
 
