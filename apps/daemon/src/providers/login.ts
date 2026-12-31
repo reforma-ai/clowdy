@@ -159,7 +159,7 @@ export interface LoginOptions {
 
 /**
  * Runs the vendor's own login program (`claude auth login`, `codex login`, `cursor-agent login`) for the person. The
- * program opens the browser and keeps the tokens in its own store; this only starts it, passes on the link and code it
+ * program keeps the tokens in its own store; this only starts it, passes on the link and code it
  * prints, hands it the code the person pastes when it waits for one (`Provider.login.pasteCode`), and notices how it ended. One sign-in per agent at a time. Nothing here sees a
  * token, and a pasted code goes to the program's standard input and nowhere else.
  */
@@ -350,7 +350,16 @@ export class LoginSessions {
                 command: target.program,
                 args,
                 cwd: this.options.cwd,
-                env: { ...target.env, NO_COLOR: '1', TERM: 'dumb' },
+                env: {
+                    ...target.env,
+                    NO_COLOR: '1',
+                    TERM: 'dumb',
+                    ...(id === 'grok' && { NO_OPEN_BROWSER: '1' }),
+                    // The window opens the page on the user's press. Claude Code, Copilot and Python's webbrowser (Kimi) honor BROWSER;
+                    // gh prefers GH_BROWSER. A successful no-op leaves their callback or polling active. Native macOS openers (Codex)
+                    // can still open a tab themselves. Windows has no equivalent executable, so keep the vendor's normal opener there.
+                    ...(process.platform !== 'win32' && { BROWSER: '/usr/bin/true', GH_BROWSER: '/usr/bin/true' }),
+                },
             });
         } catch (error) {
             this.finish(
