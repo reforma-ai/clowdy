@@ -19,7 +19,9 @@ export function CheckoutOverviewSection({ title, rows }: { title: string; rows: 
     return (
         <GridListSection className={styles.section} id={title}>
             <GridListHeader className={styles.sectionHeader}>
-                <Text variant="heading-5">{title}</Text>
+                <Text as="h3" variant="heading-5">
+                    {title}
+                </Text>
             </GridListHeader>
             {rows.map(row => (
                 <GridListItem
@@ -32,7 +34,8 @@ export function CheckoutOverviewSection({ title, rows }: { title: string; rows: 
                         </span>
                     }
                     description={row.detail}
-                    stacked
+                    stacked={!!row.detail}
+                    data-align="center"
                     data-tone={row.tone}
                     className={styles.row}
                     plateless={!row.onAction}
