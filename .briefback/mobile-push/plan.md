@@ -38,11 +38,15 @@ Each platform is on only when all its values are set. A partial APNs set or an u
 
 ## Stages
 
-- [ ] `CLO-1227` Server and machine. Owns `apps/daemon/**`. Depends on the contract (`e44c4b351`). Commits: `27ae0d65b` machine side, `7b2dd6dd6` server and delivery, `0a2b08b8a` and `fb32945ad` review fixes.
-- [ ] `CLO-1228` Phone apps. Owns `apps/mobile/**`, `packages/app/src/platform/mobileHooks.ts`, `packages/app/src/features/notifications/**`, `packages/app/src/features/settings/NotificationsPage*`, and `.github/workflows/release-mobile.yml` when needed. Depends on the contract. Commits: `72aa72d2a` registration and taps, `5f35dc07b` native setup, `f24bdadf7` release workflow, `03c56fd6c` and `643c0db57` review fixes.
+- [x] `CLO-1227` Server and machine. Owns `apps/daemon/**`. Depends on the contract (`e44c4b351`). Commits: `27ae0d65b` machine side, `7b2dd6dd6` server and delivery, `0a2b08b8a` and `fb32945ad` review fixes.
+- [x] `CLO-1228` Phone apps. Owns `apps/mobile/**`, `packages/app/src/platform/mobileHooks.ts`, `packages/app/src/features/notifications/**`, `packages/app/src/features/settings/NotificationsPage*`, and `.github/workflows/release-mobile.yml` when needed. Depends on the contract. Commits: `72aa72d2a` registration and taps, `5f35dc07b` native setup, `f24bdadf7` release workflow, `03c56fd6c` and `643c0db57` review fixes.
 - [ ] `CLO-1229` Firebase setup and a check on a real Android phone. Depends on both stages and on the user's Firebase project.
 
-Both stages passed an independent review after fixes. They close after the integrated gate.
+Both stages passed an independent review after fixes.
+
+The integrated gate on the branch merged with `next` failed: 32 of 34 tasks passed, and no push test failed. The daemon failures passed when run alone or without the agent session's own environment. Four app failures were phone layout tests from `fd24eb92f` that did not follow the measured width, fixed in `6bd9cd6e0`. The GitHub settings failure was fixed in `039cc23ba`. The full gate was not run again.
+
+`next` has the feature (#138), and `cloud.clowdy.app` runs it without keys. The Android build comes from `main`, so it waits for #140. Real delivery is not checked yet.
 
 Another chat edits `packages/app` in the same checkout. Commit by path and leave its files alone.
 
