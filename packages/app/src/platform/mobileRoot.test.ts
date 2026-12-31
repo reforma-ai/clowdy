@@ -46,7 +46,15 @@ it('boots a web root that signs in itself, reaches devices its own way and opens
     expect(entry.transport).toBe(device);
     expect(createEnrolledTransport).toHaveBeenCalledExactlyOnceWith(binding);
 
-    runInAction(() => loadedProject.set(project));
+    runInAction(() => {
+        root.phase = 'loading';
+        loadedProject.set(project);
+    });
+    expect(open).not.toHaveBeenCalled();
+
+    runInAction(() => {
+        root.phase = 'ready';
+    });
     await vi.waitFor(() => expect(open).toHaveBeenCalledExactlyOnceWith(projectId, 'cold-start-chat'));
     click({ projectId, chatId: 'warm-start-chat' });
     expect(open).toHaveBeenLastCalledWith(projectId, 'warm-start-chat');

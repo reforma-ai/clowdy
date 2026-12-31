@@ -1626,6 +1626,7 @@ export class RootStore {
             !this.selectedProjectId ||
             !this.navigationProjects.some(project => project.id === this.selectedProjectId)
         ) {
+            this.#selectionVersion++;
             this.selectedProjectId = null;
             this.pendingSelection = null;
             const first = this.shownOrganizationProjects[0];
@@ -1873,6 +1874,9 @@ export class RootStore {
     readonly #backends: Backends | undefined;
     readonly #hasEnrolledFactory: boolean;
     #spaceSwitch: ((apply: () => void) => void) | undefined;
+    #stopPendingOpen: (() => void) | undefined;
+    #openVersion = 0;
+    #selectionVersion = 0;
 
     constructor(
         readonly transport: Transport = createUnavailableTransport('No local daemon is running in the browser', false),
@@ -2005,9 +2009,13 @@ export class RootStore {
                     this.#flushPendingReadUpdates(daemonId ?? this.daemons.primaryId, projectId, remote, chatIds);
                 },
                 open: (projectId, chatId, runId) => {
+                    this.#stopPendingOpen?.();
+                    this.#stopPendingOpen = undefined;
+                    const openVersion = ++this.#openVersion;
                     const uiProjectId = this.uiProjectIdFor(projectId);
                     this.selectProject(uiProjectId, {
                         after: () => {
+                            if (this.disposed || openVersion !== this.#openVersion) return;
                             this.ui.closeSettings();
                             const ui = this.ui.forProject(uiProjectId);
                             const resolveState = (): ProjectState | undefined => {
@@ -2034,15 +2042,17 @@ export class RootStore {
                             const panelVersion = ui.sidePanelPlaceVersion;
                             const side = sideChatsOf(uiProjectId);
                             const sideSelection = side.selected;
+                            const isStale = () =>
+                                this.disposed ||
+                                openVersion !== this.#openVersion ||
+                                this.selectedProjectId !== uiProjectId ||
+                                ui.navigationVersion !== navigationVersion ||
+                                ui.sidePanelPlaceVersion !== panelVersion ||
+                                side.selected !== sideSelection;
+                            const resolveChat = () => resolveState()?.chats.get(chatId);
                             const reveal = () => {
-                                if (
-                                    this.selectedProjectId !== uiProjectId ||
-                                    ui.navigationVersion !== navigationVersion ||
-                                    ui.sidePanelPlaceVersion !== panelVersion ||
-                                    side.selected !== sideSelection
-                                )
-                                    return;
-                                const chat = resolveState()?.chats.get(chatId);
+                                if (isStale()) return;
+                                const chat = resolveChat();
                                 if (!chat || chat.archivedAt !== undefined) return;
                                 if (chat.sideChat) {
                                     const side = sideChatsOf(uiProjectId);
@@ -2059,9 +2069,23 @@ export class RootStore {
                                 if (runId) ui.openRun(runId);
                                 navigationVersion = ui.navigationVersion;
                             }
-                            if (state?.status === 'loading') {
-                                void when(() => state.status !== 'loading').then(() => runInAction(reveal));
-                            } else reveal();
+                            if (resolveChat()) {
+                                reveal();
+                            } else {
+                                this.#stopPendingOpen = when(
+                                    () => isStale() || Boolean(resolveChat()),
+                                    () => {
+                                        this.#stopPendingOpen = undefined;
+                                        runInAction(reveal);
+                                    },
+                                    {
+                                        timeout: 30_000,
+                                        onError: () => {
+                                            this.#stopPendingOpen = undefined;
+                                        },
+                                    }
+                                );
+                            }
                         },
                     });
                 },
@@ -4157,8 +4181,10 @@ export class RootStore {
         }
 
         // A Space that is only in the account has no device.
+        const selectionVersion = ++this.#selectionVersion;
         const resolvedDaemon = daemonId ?? this.#projectOwner(projectId)?.daemonId ?? LOCAL_DAEMON_ID;
         const apply = () => {
+            if (this.disposed || selectionVersion !== this.#selectionVersion) return;
             if (this.projectState(projectId) !== state) return;
             runInAction(() => {
                 this.pendingSelection = null;
@@ -5739,6 +5765,8 @@ export class RootStore {
     dispose(): void {
         if (this.disposed) return;
         this.disposed = true;
+        this.#stopPendingOpen?.();
+        this.#stopPendingOpen = undefined;
         this.primarySession?.cancelReload();
         this.#pendingReadUpdates.clear();
         this.#draftSyncProjects.clear();
