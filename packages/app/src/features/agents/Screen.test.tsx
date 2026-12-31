@@ -3586,6 +3586,10 @@ describe('worktree cards', () => {
         container.querySelector<HTMLElement>(`[aria-label="${m.desktop_conversation_checkout_overview()}"]`)!;
     const overviewActions = () => [...overview().querySelectorAll<HTMLButtonElement>('[role="group"] > button')];
     const overviewAction = (label: string) => overviewActions().find(button => button.textContent === label)!;
+    const overviewNewChat = () =>
+        [...overview().querySelectorAll<HTMLButtonElement>('header button')].find(
+            button => button.textContent === m.desktop_conversation_new_chat()
+        )!;
     const overviewPathButton = () => overview().querySelector('code')!.closest('button')!;
     const openGroupArchive = async (key: string) => {
         await openWorktreeMenu(key);
@@ -4087,7 +4091,7 @@ describe('worktree cards', () => {
         await press(rowOf(workspaceKey()));
         await draw();
         const workspace = currentPlace(project(), ui()).workspace!;
-        await press(overview().querySelector<HTMLButtonElement>('header > button')!);
+        await press(overviewNewChat());
         await draw();
         expect(ui().draft).toBe(true);
         expect(currentPlace(project(), ui()).workspace?.path).toBe(workspace.path);
@@ -4711,8 +4715,11 @@ describe('worktree cards', () => {
         else {
             await press(rowOf(workspaceKey()));
             await draw();
-            expect(overview().querySelector('header > button')?.textContent).toBe(m.desktop_conversation_new_chat());
-            await press(overviewAction(m.desktop_workspace_archive()));
+            const newChat = overviewNewChat();
+            expect(newChat.getAttribute('data-color')).toBe('contrast');
+            const archive = newChat.previousElementSibling;
+            expect(archive?.getAttribute('aria-label')).toBe(m.desktop_workspace_archive());
+            await press(archive!);
         }
         const list = document.body.querySelector<HTMLElement>('[role="grid"][aria-label="Archived chats"]')!;
         await press(list.querySelector<HTMLElement>('[data-key="c-10"] button[aria-label^="Actions of"]')!);

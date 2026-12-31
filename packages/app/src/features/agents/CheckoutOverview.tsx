@@ -7,7 +7,7 @@ import { Popover, PopoverScroll, PopoverTrigger } from '@clowdy/components/Popov
 import { Text } from '@clowdy/components/Text';
 import { toast } from '@clowdy/components/Toast';
 import * as m from '@clowdy/i18n/messages';
-import { ChevronDown, ChevronRight } from '@clowdy/icons/8';
+import { ChevronDown } from '@clowdy/icons/8';
 import { Archive, ArrowDown, Close, Copy, Folder, More, NewChat, Search, WorktreeFolder } from '@clowdy/icons/14';
 import { folderNames } from '@clowdy/protocol';
 import { observer } from 'mobx-react-lite';
@@ -199,16 +199,39 @@ export const CheckoutOverview = observer(function CheckoutOverview({
                             </div>
                         )}
                     </div>
-                    <Button
-                        variant="filled"
-                        color="primary"
-                        size="sm"
-                        isDisabled={(unavailable && !clone) || pending || isCloning}
-                        onPress={() => openNewChatIn(project, ui, folder, workspace, checkout.daemonId)}
-                    >
-                        <NewChat aria-hidden="true" />
-                        {m.desktop_conversation_new_chat()}
-                    </Button>
+                    <div className={styles.headerActions}>
+                        <PopoverTrigger isOpen={archiveOpen} onOpenChange={setArchiveOpen}>
+                            <Button
+                                variant="filling"
+                                size="sm"
+                                iconOnly
+                                aria-label={m.desktop_workspace_archive()}
+                                tooltip={m.desktop_workspace_archive()}
+                            >
+                                <Archive aria-hidden="true" />
+                            </Button>
+                            {archiveOpen && (
+                                <Popover placement="bottom end" spacing="xs" width={280}>
+                                    <ArchiveList
+                                        chats={checkoutArchive(project, place, ui.groupByWorktree)}
+                                        onClose={() => setArchiveOpen(false)}
+                                        showContext
+                                        autoFocus
+                                    />
+                                </Popover>
+                            )}
+                        </PopoverTrigger>
+                        <Button
+                            variant="filled"
+                            color="contrast"
+                            size="sm"
+                            isDisabled={(unavailable && !clone) || pending || isCloning}
+                            onPress={() => openNewChatIn(project, ui, folder, workspace, checkout.daemonId)}
+                        >
+                            <NewChat aria-hidden="true" />
+                            {m.desktop_conversation_new_chat()}
+                        </Button>
+                    </div>
                     <MenuTrigger>
                         <Button className={styles.path} variant="inline" size="unset" truncate>
                             <Text as="code" variant="code" color="secondary" truncate>
@@ -278,23 +301,6 @@ export const CheckoutOverview = observer(function CheckoutOverview({
                             {m.desktop_workspace_search()}
                         </Button>
                     )}
-                    <PopoverTrigger isOpen={archiveOpen} onOpenChange={setArchiveOpen}>
-                        <Button variant="filling" size="sm">
-                            <Archive aria-hidden="true" />
-                            <Text truncate>{m.desktop_workspace_archive()}</Text>
-                            <ChevronRight aria-hidden="true" />
-                        </Button>
-                        {archiveOpen && (
-                            <Popover placement="bottom start" spacing="xs" width={280}>
-                                <ArchiveList
-                                    chats={checkoutArchive(project, place, ui.groupByWorktree)}
-                                    onClose={() => setArchiveOpen(false)}
-                                    showContext
-                                    autoFocus
-                                />
-                            </Popover>
-                        )}
-                    </PopoverTrigger>
                     {(removal || repair?.remove) && (
                         <MenuTrigger>
                             <Button
@@ -372,7 +378,7 @@ export function CheckoutUnavailableOverview({
                         />
                         {checkout.workspace?.branch && <Chip tone="neutral">{checkout.workspace.branch}</Chip>}
                     </div>
-                    <Button variant="filled" color="primary" size="sm" isDisabled>
+                    <Button variant="filled" color="contrast" size="sm" isDisabled>
                         <NewChat aria-hidden="true" />
                         {m.desktop_conversation_new_chat()}
                     </Button>
