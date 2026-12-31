@@ -130,6 +130,9 @@ import type {
     CommandResult,
     DatabaseCompactResult,
     DatabaseInfo,
+    DeviceTool,
+    DeviceToolId,
+    DeviceTools,
     DirectoryListing,
     DocsTree,
     EventData,
@@ -489,6 +492,8 @@ export class FixtureTransport implements Transport {
     readonly #gitHub: FixtureGitHubSetup;
     /** The GitLab CLI, its hosts and logins, and what publishing a project to GitLab does (`fixtureGitLabSetup.ts`). */
     readonly #gitLab: FixtureGitLab;
+    readonly #ignoredTools = new Set<DeviceToolId>();
+    readonly #installedFixtureTools = new Set<DeviceToolId>(['node', 'ripgrep', 'jq', 'git', 'gh', 'glab']);
     readonly #sshKey: FixtureSshKey;
     readonly #branches: FixtureGitBranches;
     /** Where a clone goes and how it ends, over a few folders of a fake disk. */
@@ -1856,6 +1861,132 @@ export class FixtureTransport implements Transport {
 
     removeGitLabHost(host: string): Promise<GitLabSetup> {
         return this.#gitLab.removeHost(host);
+    }
+
+    async getDeviceTools(): Promise<DeviceTools> {
+        const [github, gitlab] = await Promise.all([this.#gitHub.read(), this.#gitLab.read()]);
+        const entry = (
+            id: DeviceToolId,
+            name: string,
+            programs: string[],
+            installGuide: string,
+            extra: Partial<DeviceTool> = {}
+        ): DeviceTool => {
+            const installed = this.#installedFixtureTools.has(id);
+            const ignored = this.#ignoredTools.has(id);
+            return {
+                id,
+                name,
+                programs,
+                installed,
+                ...(installed && extra.version && { version: extra.version }),
+                ...(ignored && { ignored: true }),
+                ...(!installed && extra.canInstall && { canInstall: true, installCommand: extra.installCommand }),
+                installGuide,
+                ...(extra.required && { required: true }),
+                ...(extra.note && { note: extra.note }),
+            };
+        };
+        const fromSourceControl = (
+            id: 'git' | 'gh' | 'glab',
+            programs: string[],
+            tool: GitHubSetup['git'] | GitHubSetup['gh'] | GitLabSetup['glab']
+        ): DeviceTool => ({
+            id,
+            name: tool.name,
+            programs,
+            installed: tool.installed,
+            ...(tool.version && { version: tool.version }),
+            ...(this.#ignoredTools.has(id) && { ignored: true }),
+            ...(tool.canInstall && { canInstall: true, installCommand: tool.installCommand }),
+            installGuide: tool.installGuide,
+            ...(tool.maintenance && { maintenance: tool.maintenance }),
+        });
+
+        return {
+            tools: [
+                entry('node', 'Node.js', ['node', 'npm', 'npx'], 'https://nodejs.org/en/download', {
+                    required: true,
+                    version: '26.15.1',
+                    canInstall: true,
+                    installCommand: 'Download Node.js LTS archive',
+                }),
+                entry('bun', 'Bun', ['bun', 'bunx'], 'https://bun.com/docs/installation', {
+                    version: '1.5.0',
+                    canInstall: true,
+                    installCommand: 'curl -fsSL https://bun.com/install | bash',
+                }),
+                entry('pnpm', 'pnpm', ['pnpm', 'pnpx'], 'https://pnpm.io/installation', {
+                    version: '12.31.0',
+                    canInstall: true,
+                    installCommand: 'curl -fsSL https://get.pnpm.io/install.sh | env PNPM_NO_MODIFY_PATH=1 sh -',
+                }),
+                entry('python', 'Python', ['python3', 'python', 'pip3', 'pip'], 'https://www.python.org/downloads/', {
+                    version: '3.15.3',
+                    canInstall: true,
+                    installCommand: 'uv python install --default',
+                }),
+                entry('uv', 'uv', ['uv', 'uvx'], 'https://docs.astral.sh/uv/getting-started/installation/', {
+                    version: '0.14.0',
+                    canInstall: true,
+                    installCommand: 'curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh',
+                }),
+                entry('ripgrep', 'ripgrep', ['rg'], 'https://github.com/BurntSushi/ripgrep#installation', {
+                    version: '16.0.0',
+                    canInstall: true,
+                    installCommand: 'Download ripgrep archive',
+                }),
+                entry('jq', 'jq', ['jq'], 'https://jqlang.org/download/', {
+                    version: '1.8.2',
+                    canInstall: true,
+                    installCommand: 'Download jq binary',
+                }),
+                entry('java', 'Java', ['java', 'javac'], 'https://adoptium.net/installation/', {
+                    version: '25.0.5',
+                    canInstall: true,
+                    installCommand: 'Download Eclipse Temurin LTS archive',
+                }),
+                entry('go', 'Go', ['go', 'gofmt'], 'https://go.dev/doc/install', {
+                    version: '1.27.5',
+                    canInstall: true,
+                    installCommand: 'Download Go archive',
+                }),
+                entry('rust', 'Rust', ['rustc', 'cargo', 'rustup'], 'https://rustup.rs/', {
+                    version: '1.94.0',
+                    canInstall: true,
+                    installCommand:
+                        "curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no-modify-path --profile minimal",
+                }),
+                entry('docker', 'Docker', ['docker'], 'https://docs.docker.com/get-docker/', {
+                    version: '27.5.1',
+                    canInstall: true,
+                    installCommand: 'brew install --cask docker-desktop',
+                    note: 'Docker Desktop has its own license terms and may require administrator rights',
+                }),
+                fromSourceControl('git', ['git'], github.git),
+                fromSourceControl('gh', ['gh'], github.gh),
+                fromSourceControl('glab', ['glab'], gitlab.glab),
+            ],
+        };
+    }
+
+    async installDeviceTool(tool: DeviceToolId): Promise<void> {
+        if (tool === 'git' || tool === 'gh') {
+            this.#gitHub.install(tool);
+            return;
+        }
+        if (tool === 'glab') {
+            this.#gitLab.install();
+            return;
+        }
+        this.#installedFixtureTools.add(tool);
+        this.#data.projects.forEach(project => this.#emit(project.id, { type: 'tools.changed' }));
+    }
+
+    async ignoreDeviceTool(tool: DeviceToolId, ignored: boolean): Promise<void> {
+        if (ignored) this.#ignoredTools.add(tool);
+        else this.#ignoredTools.delete(tool);
+        this.#data.projects.forEach(project => this.#emit(project.id, { type: 'tools.changed' }));
     }
 
     async getSshKey(type?: SshKeyType): Promise<SshKeySetup> {

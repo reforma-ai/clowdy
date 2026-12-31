@@ -58,6 +58,9 @@ import type {
     CiRun,
     ClowdyEvent,
     CommandResult,
+    DeviceToolId,
+    DeviceToolIgnoreRequest,
+    DeviceToolInstallRequest,
     DirectoryListing,
     DocsTree,
     ErrorCode,
@@ -432,6 +435,7 @@ const ENDPOINTS = {
     disconnectGitHubApp: { method: 'POST', path: ROUTES.githubAppDisconnect },
     getGitHubSetup: { method: 'GET', path: ROUTES.github, shared: true },
     getGitLabSetup: { method: 'GET', path: ROUTES.gitlab, shared: true },
+    getDeviceTools: { method: 'GET', path: ROUTES.tools, shared: true },
     getBriefbackStatus: { method: 'GET', path: ROUTES.briefback, shared: true },
     getPowerSettings: { method: 'GET', path: ROUTES.power },
     getGitAutoSync: { method: 'GET', path: ROUTES.gitAutoSync },
@@ -516,6 +520,9 @@ export class HttpTransport implements Transport {
                     ...this.#channel.capabilities,
                     spaceCloneTarget: workspaceOperations.includes('git-space-clone-target'),
                     spaceFolderReset: workspaceOperations.includes('space-folder-reset'),
+                    deviceTools: ['tools-get', 'tools-install', 'tools-ignore'].every(operation =>
+                        workspaceOperations.includes(operation)
+                    ),
                     deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                         operation => workspaceOperations.includes(operation)
                     ),
@@ -923,6 +930,9 @@ export class HttpTransport implements Transport {
                 ...this.#channel.capabilities,
                 spaceCloneTarget: workspaceOperations?.includes('git-space-clone-target'),
                 spaceFolderReset: workspaceOperations?.includes('space-folder-reset'),
+                deviceTools: ['tools-get', 'tools-install', 'tools-ignore'].every(operation =>
+                    workspaceOperations?.includes(operation)
+                ),
                 deviceBrowserTabs: ['device-browser-tabs', 'device-browser-tab', 'hosted-browser-stream'].every(
                     operation => workspaceOperations?.includes(operation)
                 ),
@@ -1203,6 +1213,16 @@ export class HttpTransport implements Transport {
     async removeGitLabHost(host: string): Promise<GitLabSetup> {
         const route = `${ROUTES.gitlabHosts}?${new URLSearchParams({ host })}`;
         return this.#rpc('DELETE', route);
+    }
+
+    getDeviceTools: Transport['getDeviceTools'] = this.#endpoint('getDeviceTools');
+
+    async installDeviceTool(tool: DeviceToolId): Promise<void> {
+        await this.#write(ROUTES.toolsInstall, { tool } satisfies DeviceToolInstallRequest);
+    }
+
+    async ignoreDeviceTool(tool: DeviceToolId, ignored: boolean): Promise<void> {
+        await this.#write(ROUTES.toolsIgnore, { tool, ignored } satisfies DeviceToolIgnoreRequest);
     }
 
     getSshKey(type?: SshKeyType): Promise<SshKeySetup> {

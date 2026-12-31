@@ -25,6 +25,8 @@ import type {
     CommandResult,
     DatabaseCompactResult,
     DatabaseInfo,
+    DeviceToolId,
+    DeviceTools,
     DirectoryListing,
     DocsTree,
     FolderGit,
@@ -441,6 +443,12 @@ export interface Transport {
     addGitLabHost: (host: string) => Promise<GitLabSetup>;
     /** Removes a self-managed GitLab host (`DELETE /v1/gitlab/hosts?host=`) and answers the setup after it. 400 for GitLab.com. */
     removeGitLabHost: (host: string) => Promise<GitLabSetup>;
+    /** Developer tools on the machine the daemon runs on (`GET /v1/tools`). */
+    getDeviceTools: () => Promise<DeviceTools>;
+    /** Installs a missing developer tool for the user's account (`POST /v1/tools/install`) and answers at once; progress is `DeviceTool.maintenance`. */
+    installDeviceTool: (tool: DeviceToolId) => Promise<void>;
+    /** Marks or unmarks a developer tool as ignored on this device (`POST /v1/tools/ignore`). */
+    ignoreDeviceTool: (tool: DeviceToolId, ignored: boolean) => Promise<void>;
     /** The SSH key git signs in with on the daemon's machine (`GET /v1/ssh-key`), of the type a server asks for. Rejects with 404 on a daemon from before keys were shown. */
     getSshKey: (type?: SshKeyType) => Promise<SshKeySetup>;
     /** Creates the key when there is none (`POST /v1/ssh-key`) and answers what is there then. Never replaces a key. */
