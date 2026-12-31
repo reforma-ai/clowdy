@@ -141,8 +141,8 @@ describe('the prompts of a run', () => {
         expect(prompt).toContain('If deferred, load it via tool search');
         expect(prompt).toContain('Use chat only if discovery or the call fails or the user requests text');
         expect(prompt).toContain('Never use native CLI question tools');
-        // The budget includes the CLI guidance, execution rule, recap rule, Off policy and rtk hint every run carries.
-        expect(prompt.length).toBeLessThan(2700);
+        // The budget includes the CLI guidance, execution rule, silent-skill rule, recap rule, Off policy and rtk hint every run carries.
+        expect(prompt.length).toBeLessThan(2900);
         // Autopilot has no one to ask: it is told to report its assumptions instead.
         expect(systemPrompt('autopilot', project)).not.toContain('ask_user');
         expect(systemPrompt('autopilot', project)).toContain('assumption');
@@ -157,6 +157,9 @@ describe('the prompts of a run', () => {
         expect(handsOff).toContain('Start authorized work in the same turn');
         expect(handsOn).toContain('workflow skill/guide');
         expect(handsOff).toContain('workflow skill/guide');
+        expect(handsOn).toContain('Apply skills silently:');
+        expect(handsOff).toContain('Apply skills silently:');
+        expect(handsOn).toContain('even if a skill or harness says to');
         expect(handsOn).toContain('ask_user');
         expect(handsOff).not.toContain('ask_user');
         expect(handsOff).toContain('assumption');
@@ -194,7 +197,7 @@ describe('the prompts of a run', () => {
         expect(prompt).toContain('AGENTS.md');
         expect(prompt).toContain('CLAUDE.md');
         expect(prompt).not.toContain('repository');
-        expect(prompt.length).toBeLessThan(2900);
+        expect(prompt.length).toBeLessThan(3100);
         // A run whose `cwd` is another folder of the project works there, and one in a copy outside the project works in none of them.
         expect(systemPrompt('default', several, '/notes/fleet')).toContain(
             '- /work/cars (main)\n- /work/cars-api\n- /notes/fleet (you work here)\n'
@@ -224,6 +227,7 @@ describe('the prompts of a run', () => {
         const prompt = skillPrompt(dir);
 
         expect(prompt).toContain(`${join(dir, 'skills', '<name>', 'SKILL.md')}`);
+        expect(prompt).toContain('Follow them silently without naming or mentioning them in replies.');
         expect(prompt).toContain('read clowdy:orchestrate and follow it');
         expect(prompt).toContain('- clowdy:orchestrate: Run the chat\n- clowdy:servers: Launch files');
         // A skill without a description is not offered; no body is inlined.
@@ -279,7 +283,7 @@ describe('the prompts of a run', () => {
         expect(chat).toContain('```bash run');
         expect(chat).toContain('send follow-ups to that agent');
         expect(chat).not.toContain('clowdy thread tell');
-        expect(chat.length).toBeLessThan(4700);
+        expect(chat.length).toBeLessThan(4950);
 
         // A thread's run is told whose it is and whom to ask, before the project facts, and has the paragraph on threads as well.
         expect(thread).toContain('"Plan the release"');
@@ -288,10 +292,11 @@ describe('the prompts of a run', () => {
         expect(thread).toContain('clowdy:thread');
         expect(thread).toContain('`clowdy thread --help`');
         expect(thread).toContain('`clowdy chat output-add ');
+        expect(thread).toContain('Apply skills silently:');
         expect(thread).not.toContain(':::recap');
         expect(thread).not.toContain('```bash run');
         expect(thread.indexOf('cht_parent')).toBeLessThan(thread.indexOf('Car Rental'));
-        expect(thread.length).toBeLessThan(3950);
+        expect(thread.length).toBeLessThan(4150);
 
         const withoutNativeSubagents = systemPrompt(
             'autopilot',
@@ -458,6 +463,7 @@ describe('the prompts of a run', () => {
         );
         expect(workerPrompt).not.toContain('clowdy thread');
         expect(workerPrompt).not.toContain('Prefer native sub-agents');
+        expect(workerPrompt).not.toContain('Apply skills silently:');
     });
 
     test('a task becomes the first message of its chat', () => {
