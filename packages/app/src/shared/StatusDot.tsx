@@ -12,8 +12,8 @@ export interface StatusDotProps {
     /** A run's status, or a tone for anything else. */
     status?: RunStatus;
     tone?: StatusTone;
-    /** `sm` is a 6px dot, for a mark that stands before a line of text. */
-    size?: 'sm';
+    /** `sm` is a 6px dot (before text); `xs` is a 4px badge dot matching the side rail. */
+    size?: 'xs' | 'sm';
     className?: string;
 }
 

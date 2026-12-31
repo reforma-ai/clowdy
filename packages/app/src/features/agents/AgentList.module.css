@@ -450,9 +450,8 @@
 
 .worktreeTerminalDot {
     position: absolute;
-    top: calc(var(--spacing-xxs) * -1);
-    right: calc(var(--spacing-xxs) * -1);
-    box-shadow: 0 0 0 var(--spacing-1) var(--color-surface);
+    top: calc(var(--spacing-1) * -1);
+    right: calc(var(--spacing-1) * -1);
 }
 
 .worktreeStatus {
