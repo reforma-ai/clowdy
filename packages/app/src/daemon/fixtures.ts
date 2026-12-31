@@ -1,3 +1,4 @@
+import { resolveChannelConfig } from './channelConfig';
 import {
     createFixtureData,
     FIXTURE_SETUP_SCRIPTS,
@@ -215,7 +216,7 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
     // What GitHub says of the worktree's branch, for the states of Create PR to be looked at.
     if (pr) for (const scripts of Object.values(data.pullRequests)) scripts.worktree = pr;
 
-    return new FixtureTransport({
+    const transport = new FixtureTransport({
         timeline,
         data,
         gitWrites: { commit, message, discard, init, publish, github, remote, ...(clean && { clean }) },
@@ -227,4 +228,11 @@ export function createFixtureTransport(options: FixtureOptions): FixtureTranspor
         ...(sshKey && { sshKey }),
         servers,
     });
+    transport.capabilities = {
+        ...resolveChannelConfig({ isLocal: true }).capabilities,
+        deviceTools: options.tools !== 'unsupported',
+        setupRetry: true,
+    };
+
+    return transport;
 }

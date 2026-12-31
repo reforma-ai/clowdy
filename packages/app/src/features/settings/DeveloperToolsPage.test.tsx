@@ -5,6 +5,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
+import { resolveChannelConfig } from '../../daemon/channelConfig';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
@@ -43,7 +44,7 @@ const draw = () =>
 async function start(tools: DeviceTool[], supported = true) {
     const base = new FixtureTransport();
     const transport: Transport = overrideTransport(base, {
-        capabilities: { ...base.capabilities, deviceTools: supported },
+        capabilities: { ...resolveChannelConfig({ isLocal: true }).capabilities, deviceTools: supported },
         getDeviceTools: async () => ({ tools: structuredClone(tools) }),
         ignoreDeviceTool: async (id, ignored) => {
             const entry = tools.find(item => item.id === id)!;

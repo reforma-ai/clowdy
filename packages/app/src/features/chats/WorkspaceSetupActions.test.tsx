@@ -4,6 +4,7 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import { resolveChannelConfig } from '../../daemon/channelConfig';
 import { FixtureTransport } from '../../daemon/fixtureTransport';
 import { overrideTransport } from '../../daemon/testing';
 import { RootStore, RootStoreProvider } from '../../stores';
@@ -61,6 +62,7 @@ async function start(state: Partial<DeviceTool> = {}, owner = true) {
         bun.maintenance = { state: 'running', action: 'install', message: 'Downloading' };
     });
     transport = overrideTransport(new FixtureTransport(), {
+        capabilities: { ...resolveChannelConfig({ isLocal: true }).capabilities, deviceTools: true },
         getDeviceTools: async () => ({ tools: [structuredClone(bun)] }),
         installDeviceTool: install,
     });

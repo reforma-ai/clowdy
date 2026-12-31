@@ -259,6 +259,7 @@ import type {
     WorktreeNamesDocument,
     WorktreeNamesUpdate,
 } from '@clowdy/protocol';
+import type { TransportCapabilities } from './channelConfig';
 import type { FixtureGitHubSetupOptions } from './fixtureGitHubSetup';
 import type { FixtureGitLabScript } from './fixtureGitLabSetup';
 import type { FixtureSshKeyScript } from './fixtureSshKey';
@@ -451,15 +452,8 @@ function restartedFixtureCi<T extends CiRun>({ finishedAt: _, canRerun: __, ...r
 
 export class FixtureTransport implements Transport {
     isLocal = true;
-    readonly capabilities = {
-        deviceTools: true,
-        setupRetry: true,
-        localFilesystem: true,
-        localClientTrust: true,
-        healthRequiresAuth: false,
-        protocolHeader: 'x-clowdy-protocol',
-        protocolVersion: PROTOCOL_VERSION,
-    };
+    /** Nothing until the fixture page or a test says it: without it the app goes by where the transport is used, and one fixture stands for any device. */
+    capabilities?: TransportCapabilities;
     readonly hasLocalTasks = true;
     readonly #data: FixtureData;
     readonly #folderRemovalTokens = new Map<string, { key: string; token: string }>();
@@ -561,7 +555,6 @@ export class FixtureTransport implements Transport {
         this.#data = data;
         this.#toolsScript = tools;
         this.#toolInstallScript = gitHub?.install;
-        if (tools === 'unsupported') this.capabilities.deviceTools = false;
         if (tools === 'missing') this.#installedFixtureTools.delete('node');
         if (tools === 'done' || tools === 'profile') this.#installedFixtureTools.add('bun');
         if (tools === 'ignored') this.#ignoredTools.add('bun');
