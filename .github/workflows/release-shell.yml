@@ -1,16 +1,13 @@
 name: Release shell
-# A shell release is cut by raising `version` in apps/desktop/package.json on main (or by running this by hand).
-# A push that keeps the version (a new dependency, a change to this file) releases nothing.
-# Rules: apps/desktop/AGENTS.md (Releases) and apps/desktop/scripts/release-shell.ts.
+# Publish the approved native installers, then reuse their signed bootstrap for Stable OTA.
 
 on:
-    push:
-        branches:
-            - main
-        paths:
-            - 'apps/desktop/package.json'
-            - '.github/workflows/release-shell.yml'
-    workflow_dispatch: {}
+    workflow_call:
+        inputs:
+            revision:
+                description: Approved commit to build
+                required: true
+                type: string
 
 # One release at a time. A newer run never cancels a running one; it replaces only a run still waiting.
 concurrency:
@@ -32,9 +29,10 @@ jobs:
             ota_key: ${{ steps.key.outputs.key }}
             dev_ota_key: ${{ steps.key.outputs.dev_key }}
         steps:
-            # History for the version before the push.
+            # Keep the existing shell tags for retries and release version checks.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ inputs.revision }}
                   fetch-depth: 0
             - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
               with:
@@ -49,10 +47,16 @@ jobs:
                   CLOWDY_OTA_PUBLIC_KEY: ${{ vars.CLOWDY_OTA_PUBLIC_KEY }}
             # build, skip (version unchanged, or out already), or fail (not above the newest release).
             - id: decide
-              run: bun apps/desktop/scripts/release-shell.ts decide
+              run: |
+                  set -euo pipefail
+                  version="$(bun -p 'require("./apps/desktop/package.json").version')"
+                  if target="$(git rev-parse --verify --quiet "refs/tags/v${version}^{commit}")" && [[ "$target" != "$(git rev-parse HEAD)" ]]; then
+                      echo "::error::Shell $version already belongs to another release. Prepare a new Stable release from an updated main revision."
+                      exit 1
+                  fi
+                  bun apps/desktop/scripts/release-shell.ts decide
               env:
                   GH_TOKEN: ${{ github.token }}
-                  BEFORE_SHA: ${{ github.event_name == 'push' && github.event.before || '' }}
 
     # Build jobs never publish. Both macOS architectures build in one electron-builder run, so one latest-mac.yml covers both.
     macos:
@@ -65,6 +69,7 @@ jobs:
             # Full history: the bundle version counts all reachable commits.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ inputs.revision }}
                   fetch-depth: 0
             # Vite and electron-builder run on the runner's Node.
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
@@ -191,6 +196,7 @@ jobs:
                   name: shell-macos
                   if-no-files-found: error
                   retention-days: 3
+                  overwrite: true
                   path: |
                       apps/desktop/release/*.dmg
                       apps/desktop/release/*.zip
@@ -204,6 +210,8 @@ jobs:
         runs-on: macos-latest
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  ref: ${{ inputs.revision }}
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
                   node-version: ${{ env.NODE_VERSION }}
@@ -221,6 +229,8 @@ jobs:
         steps:
             # The tests read no git history, so the default shallow checkout is enough.
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  ref: ${{ inputs.revision }}
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
                   node-version: ${{ env.NODE_VERSION }}
@@ -240,6 +250,7 @@ jobs:
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ inputs.revision }}
                   fetch-depth: 0
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
@@ -266,14 +277,54 @@ jobs:
                   name: shell-windows
                   if-no-files-found: error
                   retention-days: 3
+                  overwrite: true
                   path: |
                       apps/desktop/release/nsis-web/latest.yml
                       apps/desktop/release/nsis-web/*.exe
                       apps/desktop/release/nsis-web/*.7z
 
-    # Runs only after every build and shell test job succeeded: a skipped or failed one skips it.
+    # Prepare the bundle while the installers and tests are running.
+    bootstrap:
+        needs: decide
+        if: needs.decide.outputs.decision == 'build'
+        runs-on: ubuntu-latest
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  ref: ${{ inputs.revision }}
+                  fetch-depth: 0
+                  persist-credentials: false
+            - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
+              with:
+                  node-version: ${{ env.NODE_VERSION }}
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - run: bun install --frozen-lockfile
+            - name: Build unsigned desktop and Linux bundles
+              run: bun apps/desktop/scripts/publish-ota.ts --prepare-bootstrap "$RUNNER_TEMP/bootstrap"
+              env:
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
+            - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+              with:
+                  name: shell-bootstrap
+                  path: |
+                      ${{ runner.temp }}/bootstrap/.bootstrap-unsigned.json
+                      ${{ runner.temp }}/bootstrap/.server-unsigned.json
+                      ${{ runner.temp }}/bootstrap/bundle-*.tar.gz
+                      ${{ runner.temp }}/bootstrap/clowdy-server-*-linux-*.tar.gz
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  compression-level: 0
+                  retention-days: 3
+                  overwrite: true
+
+    # Packaging and both test jobs must succeed before the release key is used.
     publish:
-        needs: [decide, macos, macos-test, windows, windows-test]
+        name: Publish installers and bootstrap
+        needs: [decide, bootstrap, macos, macos-test, windows, windows-test]
         runs-on: ubuntu-latest
         environment: desktop-release
         permissions:
@@ -281,6 +332,7 @@ jobs:
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ inputs.revision }}
                   fetch-depth: 0
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:
@@ -299,13 +351,6 @@ jobs:
                   pattern: shell-*
                   merge-multiple: true
                   path: apps/desktop/release
-            # The build toolchain never receives the signing key.
-            - name: Build bootstrap
-              run: bun apps/desktop/scripts/publish-ota.ts --prepare-bootstrap apps/desktop/release
-              env:
-                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
-                  CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
-                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
             - name: Sign and verify bootstrap
               run: bun apps/desktop/scripts/publish-ota.ts --sign-bootstrap apps/desktop/release
               env:
@@ -313,9 +358,109 @@ jobs:
                   CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
                   CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
-            - run: bun apps/desktop/scripts/release-shell.ts publish
+
+            - name: Publish the shell for the approved commit
+              run: |
+                  set -euo pipefail
+                  source="$(git rev-parse HEAD)"
+                  version="$(bun -p 'require("./apps/desktop/package.json").version')"
+                  env GITHUB_SHA="$source" bun apps/desktop/scripts/release-shell.ts publish
+                  target="$(git ls-remote --exit-code origin "refs/tags/v$version" | cut -f1)"
+                  if [[ "$target" != "$source" ]]; then
+                      echo "::error::Shell $version belongs to a different source. Prepare a new Stable release from updated main."
+                      exit 1
+                  fi
               env:
                   GH_TOKEN: ${{ github.token }}
                   CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
                   CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
                   CLOWDY_RELEASE_REPO: ${{ github.repository }}
+
+    publish-ota:
+        name: Publish the signed bootstrap to Stable OTA
+        needs: [decide, publish]
+        # A full rerun can reuse the assets of a shell that was already published by this approval.
+        if: >-
+            ${{ !cancelled() && needs.decide.result == 'success' &&
+                (needs.publish.result == 'success' || needs.decide.outputs.decision == 'skip') }}
+        runs-on: ubuntu-latest
+        environment: desktop-release
+        permissions:
+            contents: write
+        steps:
+            - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+              with:
+                  # Use the approved workflow's publisher even when the selected source predates it.
+                  ref: ${{ github.sha }}
+                  fetch-depth: 0
+            - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+              with:
+                  bun-version-file: package.json
+            - run: bun install --frozen-lockfile
+            - name: Publish and verify the shell's signed OTA
+              env:
+                  GH_TOKEN: ${{ github.token }}
+                  APPROVED_REVISION: ${{ inputs.revision }}
+                  CLOWDY_RELEASE_REPO: ${{ github.repository }}
+                  CLOWDY_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.ota_key }}
+                  CLOWDY_DEV_OTA_PUBLIC_KEY: ${{ needs.decide.outputs.dev_ota_key }}
+              run: |
+                  set -euo pipefail
+                  source="$APPROVED_REVISION"
+                  [[ "$source" =~ ^[0-9a-f]{40}$ ]]
+                  shell="$(git show "$source:apps/desktop/package.json" | jq -er '.version')"
+                  version="$(git rev-list --count "$source")"
+                  shell_tag="v$shell"
+                  server_tag="server-$version"
+                  dir="$RUNNER_TEMP/shell-ota"
+
+                  # The shell was published after this run started. The OTA compatibility check needs its tag.
+                  git fetch origin "refs/tags/$shell_tag:refs/tags/$shell_tag"
+                  if [[ "$(git rev-parse "$shell_tag^{commit}")" != "$source" ]]; then
+                      echo "::error::Shell $shell belongs to a different source than this approval"
+                      exit 1
+                  fi
+                  if existing="$(git ls-remote --exit-code origin "refs/tags/$server_tag")"; then
+                      if [[ "${existing%%$'\t'*}" != "$source" ]]; then
+                          echo "::error::$server_tag already belongs to a different source"
+                          exit 1
+                      fi
+                  else
+                      status=$?
+                      if [[ "$status" != 2 ]]; then
+                          exit "$status"
+                      fi
+                  fi
+                  mkdir -p "$dir"
+                  gh release download "$shell_tag" --dir "$dir" \
+                      --pattern manifest.json --pattern "bundle-$version.tar.gz" \
+                      --pattern "server-manifest-$version.json" --pattern "clowdy-server-$version-linux-*.tar.gz"
+                  bun apps/desktop/scripts/publish-ota.ts --publish-shell-ota "$dir" "$source"
+
+                  gh release download ota --pattern manifest.json --output "$RUNNER_TEMP/announced-ota.json"
+                  announced="$(bun -e 'import { openManifest } from "./apps/desktop/src/main/bundleManifest";
+                      const file = process.argv[1];
+                      console.log(openManifest(await Bun.file(file).text(), process.env.CLOWDY_OTA_PUBLIC_KEY).version);
+                  ' "$RUNNER_TEMP/announced-ota.json")"
+                  server="$(git ls-remote --exit-code origin "refs/tags/$server_tag" | cut -f1)"
+                  if [[ "$server" != "$source" ]]; then
+                      echo "::error::The Linux release tag does not identify the approved source"
+                      exit 1
+                  fi
+                  assets="$(gh release view "$server_tag" --json assets --jq '.assets[] | select(.state == "uploaded" and .size > 0) | .name')"
+                  for file in "server-manifest-$version.json" "clowdy-server-$version-linux-x64.tar.gz" "clowdy-server-$version-linux-arm64.tar.gz"; do
+                      if ! grep -Fxq "$file" <<< "$assets"; then
+                          echo "::error::The Linux OTA release is missing $file"
+                          exit 1
+                      fi
+                  done
+                  if [[ "$announced" -gt "$version" ]]; then
+                      echo "::notice::Stable OTA already offers a newer bundle ($announced)"
+                      exit 0
+                  fi
+                  archive="$(gh release view ota --json assets --jq ".assets[] | select(.name == \"bundle-$version.tar.gz\" and .state == \"uploaded\" and .size > 0) | .name")"
+                  if [[ "$announced" != "$version" || "$archive" != "bundle-$version.tar.gz" ]] ||
+                      ! cmp -s "$dir/manifest.json" "$RUNNER_TEMP/announced-ota.json"; then
+                      echo "::error::Stable OTA does not announce the exact signed bundle of shell $shell"
+                      exit 1
+                  fi

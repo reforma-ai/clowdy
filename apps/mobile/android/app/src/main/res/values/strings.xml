@@ -1,5 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <resources>
+    <string name="chat_activity">Chat activity</string>
+    <string name="chat_activity_silent">Silent chat activity</string>
     <string name="package_name">app.clowdy.mobile</string>
     <string name="custom_url_scheme">app.clowdy.mobile</string>
 </resources>

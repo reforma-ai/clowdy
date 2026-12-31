@@ -71,7 +71,7 @@ describe('archiveChat', () => {
         expect(shown).toMatchObject({
             title: 'Archived chat',
             icon: Archive,
-            action: { label: 'Undo', placement: 'title' },
+            action: { label: 'Undo' },
         });
         expect(shown?.message).toBeUndefined();
         shown!.action!.onPress();
@@ -182,6 +182,18 @@ describe('archiveChat', () => {
         expect(ui().chatId).toBe('c-1');
         expect(undoStack.canUndo(FIXTURE_PROJECT_ID)).toBe(false);
     });
+
+    it('keeps the mobile chat list open when archiving the currently open chat', async () => {
+        store.ui.setCompact(true);
+        ui().openChat('c-4');
+        store.ui.setChatListOpen(true);
+
+        await archiveChat(store, ui(), project().chats.get('c-4')!, true);
+        await archived('c-4', true);
+
+        expect(ui().chatId).not.toBe('c-4');
+        expect(store.ui.chatListOpen).toBe(true);
+    });
 });
 
 describe('a sub-agent in the archive', () => {
@@ -197,12 +209,15 @@ describe('a sub-agent in the archive', () => {
 
     describe('archiveRun', () => {
         it('puts a finished sub-agent in the archive, and moves the page off it when it was the one open, to its chat', async () => {
+            store.ui.setCompact(true);
             ui().openRun('r-na-01');
+            store.ui.setChatListOpen(true);
             await archiveRun(store, project(), ui(), run('r-na-01'), run('r-na-01'));
             await runArchived('r-na-01', true);
 
             expect(ui().runId).toBeNull();
             expect(ui().chatId).toBe('c-1');
+            expect(store.ui.chatListOpen).toBe(true);
         });
 
         it('leaves the page where it is when another sub-agent was open', async () => {

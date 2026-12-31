@@ -82,8 +82,12 @@ export async function publishAsLatest(tag: string): Promise<void> {
     await gh(['release', 'edit', tag, '--draft=false', '--latest']);
 }
 
-/** Deletes a draft. It has no tag yet, so there is none to clean up: `--cleanup-tag` would fail on the missing tag. */
-export async function deleteDraft(tag: string): Promise<void> {
+export async function latestReleaseTag(): Promise<string> {
+    return (await gh(['release', 'view', '--json', 'tagName', '--jq', '.tagName'])).trim();
+}
+
+/** Remove a GitHub release while keeping its Git tag, if one exists. */
+export async function deleteRelease(tag: string): Promise<void> {
     await gh(['release', 'delete', tag, '--yes']);
 }
 

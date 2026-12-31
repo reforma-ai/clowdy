@@ -34,7 +34,7 @@ export function resolveChannelConfig(options: {
         capabilities: {
             localFilesystem: kind === 'local',
             localClientTrust: kind === 'local',
-            healthRequiresAuth: kind === 'cloud-web',
+            healthRequiresAuth: kind !== 'local',
             protocolHeader: kind === 'cloud-web' ? 'x-clowdy-backend-protocol' : PROTOCOL_HEADER,
             protocolVersion: kind === 'cloud-web' ? BACKEND_PROTOCOL_VERSION : PROTOCOL_VERSION,
         },

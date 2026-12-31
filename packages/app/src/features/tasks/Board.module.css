@@ -14,7 +14,8 @@
     flex: 1;
     gap: var(--spacing-lg);
     min-height: 0;
-    padding: 0 var(--spacing-lg) var(--spacing-xxl);
+    /* Account for the horizontal scrollbar height so the visible bottom inset matches the 12px side insets. */
+    padding: 0 var(--spacing-lg) calc(var(--spacing-lg) - var(--scrollbar-size, 4px));
     overflow-x: auto;
 }
 

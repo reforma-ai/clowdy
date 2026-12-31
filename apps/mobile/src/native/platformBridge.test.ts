@@ -62,6 +62,7 @@ const boundary = vi.hoisted(() => {
         requestPermissions: vi.fn(async () => ({ display: 'granted' })),
         createChannel: vi.fn(async (_channel: unknown) => undefined),
         schedule: vi.fn(async (_options: unknown) => undefined),
+        showStatusNotification: vi.fn(async (_options: unknown) => undefined),
         pushRegister: vi.fn(async () => undefined),
         getDeliveredNotifications: vi.fn(async () => ({ notifications: [] as any[] })),
         removeDeliveredNotifications: vi.fn(async (_delivered: unknown) => undefined),
@@ -139,7 +140,11 @@ vi.mock('@clowdy/app/theme', () => ({ onSystemBarThemeChange: () => () => undefi
 vi.mock('./androidUpdates', () => ({ androidUpdates: { check: async () => null } }));
 vi.mock('./clowdyNative', () => ({
     isNativeMobile: () => true,
-    ClowdyNative: { wsCloseAll: boundary.closeAll, isPushConfigured: boundary.isPushConfigured },
+    ClowdyNative: {
+        wsCloseAll: boundary.closeAll,
+        isPushConfigured: boundary.isPushConfigured,
+        showStatusNotification: boundary.showStatusNotification,
+    },
 }));
 vi.mock('./mobileBackends', () => ({
     mobileBackends: {
@@ -170,6 +175,8 @@ describe('native platform integration', () => {
         projectId: 'project-1',
         chatId: 'chat-1',
         daemonId: 'device-1',
+        spaceName: 'Clowdy',
+        status: 'reply' as const,
     };
 
     it('posts Android notifications in the foreground and background and opens the chat on tap', async () => {
@@ -181,26 +188,24 @@ describe('native platform integration', () => {
         expect(boundary.createChannel).toHaveBeenCalledWith(
             expect.objectContaining({ id: 'chat-activity', importance: 4 })
         );
-        expect(boundary.schedule).toHaveBeenNthCalledWith(1, {
-            notifications: [
-                expect.objectContaining({ foreground: true, channelId: 'chat-activity', isExactNotification: false }),
-            ],
+        expect(boundary.showStatusNotification).toHaveBeenNthCalledWith(1, {
+            id: expect.any(Number),
+            title: notification.title,
+            body: notification.body,
+            kind: 'reply',
+            space: 'Clowdy',
+            sound: true,
+            extra: { projectId: 'project-1', chatId: 'chat-1', daemonId: 'device-1' },
         });
-        expect(boundary.schedule).toHaveBeenNthCalledWith(2, {
-            notifications: [expect.objectContaining({ foreground: true, channelId: 'chat-activity-silent' })],
-        });
-        const scheduled = boundary.schedule.mock.calls[0]![0] as { notifications: { extra: unknown }[] };
-        expect(scheduled.notifications[0]!.extra).toEqual({
-            projectId: 'project-1',
-            chatId: 'chat-1',
-            daemonId: 'device-1',
-        });
+        expect(boundary.showStatusNotification).toHaveBeenNthCalledWith(2, expect.objectContaining({ sound: false }));
+        expect(boundary.schedule).not.toHaveBeenCalled();
+        const scheduled = boundary.showStatusNotification.mock.calls[0]![0];
         const clicked = vi.fn();
         const unsubscribe = onNotificationClick(clicked);
         const onAction = boundary.listeners.get('localNotificationActionPerformed')!;
-        onAction({ actionId: 'dismiss', notification: scheduled.notifications[0] });
+        onAction({ actionId: 'dismiss', notification: scheduled });
         expect(clicked).not.toHaveBeenCalled();
-        onAction({ actionId: 'tap', notification: scheduled.notifications[0] });
+        onAction({ actionId: 'tap', notification: scheduled });
         expect(clicked).toHaveBeenCalledWith({ projectId: 'project-1', chatId: 'chat-1', daemonId: 'device-1' });
         unsubscribe();
     });
@@ -256,6 +261,7 @@ describe('native platform integration', () => {
         await notifications.show(notification, true);
         expect(boundary.requestPermissions).not.toHaveBeenCalled();
         expect(boundary.schedule).not.toHaveBeenCalled();
+        expect(boundary.showStatusNotification).not.toHaveBeenCalled();
         boundary.listeners.get('appStateChange')!({ isActive: true });
         await expect(notifications.requestPermission()).resolves.toBe('granted');
         expect(boundary.requestPermissions).toHaveBeenCalledTimes(1);
@@ -318,14 +324,14 @@ describe('native platform integration', () => {
 
         // Foreground: local notifications still show for every backend (pushes have presentationOptions: []).
         await notifications.show(cloudChat, true);
-        expect(boundary.schedule).toHaveBeenCalledTimes(1);
+        expect(boundary.showStatusNotification).toHaveBeenCalledTimes(1);
 
         // Background: active push backend stays silent, inactive backend still schedules locally.
         boundary.listeners.get('appStateChange')!({ isActive: false });
         await notifications.show(cloudChat, true);
-        expect(boundary.schedule).toHaveBeenCalledTimes(1);
+        expect(boundary.showStatusNotification).toHaveBeenCalledTimes(1);
         await notifications.show(selfChat, true);
-        expect(boundary.schedule).toHaveBeenCalledTimes(2);
+        expect(boundary.showStatusNotification).toHaveBeenCalledTimes(2);
     });
 
     it('queues a cold-start push tap until a listener subscribes and clears delivered notifications when opening a chat', async () => {

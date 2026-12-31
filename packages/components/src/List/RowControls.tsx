@@ -35,7 +35,7 @@ export function RowControls({
     }
 
     return (
-        <span {...props} {...ownEvents} className={cn('inline-flex items-center', className)}>
+        <span {...props} {...ownEvents} data-row-controls="" className={cn('inline-flex items-center', className)}>
             {children}
         </span>
     );

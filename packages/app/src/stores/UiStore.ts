@@ -1,5 +1,5 @@
 import { isCompactScreen } from '@clowdy/lib/compactScreen';
-import { failureReadId, MAX_UI_ORDER_ITEMS } from '@clowdy/protocol';
+import { failureReadId, MAX_UI_ORDER_ITEMS, questionReadId } from '@clowdy/protocol';
 import {
     type IObservableValue,
     makeAutoObservable,
@@ -1127,13 +1127,21 @@ export class ProjectUi {
         if (this.#seenGenerations.get(chatId) !== generationId) this.#arrivedGenerations.set(chatId, generationId);
     }
 
+    /** System notification reads do not alter waiting or unread activity. */
+    hasSeenSystemNotification(targetKey: string, generationId: string): boolean {
+        return (
+            this.#seenGenerations.get(targetKey) === generationId ||
+            this.#syncedGenerations.get(targetKey) === generationId
+        );
+    }
+
     markChatCompletionSeen(
         chat: {
             id: string;
             projectId?: ProjectId;
             completion?: { id: string; at: number; runId: string; legacyFinishedAt?: number };
         },
-        run: Pick<Run, 'id' | 'status' | 'finishedAt'> | undefined,
+        run: Pick<Run, 'id' | 'status' | 'finishedAt' | 'awaitingUser' | 'attentionSeq'> | undefined,
         supported: boolean,
         options?: { sync?: boolean }
     ): void {
@@ -1154,6 +1162,18 @@ export class ProjectUi {
                     generationId: chat.completion.id,
                 });
             }
+        }
+        // These marks suppress system pushes only. Waiting badges, attention and sounds keep their existing state.
+        const question = run && questionReadId(run);
+        const questionKey = `question:${chat.id}`;
+        if (question && options?.sync !== false && this.#syncedGenerations.get(questionKey) !== question) {
+            this.#syncedGenerations.set(questionKey, question);
+            this.#onMarkChatRead?.({
+                uiProjectId: this.projectId,
+                projectId: chat.projectId,
+                targetKey: questionKey,
+                generationId: question,
+            });
         }
         // Read by the daemon alone, for pushes: a failed chat has no unread mark here.
         const failure = run && failureReadId(run);
@@ -1239,14 +1259,24 @@ export class ProjectUi {
 
     /** Shows the chat; `null` leaves none selected. */
     openChat(chatId: ChatId | null): void {
-        this.#showChatOrCheckout(chatId, null);
+        this.#setChatOrCheckout(chatId, null);
+        this.showChat();
+    }
+
+    /**
+     * Moves the selection to another chat when the open one goes away (for instance, when it or its sub-agent is archived).
+     * Nobody asked to bring that chat forward, so what is on screen (a phone's list of chats, a panel over the chat) stays.
+     */
+    settleOnChat(chatId: ChatId | null): void {
+        this.#setChatOrCheckout(chatId, null);
     }
 
     openCheckout(checkout: CheckoutSelection): void {
-        this.#showChatOrCheckout(null, checkout);
+        this.#setChatOrCheckout(null, checkout);
+        this.showChat();
     }
 
-    #showChatOrCheckout(chatId: ChatId | null, checkout: CheckoutSelection | null): void {
+    #setChatOrCheckout(chatId: ChatId | null, checkout: CheckoutSelection | null): void {
         this.navigationVersion++;
         this.checkout = checkout;
         this.#clearSidePanelPlace();
@@ -1260,7 +1290,6 @@ export class ProjectUi {
         this.draftWorkspaceAutomatic = false;
         this.draftWorkspaceRow = null;
         this.draftEngine = null;
-        this.showChat();
     }
 
     /**

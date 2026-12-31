@@ -511,6 +511,22 @@ async function readWorktreeConfig(root: string, workspace: string): Promise<Work
     return files.length > 0 || initCommands.length > 0 ? { files, initCommands } : undefined;
 }
 
+/** The code a shell ends with when it did not find a command. */
+const COMMAND_NOT_FOUND = 127;
+
+/**
+ * The command a shell's line says it did not find: `sh: 1: bun: not found` (dash), `sh: line 1: bun: command not found` (bash), `zsh:1: command not found: bun`,
+ * and for a path `sh: ./setup.sh: No such file or directory` (bash).
+ */
+function missingCommand(line: string): string | undefined {
+    const match =
+        /: command not found: (\S+)$/.exec(line) ??
+        /: (\S+): (?:command )?not found$/.exec(line) ??
+        /: (\S*\/\S*): No such file or directory$/.exec(line);
+
+    return match?.[1];
+}
+
 async function runCommand(
     run: SetupRun,
     command: string,
@@ -523,6 +539,7 @@ async function runCommand(
     run.log(logHeading);
 
     let result;
+    let missing: string | undefined;
 
     try {
         result = await runLines(shell.argv, {
@@ -533,6 +550,7 @@ async function runCommand(
             windowsVerbatimArguments: shell.verbatim,
             onLine(line) {
                 if (line.trim() !== '') {
+                    missing = missingCommand(line.trim()) ?? missing;
                     run.log(line);
                 }
             },
@@ -552,6 +570,14 @@ async function runCommand(
 
     if (result.timedOut) {
         throw new SetupError(`The ${subject} was stopped after ${lasting(timeoutMs)}`);
+    }
+
+    if (result.code === COMMAND_NOT_FOUND && missing) {
+        throw new SetupError(
+            missing.includes('/')
+                ? `The ${subject} failed: ${missing} was not found`
+                : `The ${subject} failed: ${missing} is not installed or not on the PATH`
+        );
     }
 
     if (result.code !== 0) {

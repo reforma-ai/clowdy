@@ -23,7 +23,8 @@ const ec = generateKeyPairSync('ec', { namedCurve: 'prime256v1' });
 const TITLE = 'Secret plan';
 const message = (fields: Partial<PushMessage> = {}): PushMessage => ({
     title: TITLE,
-    body: 'Chat finished',
+    body: 'Finished',
+    kind: 'completion',
     data: { projectId: 'prj_1', chatId: 'cht_1', machineId: 'machine_1' },
     sound: true,
     ...fields,
@@ -75,6 +76,32 @@ const fcmError = (status: number, errorCode: string) => ({
 const android = { appId: 'app.clowdy.mobile', token: 'phone-token' };
 
 describe('FCM', () => {
+    test.each([true, false])(
+        'lets capable Android apps draw a data-only status notification (sound %s)',
+        async sound => {
+            const { provider, sent } = fcm([]);
+            expect(
+                await provider.send({ ...android, drawsStatus: true }, message({ sound, spaceName: 'Clowdy' }))
+            ).toBe('sent');
+            expect(sent[0]!.body).toEqual({
+                message: {
+                    token: 'phone-token',
+                    data: {
+                        projectId: 'prj_1',
+                        chatId: 'cht_1',
+                        machineId: 'machine_1',
+                        title: TITLE,
+                        body: 'Finished',
+                        kind: 'completion',
+                        space: 'Clowdy',
+                        sound: String(sound),
+                    },
+                    android: { priority: 'HIGH', ttl: '3600s' },
+                },
+            });
+        }
+    );
+
     test('signs in once with the service account and sends what the phone app expects', async () => {
         const { provider, sent, assertions } = fcm([]);
         expect(await provider.send(android, message())).toBe('sent');
@@ -98,7 +125,7 @@ describe('FCM', () => {
             body: {
                 message: {
                     token: 'phone-token',
-                    notification: { title: TITLE, body: 'Chat finished' },
+                    notification: { title: TITLE, body: 'Finished' },
                     data: { projectId: 'prj_1', chatId: 'cht_1', machineId: 'machine_1' },
                     android: {
                         priority: 'HIGH',
@@ -189,7 +216,7 @@ const ios = { appId: 'app.clowdy.mobile', token: 'ab'.repeat(32) };
 describe('APNs', () => {
     test('sends over one connection with one provider token', async () => {
         const { provider, sent, connections } = await apns([]);
-        expect(await provider.send(ios, message())).toBe('sent');
+        expect(await provider.send(ios, message({ spaceName: 'Clowdy' }))).toBe('sent');
         const chatId = 'c'.repeat(200);
         expect(
             await provider.send(
@@ -209,12 +236,12 @@ describe('APNs', () => {
         });
         expect(Number(headers['apns-expiration']) - Date.now() / 1000).toBeGreaterThan(3500);
         expect(body).toEqual({
-            aps: { alert: { title: TITLE, body: 'Chat finished' }, sound: 'default' },
+            aps: { alert: { title: TITLE, body: 'Finished', subtitle: 'Clowdy' }, sound: 'default' },
             projectId: 'prj_1',
             chatId: 'cht_1',
             machineId: 'machine_1',
         });
-        expect(sent[1]!.body.aps).toEqual({ alert: { title: TITLE, body: 'Chat finished' } });
+        expect(sent[1]!.body.aps).toEqual({ alert: { title: TITLE, body: 'Finished' } });
         const collapse = sent.map(each => String(each.headers['apns-collapse-id']));
         expect(collapse.every(id => id.length <= 64)).toBe(true);
         expect(collapse[0]).not.toBe(collapse[1]);

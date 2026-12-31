@@ -216,6 +216,24 @@ describe('UiStore', () => {
         expect(ui.hasUnreadChatCompletion(done, undefined, true)).toBe(false);
     });
 
+    it('marks each question generation without changing its waiting state', () => {
+        const onMarkChatRead = vi.fn();
+        const ui = new UiStore(memoryStorage(), undefined, undefined, undefined, undefined, onMarkChatRead).forProject(
+            'p1'
+        );
+        const chat = { id: 'c1', projectId: 'p1' };
+        const question = { id: 'r1', status: 'waiting_user', attentionSeq: 3 } as const;
+        ui.markChatCompletionSeen(chat, question, true);
+        ui.markChatCompletionSeen(chat, question, true);
+        ui.markChatCompletionSeen(chat, { ...question, attentionSeq: 7 }, true);
+        expect(onMarkChatRead.mock.calls.map(([{ targetKey, generationId }]) => [targetKey, generationId])).toEqual([
+            ['question:c1', 'r1:3'],
+            ['question:c1', 'r1:7'],
+        ]);
+        expect(ui.hasSeenSystemNotification('question:c1', 'r1:7')).toBe(true);
+        expect(ui.hasSeenSystemNotification('question:c1', 'r1:8')).toBe(false);
+    });
+
     it('migrates local Desktop history once without letting remote Web baselines overwrite Desktop history', () => {
         // 1. Web connects first with a stale browser baseline and stale seen generation: it seeds `now` and drops stale pre-baseline entries.
         const webStorage = memoryStorage({
@@ -2269,6 +2287,25 @@ describe('the window of a phone', () => {
 
         project.openDraft();
         expect(ui.chatListOpen).toBe(false);
+    });
+
+    it('keeps the list and covering panel on show when settling on another chat after the open one goes away', () => {
+        const ui = phone();
+        const project = ui.forProject('p');
+
+        ui.setChatListOpen(true);
+        project.settleOnChat('c-2');
+        expect(project.chatId).toBe('c-2');
+        expect(ui.chatListOpen).toBe(true);
+
+        project.openSidePanelTab('info');
+        expect(project.sidePanelCoversChat).toBe(true);
+        project.settleOnChat('c-3');
+        expect(project.chatId).toBe('c-3');
+        expect(project.sidePanelOpen).toBe(true);
+
+        project.openChat('c-4');
+        expect(project.sidePanelOpen).toBe(false);
     });
 
     it('knows whether Settings was opened on a page', () => {

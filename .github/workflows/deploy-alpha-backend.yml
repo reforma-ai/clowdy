@@ -1,11 +1,11 @@
 name: Deploy alpha backend
-# Every push to next that touches the daemon, web pages, or shared packages builds the linux-x64 server package and
-# upgrades the temporary alpha backend on cloud.clowdy.app over SSH.
+# Every push to main that touches the daemon, web pages, or shared packages builds the linux-x64 server package and
+# upgrades Cloud Preview on cloud.clowdy.app over SSH.
 
 on:
     push:
         branches:
-            - next
+            - main
         paths:
             - 'apps/daemon/**'
             - 'apps/web/**'
@@ -24,11 +24,12 @@ permissions:
 
 jobs:
     deploy:
-        if: github.repository == 'reforma-ai/clowdy' && (github.ref == 'refs/heads/next' || github.event_name == 'workflow_dispatch')
+        if: github.repository == 'reforma-ai/clowdy' && github.ref == 'refs/heads/main'
         runs-on: ubuntu-latest
         steps:
             - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
               with:
+                  ref: ${{ github.sha }}
                   fetch-depth: 0
             - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5.0.0
               with:

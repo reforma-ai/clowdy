@@ -74,6 +74,9 @@ postgres('PostgreSQL snapshot import', () => {
         db.run("INSERT INTO identity (id) VALUES ('backend-preserved')");
         db.exec(`
             INSERT INTO users (id,name) VALUES ('user','Ada');
+            INSERT INTO credentials VALUES ('phone-hash','{}');
+            INSERT INTO credential_lifecycle VALUES ('phone-hash','phone','user',NULL);
+            INSERT INTO push_registrations VALUES ('phone','android','app.clowdy.mobile','fcm-test-token','en','chats',0,1,1,5,1);
             INSERT INTO teams VALUES ('team','Cloud');
             INSERT INTO organization_icons VALUES ('team','data:image/png;base64,AP+AQQ==',789);
             INSERT INTO memberships VALUES ('team','user','admin','all');
@@ -113,6 +116,9 @@ postgres('PostgreSQL snapshot import', () => {
             await importSqliteSnapshot(sql, snapshot);
             await migratePostgres(sql);
             expect(Array.from(await sql`SELECT * FROM identity`)).toEqual([{ id: 'backend-preserved' }]);
+            expect(Array.from(await sql`SELECT token,"drawsStatus" FROM push_registrations`)).toEqual([
+                { token: 'fcm-test-token', drawsStatus: 1n },
+            ]);
             expect(
                 Array.from(await sql`SELECT kind,"folderId",path,url,title FROM task_references ORDER BY position`)
             ).toEqual([
@@ -188,18 +194,38 @@ postgres('PostgreSQL snapshot import', () => {
         ]);
     });
 
-    test('upgrades PostgreSQL v47 to v48 with room for phones that go with their session', async () => {
+    test('upgrades PostgreSQL v48 and keeps old phones on plain notifications', async () => {
+        await migratePostgres(sql);
+        await sql.unsafe('ALTER TABLE push_registrations DROP COLUMN "drawsStatus"');
+        await sql`UPDATE clowdy_postgres_schema SET version=48`;
+        await sql`INSERT INTO users (id, name) VALUES ('ada', 'Ada')`;
+        await sql`INSERT INTO credentials VALUES ('hash', '{}')`;
+        await sql`INSERT INTO credential_lifecycle VALUES ('hash', 'credential', 'ada', NULL)`;
+        await sql`INSERT INTO push_registrations VALUES ('credential', 'android', 'app', 'token', 'en', 'chats', 0, 1, 1, 5)`;
+
+        await migratePostgres(sql);
+
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 49n }]);
+        expect(Array.from(await sql`SELECT token, "drawsStatus" FROM push_registrations`)).toEqual([
+            { token: 'token', drawsStatus: 0n },
+        ]);
+        await sql`UPDATE push_registrations SET "drawsStatus"=1`;
+        await migratePostgres(sql);
+        expect(Array.from(await sql`SELECT "drawsStatus" FROM push_registrations`)).toEqual([{ drawsStatus: 1n }]);
+    });
+
+    test('upgrades PostgreSQL v47 with room for phones that go with their session', async () => {
         await migratePostgres(sql);
         await sql.unsafe('DROP TABLE push_registrations');
         await sql`UPDATE clowdy_postgres_schema SET version=47`;
 
         await migratePostgres(sql);
 
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 48n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 49n }]);
         await sql`INSERT INTO users (id, name) VALUES ('ada', 'Ada')`;
         await sql`INSERT INTO credentials VALUES ('hash', '{}')`;
         await sql`INSERT INTO credential_lifecycle VALUES ('hash', 'credential', 'ada', NULL)`;
-        await sql`INSERT INTO push_registrations VALUES ('credential', 'android', 'app', 'token', 'en', 'chats', 0, 1, 1, 5)`;
+        await sql`INSERT INTO push_registrations VALUES ('credential', 'android', 'app', 'token', 'en', 'chats', 0, 1, 1, 5, 0)`;
         await sql`DELETE FROM credentials WHERE hash='hash'`;
         expect(Array.from(await sql`SELECT * FROM push_registrations`)).toEqual([]);
     });
@@ -211,7 +237,7 @@ postgres('PostgreSQL snapshot import', () => {
 
         await migratePostgres(sql);
 
-        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 48n }]);
+        expect(Array.from(await sql`SELECT version FROM clowdy_postgres_schema`)).toEqual([{ version: 49n }]);
         expect(Array.from(await sql`SELECT * FROM usage_periods`)).toEqual([]);
         expect(Array.from(await sql`SELECT * FROM usage_sources`)).toEqual([]);
     });

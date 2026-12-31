@@ -105,7 +105,7 @@ chore: update dependencies
 
 ### Main branches
 
-- **`main`** – always stable, protected, releases cut from here
+- **`main`** – protected integration branch, source for Cloud Preview, Nightly and approved Stable releases
 - **`next`** – the working branch of the main checkout: the commits of chats that work there land here, and so do branches of worktrees once the user merges them. It reaches `main` through a pull request
 
 ### Feature/Fix branches
@@ -149,7 +149,7 @@ A branch can be checked out in only one worktree. Do not switch another checkout
 
 - A PR into `main` carries what `next` holds. An agent that pushes `next` (a chat working in the main checkout, or one the user asked to merge a branch) opens it and keeps it current, in every mode: when `next` holds work that `main` does not and no PR from `next` is open (`gh pr list --head next --base main`), open one (`gh pr create --base main --head next`); when one is open, update its title and description after you push work that changes what it holds (`gh pr edit`). Write the description in full, as the agent knows the work best: what changed in product terms, grouped by slice with its commit hashes, what was checked and what was not, and what the user should try. The user merges it and decides when; agents never merge or close it. A separate branch and PR for one chunk only when the user asks.
 - No CI runs on a pull request: GitHub Actions minutes are kept for the app builds (Releases), so the checks below run on the machine before the push. Nothing stops a merge, so the author is the gate.
-- A push to `main` runs only the release workflows: the OTA bundle of a merge is published as before (Releases).
+- A normal merge to `main` makes the revision eligible for Nightly and can deploy Cloud Preview. Only merging a Stable release changeset starts Stable publication.
 - Merge with a merge commit: `gh pr merge <n> --merge`. The branch does not have to be rebased first: a merge commit has fewer conflicts to settle. Do not rebase-merge or squash: both drop the signatures of the branch's commits.
 - After the merge of `next`, the branch stays: in the main checkout run `git fetch origin && git merge origin/main`, which fast-forwards `next` onto the merge commit when it has nothing newer.
 - After the merge of a separate branch, remove its worktree and delete the branch, on `origin` and locally: `./clowdy worktree remove <slug>` (the app's own worktrees are removed by the user in the app), `git push origin --delete <branch>`, `git branch -d <branch>` (use `-D` only once `gh pr view <n>` says MERGED, when the branch was merged some other way than by a merge commit).
@@ -170,8 +170,13 @@ The concurrency limit keeps other package tasks from competing with the daemon t
 
 ## Releases
 
-The desktop app is published to GitHub Releases in this repository. One-time setup (secrets, variables, signing): `apps/desktop/RELEASING.md`. Rules: `apps/desktop/AGENTS.md` → Releases.
+Use **Actions → Prepare Stable release → Run workflow** on `main`, or ask an agent to run that workflow. It selects the latest successful Desktop Nightly by default. Supply a full commit SHA to promote another tested revision from `main`.
 
-- **Shell** (`.github/workflows/release-shell.yml`): raise `version` in `apps/desktop/package.json` and push it to `main`. The workflow builds the macOS and Windows installers and publishes a release `v<version>`, marked Latest; the app's updater follows that release. A push that keeps the version releases nothing, and a version is released once: a bad release is replaced by a higher version.
-- **OTA bundle** (`.github/workflows/release-ota.yml`): every push to `main` that touches the desktop app, the daemon, or the shared packages builds a bundle (renderer, daemon, system skills) and publishes it to the `ota` prerelease; installed apps pick it up without a new shell. When the push also changed what the shell ships since the last shell release, the bundle waits: raise the shell version, and its release carries the bundle.
-- **Mobile** (`.github/workflows/release-mobile.yml`): changes to the mobile app or its shared build inputs on `main` build Stable. The separate Nightly apps build from `next` at 06:00 America/Montevideo when a new revision is available. The Android and iOS jobs share their web bundle and publish independently after signing is configured. See [Mobile releases](apps/mobile/RELEASING.md).
+Review the generated PR and merge it with a merge commit. It records the exact tested source, the planned targets and the changes since the last published builds. Later commits in `main` stay out of that release. If the source requires a new desktop shell, the PR includes the version bump. The workflow cannot open a PR until [release preparation permissions](apps/desktop/RELEASING.md#3-prepare-a-stable-release) are configured.
+
+- **Desktop and Linux.** Compatible changes publish a desktop OTA and Linux packages. A change to the installed shell increments its patch version and publishes Mac and Windows installers with the compatible desktop bundle and Linux packages. After the shell is available, the same signed bundle also goes to Stable OTA.
+- **Mobile.** Changed, enabled platforms get a new Android APK or TestFlight upload. Their jobs publish independently. See [Mobile releases](apps/mobile/RELEASING.md).
+- **Nightly.** Each push to `main` checks the desktop, Linux and mobile inputs. Nightly publishes changes from that revision. Desktop Nightly uses the latest compatible shell.
+- **Cloud Preview.** Changes to the server, web pages or shared inputs on `main` deploy to `cloud.clowdy.app`.
+
+Use **Re-run failed jobs** on the same **Release Stable** run while its build artifacts are retained. The Windows test retry can reuse the successful Mac and Windows installers and the prepared bootstrap for up to three days. A test failure that needs a code change requires a new approved revision. Successful publications retain the current and previous builds in each channel. Git tags stay available after older release files are removed. When a version was allocated to a concurrent release, prepare a new PR from the updated `main`.

@@ -32,6 +32,7 @@ function root(thread = false): RootStore {
         resolveDaemonId: () => 'test-device',
         uiProjectIdFor: (id: string) => id,
         projectState: () => undefined,
+        projectById: () => ({ name: 'A Space' }),
         activePlaceBinding: () => undefined,
         projectBindings: () => [],
         activity: {
@@ -534,7 +535,7 @@ describe('notifications of a mobile shell', () => {
             notifyActivity(completion(), root());
             await Promise.resolve();
             expect(show).toHaveBeenCalledExactlyOnceWith(
-                expect.objectContaining({ chatId: 'c1', title: 'A chat' }),
+                expect.objectContaining({ chatId: 'c1', title: 'A chat', status: 'completion', spaceName: 'A Space' }),
                 audible
             );
             expect(showNotificationToast).not.toHaveBeenCalled();

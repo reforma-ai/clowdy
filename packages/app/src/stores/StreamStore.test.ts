@@ -1,5 +1,5 @@
 import { autorun } from 'mobx';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { RELEASED_STREAMS_KEPT, StreamStore } from './StreamStore';
 
@@ -165,6 +165,30 @@ describe('StreamStore', () => {
         failing = false;
         await stream.load();
         expect(texts(stream.items)).toEqual(['a']);
+    });
+
+    it('fetches a failed stream again after a reconnect, once until a fetch succeeds', async () => {
+        let failing = true;
+        const getHistory = vi.fn(async () => {
+            if (failing) throw new Error('Lost the connection to the daemon');
+
+            return { items: [item(1, 'a')], cursor: 'epoch:1', eventCursor: 1 };
+        });
+        const store = new StreamStore({ getHistory } as unknown as Transport);
+        const stream = store.of('r1');
+
+        await stream.load();
+        store.retryFailed();
+        await vi.waitFor(() => expect(stream.status).toBe('failed'));
+        store.retryFailed();
+        expect(getHistory).toHaveBeenCalledTimes(2);
+
+        failing = false;
+        await stream.load();
+        expect(texts(stream.items)).toEqual(['a']);
+
+        store.retryFailed();
+        expect(getHistory).toHaveBeenCalledTimes(3);
     });
 
     it('puts a live item that arrives out of order at its seq', async () => {
