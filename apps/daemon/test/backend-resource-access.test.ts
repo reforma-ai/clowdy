@@ -566,12 +566,12 @@ describe('SQLite schema v42 -> latest migration and SQLITE_SCHEMA parity', () =>
             expect((checkDb.query('PRAGMA user_version').get() as { user_version: number }).user_version).toBe(
                 SCHEMA_VERSION
             );
-            expect(SCHEMA_VERSION).toBe(47);
+            expect(SCHEMA_VERSION).toBe(48);
 
             const upgradedEvent = checkDb
                 .query("SELECT detail FROM audit_events WHERE action='backend.upgraded' ORDER BY seq DESC LIMIT 1")
                 .get() as { detail: string };
-            expect(JSON.parse(upgradedEvent.detail)).toMatchObject({ from: 46, to: 47 });
+            expect(JSON.parse(upgradedEvent.detail)).toMatchObject({ from: 47, to: 48 });
 
             // Verify exact normalized SQL parity with postgres/sqliteSchema.ts (same check importSqlite.ts uses).
             const actual = checkDb

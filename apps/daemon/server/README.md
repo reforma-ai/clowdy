@@ -344,6 +344,27 @@ For local testing only, set `CLOWDY_BACKEND_MAIL_DEVELOPMENT=1` and either
 `CLOWDY_BACKEND_MAIL=file` with an absolute `CLOWDY_BACKEND_MAIL_DIR`. Never
 use development mail settings for real accounts.
 
+## Push notifications
+
+A backend with keys for Google or Apple tells a signed-in phone about a chat that finished, failed or needs an answer while the app is closed. Without keys the phones keep the notifications they show themselves. The keys must belong to the project and the team that the phone apps are built with, so this is for Clowdy Cloud and not for a backend that serves the published apps.
+
+Put the files beside the settings and let only the service account read them:
+
+```sh
+install -m 600 firebase.json ~/.config/clowdy/fcm-service-account.json
+install -m 600 AuthKey_KEYID12345.p8 ~/.config/clowdy/apns-key.p8
+```
+
+Then name them with their full paths in `~/.config/clowdy/backend.env` and restart the backend:
+
+| Variable | Value |
+| --- | --- |
+| `CLOWDY_BACKEND_FCM_SERVICE_ACCOUNT` | Path to the JSON key of the Firebase service account, for Android |
+| `CLOWDY_BACKEND_APNS_KEY` | Path to the `.p8` key from Apple, for iPhone and iPad |
+| `CLOWDY_BACKEND_APNS_KEY_ID`, `CLOWDY_BACKEND_APNS_TEAM_ID` | The 10-character IDs of that key and of the team |
+
+Each platform is on only with all its settings. A part of the Apple ones, or a file that is missing or not valid, stops the start with a message that names the setting. The server needs outgoing HTTPS to `oauth2.googleapis.com`, `fcm.googleapis.com` and `api.push.apple.com`. The title of the chat passes through to Google or Apple and is not kept. `uninstall --purge` does not know these files: delete them yourself.
+
 ## Task attachment storage
 
 Clowdy Cloud and backends with public registration default to a 1 GiB allowance for each Organization, including an account's personal Organization, and a 5 GiB free-space reserve on the attachment volume. All Spaces in an Organization share the allowance. The charge includes detached attachments, an estimate for filesystem allocation, and files awaiting deletion. When an Organization exceeds its allowance, existing attachments remain accessible and new uploads are refused. An upload also fails if the attachment volume would fall below the reserve.

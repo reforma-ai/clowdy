@@ -1,4 +1,4 @@
-/** Schema 47 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
+/** Schema 48 emitted by BackendStore and BackendGitHub; never derived from an input snapshot. */
 export const SQLITE_SCHEMA = [
     {
         type: 'table',
@@ -665,6 +665,12 @@ export const SQLITE_SCHEMA = [
         name: 'teams',
         tbl_name: 'teams',
         sql: 'CREATE TABLE teams (id TEXT PRIMARY KEY, name TEXT NOT NULL)',
+    },
+    {
+        type: 'table',
+        name: 'push_registrations',
+        tbl_name: 'push_registrations',
+        sql: "CREATE TABLE push_registrations (\n        credentialId TEXT PRIMARY KEY REFERENCES credential_lifecycle(id) ON DELETE CASCADE,\n        platform TEXT NOT NULL CHECK(platform IN ('android','ios')),\n        appId TEXT NOT NULL,\n        token TEXT NOT NULL UNIQUE,\n        locale TEXT NOT NULL,\n        scope TEXT NOT NULL,\n        replies INTEGER NOT NULL,\n        completionSound INTEGER NOT NULL,\n        attentionSound INTEGER NOT NULL,\n        updatedAt INTEGER NOT NULL\n    )",
     },
     {
         type: 'table',
@@ -3041,6 +3047,21 @@ export const TABLES: {
             { name: 'period', type: 'TEXT', pk: 3 },
             { name: 'digest', type: 'TEXT', pk: 0 },
             { name: 'value', type: 'TEXT', pk: 0 },
+        ],
+    },
+    {
+        name: 'push_registrations',
+        columns: [
+            { name: 'credentialId', type: 'TEXT', pk: 1 },
+            { name: 'platform', type: 'TEXT', pk: 0 },
+            { name: 'appId', type: 'TEXT', pk: 0 },
+            { name: 'token', type: 'TEXT', pk: 0 },
+            { name: 'locale', type: 'TEXT', pk: 0 },
+            { name: 'scope', type: 'TEXT', pk: 0 },
+            { name: 'replies', type: 'INTEGER', pk: 0 },
+            { name: 'completionSound', type: 'INTEGER', pk: 0 },
+            { name: 'attentionSound', type: 'INTEGER', pk: 0 },
+            { name: 'updatedAt', type: 'INTEGER', pk: 0 },
         ],
     },
 ];
