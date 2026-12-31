@@ -106,27 +106,7 @@ const UpdatesSection = observer(function UpdatesSection() {
     }
 
     return (
-        <SettingsLayout.Section
-            searchId="about.updates"
-            title={m.desktop_settings_copy_updates()}
-            action={
-                (checkForUpdates || mobile) && (
-                    <Button
-                        size="sm"
-                        isPending={checking || mobile?.check.status === 'checking'}
-                        isDisabled={mobile ? mobile.installing : !update?.canCheck}
-                        disabledReason={
-                            !mobile && update?.canCheck === false
-                                ? m.desktop_settings_about_updates_unavailable()
-                                : undefined
-                        }
-                        onPress={mobile?.recheck ?? (() => void check())}
-                    >
-                        {m.main_check_for_updates()}
-                    </Button>
-                )
-            }
-        >
+        <SettingsLayout.Section searchId="about.updates" title={m.desktop_settings_copy_updates()}>
             <SettingsLayout.Card divided>
                 {update?.channel && window.desktop?.setReleaseChannel && (
                     <SettingsLayout.Row
@@ -162,6 +142,20 @@ const UpdatesSection = observer(function UpdatesSection() {
                         <Text variant="sm" color="secondary">
                             {installedVersion}
                         </Text>
+                        {/* An update that is ready has its own row and button, and there is nothing to look for. */}
+                        {checkForUpdates && update && update.ready == null && (
+                            <Button
+                                size="sm"
+                                isPending={checking}
+                                isDisabled={!update.canCheck}
+                                disabledReason={
+                                    update.canCheck ? undefined : m.desktop_settings_about_updates_unavailable()
+                                }
+                                onPress={() => void check()}
+                            >
+                                {m.main_check_for_updates()}
+                            </Button>
+                        )}
                     </SettingsLayout.Row>
                 )}
                 {reading && (

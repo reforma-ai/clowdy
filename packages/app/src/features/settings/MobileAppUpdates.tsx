@@ -72,8 +72,9 @@ export function useMobileAppUpdates() {
     };
 }
 
+/** The one place for updates of the app: what is known of them, with the button for what comes next. It looks for a new version, or installs the one it found. */
 export function MobileAppUpdateRow({ updates }: { updates: NonNullable<ReturnType<typeof useMobileAppUpdates>> }) {
-    const { check, installing, needsPermission, install } = updates;
+    const { check, installing, needsPermission, install, recheck } = updates;
     if (check.status === 'available') {
         return (
             <SettingsLayout.Row
@@ -99,5 +100,11 @@ export function MobileAppUpdateRow({ updates }: { updates: NonNullable<ReturnTyp
         failed: m.desktop_settings_mobile_update_check_failed,
     }[check.status]();
 
-    return <SettingsLayout.Row title={<span role="status">{message}</span>} />;
+    return (
+        <SettingsLayout.Row title={<span role="status">{message}</span>}>
+            <Button size="sm" isPending={check.status === 'checking'} onPress={recheck}>
+                {m.main_check_for_updates()}
+            </Button>
+        </SettingsLayout.Row>
+    );
 }
