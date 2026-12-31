@@ -19,7 +19,7 @@ function isScrolled(target: EventTarget | null, overlay: HTMLElement): boolean {
 
 /**
  * Pulling down with one finger anywhere over the overlay of `viewer` closes it. The stylesheet moves the content by `--lightbox-pull` and lets the page show through by
- * `--lightbox-fade` (0 to 1). `close` says whether it closed: when it did not, the content goes back.
+ * `--lightbox-fade` (0 to 1). A drawer moves as a whole, the way its handle moves it. `close` says whether it closed: when it did not, the content goes back.
  */
 export function usePullToClose(viewer: RefObject<HTMLElement | null>, close: () => boolean) {
     const latest = useRef(close);
@@ -36,7 +36,14 @@ export function usePullToClose(viewer: RefObject<HTMLElement | null>, close: () 
         let pulling = false;
         let distance = 0;
 
+        const sheetOf = () => overlay.querySelector<HTMLElement>('[data-modal-window]');
+        const drawer = () => (overlay.hasAttribute('data-modal-drawer') ? sheetOf() : null);
         const moveTo = (pull: number) => {
+            const sheet = drawer();
+            if (sheet) {
+                sheet.style.setProperty('--drawer-drag', `${pull}px`);
+                return;
+            }
             overlay.style.setProperty('--lightbox-pull', `${pull}px`);
             overlay.style.setProperty('--lightbox-fade', `${Math.min(1, pull / (overlay.clientHeight || 1))}`);
         };
@@ -44,9 +51,12 @@ export function usePullToClose(viewer: RefObject<HTMLElement | null>, close: () 
             start = null;
             pulling = false;
             overlay.removeAttribute('data-lightbox-pulling');
+            // The screen can stop being a phone's during a pull, so this does not ask whether it is a drawer.
+            sheetOf()?.removeAttribute('data-drawer-dragging');
         };
         const goBack = () => {
             letGo();
+            sheetOf()?.style.removeProperty('--drawer-drag');
             overlay.style.removeProperty('--lightbox-pull');
             overlay.style.removeProperty('--lightbox-fade');
         };
@@ -57,6 +67,9 @@ export function usePullToClose(viewer: RefObject<HTMLElement | null>, close: () 
             const isZoomed = (window.visualViewport?.scale ?? 1) > 1.01;
             // So it does around an image shown at its own size.
             const isImageZoomed = overlay.querySelector('[data-zoomed]') !== null;
+            // The handle of a drawer has a pull of its own.
+            const isHandle = event.target instanceof Element && event.target.closest('[data-modal-drawer-handle]');
+            if (isHandle) return;
             if (event.touches.length !== 1 || isZoomed || isImageZoomed || isScrolled(event.target, overlay)) return;
             start = { x: event.touches[0]!.clientX, y: event.touches[0]!.clientY };
         };
@@ -75,6 +88,7 @@ export function usePullToClose(viewer: RefObject<HTMLElement | null>, close: () 
                 pulling = true;
                 start.y = clientY;
                 overlay.setAttribute('data-lightbox-pulling', '');
+                drawer()?.setAttribute('data-drawer-dragging', '');
             }
 
             if (event.cancelable) event.preventDefault();
@@ -88,7 +102,8 @@ export function usePullToClose(viewer: RefObject<HTMLElement | null>, close: () 
             }
             // It leaves the way it was pulled.
             letGo();
-            moveTo(overlay.clientHeight);
+            // A drawer slides out from where the finger let it go by itself.
+            if (!drawer()) moveTo(overlay.clientHeight);
         };
 
         overlay.addEventListener('touchstart', onStart, { capture: true, passive: true });

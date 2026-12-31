@@ -42,6 +42,11 @@ export function usePinchZoom(
         const onStart = (event: TouchEvent) => {
             pinch = undefined;
             if (event.touches.length !== 2 || !fittedWidth.current) return;
+            // A finger on the handle of a drawer is already pulling the drawer.
+            const isOnHandle = [...event.touches].some(
+                ({ target }) => target instanceof Element && target.closest('[data-modal-drawer-handle]')
+            );
+            if (isOnHandle) return;
 
             // A finger can land on the backdrop. Its release is part of the pinch, not a click outside the image.
             overlay.setAttribute('data-modal-clickout-ignore', '');
