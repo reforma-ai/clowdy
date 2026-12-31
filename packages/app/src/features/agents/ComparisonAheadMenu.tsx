@@ -14,14 +14,14 @@ import { CreatePullRequest, usePullRequestCreation } from '../changes/CreatePull
 import { remoteActions } from '../changes/changesActions';
 import { showGitFailure } from '../changes/GitFailureDialog';
 import { gitFactsOf, type PlaceFacts } from '../changes/gitFacts';
-import { GitHubMenuSubmenu, pushTargetOf, RemoteActionMenuItem } from '../changes/RemoteMenu';
+import { GitHubMenuSubmenu, OpenPullRequestMenuItem, pushTargetOf, RemoteActionMenuItem } from '../changes/RemoteMenu';
 import { useSourceControlRepository } from '../changes/SourceControlStatus';
 import { useGitFacts } from '../changes/useGitFacts';
 import { useRemoteActions } from '../changes/useRemoteActions';
 import { useFolderGit } from '../openWith';
 import { openWorktreeWorkspace } from './openWorktreeWorkspace';
 
-import type { ChatWorkspace, ProjectFolder, ProjectId } from '@clowdy/protocol';
+import type { ChatWorkspace, GitPullRequestSummary, ProjectFolder, ProjectId } from '@clowdy/protocol';
 import type { Transport } from '../../daemon/transport';
 import type { Place } from '../sidePanel/currentPlace';
 
@@ -33,7 +33,7 @@ export interface ComparisonAheadMenuTarget {
     workspace?: ChatWorkspace;
     worktreePath?: string;
     checkoutBranch?: string;
-    hasOpenPullRequest?: boolean;
+    openRequest?: GitPullRequestSummary;
     onOpenChange?: (open: boolean) => void;
 }
 
@@ -93,7 +93,11 @@ const ComparisonAheadMenuLoaded = observer(function ComparisonAheadMenuLoaded({
     const creating = facts.creatingPullRequest;
     const loadingGit = git === undefined;
     const loadingPullRequest = !facts.status.settled || !facts.pullRequest.settled;
-    const showPullRequestActions = !facts.pr && !target.hasOpenPullRequest;
+    const pr = facts.pr;
+    const openRequest =
+        target.openRequest ??
+        (pr?.head === current && (pr?.state === 'open' || pr?.state === 'draft') ? pr : undefined);
+    const showPullRequestActions = !pr && !openRequest;
     const pushAction = status ? remoteActions(status, facts.switching).find(action => action.id === 'push') : undefined;
     const showGitLabLoading =
         !githubRepository &&
@@ -161,9 +165,12 @@ const ComparisonAheadMenuLoaded = observer(function ComparisonAheadMenuLoaded({
                     creating={creating}
                     showPullRequestActions={showPullRequestActions}
                     requestActions={requestActions}
+                    openRequest={openRequest}
                     loadingPullRequest={showPullRequestActions ? loadingPullRequest : false}
                     onAction={onClose}
                 />
+            ) : openRequest ? (
+                <OpenPullRequestMenuItem request={openRequest} onAction={onClose} />
             ) : showGitLabLoading ? (
                 <SubmenuTrigger>
                     <MenuItem
