@@ -121,6 +121,26 @@ export function loadedProjectBindings(
     return sortBindingsByDevice(root, rawBindings, machineChoices);
 }
 
+/** The devices that have the Space but whose chats are gone from the window since they went offline: they keep a heading that says so. */
+export function lostProjectBindings(
+    root: Pick<RootStore, 'isRemovedDevice' | 'isFolderHidden'>,
+    bindings: readonly DaemonProjectBinding[],
+    spaceProject: ProjectState
+): DaemonProjectBinding[] {
+    return bindings.filter(({ daemonId, project, state, wentOffline }) => {
+        if (!wentOffline || state?.backendOnly || state?.status === 'ready' || root.isRemovedDevice(daemonId))
+            return false;
+        const { folders } = project;
+        const isHidden =
+            !spaceProject.project.personal &&
+            folders.length > 0 &&
+            folders.every(({ id }) =>
+                root.isFolderHidden(spaceProject.id, daemonId, folderHiddenKeys(spaceProject, folders, id))
+            );
+        return !isHidden;
+    });
+}
+
 /** Computes a chat's active run, thread rollup, unread completion state, and status dot tone. */
 export function chatActivityOf({
     chat,
