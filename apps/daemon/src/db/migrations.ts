@@ -1539,4 +1539,24 @@ export const MIGRATIONS: Migration[] = [
             `);
         },
     },
+    {
+        version: 87,
+        up(db) {
+            // Drafts of answered questions that a client brought back after the answer had deleted them.
+            db.run(`
+                DELETE FROM composer_drafts
+                WHERE rowid IN (
+                    WITH answered AS MATERIALIZED (
+                        SELECT r.chat_id, 'question:' || r.chat_id || ':' || json_extract(s.body, '$.questionId') || ':' AS prefix
+                        FROM runs r JOIN stream_items s ON s.run_id = r.id
+                        WHERE r.chat_id IN (SELECT chat_id FROM composer_drafts WHERE draft_key GLOB 'question:*')
+                            AND s.body GLOB '{"kind":"question"*'
+                            AND json_extract(s.body, '$.answer') IS NOT NULL
+                    )
+                    SELECT d.rowid FROM composer_drafts d JOIN answered a ON a.chat_id = d.chat_id
+                    WHERE instr(d.draft_key || ':', a.prefix) = 1
+                );
+            `);
+        },
+    },
 ];
