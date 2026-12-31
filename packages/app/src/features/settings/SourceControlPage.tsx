@@ -27,7 +27,7 @@ import { GitHubSection } from './github/GitHubSection';
 import { GitLabSection } from './gitlab/GitLabSection';
 import { openDeviceSettings } from './openDeviceSettings';
 import { isUsableProvider } from './providers/providerView';
-import { SettingsDaemonScope } from './SettingsDaemonScope';
+import { SettingsDaemonScope, selectedSettingsTransport } from './SettingsDaemonScope';
 import { settingReadError } from './settingReadError';
 import { SshKeySection } from './sshKey/SshKeyCard';
 import { WorktreeCleanupRow } from './WorktreeCleanupRow';
@@ -74,6 +74,14 @@ const AUTO_UPDATE_INTERVAL_OPTIONS: ReadonlyArray<{ id: GitAutoUpdateInterval; l
         },
     },
 ];
+/** The worktree choices a daemon acts on. With an account they are the same on every device, and belong with the preferences of the person. */
+const DeviceWorktreesCard = () => (
+    <SettingsLayout.Card>
+        <WorktreeStartRow />
+        <WorktreeCleanupRow />
+    </SettingsLayout.Card>
+);
+
 
 /** What the daemon of the chosen device keeps: its sign-ins, how it writes commits, and where it starts worktrees. */
 const DeviceSourceControl = observer(function DeviceSourceControl() {
@@ -290,7 +298,11 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_extra_sync()} searchId="source-control.sync">
+            <SettingsLayout.Section
+                title={m.desktop_settings_extra_sync()}
+                description={devicePreferences.isShared ? m.desktop_settings_window_section_description() : undefined}
+                searchId="source-control.sync"
+            >
                 <SettingsLayout.Card>
                     <SettingsLayout.Row
                         searchId="source-control.auto-sync"
@@ -356,20 +368,28 @@ const DeviceSourceControl = observer(function DeviceSourceControl() {
                     </SettingsLayout.Row>
                 </SettingsLayout.Card>
             </SettingsLayout.Section>
-            <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
-                <SettingsLayout.Card>
-                    <WorktreeStartRow />
-                    <WorktreeCleanupRow />
-                </SettingsLayout.Card>
-            </SettingsLayout.Section>
+            {!devicePreferences.isShared && (
+                <SettingsLayout.Section title={m.desktop_settings_worktrees()}>
+    const root = useRootStore();
+    // The part of the device above says when it cannot be reached.
+    const isDeviceReady = selectedSettingsTransport(root) !== undefined;
+
+                    <DeviceWorktreesCard />
+                </SettingsLayout.Section>
+            )}
         </>
     );
 });
 
-/** Settings > Source control: what the chosen device acts on, and below it the preferences of the person that only the app uses. */
+/** Settings > Source control: what the chosen device acts on, and below it the preferences of the person. */
 export const SourceControlPage = observer(function SourceControlPage() {
     return (
         <SettingsLayout.Page>
+                {devicePreferences.isShared && isDeviceReady && (
+                    <SettingsDaemonScope isPart>
+                        <DeviceWorktreesCard />
+                    </SettingsDaemonScope>
+                )}
             <SettingsDaemonScope isPart>
                 <DeviceSourceControl />
             </SettingsDaemonScope>
