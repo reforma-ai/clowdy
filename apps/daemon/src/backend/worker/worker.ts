@@ -13,6 +13,7 @@ import type {
     BackendChatActivityEntry,
     BackendMachineOp,
     BackendMachinePlatform,
+    BackendPushEvent,
     BackendRequestEnvelope,
     BackendServerMessage,
     BackendWorkerMessage,
@@ -35,6 +36,7 @@ function validMessage(value: unknown): boolean {
     const text = (v: unknown) => typeof v === 'string' && v.length > 0 && v.length <= 300;
     if (m.type === 'welcome') return text(m.backendId) && text(m.machineId);
     if (m.type === 'result-ack' || m.type === 'chat-activity-ack') return text(m.id);
+    if (m.type === 'push-state') return typeof m.active === 'boolean';
     // The ephemeral receiver validates its own scope and credentials before execution
     if (m.type === 'github.git') return text(m.id);
     if (m.type !== 'request') return false;
@@ -63,6 +65,8 @@ export function machinePlatform(platform: NodeJS.Platform = process.platform): B
 export interface BackendWorkerOptions {
     ops?: WorkerOps;
     onConnected?: (backendId: string) => void;
+    /** Whether any backend has a phone for `push`. The worker offers pushes only with it. */
+    onPushState?: (active: boolean) => void;
     workspaceFetch?: WorkspaceLocalFetch;
     spaceEnsure?: WorkspaceSpaceEnsure;
     githubResolve?: ConstructorParameters<typeof EphemeralGitReceiver>[1];
@@ -95,6 +99,8 @@ class BackendConnection {
     private inFlight = 0;
     private gitInFlight = 0;
     connected = false;
+    /** The backend has a phone of this machine's owner. Known only while connected. */
+    pushActive = false;
 
     constructor(
         private readonly store: WorkerStore,
@@ -149,6 +155,7 @@ class BackendConnection {
                     version: this.worker.options.version,
                     ops: Object.keys(this.worker.ops) as BackendMachineOp[],
                     ...(this.worker.distro && { distro: this.worker.distro }),
+                    ...(this.worker.onPushState && { push: true as const }),
                 },
             });
         };
@@ -174,6 +181,7 @@ class BackendConnection {
             this.github?.disconnect();
             this.socket = null;
             this.connected = false;
+            this.setPushActive(false);
             if (this.stopped) return;
             this.timer = setTimeout(() => this.open(), this.delay.next());
         };
@@ -191,6 +199,16 @@ class BackendConnection {
         if (!this.connected || entries.length === 0) return false;
         this.send({ type: 'chat-activity', id, entries });
         return true;
+    }
+
+    sendPush(id: string, event: BackendPushEvent): void {
+        if (this.connected && this.pushActive) this.send({ type: 'push', id, event });
+    }
+
+    private setPushActive(active: boolean): void {
+        if (this.pushActive === active) return;
+        this.pushActive = active;
+        this.worker.pushStateChanged();
     }
 
     private receive(message: BackendServerMessage | import('../githubChannel').EphemeralGitRequest): void {
@@ -225,6 +243,7 @@ class BackendConnection {
         }
         if (message.type === 'result-ack') this.store.resultAcked(backendId, message.id);
         else if (message.type === 'chat-activity-ack') return;
+        else if (message.type === 'push-state') this.setPushActive(message.active);
         else if (message.type === 'request') this.request(message);
     }
 
@@ -289,6 +308,7 @@ class BackendConnection {
         this.socket?.close(1000, 'Worker stopping');
         this.socket = null;
         this.connected = false;
+        this.setPushActive(false);
     }
 }
 
@@ -301,10 +321,11 @@ export class BackendWorker {
     readonly spaceEnsure?: WorkspaceSpaceEnsure;
     readonly ops: WorkerOps;
     readonly onConnected?: BackendWorkerOptions['onConnected'];
+    readonly onPushState?: BackendWorkerOptions['onPushState'];
     readonly options: Required<
         Omit<
             BackendWorkerOptions,
-            'ops' | 'githubResolve' | 'workspaceFetch' | 'spaceEnsure' | 'onConnected' | 'distro'
+            'ops' | 'githubResolve' | 'workspaceFetch' | 'spaceEnsure' | 'onConnected' | 'onPushState' | 'distro'
         >
     >;
     readonly githubResolve: BackendWorkerOptions['githubResolve'];
@@ -313,6 +334,7 @@ export class BackendWorker {
     private readonly connections = new Map<string, BackendConnection>();
     private rescan: ReturnType<typeof setInterval> | null = null;
     private active = false;
+    private pushActive = false;
 
     constructor(
         private readonly store: WorkerStore,
@@ -329,6 +351,7 @@ export class BackendWorker {
                   : undefined;
         this.githubResolve = options.githubResolve;
         this.onConnected = options.onConnected;
+        this.onPushState = options.onPushState;
         this.workspaceFetch = options.workspaceFetch;
         this.spaceEnsure = options.spaceEnsure;
         this.ops = options.ops ?? defaultWorkerOps;
@@ -382,6 +405,18 @@ export class BackendWorker {
     chatActivity(backendId: string, entries: BackendChatActivityEntry[]): boolean {
         if (!this.active || entries.length === 0) return false;
         return this.connections.get(backendId)?.sendChatActivity(`act_${crypto.randomUUID()}`, entries) ?? false;
+    }
+
+    /** Sent to each backend that has a phone of the owner, and kept for none that is away. */
+    push(event: BackendPushEvent): void {
+        for (const connection of this.connections.values()) connection.sendPush(`psh_${crypto.randomUUID()}`, event);
+    }
+
+    pushStateChanged(): void {
+        const active = [...this.connections.values()].some(connection => connection.pushActive);
+        if (this.pushActive === active) return;
+        this.pushActive = active;
+        this.onPushState?.(active);
     }
 
     connected(backendId: string): boolean {
