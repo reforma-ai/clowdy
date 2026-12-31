@@ -7,7 +7,9 @@
 /* The message part of the card: the queue, the field and the row. Hidden while a question takes the card, without being taken apart. */
 .message {
     display: flex;
+    flex: 0 1 auto;
     flex-direction: column;
+    min-height: 0;
 }
 
 .message[hidden] {
@@ -18,13 +20,18 @@
 .main {
     position: relative;
     display: flex;
+    flex: 0 1 auto;
     flex-direction: column;
     min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
     cursor: text;
 }
 
 /* The files picked for the message, above the text. */
 .files {
+    flex-shrink: 0;
     margin-bottom: var(--spacing-lg);
     cursor: default;
 }
@@ -39,17 +46,36 @@
 
 /* The text stands one step further in than the plates (the card's inset and this margin), and one step down from the card's edge when nothing is above it. */
 .fieldBox {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: var(--composer-field-min-height, 0);
+    overflow: hidden;
     width: auto;
     margin-inline: var(--spacing-sm);
+}
+
+.fieldBox[data-collapsed] {
+    min-height: 0;
 }
 
 .fieldBox:first-child {
     margin-top: var(--spacing-sm);
 }
 
-/* The text grows with what is typed, up to a share of the window, then scrolls. */
+.field,
+.field > :has(> [contenteditable='true']) {
+    display: flex;
+    flex: 0 1 auto;
+    flex-direction: column;
+    min-height: var(--composer-field-min-height, 0);
+}
+
+/* The text grows with what is typed, up to a share of the visible viewport (or the space a short container leaves), then scrolls. */
 .field :global([contenteditable='true']) {
-    max-height: 40vh;
+    flex: 0 1 auto;
+    min-height: var(--composer-field-min-height, 0);
+    max-height: 40dvh;
     overflow-y: auto;
 }
 
@@ -67,6 +93,7 @@
 
 .row {
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     justify-content: space-between;
     gap: var(--spacing-xs);

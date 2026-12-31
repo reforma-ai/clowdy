@@ -26,16 +26,72 @@
 }
 
 .empty {
+    container: ask-empty / size;
     display: flex;
     flex: 1;
     min-height: 0;
     flex-direction: column;
+    overflow-y: auto;
+    overscroll-behavior-y: contain;
+}
+
+.emptyCenter {
+    display: flex;
+    flex: 1 0 auto;
+    flex-direction: column;
     align-items: center;
     justify-content: center;
     gap: calc(var(--spacing-xxl) * 1.5);
-    padding-bottom: 12vh;
+    min-height: 100%;
+    padding: var(--spacing-xxl) 0 12vh;
+}
+
+.emptyGreetingSlot {
+    display: contents;
 }
 
 .emptyComposer {
-    padding-inline: var(--spacing-xxl);
+    padding-inline: var(--page-inline-inset, var(--spacing-xxl));
+}
+
+@container ask-empty (max-height: 520px) {
+    .emptyCenter {
+        flex: 1 1 0;
+        height: 100%;
+        min-height: 0;
+        justify-content: flex-end;
+        gap: 0;
+        padding: var(--spacing-sm) 0 var(--page-bottom-inset, var(--spacing-md));
+    }
+
+    .emptyGreetingSlot {
+        container: ask-greeting / size;
+        display: flex;
+        flex: 1 1 0;
+        align-items: center;
+        justify-content: center;
+        width: 100%;
+        min-height: 0;
+        overflow: hidden;
+    }
+
+    .emptyComposer {
+        --composer-field-min-height: var(--spacing-20);
+
+        display: flex;
+        flex: 0 1 auto;
+        flex-direction: column;
+        min-height: 0;
+        max-height: 100%;
+    }
+
+    .emptyComposer :global([contenteditable='true']) {
+        min-height: var(--spacing-20) !important;
+    }
+}
+
+@container ask-greeting (max-height: 7rem) {
+    .emptyGreeting {
+        display: none;
+    }
 }

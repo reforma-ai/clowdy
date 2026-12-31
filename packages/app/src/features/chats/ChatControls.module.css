@@ -5,6 +5,7 @@
 .controls {
     container: chat-controls / inline-size;
     display: flex;
+    flex-shrink: 0;
     align-items: center;
     gap: var(--spacing-xs);
     min-width: 0;
