@@ -23,13 +23,15 @@ let container: HTMLDivElement;
 let reactRoot: Root;
 let store: RootStore;
 let phone = true;
+let wideTouch = false;
 const screenListeners = new Set<() => void>();
 
 beforeEach(async () => {
     phone = true;
+    wideTouch = false;
     vi.stubGlobal('matchMedia', (query: string) => ({
         get matches() {
-            return query.includes('767px') && phone;
+            return (query.includes('767px') && phone) || (wideTouch && /1023px|720px/.test(query));
         },
         media: query,
         addEventListener: (_: string, listener: () => void) => screenListeners.add(listener),
@@ -109,6 +111,41 @@ const swipe = (
     });
 
 describe('MobileShell', () => {
+    it('keeps a chat mounted when the wide touch rail opens Info or Changes', async () => {
+        wideTouch = true;
+        await resize(false);
+
+        const chat = track().querySelector('main');
+        const rail = container.querySelector<HTMLElement>('[data-side-navigation] > nav')!;
+        expect(rail).not.toBeNull();
+
+        await press('Info', rail);
+        expect(track().hasAttribute('data-info-beside-chat')).toBe(true);
+        expect(store.selectedProjectUi?.sidePanelCoversChat).toBe(false);
+        expect(chat?.inert).toBe(false);
+
+        await press('Changes', rail);
+        expect(track().hasAttribute('data-info-beside-chat')).toBe(false);
+        expect(store.selectedProjectUi?.sidePanelCoversChat).toBe(true);
+        expect(chat?.inert).toBe(true);
+
+        await press(m.desktop_conversation_chat(), rail);
+        expect(track().querySelector('main')).toBe(chat);
+        expect(chat?.inert).toBe(false);
+    });
+
+    it('opens Settings from the foot of the wide touch rail', async () => {
+        wideTouch = true;
+        await resize(false);
+
+        const rail = container.querySelector<HTMLElement>('[data-side-navigation] > nav')!;
+        const label = m.desktop_settings_command_open_settings();
+        expect(rail.lastElementChild?.getAttribute('aria-label')).toBe(label);
+
+        await press(label, rail);
+        expect(store.ui.settingsOpen).toBe(true);
+    });
+
     it('opens on the chat, and the list and the tools are a press away', async () => {
         expect(view()).toBe('chat');
 
@@ -208,6 +245,19 @@ describe('MobileShell', () => {
             await swipe(280, 100, { count: 1 });
             expect(view()).toBe('list');
             await swipe(340, 140, { count: 1 });
+            expect(view()).toBe('chat');
+        });
+
+        it('uses the usable left edge to interpret swipes with a side inset', async () => {
+            vi.spyOn(track().parentElement!, 'getBoundingClientRect').mockReturnValue(new DOMRect(60, 0, 300, 600));
+
+            await swipe(190, 390, { count: 1 });
+            expect(view()).toBe('list');
+
+            await swipe(340, 140, { count: 1 });
+            expect(view()).toBe('list');
+
+            await swipe(400, 200, { count: 1 });
             expect(view()).toBe('chat');
         });
 

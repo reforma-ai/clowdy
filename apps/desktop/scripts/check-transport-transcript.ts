@@ -39,6 +39,7 @@ try {
         '--eval',
         '(async()=>{for(let i=0;i<150&&!window.acceptance;i++)await new Promise(r=>setTimeout(r,100));if(!window.acceptance)throw new Error("Fixture did not initialize");return window.acceptance()})()',
         '--logs',
+        ...process.argv.slice(4),
     ];
     const child = Bun.spawn(command, { stdout: 'pipe', stderr: 'pipe' });
     const [out, err, code] = await Promise.all([

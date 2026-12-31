@@ -121,7 +121,7 @@ const ROUTE_WORDS = new Set(
         client-trust code comments confirm connect controller-pairings credentials daemon decline delete-origin
         directory ensure execute folders github icon identity import installations invitations labels local-chats
         locations machine-chats machines members memberships memory mine organizations pairings physical-code
-        physical-confirm-desktop physical-requests preferences preview profile recovery redeem request requests
+        physical-confirm-desktop physical-requests preferences preview profile push recovery redeem request requests
         resolved revision revoke revoke-others session sessions settings setup sources space-order spaces state stream
         summary task-attachment-usage task-retention tasks teams terminals transfer unarchive usage user users worker
     `

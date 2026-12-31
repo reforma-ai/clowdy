@@ -18,6 +18,11 @@ export const LATEST_THRESHOLD = 50;
 export function captureScrollPosition(scroll: HTMLElement, bottomInset = 0): ScrollPosition | undefined {
     if (scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop <= LATEST_THRESHOLD) return undefined;
 
+    return captureVisibleScrollPosition(scroll, bottomInset);
+}
+
+/** Keep an anchor even when the first and last messages are both near the viewport. */
+export function captureVisibleScrollPosition(scroll: HTMLElement, bottomInset = 0): ScrollPosition {
     const viewport = scroll.getBoundingClientRect();
     const visibleBottom = viewport.bottom - bottomInset;
     if (visibleBottom <= viewport.top) return { top: scroll.scrollTop };

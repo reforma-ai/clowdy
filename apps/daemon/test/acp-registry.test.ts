@@ -1225,10 +1225,10 @@ describe('AgentRegistry', () => {
             expect(reg.chatTitleProviders()).toEqual([
                 'claude',
                 'codex',
+                'grok',
                 'cursor',
                 'opencode',
                 'copilot',
-                'grok',
                 'hermes',
                 'pi',
             ]);

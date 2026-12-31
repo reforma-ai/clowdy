@@ -19,7 +19,7 @@ const clampWidth = (width: number) => Math.max(TREE_MIN_WIDTH, Math.round(width)
  * it shows the hidden files (the names that start with a dot, and `node_modules`). The last is also a switch in Settings > Files and a key (`filesCommands`).
  */
 export class TreeLayout {
-    open: boolean;
+    private openChoice: boolean | undefined;
     width: number;
     showHidden: boolean;
 
@@ -27,7 +27,7 @@ export class TreeLayout {
         const open = readStored(storage, OPEN_KEY);
         const width = readStored(storage, WIDTH_KEY);
 
-        this.open = open === true;
+        this.openChoice = typeof open === 'boolean' ? open : undefined;
         this.width = typeof width === 'number' && Number.isFinite(width) ? clampWidth(width) : TREE_DEFAULT_WIDTH;
         this.showHidden = readStored(storage, HIDDEN_KEY) === true;
         makeAutoObservable<TreeLayout, 'storage'>(this, { storage: false });
@@ -38,9 +38,17 @@ export class TreeLayout {
         this.showHidden = readStored(this.storage, HIDDEN_KEY) === true;
     }
 
-    toggle(): void {
-        this.open = !this.open;
-        writeStored(this.storage, OPEN_KEY, this.open);
+    get open(): boolean {
+        return this.isOpen();
+    }
+
+    isOpen(defaultOpen = false): boolean {
+        return this.openChoice ?? defaultOpen;
+    }
+
+    toggle(defaultOpen = false): void {
+        this.openChoice = !this.isOpen(defaultOpen);
+        writeStored(this.storage, OPEN_KEY, this.openChoice);
     }
 
     setWidth(width: number): void {

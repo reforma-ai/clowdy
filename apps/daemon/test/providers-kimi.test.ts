@@ -18,7 +18,14 @@ const setup = (version = '2.8.1') => fakeCliRig('kimi', kimi, version);
 
 describe('Kimi Code as a provider', () => {
     test('is registered after Cursor, starts `kimi acp` and names `kimi login` as the sign-in', async () => {
-        expect(PROVIDERS.map(provider => provider.spec.id).slice(0, 4)).toEqual(['claude', 'codex', 'cursor', 'kimi']);
+        expect(PROVIDERS.map(provider => provider.spec.id).slice(0, 6)).toEqual([
+            'claude',
+            'codex',
+            'antigravity',
+            'grok',
+            'cursor',
+            'kimi',
+        ]);
         expect(kimi.spec).toMatchObject({
             id: 'kimi',
             name: 'Kimi Code',

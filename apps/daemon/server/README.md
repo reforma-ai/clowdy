@@ -198,7 +198,8 @@ The browser is on the Mac, never on the host, so a login that sends the browser 
 | Agent | On a server |
 | --- | --- |
 | Codex | `codex login --device-auth`: a link and a code. The ChatGPT account or workspace must allow device-code sign-in |
-| Kimi Code, Copilot, Grok, Hermes | their own device-code login (`kimi login`, `copilot login --device-code`, `grok login --device-auth`, `hermes auth add nous --type oauth --no-browser`): a link and a code |
+| Kimi Code, Copilot, Hermes | their own device-code login (`kimi login`, `copilot login --device-code`, `hermes auth add nous --type oauth --no-browser`): a link and a code |
+| Grok | `grok login --device-auth`: a link with no code, and it finishes by itself |
 | Cursor | `cursor-agent login`: a link; the program waits for the answer, and nothing is entered |
 | Claude Code, Antigravity | the login (`claude auth login --claudeai`, `agy acp --login`) prints a link and waits on its standard input for the code the page shows: the card shows the link and a box, and what you paste goes to the program on the host and nowhere else (it is never logged or shown again) |
 | Pi, OpenCode | a login only a terminal runs (Pi's `/login` menu; `opencode auth login` picks an integration and a method, and OpenAI has a method named `chatgpt-headless`): the card has **Sign in in terminal**, which opens a terminal on this host, in the personal space, with the command already typed and run, so you never need an ssh connection of your own. The terminal ends when the login does and the card reads the sign-in again |
@@ -343,6 +344,27 @@ For local testing only, set `CLOWDY_BACKEND_MAIL_DEVELOPMENT=1` and either
 `CLOWDY_BACKEND_SMTP_TLS=none` for a disposable SMTP capture service or
 `CLOWDY_BACKEND_MAIL=file` with an absolute `CLOWDY_BACKEND_MAIL_DIR`. Never
 use development mail settings for real accounts.
+
+## Push notifications
+
+A backend with keys for Google or Apple tells a signed-in phone about a chat that finished, failed or needs an answer while the app is closed. Without keys the phones keep the notifications they show themselves. The keys must belong to the project and the team that the phone apps are built with, so this is for Clowdy Cloud and not for a backend that serves the published apps.
+
+Put the files beside the settings and let only the service account read them:
+
+```sh
+install -m 600 firebase.json ~/.config/clowdy/fcm-service-account.json
+install -m 600 AuthKey_KEYID12345.p8 ~/.config/clowdy/apns-key.p8
+```
+
+Then name them with their full paths in `~/.config/clowdy/backend.env` and restart the backend:
+
+| Variable | Value |
+| --- | --- |
+| `CLOWDY_BACKEND_FCM_SERVICE_ACCOUNT` | Path to the JSON key of the Firebase service account, for Android |
+| `CLOWDY_BACKEND_APNS_KEY` | Path to the `.p8` key from Apple, for iPhone and iPad |
+| `CLOWDY_BACKEND_APNS_KEY_ID`, `CLOWDY_BACKEND_APNS_TEAM_ID` | The 10-character IDs of that key and of the team |
+
+Each platform is on only with all its settings. A part of the Apple ones, or a file that is missing or not valid, stops the start with a message that names the setting. The server needs outgoing HTTPS to `oauth2.googleapis.com`, `fcm.googleapis.com` and `api.push.apple.com`. The title of the chat passes through to Google or Apple and is not kept. `uninstall --purge` does not know these files: delete them yourself.
 
 ## Task attachment storage
 

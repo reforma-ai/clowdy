@@ -259,6 +259,8 @@ export interface ActivityNewChatDraft {
 export interface ActivitySnapshot {
     /** The daemon emits durable whole-chat completion generations. */
     chatCompletions?: boolean;
+    /** The daemon takes `failure:<chatId>` in a read state (`failureReadId`). An older one refuses the whole update for it. */
+    failureReads?: true;
     chats: ActivityChat[];
     runs: ActivityRun[];
     /** Per-actor chat read state indexed by `ProjectId`. Present on daemons that support synced read state. */

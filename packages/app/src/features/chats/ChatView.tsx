@@ -227,7 +227,7 @@ export function ChatView({
             composer.current?.acceptQuestionDraft(answerKey);
         }
     };
-    const chatVisible = sideChat || (!root.ui.settingsOpen && !panel.expanded);
+    const chatVisible = sideChat || (!root.ui.settingsOpen && !root.ui.chatListOpen && !panel.expanded);
     const surfaceScope: SurfaceScope = sideChat ? 'side' : 'main';
     const surfaceKey = `chat:${chat.id}`;
     const [cancelledTimeoutQuestionId, setCancelledTimeoutQuestionId] = useState<string>();
@@ -318,6 +318,7 @@ export function ChatView({
                 <ConversationView
                     ref={streamView}
                     compactComposer={sideChat}
+                    splitComposer={!sideChat && canCompose}
                     showWorkProgress={composerBannerPreferences.isShownAbove(
                         'workProgress',
                         summaryColumn && infoPanelPreferences.isShown('workProgress')

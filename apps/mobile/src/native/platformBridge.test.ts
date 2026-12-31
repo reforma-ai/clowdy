@@ -3,9 +3,15 @@ import {
     getMobilePlatformHooks,
     registerNativeBackHandler,
 } from '@clowdy/app/platform/mobileHooks';
+import { observable, runInAction } from 'mobx';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import { attachMobileRoot, installPlatformBridge, onNotificationClick } from './platformBridge';
+import {
+    attachMobileRoot,
+    installPlatformBridge,
+    onNotificationClick,
+    requestNotificationsOnLaunch,
+} from './platformBridge';
 
 import type { RootStore } from '@clowdy/app/stores';
 
@@ -19,16 +25,61 @@ const boundary = vi.hoisted(() => {
             }),
         };
     });
+    const backendConnections = [
+        {
+            id: 'cloud',
+            name: 'Clowdy Cloud',
+            url: 'https://cloud.clowdy.app',
+            backendId: 'cloud-backend',
+            kind: 'remote' as const,
+            builtin: true,
+            ca: null,
+            user: { id: 'user-1', name: 'Max' },
+            status: 'connected' as const,
+        },
+        {
+            id: 'self',
+            name: 'Self-hosted',
+            url: 'https://self.example',
+            backendId: 'self-backend',
+            kind: 'remote' as const,
+            builtin: false,
+            ca: null,
+            user: { id: 'user-2', name: 'Max' },
+            status: 'connected' as const,
+        },
+    ];
     return {
         listeners,
         listen,
+        backendConnections,
         getPlatform: vi.fn(() => 'android'),
+        getInfo: vi.fn(async () => ({ id: 'app.clowdy.mobile', version: '0.1.0' })),
         closeAll: vi.fn(async () => undefined),
+        isPushConfigured: vi.fn(async () => ({ configured: true })),
         rmdir: vi.fn(async (_options: unknown) => undefined),
         checkPermissions: vi.fn(async () => ({ display: 'granted' })),
         requestPermissions: vi.fn(async () => ({ display: 'granted' })),
         createChannel: vi.fn(async (_channel: unknown) => undefined),
         schedule: vi.fn(async (_options: unknown) => undefined),
+        pushRegister: vi.fn(async () => undefined),
+        getDeliveredNotifications: vi.fn(async () => ({ notifications: [] as any[] })),
+        removeDeliveredNotifications: vi.fn(async (_delivered: unknown) => undefined),
+        backendRequest: vi.fn(
+            async (req: {
+                connectionId: string;
+                path: string;
+            }): Promise<{
+                ok: boolean;
+                status: number;
+                body: unknown;
+            }> => {
+                if (req.path === '/v1/session/push') {
+                    return { ok: true, status: 200, body: { active: req.connectionId === 'cloud' } };
+                }
+                return { ok: true, status: 200, body: [] };
+            }
+        ),
         share: vi.fn(async (_options: unknown) => ({ activityType: '' })),
         writeFile: vi.fn(async (_options: unknown) => ({ uri: 'file:///cache/shared.bin' })),
         minimize: vi.fn(async () => undefined),
@@ -38,6 +89,7 @@ const boundary = vi.hoisted(() => {
 vi.mock('@capacitor/app', () => ({
     App: {
         addListener: boundary.listen,
+        getInfo: boundary.getInfo,
         minimizeApp: boundary.minimize,
     },
 }));
@@ -75,10 +127,31 @@ vi.mock('@capacitor/local-notifications', () => ({
         schedule: boundary.schedule,
     },
 }));
+vi.mock('@capacitor/push-notifications', () => ({
+    PushNotifications: {
+        addListener: boundary.listen,
+        register: boundary.pushRegister,
+        getDeliveredNotifications: boundary.getDeliveredNotifications,
+        removeDeliveredNotifications: boundary.removeDeliveredNotifications,
+    },
+}));
 vi.mock('@clowdy/app/theme', () => ({ onSystemBarThemeChange: () => () => undefined }));
 vi.mock('./androidUpdates', () => ({ androidUpdates: { check: async () => null } }));
-vi.mock('./clowdyNative', () => ({ isNativeMobile: () => true, ClowdyNative: { wsCloseAll: boundary.closeAll } }));
-vi.mock('./mobileBackends', () => ({ mobileBackends: { wakeSignInPoll: boundary.wakePoll } }));
+vi.mock('./clowdyNative', () => ({
+    isNativeMobile: () => true,
+    ClowdyNative: { wsCloseAll: boundary.closeAll, isPushConfigured: boundary.isPushConfigured },
+}));
+vi.mock('./mobileBackends', () => ({
+    mobileBackends: {
+        wakeSignInPoll: boundary.wakePoll,
+        onBeforeSignOut: () => () => undefined,
+        bridge: {
+            list: async () => boundary.backendConnections,
+            request: boundary.backendRequest,
+            onChange: () => () => undefined,
+        },
+    },
+}));
 
 let stop: () => void;
 beforeEach(async () => {
@@ -134,6 +207,7 @@ describe('native platform integration', () => {
 
     it('presents iPhone notifications in the foreground and adds sound only when requested', async () => {
         stop();
+        boundary.createChannel.mockClear();
         boundary.getPlatform.mockReturnValue('ios');
         stop = installPlatformBridge();
         const notifications = getMobilePlatformHooks().notifications!;
@@ -173,7 +247,7 @@ describe('native platform integration', () => {
         );
     });
 
-    it('requests notification permission only through its explicit action', async () => {
+    it('does not request notification permission when delivering or resuming', async () => {
         const notifications = getMobilePlatformHooks().notifications!;
         boundary.checkPermissions.mockResolvedValueOnce({ display: 'prompt' });
         await notifications.show(notification, true);
@@ -185,6 +259,19 @@ describe('native platform integration', () => {
         boundary.listeners.get('appStateChange')!({ isActive: true });
         await expect(notifications.requestPermission()).resolves.toBe('granted');
         expect(boundary.requestPermissions).toHaveBeenCalledTimes(1);
+    });
+
+    it('asks for notifications on launch only when the system has never asked', async () => {
+        for (const display of ['granted', 'denied', 'prompt-with-rationale']) {
+            boundary.checkPermissions.mockResolvedValueOnce({ display });
+            await requestNotificationsOnLaunch();
+        }
+        expect(boundary.requestPermissions).not.toHaveBeenCalled();
+        boundary.checkPermissions.mockResolvedValueOnce({ display: 'prompt' });
+        await requestNotificationsOnLaunch();
+        expect(boundary.requestPermissions).toHaveBeenCalledTimes(1);
+        boundary.checkPermissions.mockRejectedValueOnce(new Error('unavailable'));
+        await expect(requestNotificationsOnLaunch()).resolves.toBeUndefined();
     });
 
     it('wakes the root and sign-in polling after resume and reconnection', () => {
@@ -208,5 +295,71 @@ describe('native platform integration', () => {
         expect(handle).toHaveBeenCalledTimes(2);
         unregister();
         expect(dispatchNativeBack()).toBe(false);
+    });
+
+    it('creates Android notification channels on launch before any local notification', () => {
+        expect(boundary.createChannel).toHaveBeenCalledTimes(2);
+        expect(boundary.createChannel).toHaveBeenCalledWith(
+            expect.objectContaining({ id: 'chat-activity', importance: 4 })
+        );
+        expect(boundary.createChannel).toHaveBeenCalledWith(
+            expect.objectContaining({ id: 'chat-activity-silent', importance: 2 })
+        );
+    });
+
+    it('suppresses background local notifications only for backends with active push', async () => {
+        await vi.waitFor(() => expect(boundary.pushRegister).toHaveBeenCalledTimes(1));
+        boundary.listeners.get('registration')!({ value: 'fcm-token-1' });
+        await vi.waitFor(() => expect(boundary.backendRequest).toHaveBeenCalledTimes(2));
+
+        const notifications = getMobilePlatformHooks().notifications!;
+        const cloudChat = { ...notification, daemonId: 'enrolled:cloud:m1' };
+        const selfChat = { ...notification, daemonId: 'enrolled:self:m2' };
+
+        // Foreground: local notifications still show for every backend (pushes have presentationOptions: []).
+        await notifications.show(cloudChat, true);
+        expect(boundary.schedule).toHaveBeenCalledTimes(1);
+
+        // Background: active push backend stays silent, inactive backend still schedules locally.
+        boundary.listeners.get('appStateChange')!({ isActive: false });
+        await notifications.show(cloudChat, true);
+        expect(boundary.schedule).toHaveBeenCalledTimes(1);
+        await notifications.show(selfChat, true);
+        expect(boundary.schedule).toHaveBeenCalledTimes(2);
+    });
+
+    it('queues a cold-start push tap until a listener subscribes and clears delivered notifications when opening a chat', async () => {
+        boundary.getDeliveredNotifications.mockResolvedValue({
+            notifications: [{ id: '42', tag: 'chat-open', data: { chatId: 'chat-open' } }],
+        });
+
+        boundary.listeners.get('pushNotificationActionPerformed')!({
+            actionId: 'tap',
+            notification: { id: 'p1', data: { projectId: 'proj-cold', chatId: 'chat-cold', machineId: 'm1' } },
+        });
+        const clicked = vi.fn();
+        const unsubscribe = onNotificationClick(clicked);
+        expect(clicked).toHaveBeenCalledWith({
+            projectId: 'proj-cold',
+            chatId: 'chat-cold',
+        });
+        unsubscribe();
+
+        const selectedProjectUi = observable({ chatId: null as string | null, draft: false });
+        const root = observable({
+            wake: vi.fn(),
+            showsProjectScreen: true,
+            selectedProjectUi,
+        });
+        const detach = attachMobileRoot(root as unknown as RootStore);
+        runInAction(() => {
+            selectedProjectUi.chatId = 'chat-open';
+        });
+        await vi.waitFor(() =>
+            expect(boundary.removeDeliveredNotifications).toHaveBeenCalledWith({
+                notifications: [{ id: '42', tag: 'chat-open', data: { chatId: 'chat-open' } }],
+            })
+        );
+        detach();
     });
 });

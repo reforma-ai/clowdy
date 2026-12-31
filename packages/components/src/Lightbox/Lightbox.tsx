@@ -83,7 +83,7 @@ const SCROLL_STEP = 80;
  * With a `gallery` it lists thumbnails beside the image and steps between images by click and arrow keys.
  * An image is shown whole, except a very tall one, which fits the width and scrolls with the overlay. A click shows one that is
  * scaled down at its own size, and the next click fits it again. While there is somewhere to scroll, up and down scroll instead of stepping.
- * On a phone it fills the screen with the image in the middle. Pinching resizes the image, and a pull down closes it at its fitted size.
+ * On a phone it is a full-height bottom drawer, where the image scrolls under the title. Pinching resizes the image, and a pull down closes it at its fitted size.
  */
 export const Lightbox = observer(function Lightbox({
     id,
@@ -154,7 +154,7 @@ export const Lightbox = observer(function Lightbox({
 
     useLayoutEffect(() => {
         if (isOpen) {
-            overlayOf(viewerRef.current)?.scrollTo({ top: 0, left: 0 });
+            scrollerOf(viewerRef.current)?.scrollTo({ top: 0, left: 0 });
         }
     }, [isOpen, currentKey]);
 
@@ -171,12 +171,12 @@ export const Lightbox = observer(function Lightbox({
             }
 
             const isVertical = event.key === 'ArrowUp' || event.key === 'ArrowDown';
-            const overlay = overlayOf(viewerRef.current);
+            const scroller = scrollerOf(viewerRef.current);
             const scrolls =
-                !!overlay &&
+                !!scroller &&
                 (isVertical
-                    ? overlay.scrollHeight > overlay.clientHeight
-                    : images.length < 2 && overlay.scrollWidth > overlay.clientWidth);
+                    ? scroller.scrollHeight > scroller.clientHeight
+                    : images.length < 2 && scroller.scrollWidth > scroller.clientWidth);
 
             if (!scrolls && images.length < 2) {
                 return;
@@ -187,7 +187,7 @@ export const Lightbox = observer(function Lightbox({
             event.stopPropagation();
 
             if (scrolls) {
-                overlay.scrollBy({ [isVertical ? 'top' : 'left']: by * SCROLL_STEP });
+                scroller.scrollBy({ [isVertical ? 'top' : 'left']: by * SCROLL_STEP });
             } else {
                 // Past either end it wraps.
                 show(imageKey(images[(index + by + images.length) % images.length]!));
@@ -211,7 +211,6 @@ export const Lightbox = observer(function Lightbox({
                 isOpen={isOpen}
                 onOpenChange={setOpen}
                 type="overlay"
-                compact="window"
                 scrollable="overlay"
                 class={styles.window}
                 overlayClass={styles.overlay}
@@ -262,9 +261,11 @@ export const Lightbox = observer(function Lightbox({
                         </Box>
                     </Show>
                     <div className={styles.picture} data-described={current.description ? '' : undefined}>
-                        <LightboxStage key={currentKey} src={current.src} alt={current.alt} error={current.error} />
+                        <div className={styles.scroller} data-slot="lightbox-scroller">
+                            <LightboxStage key={currentKey} src={current.src} alt={current.alt} error={current.error} />
+                        </div>
                         <Box className={styles.caption} gap="xxs">
-                            <Text variant="md" weight="500" truncate>
+                            <Text variant="md" weight="500" truncate className={styles.title}>
                                 {current.label ?? current.alt}
                             </Text>
                             <Show when={current.description}>
@@ -361,9 +362,13 @@ export function LightboxHost({
     );
 }
 
-/** The overlay is what scrolls when the image is larger than the screen. */
-function overlayOf(element: HTMLElement | null): HTMLElement | null {
-    return element?.closest<HTMLElement>('[data-modal-overlay]') ?? null;
+/** What scrolls when the image is larger than its room: the overlay, or the place of the image in a drawer. */
+function scrollerOf(element: HTMLElement | null): HTMLElement | null {
+    const overlay = element?.closest<HTMLElement>('[data-modal-overlay]') ?? null;
+
+    return overlay?.hasAttribute('data-modal-drawer')
+        ? overlay.querySelector<HTMLElement>('[data-slot="lightbox-scroller"]')
+        : overlay;
 }
 
 /**
@@ -439,7 +444,7 @@ const LightboxStage = observer(function LightboxStage({
         const { anchor } = zoom;
         const { left, top, width, height } = imageBounds(image);
 
-        overlayOf(image)?.scrollBy({
+        scrollerOf(image)?.scrollBy({
             left: left + anchor.x * width - anchor.clientX,
             top: top + anchor.y * height - anchor.clientY,
         });

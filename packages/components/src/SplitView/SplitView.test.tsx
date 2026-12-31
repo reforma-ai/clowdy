@@ -104,6 +104,14 @@ afterEach(() => {
 });
 
 describe('where both columns fit', () => {
+    it('shows both columns on a wide touch screen', async () => {
+        await setPhone(true);
+        await draw();
+
+        expect(isShown('Text')).toBe(true);
+        expect(isShown('Tree')).toBe(true);
+    });
+
     it('shows them side by side on an edge to drag, with the actions in the sidebar', async () => {
         await draw();
 
@@ -194,6 +202,7 @@ describe('where both columns fit', () => {
 describe('on a phone', () => {
     beforeEach(() => {
         phone = true;
+        boxWidth = 400;
     });
 
     it('shows one column, whatever is remembered for both, with no edge to drag', async () => {
@@ -250,6 +259,7 @@ describe('on a phone', () => {
 
     it('goes back to the remembered layout when the screen grows', async () => {
         await draw({ open: false });
+        boxWidth = 900;
         await setPhone(false);
 
         expect(isShown('Text')).toBe(true);
