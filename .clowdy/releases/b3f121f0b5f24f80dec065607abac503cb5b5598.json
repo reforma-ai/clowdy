@@ -1,0 +1,12 @@
+{
+    "source": "b3f121f0b5f24f80dec065607abac503cb5b5598",
+    "desktop": {
+        "kind": "shell",
+        "version": "0.1.20"
+    },
+    "cloud": true,
+    "mobileWeb": true,
+    "android": true,
+    "ios": false,
+    "notes": "- fix(mobile): allow full-width panel swipes in chat (3a0bae3b3)\n- feat(mobile): dismiss compact drawers by swiping down anywhere (54074f99b)\n- feat(app): expose run concurrency in delegation settings (1f63f448d)\n- feat(daemon): configure parallel run limits per device (6faa79907)\n- fix(worktree): split failed setup footer buttons across opposite edges (5a45a0f93)\n- fix(app): keep direct replies outside worked activity (c89b947a3)\n- fix(daemon): distinguish chat replies from work progress (4f5e553b3)\n- Use contrast color for SSH approval Allow button (d035e1653)\n- fix(components): hide custom scrollbars on touch input (208c009e2)\n- fix(daemon): include queued steers in the first prompt (f14f94bd2)\n- fix(worktree): place branch beside setup title and move log toggle into card header (ce5229e3d)\n- chore(release): rename Nightly channel to Canary across UI, CI, and docs (edc181069)\n- feat(app): add quick Hide menu to chat banners and make last run optional (fba24537a)\n- feat(devices): duplicate account toggle in Settings menu and add per-Space Hide device (2a195d4c0)\n- feat(app): move device ssh key section to security settings (afb7a708b)\n- chore(app): place Always show chat info below Close panel with last tab (25a992177)\n- feat(app): move info panel settings into Appearance Side panel (d0eea841e)\n- ci(mobile): publish Mobile Web OTA feeds and unify mobile shell releases (4636632eb)\n- feat(ota): wire mobile Web OTA in About and allow two-way channel switching (f5c5e3bd4)\n- feat(app): add row icons across source control settings cards (dc0326f62)\n- feat(app): move info panel section settings into a modal (d78e0a793)\n- feat(mobile): add native Android and iOS Web OTA plugins and unified shell (8ff7d47a7)\n- feat(mobile): add native hardware ssh key plugins (f4797d00b)\n- fix(mobile): show inline status dot in android notifications (fb1fbfbcf)\n- fix(mobile): correlate push and local notifications by event id (756f5c8eb)"
+}
