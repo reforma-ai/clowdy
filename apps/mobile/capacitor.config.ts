@@ -5,10 +5,9 @@ import { KeyboardResize } from '@capacitor/keyboard';
 
 import type { CapacitorConfig } from '@capacitor/cli';
 
-const nightly = process.env.CLOWDY_MOBILE_CHANNEL === 'nightly';
 const config: CapacitorConfig = {
-    appId: nightly ? 'app.clowdy.mobile.nightly' : 'app.clowdy.mobile',
-    appName: nightly ? 'Clowdy Nightly' : 'Clowdy',
+    appId: 'app.clowdy.mobile',
+    appName: 'Clowdy',
     webDir: 'dist',
     plugins: {
         CapacitorHttp: { enabled: false },
