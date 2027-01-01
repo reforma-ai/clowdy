@@ -63,22 +63,28 @@ An Agent step ends with an explicit report (7): success, failure or needs a pers
 
 **Review** (34) starts one to five reviewers at once. Each has a role and an instruction, for example code review and security review. Clowdy chooses and starts them, so the agent that did the work has no say in who checks it or what they are told.
 
-- Clowdy commits the work first, and every reviewer reads that same commit in the run's folder. Reviewers get the task, the changes and the results of Scripts, but not the working agent's opinion of its work. They are told not to edit. If the folder changed, Clowdy puts the commit back and says so in the run.
-- Each reviewer works in its own new chat and returns a list of findings: where, why, and **must fix** or **suggestion**.
-- Clowdy waits for all of them. The step passes when every reviewer has finished and no must fix is open. A reviewer that could not finish is retried, then the run waits for a person. It never counts as a pass.
-- Suggestions never return work. They are listed in the PR.
-- With must fix findings, all lists go to the chosen earlier Agent step as one message. The agent answers each one: fixed, or disagrees and says why.
-- The steps in between run again, then the same reviewers continue their chats. They check their open findings and what changed since. Anything new about code that did not change is a suggestion, so the circle closes.
+- **Round.** Clowdy commits the work, and every reviewer reads that same commit at the same time. Reviewers get the task, the changes and the results of Scripts, but not the working agent's opinion of its work. Each works in its own new chat.
+- **Findings.** A reviewer returns a list: where, why, and one of three marks. **Fix myself**, **return** to the agent, or **suggestion**. The reviewer's instruction says in plain words what belongs where, for example "fix serious mistakes and obvious bugs yourself, return what is disputable". There is no separate rule builder.
+- **Fix myself** exists only when the step allows reviewers to fix (35). While reading, nobody edits. When all have finished, those with something to fix do it one after another in the same folder, each with its own commit. Two reviewers therefore never overwrite each other. Without that permission reviewers only read, and if the folder changed Clowdy puts the commit back and says so in the run.
+- **Return.** All returned findings go to the chosen earlier Agent step as one message. The agent answers each one: fixed, or disagrees and says why. Only the reviewer who raised a finding can close it.
+- **Suggestion** never starts another round. Suggestions are listed in the PR.
+- **Next round.** After any change to the code, by the agent or by a reviewer, the Scripts between that Agent step and the Review run again, then the same reviewers continue their chats. They check their open findings and what changed since, including the fixes of the other reviewers. Anything new about code that did not change is a suggestion, so the circle closes.
+- A single reviewer who fixed something is not checked by another one. Its fixes are then covered by the Scripts only, and the PR lists them as made by the reviewer.
+- A reviewer that could not finish is retried, then the run waits for a person. It never counts as a pass.
 - Without an Agent step to return to, the findings are the result of the run.
 
-**When the circle stops.** Clowdy counts and decides, not an agent:
+**When the circle stops.** Reviewers judge the code, and Clowdy decides about the circle. After each round, when every reviewer has finished, it counts. The agent that did the work has no say.
 
-| What happened | Then |
+| After a round | Then |
 | --- | --- |
-| No must fix is open | The next step |
+| No open finding, and the code did not change in this round | The next step |
+| Reviewers fixed something themselves | Scripts and one more round over those fixes |
+| Something was returned | The agent works, then Scripts and one more round |
 | The agent disagreed, and the reviewer still insists | A person decides at once |
-| The agent changed nothing, and a must fix is open | A person decides at once |
-| Work came back 3 times, and a must fix is open | Draft PR with the list, and a person decides |
+| The agent changed nothing, and a finding is still open | A person decides at once |
+| The third repeat is over, and a finding is still open | Draft PR with the list, and a person decides |
+
+The limit of 3 covers every repeat, whoever changed the code.
 
 An automation with a Review step tells its agent not to call reviewers of its own, so nothing is checked twice.
 
@@ -88,7 +94,7 @@ An automation with a Review step tells its agent not to call reviewers of its ow
 
 **Return to an earlier step** (23). "If it fails" is set per step: stop the run (**Default**), or return to a chosen earlier Agent step. Its main uses are a Script with the project's own tests and a Review step.
 
-- A Script returns work when it exits with an error. A Review returns work by its must fix findings. Failure of an Agent step means it could not do its job, and it stops the run. A lost connection, a provider error or a time limit does not return work either.
+- A Script returns work when it exits with an error. A Review returns work by its returned findings. Failure of an Agent step means it could not do its job, and it stops the run. A lost connection, a provider error or a time limit does not return work either.
 - The earlier step continues in its own chat and worktree with the reason: the findings, or the exit code and the end of the output. The steps after it then run again in order, each in the chat it already has. The form shows which steps would run again, since a Script may repeat side effects.
 - At most 3 returns per step in one run. The count does not reset when another step returns work. **Default**
 - After the third, the work is not lost (30): when the result is a pull request or a merge, Clowdy opens a draft PR with the open problems listed, and the run waits for a person. Choices: accept as it is, which marks the PR ready, send back with a comment, or cancel, which leaves the draft. With another result the run waits with the same choices and no PR.
@@ -205,6 +211,7 @@ Three ready automations are offered on the empty screen and when adding a new on
 | Review a PR | A PR or MR from the team opens, or the agent is tagged | One Agent step. On a tag it does what the tag asks | Same, per PR | Comments, and commits to that PR when the tag asks for a change |
 | Scheduled upkeep | Weekly | One Agent step that updates dependencies and repairs what broke, then the test command | Same | Pull request |
 
+- Its reviewers may fix, with the instruction "fix serious mistakes and obvious bugs yourself, return what is disputable".
 - Tests come before the review, so reviewers do not spend time on broken work. Either reviewer can be removed.
 - The test command is a Script step that returns work to the agent when it fails. The form asks for the command, and it can be left empty.
 - On a schedule the agent continues its one chat and decides for itself (33). It is told what happened to its earlier PR, so it can add to it, start afresh or stop because the last one still waits for people.

@@ -2,7 +2,7 @@
 
 Feature task `CLO-1347`, part of `CLO-279`. [Specification](spec.md), [decisions](decisions.md), [research](research/index.md), [mockup](mockup.html).
 
-Status: waiting for the user's approval. No stage starts before it. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
+Status: approved by the user on 2027-01-01. Stages 1 and 9 are in progress. The outcome and checks of each stage are on its task. This file holds order, ownership and steps.
 
 ## Rules for every stage
 
@@ -45,7 +45,7 @@ Status: waiting for the user's approval. No stage starts before it. The outcome 
    - [ ] Stop that is delivered after access is removed
    - [ ] Same and new chat per subject, recovery after restarts
    - [ ] Return to an earlier Agent step in its own chat with the reason, draft PR after the third
-   - [ ] Rounds of review: answers to findings, the same reviewers again, early stop on a dispute or no change
+   - [ ] Rounds of review: answers to findings, fixes by reviewers in turn, the same reviewers again, early stop on a dispute or no change
 6. - [ ] Mockup of the additions, accepted by the user before the code
    - [ ] Entry button, runs list, run screen, form, phone layout
    - [ ] Automation chats out of the main list and search
@@ -111,7 +111,6 @@ Milestone A is usable by itself, and the user can try it before B and C are fini
 
 ## Needed from the user
 
-- Approval of this plan
 - Before the code of stage 6: a look at the mockup of the additions
 - Before stage 13: new permissions and event delivery for the Clowdy GitHub App, and a test repository
 - Before stage 14: a GitLab test project
