@@ -2985,7 +2985,7 @@
     "desktop_settings_chat_show_work_progress": "Показывать ход работы",
     "desktop_settings_chat_show_work_progress_desc": "Показывает список шагов работы над полем сообщения",
     "desktop_settings_chat_show_ci": "Показывать запуски CI",
-    "desktop_settings_chat_show_ci_desc": "Показывает активные запуски CI над полем сообщения",
+    "desktop_settings_chat_show_ci_desc": "Показывает запуски CI чата в конце переписки",
     "desktop_settings_providers_not_listed": "Фоновая служба не сообщила о доступных агентах",
     "desktop_settings_providers_looking": "Поиск агентов…",
     "desktop_settings_chat_busy_enter_help": "Отправьте сообщение в текущем ходе или поставьте его в очередь на следующий. Нажмите {shortcut}, чтобы выбрать другой вариант, или откройте меню кнопки отправки правым кликом или долгим нажатием.",
