@@ -19,3 +19,12 @@ The bundled Linux entry points passed the standalone daemon smoke with an ACP fi
 The button is an opt-in action on packaged macOS and Windows. It exposes the local terminal command in new terminals. Desktop's single-instance lock coordinates simultaneous launches. The CLI keeps its own standard input, output and exit codes while Desktop starts without opening a window. Linux keeps using the service it already ships.
 
 Native verification remains open. Use installed macOS and Windows builds to check PATH updates, non-ASCII installation paths, opening Desktop during a cold start, and concurrent CLI calls immediately after reboot.
+
+## Scripted chat lifecycle
+
+The local CLI already persists chats and prints their IDs, but a script loses access to the result when its waiting process exits. Project snapshots contain chat and run state at a matching event cursor. A chat reuses its orchestrator run ID across turns, so a follow-up must start from the event position of the new message. The existing agent-session CLI already has its own credential and command boundary.
+
+- [x] CLO-1361. Add `run --detach`, `status`, and `wait`. Use a Space ID and root chat ID to inspect the latest turn and collect its result from a separate process. Use the stored result if the turn finished before the waiter connected. Verified active and completed turns, timeouts, wrong-Space rejection, and the existing agent-session boundary.
+- [x] CLO-1362. Add `send` for a follow-up after a root chat's run finishes. Refuse an active run or pending queue before enqueueing. Correlate the wait with the new turn on the reused run and save its reply before another turn can change the history. Verified consecutive turns, refusal during an active run, and a detached follow-up collected by another process.
+
+Use the existing local daemon connection and keep the current `run` output and wait behavior. The first package covers lifecycle commands for root chats on the same device. The packaged launcher needs no changes.
