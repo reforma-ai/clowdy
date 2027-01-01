@@ -33,6 +33,10 @@ export function questionAnswerKey(chatId: string, questionId: string, subQuestio
 export const questionNoteKey = (chatId: string, questionId: string): string =>
     `${questionAnswerKey(chatId, questionId)}:`;
 
+/** Per-question note draft key, distinguished from the sub-question answer by a trailing separator. */
+export const questionSubNoteKey = (chatId: string, questionId: string, subQuestionId: string): string =>
+    `${questionAnswerKey(chatId, questionId, subQuestionId)}:`;
+
 export function useSentQuestionNotes(chatId: string, engine: string | undefined, stream: RunStream | undefined): void {
     const transport = usePlaceTransport();
     useDraftRevision();
@@ -50,6 +54,14 @@ export function useSentQuestionNotes(chatId: string, engine: string | undefined,
                 const key = questionNoteKey(chatId, body.questionId);
                 if (missing.delete(key) && body.answer !== undefined && body.note) {
                     rememberSentQuestionNote(key, body.note, engine);
+                }
+                if (body.answer !== undefined && body.answers) {
+                    for (const [subId, entry] of Object.entries(body.answers)) {
+                        const subKey = questionSubNoteKey(chatId, body.questionId, subId);
+                        if (missing.delete(subKey) && entry.note) {
+                            rememberSentQuestionNote(subKey, entry.note, engine);
+                        }
+                    }
                 }
             }
         };
@@ -97,6 +109,7 @@ export interface OwnAnswerBox extends OwnAnswer {
 export interface OwnQuestionsResult {
     own: OwnAnswerBox;
     forQuestion: (subQuestionId: string) => OwnAnswerBox;
+    noteForQuestion: (subQuestionId: string) => OwnAnswerBox;
     note: OwnAnswerBox;
     uploading: boolean;
 }
@@ -319,8 +332,12 @@ export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: Questio
         if (normalized.length <= 1) return [questionAnswerKey(chat.id, asked.questionId)];
         return normalized.map(q => questionAnswerKey(chat.id, asked.questionId, q.id));
     }, [chat.id, asked, normalized]);
+    const subNoteKeys = useMemo(() => {
+        if (!asked) return [questionSubNoteKey(chat.id, '', '')];
+        return normalized.map(q => questionSubNoteKey(chat.id, asked.questionId, q.id));
+    }, [chat.id, asked, normalized]);
     const noteKey = questionNoteKey(chat.id, questionId ?? '');
-    const allKeys = useMemo(() => [...questionKeys, noteKey], [questionKeys, noteKey]);
+    const allKeys = useMemo(() => [...questionKeys, ...subNoteKeys, noteKey], [questionKeys, subNoteKeys, noteKey]);
     const [activeKey, setActiveKey] = useState<string | undefined>(undefined);
 
     useEffect(() => {
@@ -336,6 +353,7 @@ export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: Questio
 
     const slotFor = useOwnAnswerSlots(chat, run, questionId, allKeys, resolvedActiveKey, setActiveKey);
     const questionSlots = questionKeys.map(slotFor);
+    const subNoteSlots = subNoteKeys.map(slotFor);
     const own = questionSlots[0]!;
     const note = slotFor(noteKey);
 
@@ -345,7 +363,11 @@ export function useOwnQuestions(chat: Chat, run: Run | undefined, asked: Questio
             const index = normalized.findIndex(q => q.id === subId);
             return (index >= 0 ? questionSlots[index] : undefined) ?? own;
         },
+        noteForQuestion: (subId: string) => {
+            const index = normalized.findIndex(q => q.id === subId);
+            return (index >= 0 ? subNoteSlots[index] : undefined) ?? subNoteSlots[0]!;
+        },
         note,
-        uploading: questionSlots.some(slot => slot.uploading),
+        uploading: questionSlots.some(slot => slot.uploading) || subNoteSlots.some(slot => slot.uploading),
     };
 }

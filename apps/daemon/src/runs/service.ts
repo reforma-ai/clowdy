@@ -99,7 +99,7 @@ export function formatAutoAnswerNote(minutes: number | undefined): string {
 export interface QuestionAnswer {
     words: string;
     files: AgentFile[];
-    byQuestion?: Record<string, { words: string; files: AgentFile[] }>;
+    byQuestion?: Record<string, { words: string; files: AgentFile[]; note?: { text: string; files: AgentFile[] } }>;
     note?: { text: string; files: AgentFile[] };
     autoAnsweredAfterMinutes?: number;
 }
@@ -107,7 +107,7 @@ export interface QuestionAnswer {
 export interface QuestionAnswerInput {
     answer?: string;
     attachmentIds?: readonly string[];
-    answers?: Record<string, { answer: string; attachmentIds?: readonly string[] }>;
+    answers?: Record<string, { answer: string; attachmentIds?: readonly string[]; note?: QuestionNoteInput }>;
     note?: QuestionNoteInput;
 }
 
@@ -681,6 +681,7 @@ export class RunService {
                 questionId,
                 ...question,
                 acceptsNote: true,
+                acceptsQuestionNotes: true,
                 durable: true,
                 state: 'preparing',
             });
@@ -781,6 +782,7 @@ export class RunService {
                         questionId,
                         ...question,
                         acceptsNote: true,
+                        acceptsQuestionNotes: true,
                         ...(autoAnswer && { autoAnswerAt: autoAnswer.at }),
                     }),
                 true
@@ -1099,8 +1101,11 @@ export class RunService {
             const questions = item.body.questions;
             let words: string;
             let allFiles: AttachmentRecord[];
+            const claimedIds = new Set<string>();
             let storedAnswers: Record<string, QuestionEntryAnswer> | undefined;
-            let byQuestion: Record<string, { words: string; files: AgentFile[] }> | undefined;
+            let byQuestion:
+                | Record<string, { words: string; files: AgentFile[]; note?: { text: string; files: AgentFile[] } }>
+                | undefined;
 
             if (input.answers !== undefined) {
                 if (!questions?.length) {
@@ -1116,7 +1121,6 @@ export class RunService {
                             values: { value0: key },
                         });
                 }
-                const seenFiles = new Set<string>();
                 storedAnswers = {};
                 byQuestion = {};
                 allFiles = [];
@@ -1134,18 +1138,41 @@ export class RunService {
                         throw invalid('The answer is empty', undefined, { key: 'daemon_59a74f053cdf' });
                     }
                     for (const fileId of entryIds) {
-                        if (seenFiles.has(fileId))
+                        if (claimedIds.has(fileId))
                             throw invalid('A file cannot be attached to more than one question', undefined, {
                                 key: 'daemon_674a0b243542',
                             });
-                        seenFiles.add(fileId);
+                        claimedIds.add(fileId);
                     }
                     const claimed = this.claimAnswerFiles(run, entryIds);
                     allFiles.push(...claimed);
-                    storedAnswers[question.id] = { answer: entryWords, ...attached(claimed) };
+
+                    const entryNoteText = entry.note?.text.trim() ?? '';
+                    const entryNoteIds = entry.note?.attachmentIds ?? [];
+                    for (const fileId of entryNoteIds) {
+                        if (claimedIds.has(fileId)) throw invalid('A file is listed more than once');
+                        claimedIds.add(fileId);
+                    }
+                    const entryNoteFiles = entryNoteIds.length ? this.claimAnswerFiles(run, entryNoteIds) : [];
+                    const entryNote =
+                        entryNoteText || entryNoteFiles.length > 0
+                            ? { text: entryNoteText, ...attached(entryNoteFiles) }
+                            : undefined;
+
+                    storedAnswers[question.id] = {
+                        answer: entryWords,
+                        ...attached(claimed),
+                        ...(entryNote && { note: entryNote }),
+                    };
                     byQuestion[question.id] = {
                         words: entryWords,
                         files: claimed.map(file => this.attachments.agentFile(file)),
+                        ...(entryNote && {
+                            note: {
+                                text: entryNoteText,
+                                files: entryNoteFiles.map(file => this.attachments.agentFile(file)),
+                            },
+                        }),
                     };
                 }
 
@@ -1166,6 +1193,7 @@ export class RunService {
                 }
                 words = (input.answer ?? '').trim();
                 allFiles = this.claimAnswerFiles(run, input.attachmentIds ?? []);
+                for (const file of allFiles) claimedIds.add(file.id);
                 if (questions?.length === 1) {
                     const only = questions[0]!;
                     storedAnswers = { [only.id]: { answer: words, ...attached(allFiles) } };
@@ -1177,8 +1205,7 @@ export class RunService {
 
             const noteText = input.note?.text.trim() ?? '';
             const noteIds = input.note?.attachmentIds ?? [];
-            const noteIdsSet = new Set(noteIds);
-            if (allFiles.some(file => noteIdsSet.has(file.id))) throw invalid('A file is listed more than once');
+            if (noteIds.some(fileId => claimedIds.has(fileId))) throw invalid('A file is listed more than once');
             const noteFiles = noteIds.length ? this.claimAnswerFiles(run, noteIds) : [];
 
             const { autoAnswerAt: _autoAnswerAt, ...baseBody } = item.body;

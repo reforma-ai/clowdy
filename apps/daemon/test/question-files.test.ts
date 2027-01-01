@@ -814,4 +814,171 @@ describe('multiple questions at once', () => {
         );
         expect(questionsOf(h, runId)[0].note).toEqual({ text: '', attachments: [report] });
     });
+
+    test('per-question notes carry text and attachments on live and durable cards, survive fork, and drop on edit', async () => {
+        const answers: unknown[] = [];
+        const { h, engine, project, chat } = await setup(
+            async function* (turn: Turn) {
+                yield { type: 'session', sessionId: `s${turn.number}` };
+                if (turn.number === 1) {
+                    answers.push(
+                        await turn.options.tools
+                            .find(tool => tool.name === 'ask_user')!
+                            .execute(
+                                {
+                                    questions: [
+                                        {
+                                            id: 'q1',
+                                            prompt: 'How should steps report success?',
+                                            options: [{ id: 'explicit', label: 'Explicit result command' }],
+                                        },
+                                        {
+                                            id: 'q2',
+                                            prompt: 'Where to store logs?',
+                                            options: [{ id: 'sqlite', label: 'SQLite' }],
+                                        },
+                                    ],
+                                },
+                                turn.options.signal
+                            )
+                    );
+                }
+                yield* say('Done', 'm1');
+                yield { type: 'done', result: 'done' };
+            },
+            { canFork: true }
+        );
+        const subFile = await upload(h, project.id, 'sub-note.txt');
+        const roundFile = await upload(h, project.id, 'round-note.txt');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Ask two' });
+        const question = await opened(h, runId, 0);
+
+        expect(question.acceptsQuestionNotes).toBe(true);
+        // A file cannot be shared between a per-question note and the round note.
+        expect(
+            errorOf(
+                h.send('run.answerWithNote', {
+                    runId,
+                    questionId: question.questionId,
+                    answers: {
+                        q1: {
+                            answer: 'Explicit result command',
+                            note: { text: 'Only warn once', attachmentIds: [subFile.id] },
+                        },
+                        q2: { answer: 'SQLite' },
+                    },
+                    note: { text: 'Round note', attachmentIds: [subFile.id] },
+                })
+            )
+        ).toBe('invalid');
+
+        expect(
+            h.send('run.answerWithNote', {
+                runId,
+                questionId: question.questionId,
+                answers: {
+                    q1: {
+                        answer: 'Explicit result command',
+                        note: { text: 'Only warn once before failing', attachmentIds: [subFile.id] },
+                    },
+                    q2: { answer: 'SQLite', note: { text: '   ' } },
+                },
+                note: { text: 'Apply to v2 only', attachmentIds: [roundFile.id] },
+            }).ok
+        ).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the turn to end');
+
+        expect(answers).toEqual([
+            {
+                answer: `How should steps report success?: Explicit result command\nNote: Only warn once before failing\n\nAttached files:\n${listing(h, subFile)}\n\nWhere to store logs?: SQLite\n\nAdditional comment:\nApply to v2 only\n\nAttached files:\n${listing(h, roundFile)}`,
+                answers: {
+                    'How should steps report success?': `Explicit result command\nNote: Only warn once before failing\n\nAttached files:\n${listing(h, subFile)}`,
+                    'Where to store logs?': 'SQLite',
+                },
+            },
+        ]);
+        expect(resultFiles(answers[0])).toEqual([
+            { id: subFile.id, path: pathOf(h, subFile), mediaType: subFile.mediaType, size: subFile.size },
+            { id: roundFile.id, path: pathOf(h, roundFile), mediaType: roundFile.mediaType, size: roundFile.size },
+        ]);
+        expect(questionsOf(h, runId)[0].answers).toEqual({
+            q1: {
+                answer: 'Explicit result command',
+                note: { text: 'Only warn once before failing', attachments: [subFile] },
+            },
+            q2: { answer: 'SQLite' },
+        });
+
+        // Fork copies per-question note attachments cleanly.
+        const source = (await (await h.fetch(`/v1/chats/${chat.id}/items`)).json()) as StreamItem[];
+        const reply = source.find(item => item.body.kind === 'assistant')!;
+        const { chat: forked } = (await h.okAsync('chat.fork', { chatId: chat.id, itemId: reply.id })) as {
+            chat: Chat;
+        };
+        const forkedQuestion = questionsOf(h, forked.orchestratorRunId as string)[0];
+        const copiedSubFile = forkedQuestion.answers?.q1?.note?.attachments?.[0];
+        expect(copiedSubFile).toMatchObject({ name: 'sub-note.txt' });
+        expect(copiedSubFile?.id).not.toBe(subFile.id);
+        expect(existsSync(pathOf(h, copiedSubFile!))).toBe(true);
+
+        // Editing before the question drops its per-question note attachment on the source chat without affecting the fork.
+        const edited = await h.sendAsync('chat.edit', { chatId: chat.id, itemId: source[0].id, text: 'Ask again' });
+        expect(edited.ok).toBe(true);
+        expect(rowOf(h, subFile.id)).toBeNull();
+        expect(existsSync(pathOf(h, copiedSubFile!))).toBe(true);
+        expect(engine.turns.length).toBeGreaterThanOrEqual(1);
+    });
+
+    test('durable single-question card forwards its per-question note and attachments to the continuation turn', async () => {
+        const { h, engine, project, chat } = await setup(
+            async function* (turn: Turn) {
+                yield { type: 'session', sessionId: `s${turn.number}` };
+                if (turn.number === 1) {
+                    await turn.options.tools
+                        .find(tool => tool.name === 'ask_user')!
+                        .execute(
+                            {
+                                questions: [
+                                    {
+                                        id: 'storage',
+                                        prompt: 'Where should bookings live?',
+                                        options: [{ id: 'sqlite', label: 'SQLite', recommended: true }],
+                                    },
+                                ],
+                            },
+                            turn.options.signal
+                        );
+                }
+                yield { type: 'done', result: 'done' };
+            },
+            { durable: true }
+        );
+        const schema = await upload(h, project.id, 'schema.sql');
+        const { runId } = h.ok('chat.send', { chatId: chat.id, text: 'Pick storage' });
+        const question = await opened(h, runId, 0);
+        expect(question.acceptsQuestionNotes).toBe(true);
+
+        expect(
+            h.send('run.answer', {
+                runId,
+                questionId: question.questionId,
+                answers: {
+                    storage: {
+                        answer: 'SQLite',
+                        note: { text: 'Keep WAL mode on', attachmentIds: [schema.id] },
+                    },
+                },
+            }).ok
+        ).toBe(true);
+        await waitFor(() => h.run(runId).status === 'succeeded', 'the continued turn');
+
+        expect(engine.turns).toHaveLength(2);
+        expect(engine.turns[1].prompt).toContain(
+            `The user's answer: SQLite\n\nNote:\nKeep WAL mode on\n\nAttached files:\n${listing(h, schema)}`
+        );
+        expect(questionsOf(h, runId)[0].answers?.storage?.note).toEqual({
+            text: 'Keep WAL mode on',
+            attachments: [schema],
+        });
+    });
 });

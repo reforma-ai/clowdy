@@ -34,3 +34,7 @@
 .field[data-note] .attach {
     inset-block-end: 0;
 }
+
+.field[data-subnote] .attach {
+    inset-inline-end: calc(-1 * var(--spacing-xxs));
+}

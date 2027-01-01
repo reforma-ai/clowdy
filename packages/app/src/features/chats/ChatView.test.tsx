@@ -2697,7 +2697,7 @@ describe('a chat whose orchestrator waits for an answer', () => {
         expect(own?.querySelector('button[aria-label="Attach files"]')).toBeNull();
     });
 
-    it('continues a message being written in the note when the agent asks a question', async () => {
+    it('leaves an in-progress composer draft untouched when the agent asks a question', async () => {
         await start();
         const runs = store.selectedProject!.runs;
         const waiting = runs.get('r-orch-3')!;
@@ -2710,20 +2710,82 @@ describe('a chat whose orchestrator waits for an answer', () => {
         runs.set(waiting.id, waiting);
         await draw('c-3');
 
-        expect(form()?.querySelector('[contenteditable][aria-label="Additional note"]')?.textContent).toBe(
-            'Half a thought'
-        );
-        expect(messageBox()?.textContent).not.toContain('Half a thought');
+        expect(form()?.querySelector('[contenteditable][aria-label="Additional note"]')).toBeNull();
+        expect(messageBox()?.textContent).toContain('Half a thought');
         const command = vi.spyOn(store, 'command');
         await act(async () => form()?.querySelector<HTMLElement>('[role="row"]')?.click());
         await act(async () => send()!.click());
         expect(command).toHaveBeenCalledWith({
-            type: 'run.answerWithNote',
+            type: 'run.answer',
             runId: waiting.id,
             questionId: 'q-store',
             answer: 'SQLite',
-            note: { text: 'Half a thought' },
         });
+        dropDraft('c-3');
+    });
+
+    it('sends a per-question note from the separated footer tray on a single-question card', async () => {
+        await start();
+        await draw('c-3');
+
+        const command = vi.spyOn(store, 'command');
+        await act(async () => form()?.querySelector<HTMLElement>('[role="row"]')?.click());
+        const trigger = form()?.querySelector<HTMLButtonElement>('[data-question-note-tray] button');
+        expect(trigger).not.toBeNull();
+        await act(async () => trigger!.click());
+
+        const noteEditor = form()?.querySelector<HTMLElement>('[data-question-note-tray] [contenteditable="true"]') as
+            | (HTMLElement & { editor: Editor })
+            | null;
+        expect(noteEditor).not.toBeNull();
+        await act(async () => {
+            noteEditor!.editor.commands.insertContent('Enable WAL mode');
+        });
+        await act(async () => send()!.click());
+
+        expect(command).toHaveBeenCalledWith({
+            type: 'run.answer',
+            runId: 'r-orch-3',
+            questionId: 'q-store',
+            answers: {
+                'q-store': {
+                    answer: 'SQLite',
+                    note: { text: 'Enable WAL mode' },
+                },
+            },
+        });
+    });
+
+    it('keeps an unsent per-question note recoverable when a question is cancelled while the composer is occupied', async () => {
+        await start();
+        const runs = store.selectedProject!.runs;
+        const waiting = runs.get('r-orch-3')!;
+        runs.set(waiting.id, { ...waiting, status: 'running' });
+        await draw('c-3');
+        await act(async () => {
+            (field() as HTMLElement & { editor: Editor }).editor.commands.insertContent('Existing composer draft');
+        });
+        runs.set(waiting.id, waiting);
+        await draw('c-3');
+
+        await act(async () => form()?.querySelector<HTMLElement>('[role="row"]')?.click());
+        await act(async () => form()?.querySelector<HTMLButtonElement>('[data-question-note-tray] button')?.click());
+        const noteEditor = form()?.querySelector<HTMLElement>('[data-question-note-tray] [contenteditable="true"]') as
+            | (HTMLElement & { editor: Editor })
+            | null;
+        await act(async () => {
+            noteEditor!.editor.commands.insertContent('Do not lose this sub-note');
+        });
+
+        const cancelBtn = [...(form()?.querySelectorAll<HTMLButtonElement>('button') ?? [])].find(
+            button => button.textContent === 'Cancel'
+        );
+        await act(async () => cancelBtn!.click());
+
+        expect(container.textContent).toContain('Do not lose this sub-note');
+        expect(messageBox()?.textContent).toContain('Existing composer draft');
+        dropDraft('c-3');
+        dropDraft('question:c-3:q-store:q-store:');
     });
 
     it('cancels the auto-answer timeout when the user selects an option', async () => {

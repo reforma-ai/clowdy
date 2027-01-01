@@ -128,7 +128,10 @@ function entryOf(item: StreamItem): string | undefined {
                 const pairs = body.questions
                     .map(q => {
                         const entry = body.answers?.[q.id];
-                        return `${clip([q.prompt, q.description].filter(Boolean).join('\n\n'))}${entry ? answerOf(entry) : ''}`;
+                        const entryNote = entry?.note
+                            ? answerOf({ answer: entry.note.text, attachments: entry.note.attachments }, ' Note: ')
+                            : '';
+                        return `${clip([q.prompt, q.description].filter(Boolean).join('\n\n'))}${entry ? answerOf(entry) : ''}${entryNote}`;
                     })
                     .join('\n');
                 return `You asked the user:\n${pairs}${autoNote}${note}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
@@ -139,7 +142,11 @@ function entryOf(item: StreamItem): string | undefined {
             if (body.state === 'cancelled' || body.state === 'expired' || body.state === 'preparing') {
                 return `You tried to ask the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))} The question was withdrawn without an answer.`;
             }
-            return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))}${answerOf(body)}${autoNote}${note}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
+            const singleEntry = body.questions?.length === 1 ? body.answers?.[body.questions[0]!.id] : undefined;
+            const singleNote = singleEntry?.note
+                ? answerOf({ answer: singleEntry.note.text, attachments: singleEntry.note.attachments }, '\nNote: ')
+                : '';
+            return `You asked the user: ${clip([body.title, body.description].filter(Boolean).join('\n\n'))}${answerOf(body)}${singleNote}${autoNote}${note}${body.abandoned ? ' The user stopped that work; do not resume it unless asked.' : ''}`;
         }
         case 'error':
             return `Error: ${clip(body.text)}`;
